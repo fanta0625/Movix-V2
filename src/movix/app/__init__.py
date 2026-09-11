@@ -90,6 +90,18 @@ from .project_storage import (
     ProjectStoragePhase,
 )
 from .timeline_editing import TimelineEditCoordinator
+from .target_patch import (
+    PatchComponent,
+    SourceAvailability,
+    SourceComponent,
+    SourcePatch,
+    TargetPatchBlocker,
+    TargetPatchBlockerCode,
+    TargetPatchEvaluation,
+    TargetPatchSession,
+    TargetTrackView,
+    TrackTargetState,
+)
 from .workspace import (
     CloseDirtyDecision,
     CloseProjectTabRequest,
@@ -299,6 +311,16 @@ __all__ = [
     "SelectionSummary",
     "SwitchCurrentTabRequest",
     "TimelineEditCoordinator",
+    "PatchComponent",
+    "SourceAvailability",
+    "SourceComponent",
+    "SourcePatch",
+    "TargetPatchBlocker",
+    "TargetPatchBlockerCode",
+    "TargetPatchEvaluation",
+    "TargetPatchSession",
+    "TargetTrackView",
+    "TrackTargetState",
     "VideoDecoderPort",
     "VisualStatus",
     "Workspace",

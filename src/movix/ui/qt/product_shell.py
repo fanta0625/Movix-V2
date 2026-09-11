@@ -1557,6 +1557,8 @@ class WorkspaceWindow(QMainWindow):
                             project,
                             tab.project_revision,
                         )
+                    if runtime.source_runtime is not None:
+                        runtime.source_runtime.refresh_project(project)
                     if runtime.preview_runtime is not None:
                         observation = runtime.preview_runtime.refresh_project(
                             project,
@@ -1616,6 +1618,10 @@ class WorkspaceWindow(QMainWindow):
                         runtime.media_panel_runtime.refresh_project(
                             project or self._project_for_tab(tab),
                             tab.project_revision,
+                        )
+                    if path_changed and runtime.source_runtime is not None:
+                        runtime.source_runtime.refresh_project(
+                            project or self._project_for_tab(tab)
                         )
                 if tab.status.value != "ready":
                     runtime.viewport_acceptance_open = False

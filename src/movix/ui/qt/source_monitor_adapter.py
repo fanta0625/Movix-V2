@@ -32,7 +32,16 @@ from movix.app.source_range import (
     SourceRange,
     SourceRangeSession,
 )
-from movix.core import Time
+from movix.app.target_patch import (
+    PatchComponent,
+    SourceAvailability,
+    TargetPatchBlocker,
+    TargetPatchEvaluation,
+    TargetPatchSession,
+    TargetTrackView,
+    TrackTargetState,
+)
+from movix.core import Time, TimeRange, TrackKind
 
 
 class SourceMediaStatus:
@@ -82,6 +91,7 @@ class SourceMonitorProjection:
     source_range: SourceRange | None
     status_hint: str | None = None
     diagnostics: tuple[str, ...] = ()
+    target_patch: "SourcePatchProjection | None" = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.is_empty, bool):
@@ -106,6 +116,161 @@ class SourceMonitorProjection:
             raise TypeError("can_step must be a bool")
         if not isinstance(self.is_audio_only, bool):
             raise TypeError("is_audio_only must be a bool")
+        if self.target_patch is not None and not isinstance(
+            self.target_patch, SourcePatchProjection
+        ):
+            raise TypeError("target_patch must be a SourcePatchProjection or None")
+
+
+@dataclass(frozen=True, slots=True)
+class PatchStreamOption:
+    """Immutable source stream option available for component patch routing."""
+
+    stream_id: str
+    name: str
+    kind: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.stream_id, str) or not self.stream_id:
+            raise TypeError("stream_id must be a non-empty string")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if self.kind not in ("video", "audio"):
+            raise ValueError("kind must be video or audio")
+
+
+@dataclass(frozen=True, slots=True)
+class PatchTrackOption:
+    """Immutable Timeline track option offered to the Source Monitor patch UI."""
+
+    track_id: str
+    name: str
+    kind: str
+    locked: bool
+    ordinal: int
+    is_target: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.track_id, str) or not self.track_id:
+            raise TypeError("track_id must be a non-empty string")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if self.kind not in ("video", "audio"):
+            raise ValueError("kind must be video or audio")
+        if not isinstance(self.locked, bool):
+            raise TypeError("locked must be a bool")
+        if isinstance(self.ordinal, bool) or not isinstance(self.ordinal, int):
+            raise TypeError("ordinal must be an int")
+        if not isinstance(self.is_target, bool):
+            raise TypeError("is_target must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class PatchBlockerView:
+    """Immutable, localizable view of one structured target/patch blocker."""
+
+    code: str
+    component: str | None
+    track_id: str | None
+    message: str
+    recovery: str
+
+    def __post_init__(self) -> None:
+        for name in ("code", "message", "recovery"):
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a string")
+        if self.component is not None and self.component not in ("video", "audio"):
+            raise ValueError("component must be video, audio or None")
+        if self.track_id is not None and not isinstance(self.track_id, str):
+            raise TypeError("track_id must be a str or None")
+
+
+@dataclass(frozen=True, slots=True)
+class SourcePatchProjection:
+    """Immutable projection of the per-tab source patch and track target state."""
+
+    asset_id: str | None
+    video_patch_enabled: bool
+    video_target_track_id: str | None
+    audio_patch_enabled: bool
+    audio_target_track_id: str | None
+    track_options: tuple[PatchTrackOption, ...]
+    is_ready: bool
+    blockers: tuple[PatchBlockerView, ...]
+    effective_range: TimeRange | None
+    expected_revision: int
+    video_stream_id: str | None = None
+    audio_stream_id: str | None = None
+    video_stream_options: tuple[PatchStreamOption, ...] = ()
+    audio_stream_options: tuple[PatchStreamOption, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.asset_id is not None and not isinstance(self.asset_id, str):
+            raise TypeError("asset_id must be a str or None")
+        for name in ("video_patch_enabled", "audio_patch_enabled", "is_ready"):
+            if not isinstance(getattr(self, name), bool):
+                raise TypeError(f"{name} must be a bool")
+        for name in (
+            "video_target_track_id",
+            "audio_target_track_id",
+            "video_stream_id",
+            "audio_stream_id",
+        ):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{name} must be a str or None")
+        if not isinstance(self.track_options, tuple):
+            raise TypeError("track_options must be a tuple")
+        if any(not isinstance(item, PatchTrackOption) for item in self.track_options):
+            raise TypeError("track_options must contain PatchTrackOption values")
+        if not isinstance(self.video_stream_options, tuple) or not isinstance(
+            self.audio_stream_options, tuple
+        ):
+            raise TypeError("stream_options must be tuples")
+        if any(
+            not isinstance(item, PatchStreamOption)
+            for item in self.video_stream_options + self.audio_stream_options
+        ):
+            raise TypeError("stream_options must contain PatchStreamOption values")
+        if not isinstance(self.blockers, tuple):
+            raise TypeError("blockers must be a tuple")
+        if any(not isinstance(item, PatchBlockerView) for item in self.blockers):
+            raise TypeError("blockers must contain PatchBlockerView values")
+        if isinstance(self.expected_revision, bool) or not isinstance(
+            self.expected_revision, int
+        ):
+            raise TypeError("expected_revision must be an int")
+        if self.expected_revision < 0:
+            raise ValueError("expected_revision must be non-negative")
+
+    def target_track_for(self, component: str) -> str | None:
+        if component == "video":
+            return self.video_target_track_id
+        if component == "audio":
+            return self.audio_target_track_id
+        raise ValueError("component must be video or audio")
+
+    def stream_id_for(self, component: str) -> str | None:
+        if component == "video":
+            return self.video_stream_id
+        if component == "audio":
+            return self.audio_stream_id
+        raise ValueError("component must be video or audio")
+
+    def stream_options_for(self, component: str) -> tuple[PatchStreamOption, ...]:
+        if component == "video":
+            return self.video_stream_options
+        if component == "audio":
+            return self.audio_stream_options
+        raise ValueError("component must be video or audio")
+
+    def enabled_for(self, component: str) -> bool:
+        if component == "video":
+            return self.video_patch_enabled
+        if component == "audio":
+            return self.audio_patch_enabled
+        raise ValueError("component must be video or audio")
 
 
 class SourceMonitorAdapter(QObject):
@@ -134,6 +299,7 @@ class SourceMonitorAdapter(QObject):
         *,
         coordinator: SourcePlaybackCoordinator | None = None,
         range_session: SourceRangeSession | None = None,
+        target_patch_session: TargetPatchSession | None = None,
         media_status: str = SourceMediaStatus.MATCH,
         parent: QObject | None = None,
         pump_interval_ms: int = 15,
@@ -147,11 +313,26 @@ class SourceMonitorAdapter(QObject):
             range_session, SourceRangeSession
         ):
             raise TypeError("range_session must be a SourceRangeSession or None")
+        if target_patch_session is not None and not isinstance(
+            target_patch_session, TargetPatchSession
+        ):
+            raise TypeError(
+                "target_patch_session must be a TargetPatchSession or None"
+            )
         if not isinstance(pump_interval_ms, int) or pump_interval_ms <= 0:
             raise ValueError("pump_interval_ms must be a positive integer")
 
         self._coordinator = coordinator
         self._range_session = range_session
+        self._target_patch_session = (
+            target_patch_session
+            if target_patch_session is not None
+            else TargetPatchSession()
+        )
+        self._patch_context: tuple[
+            SourceAvailability, tuple[TargetTrackView, ...]
+        ] | None = None
+        self._patch_revision = 0
         self._media_status = media_status
         self._source_epoch = 1
         self._current_range: SourceRange | None = None
@@ -174,6 +355,14 @@ class SourceMonitorAdapter(QObject):
     @property
     def range_session(self) -> SourceRangeSession | None:
         return self._range_session
+
+    @property
+    def target_patch_session(self) -> TargetPatchSession:
+        return self._target_patch_session
+
+    @property
+    def target_patch_projection(self) -> SourcePatchProjection | None:
+        return self._compute_patch_projection()
 
     @property
     def projection(self) -> SourceMonitorProjection:
@@ -466,6 +655,150 @@ class SourceMonitorAdapter(QObject):
         self._status_hint = None
         return self._publish_projection()
 
+    # ------------------------------------------------------------------
+    # Source patch / track target session state (session-only, no Project change)
+    # ------------------------------------------------------------------
+    def set_target_patch_context(
+        self,
+        availability: SourceAvailability | None,
+        tracks: tuple[TargetTrackView, ...] | list[TargetTrackView] | None = None,
+    ) -> SourceMonitorProjection:
+        """Push fresh source availability and Timeline track options.
+
+        Recomputing the context bumps the session-scoped context revision so a
+        later intent captured against an older context can be rejected as stale.
+        """
+        if availability is None:
+            self._patch_context = None
+        elif not isinstance(availability, SourceAvailability):
+            raise TypeError("availability must be a SourceAvailability or None")
+        else:
+            if tracks is None:
+                raise TypeError("tracks must be provided with availability")
+            resolved_tracks = tuple(tracks)
+            if any(not isinstance(item, TargetTrackView) for item in resolved_tracks):
+                raise TypeError("tracks must contain TargetTrackView values")
+            self._patch_context = (availability, resolved_tracks)
+        self._patch_revision += 1
+        return self._publish_projection()
+
+    def apply_default_source_patches(self) -> SourceMonitorProjection:
+        """Apply ``TE-REQ-021A`` defaults against the current patch context."""
+        if self._patch_context is not None:
+            availability, tracks = self._patch_context
+            self._target_patch_session.apply_default_patches(
+                availability, tracks=tracks
+            )
+        return self._publish_projection()
+
+    def set_source_patch(
+        self,
+        component: str,
+        enabled: bool,
+        target_track_id: str | None = None,
+        stream_id: str | None = None,
+    ) -> SourceMonitorProjection:
+        """Enable/disable one source component patch and map it to a target."""
+        resolved = _patch_component(component)
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be a bool")
+        if self._patch_context is None or self._patch_context[0].asset_id is None:
+            return self._publish_projection()
+        availability, tracks = self._patch_context
+        if enabled and target_track_id is None:
+            target_track_id = self._target_patch_session.default_target_for(
+                resolved, tracks
+            )
+        if enabled and stream_id is None:
+            source = availability.component_for(resolved)
+            if source is not None and not source.is_ambiguous:
+                stream_id = source.resolved_stream_id
+        self._target_patch_session.set_patch(
+            availability.asset_id,
+            resolved,
+            enabled=enabled,
+            target_track_id=target_track_id,
+            stream_id=stream_id,
+        )
+        if stream_id is not None:
+            availability = availability.with_selected_stream(resolved, stream_id)
+            self._patch_context = (availability, tracks)
+        return self._publish_projection()
+
+    def set_patch_stream(
+        self, component: str, stream_id: str | None
+    ) -> SourceMonitorProjection:
+        """Set the explicit source stream for a component patch."""
+        resolved = _patch_component(component)
+        if self._patch_context is None or self._patch_context[0].asset_id is None:
+            return self._publish_projection()
+        availability, tracks = self._patch_context
+        self._target_patch_session.set_patch_stream(
+            availability.asset_id,
+            resolved,
+            stream_id,
+        )
+        # Re-synchronize the availability context so range evaluations and views reflect
+        # the newly selected stream immediately (TE-REQ-021A, TE-REQ-047).
+        availability = availability.with_selected_stream(resolved, stream_id)
+        self._patch_context = (availability, tracks)
+        return self._publish_projection()
+
+    def set_patch_target(
+        self, component: str, target_track_id: str | None
+    ) -> SourceMonitorProjection:
+        """Map an already-enabled component patch to a specific target track."""
+        resolved = _patch_component(component)
+        if self._patch_context is None or self._patch_context[0].asset_id is None:
+            return self._publish_projection()
+        availability, _ = self._patch_context
+        self._target_patch_session.set_patch_target(
+            availability.asset_id,
+            resolved,
+            target_track_id=target_track_id,
+        )
+        return self._publish_projection()
+
+    def toggle_track_target(self, kind: str, track_id: str) -> SourceMonitorProjection:
+        """Toggle one Timeline track in/out of the per-tab target set."""
+        resolved_kind = _track_kind(kind)
+        self._target_patch_session.toggle_track_target(resolved_kind, track_id)
+        return self._publish_projection()
+
+    def clear_target_patches(self) -> SourceMonitorProjection:
+        """Clear all session target/patch state for this tab."""
+        self._target_patch_session.clear_all()
+        self._patch_context = None
+        self._patch_revision += 1
+        return self._publish_projection()
+
+    def _compute_patch_projection(self) -> SourcePatchProjection | None:
+        if self._patch_context is None:
+            return None
+        availability, tracks = self._patch_context
+        # Keep explicit source range synchronized with Source Monitor range marks
+        active_source_range = (
+            self._current_range.time_range
+            if (self._current_range is not None and self._current_range.is_set)
+            else None
+        )
+        if availability.source_range != active_source_range:
+            availability = availability.with_source_range(active_source_range)
+            self._patch_context = (availability, tracks)
+
+        evaluation = self._target_patch_session.evaluate(
+            availability,
+            tracks=tracks,
+            project_revision=self._patch_revision,
+            expected_revision=self._patch_revision,
+        )
+        return _patch_projection_from_evaluation(
+            evaluation,
+            availability=availability,
+            tracks=tracks,
+            targets=self._target_patch_session.targets,
+        )
+
     def pump(self) -> SourceMonitorProjection:
         """Advance playback time by one clock tick."""
         if self._is_closed or self._coordinator is None:
@@ -632,6 +965,7 @@ class SourceMonitorAdapter(QObject):
             source_range=self._current_range,
             status_hint=self._status_hint,
             diagnostics=c_state.diagnostics,
+            target_patch=self._compute_patch_projection(),
         )
 
     def _publish_projection(self) -> SourceMonitorProjection:
@@ -653,3 +987,100 @@ class SourceMonitorAdapter(QObject):
             SourceMediaStatus.EMPTY: "No Media",
         }
         return labels.get(status, status.replace("_", " ").title())
+
+
+def _patch_component(component: str) -> PatchComponent:
+    if component == "video":
+        return PatchComponent.VIDEO
+    if component == "audio":
+        return PatchComponent.AUDIO
+    raise ValueError("component must be 'video' or 'audio'")
+
+
+def _track_kind(kind: str) -> TrackKind:
+    if kind == "video":
+        return TrackKind.VIDEO
+    if kind == "audio":
+        return TrackKind.AUDIO
+    raise ValueError("kind must be 'video' or 'audio'")
+
+
+def _patch_projection_from_evaluation(
+    evaluation: TargetPatchEvaluation,
+    *,
+    availability: SourceAvailability,
+    tracks: tuple[TargetTrackView, ...],
+    targets: TrackTargetState,
+) -> SourcePatchProjection:
+    options = tuple(
+        PatchTrackOption(
+            track_id=item.track_id,
+            name=item.name or item.track_id,
+            kind="video" if item.kind is TrackKind.VIDEO else "audio",
+            locked=item.locked,
+            ordinal=item.ordinal,
+            is_target=targets.is_target(item.track_id),
+        )
+        for item in tracks
+    )
+    video_patch = next(
+        (item for item in evaluation.patches if item.component is PatchComponent.VIDEO),
+        None,
+    )
+    audio_patch = next(
+        (item for item in evaluation.patches if item.component is PatchComponent.AUDIO),
+        None,
+    )
+    video_comp = availability.component_for(PatchComponent.VIDEO)
+    audio_comp = availability.component_for(PatchComponent.AUDIO)
+    video_stream_options = tuple(
+        PatchStreamOption(stream_id=sid, name=sid, kind="video")
+        for sid in (video_comp.stream_ids if video_comp else ())
+    )
+    audio_stream_options = tuple(
+        PatchStreamOption(stream_id=sid, name=sid, kind="audio")
+        for sid in (audio_comp.stream_ids if audio_comp else ())
+    )
+    video_stream_id = (
+        video_patch.stream_id
+        if video_patch is not None and video_patch.stream_id is not None
+        else (video_comp.resolved_stream_id if video_comp else None)
+    )
+    audio_stream_id = (
+        audio_patch.stream_id
+        if audio_patch is not None and audio_patch.stream_id is not None
+        else (audio_comp.resolved_stream_id if audio_comp else None)
+    )
+    blockers = tuple(_patch_blocker_view(item) for item in evaluation.blockers)
+    return SourcePatchProjection(
+        asset_id=evaluation.asset_id,
+        video_patch_enabled=video_patch.enabled if video_patch is not None else False,
+        video_target_track_id=(
+            video_patch.target_track_id if video_patch is not None else None
+        ),
+        audio_patch_enabled=audio_patch.enabled if audio_patch is not None else False,
+        audio_target_track_id=(
+            audio_patch.target_track_id if audio_patch is not None else None
+        ),
+        track_options=options,
+        is_ready=evaluation.is_ready,
+        blockers=blockers,
+        effective_range=evaluation.effective_range,
+        expected_revision=evaluation.expected_revision,
+        video_stream_id=video_stream_id,
+        audio_stream_id=audio_stream_id,
+        video_stream_options=video_stream_options,
+        audio_stream_options=audio_stream_options,
+    )
+
+
+def _patch_blocker_view(blocker: TargetPatchBlocker) -> PatchBlockerView:
+    return PatchBlockerView(
+        code=blocker.code.value,
+        component=(
+            None if blocker.component is None else blocker.component.value
+        ),
+        track_id=blocker.track_id,
+        message=blocker.message,
+        recovery=blocker.recovery,
+    )

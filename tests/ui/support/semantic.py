@@ -1988,3 +1988,182 @@ class SourceMonitorDriver(QtSemanticDriver):
             observe=lambda: self.is_source_end(),
             timeout_ms=timeout_ms,
         )
+
+    # -- Source patch / track target session controls ------------------------
+
+    def _patch_toggle(self, component: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        if component not in ("video", "audio"):
+            raise ValueError("component must be 'video' or 'audio'")
+        return self.find_child(
+            QPushButton,
+            f"movix-source-patch-{component}-toggle",
+            semantic=f"{component} source patch toggle",
+        )
+
+    def _patch_combo(self, component: str) -> Any:
+        from PySide6.QtWidgets import QComboBox
+
+        if component not in ("video", "audio"):
+            raise ValueError("component must be 'video' or 'audio'")
+        return self.find_child(
+            QComboBox,
+            f"movix-source-patch-{component}-target",
+            semantic=f"{component} patch target selector",
+        )
+
+    def _patch_stream_combo(self, component: str) -> Any:
+        from PySide6.QtWidgets import QComboBox
+
+        if component not in ("video", "audio"):
+            raise ValueError("component must be 'video' or 'audio'")
+        return self.find_child(
+            QComboBox,
+            f"movix-source-patch-{component}-stream",
+            semantic=f"{component} source stream selector",
+        )
+
+    def patch_stream_options(self, component: str) -> tuple[str, ...]:
+        combo = self._patch_stream_combo(component)
+        return tuple(
+            combo.itemData(index)
+            for index in range(combo.count())
+            if isinstance(combo.itemData(index), str)
+        )
+
+    def patch_stream_id(self, component: str) -> str | None:
+        proj = self.patch_projection()
+        return proj.stream_id_for(component) if proj is not None else None
+
+    def select_patch_stream(self, component: str, stream_id: str) -> None:
+        """Select a patch source stream through real combo keyboard interaction."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        combo = self._patch_stream_combo(component)
+        if not combo.isVisible() or not combo.isEnabled():
+            raise AssertionError(
+                f"{component} patch stream selector is not visible/interactive"
+            )
+        target_index = next(
+            (
+                index
+                for index in range(combo.count())
+                if combo.itemData(index) == stream_id
+            ),
+            None,
+        )
+        if target_index is None:
+            raise AssertionError(
+                f"{component} patch stream {stream_id!r} is not an available option"
+            )
+        combo.setFocus()
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target_index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def patch_projection(self) -> Any:
+        proj = self.projection
+        return proj.target_patch if proj is not None else None
+
+    def patch_enabled(self, component: str) -> bool:
+        proj = self.patch_projection()
+        return proj.enabled_for(component) if proj is not None else False
+
+    def patch_target_track(self, component: str) -> str | None:
+        proj = self.patch_projection()
+        return proj.target_track_for(component) if proj is not None else None
+
+    def patch_is_ready(self) -> bool:
+        proj = self.patch_projection()
+        return proj.is_ready if proj is not None else False
+
+    def patch_blocker_codes(self) -> tuple[str, ...]:
+        proj = self.patch_projection()
+        return tuple(item.code for item in proj.blockers) if proj is not None else ()
+
+    def patch_effective_range(self) -> Any:
+        proj = self.patch_projection()
+        return proj.effective_range if proj is not None else None
+
+    def patch_hint_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-source-patch-hint")
+        return label.text() if label.isVisible() else ""
+
+    def patch_target_options(self, component: str) -> tuple[str, ...]:
+        combo = self._patch_combo(component)
+        return tuple(
+            combo.itemData(index)
+            for index in range(combo.count())
+            if isinstance(combo.itemData(index), str)
+        )
+
+    def toggle_source_patch(self, component: str) -> None:
+        self._click_widget(
+            self._patch_toggle(component),
+            description=f"{component} source patch toggle",
+        )
+
+    def select_patch_target(self, component: str, track_id: str) -> None:
+        """Select a patch target track through real combo keyboard interaction."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        combo = self._patch_combo(component)
+        if not combo.isEnabled():
+            raise AssertionError(f"{component} patch target selector is disabled")
+        target_index = next(
+            (
+                index
+                for index in range(combo.count())
+                if combo.itemData(index) == track_id
+            ),
+            None,
+        )
+        if target_index is None:
+            raise AssertionError(
+                f"{component} patch target {track_id!r} is not an available option"
+            )
+        combo.setFocus()
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target_index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def track_target_button(self, track_id: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self.find_child(
+            QPushButton,
+            f"movix-source-track-target-{track_id}",
+            semantic=f"track target toggle for {track_id}",
+        )
+
+    def track_target_active(self, track_id: str) -> bool:
+        return bool(self.track_target_button(track_id).isChecked())
+
+    def track_target_accessible_name(self, track_id: str) -> str:
+        return self.track_target_button(track_id).accessibleName()
+
+    def track_target_enabled(self, track_id: str) -> bool:
+        return bool(self.track_target_button(track_id).isEnabled())
+
+    def toggle_track_target(self, track_id: str) -> None:
+        self._click_widget(
+            self.track_target_button(track_id),
+            description=f"track target toggle for {track_id}",
+        )
+
+    def track_target_ids(self) -> tuple[str, ...]:
+        proj = self.patch_projection()
+        if proj is None:
+            return ()
+        return tuple(
+            option.track_id for option in proj.track_options if option.is_target
+        )

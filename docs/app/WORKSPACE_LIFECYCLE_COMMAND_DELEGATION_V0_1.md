@@ -3145,3 +3145,42 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 `006C` 正式 Normal与Debug evidence保持`VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为`embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为`initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无`typed_failure`。File/Debug技术元数据一致、`run_id`不同；`826dab3f...`不属于最终配对。
 
 `direct3d11`与`device_state=null`只是本次技术观察，不是硬件承诺、性能 SLA或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign已撤销，不构成当前门。本`VERIFIED`只表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI范围、006B清理和生产 RHI evidence闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance或发布完成。`TE-REQ-025–030、041–045、049–051、056、076–086`、`TE-SC-003、007、008、014、015、019–024`及`RDI-REQ-080–090`、`RDI-SC-043–047`的更大范围仍由各自 owner拥有。
+
+## 28. Per-tab source patch / track target session state（Accepted，2026-09-11）
+
+本节把 `TE-REQ-016`、`TE-REQ-019`、`TE-REQ-021A`、`TE-REQ-046`–`TE-REQ-055` 与 `TE-SC-002` 的前置地基固定为当前标签的 session-only 状态owner。它不实现 Append、Insert、Overwrite、source/record In/Out 或 ripple，只提供未来放置事务消费的显式 target/patch 真相。
+
+### 28.1 目标、非目标与真实来源
+
+- 目标：用户可明确启用/关闭 Source 的 Video/Audio source patch，并为每个启用的分量映射一个兼容 Timeline target track；用户可显式多选 Timeline-local track target；UI 清晰区分 source patch、track target、track lock、sync lock 与 mute/solo；所有阻塞结构化且可恢复。
+- 非目标：不新增 Project schema、不写 Project JSON/history/dirty/revision、不新增第三方依赖、不实现任何媒体放置操作、不建立第二 target/patch owner、兼容 adapter 或测试后门。
+- Product 锚点：Timeline §4.2、§13（`OPEN-029` 方案 A）、§8.1–8.2；Preview `PM-REQ-050`。owner 边界服从根 `AGENTS.md`：Core 拥有 Track 类型与 Project 真相，Media/Source 拥有 source stream 选择与 source patch，app/Workspace 拥有当前标签 session 与 target/patch command routing，editing 不保存 Qt/Media/PyAV 对象，ViewModel 只发布 immutable projection，Qt/QML 只显示状态并发 opaque intent。
+
+### 28.2 Owner 与公开面
+
+- 唯一 owner 是 `movix.app.target_patch`：`TrackTargetState`（每类多个 target track ID 的 immutable 集合）、`SourcePatch`（分量→显式 target track）、`SourceAvailability`/`SourceComponent`（source 侧可用分量与唯一共同范围输入）、`TargetTrackView`（Timeline-local 可选 target 视图）、`TargetPatchBlocker`/`TargetPatchBlockerCode`、`TargetPatchEvaluation` 与可变但 session-only 的 `TargetPatchSession`。这些名称由 `movix.app.__init__` 的 `__all__` 唯一导出。
+- `TargetPatchSession` 由每个 Workspace 标签的 `_WorkspaceSourceRuntime` 唯一构造与拥有，经 `SourceMonitorAdapter` 投影为 immutable `SourcePatchProjection`。Source Monitor 面板只发 opaque intent（`patch_toggled`、`patch_target_changed`、`track_target_toggled`），不直接改 Project/session，也不建立第二选择路径。
+- target/patch 是 session 状态，不是 Project command，因此不进入 `CommandId` registry、不留存于 Project metadata、Project JSON 或 hidden Qt state。它沿用既有 Source Monitor transport / per-tab viewport 的 session-state 先例，而不是 Project mutation Router；这不减少 Router 的 Project mutation authority。
+
+### 28.3 生命周期与隔离
+
+- 初始状态：新建/重开标签的 target 集合为空、无 patch。加载 source 时仅当所有可用分量各自唯一解析、都 ready 且存在唯一共同 presentation range 时，按 `TE-REQ-021A` 同时启用对应 patch，并映射到兼容 target；多路 video/audio、未明确选择或 no-common-range 时不做任何默认，必须由用户显式 patch。
+- 切换标签：每个标签保留各自 session；切换只读取，不把状态倒入其他标签，也不建立跨标签默认目标。
+- 关闭/重开标签：session 随标签 runtime 丢弃，重开重新从初始状态与默认派生开始。
+- 媒体 mutation：Replace、Stream Reselect 与不兼容 Relink 清空该 asset 的 patch；兼容且 baseline 未变的 Relink 保留 patch。
+- 任何 target/patch 操作都不改变 Project content、history cursor/branch、dirty 或 Project revision。
+
+### 28.4 已记录的 UI 决策
+
+1. **控件位置**：source patch（Video/Audio enable + 显式 target track 映射）与 track target 多选 toggle 共同放在 Source Monitor 的 patch 区域；`source patch` 与 `track target` 使用不同名称、不同控件与不同 accessible name。Timeline 轨头继续唯一拥有 track lock 与 sync lock，不新增第二 target 选择面。
+2. **多选 target 默认/取消**：target 为每类集合，逐个切换加入/移除；取消即再次切换移除。启用 patch 未显式指定 target 时，由 `TargetPatchSession.default_target_for` 统一解析：若该 kind 恰有一个已选 target 且未锁则使用它，否则若工程中恰有一个未锁兼容轨则使用它；存在多个未锁兼容轨或多个选定目标时不得自动猜测第一轨，保持 incomplete 并报 `patch_target_missing`。adapter 严格复用该 app owner 规则，不建立第二套解析逻辑。
+3. **初始与清理**：见 §28.3。
+4. **无唯一共同范围与出入点联动**：无共同范围素材报 `source_range_unavailable`，recovery 为“先在 Source Monitor 设置明确范围”；用户在源监视器标记 Mark In/Out 后，`SourceRange.time_range` 实时注入 `SourceAvailability.source_range` 并作为 `effective_range` 解除该阻塞；执行 Clear Range 后立即恢复提示，禁止第一流、显示顺序、扩展名或 fallback。
+5. **结构化错误与恢复**：`stale_revision`、`source_not_ready`、`component_unavailable`、`stream_ambiguous`、`source_range_unavailable`、`patch_disabled`、`patch_target_missing`、`no_compatible_target`、`target_not_found`、`target_locked`，每个都带稳定 `message` 与 `recovery` 并通过既有 Qt i18n catalogue 本地化；UI 显示首个 blocker 的 message + recovery，且不产生任何 Project mutation。
+6. **Video-only / Audio-only**：允许。Video 与 Audio patch 各自独立 enable/disable；关闭一侧表示该分量不参与本次放置（`TE-REQ-021A`）。
+7. **多流选择与 stream identity**：`SourcePatch` 明确携带 `stream_id`。多流素材在源监视器对应分量提供专属流选择器（`movix-source-patch-audio-stream` / `video-stream`），启用补丁但未选流时报告 `stream_ambiguous` 阻塞，用户通过真实控件明确选定流后将该 stream identity 记录到 patch 并解除阻塞；素材切换后保留各素材独立的流选择与补丁映射，Replace / Reselect / 不兼容 Relink 依 §28.3 清空。
+
+### 28.5 验证与人工验收
+
+- 自动：`tests/app/test_target_patch.py` 覆盖单 Video/单 Audio patch、linked A/V 默认、多未锁轨不得自动选第一轨、多路 audio 显式 stream identity、multi-target、不兼容/locked/无兼容 target、source 未准备、stale revision、Source In/Out 联动、session 隔离、切换/关闭、no-op、媒体 mutation 与 `__all__` 公共面；`tests/ui/test_qt_source_patch_track_target_semantic.py` 通过真实 QTest 鼠标/键盘/焦点控件驱动 Source Monitor 与 Timeline，覆盖默认 patch、video-only、multi-target 拒绝自动选第一轨与手动 remap、多路音频显式流选择恢复、locked track 阻塞、source 未准备、Source In/Out 标记与清除求值联动、多标签隔离、关闭重开清理以及 Project/history/dirty/revision 不变；`tests/ui/test_qt_translation.py` 覆盖新增控件与 blocker 的 `zh_CN` 语言包及 English fallback。
+- `DEFERRED`（正式 Windows 物理 console）：完整 8 项人工验收用例已归档至 [2026-09-11-source-patch-track-target.md](../../test/人工smoke/2026-09-11-source-patch-track-target.md)，包含 patch 控件位置与状态可辨性、track target 选择与多选取消、Video-only / Audio-only / linked A/V、多流素材明确选择与恢复、locked / unavailable / stale 反馈、多标签隔离、关闭重开 session 清理及控制台无 traceback。正式入口为 `movix` / `movix PATH_TO_PROJECT` / `movix --debug PATH_TO_PROJECT`；offscreen 通过不替代正式 GUI 证据，也不据此关闭 Append/Insert/Overwrite 或完整 Timeline/Media 产品门。

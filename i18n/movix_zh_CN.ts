@@ -1604,5 +1604,38 @@ No visible video; canonical silence</source>
     <message><source>Playback blocked for decode failure</source><translation>解码失败已阻止播放</translation></message>
     <message><source>Playback blocked: no media loaded</source><translation>未加载媒体已阻止播放</translation></message>
     <message><source>Playback blocked for current media status</source><translation>当前媒体状态已阻止播放</translation></message>
+    <message><source>Track targets</source><translation>轨道目标</translation></message>
+    <message><source>Video source patch</source><translation>视频源补丁</translation></message>
+    <message><source>Video patch target track</source><translation>视频补丁目标轨道</translation></message>
+    <message><source>Audio source patch</source><translation>音频源补丁</translation></message>
+    <message><source>Audio patch target track</source><translation>音频补丁目标轨道</translation></message>
+    <message><source>Video source stream</source><translation>视频源流</translation></message>
+    <message><source>Audio source stream</source><translation>音频源流</translation></message>
+    <message><source>Source patch feedback</source><translation>源补丁反馈</translation></message>
+    <message><source>No compatible track</source><translation>无兼容轨道</translation></message>
+    <message><source>Choose target...</source><translation>选择目标轨道...</translation></message>
+    <message><source>Select stream...</source><translation>选择流...</translation></message>
+    <message><source>Track target: {name}</source><translation>轨道目标：{name}</translation></message>
+    <message><source>{name} (locked)</source><translation>{name}（已锁定）</translation></message>
+    <message><source>The project changed since this target/patch action started</source><translation>目标或补丁操作开始后工程已改变</translation></message>
+    <message><source>Re-read the current project and try again</source><translation>请重新读取当前工程后重试</translation></message>
+    <message><source>The source component is not ready for placement</source><translation>源分量尚未就绪，无法放置</translation></message>
+    <message><source>Resolve the media observation or relink the asset first</source><translation>请先完成媒体检查或重新链接素材</translation></message>
+    <message><source>The source has no confirmed component of this kind</source><translation>源素材无此类已确认分量</translation></message>
+    <message><source>Confirm or reselect the asset streams first</source><translation>请先确认或重新选择素材流</translation></message>
+    <message><source>Several source streams match this component</source><translation>存在多条匹配此分量的源流</translation></message>
+    <message><source>Choose the stream explicitly in the Source Monitor</source><translation>请在源监视器中明确选择流</translation></message>
+    <message><source>No unique common source range for the patched components</source><translation>已补丁分量无唯一共同源范围</translation></message>
+    <message><source>Set an explicit range in the Source Monitor first</source><translation>请先在源监视器中设置明确范围</translation></message>
+    <message><source>No source component is patched for placement</source><translation>未补丁任何源分量用于放置</translation></message>
+    <message><source>Enable the video or audio source patch</source><translation>请启用视频或音频源补丁</translation></message>
+    <message><source>The enabled patch has no target track</source><translation>已启用的补丁未指定目标轨道</translation></message>
+    <message><source>Choose a compatible target track for the patch</source><translation>请为补丁选择兼容的目标轨道</translation></message>
+    <message><source>There is no compatible target track</source><translation>无兼容的目标轨道</translation></message>
+    <message><source>Create or select a compatible video/audio track</source><translation>请创建或选择兼容的视频/音频轨道</translation></message>
+    <message><source>The patched target track no longer exists</source><translation>补丁目标轨道已不存在</translation></message>
+    <message><source>Choose an existing compatible target track</source><translation>请选择现有的兼容目标轨道</translation></message>
+    <message><source>The patched target track is locked</source><translation>补丁目标轨道已被锁定</translation></message>
+    <message><source>Unlock the target track or choose another target</source><translation>请解锁目标轨道或选择其他目标</translation></message>
  </context>
 </TS>

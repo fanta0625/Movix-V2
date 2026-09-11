@@ -23,6 +23,7 @@ try:
     )
     from PySide6.QtGui import QImage, QPixmap, QResizeEvent
     from PySide6.QtWidgets import (
+        QComboBox,
         QFrame,
         QHBoxLayout,
         QLabel,
@@ -48,6 +49,7 @@ from .source_monitor_adapter import (
     SourceMediaStatus,
     SourceMonitorAdapter,
     SourceMonitorProjection,
+    SourcePatchProjection,
 )
 
 
@@ -101,6 +103,10 @@ class SourceMonitorPanel(QWidget):
     mark_out_requested = Signal()
     clear_range_requested = Signal()
     retry_requested = Signal()
+    patch_toggled = Signal(str, bool)
+    patch_target_changed = Signal(str, str)
+    patch_stream_changed = Signal(str, str)
+    track_target_toggled = Signal(str, str)
 
     _SLIDER_STEPS = 10_000
 
@@ -113,6 +119,8 @@ class SourceMonitorPanel(QWidget):
         self._current_frame: Any | None = None
         self._is_scrubbing = False
         self._adapter: SourceMonitorAdapter | None = None
+        self._target_buttons: dict[str, QPushButton] = {}
+        self._target_option_signature: tuple[object, ...] = ()
 
         self._setup_ui()
         self.display_projection(self._create_empty_projection())
@@ -283,6 +291,91 @@ class SourceMonitorPanel(QWidget):
         transport_layout.addStretch(1)
         root_layout.addLayout(transport_layout)
 
+        # 5. Track target toggles (Timeline-local command destinations)
+        self._target_row = QWidget(self)
+        self._target_row.setObjectName("movix-source-track-target-row")
+        self._target_row.setAccessibleName(self.tr("Track targets"))
+        self._target_row_layout = QHBoxLayout(self._target_row)
+        self._target_row_layout.setContentsMargins(0, 0, 0, 0)
+        self._target_row_layout.setSpacing(4)
+        self._target_row_layout.addStretch(1)
+        root_layout.addWidget(self._target_row)
+
+        # 6. Source patch mapping (component -> target track)
+        patch_layout = QHBoxLayout()
+        patch_layout.setContentsMargins(0, 0, 0, 0)
+        patch_layout.setSpacing(6)
+
+        self._video_patch_button = QPushButton("V", self)
+        self._video_patch_button.setObjectName("movix-source-patch-video-toggle")
+        self._video_patch_button.setAccessibleName(self.tr("Video source patch"))
+        self._video_patch_button.setToolTip(self.tr("Video source patch"))
+        self._video_patch_button.setCheckable(True)
+        self._video_patch_button.setFixedWidth(32)
+        self._video_patch_button.toggled.connect(
+            lambda checked: self.patch_toggled.emit("video", checked)
+        )
+        patch_layout.addWidget(self._video_patch_button)
+
+        self._video_stream_combo = QComboBox(self)
+        self._video_stream_combo.setObjectName("movix-source-patch-video-stream")
+        self._video_stream_combo.setAccessibleName(self.tr("Video source stream"))
+        self._video_stream_combo.setMinimumWidth(80)
+        self._video_stream_combo.setVisible(False)
+        self._video_stream_combo.currentIndexChanged.connect(
+            lambda index: self._on_stream_combo_changed("video", index)
+        )
+        patch_layout.addWidget(self._video_stream_combo)
+
+        self._video_target_combo = QComboBox(self)
+        self._video_target_combo.setObjectName("movix-source-patch-video-target")
+        self._video_target_combo.setAccessibleName(self.tr("Video patch target track"))
+        self._video_target_combo.setMinimumWidth(96)
+        self._video_target_combo.currentIndexChanged.connect(
+            lambda index: self._on_target_combo_changed("video", index)
+        )
+        patch_layout.addWidget(self._video_target_combo)
+
+        self._audio_patch_button = QPushButton("A", self)
+        self._audio_patch_button.setObjectName("movix-source-patch-audio-toggle")
+        self._audio_patch_button.setAccessibleName(self.tr("Audio source patch"))
+        self._audio_patch_button.setToolTip(self.tr("Audio source patch"))
+        self._audio_patch_button.setCheckable(True)
+        self._audio_patch_button.setFixedWidth(32)
+        self._audio_patch_button.toggled.connect(
+            lambda checked: self.patch_toggled.emit("audio", checked)
+        )
+        patch_layout.addWidget(self._audio_patch_button)
+
+        self._audio_stream_combo = QComboBox(self)
+        self._audio_stream_combo.setObjectName("movix-source-patch-audio-stream")
+        self._audio_stream_combo.setAccessibleName(self.tr("Audio source stream"))
+        self._audio_stream_combo.setMinimumWidth(80)
+        self._audio_stream_combo.setVisible(False)
+        self._audio_stream_combo.currentIndexChanged.connect(
+            lambda index: self._on_stream_combo_changed("audio", index)
+        )
+        patch_layout.addWidget(self._audio_stream_combo)
+
+        self._audio_target_combo = QComboBox(self)
+        self._audio_target_combo.setObjectName("movix-source-patch-audio-target")
+        self._audio_target_combo.setAccessibleName(self.tr("Audio patch target track"))
+        self._audio_target_combo.setMinimumWidth(96)
+        self._audio_target_combo.currentIndexChanged.connect(
+            lambda index: self._on_target_combo_changed("audio", index)
+        )
+        patch_layout.addWidget(self._audio_target_combo)
+
+        patch_layout.addStretch(1)
+
+        self._patch_hint_label = QLabel(self)
+        self._patch_hint_label.setObjectName("movix-source-patch-hint")
+        self._patch_hint_label.setAccessibleName(self.tr("Source patch feedback"))
+        self._patch_hint_label.setVisible(False)
+        patch_layout.addWidget(self._patch_hint_label)
+
+        root_layout.addLayout(patch_layout)
+
     def attach_adapter(self, adapter: SourceMonitorAdapter) -> None:
         """Bind this panel to an adapter, synchronizing signals and projections."""
         if self._adapter is not None:
@@ -301,6 +394,10 @@ class SourceMonitorPanel(QWidget):
         self.mark_out_requested.connect(adapter.mark_out)
         self.clear_range_requested.connect(adapter.clear_range)
         self.retry_requested.connect(adapter.retry)
+        self.patch_toggled.connect(adapter.set_source_patch)
+        self.patch_target_changed.connect(adapter.set_patch_target)
+        self.patch_stream_changed.connect(adapter.set_patch_stream)
+        self.track_target_toggled.connect(adapter.toggle_track_target)
 
         adapter.projection_changed.connect(self.display_projection)
         adapter.frame_ready.connect(self.set_frame)
@@ -327,6 +424,10 @@ class SourceMonitorPanel(QWidget):
             self.mark_out_requested.disconnect(adapter.mark_out)
             self.clear_range_requested.disconnect(adapter.clear_range)
             self.retry_requested.disconnect(adapter.retry)
+            self.patch_toggled.disconnect(adapter.set_source_patch)
+            self.patch_target_changed.disconnect(adapter.set_patch_target)
+            self.patch_stream_changed.disconnect(adapter.set_patch_stream)
+            self.track_target_toggled.disconnect(adapter.toggle_track_target)
 
             adapter.projection_changed.disconnect(self.display_projection)
             adapter.frame_ready.disconnect(self.set_frame)
@@ -428,6 +529,236 @@ class SourceMonitorPanel(QWidget):
         # Central stage content
         self._update_stage_content(projection)
 
+        # Source patch / track target section
+        self._update_patch_section(projection.target_patch)
+
+    def _on_target_combo_changed(self, component: str, index: int) -> None:
+        combo = (
+            self._video_target_combo if component == "video" else self._audio_target_combo
+        )
+        if index < 0:
+            return
+        track_id = combo.itemData(index)
+        if isinstance(track_id, str) and track_id:
+            self.patch_target_changed.emit(component, track_id)
+
+    def _on_stream_combo_changed(self, component: str, index: int) -> None:
+        combo = (
+            self._video_stream_combo if component == "video" else self._audio_stream_combo
+        )
+        if index < 0:
+            return
+        stream_id = combo.itemData(index)
+        if isinstance(stream_id, str) and stream_id:
+            self.patch_stream_changed.emit(component, stream_id)
+
+    def _update_patch_section(
+        self, projection: SourcePatchProjection | None
+    ) -> None:
+        if projection is None:
+            self._target_option_signature = ()
+            self._clear_target_row()
+            self._populate_target_combo(self._video_target_combo, (), None)
+            self._populate_target_combo(self._audio_target_combo, (), None)
+            self._populate_stream_combo(self._video_stream_combo, (), None, False)
+            self._populate_stream_combo(self._audio_stream_combo, (), None, False)
+            with QSignalBlocker(self._video_patch_button):
+                self._video_patch_button.setChecked(False)
+            with QSignalBlocker(self._audio_patch_button):
+                self._audio_patch_button.setChecked(False)
+            self._video_patch_button.setEnabled(False)
+            self._audio_patch_button.setEnabled(False)
+            self._video_target_combo.setEnabled(False)
+            self._audio_target_combo.setEnabled(False)
+            self._patch_hint_label.setVisible(False)
+            return
+
+        self._rebuild_target_row(projection)
+        with QSignalBlocker(self._video_patch_button):
+            self._video_patch_button.setChecked(projection.video_patch_enabled)
+        with QSignalBlocker(self._audio_patch_button):
+            self._audio_patch_button.setChecked(projection.audio_patch_enabled)
+
+        video_options = tuple(
+            option for option in projection.track_options if option.kind == "video"
+        )
+        audio_options = tuple(
+            option for option in projection.track_options if option.kind == "audio"
+        )
+        self._populate_target_combo(
+            self._video_target_combo, video_options, projection.video_target_track_id
+        )
+        self._populate_target_combo(
+            self._audio_target_combo, audio_options, projection.audio_target_track_id
+        )
+        self._populate_stream_combo(
+            self._video_stream_combo,
+            projection.video_stream_options,
+            projection.video_stream_id,
+            enabled=projection.video_patch_enabled,
+        )
+        self._populate_stream_combo(
+            self._audio_stream_combo,
+            projection.audio_stream_options,
+            projection.audio_stream_id,
+            enabled=projection.audio_patch_enabled,
+        )
+        self._video_target_combo.setEnabled(projection.video_patch_enabled)
+        self._audio_target_combo.setEnabled(projection.audio_patch_enabled)
+        self._video_patch_button.setEnabled(bool(video_options))
+        self._audio_patch_button.setEnabled(bool(audio_options))
+
+        first_blocker = projection.blockers[0] if projection.blockers else None
+        if first_blocker is not None:
+            message, recovery = self._translate_patch_blocker(first_blocker)
+            text = f"{message} — {recovery}" if recovery else message
+            self._patch_hint_label.setText(text)
+            self._patch_hint_label.setVisible(True)
+        else:
+            self._patch_hint_label.setVisible(False)
+
+    def _translate_patch_blocker(self, blocker: Any) -> tuple[str, str]:
+        """Map a structured blocker to localized, non-color feedback (TE-REQ-019)."""
+        translations = {
+            "stale_revision": (
+                self.tr("The project changed since this target/patch action started"),
+                self.tr("Re-read the current project and try again"),
+            ),
+            "source_not_ready": (
+                self.tr("The source component is not ready for placement"),
+                self.tr("Resolve the media observation or relink the asset first"),
+            ),
+            "component_unavailable": (
+                self.tr("The source has no confirmed component of this kind"),
+                self.tr("Confirm or reselect the asset streams first"),
+            ),
+            "stream_ambiguous": (
+                self.tr("Several source streams match this component"),
+                self.tr("Choose the stream explicitly in the Source Monitor"),
+            ),
+            "source_range_unavailable": (
+                self.tr("No unique common source range for the patched components"),
+                self.tr("Set an explicit range in the Source Monitor first"),
+            ),
+            "patch_disabled": (
+                self.tr("No source component is patched for placement"),
+                self.tr("Enable the video or audio source patch"),
+            ),
+            "patch_target_missing": (
+                self.tr("The enabled patch has no target track"),
+                self.tr("Choose a compatible target track for the patch"),
+            ),
+            "no_compatible_target": (
+                self.tr("There is no compatible target track"),
+                self.tr("Create or select a compatible video/audio track"),
+            ),
+            "target_not_found": (
+                self.tr("The patched target track no longer exists"),
+                self.tr("Choose an existing compatible target track"),
+            ),
+            "target_locked": (
+                self.tr("The patched target track is locked"),
+                self.tr("Unlock the target track or choose another target"),
+            ),
+        }
+        return translations.get(blocker.code, (blocker.message, blocker.recovery))
+
+    def _rebuild_target_row(self, projection: SourcePatchProjection) -> None:
+        signature = tuple(
+            (option.track_id, option.name, option.kind, option.locked, option.ordinal)
+            for option in projection.track_options
+        )
+        if signature != self._target_option_signature:
+            self._clear_target_row()
+            self._target_option_signature = signature
+            for option in projection.track_options:
+                button = QPushButton(option.name or option.track_id, self._target_row)
+                button.setObjectName(f"movix-source-track-target-{option.track_id}")
+                button.setAccessibleName(
+                    self.tr("Track target: {name}").format(
+                        name=option.name or option.track_id
+                    )
+                )
+                button.setToolTip(
+                    self.tr("Track target: {name}").format(
+                        name=option.name or option.track_id
+                    )
+                )
+                button.setCheckable(True)
+                button.setEnabled(not option.locked)
+                button.toggled.connect(
+                    lambda checked, kind=option.kind, track_id=option.track_id: (
+                        self.track_target_toggled.emit(kind, track_id)
+                    )
+                )
+                self._target_buttons[option.track_id] = button
+                self._target_row_layout.insertWidget(
+                    self._target_row_layout.count() - 1, button
+                )
+
+        for option in projection.track_options:
+            button = self._target_buttons.get(option.track_id)
+            if button is None:
+                continue
+            with QSignalBlocker(button):
+                button.setChecked(option.is_target)
+            button.setEnabled(not option.locked)
+            button.setProperty("target", option.is_target)
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def _populate_target_combo(
+        self,
+        combo: QComboBox,
+        options: tuple[Any, ...],
+        current_track_id: str | None,
+    ) -> None:
+        with QSignalBlocker(combo):
+            combo.clear()
+            if not options:
+                combo.addItem(self.tr("No compatible track"), None)
+                combo.setCurrentIndex(0)
+                return
+            combo.addItem(self.tr("Choose target..."), None)
+            selected_index = 0
+            for option in options:
+                label = option.name or option.track_id
+                if option.locked:
+                    label = self.tr("{name} (locked)").format(name=label)
+                combo.addItem(label, option.track_id)
+                if option.track_id == current_track_id:
+                    selected_index = combo.count() - 1
+            combo.setCurrentIndex(selected_index)
+
+    def _populate_stream_combo(
+        self,
+        combo: QComboBox,
+        options: tuple[Any, ...],
+        current_stream_id: str | None,
+        enabled: bool,
+    ) -> None:
+        with QSignalBlocker(combo):
+            combo.clear()
+            if len(options) <= 1:
+                combo.setVisible(False)
+                return
+            combo.setVisible(True)
+            combo.setEnabled(enabled)
+            combo.addItem(self.tr("Select stream..."), None)
+            selected_index = 0
+            for option in options:
+                label = option.name or option.stream_id
+                combo.addItem(label, option.stream_id)
+                if option.stream_id == current_stream_id:
+                    selected_index = combo.count() - 1
+            combo.setCurrentIndex(selected_index)
+
+    def _clear_target_row(self) -> None:
+        for button in self._target_buttons.values():
+            self._target_row_layout.removeWidget(button)
+            button.deleteLater()
+        self._target_buttons.clear()
+
     def _translate_hint(self, hint: str) -> str:
         hints = {
             "In point must be before out point": self.tr(
@@ -494,6 +825,8 @@ class SourceMonitorPanel(QWidget):
         self._mark_in_button.setEnabled(False)
         self._mark_out_button.setEnabled(False)
         self._clear_range_button.setEnabled(False)
+
+        self._update_patch_section(None)
 
     def _update_media_badge(self, status: str) -> None:
         status_labels = {

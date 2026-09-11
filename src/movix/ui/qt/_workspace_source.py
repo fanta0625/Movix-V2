@@ -45,6 +45,13 @@ from movix.app.source_range import (
     SourceRange,
     SourceRangeSession,
 )
+from movix.app.target_patch import (
+    PatchComponent,
+    SourceAvailability,
+    SourceComponent,
+    TargetPatchSession,
+    TargetTrackView,
+)
 from movix.core import (
     Asset,
     AudioStream,
@@ -53,6 +60,8 @@ from movix.core import (
     LocalSemanticMediaTarget,
     Project,
     Time,
+    TimeRange,
+    TrackKind,
     VideoDisplayTransform,
     VideoStream,
 )
@@ -240,6 +249,26 @@ def _resolve_video_frame_times(stream: VideoStream) -> tuple[Time, ...]:
     return tuple(times)
 
 
+def _common_presentation_range(
+    streams: tuple[VideoStream | AudioStream, ...],
+) -> TimeRange | None:
+    """Return the unique common presentation range across the given streams."""
+    starts: list[Time] = []
+    ends: list[Time] = []
+    for stream in streams:
+        if stream.duration is None:
+            return None
+        starts.append(stream.presentation_offset)
+        ends.append(stream.presentation_offset + stream.duration)
+    if not starts:
+        return None
+    start = max(starts)
+    end = min(ends)
+    if end <= start:
+        return None
+    return TimeRange.from_start_end(start, end)
+
+
 class _WorkspaceSourceRuntime(QObject):
     """Private runtime coordinating Source Monitor for one Workspace tab.
 
@@ -278,6 +307,7 @@ class _WorkspaceSourceRuntime(QObject):
         self._range_session = (
             range_session if range_session is not None else SourceRangeSession()
         )
+        self._target_patch = TargetPatchSession()
         self._playback_arbiter = playback_arbiter
         self._observation_owner = observation_owner
 
@@ -286,7 +316,9 @@ class _WorkspaceSourceRuntime(QObject):
         self._coordinator: SourcePlaybackCoordinator | None = None
 
         self._adapter = SourceMonitorAdapter(
-            range_session=self._range_session, parent=self
+            range_session=self._range_session,
+            target_patch_session=self._target_patch,
+            parent=self,
         )
         self._panel.attach_adapter(self._adapter)
 
@@ -325,6 +357,10 @@ class _WorkspaceSourceRuntime(QObject):
     @property
     def coordinator(self) -> SourcePlaybackCoordinator | None:
         return self._coordinator
+
+    @property
+    def target_patch(self) -> TargetPatchSession:
+        return self._target_patch
 
     def _on_arbiter_pause(self) -> None:
         """Called by PlaybackExclusionArbiter when Program Monitor starts playback."""
@@ -382,6 +418,164 @@ class _WorkspaceSourceRuntime(QObject):
             SourceMediaStatus.EMPTY,
         }:
             self._dispatch_decode_request(self._coordinator.state.position)
+
+        # 6. Refresh the session-only target/patch context and apply defaults.
+        self.refresh_target_patch()
+
+    # ------------------------------------------------------------------
+    # Source patch / track target session state
+    # ------------------------------------------------------------------
+    def refresh_project(self, project: Project) -> None:
+        """Replace the cached Project view after a committed Project mutation."""
+        if self._closed:
+            return
+        self._project = project
+        if self._current_asset is not None:
+            fresh = next(
+                (asset for asset in project.assets if asset.id == self._current_asset.id),
+                None,
+            )
+            if fresh is not None:
+                self._current_asset = fresh
+        self.refresh_target_patch()
+
+    def refresh_target_patch(self) -> None:
+        """Rebuild the session target/patch context from fresh source+project state."""
+        if self._closed:
+            return
+        asset = self._current_asset
+        if asset is None:
+            self._adapter.set_target_patch_context(None)
+            return
+        availability = self._build_availability(asset)
+        tracks = self._target_track_views()
+        self._adapter.set_target_patch_context(availability, tracks)
+        self._adapter.apply_default_source_patches()
+
+    def _target_track_views(self) -> tuple[TargetTrackView, ...]:
+        views: list[TargetTrackView] = []
+        for ordinal, track in enumerate(self._project.timeline.tracks):
+            if track.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
+                continue
+            views.append(
+                TargetTrackView(
+                    track_id=track.id,
+                    kind=track.kind,
+                    ordinal=ordinal,
+                    locked=track.locked,
+                    name=track.name,
+                )
+            )
+        return tuple(views)
+
+    def _build_availability(self, asset: Asset) -> SourceAvailability:
+        ready = self._evaluate_media_status(asset) not in {
+            SourceMediaStatus.EMPTY,
+            SourceMediaStatus.OFFLINE,
+            SourceMediaStatus.CHANGED,
+            SourceMediaStatus.UNBOUND,
+            SourceMediaStatus.UNSUPPORTED,
+            SourceMediaStatus.BINDING_MISMATCH,
+            SourceMediaStatus.DECODE_FAILURE,
+        }
+        confirmed = tuple(
+            stream
+            for stream in asset.streams
+            if stream.id in asset.confirmed_stream_ids
+        )
+        videos = tuple(s for s in confirmed if isinstance(s, VideoStream))
+        audios = tuple(s for s in confirmed if isinstance(s, AudioStream))
+        current_id = (
+            self._current_stream.id if self._current_stream is not None else None
+        )
+
+        components: list[SourceComponent] = []
+        stream_ranges_list: list[tuple[str, TimeRange]] = []
+        for s in confirmed:
+            if s.duration is not None:
+                stream_ranges_list.append(
+                    (
+                        s.id,
+                        TimeRange.from_start_end(
+                            s.presentation_offset,
+                            s.presentation_offset + s.duration,
+                        ),
+                    )
+                )
+
+        if videos:
+            video_ids = tuple(stream.id for stream in videos)
+            existing_patch = self._target_patch.patch(asset.id, PatchComponent.VIDEO)
+            selected = (
+                existing_patch.stream_id
+                if (existing_patch is not None and existing_patch.stream_id in video_ids)
+                else (current_id if current_id in video_ids else None)
+            )
+            components.append(
+                SourceComponent(PatchComponent.VIDEO, video_ids, selected, ready)
+            )
+        if audios:
+            audio_ids = tuple(stream.id for stream in audios)
+            existing_patch = self._target_patch.patch(asset.id, PatchComponent.AUDIO)
+            selected = (
+                existing_patch.stream_id
+                if (existing_patch is not None and existing_patch.stream_id in audio_ids)
+                else (current_id if current_id in audio_ids else None)
+            )
+            components.append(
+                SourceComponent(PatchComponent.AUDIO, audio_ids, selected, ready)
+            )
+
+        # Collect streams strictly for currently enabled patches (TE-REQ-021A, TE-REQ-047)
+        enabled_streams: list[VideoStream | AudioStream] = []
+        has_explicit_patches = False
+        for comp, stream_group in (
+            (PatchComponent.VIDEO, videos),
+            (PatchComponent.AUDIO, audios),
+        ):
+            p = self._target_patch.patch(asset.id, comp)
+            if p is not None:
+                has_explicit_patches = True
+                if p.enabled:
+                    target_stream_id = p.stream_id or (
+                        stream_group[0].id if len(stream_group) == 1 else None
+                    )
+                    if target_stream_id is not None:
+                        matched = next(
+                            (s for s in stream_group if s.id == target_stream_id),
+                            None,
+                        )
+                        if matched is not None:
+                            enabled_streams.append(matched)
+
+        if has_explicit_patches:
+            calc_streams = tuple(enabled_streams)
+        else:
+            # Initial evaluation before patches exist: TE-REQ-021A defaults
+            if any(len(s_group) > 1 for s_group in (videos, audios)):
+                calc_streams = ()
+            else:
+                calc_streams = tuple(s for s in (videos + audios))
+
+        active_source_range = None
+        if self._current_stream is not None:
+            stored = self._range_session.get_range(asset.id, self._current_stream.id)
+            if stored is not None and stored.is_set:
+                active_source_range = stored.time_range
+        if (
+            active_source_range is None
+            and self._adapter._current_range is not None
+            and self._adapter._current_range.is_set
+        ):
+            active_source_range = self._adapter._current_range.time_range
+
+        return SourceAvailability(
+            asset_id=asset.id,
+            components=tuple(components),
+            common_range=_common_presentation_range(calc_streams),
+            source_range=active_source_range,
+            stream_ranges=tuple(stream_ranges_list),
+        )
 
     def _evaluate_media_status(self, asset: Asset) -> str:
         """Evaluate observation against project expected baseline for asset."""
@@ -530,6 +724,8 @@ class _WorkspaceSourceRuntime(QObject):
             is_compatible=compatible,
             baseline_unchanged=not baseline_changed,
         )
+        if not (compatible and not baseline_changed):
+            self._target_patch.invalidate_for_asset(asset_id)
 
         if self._current_asset is not None and self._current_asset.id == asset_id:
             asset = next((a for a in self._project.assets if a.id == asset_id), None)
@@ -544,6 +740,7 @@ class _WorkspaceSourceRuntime(QObject):
     def on_media_replaced(self, asset_id: str) -> None:
         """Respond to asset Replace: range is invalidated and cleared per PM-REQ-049/082."""
         self._range_session.handle_replace(asset_id)
+        self._target_patch.invalidate_for_asset(asset_id)
         if self._current_asset is not None and self._current_asset.id == asset_id:
             self._adapter.invalidate_media()
             asset = next((a for a in self._project.assets if a.id == asset_id), None)
@@ -558,6 +755,7 @@ class _WorkspaceSourceRuntime(QObject):
     def on_media_reselected(self, asset_id: str) -> None:
         """Respond to Stream Reselect: range is invalidated and cleared per PM-REQ-049/082."""
         self._range_session.handle_stream_reselect(asset_id)
+        self._target_patch.invalidate_for_asset(asset_id)
         if self._current_asset is not None and self._current_asset.id == asset_id:
             self._adapter.invalidate_media()
             asset = next((a for a in self._project.assets if a.id == asset_id), None)
@@ -577,6 +775,7 @@ class _WorkspaceSourceRuntime(QObject):
         if self._current_asset is not None and self._current_asset.id == asset_id:
             status = self._evaluate_media_status(self._current_asset)
             self._adapter.set_media_status(status)
+            self.refresh_target_patch()
 
     # -------------------------------------------------------------------------
     # Tab lifecycle
@@ -599,5 +798,6 @@ class _WorkspaceSourceRuntime(QObject):
         self._cancel_all_decode_tasks()
         self._thread_pool.waitForDone(-1)
         self._playback_arbiter.unregister_source()
+        self._target_patch.clear_all()
         self._adapter.close()
         self._panel.detach_adapter()

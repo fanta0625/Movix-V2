@@ -123,6 +123,88 @@ def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
         fallback_owner.close()
 
 
+def test_source_patch_and_target_strings_use_zh_catalogue_and_keep_source_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "SourceMonitorPanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Track targets") == "轨道目标"
+        assert QCoreApplication.translate(context, "Video source patch") == "视频源补丁"
+        assert (
+            QCoreApplication.translate(context, "Video patch target track")
+            == "视频补丁目标轨道"
+        )
+        assert QCoreApplication.translate(context, "Audio source patch") == "音频源补丁"
+        assert (
+            QCoreApplication.translate(context, "Audio patch target track")
+            == "音频补丁目标轨道"
+        )
+        assert QCoreApplication.translate(context, "Video source stream") == "视频源流"
+        assert QCoreApplication.translate(context, "Audio source stream") == "音频源流"
+        assert QCoreApplication.translate(context, "Source patch feedback") == "源补丁反馈"
+        assert QCoreApplication.translate(context, "No compatible track") == "无兼容轨道"
+        assert QCoreApplication.translate(context, "Choose target...") == "选择目标轨道..."
+        assert QCoreApplication.translate(context, "Select stream...") == "选择流..."
+        assert (
+            QCoreApplication.translate(
+                context, "Several source streams match this component"
+            )
+            == "存在多条匹配此分量的源流"
+        )
+        assert (
+            QCoreApplication.translate(
+                context, "Choose the stream explicitly in the Source Monitor"
+            )
+            == "请在源监视器中明确选择流"
+        )
+        assert (
+            QCoreApplication.translate(
+                context, "The patched target track is locked"
+            )
+            == "补丁目标轨道已被锁定"
+        )
+        assert (
+            QCoreApplication.translate(
+                context, "Unlock the target track or choose another target"
+            )
+            == "请解锁目标轨道或选择其他目标"
+        )
+        assert (
+            QCoreApplication.translate(
+                context, "No unique common source range for the patched components"
+            )
+            == "已补丁分量无唯一共同源范围"
+        )
+        assert (
+            QCoreApplication.translate(
+                context, "Set an explicit range in the Source Monitor first"
+            )
+            == "请先在源监视器中设置明确范围"
+        )
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert (
+            QCoreApplication.translate(context, "Track targets")
+            == "Track targets"
+        )
+        assert (
+            QCoreApplication.translate(context, "Video source patch")
+            == "Video source patch"
+        )
+        assert (
+            QCoreApplication.translate(context, "Audio patch target track")
+            == "Audio patch target track"
+        )
+    finally:
+        fallback_owner.close()
+
+
 def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
     qt_application: object,
 ) -> None:

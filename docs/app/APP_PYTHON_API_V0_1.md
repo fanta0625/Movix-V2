@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的152个唯一名称；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的164个唯一名称；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -56,7 +56,15 @@ Owner module：`movix.app.workspace`。
 | `movix.app.media_replace` | `MediaReplaceCheck`, `MediaReplaceReasonCode`, `evaluate_media_replace_candidate` | [Media Baseline](../media/EXPECTED_MEDIA_BASELINE_V0_1.md) §18，`tests/app/test_media_replace_product.py` |
 | `movix.app.media_reselect` | `MediaStreamReselectCheck`, `MediaStreamReselectReasonCode`, `MediaStreamSelection`, `evaluate_media_stream_reselect_candidate` | [Media Baseline](../media/EXPECTED_MEDIA_BASELINE_V0_1.md) §18，`tests/app/test_media_reselect_product.py` |
 
-### 2.6 Child lifecycle ports（2）
+### 2.9 Per-tab source patch / track target session（10）
+
+| Owner module | 当前公共名称 | 详细 Contract / 测试 |
+| --- | --- | --- |
+| `movix.app.target_patch` | `PatchComponent`, `SourceAvailability`, `SourceComponent`, `SourcePatch`, `TargetPatchBlocker`, `TargetPatchBlockerCode`, `TargetPatchEvaluation`, `TargetPatchSession`, `TargetTrackView`, `TrackTargetState` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28，`tests/app/test_target_patch.py`，`tests/ui/test_qt_source_patch_track_target_semantic.py` |
+
+每个目标/补丁状态对象都是当前标签的 session-only 值，不进入 Project JSON、history、dirty 或 revision，也不建立第二 Project command bus。`TargetPatchSession` 由每个 Workspace 标签的 Source runtime 唯一拥有。
+
+### 2.10 Child lifecycle ports（2）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
@@ -64,13 +72,13 @@ Owner module：`movix.app.workspace`。
 
 两个现有公共Protocol保留代码中的`Document`前缀；名称本身不恢复旧`DocumentSession` authority，也不建立兼容Router、fallback或第二lifecycle owner。
 
-### 2.7 Deterministic playback fakes（4）
+### 2.11 Deterministic playback fakes（4）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
 | `movix.app.playback_fakes` | `FakeAudioDecoder`, `FakeAudioDevice`, `FakePlaybackClock`, `FakeVideoDecoder` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，playback 契约测试 |
 
-### 2.8 Preview Program preflight（2）
+### 2.12 Preview Program preflight（2）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
