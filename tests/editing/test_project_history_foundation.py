@@ -920,7 +920,7 @@ def test_foundation_defines_no_published_project_or_history_owner() -> None:
     assert not hasattr(foundation, "ProjectEditSession")
     assert not hasattr(foundation, "PublishedProjectState")
     assert not hasattr(PreparedProjectCommit, "commit")
-    assert len(editing.__all__) == 29
+    assert len(editing.__all__) == 30
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectHistoryEntry",

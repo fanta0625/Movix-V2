@@ -16,6 +16,7 @@ from movix.core import (
     ProgramSettings,
     ProjectFormatError,
     Time,
+    TimeRange,
     TrackKind,
 )
 from movix.editing import (
@@ -188,6 +189,7 @@ class CommandId(str, Enum):
     EDIT_SET_TRACK_LOCK = "edit.set_track_lock"
     EDIT_SET_TRACK_SYNC_LOCK = "edit.set_track_sync_lock"
     EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"
+    EDIT_APPEND = "edit.append"
     VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"
     VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"
     VIEW_TIMELINE_ZOOM_RESET = "view.timeline_zoom_reset"
@@ -683,6 +685,48 @@ class SetTrackSyncLockCommandPayload:
     def __post_init__(self) -> None:
         _identity(self.track_id, "track_id")
         _strict_bool(self.sync_locked, "sync_locked")
+
+
+@dataclass(frozen=True, slots=True)
+class AppendCommandPayload:
+    asset_id: str
+    source_range: TimeRange
+    video_track_id: str | None = None
+    video_stream_id: str | None = None
+    audio_track_id: str | None = None
+    audio_stream_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _identity(self.asset_id, "asset_id")
+        if not isinstance(self.source_range, TimeRange):
+            raise TypeError("source_range must be a TimeRange")
+        if self.source_range.start < Time.zero():
+            raise ValueError("source_range start must be non-negative")
+        if self.source_range.duration <= Time.zero():
+            raise ValueError("source_range duration must be positive")
+
+        has_v = self.video_track_id is not None or self.video_stream_id is not None
+        has_a = self.audio_track_id is not None or self.audio_stream_id is not None
+        if not has_v and not has_a:
+            raise ValueError(
+                "AppendCommandPayload requires at least one video or audio component"
+            )
+
+        if (self.video_track_id is None) != (self.video_stream_id is None):
+            raise ValueError(
+                "video_track_id and video_stream_id must both be provided or both be None"
+            )
+        if (self.audio_track_id is None) != (self.audio_stream_id is None):
+            raise ValueError(
+                "audio_track_id and audio_stream_id must both be provided or both be None"
+            )
+
+        if self.video_track_id is not None:
+            _identity(self.video_track_id, "video_track_id")
+            _identity(self.video_stream_id, "video_stream_id")
+        if self.audio_track_id is not None:
+            _identity(self.audio_track_id, "audio_track_id")
+            _identity(self.audio_stream_id, "audio_stream_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1392,6 +1436,20 @@ _COMMAND_DEFINITIONS = (
     ),
     _definition(CommandId.EDIT_APPLY_PROGRAM_SETTINGS, _C, None, _LOCAL, (ProgramSettings,), _NO_RESUME, "editing.replace_program_settings", (_T, _P), _PRODUCT, "program_settings_apply", "edit", "project_edit"),
     _definition(
+        CommandId.EDIT_APPEND,
+        _C,
+        None,
+        _LOCAL,
+        (AppendCommandPayload,),
+        _NO_RESUME,
+        "editing.append",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_append",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
         CommandId.VIEW_TIMELINE_ZOOM_IN,
         _F,
         FocusScope.TIMELINE,
@@ -1469,7 +1527,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 41
+    or len(_COMMAND_REGISTRY) != 42
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -3269,6 +3327,32 @@ class WorkspaceCommandRouter:
                 )
             )
             return self._program_settings_edit_result(origin, result, a, b)
+        if invocation.command_id is CommandId.EDIT_APPEND:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Append command requires an exact target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, AppendCommandPayload):
+                raise AssertionError(
+                    "Append command payload gate accepted an invalid value"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            coordinator = TimelineEditCoordinator(project_session=session)
+            expected = b_projection.session.editing.version
+            result = coordinator.append(
+                asset_id=payload.asset_id,
+                source_range=payload.source_range,
+                video_track_id=payload.video_track_id,
+                video_stream_id=payload.video_stream_id,
+                audio_track_id=payload.audio_track_id,
+                audio_stream_id=payload.audio_stream_id,
+                expected=expected,
+            )
+            return self._project_edit_result(origin, result)
         if invocation.command_id in {
             CommandId.PLAYBACK_TOGGLE,
             CommandId.PLAYBACK_BEGIN,
@@ -5117,6 +5201,7 @@ __all__ = [
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
     "AddTrackCommandPayload",
+    "AppendCommandPayload",
     "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",

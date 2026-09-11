@@ -67,8 +67,11 @@ from movix.app import (
     RemoveTrackCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
+    SelectionSummary,
     SetTrackLockCommandPayload,
     SetTrackSyncLockCommandPayload,
+    TargetPatchBlocker,
+    TargetPatchBlockerCode,
     SaveWorkspaceProjectAsRequest,
     SaveWorkspaceProjectRequest,
     SwitchCurrentTabRequest,
@@ -474,6 +477,7 @@ class WorkspaceWindow(QMainWindow):
 
         self._actions: dict[str, QAction] = {}
         self._action_commands: dict[str, CommandId] = {}
+        self._pending_append_tokens: dict[str, object] = {}
         self._build_actions()
         self._welcome_page = _WelcomePage(
             self._actions["new"],
@@ -1523,6 +1527,7 @@ class WorkspaceWindow(QMainWindow):
                             runtime.preview_runtime
                         )
                     self._tabs_by_id.pop(tab_id, None)
+                    self._pending_append_tokens.pop(tab_id, None)
                     self._timeline_drag_owner.retire(
                         tab_id=runtime.tab_id,
                         session_id=runtime.session_id,
@@ -1801,6 +1806,7 @@ class WorkspaceWindow(QMainWindow):
             panel=source_panel,
             playback_arbiter=playback_arbiter,
             observation_owner=self._workspace.media_observation_owner,
+            session=session_owner,
             parent=page,
         )
         workspace_layout = _WorkspaceLayout(
@@ -1861,6 +1867,18 @@ class WorkspaceWindow(QMainWindow):
             lambda asset_id, owned_runtime=runtime: self._reselect_media_streams(
                 owned_runtime,
                 asset_id,
+            )
+        )
+        source_panel.append_requested.connect(
+            lambda owned_runtime=runtime: self._dispatch_append(
+                owned_runtime,
+            )
+        )
+        source_runtime.append_admission.connect(
+            lambda token, evaluation, owned_runtime=runtime: self._resume_append(
+                owned_runtime,
+                token,
+                evaluation,
             )
         )
         self._command_router._remember_diagnostic_target(self._target_for_tab(tab))
@@ -2488,7 +2506,13 @@ class WorkspaceWindow(QMainWindow):
             return outcome.succeeded
         if (
             result.status is CommandResultStatus.EXECUTED
-            and result.origin.command_id is CommandId.EDIT_DELETE
+            and result.origin.command_id
+            in (
+                CommandId.EDIT_DELETE,
+                CommandId.EDIT_UNDO,
+                CommandId.EDIT_REDO,
+                CommandId.EDIT_REMOVE_TRACK,
+            )
         ):
             target = result.origin.target
             runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
@@ -3076,6 +3100,150 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         self._accept_command_result(result)
+        return result
+
+    def _dispatch_append(
+        self,
+        runtime: _TabRuntime,
+    ) -> WorkspaceCommandResult | None:
+        """Start one async fresh-admission Append continuation for this tab."""
+        source_runtime = runtime.source_runtime
+        if source_runtime is None or source_runtime.current_asset is None:
+            return None
+
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+
+        # A new request supersedes any earlier in-flight admission.
+        source_runtime.cancel_append_admission()
+        self._pending_append_tokens.pop(runtime.tab_id, None)
+
+        token = source_runtime.begin_append_admission()
+        if token is None:
+            return None
+        self._pending_append_tokens[runtime.tab_id] = token
+        return None
+
+    def _resume_append(
+        self,
+        runtime: _TabRuntime,
+        token: object,
+        evaluation: object,
+    ) -> WorkspaceCommandResult | None:
+        """Resume one Append attempt after owner-issued fresh evidence returns."""
+        expected = self._pending_append_tokens.get(runtime.tab_id)
+        if expected is None or expected != token:
+            return None
+        self._pending_append_tokens.pop(runtime.tab_id, None)
+
+        source_runtime = runtime.source_runtime
+        if source_runtime is None or self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+
+        # Re-validate tab/session/runtime/project/source-context correlation.
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if (
+            tab is None
+            or tab.session_id != token.session_id
+            or tab.runtime_id != token.runtime_id
+            or tab.runtime_generation != token.runtime_generation
+            or tab.project_revision != token.project_revision
+        ):
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+            context = session._observe_source_context()
+        except (RuntimeError, ValueError):
+            return None
+        if (
+            context.source_context_id != token.source_context_id
+            or context.source_context_revision != token.source_context_revision
+        ):
+            return None
+        if source_runtime.current_asset is None or (
+            source_runtime.current_asset.id != token.asset_id
+        ):
+            return None
+
+        if evaluation is None or not evaluation.is_ready:
+            blocker = None
+            if evaluation is not None and evaluation.blockers:
+                blocker = evaluation.blockers[0]
+            else:
+                blocker = TargetPatchBlocker.build(
+                    TargetPatchBlockerCode.SOURCE_NOT_READY
+                )
+            source_runtime.show_blocker_hint(blocker)
+            return None
+
+        payload = source_runtime.build_append_payload(evaluation)
+        if payload is None:
+            return None
+
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"append-command-{uuid4().hex}",
+                CommandId.EDIT_APPEND,
+                snapshot.workspace_revision,
+                target=target,
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        if (
+            result.status is CommandResultStatus.EXECUTED
+            and result.project_edit_result is not None
+        ):
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+            edit_res = result.project_edit_result
+            next_undo = edit_res.observation.history.next_undo
+            new_clip_ids = (
+                next_undo.impact_summary if next_undo is not None else ()
+            )
+            if new_clip_ids:
+                primary_clip_id = new_clip_ids[0]
+                runtime.timeline._set_selected_clip_id(primary_clip_id)
+                self._command_router.update_interaction(
+                    target=target,
+                    selected_clip_ids=new_clip_ids,
+                    primary_clip_id=primary_clip_id,
+                    focus_scope=FocusScope.TIMELINE,
+                )
+                self._publish_timeline_render(runtime, tab)
+                proj = session.observe().project
+                primary_clip = proj.timeline.get_item(primary_clip_id)
+                if primary_clip is not None:
+                    runtime.timeline.ensure_time_range_visible(
+                        primary_clip.timeline_range
+                    )
+
+            runtime.timeline._focus_input()
+            source_runtime.refresh_project(session.observe().project)
         return result
 
     def _dispatch_track_header_intent(

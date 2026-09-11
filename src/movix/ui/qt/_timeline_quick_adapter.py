@@ -2931,6 +2931,47 @@ class _TimelineQuickAdapter(QWidget):
             payload,
         )
 
+    def ensure_time_range_visible(self, time_range: TimeRange) -> bool:
+        """Scroll minimally so that time_range is visible, preserving zoom."""
+        envelope = self._input_envelope()
+        layout = self._scrollbar_layout
+        if envelope is None or layout is None:
+            return False
+
+        scale = envelope.viewport.horizontal_scale
+        start_x = Fraction(time_range.start.to_fraction() * scale)
+        end_x = Fraction(time_range.end.to_fraction() * scale)
+        inner_w = Fraction(layout.inner_width)
+        cur_offset_x = envelope.viewport.offset_x
+        max_offset = layout.horizontal_max_offset
+
+        new_offset_x = cur_offset_x
+        if end_x > cur_offset_x + inner_w:
+            if (end_x - start_x) <= inner_w:
+                new_offset_x = end_x - inner_w
+            else:
+                new_offset_x = start_x
+        elif start_x < cur_offset_x:
+            new_offset_x = start_x
+
+        new_offset_x = min(max(Fraction(0), new_offset_x), max_offset)
+        if new_offset_x == cur_offset_x:
+            return True
+
+        framing_inset = self._viewport_framing_inset(envelope)
+        payload = self._viewport_payload_from_qt(
+            offset=(new_offset_x, envelope.viewport.offset_y),
+            logical_viewport_size=(
+                Fraction(layout.inner_width),
+                Fraction(layout.inner_height),
+            ),
+            framing_inset_x=framing_inset,
+            navigation_end_scene_x=layout.navigation_end_scene_x,
+        )
+        if payload is None:
+            return False
+        return self._emit_viewport_proposal(payload, requires_focus=False)
+
     def _viewport_proposal_for_command(
         self,
         command_id: CommandId,

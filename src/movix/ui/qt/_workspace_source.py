@@ -19,6 +19,7 @@ try:
         QObject,
         QRunnable,
         QThreadPool,
+        Qt,
         Signal,
         Slot,
     )
@@ -30,6 +31,7 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.app import AppendCommandPayload
 from movix.app.playback import (
     PlaybackStatus,
 )
@@ -49,6 +51,8 @@ from movix.app.target_patch import (
     PatchComponent,
     SourceAvailability,
     SourceComponent,
+    TargetPatchBlocker,
+    TargetPatchEvaluation,
     TargetPatchSession,
     TargetTrackView,
 )
@@ -66,7 +70,17 @@ from movix.core import (
     VideoStream,
 )
 from movix.media import (
+    AssetMediaObservation,
+    MediaLocationObservation,
+    MediaObservationBatchDelivery,
+    MediaObservationBatchRequest,
+    MediaObservationBatchSubscription,
+    MediaObservationFailure,
+    MediaObservationLifecycle,
     MediaObservationOwner,
+    MediaObservationRequest,
+    MediaObservationScope,
+    MediaUriKind,
 )
 from movix.media.source_pts import SourcePtsNavigator
 
@@ -78,6 +92,26 @@ from .source_monitor_adapter import (
     SourceMonitorProjection,
 )
 from .source_monitor_panel import SourceMonitorPanel
+
+
+class _SourceObservationSignals(QObject):
+    delivery = Signal(object, int)
+    append_delivery = Signal(object, int)
+    append_admission = Signal(object, object)
+
+
+@dataclass(frozen=True, slots=True)
+class AppendAdmissionToken:
+    """Frozen correlation captured when the user clicks Append."""
+
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    asset_id: str
+    project_revision: int
+    source_context_id: str
+    source_context_revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,7 +313,11 @@ class _WorkspaceSourceRuntime(QObject):
     - Dispatches asynchronous video decoding with frozen source identity, epoch,
       and generation, dropping late or stale deliveries safely.
     - Responds to media observation updates and lifecycle (tab switch / close).
+    - Runs the Append fresh-admission probe asynchronously: the GUI thread never
+      blocks on media I/O, and only the queued owner delivery resumes the attempt.
     """
+
+    append_admission = Signal(object, object)
 
     def __init__(
         self,
@@ -293,6 +331,7 @@ class _WorkspaceSourceRuntime(QObject):
         panel: SourceMonitorPanel,
         playback_arbiter: PlaybackExclusionArbiter,
         observation_owner: MediaObservationOwner,
+        session: object,
         range_session: SourceRangeSession | None = None,
         parent: QObject | None = None,
     ) -> None:
@@ -304,12 +343,31 @@ class _WorkspaceSourceRuntime(QObject):
         self._project = project
         self._project_path = project_path
         self._panel = panel
+        self._session = session
         self._range_session = (
             range_session if range_session is not None else SourceRangeSession()
         )
         self._target_patch = TargetPatchSession()
         self._playback_arbiter = playback_arbiter
         self._observation_owner = observation_owner
+
+        self._signals = _SourceObservationSignals(self)
+        self._signals.delivery.connect(
+            self._accept_observation_delivery,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._signals.append_delivery.connect(
+            self._accept_append_delivery,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._observation_generation = 0
+        self._observation_subscription: MediaObservationBatchSubscription | None = None
+        self._current_observation: AssetMediaObservation | None = None
+        self._current_observation_failure: MediaObservationFailure | None = None
+        self._current_observation_checking: bool = False
+        self._append_admission_token: AppendAdmissionToken | None = None
+        self._append_admission_generation = 0
+        self._append_subscription: MediaObservationBatchSubscription | None = None
 
         self._current_asset: Asset | None = None
         self._current_stream: VideoStream | AudioStream | None = None
@@ -377,14 +435,18 @@ class _WorkspaceSourceRuntime(QObject):
         if self._closed:
             return
 
+        self.cancel_append_admission()
         self._current_asset = asset
         self._current_stream = stream
         self._cancel_all_decode_tasks()
 
-        # 1. Determine media observation status
+        # 1. Request owner-issued media observation
+        self._request_observation(asset)
+
+        # 2. Determine initial media observation status
         status = self._evaluate_media_status(asset)
 
-        # 2. Build navigator
+        # 3. Build navigator
         if isinstance(stream, VideoStream):
             try:
                 navigator = SourcePtsNavigator.from_video_stream(stream)
@@ -452,6 +514,68 @@ class _WorkspaceSourceRuntime(QObject):
         self._adapter.set_target_patch_context(availability, tracks)
         self._adapter.apply_default_source_patches()
 
+    def evaluate_target_patch(self) -> TargetPatchEvaluation | None:
+        """Evaluate session target/patch against fresh source and track inputs."""
+        if self._closed or self._current_asset is None:
+            return None
+        availability = self._build_availability(self._current_asset)
+        tracks = self._target_track_views()
+        rev = self._adapter._patch_revision
+        return self._target_patch.evaluate(
+            availability,
+            tracks=tracks,
+            project_revision=rev,
+            expected_revision=rev,
+        )
+
+    def show_blocker_hint(self, blocker: TargetPatchBlocker) -> None:
+        """Forward a structured blocker to the panel hint label."""
+        if not self._closed and self._panel is not None:
+            self._panel.show_blocker(blocker)
+
+    def build_append_payload(
+        self, evaluation: TargetPatchEvaluation
+    ) -> AppendCommandPayload | None:
+        """Translate one ready patch evaluation into the Append command payload.
+
+        The Source runtime owns the patch-to-track/stream mapping, so the Qt
+        composition root never reinterprets source selection or range policy.
+        """
+        if not evaluation.is_ready or evaluation.effective_range is None:
+            return None
+        video_patch = next(
+            (
+                patch
+                for patch in evaluation.patches
+                if patch.component is PatchComponent.VIDEO and patch.enabled
+            ),
+            None,
+        )
+        audio_patch = next(
+            (
+                patch
+                for patch in evaluation.patches
+                if patch.component is PatchComponent.AUDIO and patch.enabled
+            ),
+            None,
+        )
+        return AppendCommandPayload(
+            asset_id=evaluation.asset_id,
+            source_range=evaluation.effective_range,
+            video_track_id=(
+                video_patch.target_track_id if video_patch is not None else None
+            ),
+            video_stream_id=(
+                video_patch.stream_id if video_patch is not None else None
+            ),
+            audio_track_id=(
+                audio_patch.target_track_id if audio_patch is not None else None
+            ),
+            audio_stream_id=(
+                audio_patch.stream_id if audio_patch is not None else None
+            ),
+        )
+
     def _target_track_views(self) -> tuple[TargetTrackView, ...]:
         views: list[TargetTrackView] = []
         for ordinal, track in enumerate(self._project.timeline.tracks):
@@ -469,14 +593,10 @@ class _WorkspaceSourceRuntime(QObject):
         return tuple(views)
 
     def _build_availability(self, asset: Asset) -> SourceAvailability:
-        ready = self._evaluate_media_status(asset) not in {
-            SourceMediaStatus.EMPTY,
-            SourceMediaStatus.OFFLINE,
-            SourceMediaStatus.CHANGED,
-            SourceMediaStatus.UNBOUND,
-            SourceMediaStatus.UNSUPPORTED,
-            SourceMediaStatus.BINDING_MISMATCH,
-            SourceMediaStatus.DECODE_FAILURE,
+        status = self._evaluate_media_status(asset)
+        ready = status in {
+            SourceMediaStatus.MATCH,
+            SourceMediaStatus.UNVERIFIED,
         }
         confirmed = tuple(
             stream
@@ -597,22 +717,15 @@ class _WorkspaceSourceRuntime(QObject):
         except Exception:
             return SourceMediaStatus.OFFLINE
 
-        # Query observation owner cache if present
-        obs = None
-        try:
-            batch = self._observation_owner.current_batch()
-            if batch is not None:
-                obs = batch.deliveries.get(asset.id)
-        except Exception:
-            pass
-
         token, _, _ = _status_for_asset(
             asset,
-            observation=obs,
-            failure=None,
+            observation=self._current_observation,
+            failure=self._current_observation_failure,
             cancelled=False,
-            checking=False,
+            checking=self._current_observation_checking,
         )
+        if token == "checking":
+            return SourceMediaStatus.EMPTY
         if token in {
             SourceMediaStatus.MATCH,
             SourceMediaStatus.UNVERIFIED,
@@ -624,7 +737,270 @@ class _WorkspaceSourceRuntime(QObject):
             SourceMediaStatus.DECODE_FAILURE,
         }:
             return token
-        return SourceMediaStatus.MATCH
+        return SourceMediaStatus.OFFLINE
+
+    def _observation_scope(self) -> MediaObservationScope:
+        """Build the observation scope from the real per-tab ProjectSession."""
+        context = self._session._observe_source_context()
+        session_observation = self._session.observe()
+        return MediaObservationScope(
+            tab_id=self.tab_id,
+            session_id=self.session_id,
+            runtime_id=self.runtime_id,
+            runtime_generation=self.runtime_generation,
+            project_id=session_observation.project.id,
+            project_revision=(
+                session_observation.editing.version.project_revision
+            ),
+            source_context_id=context.source_context_id,
+            source_context_revision=context.source_context_revision,
+        )
+
+    def _observation_batch_request(
+        self,
+        asset: Asset,
+        target: LocalSemanticMediaTarget,
+    ) -> MediaObservationBatchRequest:
+        request = MediaObservationRequest(
+            asset_id=asset.id,
+            target=target,
+            location=MediaLocationObservation(
+                target.normalized_absolute_path,
+                MediaUriKind.ABSOLUTE_LOCAL,
+                target.resolved_location_key,
+            ),
+            scope=self._observation_scope(),
+        )
+        return MediaObservationBatchRequest(requests=(request,))
+
+    def begin_append_admission(self) -> AppendAdmissionToken | None:
+        """Start the async fresh owner-issued admission probe for one Append.
+
+        Returns the frozen correlation token, or ``None`` when the probe could
+        not be started. The GUI thread never blocks; the queued owner delivery
+        (or an immediate terminal state) resolves the attempt through
+        ``append_admission``.
+        """
+        if self._closed:
+            return None
+        asset = self._current_asset
+        if asset is None:
+            return None
+
+        context = self._session._observe_source_context()
+        session_observation = self._session.observe()
+        token = AppendAdmissionToken(
+            tab_id=self.tab_id,
+            session_id=self.session_id,
+            runtime_id=self.runtime_id,
+            runtime_generation=self.runtime_generation,
+            asset_id=asset.id,
+            project_revision=(
+                session_observation.editing.version.project_revision
+            ),
+            source_context_id=context.source_context_id,
+            source_context_revision=context.source_context_revision,
+        )
+        self._append_admission_token = token
+        self._append_admission_generation += 1
+        generation = self._append_admission_generation
+        self._panel.set_append_pending(True)
+
+        target = asset.semantic_media_target
+        subscribed = False
+        if isinstance(target, LocalSemanticMediaTarget):
+            if local_media_path_from_target(target).is_file():
+                batch_req = self._observation_batch_request(asset, target)
+                try:
+                    subscription = self._observation_owner.subscribe_batch(
+                        batch_req,
+                        lambda delivery, g=generation: (
+                            self._signals.append_delivery.emit(delivery, g)
+                        ),
+                    )
+                    self._append_subscription = subscription
+                    subscribed = True
+                except Exception:
+                    subscribed = False
+        if not subscribed:
+            # No owner I/O can start: resolve now with the current blockers.
+            self._resolve_append_admission()
+        return token
+
+    def cancel_append_admission(self) -> None:
+        """Invalidate and cancel the pending Append admission for this tab.
+
+        Bumps the admission generation so any already-queued owner delivery is
+        permanently dropped, and cancels/stales the probe's own subscription.
+        """
+        if (
+            self._append_admission_token is None
+            and self._append_subscription is None
+        ):
+            return
+        self._append_admission_generation += 1
+        self._append_admission_token = None
+        self._cancel_append_subscription()
+        if not self._closed:
+            self._panel.set_append_pending(False)
+
+    def _cancel_append_subscription(self) -> None:
+        subscription = self._append_subscription
+        self._append_subscription = None
+        if subscription is None:
+            return
+        try:
+            self._observation_owner.mark_batch_stale(subscription)
+            self._observation_owner.cancel_batch(subscription)
+        except Exception:
+            pass
+
+    def append_admission_is_pending(self) -> bool:
+        return self._append_admission_token is not None
+
+    def _resolve_append_admission(self) -> None:
+        """Emit the one Append continuation for the active admission token."""
+        token = self._append_admission_token
+        if token is None:
+            return
+        self._append_admission_token = None
+        if not self._closed:
+            self._panel.set_append_pending(False)
+        evaluation = self.evaluate_target_patch()
+        self.append_admission.emit(token, evaluation)
+
+
+    def _request_observation(self, asset: Asset) -> bool:
+        """Subscribe to owner-issued observation; returns whether I/O started."""
+        self._observation_generation += 1
+        gen = self._observation_generation
+        if self._observation_subscription is not None:
+            try:
+                self._observation_owner.mark_batch_stale(
+                    self._observation_subscription
+                )
+                self._observation_owner.cancel_batch(
+                    self._observation_subscription
+                )
+            except Exception:
+                pass
+            self._observation_subscription = None
+
+        self._current_observation = None
+        self._current_observation_failure = None
+        self._current_observation_checking = True
+
+        target = asset.semantic_media_target
+        if not isinstance(target, LocalSemanticMediaTarget):
+            self._current_observation_checking = False
+            self._adapter.set_media_status(SourceMediaStatus.UNSUPPORTED)
+            self.refresh_target_patch()
+            return False
+
+        path = local_media_path_from_target(target)
+        if not path.is_file():
+            self._current_observation_checking = False
+            self._adapter.set_media_status(SourceMediaStatus.OFFLINE)
+            self.refresh_target_patch()
+            return False
+
+        batch_req = self._observation_batch_request(asset, target)
+        try:
+            sub = self._observation_owner.subscribe_batch(
+                batch_req,
+                lambda delivery, g=gen: self._signals.delivery.emit(
+                    delivery, g
+                ),
+            )
+            self._observation_subscription = sub
+        except Exception:
+            self._current_observation_checking = False
+            self._adapter.set_media_status(SourceMediaStatus.OFFLINE)
+            self.refresh_target_patch()
+            return False
+        return True
+
+    @Slot(object, int)
+    def _accept_observation_delivery(
+        self, delivery: object, generation: int
+    ) -> None:
+        if self._closed or generation != self._observation_generation:
+            return
+        if not isinstance(delivery, MediaObservationBatchDelivery):
+            return
+        if delivery.lifecycle not in (
+            MediaObservationLifecycle.READY,
+            MediaObservationLifecycle.FAILED,
+        ):
+            return
+
+        self._current_observation_checking = False
+        member = None
+        if delivery.members and self._current_asset:
+            for m in delivery.members:
+                if m.request.asset_id == self._current_asset.id:
+                    member = m
+                    break
+        if member is not None:
+            self._current_observation = member.result
+            self._current_observation_failure = member.failure
+        else:
+            self._current_observation = None
+            self._current_observation_failure = None
+
+        if self._current_asset is not None:
+            status = self._evaluate_media_status(self._current_asset)
+            self._adapter.set_media_status(status)
+            self.refresh_target_patch()
+
+    @Slot(object, int)
+    def _accept_append_delivery(self, delivery: object, generation: int) -> None:
+        """Resume one Append admission from its own queued owner delivery.
+
+        The delivery must match the live admission generation, the frozen
+        tab/session/runtime correlation, and the current Asset; anything else
+        (cancelled, superseded, switched, closed) is discarded without touching
+        the published observation, media status, or patch projection.
+        """
+        token = self._append_admission_token
+        if self._closed or token is None:
+            return
+        if generation != self._append_admission_generation:
+            return
+        if not isinstance(delivery, MediaObservationBatchDelivery):
+            return
+        if delivery.lifecycle not in (
+            MediaObservationLifecycle.READY,
+            MediaObservationLifecycle.FAILED,
+        ):
+            return
+        if (
+            token.tab_id != self.tab_id
+            or token.session_id != self.session_id
+            or token.runtime_id != self.runtime_id
+            or token.runtime_generation != self.runtime_generation
+        ):
+            return
+        asset = self._current_asset
+        if asset is None or asset.id != token.asset_id:
+            return
+
+        member = next(
+            (
+                item
+                for item in delivery.members
+                if item.request.asset_id == token.asset_id
+            ),
+            None,
+        )
+        if member is not None:
+            self._current_observation = member.result
+            self._current_observation_failure = member.failure
+            self._current_observation_checking = False
+            status = self._evaluate_media_status(asset)
+            self._adapter.set_media_status(status)
+            self.refresh_target_patch()
+        self._resolve_append_admission()
 
     def _on_seek_requested(self, target: Time) -> None:
         if isinstance(self._current_stream, VideoStream):
@@ -773,9 +1149,7 @@ class _WorkspaceSourceRuntime(QObject):
     def on_media_observation_changed(self, asset_id: str) -> None:
         """Respond to disk observation change for the given asset."""
         if self._current_asset is not None and self._current_asset.id == asset_id:
-            status = self._evaluate_media_status(self._current_asset)
-            self._adapter.set_media_status(status)
-            self.refresh_target_patch()
+            self._request_observation(self._current_asset)
 
     # -------------------------------------------------------------------------
     # Tab lifecycle
@@ -783,18 +1157,40 @@ class _WorkspaceSourceRuntime(QObject):
     def handle_tab_switch_away(self) -> None:
         """Handle user switching to another tab: pauses immediately and drops audio."""
         if not self._closed:
+            self.cancel_append_admission()
             self._adapter.handle_tab_switch_away()
 
     def handle_tab_switch_back(self) -> None:
         """Handle returning to this tab: remains strictly PAUSED per PM-REQ-085."""
-        if not self._closed:
-            self._adapter.handle_tab_switch_back()
+        if self._closed:
+            return
+        self._adapter.handle_tab_switch_back()
+        # Rebuild fresh owner-issued evidence for the current Source after the
+        # cancellation performed on switch-away.
+        if self._current_asset is not None:
+            self._request_observation(self._current_asset)
 
     def close(self) -> None:
         """Teardown this tab's Source runtime, tasks, and arbiter registrations."""
         if self._closed:
             return
         self._closed = True
+        self._append_admission_generation += 1
+        self._append_admission_token = None
+        self._cancel_append_subscription()
+        if self._observation_subscription is not None:
+            try:
+                self._observation_owner.mark_batch_stale(
+                    self._observation_subscription
+                )
+                self._observation_owner.cancel_batch(
+                    self._observation_subscription
+                )
+            except Exception:
+                pass
+            self._observation_subscription = None
+        self._current_observation = None
+        self._current_observation_failure = None
         self._cancel_all_decode_tasks()
         self._thread_pool.waitForDone(-1)
         self._playback_arbiter.unregister_source()

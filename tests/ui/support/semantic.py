@@ -1909,6 +1909,24 @@ class SourceMonitorDriver(QtSemanticDriver):
             description="Source Clear Range button",
         )
 
+    def append_button(self) -> Any:
+        return self._button("movix-source-append")
+
+    def can_append(self) -> bool:
+        return self.append_button().isEnabled()
+
+    def append_pending(self) -> bool:
+        return bool(getattr(self.root, "append_pending", lambda: False)())
+
+    def click_append(self) -> None:
+        button = self.append_button()
+        if not button.isEnabled():
+            raise AssertionError("Cannot click Append: button is disabled")
+        self._click_widget(
+            button,
+            description="Source Append button",
+        )
+
     def drag_scrub_fraction(self, fraction: float) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

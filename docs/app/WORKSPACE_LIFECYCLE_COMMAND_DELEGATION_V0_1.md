@@ -3184,3 +3184,20 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 
 - 自动：`tests/app/test_target_patch.py` 覆盖单 Video/单 Audio patch、linked A/V 默认、多未锁轨不得自动选第一轨、多路 audio 显式 stream identity、multi-target、不兼容/locked/无兼容 target、source 未准备、stale revision、Source In/Out 联动、session 隔离、切换/关闭、no-op、媒体 mutation 与 `__all__` 公共面；`tests/ui/test_qt_source_patch_track_target_semantic.py` 通过真实 QTest 鼠标/键盘/焦点控件驱动 Source Monitor 与 Timeline，覆盖默认 patch、video-only、multi-target 拒绝自动选第一轨与手动 remap、多路音频显式流选择恢复、locked track 阻塞、source 未准备、Source In/Out 标记与清除求值联动、多标签隔离、关闭重开清理以及 Project/history/dirty/revision 不变；`tests/ui/test_qt_translation.py` 覆盖新增控件与 blocker 的 `zh_CN` 语言包及 English fallback。
 - `DEFERRED`（正式 Windows 物理 console）：完整 8 项人工验收用例已归档至 [2026-09-11-source-patch-track-target.md](../../test/人工smoke/2026-09-11-source-patch-track-target.md)，包含 patch 控件位置与状态可辨性、track target 选择与多选取消、Video-only / Audio-only / linked A/V、多流素材明确选择与恢复、locked / unavailable / stale 反馈、多标签隔离、关闭重开 session 清理及控制台无 traceback。正式入口为 `movix` / `movix PATH_TO_PROJECT` / `movix --debug PATH_TO_PROJECT`；offscreen 通过不替代正式 GUI 证据，也不据此关闭 Append/Insert/Overwrite 或完整 Timeline/Media 产品门。
+
+### 28.6 Source → Timeline Append 产品闭环（Accepted，2026-09-12）
+
+本节在 §28.1–§28.5 target/patch 地基上完成 Source → Timeline Append 正式产品闭环：
+- **Command 与 Payload**：新增 `CommandId.EDIT_APPEND = "edit.append"`，携带纯值 `AppendCommandPayload(asset_id, source_range, video_track_id, video_stream_id, audio_track_id, audio_stream_id)`；由 `movix.app` 导出。
+- **用户入口**：Source Monitor 传输区提供正式 Append 按钮（`movix-source-append`，可访问名与 ToolTip 为 `Append to Timeline` / `追加到时间线`），仅在 `TargetPatchSession.evaluate` 判定 `is_ready` 且媒体正常时启用；blocked 时保持禁用并展示结构化恢复提示。
+- **放置规则**：
+  - 追加起点严格为当前 Sequence 节目内容结束时间（`timeline.duration`，空序列为 0）；所有启用分量共享同一起点；playhead、视口或尾部 marker 不改变起点；不自动 ripple、不覆盖已有内容、不自动建轨。
+  - 严格消费当前 `TargetPatchSession`：只放置已启用且明确映射的分量；多选 track target 不复制素材；不按第一流或扩展名猜测分量。
+  - Source range：有显式 In/Out 时严格使用该范围；未标记时使用启用选定流的唯一共同范围；任一分量无法证明范围时整体拒绝。
+  - Video-only / Audio-only 创建对应单 Clip；启用且满足 linked 条件的 V/A 创建两个结构独立 Clip 和一个 `AVClipLink`，Qt Quick 界面渲染为单 composite card。
+  - 正确处理选定 stream 的 presentation offset、duration 与既有 conform 规则（帧率不兼容时自动最近帧 conform）。
+- **事务与历史**：单一 `ProjectSession` 原子提交、推进一次 revision、产生一个 history entry；Undo/Redo 与 Save/Reopen 完整保留 Clip ID、时间、流映射与 link 关系。
+- **Append 提交前 Fresh 准入（异步 continuation）**：点击 Append 时 `_WorkspaceSourceRuntime.begin_append_admission()` 用当前 per-tab `ProjectSession`（`_observe_source_context()` 与 `observe().editing.version.project_revision`）冻结关联 token，把控件置为 pending/disabled，并向 `MediaObservationOwner` 发起一次新的真实批次订阅后立即返回；GUI 线程不阻塞任何媒体 I/O。owner 证据经 Qt queued signal 回到 GUI 线程后，`_resume_append` 重新核验 tab/session/runtime/project revision/source-context/当前 asset，再重新求值 patch；仅 `MATCH`/`UNVERIFIED` 且 patch ready 时用 `build_append_payload` 做一次 Router dispatch，其他状态（pending 未决、probe 失败、文件被替换导致的 `CHANGED`、缺失、unsupported 等）整体拒绝并反馈 `source_not_ready`，不读取素材加载时的旧 observation。Append 探测使用独立的 admission generation/correlation 与独立 owner 订阅：取消（切标签、关闭标签、新的 Append 请求、换源）会立即失效该 generation 并 cancel/stale 该批次，因此已排队的 owner delivery 不会再改动 `_current_observation`、媒体状态或 patch 投影；queued delivery 必须同时通过 token、admission generation、tab/session/runtime correlation 与当前 Asset 校验；切回标签时按现有 Source 生命周期重新请求 fresh observation。该路径无测试专用生产入口。
+- **事务 owner 校验**：`movix.editing.AppendClipsEdit` 在事务内结构化拒绝未列入 `confirmed_stream_ids` 的流与非对应分量的 Track/Stream 角色组合（`TRACK_TYPE_MISMATCH` / `ENTITY_NOT_FOUND`），Project/history/revision/dirty 不变。
+- **会话反馈**：成功后选择本次新增内容（linked pair 以 Video 为 primary）；焦点移交给 Timeline；playhead 保持原位不自动移动；视口做使主要结果可见的最小横向滚动，保持 zoom 不变；Program Monitor 经现有 fresh refresh 自动更新。
+- **失败与取消**：目标不存在、不兼容、locked、collision 或 revision/admission 失效时整体拒绝；Project/history/revision/dirty/selection/playhead/viewport 全部保持提交前状态。

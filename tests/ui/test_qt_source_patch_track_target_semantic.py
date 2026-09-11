@@ -76,6 +76,12 @@ def test_linked_av_default_patch_is_ready(
     _activate_source(window, driver, project)
     source = driver.source_monitor()
 
+    # Default patches derive only after genuine owner-issued admission
+    driver.wait_for(
+        lambda: source.patch_is_ready(),
+        description="default linked A/V patch ready",
+    )
+
     # TE-REQ-021A: single video/audio pair with a common range defaults both on.
     assert source.patch_enabled("video") is True
     assert source.patch_enabled("audio") is True
@@ -98,6 +104,12 @@ def test_audio_only_patch(qapp: QApplication, tmp_path: Path) -> None:
     _activate_source(window, driver, project)
     source = driver.source_monitor()
 
+    # Default patches derive only after genuine owner-issued admission
+    driver.wait_for(
+        lambda: source.patch_enabled("audio"),
+        description="audio default patch enabled",
+    )
+
     assert source.patch_enabled("audio") is True
     assert source.patch_enabled("video") is False
     assert source.patch_is_ready() is True
@@ -117,6 +129,10 @@ def test_video_only_patch_after_disabling_audio(
     driver = WorkspaceDriver(window, application=qapp)
     _activate_source(window, driver, project)
     source = driver.source_monitor()
+    driver.wait_for(
+        lambda: source.patch_enabled("audio"),
+        description="default patches derived after admission",
+    )
 
     assert source.patch_enabled("audio") is True
     source.toggle_source_patch("audio")
@@ -183,6 +199,10 @@ def test_multiple_compatible_audio_targets(
     driver = WorkspaceDriver(window, application=qapp)
     _activate_source(window, driver, project)
     source = driver.source_monitor()
+    driver.wait_for(
+        lambda: source.patch_enabled("audio"),
+        description="audio default patch derived after admission",
+    )
 
     audio_targets = set(_track_options(source, "audio"))
     assert audio_targets == {"multi-audio-a1", "multi-audio-a2"}
@@ -269,12 +289,19 @@ def test_locked_target_reports_structured_blocker(
     driver = WorkspaceDriver(window, application=qapp)
     _activate_source(window, driver, project)
     source = driver.source_monitor()
+    driver.wait_for(
+        lambda: source.patch_is_ready(),
+        description="patch ready after admission",
+    )
     assert source.patch_is_ready() is True
 
     # Lock V1 through the real Timeline track head (index 0).
     timeline = driver.timeline()
     timeline.toggle_track_lock(0)
-    driver.process_events()
+    driver.wait_for(
+        lambda: "target_locked" in source.patch_blocker_codes(),
+        description="locked target blocker",
+    )
 
     assert "target_locked" in source.patch_blocker_codes()
     assert source.patch_is_ready() is False
@@ -282,7 +309,10 @@ def test_locked_target_reports_structured_blocker(
 
     # Unlocking restores readiness without re-entering the patch.
     timeline.toggle_track_lock(0)
-    driver.process_events()
+    driver.wait_for(
+        lambda: source.patch_is_ready(),
+        description="patch ready after unlock",
+    )
     assert source.patch_is_ready() is True
 
     window.close()

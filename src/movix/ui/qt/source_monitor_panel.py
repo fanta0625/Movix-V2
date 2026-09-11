@@ -102,6 +102,7 @@ class SourceMonitorPanel(QWidget):
     mark_in_requested = Signal()
     mark_out_requested = Signal()
     clear_range_requested = Signal()
+    append_requested = Signal()
     retry_requested = Signal()
     patch_toggled = Signal(str, bool)
     patch_target_changed = Signal(str, str)
@@ -252,6 +253,16 @@ class SourceMonitorPanel(QWidget):
         self._clear_range_button.setToolTip(self.tr("Clear In and Out range"))
         self._clear_range_button.clicked.connect(self.clear_range_requested)
         transport_layout.addWidget(self._clear_range_button)
+
+        self._append_button = QPushButton(self.tr("Append"), self)
+        self._append_button.setObjectName("movix-source-append")
+        self._append_button.setAccessibleName(self.tr("Append to Timeline"))
+        self._append_button.setToolTip(self.tr("Append to Timeline"))
+        self._append_button.clicked.connect(self.append_requested)
+        self._append_button.setEnabled(False)
+        transport_layout.addWidget(self._append_button)
+        self._append_pending = False
+        self._append_ready = False
 
         transport_layout.addStretch(1)
 
@@ -498,6 +509,15 @@ class SourceMonitorPanel(QWidget):
         )
         self._clear_range_button.setEnabled(has_active_range)
 
+        can_append = bool(
+            projection.target_patch is not None
+            and projection.target_patch.is_ready
+            and projection.media_status not in BLOCKED_MEDIA_STATUSES
+            and not projection.is_empty
+        )
+        self._append_ready = can_append
+        self._apply_append_enabled()
+
         # Timecode readouts
         tc_text = f"{_format_time(projection.position)} / {_format_time(projection.duration)}"
         self._timecode_label.setText(tc_text)
@@ -616,6 +636,13 @@ class SourceMonitorPanel(QWidget):
             self._patch_hint_label.setVisible(True)
         else:
             self._patch_hint_label.setVisible(False)
+
+    def show_blocker(self, blocker: Any) -> None:
+        """Display a structured blocker in the patch hint label."""
+        message, recovery = self._translate_patch_blocker(blocker)
+        text = f"{message} — {recovery}" if recovery else message
+        self._patch_hint_label.setText(text)
+        self._patch_hint_label.setVisible(True)
 
     def _translate_patch_blocker(self, blocker: Any) -> tuple[str, str]:
         """Map a structured blocker to localized, non-color feedback (TE-REQ-019)."""
@@ -825,8 +852,24 @@ class SourceMonitorPanel(QWidget):
         self._mark_in_button.setEnabled(False)
         self._mark_out_button.setEnabled(False)
         self._clear_range_button.setEnabled(False)
+        self._append_ready = False
+        self._append_button.setEnabled(False)
 
         self._update_patch_section(None)
+
+    def append_pending(self) -> bool:
+        """True while an owner-issued Append admission is outstanding."""
+        return self._append_pending
+
+    def set_append_pending(self, pending: bool) -> None:
+        """Mark one Append admission as in flight and disable the control."""
+        self._append_pending = bool(pending)
+        self._apply_append_enabled()
+
+    def _apply_append_enabled(self) -> None:
+        self._append_button.setEnabled(
+            self._append_ready and not self._append_pending
+        )
 
     def _update_media_badge(self, status: str) -> None:
         status_labels = {

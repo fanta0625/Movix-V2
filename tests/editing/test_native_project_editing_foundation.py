@@ -10,6 +10,7 @@ from movix.core import FrameRate, Time
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
 from movix.editing.project_edits import (
     AddTrackEdit,
+    AppendClipsEdit,
     DeleteClipEdit,
     MoveClipEdit,
     MoveClipsEdit,
@@ -143,4 +144,6 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.SetTrackSyncLockEdit is SetTrackSyncLockEdit
     assert "MoveClipsEdit" in editing.__all__
     assert editing.MoveClipsEdit is MoveClipsEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 29
+    assert "AppendClipsEdit" in editing.__all__
+    assert editing.AppendClipsEdit is AppendClipsEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 30

@@ -2,6 +2,7 @@
 
 from .project_edits import (
     AddTrackEdit,
+    AppendClipsEdit,
     DeleteClipEdit,
     ImportMediaAssetsEdit,
     MoveClipEdit,
@@ -40,6 +41,7 @@ from .project_session import (
 
 __all__ = [
     "AddTrackEdit",
+    "AppendClipsEdit",
     "DeleteClipEdit",
     "ImportMediaAssetsEdit",
     "MoveClipEdit",
