@@ -1741,8 +1741,8 @@ def test_snapshot_algorithm_and_public_surface_are_single_after_cutover() -> Non
     assert "class ProjectSemanticSnapshot" not in text
     assert not (root / "src/movix/editing/_project_semantics.py").exists()
     assert len(core.__all__) == len(set(core.__all__)) == 58
-    assert len(editing.__all__) == len(set(editing.__all__)) == 30
-    assert len(app.__all__) == len(set(app.__all__)) == 165
+    assert len(editing.__all__) == len(set(editing.__all__)) == 31
+    assert len(app.__all__) == len(set(app.__all__)) == 166
     for name in (
         "ProjectSession",
         "ProjectSessionState",

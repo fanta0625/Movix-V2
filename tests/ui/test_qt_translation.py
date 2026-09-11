@@ -184,6 +184,16 @@ def test_source_patch_and_target_strings_use_zh_catalogue_and_keep_source_fallba
             )
             == "请先在源监视器中设置明确范围"
         )
+        assert QCoreApplication.translate(context, "Append") == "追加"
+        assert (
+            QCoreApplication.translate(context, "Append to Timeline")
+            == "追加到时间线"
+        )
+        assert QCoreApplication.translate(context, "Insert") == "插入"
+        assert (
+            QCoreApplication.translate(context, "Insert into Timeline")
+            == "插入到时间线"
+        )
     finally:
         owner.close()
 
@@ -200,6 +210,11 @@ def test_source_patch_and_target_strings_use_zh_catalogue_and_keep_source_fallba
         assert (
             QCoreApplication.translate(context, "Audio patch target track")
             == "Audio patch target track"
+        )
+        assert QCoreApplication.translate(context, "Insert") == "Insert"
+        assert (
+            QCoreApplication.translate(context, "Insert into Timeline")
+            == "Insert into Timeline"
         )
     finally:
         fallback_owner.close()

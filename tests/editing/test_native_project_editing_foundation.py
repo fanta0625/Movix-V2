@@ -12,6 +12,7 @@ from movix.editing.project_edits import (
     AddTrackEdit,
     AppendClipsEdit,
     DeleteClipEdit,
+    InsertClipsEdit,
     MoveClipEdit,
     MoveClipsEdit,
     ProjectEditRequest,
@@ -146,4 +147,6 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.MoveClipsEdit is MoveClipsEdit
     assert "AppendClipsEdit" in editing.__all__
     assert editing.AppendClipsEdit is AppendClipsEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 30
+    assert "InsertClipsEdit" in editing.__all__
+    assert editing.InsertClipsEdit is InsertClipsEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 31

@@ -626,6 +626,336 @@ class _TimelineEditorAlgorithms:
         )
         return LinkedAVClips(link=link, video=video_clip, audio=audio_clip)
 
+    def insert_clips(
+        self,
+        *,
+        at: Time,
+        asset_id: EntityId,
+        source_range: TimeRange,
+        video_track_id: EntityId | None = None,
+        video_stream_id: EntityId | None = None,
+        audio_track_id: EntityId | None = None,
+        audio_stream_id: EntityId | None = None,
+        shift_track_ids: Sequence[EntityId] | None = None,
+        video_clip_id: EntityId | None = None,
+        audio_clip_id: EntityId | None = None,
+        link_id: EntityId | None = None,
+        video_conform: ConformPolicy = ConformPolicy.NONE,
+        video_name: str = "",
+        audio_name: str = "",
+        video_metadata: Metadata | None = None,
+        audio_metadata: Metadata | None = None,
+    ) -> tuple[TimelineItem, ...]:
+        """Atomically insert media clip(s) and shift subsequent items on participating tracks."""
+        if not isinstance(at, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Insertion position at must be a Time",
+                details={"at": repr(at)},
+            )
+        if at < Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Insertion position at must not be negative",
+                details={"at": repr(at)},
+            )
+        if not isinstance(source_range, TimeRange):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Insertion source_range must be a TimeRange",
+                details={"source_range": repr(source_range)},
+            )
+        if source_range.start < Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "source_range start must not be negative",
+                path="source_range",
+                details={"start": repr(source_range.start)},
+            )
+        if source_range.duration <= Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "source_range duration must be positive",
+                path="source_range",
+                details={"duration": repr(source_range.duration)},
+            )
+
+        has_video = video_track_id is not None or video_stream_id is not None
+        has_audio = audio_track_id is not None or audio_stream_id is not None
+        if not has_video and not has_audio:
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "insert_clips requires at least one video or audio component",
+            )
+        if (video_track_id is None) != (video_stream_id is None):
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "video_track_id and video_stream_id must both be provided or both be None",
+            )
+        if (audio_track_id is None) != (audio_stream_id is None):
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "audio_track_id and audio_stream_id must both be provided or both be None",
+            )
+
+        timeline = self.timeline
+        asset = self._project.get_asset(asset_id)
+        video_track: Track | None = None
+        video_stream: VideoStream | None = None
+        audio_track: Track | None = None
+        audio_stream: AudioStream | None = None
+
+        if has_video:
+            assert video_track_id is not None
+            assert video_stream_id is not None
+            video_track = timeline.get_track(video_track_id)
+            if video_track.kind != TrackKind.VIDEO:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "video_track_id must refer to a Video Track",
+                    entity_id=video_track.id,
+                    path=f"timelines.{timeline.id}.tracks.{video_track.id}",
+                    details={"track_kind": video_track.kind.value},
+                )
+            v_stream = asset.get_stream(video_stream_id)
+            if not isinstance(v_stream, VideoStream):
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "video_stream_id must refer to a VideoStream",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}.streams.{video_stream_id}",
+                )
+            video_stream = v_stream
+
+        if has_audio:
+            assert audio_track_id is not None
+            assert audio_stream_id is not None
+            audio_track = timeline.get_track(audio_track_id)
+            if audio_track.kind != TrackKind.AUDIO:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "audio_track_id must refer to an Audio Track",
+                    entity_id=audio_track.id,
+                    path=f"timelines.{timeline.id}.tracks.{audio_track.id}",
+                    details={"track_kind": audio_track.kind.value},
+                )
+            a_stream = asset.get_stream(audio_stream_id)
+            if not isinstance(a_stream, AudioStream):
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "audio_stream_id must refer to an AudioStream",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}.streams.{audio_stream_id}",
+                )
+            audio_stream = a_stream
+
+        if has_video and has_audio:
+            assert video_track is not None
+            assert audio_track is not None
+            if video_track.id == audio_track.id:
+                raise CoreError(
+                    ErrorCode.INVALID_TRACK,
+                    "Video and audio tracks must be distinct",
+                    entity_id=video_track.id,
+                )
+
+        target_track_ids: set[EntityId] = set()
+        if video_track is not None:
+            target_track_ids.add(video_track.id)
+            if video_track.locked:
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    f"Target video track {video_track.name or video_track.id} is locked",
+                    entity_id=video_track.id,
+                    path=f"timelines.{timeline.id}.tracks.{video_track.id}",
+                )
+        if audio_track is not None:
+            target_track_ids.add(audio_track.id)
+            if audio_track.locked:
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    f"Target audio track {audio_track.name or audio_track.id} is locked",
+                    entity_id=audio_track.id,
+                    path=f"timelines.{timeline.id}.tracks.{audio_track.id}",
+                )
+
+        participating_track_ids: set[EntityId] = set(target_track_ids)
+        if shift_track_ids is not None:
+            for track_id in shift_track_ids:
+                track = timeline.get_track(track_id)
+                if not track.sync_locked and track.id not in target_track_ids:
+                    raise CoreError(
+                        ErrorCode.INVALID_OPERATION,
+                        f"Track {track.id} has sync_locked=False and is not a target track; it cannot be shifted",
+                        entity_id=track.id,
+                        path=f"timelines.{timeline.id}.tracks.{track.id}",
+                    )
+                participating_track_ids.add(track.id)
+        else:
+            for track in timeline.tracks:
+                if track.sync_locked:
+                    participating_track_ids.add(track.id)
+
+        delta = source_range.duration
+        shifting_item_ids: set[EntityId] = set()
+        for track in timeline.tracks:
+            if track.id in participating_track_ids:
+                has_items_to_shift = False
+                for item in track.items:
+                    if item.timeline_range.start >= at:
+                        shifting_item_ids.add(item.id)
+                        has_items_to_shift = True
+                if has_items_to_shift and track.locked:
+                    raise CoreError(
+                        ErrorCode.TRACK_LOCKED,
+                        f"Track {track.name or track.id} is locked and cannot shift its clips",
+                        entity_id=track.id,
+                        path=f"timelines.{timeline.id}.tracks.{track.id}",
+                    )
+
+        for item_id in shifting_item_ids:
+            link_record = timeline.find_av_clip_link_for_clip(item_id)
+            if link_record is not None:
+                companion_id = (
+                    link_record.audio_clip_id
+                    if item_id == link_record.video_clip_id
+                    else link_record.video_clip_id
+                )
+                if companion_id not in shifting_item_ids:
+                    raise CoreError(
+                        ErrorCode.LINKED_EDIT_REQUIRED,
+                        "Linked A/V companion must participate in the same displacement to preserve synchronization",
+                        entity_id=item_id,
+                        path=f"timelines.{timeline.id}.av_clip_links.{link_record.id}",
+                        details={
+                            "link_id": link_record.id,
+                            "clip_id": item_id,
+                            "companion_clip_id": companion_id,
+                        },
+                    )
+
+        video_clip: MediaClip | None = None
+        audio_clip: MediaClip | None = None
+        new_link: AVClipLink | None = None
+
+        if has_video:
+            assert video_track is not None
+            assert video_stream is not None
+            v_id = (
+                self._new_item_id()
+                if video_clip_id is None
+                else validate_entity_id(video_clip_id)
+            )
+            self._ensure_item_id_available(v_id)
+            v_local_range = self._local_source_range(
+                video_stream, source_range, clip_id=v_id
+            )
+            v_timeline_range = TimeRange(start=at, duration=source_range.duration)
+            video_clip = MediaClip(
+                id=v_id,
+                name=video_name,
+                asset_id=asset.id,
+                stream_id=video_stream.id,
+                source_range=v_local_range,
+                timeline_range=v_timeline_range,
+                conform=video_conform,
+                metadata=video_metadata,
+            )
+            self._validate_media_clip(video_track, video_stream, video_clip)
+
+        if has_audio:
+            assert audio_track is not None
+            assert audio_stream is not None
+            excluded = {video_clip.id} if video_clip is not None else set()
+            a_id = (
+                self._new_item_id(excluded=excluded)
+                if audio_clip_id is None
+                else validate_entity_id(audio_clip_id)
+            )
+            self._ensure_item_id_available(a_id)
+            a_local_range = self._local_source_range(
+                audio_stream, source_range, clip_id=a_id
+            )
+            a_timeline_range = TimeRange(start=at, duration=source_range.duration)
+            audio_clip = MediaClip(
+                id=a_id,
+                name=audio_name,
+                asset_id=asset.id,
+                stream_id=audio_stream.id,
+                source_range=a_local_range,
+                timeline_range=a_timeline_range,
+                conform=ConformPolicy.NONE,
+                metadata=audio_metadata,
+            )
+            self._validate_media_clip(audio_track, audio_stream, audio_clip)
+
+        if video_clip is not None and audio_clip is not None:
+            if video_clip.id == audio_clip.id:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Linked video and audio Clip IDs must be distinct",
+                    entity_id=video_clip.id,
+                    path=f"timelines.{timeline.id}.items.{video_clip.id}",
+                )
+            resolved_link_id = (
+                self._new_av_link_id()
+                if link_id is None
+                else validate_entity_id(link_id)
+            )
+            self._ensure_av_link_id_available(resolved_link_id)
+            new_link = AVClipLink(
+                id=resolved_link_id,
+                video_clip_id=video_clip.id,
+                audio_clip_id=audio_clip.id,
+            )
+
+        new_tracks: list[Track] = []
+        for track in timeline.tracks:
+            new_items: list[TimelineItem] = []
+            is_modified = False
+            for item in track.items:
+                if item.id in shifting_item_ids:
+                    is_modified = True
+                    new_timeline_range = TimeRange(
+                        start=item.timeline_range.start + delta,
+                        duration=item.timeline_range.duration,
+                    )
+                    moved_item = self._copy_item(
+                        item, timeline_range=new_timeline_range
+                    )
+                    new_items.append(moved_item)
+                else:
+                    new_items.append(item)
+
+            if video_clip is not None and track.id == video_track_id:
+                new_items.append(video_clip)
+                is_modified = True
+
+            if audio_clip is not None and track.id == audio_track_id:
+                new_items.append(audio_clip)
+                is_modified = True
+
+            if is_modified:
+                new_track = self._copy_track(track, items=new_items)
+                new_tracks.append(new_track)
+            else:
+                new_tracks.append(track)
+
+        new_av_links = (
+            (*timeline.av_clip_links, new_link)
+            if new_link is not None
+            else timeline.av_clip_links
+        )
+        self._commit_timeline(tracks=tuple(new_tracks), av_clip_links=new_av_links)
+
+        if video_clip is not None and audio_clip is not None:
+            return (video_clip, audio_clip)
+        elif video_clip is not None:
+            return (video_clip,)
+        else:
+            assert audio_clip is not None
+            return (audio_clip,)
+
     def move_linked_av(
         self,
         link_id: EntityId,

@@ -1568,6 +1568,8 @@ No visible video; canonical silence</source>
     <message><source>Clear In and Out range</source><translation>清除出入点范围</translation></message>
     <message><source>Append</source><translation>追加</translation></message>
     <message><source>Append to Timeline</source><translation>追加到时间线</translation></message>
+    <message><source>Insert</source><translation>插入</translation></message>
+    <message><source>Insert into Timeline</source><translation>插入到时间线</translation></message>
     <message><source>Previous presentation frame</source><translation>上一呈现帧</translation></message>
     <message><source>Play source media</source><translation>播放源媒体</translation></message>
     <message><source>Pause source media</source><translation>暂停源媒体</translation></message>

@@ -497,6 +497,118 @@ class AppendClipsEdit:
             raise TypeError("video_conform must be a ConformPolicy")
 
 
+@dataclass(frozen=True, slots=True)
+class InsertClipsEdit:
+    asset_id: EntityId
+    source_range: TimeRange
+    record_time: Time
+    video_track_id: EntityId | None = None
+    video_stream_id: EntityId | None = None
+    audio_track_id: EntityId | None = None
+    audio_stream_id: EntityId | None = None
+    video_clip_id: EntityId | None = None
+    audio_clip_id: EntityId | None = None
+    link_id: EntityId | None = None
+    video_name: str = ""
+    audio_name: str = ""
+    video_conform: ConformPolicy = ConformPolicy.NONE
+    sync_locked_track_ids: tuple[EntityId, ...] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "asset_id",
+            _require_entity_id(self.asset_id, field_name="asset_id"),
+        )
+        if not isinstance(self.source_range, TimeRange):
+            raise TypeError("source_range must be a TimeRange")
+        if self.source_range.start < Time.zero():
+            raise ValueError("source_range start must be non-negative")
+        if self.source_range.duration <= Time.zero():
+            raise ValueError("source_range duration must be positive")
+        if not isinstance(self.record_time, Time):
+            raise TypeError("record_time must be a Time")
+        if self.record_time < Time.zero():
+            raise ValueError("record_time must be non-negative")
+
+        has_video = self.video_track_id is not None or self.video_stream_id is not None
+        has_audio = self.audio_track_id is not None or self.audio_stream_id is not None
+        if not has_video and not has_audio:
+            raise ValueError(
+                "InsertClipsEdit requires at least one video or audio component"
+            )
+
+        if (self.video_track_id is None) != (self.video_stream_id is None):
+            raise ValueError(
+                "video_track_id and video_stream_id must both be provided or both be None"
+            )
+        if (self.audio_track_id is None) != (self.audio_stream_id is None):
+            raise ValueError(
+                "audio_track_id and audio_stream_id must both be provided or both be None"
+            )
+
+        if self.video_track_id is not None:
+            object.__setattr__(
+                self,
+                "video_track_id",
+                _require_entity_id(self.video_track_id, field_name="video_track_id"),
+            )
+            object.__setattr__(
+                self,
+                "video_stream_id",
+                _require_entity_id(self.video_stream_id, field_name="video_stream_id"),
+            )
+        if self.audio_track_id is not None:
+            object.__setattr__(
+                self,
+                "audio_track_id",
+                _require_entity_id(self.audio_track_id, field_name="audio_track_id"),
+            )
+            object.__setattr__(
+                self,
+                "audio_stream_id",
+                _require_entity_id(self.audio_stream_id, field_name="audio_stream_id"),
+            )
+
+        if self.video_clip_id is not None:
+            object.__setattr__(
+                self,
+                "video_clip_id",
+                _require_entity_id(self.video_clip_id, field_name="video_clip_id"),
+            )
+        if self.audio_clip_id is not None:
+            object.__setattr__(
+                self,
+                "audio_clip_id",
+                _require_entity_id(self.audio_clip_id, field_name="audio_clip_id"),
+            )
+        if self.video_clip_id is not None and self.audio_clip_id is not None:
+            if self.video_clip_id == self.audio_clip_id:
+                raise ValueError("video_clip_id and audio_clip_id must be distinct")
+
+        if self.link_id is not None:
+            object.__setattr__(
+                self,
+                "link_id",
+                _require_entity_id(self.link_id, field_name="link_id"),
+            )
+        if not isinstance(self.video_name, str):
+            raise TypeError("video_name must be a string")
+        if not isinstance(self.audio_name, str):
+            raise TypeError("audio_name must be a string")
+        if not isinstance(self.video_conform, ConformPolicy):
+            raise TypeError("video_conform must be a ConformPolicy")
+        if self.sync_locked_track_ids is not None:
+            resolved_sync_locked: list[EntityId] = []
+            for tid in self.sync_locked_track_ids:
+                resolved_sync_locked.append(
+                    _require_entity_id(tid, field_name="sync_locked_track_ids")
+                )
+            object.__setattr__(
+                self, "sync_locked_track_ids", tuple(resolved_sync_locked)
+            )
+
+
 ProjectEditOperation: TypeAlias = (
     MoveClipEdit
     | MoveClipsEdit
@@ -516,6 +628,7 @@ ProjectEditOperation: TypeAlias = (
     | SetTrackLockEdit
     | SetTrackSyncLockEdit
     | AppendClipsEdit
+    | InsertClipsEdit
 )
 
 
@@ -538,6 +651,7 @@ _OPERATION_TYPES = (
     SetTrackLockEdit,
     SetTrackSyncLockEdit,
     AppendClipsEdit,
+    InsertClipsEdit,
 )
 
 
@@ -978,6 +1092,114 @@ def _apply_graph_operation(
                 clip_id=operation.audio_clip_id,
             )
             return
+    if isinstance(operation, InsertClipsEdit):
+        target_tracks: list[EntityId] = []
+        if operation.video_track_id is not None:
+            target_tracks.append(operation.video_track_id)
+        if operation.audio_track_id is not None:
+            target_tracks.append(operation.audio_track_id)
+        _ensure_tracks_unlocked(
+            timeline,
+            target_tracks,
+            operation="insert",
+        )
+
+        asset = candidate.get_asset(operation.asset_id)
+        edit_rate = candidate.sequence.program_settings.edit_rate
+
+        # Validate video component role and confirmation
+        if operation.video_track_id is not None:
+            video_track = timeline.get_track(operation.video_track_id)
+            if video_track.kind != TrackKind.VIDEO:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "video_track_id must refer to a video Track",
+                    entity_id=video_track.id,
+                    path=f"timelines.{timeline.id}.tracks.{video_track.id}",
+                    details={"track_kind": video_track.kind.value},
+                )
+            video_stream = asset.get_stream(operation.video_stream_id)
+            if not isinstance(video_stream, VideoStream):
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "video_stream_id must refer to a VideoStream",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}.streams.{operation.video_stream_id}",
+                    details={
+                        "stream_id": operation.video_stream_id,
+                        "stream_kind": video_stream.kind.value,
+                    },
+                )
+            if operation.video_stream_id not in asset.confirmed_stream_ids:
+                raise CoreError(
+                    ErrorCode.ENTITY_NOT_FOUND,
+                    "video_stream_id must be in asset confirmed_stream_ids",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}.confirmed_stream_ids",
+                    details={"stream_id": operation.video_stream_id},
+                )
+
+        # Validate audio component role and confirmation
+        if operation.audio_track_id is not None:
+            audio_track = timeline.get_track(operation.audio_track_id)
+            if audio_track.kind != TrackKind.AUDIO:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "audio_track_id must refer to an audio Track",
+                    entity_id=audio_track.id,
+                    path=f"timelines.{timeline.id}.tracks.{audio_track.id}",
+                    details={"track_kind": audio_track.kind.value},
+                )
+            audio_stream = asset.get_stream(operation.audio_stream_id)
+            if not isinstance(audio_stream, AudioStream):
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "audio_stream_id must refer to an AudioStream",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}.streams.{operation.audio_stream_id}",
+                    details={
+                        "stream_id": operation.audio_stream_id,
+                        "stream_kind": audio_stream.kind.value,
+                    },
+                )
+            if operation.audio_stream_id not in asset.confirmed_stream_ids:
+                raise CoreError(
+                    ErrorCode.ENTITY_NOT_FOUND,
+                    "audio_stream_id must be in asset confirmed_stream_ids",
+                    entity_id=asset.id,
+                    path=f"assets.{asset.id}.confirmed_stream_ids",
+                    details={"stream_id": operation.audio_stream_id},
+                )
+
+        video_conform = operation.video_conform
+        if operation.video_track_id is not None:
+            video_stream = asset.get_stream(operation.video_stream_id)
+            if (
+                video_conform is ConformPolicy.NONE
+                and isinstance(video_stream, VideoStream)
+                and video_stream.frame_rate is not None
+                and not video_stream.frame_rate.is_compatible_with(edit_rate)
+            ):
+                video_conform = ConformPolicy.NEAREST_FRAME
+
+        editor = candidate.edit_timeline(timeline.id)
+        editor.insert_clips(
+            at=operation.record_time,
+            asset_id=operation.asset_id,
+            source_range=operation.source_range,
+            video_track_id=operation.video_track_id,
+            video_stream_id=operation.video_stream_id,
+            audio_track_id=operation.audio_track_id,
+            audio_stream_id=operation.audio_stream_id,
+            shift_track_ids=operation.sync_locked_track_ids,
+            video_clip_id=operation.video_clip_id,
+            audio_clip_id=operation.audio_clip_id,
+            link_id=operation.link_id,
+            video_conform=video_conform,
+            video_name=operation.video_name,
+            audio_name=operation.audio_name,
+        )
+        return
 
     link = timeline.find_av_clip_link_for_clip(operation.clip_id)
     editor = candidate.edit_timeline(candidate.timeline.id)

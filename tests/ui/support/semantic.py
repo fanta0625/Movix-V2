@@ -1927,6 +1927,24 @@ class SourceMonitorDriver(QtSemanticDriver):
             description="Source Append button",
         )
 
+    def insert_button(self) -> Any:
+        return self._button("movix-source-insert")
+
+    def can_insert(self) -> bool:
+        return self.insert_button().isEnabled()
+
+    def insert_pending(self) -> bool:
+        return bool(getattr(self.root, "insert_pending", lambda: False)())
+
+    def click_insert(self) -> None:
+        button = self.insert_button()
+        if not button.isEnabled():
+            raise AssertionError("Cannot click Insert: button is disabled")
+        self._click_widget(
+            button,
+            description="Source Insert button",
+        )
+
     def drag_scrub_fraction(self, fraction: float) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

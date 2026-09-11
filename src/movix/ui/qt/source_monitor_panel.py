@@ -103,6 +103,7 @@ class SourceMonitorPanel(QWidget):
     mark_out_requested = Signal()
     clear_range_requested = Signal()
     append_requested = Signal()
+    insert_requested = Signal()
     retry_requested = Signal()
     patch_toggled = Signal(str, bool)
     patch_target_changed = Signal(str, str)
@@ -263,6 +264,16 @@ class SourceMonitorPanel(QWidget):
         transport_layout.addWidget(self._append_button)
         self._append_pending = False
         self._append_ready = False
+
+        self._insert_button = QPushButton(self.tr("Insert"), self)
+        self._insert_button.setObjectName("movix-source-insert")
+        self._insert_button.setAccessibleName(self.tr("Insert into Timeline"))
+        self._insert_button.setToolTip(self.tr("Insert into Timeline"))
+        self._insert_button.clicked.connect(self.insert_requested)
+        self._insert_button.setEnabled(False)
+        transport_layout.addWidget(self._insert_button)
+        self._insert_pending = False
+        self._insert_ready = False
 
         transport_layout.addStretch(1)
 
@@ -517,6 +528,8 @@ class SourceMonitorPanel(QWidget):
         )
         self._append_ready = can_append
         self._apply_append_enabled()
+        self._insert_ready = can_append
+        self._apply_insert_enabled()
 
         # Timecode readouts
         tc_text = f"{_format_time(projection.position)} / {_format_time(projection.duration)}"
@@ -854,6 +867,8 @@ class SourceMonitorPanel(QWidget):
         self._clear_range_button.setEnabled(False)
         self._append_ready = False
         self._append_button.setEnabled(False)
+        self._insert_ready = False
+        self._insert_button.setEnabled(False)
 
         self._update_patch_section(None)
 
@@ -869,6 +884,20 @@ class SourceMonitorPanel(QWidget):
     def _apply_append_enabled(self) -> None:
         self._append_button.setEnabled(
             self._append_ready and not self._append_pending
+        )
+
+    def insert_pending(self) -> bool:
+        """True while an owner-issued Insert admission is outstanding."""
+        return self._insert_pending
+
+    def set_insert_pending(self, pending: bool) -> None:
+        """Mark one Insert admission as in flight and disable the control."""
+        self._insert_pending = bool(pending)
+        self._apply_insert_enabled()
+
+    def _apply_insert_enabled(self) -> None:
+        self._insert_button.setEnabled(
+            self._insert_ready and not self._insert_pending
         )
 
     def _update_media_badge(self, status: str) -> None:
