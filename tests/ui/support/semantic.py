@@ -1945,6 +1945,24 @@ class SourceMonitorDriver(QtSemanticDriver):
             description="Source Insert button",
         )
 
+    def overwrite_button(self) -> Any:
+        return self._button("movix-source-overwrite")
+
+    def can_overwrite(self) -> bool:
+        return self.overwrite_button().isEnabled()
+
+    def overwrite_pending(self) -> bool:
+        return bool(getattr(self.root, "overwrite_pending", lambda: False)())
+
+    def click_overwrite(self) -> None:
+        button = self.overwrite_button()
+        if not button.isEnabled():
+            raise AssertionError("Cannot click Overwrite: button is disabled")
+        self._click_widget(
+            button,
+            description="Source Overwrite button",
+        )
+
     def drag_scrub_fraction(self, fraction: float) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

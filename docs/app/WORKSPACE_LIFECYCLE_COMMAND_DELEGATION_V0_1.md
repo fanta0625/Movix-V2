@@ -3219,3 +3219,24 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 - **事务 owner 校验**：`movix.editing.InsertClipsEdit` 在事务内结构化校验流确认状态、类型匹配与锁轨状态，由 Core `insert_clips` 原子构造最终 Timeline，不产生中间非法态。
 - **会话反馈**：成功后选择本次新增内容（linked pair 以 Video 为 primary）；焦点移交给 Timeline；playhead 保持原位不自动移动；视口做使主要结果可见的最小横向滚动，保持 zoom 不变；Program Monitor 经现有 fresh refresh 自动更新。
 - **失败与取消**：目标不存在、不兼容、locked、collision 或 revision/admission 失效时整体拒绝；Project/history/revision/dirty/selection/playhead/viewport 全部保持提交前状态。
+
+### 28.8 Source → Timeline Overwrite 产品闭环（Accepted，2026-09-14）
+
+本节在 §28.1–§28.7 target/patch 与 Append/Insert 地基上完成 Source → Timeline Overwrite 正式产品闭环（`TE-REQ-054` / `TE-REQ-055` / `TE-SC-006`）：
+- **Command 与 Payload**：新增 `CommandId.EDIT_OVERWRITE = "edit.overwrite"`，携带纯值 `OverwriteCommandPayload(asset_id, source_range, record_time, video_track_id, video_stream_id, audio_track_id, audio_stream_id)`；由 `movix.app` 导出。
+- **用户入口**：Source Monitor 传输区提供正式 Overwrite 按钮（`movix-source-overwrite`，可访问名与 ToolTip 为 `Overwrite into Timeline` / `覆盖到时间线`），仅在 `TargetPatchSession.evaluate` 判定 `is_ready` 且媒体正常时启用；blocked 时保持禁用并展示结构化恢复提示；不新增第二 target 选择面。
+- **Record Time 与覆盖规则**：
+  - record time 严格使用当前 Program playhead（`Time` / `FrameRate` / `TimeRange` 精确时间，禁止 float），编辑层要求 record range 两端对齐当前 Sequence edit rate；不使用 Source playhead、viewport、尾部 marker 或隐式 EOS。
+  - 只作用于当前已 patch 的目标轨；覆盖范围为 `[record_time, record_time + source_range.duration)`。
+  - 目标轨上与覆盖范围相交的已有内容被替换：完全包含时删除；仅左端相交时保留左残片；仅右端相交时保留右残片（保留原 Clip identity）；严格内部相交时分割为左侧（原 identity）与新右侧 Clip。所有边界按覆盖范围精确计算并帧对齐，不产生零长 Clip。
+  - Overwrite 不移动覆盖范围之后的内容，不 ripple、不建轨、不改变未参与轨。
+  - linked A/V member 必须与其 companion 一起参与同一覆盖；两者须共享同一 Timeline range，任一成员不参与（如 companion 未被 patch 到目标轨）时结构化拒绝（`ErrorCode.LINKED_EDIT_REQUIRED`）；分割产生的右侧成员获得新的 `AVClipLink`，原左侧关系保持不变。
+  - 目标轨、任一被覆盖成员所在轨或 linked companion 所在轨 `locked=True` 时整体拒绝（`ErrorCode.TRACK_LOCKED`）。
+  - source range 越界、无共同范围、stream 未确认、目标不存在、类型不匹配、collision 或 revision stale 时整体拒绝；同轨最终碰撞仍由 Core Track 不变量守门（`ErrorCode.CLIP_OVERLAP`）。
+- **事务与历史**：单一 `ProjectSession` 原子提交、推进一次 revision、产生一个 history entry；Undo/Redo 与 Save/Reopen 完整保留 Clip ID、时间、流映射与 link 关系。
+- **Overwrite 提交前 Fresh 准入（异步 continuation）**：点击 Overwrite 时 `_WorkspaceSourceRuntime.begin_overwrite_admission(record_time)` 冻结关联 token（含当前 Program playhead），把控件置为 pending/disabled，并向 `MediaObservationOwner` 发起异步真实批次订阅；GUI 线程不阻塞任何媒体 I/O。owner 证据返回后核验 token/generation/tab/session/runtime/project revision/context/asset 没变且媒体处于 `MATCH`/`UNVERIFIED`，重新求值 patch 后通过 `CommandId.EDIT_OVERWRITE` 提交；取消（切标签、关闭标签、新 Overwrite 请求、换源）立即失效 generation 并隔离迟到 delivery。
+- **Core 原子原语**：`movix.core.TimelineEditor.overwrite_clips()` 在 before Timeline 上一次性构造完整最终 Timeline（分割/删除残片 + 新 Clip + link 关系）并只提交一次，不顺序调用多个单 Clip 操作制造中间态。
+- **事务 owner 校验**：`movix.editing.OverwriteClipsEdit` 在事务内结构化校验流确认状态、类型匹配与目标锁轨状态，再由 Core 原子原语构造最终 Timeline。
+- **会话反馈**：成功后选择本次新增内容（linked pair 以 Video 为 primary）；焦点移交给 Timeline；playhead 保持原位不自动移动；视口做使主要结果可见的最小横向滚动，保持 zoom 不变；Program Monitor 经现有 fresh refresh 自动更新。
+- **失败与取消**：目标不存在、不兼容、locked、collision 或 revision/admission 失效时整体拒绝；Project/history/revision/dirty/selection/playhead/viewport 全部保持提交前状态。
+- **验证**：`tests/core/test_editor_overwrite_clips.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/app/test_timeline_overwrite.py`、`tests/ui/test_qt_source_timeline_overwrite_semantic.py` 覆盖空序列、非空序列、跨 Clip 边界分割、Video-only、Audio-only、linked A/V 与右侧新 link、锁定成员/companion、越界、未确认流、collision、stale、Undo/Redo、Save/Reopen、selection/playhead/viewport、多标签隔离与异步取消/迟到隔离。

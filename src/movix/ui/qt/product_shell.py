@@ -118,7 +118,11 @@ from ._timeline_quick_adapter import (
 from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
 from .source_monitor_panel import SourceMonitorPanel
-from ._workspace_source import InsertAdmissionToken, _WorkspaceSourceRuntime
+from ._workspace_source import (
+    InsertAdmissionToken,
+    OverwriteAdmissionToken,
+    _WorkspaceSourceRuntime,
+)
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
@@ -479,6 +483,7 @@ class WorkspaceWindow(QMainWindow):
         self._action_commands: dict[str, CommandId] = {}
         self._pending_append_tokens: dict[str, object] = {}
         self._pending_insert_tokens: dict[str, object] = {}
+        self._pending_overwrite_tokens: dict[str, object] = {}
         self._build_actions()
         self._welcome_page = _WelcomePage(
             self._actions["new"],
@@ -1530,6 +1535,7 @@ class WorkspaceWindow(QMainWindow):
                     self._tabs_by_id.pop(tab_id, None)
                     self._pending_append_tokens.pop(tab_id, None)
                     self._pending_insert_tokens.pop(tab_id, None)
+                    self._pending_overwrite_tokens.pop(tab_id, None)
                     self._timeline_drag_owner.retire(
                         tab_id=runtime.tab_id,
                         session_id=runtime.session_id,
@@ -1890,6 +1896,18 @@ class WorkspaceWindow(QMainWindow):
         )
         source_runtime.insert_admission.connect(
             lambda token, evaluation, owned_runtime=runtime: self._resume_insert(
+                owned_runtime,
+                token,
+                evaluation,
+            )
+        )
+        source_panel.overwrite_requested.connect(
+            lambda owned_runtime=runtime: self._dispatch_overwrite(
+                owned_runtime,
+            )
+        )
+        source_runtime.overwrite_admission.connect(
+            lambda token, evaluation, owned_runtime=runtime: self._resume_overwrite(
                 owned_runtime,
                 token,
                 evaluation,
@@ -3374,6 +3392,160 @@ class WorkspaceWindow(QMainWindow):
             WorkspaceCommandInvocation(
                 f"insert-command-{uuid4().hex}",
                 CommandId.EDIT_INSERT,
+                snapshot.workspace_revision,
+                target=target,
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        if (
+            result.status is CommandResultStatus.EXECUTED
+            and result.project_edit_result is not None
+        ):
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+            edit_res = result.project_edit_result
+            next_undo = edit_res.observation.history.next_undo
+            new_clip_ids = (
+                next_undo.impact_summary if next_undo is not None else ()
+            )
+            if new_clip_ids:
+                primary_clip_id = new_clip_ids[0]
+                runtime.timeline._set_selected_clip_id(primary_clip_id)
+                self._command_router.update_interaction(
+                    target=target,
+                    selected_clip_ids=new_clip_ids,
+                    primary_clip_id=primary_clip_id,
+                    focus_scope=FocusScope.TIMELINE,
+                )
+                self._publish_timeline_render(runtime, tab)
+                proj = session.observe().project
+                primary_clip = proj.timeline.get_item(primary_clip_id)
+                if primary_clip is not None:
+                    runtime.timeline.ensure_time_range_visible(
+                        primary_clip.timeline_range
+                    )
+
+            runtime.timeline._focus_input()
+            source_runtime.refresh_project(session.observe().project)
+        return result
+
+    def _dispatch_overwrite(
+        self,
+        runtime: _TabRuntime,
+    ) -> WorkspaceCommandResult | None:
+        """Start one async fresh-admission Overwrite continuation for this tab."""
+        source_runtime = runtime.source_runtime
+        if source_runtime is None or source_runtime.current_asset is None:
+            return None
+
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+
+        # A new request supersedes any earlier in-flight admission.
+        source_runtime.cancel_overwrite_admission()
+        self._pending_overwrite_tokens.pop(runtime.tab_id, None)
+
+        projection = runtime.render_owner.projection
+        record_time = Time.zero() if projection is None else projection._playhead
+
+        token = source_runtime.begin_overwrite_admission(record_time=record_time)
+        if token is None:
+            return None
+        self._pending_overwrite_tokens[runtime.tab_id] = token
+        return None
+
+    def _resume_overwrite(
+        self,
+        runtime: _TabRuntime,
+        token: object,
+        evaluation: object,
+    ) -> WorkspaceCommandResult | None:
+        """Resume one Overwrite attempt after owner-issued fresh evidence returns."""
+        if not isinstance(token, OverwriteAdmissionToken):
+            return None
+        if not isinstance(token.record_time, Time) or token.record_time < Time.zero():
+            return None
+        expected = self._pending_overwrite_tokens.get(runtime.tab_id)
+        if expected is None or expected != token:
+            return None
+        self._pending_overwrite_tokens.pop(runtime.tab_id, None)
+
+        source_runtime = runtime.source_runtime
+        if source_runtime is None or self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+
+        # Re-validate tab/session/runtime/project/source-context correlation.
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if (
+            tab is None
+            or tab.session_id != token.session_id
+            or tab.runtime_id != token.runtime_id
+            or tab.runtime_generation != token.runtime_generation
+            or tab.project_revision != token.project_revision
+        ):
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+            context = session._observe_source_context()
+        except (RuntimeError, ValueError):
+            return None
+        if (
+            context.source_context_id != token.source_context_id
+            or context.source_context_revision != token.source_context_revision
+        ):
+            return None
+        if source_runtime.current_asset is None or (
+            source_runtime.current_asset.id != token.asset_id
+        ):
+            return None
+
+        if evaluation is None or not evaluation.is_ready:
+            blocker = None
+            if evaluation is not None and evaluation.blockers:
+                blocker = evaluation.blockers[0]
+            else:
+                blocker = TargetPatchBlocker.build(
+                    TargetPatchBlockerCode.SOURCE_NOT_READY
+                )
+            source_runtime.show_blocker_hint(blocker)
+            return None
+
+        record_time = token.record_time
+        payload = source_runtime.build_overwrite_payload(
+            evaluation, record_time=record_time
+        )
+        if payload is None:
+            return None
+
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"overwrite-command-{uuid4().hex}",
+                CommandId.EDIT_OVERWRITE,
                 snapshot.workspace_revision,
                 target=target,
                 payload=payload,

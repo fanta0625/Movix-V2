@@ -31,7 +31,7 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
-from movix.app import AppendCommandPayload, InsertCommandPayload
+from movix.app import AppendCommandPayload, InsertCommandPayload, OverwriteCommandPayload
 from movix.app.playback import (
     PlaybackStatus,
 )
@@ -100,6 +100,7 @@ class _SourceObservationSignals(QObject):
     append_admission = Signal(object, object)
     insert_delivery = Signal(object, int)
     insert_admission = Signal(object, object)
+    overwrite_delivery = Signal(object, int)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +120,21 @@ class AppendAdmissionToken:
 @dataclass(frozen=True, slots=True)
 class InsertAdmissionToken:
     """Frozen correlation captured when the user clicks Insert."""
+
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    asset_id: str
+    project_revision: int
+    source_context_id: str
+    source_context_revision: int
+    record_time: Time
+
+
+@dataclass(frozen=True, slots=True)
+class OverwriteAdmissionToken:
+    """Frozen correlation captured when the user clicks Overwrite."""
 
     tab_id: str
     session_id: str
@@ -336,6 +352,7 @@ class _WorkspaceSourceRuntime(QObject):
 
     append_admission = Signal(object, object)
     insert_admission = Signal(object, object)
+    overwrite_admission = Signal(object, object)
 
     def __init__(
         self,
@@ -382,6 +399,10 @@ class _WorkspaceSourceRuntime(QObject):
             self._accept_insert_delivery,
             Qt.ConnectionType.QueuedConnection,
         )
+        self._signals.overwrite_delivery.connect(
+            self._accept_overwrite_delivery,
+            Qt.ConnectionType.QueuedConnection,
+        )
         self._observation_generation = 0
         self._observation_subscription: MediaObservationBatchSubscription | None = None
         self._current_observation: AssetMediaObservation | None = None
@@ -393,6 +414,9 @@ class _WorkspaceSourceRuntime(QObject):
         self._insert_admission_token: InsertAdmissionToken | None = None
         self._insert_admission_generation = 0
         self._insert_subscription: MediaObservationBatchSubscription | None = None
+        self._overwrite_admission_token: OverwriteAdmissionToken | None = None
+        self._overwrite_admission_generation = 0
+        self._overwrite_subscription: MediaObservationBatchSubscription | None = None
 
         self._current_asset: Asset | None = None
         self._current_stream: VideoStream | AudioStream | None = None
@@ -462,6 +486,7 @@ class _WorkspaceSourceRuntime(QObject):
 
         self.cancel_append_admission()
         self.cancel_insert_admission()
+        self.cancel_overwrite_admission()
         self._current_asset = asset
         self._current_stream = stream
         self._cancel_all_decode_tasks()
@@ -625,6 +650,46 @@ class _WorkspaceSourceRuntime(QObject):
             None,
         )
         return InsertCommandPayload(
+            asset_id=evaluation.asset_id,
+            source_range=evaluation.effective_range,
+            record_time=record_time,
+            video_track_id=(
+                video_patch.target_track_id if video_patch is not None else None
+            ),
+            video_stream_id=(
+                video_patch.stream_id if video_patch is not None else None
+            ),
+            audio_track_id=(
+                audio_patch.target_track_id if audio_patch is not None else None
+            ),
+            audio_stream_id=(
+                audio_patch.stream_id if audio_patch is not None else None
+            ),
+        )
+
+    def build_overwrite_payload(
+        self, evaluation: TargetPatchEvaluation, record_time: Time
+    ) -> OverwriteCommandPayload | None:
+        """Translate one ready patch evaluation into the Overwrite command payload."""
+        if not evaluation.is_ready or evaluation.effective_range is None:
+            return None
+        video_patch = next(
+            (
+                patch
+                for patch in evaluation.patches
+                if patch.component is PatchComponent.VIDEO and patch.enabled
+            ),
+            None,
+        )
+        audio_patch = next(
+            (
+                patch
+                for patch in evaluation.patches
+                if patch.component is PatchComponent.AUDIO and patch.enabled
+            ),
+            None,
+        )
+        return OverwriteCommandPayload(
             asset_id=evaluation.asset_id,
             source_range=evaluation.effective_range,
             record_time=record_time,
@@ -1023,6 +1088,94 @@ class _WorkspaceSourceRuntime(QObject):
         evaluation = self.evaluate_target_patch()
         self.insert_admission.emit(token, evaluation)
 
+    def begin_overwrite_admission(
+        self, record_time: Time
+    ) -> OverwriteAdmissionToken | None:
+        """Start the async fresh owner-issued admission probe for one Overwrite."""
+        if self._closed:
+            return None
+        asset = self._current_asset
+        if asset is None:
+            return None
+
+        context = self._session._observe_source_context()
+        session_observation = self._session.observe()
+        token = OverwriteAdmissionToken(
+            tab_id=self.tab_id,
+            session_id=self.session_id,
+            runtime_id=self.runtime_id,
+            runtime_generation=self.runtime_generation,
+            asset_id=asset.id,
+            project_revision=(
+                session_observation.editing.version.project_revision
+            ),
+            source_context_id=context.source_context_id,
+            source_context_revision=context.source_context_revision,
+            record_time=record_time,
+        )
+        self._overwrite_admission_token = token
+        self._overwrite_admission_generation += 1
+        generation = self._overwrite_admission_generation
+        self._panel.set_overwrite_pending(True)
+
+        target = asset.semantic_media_target
+        subscribed = False
+        if isinstance(target, LocalSemanticMediaTarget):
+            if local_media_path_from_target(target).is_file():
+                batch_req = self._observation_batch_request(asset, target)
+                try:
+                    subscription = self._observation_owner.subscribe_batch(
+                        batch_req,
+                        lambda delivery, g=generation: (
+                            self._signals.overwrite_delivery.emit(delivery, g)
+                        ),
+                    )
+                    self._overwrite_subscription = subscription
+                    subscribed = True
+                except Exception:
+                    subscribed = False
+        if not subscribed:
+            self._resolve_overwrite_admission()
+        return token
+
+    def cancel_overwrite_admission(self) -> None:
+        """Invalidate and cancel the pending Overwrite admission for this tab."""
+        if (
+            self._overwrite_admission_token is None
+            and self._overwrite_subscription is None
+        ):
+            return
+        self._overwrite_admission_generation += 1
+        self._overwrite_admission_token = None
+        self._cancel_overwrite_subscription()
+        if not self._closed:
+            self._panel.set_overwrite_pending(False)
+
+    def _cancel_overwrite_subscription(self) -> None:
+        subscription = self._overwrite_subscription
+        self._overwrite_subscription = None
+        if subscription is None:
+            return
+        try:
+            self._observation_owner.mark_batch_stale(subscription)
+            self._observation_owner.cancel_batch(subscription)
+        except Exception:
+            pass
+
+    def overwrite_admission_is_pending(self) -> bool:
+        return self._overwrite_admission_token is not None
+
+    def _resolve_overwrite_admission(self) -> None:
+        """Emit the one Overwrite continuation for the active admission token."""
+        token = self._overwrite_admission_token
+        if token is None:
+            return
+        self._overwrite_admission_token = None
+        if not self._closed:
+            self._panel.set_overwrite_pending(False)
+        evaluation = self.evaluate_target_patch()
+        self.overwrite_admission.emit(token, evaluation)
+
 
     def _request_observation(self, asset: Asset) -> bool:
         """Subscribe to owner-issued observation; returns whether I/O started."""
@@ -1202,6 +1355,52 @@ class _WorkspaceSourceRuntime(QObject):
             self.refresh_target_patch()
         self._resolve_insert_admission()
 
+    def _accept_overwrite_delivery(
+        self,
+        delivery: object,
+        generation: int,
+    ) -> None:
+        """Receive one owner-issued batch delivery for the pending Overwrite admission."""
+        token = self._overwrite_admission_token
+        if self._closed or token is None:
+            return
+        if generation != self._overwrite_admission_generation:
+            return
+        if not isinstance(delivery, MediaObservationBatchDelivery):
+            return
+        if delivery.lifecycle not in (
+            MediaObservationLifecycle.READY,
+            MediaObservationLifecycle.FAILED,
+        ):
+            return
+        if (
+            token.tab_id != self.tab_id
+            or token.session_id != self.session_id
+            or token.runtime_id != self.runtime_id
+            or token.runtime_generation != self.runtime_generation
+        ):
+            return
+        asset = self._current_asset
+        if asset is None or asset.id != token.asset_id:
+            return
+
+        member = next(
+            (
+                item
+                for item in delivery.members
+                if item.request.asset_id == token.asset_id
+            ),
+            None,
+        )
+        if member is not None:
+            self._current_observation = member.result
+            self._current_observation_failure = member.failure
+            self._current_observation_checking = False
+            status = self._evaluate_media_status(asset)
+            self._adapter.set_media_status(status)
+            self.refresh_target_patch()
+        self._resolve_overwrite_admission()
+
     def _on_seek_requested(self, target: Time) -> None:
         if isinstance(self._current_stream, VideoStream):
             self._dispatch_decode_request(target)
@@ -1359,6 +1558,7 @@ class _WorkspaceSourceRuntime(QObject):
         if not self._closed:
             self.cancel_append_admission()
             self.cancel_insert_admission()
+            self.cancel_overwrite_admission()
             self._adapter.handle_tab_switch_away()
 
     def handle_tab_switch_back(self) -> None:
@@ -1382,6 +1582,9 @@ class _WorkspaceSourceRuntime(QObject):
         self._insert_admission_generation += 1
         self._insert_admission_token = None
         self._cancel_insert_subscription()
+        self._overwrite_admission_generation += 1
+        self._overwrite_admission_token = None
+        self._cancel_overwrite_subscription()
         if self._observation_subscription is not None:
             try:
                 self._observation_owner.mark_batch_stale(

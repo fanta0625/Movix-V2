@@ -149,4 +149,4 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.AppendClipsEdit is AppendClipsEdit
     assert "InsertClipsEdit" in editing.__all__
     assert editing.InsertClipsEdit is InsertClipsEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 31
+    assert len(editing.__all__) == len(set(editing.__all__)) == 32

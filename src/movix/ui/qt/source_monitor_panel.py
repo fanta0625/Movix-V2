@@ -104,6 +104,7 @@ class SourceMonitorPanel(QWidget):
     clear_range_requested = Signal()
     append_requested = Signal()
     insert_requested = Signal()
+    overwrite_requested = Signal()
     retry_requested = Signal()
     patch_toggled = Signal(str, bool)
     patch_target_changed = Signal(str, str)
@@ -274,6 +275,16 @@ class SourceMonitorPanel(QWidget):
         transport_layout.addWidget(self._insert_button)
         self._insert_pending = False
         self._insert_ready = False
+
+        self._overwrite_button = QPushButton(self.tr("Overwrite"), self)
+        self._overwrite_button.setObjectName("movix-source-overwrite")
+        self._overwrite_button.setAccessibleName(self.tr("Overwrite into Timeline"))
+        self._overwrite_button.setToolTip(self.tr("Overwrite into Timeline"))
+        self._overwrite_button.clicked.connect(self.overwrite_requested)
+        self._overwrite_button.setEnabled(False)
+        transport_layout.addWidget(self._overwrite_button)
+        self._overwrite_pending = False
+        self._overwrite_ready = False
 
         transport_layout.addStretch(1)
 
@@ -530,6 +541,8 @@ class SourceMonitorPanel(QWidget):
         self._apply_append_enabled()
         self._insert_ready = can_append
         self._apply_insert_enabled()
+        self._overwrite_ready = can_append
+        self._apply_overwrite_enabled()
 
         # Timecode readouts
         tc_text = f"{_format_time(projection.position)} / {_format_time(projection.duration)}"
@@ -869,6 +882,8 @@ class SourceMonitorPanel(QWidget):
         self._append_button.setEnabled(False)
         self._insert_ready = False
         self._insert_button.setEnabled(False)
+        self._overwrite_ready = False
+        self._overwrite_button.setEnabled(False)
 
         self._update_patch_section(None)
 
@@ -898,6 +913,20 @@ class SourceMonitorPanel(QWidget):
     def _apply_insert_enabled(self) -> None:
         self._insert_button.setEnabled(
             self._insert_ready and not self._insert_pending
+        )
+
+    def overwrite_pending(self) -> bool:
+        """True while an owner-issued Overwrite admission is outstanding."""
+        return self._overwrite_pending
+
+    def set_overwrite_pending(self, pending: bool) -> None:
+        """Mark one Overwrite admission as in flight and disable the control."""
+        self._overwrite_pending = bool(pending)
+        self._apply_overwrite_enabled()
+
+    def _apply_overwrite_enabled(self) -> None:
+        self._overwrite_button.setEnabled(
+            self._overwrite_ready and not self._overwrite_pending
         )
 
     def _update_media_badge(self, status: str) -> None:
