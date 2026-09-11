@@ -227,6 +227,48 @@ def test_linked_edit_lifecycle_is_independent_of_binding(
     assert timeline.get_track(scenario.audio_track.id).items == ()
 
 
+def test_linked_trim_extends_outward_within_source_bounds() -> None:
+    scenario = _make_scenario()
+    scenario.editor.move_linked_av("link-left", new_start=Time.seconds(6))
+
+    start_extended = scenario.editor.trim_linked_av_start(
+        "link-left",
+        Time.seconds(5),
+    )
+    # Video local source starts one second before Audio local source, so both
+    # members extend by the same Timeline delta while keeping their own mapping.
+    assert start_extended.video.timeline_range == TimeRange(
+        Time.seconds(5), Time.seconds(5)
+    )
+    assert start_extended.video.source_range == TimeRange(
+        Time.zero(), Time.seconds(5)
+    )
+    assert start_extended.audio.timeline_range == TimeRange(
+        Time.seconds(5), Time.seconds(5)
+    )
+    assert start_extended.audio.source_range == TimeRange(
+        Time.seconds(1), Time.seconds(5)
+    )
+
+    end_extended = scenario.editor.trim_linked_av_end(
+        "link-left",
+        Time.seconds(12),
+    )
+    assert end_extended.video.timeline_range == TimeRange(
+        Time.seconds(5), Time.seconds(7)
+    )
+    assert end_extended.video.source_range == TimeRange(
+        Time.zero(), Time.seconds(7)
+    )
+    assert end_extended.audio.source_range == TimeRange(
+        Time.seconds(1), Time.seconds(7)
+    )
+    assert (
+        scenario.editor.timeline.find_av_clip_link_for_clip("clip-video-left")
+        is not None
+    )
+
+
 def test_move_linked_av_can_move_members_to_tracks_independently() -> None:
     scenario = _make_scenario()
     video_track_2 = scenario.editor.add_track(

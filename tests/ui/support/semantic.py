@@ -1218,13 +1218,20 @@ class TimelineDriver(QtSemanticDriver):
         QTest.mouseMove(self.quick_view, point)
         self.process_events()
 
-    def release_drag_pointer(self) -> None:
-        from PySide6.QtCore import Qt
+    def release_drag_pointer(
+        self,
+        dx: float = 0.0,
+        dy: float = 0.0,
+    ) -> None:
+        from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
 
         if self._timeline_drag_pointer is None:
             raise AssertionError("Timeline has no active semantic drag press")
-        point = self._timeline_drag_pointer
+        point = QPoint(
+            round(self._timeline_drag_pointer.x() + dx),
+            round(self._timeline_drag_pointer.y() + dy),
+        )
         self._timeline_drag_pointer = None
         QTest.mouseRelease(
             self.quick_view,
@@ -1267,6 +1274,31 @@ class TimelineDriver(QtSemanticDriver):
         if release:
             self.release_drag_pointer()
 
+    def press_clip_edge(self, clip_id: str, edge: str) -> None:
+        """Press one real Clip edge handle and retain the pointer capture."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        if edge not in ("start", "end"):
+            raise ValueError("edge must be 'start' or 'end'")
+        point = self._card_edge_point(clip_id, edge=edge)
+        self._timeline_drag_pointer = QPoint(round(point.x()), round(point.y()))
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._timeline_drag_pointer,
+        )
+        self.process_events()
+
+    def trim_clip_start(self, clip_id: str, delta_pixels: float) -> None:
+        """Drive one real Qt press/move/release left-edge trim."""
+
+        self.press_clip_edge(clip_id, "start")
+        self.move_drag_pointer(dx=delta_pixels)
+        self.release_drag_pointer()
+
     def trim_clip_end(self, clip_id: str, delta_pixels: float) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
@@ -1294,6 +1326,35 @@ class TimelineDriver(QtSemanticDriver):
             end_pt,
         )
         self.process_events()
+
+    def drag_overlay_geometries(self) -> tuple[tuple[str, Any, Any], ...]:
+        """Return (visual_key, x, width) for the active drag overlay."""
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            return ()
+        return tuple(
+            (
+                visual.visual_key,
+                visual.geometry.x,
+                visual.geometry.width,
+            )
+            for visual in envelope.drag_overlay.clips
+        )
+
+    def playhead(self) -> object:
+        projection = self.root._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no active projection")
+        return projection._playhead
+
+    def viewport_scale(self) -> object:
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return envelope.viewport_visual.scale_x
 
     def press_delete_key(self) -> None:
         from PySide6.QtCore import Qt
