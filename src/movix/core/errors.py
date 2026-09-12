@@ -25,6 +25,7 @@ class ErrorCode(str, Enum):
     UNSUPPORTED_CONFORM = "unsupported_conform"
     ENTITY_IN_USE = "entity_in_use"
     INVALID_METADATA = "invalid_metadata"
+    INVALID_OPERATION = "invalid_operation"
     UNSUPPORTED_OPERATION = "unsupported_operation"
     INVALID_TRACK_ORDER = "invalid_track_order"
     INVALID_STREAM_BINDING = "invalid_stream_binding"

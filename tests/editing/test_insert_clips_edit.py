@@ -618,3 +618,39 @@ def test_insert_rejected_when_source_out_of_bounds() -> None:
     assert result.error is not None
     assert result.error.code is ProjectEditingErrorCode.TRANSACTION_FAILED
     assert result.error.cause_code == ErrorCode.SOURCE_OUT_OF_BOUNDS.value
+
+
+def test_insert_invalid_shift_participation_rejected_without_side_effects() -> None:
+    project = _make_project()
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        name="S1",
+        kind=TrackKind.SUBTITLE,
+        track_id="track-s1",
+        sync_locked=False,
+    )
+    _, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+
+    before = session.observe()
+    result = coordinator.insert(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.seconds(2), Time.seconds(3)),
+        record_time=Time.zero(),
+        video_track_id="track-v1",
+        video_stream_id="video-0",
+        sync_locked_track_ids=("track-s1",),
+    )
+
+    assert result.status is ProjectEditStatus.REJECTED
+    assert result.error is not None
+    assert result.error.code is ProjectEditingErrorCode.TRANSACTION_FAILED
+    assert result.error.cause_code == ErrorCode.INVALID_OPERATION.value
+    assert result.error.details.get("entity_id") == "track-s1"
+
+    after = session.observe()
+    assert after.semantic_snapshot == before.semantic_snapshot
+    assert after.editing.history == before.editing.history
+    assert after.state.project_revision == before.state.project_revision
+    assert after.state.session_revision == before.state.session_revision
+    assert after.state.is_dirty == before.state.is_dirty

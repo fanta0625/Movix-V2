@@ -688,6 +688,7 @@ class ErrorCode(str, Enum):
     UNSUPPORTED_CONFORM = "unsupported_conform"
     ENTITY_IN_USE = "entity_in_use"
     INVALID_METADATA = "invalid_metadata"
+    INVALID_OPERATION = "invalid_operation"
     UNSUPPORTED_OPERATION = "unsupported_operation"
     INVALID_TRACK_ORDER = "invalid_track_order"
 
@@ -708,6 +709,7 @@ class CoreError(Exception):
 - details 只包含 JSON 可序列化值。
 - path 使用点分路径，例如 `timelines.t1.tracks.v1.items.c1`。
 - 不支持的变速、转场或嵌套时间线返回 `unsupported_operation`。
+- 操作参数组合本身非法（例如未提供任何 video/audio component、track 与 stream 只提供其一时不完整配对、要求参与位移的轨道不满足参与条件）返回 `invalid_operation`，不误报为媒体缺失、轨道锁定、时间越界或 Clip 重叠。
 
 ## 12. 完整使用示例
 

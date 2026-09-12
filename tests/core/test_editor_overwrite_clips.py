@@ -10,6 +10,7 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+    create_project_semantic_snapshot,
 )
 from tests.core.support import make_linked_av_scenario, make_scenario
 
@@ -320,3 +321,32 @@ def test_overwrite_audio_only_does_not_touch_video_track() -> None:
     assert items[1].timeline_range == TimeRange(Time.seconds(2), Time.seconds(2))
     assert items[2].timeline_range == TimeRange(Time.seconds(4), Time.seconds(2))
     assert editor.timeline.get_track("track-v1").items == ()
+
+
+@pytest.mark.parametrize(
+    "component_kwargs",
+    (
+        {},
+        {"video_track_id": "track-v1"},
+        {"video_stream_id": "video-0"},
+        {"audio_track_id": "track-a1"},
+        {"audio_stream_id": "audio-0"},
+    ),
+)
+def test_overwrite_rejects_invalid_component_combinations(
+    component_kwargs: dict[str, object],
+) -> None:
+    scenario = make_scenario()
+    before = create_project_semantic_snapshot(scenario.project)
+
+    with pytest.raises(CoreError) as raised:
+        scenario.editor.overwrite_clips(
+            at=Time.zero(),
+            asset_id=scenario.asset.id,
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            **component_kwargs,  # type: ignore[arg-type]
+        )
+
+    assert raised.value.code is ErrorCode.INVALID_OPERATION
+    assert raised.value.message
+    assert create_project_semantic_snapshot(scenario.project) == before
