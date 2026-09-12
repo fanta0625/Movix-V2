@@ -8,8 +8,10 @@ try:
         QAbstractSpinBox,
         QComboBox,
         QLineEdit,
+        QMenu,
         QPlainTextEdit,
         QTextEdit,
+        QToolButton,
         QWidget,
     )
 except ModuleNotFoundError as error:
@@ -32,6 +34,7 @@ class _WorkspaceCommandInteraction(QObject):
         super().__init__(parent)
         self._callback = callback
         self._ime_composing = False
+        self._last_focus_scope = FocusScope.GLOBAL
         self._delivery_pending = False
         self._delivery_running = False
         self._successor_requested = False
@@ -48,7 +51,13 @@ class _WorkspaceCommandInteraction(QObject):
         application = QApplication.instance()
         widget = None if application is None else application.focusWidget()
         modal = application is not None and application.activeModalWidget() is not None
-        return _focus_scope(widget), modal, self._ime_composing
+        popup = None if application is None else application.activePopupWidget()
+        if _is_menu_interaction(widget, popup):
+            scope = self._last_focus_scope
+        else:
+            scope = _focus_scope(widget)
+            self._last_focus_scope = scope
+        return scope, modal, self._ime_composing
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         event_type = event.type()
@@ -155,6 +164,21 @@ class _WorkspaceCommandInteraction(QObject):
                     self._request_delivery()
             else:
                 self._successor_requested = False
+
+
+def _is_menu_interaction(widget: QWidget | None, popup: QWidget | None) -> bool:
+    """Keep the pre-menu focus scope during a product/system menu interaction.
+
+    Opening a menu temporarily moves application focus to the owning tool button
+    and then to the ``QMenu`` popup, but the command target is still the widget
+    that had focus before the menu interaction (the chrome restores it on hide).
+    Treating those widgets as ``GLOBAL`` would disable every focus-local Edit
+    entry while the menu is open.
+    """
+
+    if isinstance(popup, QMenu) or isinstance(widget, QMenu):
+        return True
+    return isinstance(widget, QToolButton) and widget.menu() is not None
 
 
 def _focus_scope(widget: QWidget | None) -> FocusScope:

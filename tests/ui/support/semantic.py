@@ -1167,6 +1167,113 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError("Timeline has no active render envelope")
         return tuple(card.visual_key for card in envelope.snapshot.cards)
 
+    def selected_card_tokens(self) -> dict[str, frozenset[str]]:
+        """Return the published selection tokens keyed by card visual key."""
+
+        envelope = self.root._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return {
+            clip.visual_key: clip.tokens
+            for clip in envelope.selection_visual.clips
+        }
+
+    def card_key_for_clip(self, clip_id: str) -> str:
+        """Resolve the rendered card visual key that owns one Clip."""
+
+        projection = self.root._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no render projection")
+        return str(projection._resolve_visual_key(clip_id))
+
+    def open_product_edit_menu(self) -> None:
+        """Open the real Product > Edit submenu with real pointer input."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        window = self.root.window()
+        chrome = window._window_chrome
+        product_menu = chrome.product_menu
+        edit_menu = chrome.edit_menu
+        button = chrome.titlebar.product_menu_button
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        self.wait_for(
+            lambda: product_menu.isVisible(),
+            description="Product menu to open",
+        )
+        # A real pointer click on the Edit row opens the submenu.
+        edit_point = product_menu.actionGeometry(edit_menu.menuAction()).center()
+        QTest.mouseMove(product_menu, edit_point)
+        QTest.mouseClick(
+            product_menu,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            edit_point,
+        )
+        self.wait_for(
+            lambda: edit_menu.isVisible(),
+            description="Edit submenu to open",
+        )
+
+    def click_split_menu_action(self) -> None:
+        """Click the Split action with real pointer input in the open menu."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        window = self.root.window()
+        edit_menu = window._window_chrome.edit_menu
+        split = window._actions["split"]
+        split_point = QPoint(edit_menu.actionGeometry(split).center())
+        QTest.mouseMove(edit_menu, split_point)
+        QTest.mousePress(
+            edit_menu,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            split_point,
+        )
+        QTest.mouseRelease(
+            edit_menu,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            split_point,
+        )
+        self.process_events()
+
+    def dismiss_product_menu(self) -> None:
+        """Exit an open Product/Edit menu with real Escape keys."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+
+        window = self.root.window()
+        chrome = window._window_chrome
+        product_menu = chrome.product_menu
+        edit_menu = chrome.edit_menu
+        # A submenu consumes the first Escape to return to its parent menu; keep
+        # sending real Escape keys until the whole Product menu is closed.
+        for _ in range(4):
+            if not product_menu.isVisible():
+                break
+            popup = QApplication.activePopupWidget()
+            if popup is None:
+                popup = edit_menu if edit_menu.isVisible() else product_menu
+            QTest.keyClick(popup, Qt.Key.Key_Escape)
+            self.process_events()
+        self.wait_for(
+            lambda: not product_menu.isVisible(),
+            description="Product menu to close after Escape",
+        )
+
+    def split_from_product_menu(self) -> None:
+        """Open the real Product > Edit menu and click the Split action."""
+
+        self.open_product_edit_menu()
+        self.click_split_menu_action()
+        self.dismiss_product_menu()
+
     def press_clip_body(self, clip_id: str) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

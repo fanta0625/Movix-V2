@@ -1412,7 +1412,7 @@ class WorkspaceWindow(QMainWindow):
                 "split",
                 CommandId.EDIT_SPLIT,
                 self.tr("&Split"),
-                QKeySequence(),
+                QKeySequence("Ctrl+B"),
                 self._split_current_at_playhead,
             ),
             (
