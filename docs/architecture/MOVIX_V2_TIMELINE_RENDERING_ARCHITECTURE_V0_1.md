@@ -436,6 +436,16 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 - press 时冻结的绑定仍由既有唯一 drag owner 提供；release 最多交付一个 `RippleTrimClipStartIntent`/`RippleTrimClipEndIntent`/`RollTrimIntent`，经唯一 `WorkspaceCommandRouter` 与 `ProjectSession` transaction 一次原子提交。linked A/V 共同参与，snap、cancel、stale、tab 切换与关闭语义与基础 trim 完全一致。
 - 本接线不新增第二 renderer、第二 owner、Project/schema、history 或持久化偏好；shared seam 优先于单边 ripple 是明确交互规则，不是隐藏吸附。
 
+#### 5.7b P1 Slip / Slide 接线
+
+同一 pointer 接线继续接入 `OPEN-043` 方案 B 的后续 P1 增量：
+
+- `_PointerMode` 新增 `SLIP` 与 `SLIDE`。在 card body（非 edge/seam lane）上按住 `Ctrl` 并拖动进入 slip；同时按住 `Shift`（`_ADVANCED_SLIDE_MODIFIER`）进入 slide。`Ctrl`/`Ctrl+Shift` 在 body 上仍是多选切换：press 先发布 selection，只有拖动超过 `QApplication.startDragDistance()` 后才进入 slip/slide；release 未超过阈值时不产生 intent，也不产生 history。edge/seam lane 上的 `Ctrl` 继续只负责 ripple/roll。
+- slip 复用 card body overlay 与 `_effective_drag_delta`，在 press 时冻结的 `_TimelineSlipBounds` 内按源时间硬停；slide 在 `_TimelineSlideBounds` 内按 Timeline 时间硬停，并在同一轮 immutable overlay 中同时投影移动 card 与左右相邻 card 的共享切点调整。`_TimelineSlideBounds` 同时携带左右相邻的 Clip ID；overlay 只把它们映射回当前 envelope 的视觉卡片，不建立第二投影或第二 owner。
+- slip 不参与 Snap（无 Timeline edge 移动）；slide 复用当前每标签 Snap 开关、`Alt` 临时反转、可见目标与反馈，snap 候选必须在同一冻结 bounds 内合法。
+- release 最多交付一个 `SlipClipIntent`/`SlideClipIntent`，经唯一 `WorkspaceCommandRouter` 与 `ProjectSession` transaction 一次原子提交。linked A/V 共同参与；cancel、stale、tab 切换、关闭与 renderer failure 语义与基础 trim 完全一致。
+- 本接线不新增第二 renderer、第二 owner、Project/schema、history 或持久化偏好；slip/slide 不改轨、不改写其他 Clip 的 Program 位置，也不参与 sync lock 位移。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |

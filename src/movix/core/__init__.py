@@ -26,6 +26,10 @@ from .editor import (
     RippleTrimResult,
     RollTrimLinkedAVResult,
     RollTrimResult,
+    SlideLinkedAVResult,
+    SlideResult,
+    SlipLinkedAVResult,
+    SlipResult,
     SplitResult,
 )
 from .enums import ConformPolicy, StreamKind, TrackKind, VideoFrameRateMode
@@ -94,6 +98,10 @@ __all__ = [
     "RippleTrimResult",
     "RollTrimLinkedAVResult",
     "RollTrimResult",
+    "SlideLinkedAVResult",
+    "SlideResult",
+    "SlipLinkedAVResult",
+    "SlipResult",
     "ProgramCanvas",
     "ProgramSettings",
     "Project",

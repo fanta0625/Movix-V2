@@ -2008,6 +2008,12 @@ class WorkspaceWindow(QMainWindow):
         timeline.roll_trim_intent_created.connect(
             lambda intent, owned=runtime: self._apply_intent(owned, intent)
         )
+        timeline.slip_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
+        timeline.slide_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
         timeline.move_marker_intent_created.connect(
             lambda intent, owned=runtime: self._apply_marker_intent(owned, intent)
         )
@@ -3193,6 +3199,28 @@ class WorkspaceWindow(QMainWindow):
                             right_clip_id=roll.right_clip_id,
                             delta_min=roll.delta_min,
                             delta_max=roll.delta_max,
+                        )
+                elif drag_state.mode.value == "slip":
+                    slip = binding.slip_bounds
+                    if slip is None:
+                        accepted = False
+                    else:
+                        accepted = adapter._set_active_slip_bounds(
+                            clip_id=slip.clip_id,
+                            delta_min=slip.delta_min,
+                            delta_max=slip.delta_max,
+                        )
+                elif drag_state.mode.value == "slide":
+                    slide = binding.slide_bounds
+                    if slide is None:
+                        accepted = False
+                    else:
+                        accepted = adapter._set_active_slide_bounds(
+                            clip_id=slide.clip_id,
+                            delta_min=slide.delta_min,
+                            delta_max=slide.delta_max,
+                            left_clip_ids=slide.left_clip_ids,
+                            right_clip_ids=slide.right_clip_ids,
                         )
                 else:
                     bounds = binding.trim_bounds

@@ -213,6 +213,55 @@ class RollTrimEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SlipClipEdit:
+    """Shift one Clip's source window without moving it in the Program.
+
+    *delta* moves the source in/out points by the same exact amount; the
+    Timeline range, duration, link and Track stay unchanged.
+    """
+
+    clip_id: EntityId
+    delta: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "clip_id",
+            _require_entity_id(self.clip_id, field_name="clip_id"),
+        )
+        object.__setattr__(
+            self,
+            "delta",
+            _require_time(self.delta, field_name="delta"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SlideClipEdit:
+    """Move one Clip in the Program and adjust both adjacent Clips.
+
+    *delta* is the change to the card's Timeline start.  The adjacent left and
+    right Clips absorb the movement at the shared seams so the total Program
+    duration is unchanged; a missing neighbour rejects the whole edit.
+    """
+
+    clip_id: EntityId
+    delta: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "clip_id",
+            _require_entity_id(self.clip_id, field_name="clip_id"),
+        )
+        object.__setattr__(
+            self,
+            "delta",
+            _require_time(self.delta, field_name="delta"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class DeleteClipEdit:
     clip_id: EntityId
 
@@ -978,6 +1027,8 @@ ProjectEditOperation: TypeAlias = (
     | RippleTrimClipStartEdit
     | RippleTrimClipEndEdit
     | RollTrimEdit
+    | SlipClipEdit
+    | SlideClipEdit
     | DeleteClipEdit
     | SplitClipEdit
     | ReplaceProgramSettingsEdit
@@ -1010,6 +1061,8 @@ _OPERATION_TYPES = (
     RippleTrimClipStartEdit,
     RippleTrimClipEndEdit,
     RollTrimEdit,
+    SlipClipEdit,
+    SlideClipEdit,
     DeleteClipEdit,
     SplitClipEdit,
     ReplaceProgramSettingsEdit,
@@ -1242,6 +1295,8 @@ def _apply_graph_operation(
     | RippleTrimClipStartEdit
     | RippleTrimClipEndEdit
     | RollTrimEdit
+    | SlipClipEdit
+    | SlideClipEdit
     | DeleteClipEdit
     | SplitClipEdit
     | RenameTrackEdit
@@ -1750,6 +1805,25 @@ def _apply_graph_operation(
             editor.split(operation.clip_id, operation.at)
         else:
             editor.split_linked_av(link.id, operation.at)
+        return
+    if isinstance(operation, SlipClipEdit):
+        _ensure_tracks_unlocked(
+            timeline,
+            _clip_edit_track_ids(timeline, operation.clip_id, link),
+            operation="slip",
+        )
+        if link is None:
+            editor.slip_clip(operation.clip_id, operation.delta)
+        else:
+            editor.slip_linked_av(link.id, operation.delta)
+        return
+    if isinstance(operation, SlideClipEdit):
+        # The Core primitive resolves the card members and every adjacent
+        # neighbour Track, then rejects any locked participant atomically.
+        if link is None:
+            editor.slide_clip(operation.clip_id, operation.delta)
+        else:
+            editor.slide_linked_av(link.id, operation.delta)
         return
     if isinstance(operation, RippleTrimClipStartEdit):
         # Ripple trim start: trim primary Clip, shift subsequent Clips on participating tracks.

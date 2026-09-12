@@ -58,6 +58,8 @@ _DRAG_OVERLAY_MODE_TOKENS: Final[frozenset[str]] = frozenset(
         "ripple_trim_start",
         "ripple_trim_end",
         "roll_trim",
+        "slip",
+        "slide",
     }
 )
 _DRAG_OVERLAY_STATE_TOKENS: Final[frozenset[str]] = frozenset({"active"})

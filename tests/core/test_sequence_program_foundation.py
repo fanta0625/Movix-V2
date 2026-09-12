@@ -338,7 +338,7 @@ def test_target_model_reports_explicit_graph_owner_conflict() -> None:
 
 
 def test_cutover_exposes_only_the_accepted_sequence_program_surface() -> None:
-    assert len(core.__all__) == 64
+    assert len(core.__all__) == 68
     assert len(core.__all__) == len(set(core.__all__))
     for name in (
         "LegacyV02SequenceProgramCandidate",

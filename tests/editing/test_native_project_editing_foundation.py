@@ -23,6 +23,8 @@ from movix.editing.project_edits import (
     RippleTrimClipEndEdit,
     RippleTrimClipStartEdit,
     RollTrimEdit,
+    SlideClipEdit,
+    SlipClipEdit,
     SetTrackLockEdit,
     SetTrackSyncLockEdit,
     SplitClipEdit,
@@ -158,4 +160,8 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.RippleTrimClipEndEdit is RippleTrimClipEndEdit
     assert "RollTrimEdit" in editing.__all__
     assert editing.RollTrimEdit is RollTrimEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 40
+    assert "SlipClipEdit" in editing.__all__
+    assert editing.SlipClipEdit is SlipClipEdit
+    assert "SlideClipEdit" in editing.__all__
+    assert editing.SlideClipEdit is SlideClipEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 42

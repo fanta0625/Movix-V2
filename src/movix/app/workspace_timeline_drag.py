@@ -10,7 +10,7 @@ from movix.editing import (
     ProjectEditResult,
     ProjectEditStatus,
 )
-from movix.ui import MoveClipIntent, RippleTrimClipEndIntent, RippleTrimClipStartIntent, RollTrimIntent, TrimClipEndIntent, TrimClipStartIntent
+from movix.ui import MoveClipIntent, RippleTrimClipEndIntent, RippleTrimClipStartIntent, RollTrimIntent, SlideClipIntent, SlipClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 
 from .timeline_editing import (
@@ -19,6 +19,8 @@ from .timeline_editing import (
     _TimelineMoveBounds,
     _TimelineRippleTrimBounds,
     _TimelineRollTrimBounds,
+    _TimelineSlideBounds,
+    _TimelineSlipBounds,
     _TimelineTrimBounds,
 )
 from .workspace import Workspace, WorkspaceOperationError
@@ -29,7 +31,7 @@ from .workspace_commands import (
 )
 
 
-_TimelineDragIntent = MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | RippleTrimClipStartIntent | RippleTrimClipEndIntent | RollTrimIntent
+_TimelineDragIntent = MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | RippleTrimClipStartIntent | RippleTrimClipEndIntent | RollTrimIntent | SlipClipIntent | SlideClipIntent
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +57,8 @@ class _WorkspaceTimelineDragBinding:
         "_trim_bounds",
         "_ripple_trim_bounds",
         "_roll_trim_bounds",
+        "_slip_bounds",
+        "_slide_bounds",
     )
 
     def __init__(
@@ -67,6 +71,8 @@ class _WorkspaceTimelineDragBinding:
         trim_bounds: _TimelineTrimBounds | None,
         ripple_trim_bounds: _TimelineRippleTrimBounds | None = None,
         roll_trim_bounds: _TimelineRollTrimBounds | None = None,
+        slip_bounds: _TimelineSlipBounds | None = None,
+        slide_bounds: _TimelineSlideBounds | None = None,
     ) -> None:
         self._router = router
         self._correlation = correlation
@@ -75,6 +81,8 @@ class _WorkspaceTimelineDragBinding:
         self._trim_bounds = trim_bounds
         self._ripple_trim_bounds = ripple_trim_bounds
         self._roll_trim_bounds = roll_trim_bounds
+        self._slip_bounds = slip_bounds
+        self._slide_bounds = slide_bounds
         self._lock = Lock()
         self._terminal: _WorkspaceTimelineDragResult | None = None
 
@@ -95,6 +103,14 @@ class _WorkspaceTimelineDragBinding:
         return self._roll_trim_bounds
 
     @property
+    def slip_bounds(self) -> _TimelineSlipBounds | None:
+        return self._slip_bounds
+
+    @property
+    def slide_bounds(self) -> _TimelineSlideBounds | None:
+        return self._slide_bounds
+
+    @property
     def move_bounds(self) -> _TimelineMoveBounds:
         return self._move_plan.original_bounds
 
@@ -109,7 +125,7 @@ class _WorkspaceTimelineDragBinding:
             return self._terminal
 
     def commit(self, intent: _TimelineDragIntent) -> _WorkspaceTimelineDragResult:
-        if not isinstance(intent, (MoveClipIntent, TrimClipStartIntent, TrimClipEndIntent, RippleTrimClipStartIntent, RippleTrimClipEndIntent, RollTrimIntent)):
+        if not isinstance(intent, (MoveClipIntent, TrimClipStartIntent, TrimClipEndIntent, RippleTrimClipStartIntent, RippleTrimClipEndIntent, RollTrimIntent, SlipClipIntent, SlideClipIntent)):
             raise TypeError("intent must be a typed Timeline drag intent")
         with self._lock:
             if self._terminal is not None:
@@ -261,6 +277,14 @@ class _WorkspaceTimelineDragOwner:
             correlation.primary_clip_id,
             expected=correlation.editing_version,
         )
+        slip_bounds = coordinator._slip_bounds_at(
+            correlation.primary_clip_id,
+            expected=correlation.editing_version,
+        )
+        slide_bounds = coordinator._slide_bounds_at(
+            correlation.primary_clip_id,
+            expected=correlation.editing_version,
+        )
         if move_plan is None:
             return None
         return _WorkspaceTimelineDragBinding(
@@ -271,6 +295,8 @@ class _WorkspaceTimelineDragOwner:
             trim_bounds=trim_bounds,
             ripple_trim_bounds=ripple_trim_bounds,
             roll_trim_bounds=roll_trim_bounds,
+            slip_bounds=slip_bounds,
+            slide_bounds=slide_bounds,
         )
 
     def retire(

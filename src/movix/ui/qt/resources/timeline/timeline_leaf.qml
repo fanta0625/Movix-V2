@@ -102,6 +102,13 @@ Item {
         return ""
     }
 
+    function dragOverlayColor(mode) {
+        if (mode === "move") return root.themeColor("warning")
+        if (mode === "slip" || mode === "slide")
+            return root.themeColor("accent_violet")
+        return root.themeColor("error")
+    }
+
     function currentTrackActions(track) {
         if (!track) return []
         var rows = [
@@ -846,14 +853,12 @@ Item {
                         - root.projection.ruler.geometry.height
                     width: Math.max(1, modelData.geometry.width * root.projection.viewport.scaleX)
                     height: Math.max(1, modelData.geometry.height)
-                    color: modelData.mode === "move"
-                        ? root.themeColor("warning")
-                        : root.themeColor("error")
+                    color: root.dragOverlayColor(modelData.mode)
                     opacity: 0.34
                     border.width: 2
                     border.color: modelData.mode === "move"
                         ? root.themeColor("playhead")
-                        : root.themeColor("error")
+                        : root.dragOverlayColor(modelData.mode)
                     z: modelData.layerZ
                 }
             }

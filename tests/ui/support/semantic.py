@@ -1758,6 +1758,94 @@ class TimelineDriver(QtSemanticDriver):
         self._timeline_drag_pointer = None
         self.process_events()
 
+    def slip_clip(
+        self,
+        clip_id: str,
+        delta_pixels: float,
+        *,
+        cancel: bool = False,
+    ) -> None:
+        """Drive one real Ctrl+body press/move/release slip gesture."""
+
+        self._advanced_body_drag(
+            clip_id,
+            delta_pixels,
+            slide=False,
+            cancel=cancel,
+        )
+
+    def slide_clip(
+        self,
+        clip_id: str,
+        delta_pixels: float,
+        *,
+        cancel: bool = False,
+    ) -> None:
+        """Drive one real Ctrl+Shift+body press/move/release slide gesture."""
+
+        self._advanced_body_drag(
+            clip_id,
+            delta_pixels,
+            slide=True,
+            cancel=cancel,
+        )
+
+    def _advanced_body_drag(
+        self,
+        clip_id: str,
+        delta_pixels: float,
+        *,
+        slide: bool,
+        cancel: bool = False,
+    ) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        modifier = Qt.KeyboardModifier.ControlModifier
+        if slide:
+            modifier |= Qt.KeyboardModifier.ShiftModifier
+        self.press_advanced_body(clip_id, slide=slide)
+        self.move_drag_pointer(dx=delta_pixels)
+        if cancel:
+            self.cancel_drag_with_escape()
+            return
+        point = self._card_edge_point(clip_id)
+        end_pt = QPoint(
+            round(point.x() + delta_pixels), round(point.y())
+        )
+        QTest.mouseRelease(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            modifier,
+            end_pt,
+        )
+        self._timeline_drag_pointer = None
+        self.process_events()
+
+    def press_advanced_body(
+        self,
+        clip_id: str,
+        *,
+        slide: bool,
+    ) -> None:
+        """Press one card body with the slip/slide gesture modifier."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        modifier = Qt.KeyboardModifier.ControlModifier
+        if slide:
+            modifier |= Qt.KeyboardModifier.ShiftModifier
+        point = self._card_edge_point(clip_id)
+        self._timeline_drag_pointer = QPoint(round(point.x()), round(point.y()))
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            modifier,
+            self._timeline_drag_pointer,
+        )
+        self.process_events()
+
     def drag_overlay_geometries(self) -> tuple[tuple[str, Any, Any], ...]:
         """Return (visual_key, x, width) for the active drag overlay."""
 

@@ -274,6 +274,26 @@ roll_trim_linked_av(left_link_id, right_link_id, delta)
 - `roll_trim_linked_av` 要求两个完整 pair 在同一 video/audio Track 上各自首尾相接；一次调整两个共享切点，四个成员共同更新。
 - 返回 `RippleTrimResult`/`RippleTrimLinkedAVResult`/`RollTrimResult`/`RollTrimLinkedAVResult` 描述实际结果。
 
+### 5.4b atomic slip and slide primitives
+
+`TimelineEditor` 新增两个 slip primitive 与两个 slide primitive：
+
+```text
+slip_clip(clip_id, delta)
+slip_linked_av(link_id, delta)
+slide_clip(clip_id, delta)
+slide_linked_av(link_id, delta)
+```
+
+共同规则：
+
+- 所有时间都是精确逻辑 `Time`；一个 call 只从同一个 before Timeline 构造并验证唯一 final Timeline，任一失败时 Project 不变。
+- `slip_clip`/`slip_linked_av` 只把 source range 的 start/end 按同一 `delta` 平移；Timeline range、duration、Track、Clip identity 与 link 保持不变，因此节目位置、时长、下游内容与节目 EOS 都不变。单个 MediaClip 的 `delta` 必须使 `source_range` 保持在 `[0, Stream.duration]` 内；linked pair 的两个成员共用同一 delta，任一成员越界或任一成员 Track locked（`track_locked`）时整体拒绝。已关联成员必须经 `slip_linked_av` 修改，否则返回 `linked_edit_required`；非 MediaClip 返回 `invalid_clip`。
+- `slide_clip`/`slide_linked_av` 把目标 card 的 Timeline range 按精确 `delta` 平移，card 自身的 source range 不变；每个被占用 Track 上必须存在严格首尾相接的左右相邻 Clip，左相邻改变其 end、右相邻改变其 start，两侧 source range 随共享切点调整。因为左右相邻的外侧边界固定，节目总时长与节目 EOS 保持不变。
+- slide 缺少相邻 Clip（gap、Track 起点或节目 EOS）返回 `invalid_time_range`；两侧都必须保留至少一帧；MediaClip 的 source handle 越界返回 `source_out_of_bounds`；任一参与 Track locked 返回 `track_locked`。
+- 相邻 Clip 若属于 linked A/V pair，其 companion 必须是另一参与 Track 上同一侧的相邻 Clip，整张 neighbour card 共同调整；不允许只 trim linked neighbour 的单个成员，否则返回 `invalid_clip`。
+- 返回 `SlipResult`/`SlipLinkedAVResult`/`SlideResult`/`SlideLinkedAVResult` 描述实际结果。
+
 ### 5.5 editing 层的关联快照与回放边界
 
 `movix.editing` 消费上述 Core 聚合 API，但不改变 Core 模型。`LinkedAVSnapshot` 只保存一个 link、两个完整 `ClipSnapshot` 及各自 Track ID；不保存整个 Track/Project、相邻 Clip、binding、PyAV/Qt 对象或文件路径。音频 `source_range` 以精确逻辑 `TimeRange` 进入快照、相等比较和 undo/redo，不按 `sample_rate` 量化。

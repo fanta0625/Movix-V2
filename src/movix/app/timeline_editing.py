@@ -41,6 +41,8 @@ from movix.editing.project_edits import (
     RollTrimEdit,
     SetTrackLockEdit,
     SetTrackSyncLockEdit,
+    SlideClipEdit,
+    SlipClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
 )
@@ -52,6 +54,8 @@ from movix.ui import (
     RippleTrimClipEndIntent,
     RippleTrimClipStartIntent,
     RollTrimIntent,
+    SlideClipIntent,
+    SlipClipIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
@@ -113,6 +117,48 @@ class _TimelineRollTrimBounds:
             raise ValueError("clip_id must be a non-empty EntityId")
         if not isinstance(self.right_clip_id, str) or not self.right_clip_id.strip():
             raise ValueError("right_clip_id must be a non-empty EntityId")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineSlipBounds:
+    """Press-time frozen bounds for slip gestures, expressed in source time."""
+
+    clip_id: EntityId
+    delta_min: Time
+    delta_max: Time | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clip_id, str) or not self.clip_id.strip():
+            raise ValueError("clip_id must be a non-empty EntityId")
+        if not isinstance(self.delta_min, Time):
+            raise TypeError("delta_min must be a Time")
+        if self.delta_max is not None and not isinstance(self.delta_max, Time):
+            raise TypeError("delta_max must be a Time or None")
+        if self.delta_max is not None and self.delta_min > self.delta_max:
+            raise ValueError("delta_min must not exceed delta_max")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineSlideBounds:
+    """Press-time frozen bounds for slide gestures, expressed in Timeline time."""
+
+    clip_id: EntityId
+    delta_min: Time
+    delta_max: Time
+    left_clip_ids: tuple[EntityId, ...]
+    right_clip_ids: tuple[EntityId, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clip_id, str) or not self.clip_id.strip():
+            raise ValueError("clip_id must be a non-empty EntityId")
+        if not isinstance(self.delta_min, Time):
+            raise TypeError("delta_min must be a Time")
+        if not isinstance(self.delta_max, Time):
+            raise TypeError("delta_max must be a Time")
+        if self.delta_min > self.delta_max:
+            raise ValueError("delta_min must not exceed delta_max")
+        if not self.left_clip_ids or not self.right_clip_ids:
+            raise ValueError("slide bounds require adjacent neighbour Clips")
 
 
 @dataclass(frozen=True, slots=True)
@@ -561,6 +607,26 @@ class TimelineEditCoordinator:
             impact_summary=(intent.clip_id,),
         )
 
+    def apply_slip_intent(self, intent: SlipClipIntent) -> ProjectEditResult:
+        """Commit a slip gesture as one atomic history entry."""
+        if not isinstance(intent, SlipClipIntent):
+            raise TypeError("intent must be a SlipClipIntent")
+        return self.execute(
+            SlipClipEdit(intent.clip_id, intent.delta),
+            name="Slip clip",
+            impact_summary=(intent.clip_id,),
+        )
+
+    def apply_slide_intent(self, intent: SlideClipIntent) -> ProjectEditResult:
+        """Commit a slide gesture as one atomic history entry."""
+        if not isinstance(intent, SlideClipIntent):
+            raise TypeError("intent must be a SlideClipIntent")
+        return self.execute(
+            SlideClipEdit(intent.clip_id, intent.delta),
+            name="Slide clip",
+            impact_summary=(intent.clip_id,),
+        )
+
     def _ripple_trim_bounds_at(
         self,
         clip_id: EntityId,
@@ -683,9 +749,177 @@ class TimelineEditCoordinator:
             delta_max=delta_max,
         )
 
+    def _slip_bounds_at(
+        self,
+        clip_id: EntityId,
+        *,
+        expected: ProjectEditVersion,
+    ) -> _TimelineSlipBounds | None:
+        """Freeze a slip gesture's exact source-time delta window."""
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        timeline = project.timeline
+        located = _locate_timeline_item(timeline, clip_id)
+        if located is None:
+            return None
+        members = _linked_edit_members(timeline, located)
+        if members is None:
+            return None
+        edit_rate = project.sequence.program_settings.edit_rate
+        delta_min: Time | None = None
+        delta_max: Time | None = None
+        try:
+            for track, member, _ in members:
+                if track.locked:
+                    return None
+                if not isinstance(member, MediaClip):
+                    return None
+                candidate_min = Time.zero() - member.source_range.start
+                delta_min = (
+                    candidate_min
+                    if delta_min is None
+                    else max(delta_min, candidate_min)
+                )
+                stream = project.get_asset(member.asset_id).get_stream(
+                    member.stream_id
+                )
+                if stream.duration is None:
+                    continue
+                candidate = stream.duration - member.source_range.end
+                delta_max = candidate if delta_max is None else min(
+                    delta_max,
+                    candidate,
+                )
+        except CoreError:
+            return None
+        resolved_min = Time.zero() if delta_min is None else delta_min
+        delta_min = _ceil_to_frame(resolved_min, edit_rate)
+        if delta_max is not None:
+            delta_max = _floor_to_frame(delta_max, edit_rate)
+        if delta_max is not None and delta_min > delta_max:
+            return None
+        if delta_max is not None and delta_min == delta_max:
+            return None
+        return _TimelineSlipBounds(
+            clip_id=clip_id,
+            delta_min=delta_min,
+            delta_max=delta_max,
+        )
+
+    def _slide_bounds_at(
+        self,
+        clip_id: EntityId,
+        *,
+        expected: ProjectEditVersion,
+    ) -> _TimelineSlideBounds | None:
+        """Freeze a slide gesture's exact Timeline delta window."""
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        timeline = project.timeline
+        located = _locate_timeline_item(timeline, clip_id)
+        if located is None:
+            return None
+        members = _linked_edit_members(timeline, located)
+        if members is None:
+            return None
+        edit_rate = project.sequence.program_settings.edit_rate
+        frame_duration = edit_rate.frame_duration
+
+        left_neighbours: dict[EntityId, tuple[Track, TimelineItem]] = {}
+        right_neighbours: dict[EntityId, tuple[Track, TimelineItem]] = {}
+        try:
+            for track, member, item_index in members:
+                if track.locked:
+                    return None
+                if item_index == 0:
+                    return None
+                left = track.items[item_index - 1]
+                if left.timeline_range.end != member.timeline_range.start:
+                    return None
+                if item_index + 1 >= len(track.items):
+                    return None
+                right = track.items[item_index + 1]
+                if right.timeline_range.start != member.timeline_range.end:
+                    return None
+                left_neighbours[left.id] = (track, left)
+                right_neighbours[right.id] = (track, right)
+        except CoreError:
+            return None
+
+        for neighbours in (left_neighbours, right_neighbours):
+            for neighbour_id in neighbours:
+                link = timeline.find_av_clip_link_for_clip(neighbour_id)
+                if link is None:
+                    continue
+                companion_id = (
+                    link.audio_clip_id
+                    if neighbour_id == link.video_clip_id
+                    else link.video_clip_id
+                )
+                if companion_id not in neighbours:
+                    return None
+
+        delta_min: Time | None = None
+        delta_max: Time | None = None
+        try:
+            for neighbour_track, left in left_neighbours.values():
+                if neighbour_track.locked:
+                    return None
+                candidate_min = frame_duration - left.timeline_range.duration
+                delta_min = (
+                    candidate_min
+                    if delta_min is None
+                    else max(delta_min, candidate_min)
+                )
+                if isinstance(left, MediaClip):
+                    stream = project.get_asset(left.asset_id).get_stream(
+                        left.stream_id
+                    )
+                    if stream.duration is not None:
+                        candidate = stream.duration - left.source_range.end
+                        delta_max = candidate if delta_max is None else min(
+                            delta_max,
+                            candidate,
+                        )
+            for neighbour_track, right in right_neighbours.values():
+                if neighbour_track.locked:
+                    return None
+                candidate = right.timeline_range.duration - frame_duration
+                delta_max = candidate if delta_max is None else min(
+                    delta_max,
+                    candidate,
+                )
+                if isinstance(right, MediaClip):
+                    candidate_min = Time.zero() - right.source_range.start
+                    delta_min = (
+                        candidate_min
+                        if delta_min is None
+                        else max(delta_min, candidate_min)
+                    )
+        except CoreError:
+            return None
+        resolved_min = Time.zero() if delta_min is None else delta_min
+        delta_min = _ceil_to_frame(resolved_min, edit_rate)
+        if delta_max is None:
+            return None
+        delta_max = _floor_to_frame(delta_max, edit_rate)
+        if delta_min >= delta_max:
+            return None
+        return _TimelineSlideBounds(
+            clip_id=clip_id,
+            delta_min=delta_min,
+            delta_max=delta_max,
+            left_clip_ids=tuple(left_neighbours),
+            right_clip_ids=tuple(right_neighbours),
+        )
+
     def _apply_drag_intent_at(
         self,
-        intent: MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | RippleTrimClipStartIntent | RippleTrimClipEndIntent | RollTrimIntent,
+        intent: MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | RippleTrimClipStartIntent | RippleTrimClipEndIntent | RollTrimIntent | SlipClipIntent | SlideClipIntent,
         *,
         expected: ProjectEditVersion,
     ) -> ProjectEditResult:
@@ -713,6 +947,12 @@ class TimelineEditCoordinator:
         elif isinstance(intent, RollTrimIntent):
             operation = RollTrimEdit(intent.clip_id, intent.delta)
             name = "Roll trim"
+        elif isinstance(intent, SlipClipIntent):
+            operation = SlipClipEdit(intent.clip_id, intent.delta)
+            name = "Slip clip"
+        elif isinstance(intent, SlideClipIntent):
+            operation = SlideClipEdit(intent.clip_id, intent.delta)
+            name = "Slide clip"
         else:
             raise TypeError("intent must be a typed Timeline drag intent")
         return self._editing.execute(

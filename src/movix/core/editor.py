@@ -71,6 +71,37 @@ class RollTrimLinkedAVResult:
 
 
 @dataclass(frozen=True, slots=True)
+class SlipResult:
+    """Result of a slip — the MediaClip kept its Timeline range."""
+
+    slipped: MediaClip
+
+
+@dataclass(frozen=True, slots=True)
+class SlipLinkedAVResult:
+    """Result of a slip on a linked A/V pair."""
+
+    slipped: LinkedAVClips
+
+
+@dataclass(frozen=True, slots=True)
+class SlideResult:
+    """Result of a slide — the moved card plus its adjusted neighbours."""
+
+    moved: TimelineItem
+    left: TimelineItem
+    right: TimelineItem
+
+
+@dataclass(frozen=True, slots=True)
+class SlideLinkedAVResult:
+    """Result of a slide on a linked A/V card."""
+
+    moved: LinkedAVClips
+    adjusted: tuple[TimelineItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class LinkedAVSplitIds:
     right_video_clip_id: EntityId
     right_audio_clip_id: EntityId
@@ -2860,6 +2891,383 @@ class _TimelineEditorAlgorithms:
                     details={"reason": "track_locked", "operation": operation},
                 )
         return participants
+
+    # ------------------------------------------------------------------ slip / slide
+
+    def slip_clip(self, clip_id: EntityId, delta: Time) -> SlipResult:
+        """Shift one MediaClip's source window without moving it in the Program.
+
+        The Clip keeps its Timeline range, duration, Track and link state;
+        only the source in/out points move by the exact *delta*.
+        """
+        self._require_slip_delta(delta)
+        _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
+        self._ensure_track_unlocked_for_slip(track)
+        if not isinstance(item, MediaClip):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "slip_clip requires a MediaClip",
+                entity_id=item.id,
+                details={"reason": "slip_requires_media_clip"},
+            )
+        slipped = self._slip_media_clip(item, delta)
+        self._validate_existing_media_clip(track, slipped)
+        self._replace_item(track, item.id, (slipped,))
+        return SlipResult(slipped=slipped)
+
+    def slip_linked_av(self, link_id: EntityId, delta: Time) -> SlipLinkedAVResult:
+        """Shift both members of a linked A/V pair by one common source delta."""
+        self._require_slip_delta(delta)
+        located = self._locate_linked_av(link_id)
+        self._ensure_track_unlocked_for_slip(located.video_track)
+        self._ensure_track_unlocked_for_slip(located.audio_track)
+        video = self._slip_media_clip(located.video, delta)
+        audio = self._slip_media_clip(located.audio, delta)
+        self._validate_existing_media_clip(located.video_track, video)
+        self._validate_existing_media_clip(located.audio_track, audio)
+        replacements: dict[EntityId, TimelineItem] = {
+            video.id: video,
+            audio.id: audio,
+        }
+        affected = {located.video_track.id, located.audio_track.id}
+        self._commit_timeline(
+            tracks=tuple(
+                self._copy_track(
+                    track,
+                    items=[replacements.get(it.id, it) for it in track.items],
+                )
+                if track.id in affected
+                else track
+                for track in self.timeline.tracks
+            ),
+            av_clip_links=self.timeline.av_clip_links,
+        )
+        return SlipLinkedAVResult(
+            slipped=LinkedAVClips(
+                link=located.link,
+                video=video,
+                audio=audio,
+            )
+        )
+
+    def slide_clip(self, clip_id: EntityId, delta: Time) -> SlideResult:
+        """Move one single Clip in the Program and adjust both adjacent Clips.
+
+        The Clip keeps its own source mapping and duration; the immediately
+        adjacent left and right Clips absorb the movement at the shared seams,
+        so the total Program duration is unchanged.  A missing neighbour (gap
+        or open Program boundary) rejects the whole edit.
+        """
+        self._require_slide_delta(delta)
+        _, _, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
+        members = self._card_member_positions(clip_id)
+        moved, lefts, rights = self._apply_slide(members, delta)
+        return SlideResult(
+            moved=moved[item.id],
+            left=lefts[self._single_side_id(lefts)],
+            right=rights[self._single_side_id(rights)],
+        )
+
+    def slide_linked_av(
+        self,
+        link_id: EntityId,
+        delta: Time,
+    ) -> SlideLinkedAVResult:
+        """Move a linked A/V card and adjust every adjacent neighbour card."""
+        self._require_slide_delta(delta)
+        located = self._locate_linked_av(link_id)
+        members = self._card_member_positions(located.video.id)
+        moved, lefts, rights = self._apply_slide(members, delta)
+        adjusted = tuple([*lefts.values(), *rights.values()])
+        updated_video = moved[located.video.id]
+        updated_audio = moved[located.audio.id]
+        return SlideLinkedAVResult(
+            moved=LinkedAVClips(
+                link=located.link,
+                video=cast(MediaClip, updated_video),
+                audio=cast(MediaClip, updated_audio),
+            ),
+            adjusted=adjusted,
+        )
+
+    def _require_slip_delta(self, delta: Time) -> None:
+        if not isinstance(delta, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "slip delta must be a Time",
+                details={"delta": repr(delta)},
+            )
+
+    def _require_slide_delta(self, delta: Time) -> None:
+        if not isinstance(delta, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "slide delta must be a Time",
+                details={"delta": repr(delta)},
+            )
+
+    def _ensure_track_unlocked_for_slip(self, track: Track) -> None:
+        if track.locked:
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Locked Track cannot participate in slip",
+                entity_id=track.id,
+                path=f"timelines.{self.timeline.id}.tracks.{track.id}",
+                details={"reason": "track_locked", "operation": "slip"},
+            )
+
+    def _slip_media_clip(self, clip: MediaClip, delta: Time) -> MediaClip:
+        source_range = TimeRange(
+            start=clip.source_range.start + delta,
+            duration=clip.source_range.duration,
+        )
+        if source_range.start < Time.zero():
+            raise CoreError(
+                ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                "Slip would move the source window before the Stream start",
+                entity_id=clip.id,
+                path="source_range",
+                details={"source_start": repr(source_range.start)},
+            )
+        return cast(MediaClip, self._copy_item(clip, source_range=source_range))
+
+    def _card_member_positions(
+        self,
+        clip_id: EntityId,
+    ) -> tuple[tuple[Track, TimelineItem, int], ...]:
+        """Return every (Track, item, index) member of one visible card."""
+        _, track, item = self._locate_item(clip_id)
+        link = self.timeline.find_av_clip_link_for_clip(item.id)
+        member_ids = (
+            (item.id,)
+            if link is None
+            else (link.video_clip_id, link.audio_clip_id)
+        )
+        members: list[tuple[Track, TimelineItem, int]] = []
+        for member_id in member_ids:
+            for candidate_track in self.timeline.tracks:
+                for index, candidate in enumerate(candidate_track.items):
+                    if candidate.id == member_id:
+                        members.append((candidate_track, candidate, index))
+                        break
+        if len(members) != len(member_ids):
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "A linked card member was not found in the Timeline",
+                entity_id=clip_id,
+                details={"reason": "card_member_missing"},
+            )
+        return tuple(members)
+
+    @staticmethod
+    def _single_side_id(items: dict[EntityId, TimelineItem]) -> EntityId:
+        for item_id in items:
+            return item_id
+        raise AssertionError("slide neighbour map must not be empty")
+
+    def _apply_slide(
+        self,
+        members: tuple[tuple[Track, TimelineItem, int], ...],
+        delta: Time,
+    ) -> tuple[
+        dict[EntityId, TimelineItem],
+        dict[EntityId, TimelineItem],
+        dict[EntityId, TimelineItem],
+    ]:
+        timeline = self.timeline
+        edit_rate = self._read_edit_rate()
+        frame_duration = edit_rate.frame_duration
+
+        for track, _, _ in members:
+            if track.locked:
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    "Locked Track cannot participate in slide",
+                    entity_id=track.id,
+                    path=f"timelines.{timeline.id}.tracks.{track.id}",
+                    details={"reason": "track_locked", "operation": "slide"},
+                )
+
+        left_neighbours: dict[EntityId, tuple[Track, TimelineItem]] = {}
+        right_neighbours: dict[EntityId, tuple[Track, TimelineItem]] = {}
+        for track, item, index in members:
+            if index == 0:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "slide requires an immediately adjacent left Clip",
+                    entity_id=item.id,
+                    details={"reason": "slide_requires_adjacent_neighbours"},
+                )
+            left = track.items[index - 1]
+            if left.timeline_range.end != item.timeline_range.start:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "slide requires an immediately adjacent left Clip",
+                    entity_id=item.id,
+                    details={"reason": "slide_requires_adjacent_neighbours"},
+                )
+            if index + 1 >= len(track.items):
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "slide requires an immediately adjacent right Clip",
+                    entity_id=item.id,
+                    details={"reason": "slide_requires_adjacent_neighbours"},
+                )
+            right = track.items[index + 1]
+            if right.timeline_range.start != item.timeline_range.end:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "slide requires an immediately adjacent right Clip",
+                    entity_id=item.id,
+                    details={"reason": "slide_requires_adjacent_neighbours"},
+                )
+            left_neighbours[left.id] = (track, left)
+            right_neighbours[right.id] = (track, right)
+
+        self._ensure_slide_neighbour_links(left_neighbours)
+        self._ensure_slide_neighbour_links(right_neighbours)
+
+        moved: dict[EntityId, TimelineItem] = {}
+        for _, item, _ in members:
+            moved[item.id] = self._copy_item(
+                item,
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start + delta,
+                    duration=item.timeline_range.duration,
+                ),
+            )
+
+        lefts: dict[EntityId, TimelineItem] = {}
+        for neighbour_track, neighbour in left_neighbours.values():
+            self._ensure_track_unlocked_for_slide(neighbour_track)
+            duration = neighbour.timeline_range.duration + delta
+            if duration < frame_duration:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "slide would leave the left neighbour shorter than one frame",
+                    entity_id=neighbour.id,
+                )
+            lefts[neighbour.id] = self._copy_item(
+                neighbour,
+                source_range=(
+                    TimeRange(
+                        start=neighbour.source_range.start,
+                        duration=duration,
+                    )
+                    if isinstance(neighbour, MediaClip)
+                    else None
+                ),
+                timeline_range=TimeRange(
+                    start=neighbour.timeline_range.start,
+                    duration=duration,
+                ),
+            )
+
+        rights: dict[EntityId, TimelineItem] = {}
+        for neighbour_track, neighbour in right_neighbours.values():
+            self._ensure_track_unlocked_for_slide(neighbour_track)
+            duration = neighbour.timeline_range.duration - delta
+            if duration < frame_duration:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "slide would leave the right neighbour shorter than one frame",
+                    entity_id=neighbour.id,
+                )
+            rights[neighbour.id] = self._copy_item(
+                neighbour,
+                source_range=(
+                    TimeRange(
+                        start=neighbour.source_range.start + delta,
+                        duration=duration,
+                    )
+                    if isinstance(neighbour, MediaClip)
+                    else None
+                ),
+                timeline_range=TimeRange(
+                    start=neighbour.timeline_range.start + delta,
+                    duration=duration,
+                ),
+            )
+
+        replacements: dict[EntityId, TimelineItem] = {
+            **moved,
+            **lefts,
+            **rights,
+        }
+        for track, item, _ in members:
+            self._validate_slide_replacement(track, replacements[item.id])
+        for neighbour_track, neighbour in (
+            *left_neighbours.values(),
+            *right_neighbours.values(),
+        ):
+            self._validate_slide_replacement(
+                neighbour_track,
+                replacements[neighbour.id],
+            )
+
+        affected = {track.id for track, _, _ in members}
+        affected.update(
+            track.id
+            for track, _ in (*left_neighbours.values(), *right_neighbours.values())
+        )
+        self._commit_timeline(
+            tracks=tuple(
+                self._copy_track(
+                    track,
+                    items=[replacements.get(it.id, it) for it in track.items],
+                )
+                if track.id in affected
+                else track
+                for track in timeline.tracks
+            ),
+            av_clip_links=timeline.av_clip_links,
+        )
+        return moved, lefts, rights
+
+    def _ensure_track_unlocked_for_slide(self, track: Track) -> None:
+        if track.locked:
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Locked Track cannot participate in slide",
+                entity_id=track.id,
+                path=f"timelines.{self.timeline.id}.tracks.{track.id}",
+                details={"reason": "track_locked", "operation": "slide"},
+            )
+
+    def _ensure_slide_neighbour_links(
+        self,
+        neighbours: dict[EntityId, tuple[Track, TimelineItem]],
+    ) -> None:
+        """Keep linked A/V neighbour cards fully inside one slide edit."""
+        timeline = self.timeline
+        for neighbour_id in neighbours:
+            link = timeline.find_av_clip_link_for_clip(neighbour_id)
+            if link is None:
+                continue
+            companion_id = (
+                link.audio_clip_id
+                if neighbour_id == link.video_clip_id
+                else link.video_clip_id
+            )
+            if companion_id not in neighbours:
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "slide cannot trim a single member of a linked A/V neighbour",
+                    entity_id=neighbour_id,
+                    details={"reason": "slide_neighbour_link_mismatch"},
+                )
+
+    def _validate_slide_replacement(
+        self,
+        track: Track,
+        item: TimelineItem,
+    ) -> None:
+        if isinstance(item, MediaClip):
+            self._validate_existing_media_clip(track, item)
+        else:
+            self._validate_existing_text_clip(track, item)
 
     # ------------------------------------------------------------------ basic trim
 

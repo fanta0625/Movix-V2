@@ -69,6 +69,30 @@ class RollTrimIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class SlipClipIntent:
+    """User proposal to shift a Clip's source window without moving it.
+
+    *delta* is the source-time change applied to the Clip's source in/out
+    points; the Timeline range and duration stay unchanged.
+    """
+
+    clip_id: EntityId
+    delta: Time
+
+
+@dataclass(frozen=True, slots=True)
+class SlideClipIntent:
+    """User proposal to move a Clip and adjust both adjacent Clips.
+
+    *delta* is the change to the card's Timeline start; the adjacent left and
+    right Clips absorb the movement at the shared seams.
+    """
+
+    clip_id: EntityId
+    delta: Time
+
+
+@dataclass(frozen=True, slots=True)
 class DeleteClipIntent:
     clip_id: EntityId
 
@@ -86,6 +110,8 @@ __all__ = [
     "RippleTrimClipEndIntent",
     "RippleTrimClipStartIntent",
     "RollTrimIntent",
+    "SlideClipIntent",
+    "SlipClipIntent",
     "SplitClipIntent",
     "TrimClipEndIntent",
     "TrimClipStartIntent",
