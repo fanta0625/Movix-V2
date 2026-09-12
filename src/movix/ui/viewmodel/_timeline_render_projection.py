@@ -51,7 +51,14 @@ _PLAYHEAD_TEMPORAL_TOKENS: Final[frozenset[str]] = frozenset(
     {"before_eos", "at_eos", "after_eos"}
 )
 _DRAG_OVERLAY_MODE_TOKENS: Final[frozenset[str]] = frozenset(
-    {"move", "trim_start", "trim_end"}
+    {
+        "move",
+        "trim_start",
+        "trim_end",
+        "ripple_trim_start",
+        "ripple_trim_end",
+        "roll_trim",
+    }
 )
 _DRAG_OVERLAY_STATE_TOKENS: Final[frozenset[str]] = frozenset({"active"})
 _DRAG_OVERLAY_Z_ORDER: Final[int] = _CLIP_Z_ORDER + 15

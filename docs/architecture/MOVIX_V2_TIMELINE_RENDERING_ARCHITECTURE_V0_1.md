@@ -427,6 +427,15 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 - Trim 接线：`TRIM_START`/`TRIM_END` 与 body move 复用同一目标枚举与选择逻辑；candidate 只有在通过既有 `_effective_drag_delta`（source/collision/最小时长/locked press-time bounds）后才可选。linked A/V 单卡共同吸附、共同硬停，release 经既有 ProjectSession transaction 一次原子提交。snapped delta 为 `0` 或边界已在当前位置时不产生 intent/history。
 - 取消与失效：Escape、切标签、关闭标签、stale revision、lock 变化、acceptance revoke 或 renderer failure 在同一轮清除 overlay、pointer capture、snap feedback 与临时反转标记；不产生 Project mutation 或 history entry。取消不是 failure。
 
+#### 5.7a P1 Ripple / Roll trim 接线
+
+在 §5.7 的 Snap/Trim 基础上，adapter 已接入 `TE-SC-025`/`OPEN-043` 方案 B 的 pointer 结果：
+
+- `_PointerMode` 新增 `RIPPLE_TRIM_START`、`RIPPLE_TRIM_END` 与 `ROLL_TRIM`。按住 `Ctrl`（`_ADVANCED_TRIM_MODIFIER`）拖动单个 Clip 的 start/end edge lane 进入 ripple；拖动两个首尾相接 Clip 的共享 seam 进入 roll。`Ctrl` 在 edge/seam 上不再被当作纯选择修饰键，但 card body 上的 `Ctrl` 仍是多选切换。
+- ripple 复用既有 edge overlay 几何与 `_trim_snap_edges` 吸附边缘；roll 在同一轮的 immutable overlay 中同时投影左侧延长与右侧收缩两张卡片。两者的 `_effective_drag_delta` 继续在 press 时冻结的 `_TimelineRippleTrimBounds`/`_TimelineRollTrimBounds` 内硬停。
+- press 时冻结的绑定仍由既有唯一 drag owner 提供；release 最多交付一个 `RippleTrimClipStartIntent`/`RippleTrimClipEndIntent`/`RollTrimIntent`，经唯一 `WorkspaceCommandRouter` 与 `ProjectSession` transaction 一次原子提交。linked A/V 共同参与，snap、cancel、stale、tab 切换与关闭语义与基础 trim 完全一致。
+- 本接线不新增第二 renderer、第二 owner、Project/schema、history 或持久化偏好；shared seam 优先于单边 ripple 是明确交互规则，不是隐藏吸附。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |

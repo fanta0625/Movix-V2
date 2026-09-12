@@ -21,6 +21,7 @@ from movix.core import (
     SequenceMarker,
     Time,
     TimeRange,
+    TimelineItem,
     TrackKind,
     VideoStream,
 )
@@ -144,6 +145,70 @@ class TrimClipEndEdit:
             self,
             "new_end",
             _require_time(self.new_end, field_name="new_end"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RippleTrimClipStartEdit:
+    """Trim a single Clip's start and ripple subsequent Clips on sync-locked tracks."""
+
+    clip_id: EntityId
+    new_start: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "clip_id",
+            _require_entity_id(self.clip_id, field_name="clip_id"),
+        )
+        object.__setattr__(
+            self,
+            "new_start",
+            _require_time(self.new_start, field_name="new_start"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RippleTrimClipEndEdit:
+    """Trim a single Clip's end and ripple subsequent Clips on sync-locked tracks."""
+
+    clip_id: EntityId
+    new_end: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "clip_id",
+            _require_entity_id(self.clip_id, field_name="clip_id"),
+        )
+        object.__setattr__(
+            self,
+            "new_end",
+            _require_time(self.new_end, field_name="new_end"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RollTrimEdit:
+    """Adjust the shared cut point between two adjacent Clips (or linked A/V pairs).
+
+    *delta* is the change to the left Clip's end: positive extends left / trims right,
+    negative trims left / extends right.  No other Clips are moved.
+    """
+
+    clip_id: EntityId  # primary (left) Clip or Video Clip of left linked pair
+    delta: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "clip_id",
+            _require_entity_id(self.clip_id, field_name="clip_id"),
+        )
+        object.__setattr__(
+            self,
+            "delta",
+            _require_time(self.delta, field_name="delta"),
         )
 
 
@@ -910,6 +975,9 @@ ProjectEditOperation: TypeAlias = (
     | MoveClipsEdit
     | TrimClipStartEdit
     | TrimClipEndEdit
+    | RippleTrimClipStartEdit
+    | RippleTrimClipEndEdit
+    | RollTrimEdit
     | DeleteClipEdit
     | SplitClipEdit
     | ReplaceProgramSettingsEdit
@@ -939,6 +1007,9 @@ _OPERATION_TYPES = (
     MoveClipsEdit,
     TrimClipStartEdit,
     TrimClipEndEdit,
+    RippleTrimClipStartEdit,
+    RippleTrimClipEndEdit,
+    RollTrimEdit,
     DeleteClipEdit,
     SplitClipEdit,
     ReplaceProgramSettingsEdit,
@@ -1168,6 +1239,9 @@ def _apply_graph_operation(
     | MoveClipsEdit
     | TrimClipStartEdit
     | TrimClipEndEdit
+    | RippleTrimClipStartEdit
+    | RippleTrimClipEndEdit
+    | RollTrimEdit
     | DeleteClipEdit
     | SplitClipEdit
     | RenameTrackEdit
@@ -1677,6 +1751,80 @@ def _apply_graph_operation(
         else:
             editor.split_linked_av(link.id, operation.at)
         return
+    if isinstance(operation, RippleTrimClipStartEdit):
+        # Ripple trim start: trim primary Clip, shift subsequent Clips on participating tracks.
+        # Participating tracks = primary track + sync-locked non-locked tracks.
+        primary_track_id = _item_track_id(timeline, operation.clip_id)
+        shift_ids = [
+            t.id
+            for t in timeline.tracks
+            if t.id != primary_track_id and t.sync_locked
+        ]
+        # Lock check is done inside ripple_trim_start; link resolution also inside.
+        if link is None:
+            editor.ripple_trim_start(
+                operation.clip_id,
+                operation.new_start,
+                shift_track_ids=shift_ids,
+            )
+        else:
+            editor.ripple_trim_linked_av_start(
+                link.id,
+                operation.new_start,
+                shift_track_ids=shift_ids,
+            )
+        return
+    if isinstance(operation, RippleTrimClipEndEdit):
+        primary_track_id = _item_track_id(timeline, operation.clip_id)
+        shift_ids = [
+            t.id
+            for t in timeline.tracks
+            if t.id != primary_track_id and t.sync_locked
+        ]
+        if link is None:
+            editor.ripple_trim_end(
+                operation.clip_id,
+                operation.new_end,
+                shift_track_ids=shift_ids,
+            )
+        else:
+            editor.ripple_trim_linked_av_end(
+                link.id,
+                operation.new_end,
+                shift_track_ids=shift_ids,
+            )
+        return
+    if isinstance(operation, RollTrimEdit):
+        # Roll trim: find the right adjacent Clip and adjust the shared cut point.
+        # Operation resolves the right-side Clip at execution time.
+        right_item = _find_right_adjacent(timeline, operation.clip_id, link)
+        if right_item is None:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "roll_trim: no adjacent Clip found to the right",
+                entity_id=operation.clip_id,
+                details={"reason": "no_adjacent_right_clip"},
+            )
+        right_link = timeline.find_av_clip_link_for_clip(right_item.id)
+        if link is None and right_link is None:
+            editor.roll_trim(
+                operation.clip_id,
+                right_item.id,
+                operation.delta,
+            )
+        elif link is not None and right_link is not None:
+            editor.roll_trim_linked_av(
+                link.id,
+                right_link.id,
+                operation.delta,
+            )
+        else:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "roll_trim: link status must match between left and right Clip",
+                entity_id=operation.clip_id,
+            )
+        return
     raise AssertionError("closed ProjectEditOperation union was not exhausted")
 
 
@@ -1776,6 +1924,29 @@ def _item_track_id(
         path=f"timelines.{timeline.id}.items.{item_id}",
         details={"entity_type": "timeline_item"},
     )
+
+def _find_right_adjacent(
+    timeline: _TargetTimeline,
+    clip_id: EntityId,
+    link: AVClipLink | None,
+) -> TimelineItem | None:
+    """Return the immediately adjacent right Clip on the same Track, or None.
+
+    For a linked pair, uses the Video Clip's track to find the right-side Video Clip.
+    Returns the Video Clip of the right pair (callers resolve the right link separately).
+    """
+    primary_id = (
+        link.video_clip_id
+        if link is not None and clip_id == link.audio_clip_id
+        else clip_id
+    )
+    for track in timeline.tracks:
+        for index, item in enumerate(track.items):
+            if item.id == primary_id:
+                if index + 1 < len(track.items):
+                    return track.items[index + 1]
+                return None
+    return None
 
 
 def _ensure_tracks_unlocked(

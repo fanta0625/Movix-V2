@@ -251,6 +251,29 @@ delete_linked_av(...)
 
 `move_clips()` 是单项 `move()` 与关联 `move_linked_av()` 之外唯一的批量原子入口；它不替代 `move_linked_av()` 的显式双轨聚合语义，也不建立第二校验或中间状态路线。
 
+### 5.4a atomic ripple and roll trim primitives
+
+`TimelineEditor` 新增四个 atomic ripple primitive 与两个 roll primitive：
+
+```text
+ripple_trim_start(clip_id, new_start, *, shift_track_ids=None)
+ripple_trim_end(clip_id, new_end, *, shift_track_ids=None)
+ripple_trim_linked_av_start(link_id, new_start, *, shift_track_ids=None)
+ripple_trim_linked_av_end(link_id, new_end, *, shift_track_ids=None)
+roll_trim(left_clip_id, right_clip_id, delta)
+roll_trim_linked_av(left_link_id, right_link_id, delta)
+```
+
+共同规则：
+
+- 所有时间都是精确逻辑 `Time`；一个 call 只从同一个 before Timeline 构造并验证唯一 final Timeline，任一失败时 Project 不变。
+- `ripple_trim_end` 保持 primary Clip 的 Timeline/source start，把 end 改为 `new_end`，并把 primary Track 与全部传入 `shift_track_ids` 上起点≥旧 end 的后续 Item 按同一 `delta = new_end - old_end` 位移；`ripple_trim_start` 把 source in-point 与 duration 按 `delta = new_start - old_start` 调整，保持 Timeline start 钉在合法帧边界并把下游按 `-delta` 位移，以关闭头部 gap。
+- 参与的 secondary Track 只有在 `locked=True` 且确有 Item 需要位移时整体拒绝（`track_locked`）；primary/pair Track 只要 locked 即拒绝。该规则与 `insert_clips` 的 sync-lock 位移规则一致。
+- `ripple_trim_linked_av_*` 把完整 pair 的两个成员作为 primary，共同应用同一 delta，下游位移覆盖参与轨道；任一成员 Track locked 即拒绝。
+- `roll_trim` 要求左右 Clip 在同一 Track 且严格首尾相接（无 gap）；`delta` 是左侧 end 的增量，正数拉长左 Clip并缩短右 Clip，负数相反。两侧都保留至少一帧，MediaClip 的来源 handle 不得越界（`invalid_time_range`）。它不移动任何其他 Clip，也不改变节目总时长。
+- `roll_trim_linked_av` 要求两个完整 pair 在同一 video/audio Track 上各自首尾相接；一次调整两个共享切点，四个成员共同更新。
+- 返回 `RippleTrimResult`/`RippleTrimLinkedAVResult`/`RollTrimResult`/`RollTrimLinkedAVResult` 描述实际结果。
+
 ### 5.5 editing 层的关联快照与回放边界
 
 `movix.editing` 消费上述 Core 聚合 API，但不改变 Core 模型。`LinkedAVSnapshot` 只保存一个 link、两个完整 `ClipSnapshot` 及各自 Track ID；不保存整个 Track/Project、相邻 Clip、binding、PyAV/Qt 对象或文件路径。音频 `source_range` 以精确逻辑 `TimeRange` 进入快照、相等比较和 undo/redo，不按 `sample_rate` 量化。

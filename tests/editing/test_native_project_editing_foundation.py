@@ -20,6 +20,9 @@ from movix.editing.project_edits import (
     ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
+    RippleTrimClipEndEdit,
+    RippleTrimClipStartEdit,
+    RollTrimEdit,
     SetTrackLockEdit,
     SetTrackSyncLockEdit,
     SplitClipEdit,
@@ -149,4 +152,10 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.AppendClipsEdit is AppendClipsEdit
     assert "InsertClipsEdit" in editing.__all__
     assert editing.InsertClipsEdit is InsertClipsEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 37
+    assert "RippleTrimClipStartEdit" in editing.__all__
+    assert editing.RippleTrimClipStartEdit is RippleTrimClipStartEdit
+    assert "RippleTrimClipEndEdit" in editing.__all__
+    assert editing.RippleTrimClipEndEdit is RippleTrimClipEndEdit
+    assert "RollTrimEdit" in editing.__all__
+    assert editing.RollTrimEdit is RollTrimEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 40

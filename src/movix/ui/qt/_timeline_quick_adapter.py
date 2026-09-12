@@ -43,6 +43,9 @@ from movix.core import Time, TimeRange
 from movix.ui import (
     MoveClipIntent,
     MoveMarkerIntent,
+    RippleTrimClipEndIntent,
+    RippleTrimClipStartIntent,
+    RollTrimIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
@@ -165,6 +168,11 @@ _SNAP_THRESHOLD_LOGICAL_PIXELS: Final[Fraction] = Fraction(8, 1)
 _SNAP_INVERT_MODIFIER: Final[Qt.KeyboardModifier] = (
     Qt.KeyboardModifier.AltModifier
 )
+# Hold this modifier to promote a Clip edge drag into a ripple trim, or a
+# shared-seam drag into a roll trim.  It never changes the saved preference.
+_ADVANCED_TRIM_MODIFIER: Final[Qt.KeyboardModifier] = (
+    Qt.KeyboardModifier.ControlModifier
+)
 _MARKER_HIT_HALF_WIDTH: Final[Fraction] = Fraction(6, 1)
 
 
@@ -172,6 +180,30 @@ class _PointerMode(str, Enum):
     MOVE = "move"
     TRIM_START = "trim_start"
     TRIM_END = "trim_end"
+    RIPPLE_TRIM_START = "ripple_trim_start"
+    RIPPLE_TRIM_END = "ripple_trim_end"
+    ROLL_TRIM = "roll_trim"
+
+    @property
+    def is_start_edge(self) -> bool:
+        return self in (
+            _PointerMode.TRIM_START,
+            _PointerMode.RIPPLE_TRIM_START,
+        )
+
+    @property
+    def is_end_edge(self) -> bool:
+        return self in (
+            _PointerMode.TRIM_END,
+            _PointerMode.RIPPLE_TRIM_END,
+        )
+
+    @property
+    def is_ripple(self) -> bool:
+        return self in (
+            _PointerMode.RIPPLE_TRIM_START,
+            _PointerMode.RIPPLE_TRIM_END,
+        )
 
 
 class _TrackHeaderAction(str, Enum):
@@ -193,6 +225,7 @@ class _PointerHit:
     edge: _PointerMode | None
     edge_x: Fraction
     geometry: _PixelGeometry
+    seam_partner_visual_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +233,7 @@ class _SharedSeamEntry:
     seam_x: Fraction
     visual_key: str
     edge: _PointerMode
+    partner_visual_key: str | None = None
 
 
 @dataclass(slots=True)
@@ -211,6 +245,7 @@ class _PointerState:
     press_scale: Fraction
     base_geometry: _PixelGeometry
     feedback_active: bool
+    seam_partner_visual_key: str | None = None
 
 
 @dataclass(slots=True)
@@ -260,6 +295,23 @@ class _ActiveTrimBounds:
 
 
 @dataclass(frozen=True, slots=True)
+class _ActiveRippleTrimBounds:
+    clip_id: str
+    start_min: Time
+    start_max: Time
+    end_min: Time
+    end_max: Time | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ActiveRollTrimBounds:
+    clip_id: str
+    right_clip_id: str
+    delta_min: Time
+    delta_max: Time
+
+
+@dataclass(frozen=True, slots=True)
 class _TrackHeaderIntent:
     """One track-header intent resolved from an accepted render envelope."""
 
@@ -305,6 +357,9 @@ class _TimelineQuickAdapter(QWidget):
     move_intent_created = Signal(object)
     trim_start_intent_created = Signal(object)
     trim_end_intent_created = Signal(object)
+    ripple_trim_start_intent_created = Signal(object)
+    ripple_trim_end_intent_created = Signal(object)
+    roll_trim_intent_created = Signal(object)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
     selected_clip_id_changed = Signal(object)
@@ -380,11 +435,16 @@ class _TimelineQuickAdapter(QWidget):
         self._last_move_intent: MoveClipIntent | None = None
         self._last_trim_start_intent: TrimClipStartIntent | None = None
         self._last_trim_end_intent: TrimClipEndIntent | None = None
+        self._last_ripple_trim_start_intent: RippleTrimClipStartIntent | None = None
+        self._last_ripple_trim_end_intent: RippleTrimClipEndIntent | None = None
+        self._last_roll_trim_intent: RollTrimIntent | None = None
         self._viewport_schedule_serial = 0
         self._active_move_bounds: _ActiveMoveBounds | None = None
         self._active_target_track_id: str | None = None
         self._last_legal_target_track_id: str | None = None
         self._active_trim_bounds: _ActiveTrimBounds | None = None
+        self._active_ripple_trim_bounds: _ActiveRippleTrimBounds | None = None
+        self._active_roll_trim_bounds: _ActiveRollTrimBounds | None = None
         self._rejection_visual: dict[str, str] | None = None
         self._snap_enabled = False
         self._snap_inverted = False
@@ -453,6 +513,18 @@ class _TimelineQuickAdapter(QWidget):
         return self._last_trim_end_intent
 
     @property
+    def last_ripple_trim_start_intent(self) -> RippleTrimClipStartIntent | None:
+        return self._last_ripple_trim_start_intent
+
+    @property
+    def last_ripple_trim_end_intent(self) -> RippleTrimClipEndIntent | None:
+        return self._last_ripple_trim_end_intent
+
+    @property
+    def last_roll_trim_intent(self) -> RollTrimIntent | None:
+        return self._last_roll_trim_intent
+
+    @property
     def snap_enabled(self) -> bool:
         return self._snap_enabled
 
@@ -495,6 +567,25 @@ class _TimelineQuickAdapter(QWidget):
     def take_trim_end_intent(self) -> TrimClipEndIntent | None:
         intent = self._last_trim_end_intent
         self._last_trim_end_intent = None
+        return intent
+
+    def take_ripple_trim_start_intent(
+        self,
+    ) -> RippleTrimClipStartIntent | None:
+        intent = self._last_ripple_trim_start_intent
+        self._last_ripple_trim_start_intent = None
+        return intent
+
+    def take_ripple_trim_end_intent(
+        self,
+    ) -> RippleTrimClipEndIntent | None:
+        intent = self._last_ripple_trim_end_intent
+        self._last_ripple_trim_end_intent = None
+        return intent
+
+    def take_roll_trim_intent(self) -> RollTrimIntent | None:
+        intent = self._last_roll_trim_intent
+        self._last_roll_trim_intent = None
         return intent
 
     def _input_envelope(self) -> _TimelineRenderEnvelope | None:
@@ -680,6 +771,9 @@ class _TimelineQuickAdapter(QWidget):
         self._last_move_intent = None
         self._last_trim_start_intent = None
         self._last_trim_end_intent = None
+        self._last_ripple_trim_start_intent = None
+        self._last_ripple_trim_end_intent = None
+        self._last_roll_trim_intent = None
         if modifiers & _SNAP_INVERT_MODIFIER:
             self._snap_inverted = True
         self._left_press_handled = True
@@ -723,9 +817,16 @@ class _TimelineQuickAdapter(QWidget):
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return True
 
+        advanced_edge = hit.edge is not None and bool(
+            modifiers & _ADVANCED_TRIM_MODIFIER
+        )
         selected, primary = self._selection_after_press(
             hit.visual_key,
-            modifiers,
+            (
+                Qt.KeyboardModifier.NoModifier
+                if advanced_edge
+                else modifiers
+            ),
             envelope,
         )
         if not self._publish_selection(selected, primary_clip_id=primary):
@@ -739,12 +840,19 @@ class _TimelineQuickAdapter(QWidget):
         if envelope is None or card is None:
             self._left_press_handled = True
             return True
-        if _quick_selection_modifier_active(modifiers):
+        if not advanced_edge and _quick_selection_modifier_active(modifiers):
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return True
 
         mode = hit.edge or _PointerMode.MOVE
+        if advanced_edge:
+            if hit.seam_partner_visual_key is not None:
+                mode = _PointerMode.ROLL_TRIM
+            elif hit.edge is _PointerMode.TRIM_START:
+                mode = _PointerMode.RIPPLE_TRIM_START
+            else:
+                mode = _PointerMode.RIPPLE_TRIM_END
         self._pointer_state = _PointerState(
             visual_key=card.visual_key,
             mode=mode,
@@ -753,6 +861,11 @@ class _TimelineQuickAdapter(QWidget):
             press_scale=envelope.viewport_visual.scale_x,
             base_geometry=card.geometry,
             feedback_active=mode is not _PointerMode.MOVE,
+            seam_partner_visual_key=(
+                hit.seam_partner_visual_key
+                if mode is _PointerMode.ROLL_TRIM
+                else None
+            ),
         )
         self._set_pointer_visual()
         self._set_pointer_cursor(
@@ -818,7 +931,15 @@ class _TimelineQuickAdapter(QWidget):
     def handle_mouse_release(
         self,
         window_pos: QPointF,
-    ) -> MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | None:
+    ) -> (
+        MoveClipIntent
+        | TrimClipStartIntent
+        | TrimClipEndIntent
+        | RippleTrimClipStartIntent
+        | RippleTrimClipEndIntent
+        | RollTrimIntent
+        | None
+    ):
         """Translate one release into at most one typed edit intent."""
 
         state = self._pointer_state
@@ -877,6 +998,12 @@ class _TimelineQuickAdapter(QWidget):
             self.trim_start_intent_created.emit(intent)
         elif isinstance(intent, TrimClipEndIntent):
             self.trim_end_intent_created.emit(intent)
+        elif isinstance(intent, RippleTrimClipStartIntent):
+            self.ripple_trim_start_intent_created.emit(intent)
+        elif isinstance(intent, RippleTrimClipEndIntent):
+            self.ripple_trim_end_intent_created.emit(intent)
+        elif isinstance(intent, RollTrimIntent):
+            self.roll_trim_intent_created.emit(intent)
         return intent
 
     def cancel_active_drag(self) -> None:
@@ -982,7 +1109,10 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if resolved_clip_id != clip_id:
             return False
-        if state.mode is _PointerMode.MOVE:
+        if state.mode not in (
+            _PointerMode.TRIM_START,
+            _PointerMode.TRIM_END,
+        ):
             return True
         self._active_trim_bounds = _ActiveTrimBounds(
             clip_id=clip_id,
@@ -990,6 +1120,64 @@ class _TimelineQuickAdapter(QWidget):
             start_max=start_max,
             end_min=end_min,
             end_max=end_max,
+        )
+        return True
+
+    def _set_active_ripple_trim_bounds(
+        self,
+        *,
+        clip_id: str,
+        start_min: Time,
+        start_max: Time,
+        end_min: Time,
+        end_max: Time | None,
+    ) -> bool:
+        state = self._pointer_state
+        projection = self._render_owner.projection
+        if state is None or projection is None:
+            return False
+        try:
+            resolved_clip_id = projection._resolve_clip_id(state.visual_key)
+        except (KeyError, TypeError):
+            return False
+        if resolved_clip_id != clip_id:
+            return False
+        if not state.mode.is_ripple:
+            return True
+        self._active_ripple_trim_bounds = _ActiveRippleTrimBounds(
+            clip_id=clip_id,
+            start_min=start_min,
+            start_max=start_max,
+            end_min=end_min,
+            end_max=end_max,
+        )
+        return True
+
+    def _set_active_roll_trim_bounds(
+        self,
+        *,
+        clip_id: str,
+        right_clip_id: str,
+        delta_min: Time,
+        delta_max: Time,
+    ) -> bool:
+        state = self._pointer_state
+        projection = self._render_owner.projection
+        if state is None or projection is None:
+            return False
+        if state.mode is not _PointerMode.ROLL_TRIM:
+            return True
+        try:
+            resolved_clip_id = projection._resolve_clip_id(state.visual_key)
+        except (KeyError, TypeError):
+            return False
+        if resolved_clip_id != clip_id:
+            return False
+        self._active_roll_trim_bounds = _ActiveRollTrimBounds(
+            clip_id=clip_id,
+            right_clip_id=right_clip_id,
+            delta_min=delta_min,
+            delta_max=delta_max,
         )
         return True
 
@@ -1421,12 +1609,27 @@ class _TimelineQuickAdapter(QWidget):
         if selected is None:
             return None
         card, edge = selected
+        partner_visual_key = next(
+            (
+                candidate.visual_key
+                for candidate, _mode in candidates
+                if candidate.visual_key != card.visual_key
+            ),
+            None,
+        )
         self._shared_seam_entry = _SharedSeamEntry(
             seam_x=seam_x,
             visual_key=card.visual_key,
             edge=edge,
+            partner_visual_key=partner_visual_key,
         )
-        return _PointerHit(card.visual_key, edge, seam_x, card.geometry)
+        return _PointerHit(
+            card.visual_key,
+            edge,
+            seam_x,
+            card.geometry,
+            seam_partner_visual_key=partner_visual_key,
+        )
 
     def _clear_shared_seam_state(self) -> None:
         self._shared_seam_entry = None
@@ -1468,9 +1671,24 @@ class _TimelineQuickAdapter(QWidget):
             if upper is not None:
                 next_start = min(upper, next_start)
             return (next_start - current_start) * pixels_per_second
-        if state.mode is _PointerMode.TRIM_START:
+        if state.mode is _PointerMode.ROLL_TRIM:
+            bounds = self._active_roll_trim_bounds
+            if bounds is None:
+                return delta
+            seam_x = (
+                state.base_geometry.x + state.base_geometry.width
+            ) / pixels_per_second
+            next_seam = seam_x + delta / pixels_per_second
+            next_seam = max(bounds.delta_min.to_fraction() + seam_x, next_seam)
+            next_seam = min(bounds.delta_max.to_fraction() + seam_x, next_seam)
+            return (next_seam - seam_x) * pixels_per_second
+        if state.mode.is_start_edge:
             effective = min(delta, state.base_geometry.width - minimum_width)
-            bounds = self._active_trim_bounds
+            bounds = (
+                self._active_ripple_trim_bounds
+                if state.mode.is_ripple
+                else self._active_trim_bounds
+            )
             if bounds is None:
                 return effective
             current_start = state.base_geometry.x / pixels_per_second
@@ -1479,7 +1697,11 @@ class _TimelineQuickAdapter(QWidget):
             next_start = min(bounds.start_max.to_fraction(), next_start)
             return (next_start - current_start) * pixels_per_second
         effective = max(delta, -(state.base_geometry.width - minimum_width))
-        bounds = self._active_trim_bounds
+        bounds = (
+            self._active_ripple_trim_bounds
+            if state.mode.is_ripple
+            else self._active_trim_bounds
+        )
         if bounds is None:
             return effective
         current_end = (
@@ -1507,7 +1729,14 @@ class _TimelineQuickAdapter(QWidget):
     def _trim_snap_edges(
         state: _PointerState,
     ) -> tuple[tuple[str, Fraction], ...]:
-        if state.mode is _PointerMode.TRIM_START:
+        if state.mode is _PointerMode.ROLL_TRIM:
+            return (
+                (
+                    "trim_end",
+                    state.base_geometry.x + state.base_geometry.width,
+                ),
+            )
+        if state.mode.is_start_edge:
             return (("trim_start", state.base_geometry.x),)
         return (
             (
@@ -1834,7 +2063,7 @@ class _TimelineQuickAdapter(QWidget):
         envelope: _TimelineRenderEnvelope,
     ) -> _TimelineDragOverlay:
         if state.mode is not _PointerMode.MOVE:
-            return self._build_edge_drag_overlay(state, delta)
+            return self._build_edge_drag_overlay(state, delta, envelope)
         projection = self._render_owner.projection
         if projection is None:
             return _TimelineDragOverlay(())
@@ -1895,9 +2124,12 @@ class _TimelineQuickAdapter(QWidget):
         self,
         state: _PointerState,
         delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
     ) -> _TimelineDragOverlay:
+        if state.mode is _PointerMode.ROLL_TRIM:
+            return self._build_roll_drag_overlay(state, delta, envelope)
         geometry = state.base_geometry
-        if state.mode is _PointerMode.TRIM_START:
+        if state.mode.is_start_edge:
             geometry = _PixelGeometry(
                 x=geometry.x + delta,
                 y=geometry.y,
@@ -1922,6 +2154,51 @@ class _TimelineQuickAdapter(QWidget):
                 ),
             )
         )
+
+    def _build_roll_drag_overlay(
+        self,
+        state: _PointerState,
+        delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _TimelineDragOverlay:
+        left = _PixelGeometry(
+            x=state.base_geometry.x,
+            y=state.base_geometry.y,
+            width=state.base_geometry.width + delta,
+            height=state.base_geometry.height,
+        )
+        visuals = [
+            _TimelineDragOverlayVisual(
+                visual_key=state.visual_key,
+                geometry=left,
+                mode=state.mode.value,
+                state="active",
+                z_order=25,
+            )
+        ]
+        partner_key = state.seam_partner_visual_key
+        partner = (
+            None
+            if partner_key is None
+            else self._card_for_key(envelope, partner_key)
+        )
+        if partner is not None:
+            right = _PixelGeometry(
+                x=partner.geometry.x + delta,
+                y=partner.geometry.y,
+                width=partner.geometry.width - delta,
+                height=partner.geometry.height,
+            )
+            visuals.append(
+                _TimelineDragOverlayVisual(
+                    visual_key=partner_key,
+                    geometry=right,
+                    mode=state.mode.value,
+                    state="active",
+                    z_order=25,
+                )
+            )
+        return _TimelineDragOverlay(tuple(visuals))
 
     def _publish_drag_overlay(
         self,
@@ -1960,7 +2237,15 @@ class _TimelineQuickAdapter(QWidget):
         state: _PointerState,
         delta: Fraction,
         envelope: _TimelineRenderEnvelope,
-    ) -> MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | None:
+    ) -> (
+        MoveClipIntent
+        | TrimClipStartIntent
+        | TrimClipEndIntent
+        | RippleTrimClipStartIntent
+        | RippleTrimClipEndIntent
+        | RollTrimIntent
+        | None
+    ):
         projection = self._render_owner.projection
         card = self._card_for_key(envelope, state.visual_key)
         if projection is None or card is None:
@@ -1976,13 +2261,30 @@ class _TimelineQuickAdapter(QWidget):
             )
             self._last_move_intent = intent
             return intent
+        if state.mode is _PointerMode.ROLL_TRIM:
+            roll_delta = projection._time_for_content_x(
+                card.geometry.x + card.geometry.width + delta,
+            ) - projection._time_for_content_x(
+                card.geometry.x + card.geometry.width,
+            )
+            intent = RollTrimIntent(clip_id=clip_id, delta=roll_delta)
+            self._last_roll_trim_intent = intent
+            return intent
         new_edge = projection._time_for_content_x(
             (
                 card.geometry.x + delta
-                if state.mode is _PointerMode.TRIM_START
+                if state.mode.is_start_edge
                 else card.geometry.x + card.geometry.width + delta
             )
         )
+        if state.mode is _PointerMode.RIPPLE_TRIM_START:
+            intent = RippleTrimClipStartIntent(clip_id=clip_id, new_start=new_edge)
+            self._last_ripple_trim_start_intent = intent
+            return intent
+        if state.mode is _PointerMode.RIPPLE_TRIM_END:
+            intent = RippleTrimClipEndIntent(clip_id=clip_id, new_end=new_edge)
+            self._last_ripple_trim_end_intent = intent
+            return intent
         if state.mode is _PointerMode.TRIM_START:
             intent = TrimClipStartIntent(clip_id=clip_id, new_start=new_edge)
             self._last_trim_start_intent = intent
@@ -2079,6 +2381,8 @@ class _TimelineQuickAdapter(QWidget):
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
+        self._active_ripple_trim_bounds = None
+        self._active_roll_trim_bounds = None
         self._active_target_track_id = None
         self._last_legal_target_track_id = None
         self._left_press_handled = False
@@ -2110,6 +2414,8 @@ class _TimelineQuickAdapter(QWidget):
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
+        self._active_ripple_trim_bounds = None
+        self._active_roll_trim_bounds = None
         self._active_target_track_id = None
         self._last_legal_target_track_id = None
         self._left_press_handled = False

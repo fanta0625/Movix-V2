@@ -22,6 +22,10 @@ from .editor import (
     LinkedAVClips,
     LinkedAVSplitIds,
     LinkedAVSplitResult,
+    RippleTrimLinkedAVResult,
+    RippleTrimResult,
+    RollTrimLinkedAVResult,
+    RollTrimResult,
     SplitResult,
 )
 from .enums import ConformPolicy, StreamKind, TrackKind, VideoFrameRateMode
@@ -86,6 +90,10 @@ __all__ = [
     "MediaClip",
     "Metadata",
     "PhysicalStreamSignature",
+    "RippleTrimLinkedAVResult",
+    "RippleTrimResult",
+    "RollTrimLinkedAVResult",
+    "RollTrimResult",
     "ProgramCanvas",
     "ProgramSettings",
     "Project",

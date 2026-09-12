@@ -39,6 +39,38 @@ class LinkedAVClips:
 
 
 @dataclass(frozen=True, slots=True)
+class RippleTrimResult:
+    """Result of a ripple trim on a single Clip — the trimmed item and shifted items."""
+
+    trimmed: TimelineItem
+    shifted: tuple[TimelineItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RippleTrimLinkedAVResult:
+    """Result of a ripple trim on a linked A/V pair."""
+
+    trimmed: LinkedAVClips
+    shifted: tuple[TimelineItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RollTrimResult:
+    """Result of a roll trim — left Clip extended, right Clip trimmed (or vice versa)."""
+
+    left: TimelineItem
+    right: TimelineItem
+
+
+@dataclass(frozen=True, slots=True)
+class RollTrimLinkedAVResult:
+    """Result of a roll trim on adjacent linked A/V pairs."""
+
+    left: LinkedAVClips
+    right: LinkedAVClips
+
+
+@dataclass(frozen=True, slots=True)
 class LinkedAVSplitIds:
     right_video_clip_id: EntityId
     right_audio_clip_id: EntityId
@@ -2061,6 +2093,775 @@ class _TimelineEditorAlgorithms:
             av_clip_links=timeline.av_clip_links,
         )
         return tuple(results)
+
+    # ------------------------------------------------------------------ ripple trim
+
+    def ripple_trim_start(
+        self,
+        clip_id: EntityId,
+        new_start: Time,
+        *,
+        shift_track_ids: Sequence[EntityId] | None = None,
+    ) -> RippleTrimResult:
+        """Trim a single Clip's start and shift subsequent Clips on participating tracks.
+
+        *shift_track_ids* lists every Track whose subsequent Clips must shift by
+        the same delta.  Locked Tracks in that set cause an immediate rejection.
+        The primary Clip's Track is always implicitly included.
+        """
+        if not isinstance(new_start, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Clip new_start must be a Time",
+                details={"new_start": repr(new_start)},
+            )
+        _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
+        if new_start >= item.timeline_range.end:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "ripple_trim_start must remain before the Clip end",
+                entity_id=item.id,
+            )
+        # Ripple head trim: the source in-point advances by delta; the Clip's
+        # timeline start stays flush with its predecessor; its tail and every
+        # downstream Clip shift by -delta so no gap is created at the head.
+        delta = new_start - item.timeline_range.start
+        shift = Time.zero() - delta
+        old_end = item.timeline_range.end
+        duration = item.timeline_range.duration - delta
+        if isinstance(item, MediaClip):
+            trimmed = self._copy_item(
+                item,
+                source_range=TimeRange(
+                    start=item.source_range.start + delta,
+                    duration=duration,
+                ),
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=duration,
+                ),
+            )
+            self._validate_existing_media_clip(track, trimmed)
+        else:
+            trimmed = self._copy_item(
+                item,
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=duration,
+                ),
+            )
+            self._validate_existing_text_clip(track, trimmed)
+
+        timeline = self.timeline
+        participating_track_ids = self._resolve_ripple_participants(
+            primary_track_ids=(track.id,),
+            shift_track_ids=shift_track_ids,
+            threshold=old_end,
+            operation="ripple_trim",
+        )
+
+        track_updates: dict[EntityId, list[TimelineItem]] = {}
+        for tid in participating_track_ids:
+            t = timeline.get_track(tid)
+            updated_items: list[TimelineItem] = []
+            for it in t.items:
+                if tid == track.id and it.id == item.id:
+                    updated_items.append(trimmed)
+                elif it.timeline_range.start >= old_end:
+                    shifted_item = self._copy_item(
+                        it,
+                        timeline_range=TimeRange(
+                            start=it.timeline_range.start + shift,
+                            duration=it.timeline_range.duration,
+                        ),
+                    )
+                    updated_items.append(shifted_item)
+                else:
+                    updated_items.append(it)
+            track_updates[tid] = updated_items
+
+        updated_tracks = [
+            self._copy_track(
+                t,
+                items=track_updates.get(t.id, list(t.items)),
+            )
+            if t.id in track_updates
+            else t
+            for t in timeline.tracks
+        ]
+        self._commit_timeline(
+            tracks=tuple(updated_tracks),
+            av_clip_links=timeline.av_clip_links,
+        )
+        shifted = tuple(
+            it
+            for tid in participating_track_ids
+            for it in track_updates[tid]
+            if it.id != item.id and it.timeline_range.start >= old_end + shift
+        )
+        return RippleTrimResult(trimmed=trimmed, shifted=shifted)
+
+    def ripple_trim_end(
+        self,
+        clip_id: EntityId,
+        new_end: Time,
+        *,
+        shift_track_ids: Sequence[EntityId] | None = None,
+    ) -> RippleTrimResult:
+        """Trim a single Clip's end and shift subsequent Clips on participating tracks."""
+        if not isinstance(new_end, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Clip new_end must be a Time",
+                details={"new_end": repr(new_end)},
+            )
+        _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
+        if new_end <= item.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "ripple_trim_end must remain after the Clip start",
+                entity_id=item.id,
+            )
+        old_end = item.timeline_range.end
+        delta = new_end - old_end  # negative = trim inward
+        duration = new_end - item.timeline_range.start
+        if isinstance(item, MediaClip):
+            trimmed = self._copy_item(
+                item,
+                source_range=TimeRange(
+                    start=item.source_range.start,
+                    duration=duration,
+                ),
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=duration,
+                ),
+            )
+            self._validate_existing_media_clip(track, trimmed)
+        else:
+            trimmed = self._copy_item(
+                item,
+                timeline_range=TimeRange(
+                    start=item.timeline_range.start,
+                    duration=duration,
+                ),
+            )
+            self._validate_existing_text_clip(track, trimmed)
+
+        timeline = self.timeline
+        participating_track_ids = self._resolve_ripple_participants(
+            primary_track_ids=(track.id,),
+            shift_track_ids=shift_track_ids,
+            threshold=old_end,
+            operation="ripple_trim",
+        )
+
+        track_updates: dict[EntityId, list[TimelineItem]] = {}
+        for tid in participating_track_ids:
+            t = timeline.get_track(tid)
+            updated_items: list[TimelineItem] = []
+            for it in t.items:
+                if tid == track.id and it.id == item.id:
+                    updated_items.append(trimmed)
+                elif it.timeline_range.start >= old_end:
+                    # Subsequent: shift by delta
+                    shifted_item = self._copy_item(
+                        it,
+                        timeline_range=TimeRange(
+                            start=it.timeline_range.start + delta,
+                            duration=it.timeline_range.duration,
+                        ),
+                    )
+                    updated_items.append(shifted_item)
+                else:
+                    updated_items.append(it)
+            track_updates[tid] = updated_items
+
+        updated_tracks = [
+            self._copy_track(
+                t,
+                items=track_updates.get(t.id, list(t.items)),
+            )
+            if t.id in track_updates
+            else t
+            for t in timeline.tracks
+        ]
+        self._commit_timeline(
+            tracks=tuple(updated_tracks),
+            av_clip_links=timeline.av_clip_links,
+        )
+        shifted = tuple(
+            it
+            for tid in participating_track_ids
+            for it in track_updates[tid]
+            if it.id != item.id
+            and it.timeline_range.start >= old_end + delta
+        )
+        return RippleTrimResult(trimmed=trimmed, shifted=shifted)
+
+    def ripple_trim_linked_av_start(
+        self,
+        link_id: EntityId,
+        new_start: Time,
+        *,
+        shift_track_ids: Sequence[EntityId] | None = None,
+    ) -> RippleTrimLinkedAVResult:
+        """Ripple-trim the start of a linked A/V pair."""
+        if not isinstance(new_start, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Linked A/V ripple trim start must be a Time",
+                details={"new_start": repr(new_start)},
+            )
+        located = self._locate_linked_av(link_id)
+        if new_start >= located.video.timeline_range.end:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Linked ripple_trim_start must remain before the pair end",
+                entity_id=located.link.id,
+                details=self._linked_details(located),
+            )
+
+        delta = new_start - located.video.timeline_range.start
+        shift = Time.zero() - delta
+        old_end = located.video.timeline_range.end
+        duration = located.video.timeline_range.duration - delta
+        timeline_range = TimeRange(
+            start=located.video.timeline_range.start, duration=duration
+        )
+        video_source_range = TimeRange(
+            start=located.video.source_range.start + delta,
+            duration=duration,
+        )
+        audio_source_range = TimeRange(
+            start=located.audio.source_range.start + delta,
+            duration=duration,
+        )
+        self._ensure_linked_source_range_available(
+            located, located.video_stream, video_source_range, clip_id=located.video.id
+        )
+        self._ensure_linked_source_range_available(
+            located, located.audio_stream, audio_source_range, clip_id=located.audio.id
+        )
+        video = cast(
+            MediaClip,
+            self._copy_item(located.video, source_range=video_source_range, timeline_range=timeline_range),
+        )
+        audio = cast(
+            MediaClip,
+            self._copy_item(located.audio, source_range=audio_source_range, timeline_range=timeline_range),
+        )
+        self._validate_existing_media_clip(located.video_track, video)
+        self._validate_existing_media_clip(located.audio_track, audio)
+
+        timeline = located.timeline
+        participating_track_ids = self._resolve_ripple_participants(
+            primary_track_ids=(
+                located.video_track.id,
+                located.audio_track.id,
+            ),
+            shift_track_ids=shift_track_ids,
+            threshold=old_end,
+            operation="ripple_trim_linked_av",
+        )
+
+        clip_end_before = old_end
+        pair_ids = {located.video.id, located.audio.id}
+        track_updates: dict[EntityId, list[TimelineItem]] = {}
+        replacements: dict[EntityId, TimelineItem] = {
+            located.video.id: video,
+            located.audio.id: audio,
+        }
+        for tid in participating_track_ids:
+            t = timeline.get_track(tid)
+            updated_items: list[TimelineItem] = []
+            for it in t.items:
+                if it.id in pair_ids:
+                    updated_items.append(replacements[it.id])
+                elif it.timeline_range.start >= clip_end_before:
+                    shifted_item = self._copy_item(
+                        it,
+                        timeline_range=TimeRange(
+                            start=it.timeline_range.start + shift,
+                            duration=it.timeline_range.duration,
+                        ),
+                    )
+                    updated_items.append(shifted_item)
+                else:
+                    updated_items.append(it)
+            track_updates[tid] = updated_items
+
+        updated_tracks = [
+            self._copy_track(t, items=track_updates.get(t.id, list(t.items)))
+            if t.id in track_updates
+            else t
+            for t in timeline.tracks
+        ]
+        self._commit_timeline(
+            tracks=tuple(updated_tracks),
+            av_clip_links=located.timeline.av_clip_links,
+        )
+        shifted = tuple(
+            it
+            for tid in participating_track_ids
+            for it in track_updates[tid]
+            if it.id not in pair_ids
+            and it.timeline_range.start >= clip_end_before + shift
+        )
+        return RippleTrimLinkedAVResult(
+            trimmed=LinkedAVClips(link=located.link, video=video, audio=audio),
+            shifted=shifted,
+        )
+
+    def ripple_trim_linked_av_end(
+        self,
+        link_id: EntityId,
+        new_end: Time,
+        *,
+        shift_track_ids: Sequence[EntityId] | None = None,
+    ) -> RippleTrimLinkedAVResult:
+        """Ripple-trim the end of a linked A/V pair."""
+        if not isinstance(new_end, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "Linked A/V ripple trim end must be a Time",
+                details={"new_end": repr(new_end)},
+            )
+        located = self._locate_linked_av(link_id)
+        if new_end <= located.video.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Linked ripple_trim_end must remain after the pair start",
+                entity_id=located.link.id,
+                details=self._linked_details(located),
+            )
+
+        old_end = located.video.timeline_range.end
+        delta = new_end - old_end
+        duration = new_end - located.video.timeline_range.start
+        timeline_range = TimeRange(start=located.video.timeline_range.start, duration=duration)
+        video_source_range = TimeRange(start=located.video.source_range.start, duration=duration)
+        audio_source_range = TimeRange(start=located.audio.source_range.start, duration=duration)
+        self._ensure_linked_source_range_available(
+            located, located.video_stream, video_source_range, clip_id=located.video.id
+        )
+        self._ensure_linked_source_range_available(
+            located, located.audio_stream, audio_source_range, clip_id=located.audio.id
+        )
+        video = cast(
+            MediaClip,
+            self._copy_item(located.video, source_range=video_source_range, timeline_range=timeline_range),
+        )
+        audio = cast(
+            MediaClip,
+            self._copy_item(located.audio, source_range=audio_source_range, timeline_range=timeline_range),
+        )
+        self._validate_existing_media_clip(located.video_track, video)
+        self._validate_existing_media_clip(located.audio_track, audio)
+
+        timeline = located.timeline
+        participating_track_ids = self._resolve_ripple_participants(
+            primary_track_ids=(
+                located.video_track.id,
+                located.audio_track.id,
+            ),
+            shift_track_ids=shift_track_ids,
+            threshold=old_end,
+            operation="ripple_trim_linked_av",
+        )
+
+        pair_ids = {located.video.id, located.audio.id}
+        track_updates: dict[EntityId, list[TimelineItem]] = {}
+        replacements: dict[EntityId, TimelineItem] = {
+            located.video.id: video,
+            located.audio.id: audio,
+        }
+        for tid in participating_track_ids:
+            t = timeline.get_track(tid)
+            updated_items: list[TimelineItem] = []
+            for it in t.items:
+                if it.id in pair_ids:
+                    updated_items.append(replacements[it.id])
+                elif it.timeline_range.start >= old_end:
+                    shifted_item = self._copy_item(
+                        it,
+                        timeline_range=TimeRange(
+                            start=it.timeline_range.start + delta,
+                            duration=it.timeline_range.duration,
+                        ),
+                    )
+                    updated_items.append(shifted_item)
+                else:
+                    updated_items.append(it)
+            track_updates[tid] = updated_items
+
+        updated_tracks = [
+            self._copy_track(t, items=track_updates.get(t.id, list(t.items)))
+            if t.id in track_updates
+            else t
+            for t in timeline.tracks
+        ]
+        self._commit_timeline(
+            tracks=tuple(updated_tracks),
+            av_clip_links=located.timeline.av_clip_links,
+        )
+        shifted = tuple(
+            it
+            for tid in participating_track_ids
+            for it in track_updates[tid]
+            if it.id not in pair_ids
+            and it.timeline_range.start >= old_end + delta
+        )
+        return RippleTrimLinkedAVResult(
+            trimmed=LinkedAVClips(link=located.link, video=video, audio=audio),
+            shifted=shifted,
+        )
+
+    # ------------------------------------------------------------------ roll trim
+
+    def roll_trim(
+        self,
+        left_clip_id: EntityId,
+        right_clip_id: EntityId,
+        delta: Time,
+    ) -> RollTrimResult:
+        """Adjust the shared cut point between two adjacent single Clips.
+
+        *delta* is the change to the left Clip's end (positive = extend left,
+        trim right; negative = trim left, extend right).  Both Clips must be
+        on the same Track and must be immediately adjacent (left.end == right.start).
+        """
+        if not isinstance(delta, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "roll_trim delta must be a Time",
+                details={"delta": repr(delta)},
+            )
+        left_track, left_item = self._locate_single_for_roll(left_clip_id)
+        right_track, right_item = self._locate_single_for_roll(right_clip_id)
+        if left_track.id != right_track.id:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "roll_trim: left and right Clips must be on the same Track",
+                entity_id=left_clip_id,
+            )
+        if left_item.timeline_range.end != right_item.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim: Clips must be immediately adjacent (no gap)",
+                entity_id=left_clip_id,
+                details={
+                    "left_end": repr(left_item.timeline_range.end),
+                    "right_start": repr(right_item.timeline_range.start),
+                },
+            )
+        if left_track.locked:
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Locked Track cannot participate in roll trim",
+                entity_id=left_track.id,
+                path=f"timelines.{self.timeline.id}.tracks.{left_track.id}",
+                details={"reason": "track_locked", "operation": "roll_trim"},
+            )
+        new_cut = left_item.timeline_range.end + delta
+        # Enforce minimum 1-frame guard: we rely on caller to clamp to frame grid;
+        # here we just enforce structural validity.
+        if new_cut <= left_item.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim: left Clip would become empty or negative",
+                entity_id=left_clip_id,
+            )
+        if new_cut >= right_item.timeline_range.end:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim: right Clip would become empty or negative",
+                entity_id=right_clip_id,
+            )
+        # Validate source handles for MediaClips
+        if isinstance(left_item, MediaClip):
+            new_left_duration = new_cut - left_item.timeline_range.start
+            left_stream = self._project.get_asset(left_item.asset_id).get_stream(left_item.stream_id)
+            if left_stream.duration is not None and left_item.source_range.start + new_left_duration > left_stream.duration:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "roll_trim: left Clip would exceed source duration",
+                    entity_id=left_clip_id,
+                )
+        if isinstance(right_item, MediaClip):
+            new_right_duration = right_item.timeline_range.end - new_cut
+            right_source_start = right_item.source_range.start - delta
+            if right_source_start < Time.zero():
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "roll_trim: right Clip source would begin before zero",
+                    entity_id=right_clip_id,
+                )
+
+        # Build updated Clips
+        left_duration = new_cut - left_item.timeline_range.start
+        if isinstance(left_item, MediaClip):
+            new_left = cast(
+                MediaClip,
+                self._copy_item(
+                    left_item,
+                    source_range=TimeRange(start=left_item.source_range.start, duration=left_duration),
+                    timeline_range=TimeRange(start=left_item.timeline_range.start, duration=left_duration),
+                ),
+            )
+        else:
+            new_left = self._copy_item(
+                left_item,
+                timeline_range=TimeRange(start=left_item.timeline_range.start, duration=left_duration),
+            )
+
+        right_duration = right_item.timeline_range.end - new_cut
+        if isinstance(right_item, MediaClip):
+            new_right = cast(
+                MediaClip,
+                self._copy_item(
+                    right_item,
+                    source_range=TimeRange(
+                        start=right_item.source_range.start + delta,
+                        duration=right_duration,
+                    ),
+                    timeline_range=TimeRange(start=new_cut, duration=right_duration),
+                ),
+            )
+        else:
+            new_right = self._copy_item(
+                right_item,
+                timeline_range=TimeRange(start=new_cut, duration=right_duration),
+            )
+
+        # Validate and commit
+        if isinstance(new_left, MediaClip):
+            self._validate_existing_media_clip(left_track, new_left)
+        if isinstance(new_right, MediaClip):
+            self._validate_existing_media_clip(right_track, new_right)
+
+        updated_items = [
+            new_left if it.id == left_item.id else
+            new_right if it.id == right_item.id else
+            it
+            for it in left_track.items
+        ]
+        updated_track = self._copy_track(left_track, items=updated_items)
+        self._commit_track_updates({left_track.id: updated_track})
+        return RollTrimResult(left=new_left, right=new_right)
+
+    def roll_trim_linked_av(
+        self,
+        left_link_id: EntityId,
+        right_link_id: EntityId,
+        delta: Time,
+    ) -> RollTrimLinkedAVResult:
+        """Adjust the shared cut point between two adjacent linked A/V pairs."""
+        if not isinstance(delta, Time):
+            raise CoreError(
+                ErrorCode.INVALID_TIME,
+                "roll_trim_linked_av delta must be a Time",
+                details={"delta": repr(delta)},
+            )
+        left_loc = self._locate_linked_av(left_link_id)
+        right_loc = self._locate_linked_av(right_link_id)
+
+        # Both pairs must be on the same tracks
+        if left_loc.video_track.id != right_loc.video_track.id:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "roll_trim_linked_av: both pairs must share the same video Track",
+                entity_id=left_link_id,
+            )
+        if left_loc.audio_track.id != right_loc.audio_track.id:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "roll_trim_linked_av: both pairs must share the same audio Track",
+                entity_id=left_link_id,
+            )
+        # Adjacency check
+        if left_loc.video.timeline_range.end != right_loc.video.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim_linked_av: pairs must be immediately adjacent on video track",
+                entity_id=left_link_id,
+            )
+        if left_loc.audio.timeline_range.end != right_loc.audio.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim_linked_av: pairs must be immediately adjacent on audio track",
+                entity_id=left_link_id,
+            )
+        for track in (left_loc.video_track, left_loc.audio_track):
+            if track.locked:
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    "Locked Track cannot participate in roll trim",
+                    entity_id=track.id,
+                    path=f"timelines.{self.timeline.id}.tracks.{track.id}",
+                    details={"reason": "track_locked", "operation": "roll_trim_linked_av"},
+                )
+
+        new_cut = left_loc.video.timeline_range.end + delta
+        if new_cut <= left_loc.video.timeline_range.start:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim_linked_av: left pair would become empty",
+                entity_id=left_link_id,
+            )
+        if new_cut >= right_loc.video.timeline_range.end:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim_linked_av: right pair would become empty",
+                entity_id=right_link_id,
+            )
+
+        # Source handle validation for video
+        if left_loc.video_stream.duration is not None:
+            left_v_new_duration = new_cut - left_loc.video.timeline_range.start
+            if left_loc.video.source_range.start + left_v_new_duration > left_loc.video_stream.duration:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "roll_trim_linked_av: left video Clip would exceed source duration",
+                    entity_id=left_loc.video.id,
+                )
+        right_v_new_src_start = right_loc.video.source_range.start + delta
+        if right_v_new_src_start < Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim_linked_av: right video Clip source would begin before zero",
+                entity_id=right_loc.video.id,
+            )
+        # Source handle validation for audio
+        if left_loc.audio_stream.duration is not None:
+            left_a_new_duration = new_cut - left_loc.audio.timeline_range.start
+            if left_loc.audio.source_range.start + left_a_new_duration > left_loc.audio_stream.duration:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "roll_trim_linked_av: left audio Clip would exceed source duration",
+                    entity_id=left_loc.audio.id,
+                )
+        right_a_new_src_start = right_loc.audio.source_range.start + delta
+        if right_a_new_src_start < Time.zero():
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "roll_trim_linked_av: right audio Clip source would begin before zero",
+                entity_id=right_loc.audio.id,
+            )
+
+        # Build new Clips
+        left_v_dur = new_cut - left_loc.video.timeline_range.start
+        left_a_dur = new_cut - left_loc.audio.timeline_range.start
+        right_v_dur = right_loc.video.timeline_range.end - new_cut
+        right_a_dur = right_loc.audio.timeline_range.end - new_cut
+
+        new_left_v = cast(MediaClip, self._copy_item(
+            left_loc.video,
+            source_range=TimeRange(start=left_loc.video.source_range.start, duration=left_v_dur),
+            timeline_range=TimeRange(start=left_loc.video.timeline_range.start, duration=left_v_dur),
+        ))
+        new_left_a = cast(MediaClip, self._copy_item(
+            left_loc.audio,
+            source_range=TimeRange(start=left_loc.audio.source_range.start, duration=left_a_dur),
+            timeline_range=TimeRange(start=left_loc.audio.timeline_range.start, duration=left_a_dur),
+        ))
+        new_right_v = cast(MediaClip, self._copy_item(
+            right_loc.video,
+            source_range=TimeRange(start=right_loc.video.source_range.start + delta, duration=right_v_dur),
+            timeline_range=TimeRange(start=new_cut, duration=right_v_dur),
+        ))
+        new_right_a = cast(MediaClip, self._copy_item(
+            right_loc.audio,
+            source_range=TimeRange(start=right_loc.audio.source_range.start + delta, duration=right_a_dur),
+            timeline_range=TimeRange(start=new_cut, duration=right_a_dur),
+        ))
+
+        self._validate_existing_media_clip(left_loc.video_track, new_left_v)
+        self._validate_existing_media_clip(left_loc.audio_track, new_left_a)
+        self._validate_existing_media_clip(right_loc.video_track, new_right_v)
+        self._validate_existing_media_clip(right_loc.audio_track, new_right_a)
+
+        all_ids = {left_loc.video.id, left_loc.audio.id, right_loc.video.id, right_loc.audio.id}
+        replacements: dict[EntityId, TimelineItem] = {
+            left_loc.video.id: new_left_v,
+            left_loc.audio.id: new_left_a,
+            right_loc.video.id: new_right_v,
+            right_loc.audio.id: new_right_a,
+        }
+        track_ids = list(dict.fromkeys([left_loc.video_track.id, left_loc.audio_track.id]))
+        updated_tracks = [
+            self._copy_track(
+                t,
+                items=[replacements.get(it.id, it) for it in t.items],
+            )
+            if t.id in track_ids
+            else t
+            for t in self.timeline.tracks
+        ]
+        self._commit_timeline(
+            tracks=tuple(updated_tracks),
+            av_clip_links=self.timeline.av_clip_links,
+        )
+        return RollTrimLinkedAVResult(
+            left=LinkedAVClips(link=left_loc.link, video=new_left_v, audio=new_left_a),
+            right=LinkedAVClips(link=right_loc.link, video=new_right_v, audio=new_right_a),
+        )
+
+    def _locate_single_for_roll(
+        self,
+        clip_id: EntityId,
+    ) -> tuple[Track, TimelineItem]:
+        """Locate a Clip and ensure it is not linked (roll requires explicit pair handling)."""
+        _, track, item = self._locate_item(clip_id)
+        self._ensure_item_not_linked(item.id)
+        return track, item
+
+    def _resolve_ripple_participants(
+        self,
+        *,
+        primary_track_ids: Sequence[EntityId],
+        shift_track_ids: Sequence[EntityId] | None,
+        threshold: Time,
+        operation: str,
+    ) -> list[EntityId]:
+        """Validate locked ripple participation and return the participant list.
+
+        Primary/pair Tracks reject whenever locked because their own Clip is
+        being edited.  Secondary shift Tracks reject only when they actually
+        hold material at or after *threshold* that would have to move, which
+        mirrors the Core ``insert_clips`` sync-lock displacement rule.
+        """
+        timeline = self.timeline
+        primary = tuple(dict.fromkeys(primary_track_ids))
+        participants = list(dict.fromkeys([*primary, *(shift_track_ids or ())]))
+        for tid in participants:
+            track = timeline.get_track(tid)
+            if not track.locked:
+                continue
+            if tid in primary:
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    "Locked Track cannot participate in ripple trim",
+                    entity_id=tid,
+                    path=f"timelines.{timeline.id}.tracks.{tid}",
+                    details={"reason": "track_locked", "operation": operation},
+                )
+            if any(
+                candidate.timeline_range.start >= threshold
+                for candidate in track.items
+            ):
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    "Locked Track cannot shift its clips during ripple trim",
+                    entity_id=tid,
+                    path=f"timelines.{timeline.id}.tracks.{tid}",
+                    details={"reason": "track_locked", "operation": operation},
+                )
+        return participants
+
+    # ------------------------------------------------------------------ basic trim
 
     def trim_start(self, clip_id: EntityId, new_start: Time) -> TimelineItem:
         if not isinstance(new_start, Time):

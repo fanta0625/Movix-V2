@@ -1999,6 +1999,15 @@ class WorkspaceWindow(QMainWindow):
         timeline.trim_end_intent_created.connect(
             lambda intent, owned=runtime: self._apply_intent(owned, intent)
         )
+        timeline.ripple_trim_start_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
+        timeline.ripple_trim_end_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
+        timeline.roll_trim_intent_created.connect(
+            lambda intent, owned=runtime: self._apply_intent(owned, intent)
+        )
         timeline.move_marker_intent_created.connect(
             lambda intent, owned=runtime: self._apply_marker_intent(owned, intent)
         )
@@ -3159,6 +3168,32 @@ class WorkspaceWindow(QMainWindow):
                             for target in plan.targets
                         ),
                     )
+                elif drag_state.mode.value in (
+                    "ripple_trim_start",
+                    "ripple_trim_end",
+                ):
+                    ripple = binding.ripple_trim_bounds
+                    if ripple is None:
+                        accepted = False
+                    else:
+                        accepted = adapter._set_active_ripple_trim_bounds(
+                            clip_id=ripple.clip_id,
+                            start_min=ripple.start_min,
+                            start_max=ripple.start_max,
+                            end_min=ripple.end_min,
+                            end_max=ripple.end_max,
+                        )
+                elif drag_state.mode.value == "roll_trim":
+                    roll = binding.roll_trim_bounds
+                    if roll is None:
+                        accepted = False
+                    else:
+                        accepted = adapter._set_active_roll_trim_bounds(
+                            clip_id=roll.clip_id,
+                            right_clip_id=roll.right_clip_id,
+                            delta_min=roll.delta_min,
+                            delta_max=roll.delta_max,
+                        )
                 else:
                     bounds = binding.trim_bounds
                     if bounds is None:

@@ -10,13 +10,15 @@ from movix.editing import (
     ProjectEditResult,
     ProjectEditStatus,
 )
-from movix.ui import MoveClipIntent, TrimClipEndIntent, TrimClipStartIntent
+from movix.ui import MoveClipIntent, RippleTrimClipEndIntent, RippleTrimClipStartIntent, RollTrimIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 
 from .timeline_editing import (
     TimelineEditCoordinator,
     _TimelineBatchMovePlan,
     _TimelineMoveBounds,
+    _TimelineRippleTrimBounds,
+    _TimelineRollTrimBounds,
     _TimelineTrimBounds,
 )
 from .workspace import Workspace, WorkspaceOperationError
@@ -27,7 +29,7 @@ from .workspace_commands import (
 )
 
 
-_TimelineDragIntent = MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent
+_TimelineDragIntent = MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | RippleTrimClipStartIntent | RippleTrimClipEndIntent | RollTrimIntent
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +53,8 @@ class _WorkspaceTimelineDragBinding:
         "_terminal",
         "_move_plan",
         "_trim_bounds",
+        "_ripple_trim_bounds",
+        "_roll_trim_bounds",
     )
 
     def __init__(
@@ -61,12 +65,16 @@ class _WorkspaceTimelineDragBinding:
         coordinator: TimelineEditCoordinator,
         move_plan: _TimelineBatchMovePlan,
         trim_bounds: _TimelineTrimBounds | None,
+        ripple_trim_bounds: _TimelineRippleTrimBounds | None = None,
+        roll_trim_bounds: _TimelineRollTrimBounds | None = None,
     ) -> None:
         self._router = router
         self._correlation = correlation
         self._coordinator = coordinator
         self._move_plan = move_plan
         self._trim_bounds = trim_bounds
+        self._ripple_trim_bounds = ripple_trim_bounds
+        self._roll_trim_bounds = roll_trim_bounds
         self._lock = Lock()
         self._terminal: _WorkspaceTimelineDragResult | None = None
 
@@ -77,6 +85,14 @@ class _WorkspaceTimelineDragBinding:
     @property
     def trim_bounds(self) -> _TimelineTrimBounds | None:
         return self._trim_bounds
+
+    @property
+    def ripple_trim_bounds(self) -> _TimelineRippleTrimBounds | None:
+        return self._ripple_trim_bounds
+
+    @property
+    def roll_trim_bounds(self) -> _TimelineRollTrimBounds | None:
+        return self._roll_trim_bounds
 
     @property
     def move_bounds(self) -> _TimelineMoveBounds:
@@ -93,7 +109,7 @@ class _WorkspaceTimelineDragBinding:
             return self._terminal
 
     def commit(self, intent: _TimelineDragIntent) -> _WorkspaceTimelineDragResult:
-        if not isinstance(intent, (MoveClipIntent, TrimClipStartIntent, TrimClipEndIntent)):
+        if not isinstance(intent, (MoveClipIntent, TrimClipStartIntent, TrimClipEndIntent, RippleTrimClipStartIntent, RippleTrimClipEndIntent, RollTrimIntent)):
             raise TypeError("intent must be a typed Timeline drag intent")
         with self._lock:
             if self._terminal is not None:
@@ -237,6 +253,14 @@ class _WorkspaceTimelineDragOwner:
             correlation.primary_clip_id,
             expected=correlation.editing_version,
         )
+        ripple_trim_bounds = coordinator._ripple_trim_bounds_at(
+            correlation.primary_clip_id,
+            expected=correlation.editing_version,
+        )
+        roll_trim_bounds = coordinator._roll_trim_bounds_at(
+            correlation.primary_clip_id,
+            expected=correlation.editing_version,
+        )
         if move_plan is None:
             return None
         return _WorkspaceTimelineDragBinding(
@@ -245,6 +269,8 @@ class _WorkspaceTimelineDragOwner:
             coordinator=coordinator,
             move_plan=move_plan,
             trim_bounds=trim_bounds,
+            ripple_trim_bounds=ripple_trim_bounds,
+            roll_trim_bounds=roll_trim_bounds,
         )
 
     def retire(

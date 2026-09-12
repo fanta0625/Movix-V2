@@ -1673,6 +1673,91 @@ class TimelineDriver(QtSemanticDriver):
         )
         self.process_events()
 
+    def ripple_trim_clip_start(
+        self,
+        clip_id: str,
+        delta_pixels: float,
+        *,
+        cancel: bool = False,
+    ) -> None:
+        """Drive one real Ctrl+left-edge press/move/release ripple trim."""
+
+        self._advanced_edge_drag(clip_id, "start", delta_pixels, cancel=cancel)
+
+    def ripple_trim_clip_end(
+        self,
+        clip_id: str,
+        delta_pixels: float,
+        *,
+        cancel: bool = False,
+    ) -> None:
+        """Drive one real Ctrl+right-edge press/move/release ripple trim."""
+
+        self._advanced_edge_drag(clip_id, "end", delta_pixels, cancel=cancel)
+
+    def roll_trim(
+        self,
+        clip_id: str,
+        delta_pixels: float,
+        *,
+        cancel: bool = False,
+    ) -> None:
+        """Drive one real Ctrl+shared-seam press/move/release roll trim.
+
+        The press lands one logical pixel left of the left Clip's end so the
+        shared-seam disambiguation resolves the exact left Clip.
+        """
+
+        self._advanced_edge_drag(
+            clip_id,
+            "end",
+            delta_pixels,
+            press_offset=-1.0,
+            cancel=cancel,
+        )
+
+    def _advanced_edge_drag(
+        self,
+        clip_id: str,
+        edge: str,
+        delta_pixels: float,
+        *,
+        press_offset: float = 0.0,
+        cancel: bool = False,
+    ) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        modifier = Qt.KeyboardModifier.ControlModifier
+        point = self._card_edge_point(clip_id, edge=edge)
+        start_pt = QPoint(
+            round(point.x() + press_offset), round(point.y())
+        )
+        end_pt = QPoint(
+            round(point.x() + press_offset + delta_pixels),
+            round(point.y()),
+        )
+        self._timeline_drag_pointer = start_pt
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            modifier,
+            start_pt,
+        )
+        self.process_events()
+        self.move_drag_pointer(dx=delta_pixels)
+        if cancel:
+            self.cancel_drag_with_escape()
+            return
+        QTest.mouseRelease(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            modifier,
+            end_pt,
+        )
+        self._timeline_drag_pointer = None
+        self.process_events()
+
     def drag_overlay_geometries(self) -> tuple[tuple[str, Any, Any], ...]:
         """Return (visual_key, x, width) for the active drag overlay."""
 

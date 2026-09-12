@@ -36,6 +36,9 @@ from movix.editing.project_edits import (
     ReorderTrackEdit,
     RenameTrackEdit,
     ReplaceProgramSettingsEdit,
+    RippleTrimClipEndEdit,
+    RippleTrimClipStartEdit,
+    RollTrimEdit,
     SetTrackLockEdit,
     SetTrackSyncLockEdit,
     TrimClipEndEdit,
@@ -46,6 +49,9 @@ from movix.editing.project_session import ProjectEditSession
 from movix.editing.project_session import ProjectEditVersion
 from movix.ui import (
     MoveClipIntent,
+    RippleTrimClipEndIntent,
+    RippleTrimClipStartIntent,
+    RollTrimIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
@@ -74,6 +80,39 @@ class _TimelineTrimBounds:
             raise ValueError("start_min must not exceed start_max")
         if self.end_max is not None and self.end_min > self.end_max:
             raise ValueError("end_min must not exceed end_max")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineRippleTrimBounds:
+    """Press-time frozen bounds for ripple trim gestures."""
+
+    clip_id: EntityId
+    start_min: Time        # leftmost new_start (source handle limited)
+    start_max: Time        # rightmost new_start (one frame before current end)
+    end_min: Time          # leftmost new_end (one frame after current start)
+    end_max: Time | None   # rightmost new_end (source handle; None = unlimited)
+    # Participating shift tracks (resolved at press time)
+    shift_track_ids: tuple[EntityId, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clip_id, str) or not self.clip_id.strip():
+            raise ValueError("clip_id must be a non-empty EntityId")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineRollTrimBounds:
+    """Press-time frozen bounds for roll trim gestures."""
+
+    clip_id: EntityId       # left (primary) Clip
+    right_clip_id: EntityId # right adjacent Clip
+    delta_min: Time         # most-negative delta allowed (trim left / extend right)
+    delta_max: Time         # most-positive delta allowed (extend left / trim right)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.clip_id, str) or not self.clip_id.strip():
+            raise ValueError("clip_id must be a non-empty EntityId")
+        if not isinstance(self.right_clip_id, str) or not self.right_clip_id.strip():
+            raise ValueError("right_clip_id must be a non-empty EntityId")
 
 
 @dataclass(frozen=True, slots=True)
@@ -486,16 +525,174 @@ class TimelineEditCoordinator:
             impact_summary=(intent.clip_id,),
         )
 
+    def apply_ripple_trim_start_intent(
+        self, intent: RippleTrimClipStartIntent
+    ) -> ProjectEditResult:
+        """Commit a ripple trim start gesture as one atomic history entry."""
+        if not isinstance(intent, RippleTrimClipStartIntent):
+            raise TypeError("intent must be a RippleTrimClipStartIntent")
+        return self.execute(
+            RippleTrimClipStartEdit(intent.clip_id, intent.new_start),
+            name="Ripple trim start",
+            impact_summary=(intent.clip_id,),
+        )
+
+    def apply_ripple_trim_end_intent(
+        self, intent: RippleTrimClipEndIntent
+    ) -> ProjectEditResult:
+        """Commit a ripple trim end gesture as one atomic history entry."""
+        if not isinstance(intent, RippleTrimClipEndIntent):
+            raise TypeError("intent must be a RippleTrimClipEndIntent")
+        return self.execute(
+            RippleTrimClipEndEdit(intent.clip_id, intent.new_end),
+            name="Ripple trim end",
+            impact_summary=(intent.clip_id,),
+        )
+
+    def apply_roll_trim_intent(
+        self, intent: RollTrimIntent
+    ) -> ProjectEditResult:
+        """Commit a roll trim gesture as one atomic history entry."""
+        if not isinstance(intent, RollTrimIntent):
+            raise TypeError("intent must be a RollTrimIntent")
+        return self.execute(
+            RollTrimEdit(intent.clip_id, intent.delta),
+            name="Roll trim",
+            impact_summary=(intent.clip_id,),
+        )
+
+    def _ripple_trim_bounds_at(
+        self,
+        clip_id: EntityId,
+        *,
+        expected: ProjectEditVersion,
+    ) -> _TimelineRippleTrimBounds | None:
+        """Compute and freeze ripple trim bounds at gesture press time."""
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        timeline = project.timeline
+        located = _locate_timeline_item(timeline, clip_id)
+        if located is None:
+            return None
+        members = _linked_edit_members(timeline, located)
+        if members is None:
+            return None
+        _, _, item, _ = located
+        current_start = item.timeline_range.start
+        current_end = item.timeline_range.end
+        edit_rate = project.sequence.program_settings.edit_rate
+        frame_duration = edit_rate.frame_duration
+        start_min = Time.zero()
+        end_max: Time | None = None
+        try:
+            for track, member, item_index in members:
+                if not isinstance(member, MediaClip):
+                    continue
+                start_min = max(
+                    start_min,
+                    current_start - member.source_range.start,
+                )
+                stream = project.get_asset(member.asset_id).get_stream(member.stream_id)
+                if stream.duration is not None:
+                    candidate = current_end + (stream.duration - member.source_range.end)
+                    end_max = candidate if end_max is None else min(end_max, candidate)
+        except CoreError:
+            return None
+        start_min = _ceil_to_frame(start_min, edit_rate)
+        end_max = None if end_max is None else _floor_to_frame(end_max, edit_rate)
+        # Determine participating shift tracks (sync-locked, non-locked, non-primary)
+        primary_track_id = located[1].id
+        shift_ids = tuple(
+            t.id
+            for t in timeline.tracks
+            if t.id != primary_track_id and t.sync_locked
+        )
+        return _TimelineRippleTrimBounds(
+            clip_id=clip_id,
+            start_min=start_min,
+            start_max=current_end - frame_duration,
+            end_min=current_start + frame_duration,
+            end_max=end_max,
+            shift_track_ids=shift_ids,
+        )
+
+    def _roll_trim_bounds_at(
+        self,
+        clip_id: EntityId,
+        *,
+        expected: ProjectEditVersion,
+    ) -> _TimelineRollTrimBounds | None:
+        """Compute and freeze roll trim bounds at gesture press time."""
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        timeline = project.timeline
+        located = _locate_timeline_item(timeline, clip_id)
+        if located is None:
+            return None
+        members = _linked_edit_members(timeline, located)
+        if members is None:
+            return None
+        _, _, item, item_index = located
+        edit_rate = project.sequence.program_settings.edit_rate
+        frame_duration = edit_rate.frame_duration
+
+        # Find the right adjacent Clip on primary track
+        primary_track = located[1]
+        if item_index + 1 >= len(primary_track.items):
+            return None  # No right adjacent Clip; roll not possible
+        right_item = primary_track.items[item_index + 1]
+        if right_item.timeline_range.start != item.timeline_range.end:
+            return None  # Gap exists; roll not possible
+
+        # delta_max: how much we can extend left / trim right
+        # Constrained by: left Clip source handle right side, right Clip minimum 1 frame
+        delta_max_from_right_min = right_item.timeline_range.duration - frame_duration
+        delta_max_from_left_source: Time | None = None
+        if isinstance(item, MediaClip):
+            stream = project.get_asset(item.asset_id).get_stream(item.stream_id)
+            if stream.duration is not None:
+                delta_max_from_left_source = stream.duration - item.source_range.end
+        if delta_max_from_left_source is not None:
+            delta_max = min(delta_max_from_right_min, delta_max_from_left_source)
+        else:
+            delta_max = delta_max_from_right_min
+        delta_max = _floor_to_frame(delta_max, edit_rate)
+
+        # delta_min: how much we can trim left / extend right (negative)
+        delta_min_from_left_min = -(item.timeline_range.duration - frame_duration)
+        delta_min_from_right_source: Time | None = None
+        if isinstance(right_item, MediaClip):
+            right_stream = project.get_asset(right_item.asset_id).get_stream(right_item.stream_id)
+            delta_min_from_right_source = -right_item.source_range.start
+        if delta_min_from_right_source is not None:
+            delta_min = max(delta_min_from_left_min, delta_min_from_right_source)
+        else:
+            delta_min = delta_min_from_left_min
+        delta_min = _ceil_to_frame(delta_min, edit_rate)
+
+        if delta_min >= delta_max:
+            return None  # No room to roll
+        return _TimelineRollTrimBounds(
+            clip_id=clip_id,
+            right_clip_id=right_item.id,
+            delta_min=delta_min,
+            delta_max=delta_max,
+        )
+
     def _apply_drag_intent_at(
         self,
-        intent: MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent,
+        intent: MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | RippleTrimClipStartIntent | RippleTrimClipEndIntent | RollTrimIntent,
         *,
         expected: ProjectEditVersion,
     ) -> ProjectEditResult:
         """Translate one exact drag intent using its drag-start edit version."""
 
         if isinstance(intent, MoveClipIntent):
-            operation = MoveClipEdit(
+            operation: ProjectEditOperation = MoveClipEdit(
                 clip_id=intent.clip_id,
                 new_start=intent.new_start,
                 target_track_id=intent.target_track_id,
@@ -507,6 +704,15 @@ class TimelineEditCoordinator:
         elif isinstance(intent, TrimClipEndIntent):
             operation = TrimClipEndEdit(intent.clip_id, intent.new_end)
             name = "Trim clip end"
+        elif isinstance(intent, RippleTrimClipStartIntent):
+            operation = RippleTrimClipStartEdit(intent.clip_id, intent.new_start)
+            name = "Ripple trim start"
+        elif isinstance(intent, RippleTrimClipEndIntent):
+            operation = RippleTrimClipEndEdit(intent.clip_id, intent.new_end)
+            name = "Ripple trim end"
+        elif isinstance(intent, RollTrimIntent):
+            operation = RollTrimEdit(intent.clip_id, intent.delta)
+            name = "Roll trim"
         else:
             raise TypeError("intent must be a typed Timeline drag intent")
         return self._editing.execute(

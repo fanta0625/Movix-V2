@@ -1466,7 +1466,7 @@ def test_engine_does_not_use_project_json_and_private_names_stay_private(
         monkeypatch.setattr(_TargetProject, name, forbidden_json)
     result = execute(candidate, make_history(), 0, (timeline_change(candidate),))
     assert isinstance(result, PreparedProjectCommit)
-    assert len(editing.__all__) == 37
+    assert len(editing.__all__) == 40
     assert len(editing.__all__) == len(set(editing.__all__))
     for name in (
         "ProjectPreparationResult",

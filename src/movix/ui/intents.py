@@ -41,6 +41,34 @@ class MoveMarkerIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class RippleTrimClipStartIntent:
+    """User proposal to ripple-trim a Clip's start edge."""
+
+    clip_id: EntityId
+    new_start: Time
+
+
+@dataclass(frozen=True, slots=True)
+class RippleTrimClipEndIntent:
+    """User proposal to ripple-trim a Clip's end edge."""
+
+    clip_id: EntityId
+    new_end: Time
+
+
+@dataclass(frozen=True, slots=True)
+class RollTrimIntent:
+    """User proposal to roll-trim the cut point between two adjacent Clips.
+
+    *clip_id* is the primary (left) Clip.  *delta* is the change to apply to
+    the left Clip's end (positive = extend left / trim right).
+    """
+
+    clip_id: EntityId
+    delta: Time
+
+
+@dataclass(frozen=True, slots=True)
 class DeleteClipIntent:
     clip_id: EntityId
 
@@ -55,6 +83,9 @@ __all__ = [
     "DeleteClipIntent",
     "MoveClipIntent",
     "MoveMarkerIntent",
+    "RippleTrimClipEndIntent",
+    "RippleTrimClipStartIntent",
+    "RollTrimIntent",
     "SplitClipIntent",
     "TrimClipEndIntent",
     "TrimClipStartIntent",
