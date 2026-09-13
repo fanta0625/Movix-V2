@@ -32,11 +32,13 @@ from movix.core import (
 )
 from movix.media import (
     AudioDecodeCancelled,
+    AudioMixContribution,
+    AudioMixRequest,
     AudioOutputSpec,
     AudioSampleFormat,
     MediaError,
-    PyAVAudioDecodeRequest,
-    decode_audio_with_pyav,
+    bytes_per_output_frame,
+    decode_and_mix_audio,
     select_bound_pyav_stream,
 )
 
@@ -299,7 +301,6 @@ def export_with_pyav(
         _validate_request_spec(request)
 
         report_phase(ExportPhase.PREFLIGHT)
-        _ensure_audio_contributions_supported(request.plan)
         capability = inspect_pyav_capability(request.spec)
         if not capability.supported:
             issue = capability.issues[0]
@@ -567,15 +568,6 @@ def _iter_audio_blocks(
     partition = _AudioBlockPartitionValidator(request.plan.audio_frame_count)
     block_size = request.execution_policy.audio_block_frames
     for segment in request.plan.segments:
-        contributions = _audio_contributions_for_segment(segment)
-        if len(contributions) > 1:
-            raise _export_backend_error(
-                ExportBackendErrorCode.BACKEND_UNEXPECTED,
-                "Export audio requires a mixer for multiple contributions",
-                ExportPhase.RENDER,
-                details={"contribution_count": len(contributions)},
-            )
-        source = contributions[0] if contributions else None
         start = segment.audio_output_window.start_frame
         end = segment.audio_output_window.end_frame
         while start < end:
@@ -583,25 +575,14 @@ def _iter_audio_blocks(
             block_end = min(start + block_size, end)
             descriptor = AudioBlockDescriptor(start, block_end - start)
             partition.accept(descriptor)
-            if source is None:
-                payload = bytes(descriptor.sample_count * 4)
-            else:
-                _revalidate_target(
-                    source.media_target,
-                    request,
-                    observer,
-                    baselines,
-                    phase=ExportPhase.RENDER,
-                )
-                observation = _approved_audio_observation(source, baselines)
-                payload = _decode_audio_chunk(
-                    segment,
-                    source,
-                    descriptor,
-                    cancelled,
-                    physical_first_presentation_time=observation.first_presentation_time,
-                    source_sample_rate=observation.sample_rate,
-                )
+            payload = _mix_audio_chunk(
+                request,
+                segment,
+                descriptor,
+                observer,
+                baselines,
+                cancelled,
+            )
             yield _BufferedAudio(descriptor, payload)
             start = block_end
     padding = request.plan.audio_padding_window
@@ -615,25 +596,6 @@ def _iter_audio_blocks(
             yield _BufferedAudio(descriptor, bytes(descriptor.sample_count * 4))
             start = block_end
     partition.finish()
-
-
-def _audio_contributions_for_segment(
-    segment: RenderSegment,
-) -> tuple[AudioRenderSource, ...]:
-    return segment.audio_contributions
-
-
-def _ensure_audio_contributions_supported(plan: ExportPlan) -> None:
-    for segment in plan.segments:
-        if len(segment.audio_contributions) > 1:
-            raise _export_backend_error(
-                ExportBackendErrorCode.BACKEND_UNEXPECTED,
-                "Export audio mixer capability is not available",
-                ExportPhase.PREFLIGHT,
-                details={
-                    "contribution_count": len(segment.audio_contributions),
-                },
-            )
 
 
 def _validate_audio_observations(
@@ -861,41 +823,64 @@ class _FrameTransformer:
         return output
 
 
-def _decode_audio_chunk(
+def _mix_audio_chunk(
+    request: ExportBackendRequest,
     segment: RenderSegment,
-    source: AudioRenderSource,
     descriptor: AudioBlockDescriptor,
+    observer: PyAVSourceRevisionObserver,
+    baselines: dict[LocalSemanticMediaTarget, SourceMediaRevision],
     cancelled: Callable[[], bool],
-    *,
-    physical_first_presentation_time: Time,
-    source_sample_rate: int,
 ) -> bytes:
-    start = Time(descriptor.start_sample, 48_000)
-    end = Time(descriptor.end_sample, 48_000)
+    frame_bytes = bytes_per_output_frame(_AUDIO_OUTPUT_SPEC)
+    start = Time(descriptor.start_sample, _AUDIO_OUTPUT_SPEC.sample_rate)
+    end = Time(descriptor.end_sample, _AUDIO_OUTPUT_SPEC.sample_rate)
     timeline_range = TimeRange.from_start_end(start, end)
-    source_start = source.source_range.start + (start - segment.timeline_range.start)
-    request = PyAVAudioDecodeRequest(
-        media_path=_local_media_path(source.media_target),
+    contributions: list[AudioMixContribution] = []
+    for source in segment.audio_contributions:
+        _revalidate_target(
+            source.media_target,
+            request,
+            observer,
+            baselines,
+            phase=ExportPhase.RENDER,
+        )
+        observation = _approved_audio_observation(source, baselines)
+        source_start = source.source_range.start + (
+            start - segment.timeline_range.start
+        )
+        contributions.append(
+            AudioMixContribution(
+                media_path=_local_media_path(source.media_target),
+                source_range=TimeRange(source_start, timeline_range.duration),
+                binding=source.binding,
+                physical_first_presentation_time=(
+                    observation.first_presentation_time
+                ),
+                source_sample_rate=observation.sample_rate,
+            )
+        )
+    mix_request = AudioMixRequest(
         timeline_range=timeline_range,
-        source_range=TimeRange(source_start, timeline_range.duration),
-        binding=source.binding,
-        physical_first_presentation_time=physical_first_presentation_time,
-        source_sample_rate=source_sample_rate,
         output_spec=_AUDIO_OUTPUT_SPEC,
+        contributions=tuple(contributions),
         block_target=timeline_range.duration,
     )
     try:
-        decoded = decode_audio_with_pyav(request, cancelled=cancelled)
+        mixed = decode_and_mix_audio(mix_request, cancelled=cancelled)
     except AudioDecodeCancelled as error:
         raise _ExportCancelled(ExportPhase.RENDER) from error
     except MediaError as error:
-        raise _map_media_error(error, ExportPhase.RENDER, str(request.media_path)) from error
-    payload = b"".join(block.payload for block in decoded.blocks)
-    expected = descriptor.sample_count * 4
+        raise _map_media_error(
+            error,
+            ExportPhase.RENDER,
+            str(contributions[0].media_path) if contributions else "",
+        ) from error
+    payload = mixed.payload
+    expected = descriptor.sample_count * frame_bytes
     if len(payload) != expected:
         raise _export_backend_error(
             ExportBackendErrorCode.FRAME_COUNT_MISMATCH,
-            "Decoded PCM payload does not match its absolute sample window",
+            "Mixed PCM payload does not match its absolute sample window",
             ExportPhase.RENDER,
             details={"expected_bytes": expected, "actual_bytes": len(payload)},
         )

@@ -104,7 +104,7 @@ v0.4不接受`opaque_legacy`或其他compatibility kind。Simple Plan的unknown/
 }
 ```
 
-每个`physical_streams[]`按`container_stream_index`严格递增，固定包含`format_stream_id`、`kind`、`time_base`、`first_presentation_time`、`presentation_offset`、`duration`、`frame_rate_mode`、`frame_rate`、`display_transform`、`coded_width_pixels`、`coded_height_pixels`、`pixel_aspect_ratio`和`sample_rate`。video/audio条件字段、精确有理数与时间表示由[Expected Media Baseline](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)固定。
+每个`physical_streams[]`按`container_stream_index`严格递增，固定包含`format_stream_id`、`kind`、`time_base`、`first_presentation_time`、`presentation_offset`、`duration`、`frame_rate_mode`、`frame_rate`、`display_transform`、`coded_width_pixels`、`coded_height_pixels`、`pixel_aspect_ratio`、`sample_rate`和`channel_count`（audio必填，可显式`null`表示未知；video必须为`null`；缺字段拒绝）。video/audio条件字段、精确有理数与时间表示由[Expected Media Baseline](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)固定。
 
 `null`始终表示unverified而不是match，但不是首次消费阻塞项。reader、observation、Recheck、Relink、Preview、Export、decode成功或Export job baseline都不得从当前文件观察自建baseline。只有正式Import的确认集合事务可以首次建立它，明确Replace可以原子替换它。
 

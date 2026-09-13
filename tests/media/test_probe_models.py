@@ -19,6 +19,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     expected = {
         "AudioOutputSpec",
         "AudioDecodeCancelled",
+        "AudioMixContribution",
+        "AudioMixRequest",
         "AudioSampleFormat",
         "AudioSampleWindow",
         "CadenceProbeMode",
@@ -29,13 +31,18 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "MediaError",
         "MediaErrorDetails",
         "MediaProbe",
+        "MixedAudioChunk",
         "ProbedAudioStream",
         "ProbedStream",
         "ProbedVideoStream",
         "PyAVAudioDecodeRequest",
+        "SUPPORTED_AUDIO_CHANNEL_COUNTS",
         "audio_sample_index_at_or_after",
+        "bytes_per_output_frame",
+        "decode_and_mix_audio",
         "decode_audio_with_pyav",
         "import_probed_asset",
+        "mix_pcm_payloads",
         "adapt_probe_to_expected_media_baseline",
         "map_audio_physical_time_to_timeline",
         "probe_local_media",
@@ -83,8 +90,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 63
-    assert len(set(media.__all__)) == 63
+    assert len(media.__all__) == 70
+    assert len(set(media.__all__)) == 70
     for name in expected:
         assert getattr(media, name) is not None
 

@@ -42,6 +42,38 @@ class ResolvedPreviewAudioSilence:
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedPreviewAudioMix:
+    """Two or more ordered contributions that must be summed by the shared DSP."""
+
+    timeline_id: EntityId
+    timeline_range: TimeRange
+    contributions: tuple[ResolvedPreviewAudioContent, ...]
+
+    def __post_init__(self) -> None:
+        contributions = tuple(self.contributions)
+        if len(contributions) < 2:
+            raise ValueError(
+                "Preview audio mix requires at least two contributions"
+            )
+        if any(
+            not isinstance(value, ResolvedPreviewAudioContent)
+            for value in contributions
+        ):
+            raise TypeError(
+                "Preview audio mix contributions must be resolved content"
+            )
+        if any(
+            value.timeline_id != self.timeline_id
+            or value.timeline_range != self.timeline_range
+            for value in contributions
+        ):
+            raise ValueError(
+                "Preview audio mix contributions must share one exact range"
+            )
+        object.__setattr__(self, "contributions", contributions)
+
+
+@dataclass(frozen=True, slots=True)
 class ResolvedPreviewOutsideTimeline:
     timeline_id: EntityId
     timeline_time: Time
@@ -50,6 +82,7 @@ class ResolvedPreviewOutsideTimeline:
 
 PreviewAudioResolution: TypeAlias = (
     ResolvedPreviewAudioContent
+    | ResolvedPreviewAudioMix
     | ResolvedPreviewAudioSilence
     | ResolvedPreviewOutsideTimeline
 )
@@ -79,6 +112,7 @@ __all__ = [
     "PreviewAudioResolution",
     "PreviewAudioSilenceReason",
     "ResolvedPreviewAudioContent",
+    "ResolvedPreviewAudioMix",
     "ResolvedPreviewAudioSilence",
     "ResolvedPreviewOutsideTimeline",
     "has_future_preview_audio",

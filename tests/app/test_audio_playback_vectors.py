@@ -11,6 +11,7 @@ import pytest
 
 from movix.app import (
     ResolvedPreviewAudioContent,
+    ResolvedPreviewAudioMix,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
     resolve_preview_audio_at,
@@ -285,24 +286,16 @@ def _index_range(start: int, end: int) -> dict[str, int]:
 
 def _resolution_to_json(result: object) -> dict[str, Any]:
     if isinstance(result, ResolvedPreviewAudioContent):
+        return _content_to_json(result)
+    if isinstance(result, ResolvedPreviewAudioMix):
         return {
-            "kind": "content",
+            "kind": "mix",
             "timeline_id": result.timeline_id,
             "timeline_range": _range_to_json(result.timeline_range),
-            "track_id": result.track_id,
-            "clip_id": result.clip_id,
-            "asset_id": result.asset_id,
-            "stream_id": result.stream_id,
-            "media_target": result.media_target.normalized_absolute_path,
-            "source_range": _range_to_json(result.source_range),
-            "asset_presentation_range": _range_to_json(
-                result.asset_presentation_range
-            ),
-            "source_sample_rate": result.source_sample_rate,
-            "binding": _binding_to_json(result.binding),
-            "physical_first_presentation_time": _time_to_json(
-                result.physical_first_presentation_time
-            ),
+            "contributions": [
+                _content_to_json(contribution)
+                for contribution in result.contributions
+            ],
         }
     if isinstance(result, ResolvedPreviewAudioSilence):
         return {
@@ -319,6 +312,28 @@ def _resolution_to_json(result: object) -> dict[str, Any]:
             "timeline_duration": _time_to_json(result.timeline_duration),
         }
     raise AssertionError(f"Unknown resolution: {type(result).__name__}")
+
+
+def _content_to_json(result: ResolvedPreviewAudioContent) -> dict[str, Any]:
+    return {
+        "kind": "content",
+        "timeline_id": result.timeline_id,
+        "timeline_range": _range_to_json(result.timeline_range),
+        "track_id": result.track_id,
+        "clip_id": result.clip_id,
+        "asset_id": result.asset_id,
+        "stream_id": result.stream_id,
+        "media_target": result.media_target.normalized_absolute_path,
+        "source_range": _range_to_json(result.source_range),
+        "asset_presentation_range": _range_to_json(
+            result.asset_presentation_range
+        ),
+        "source_sample_rate": result.source_sample_rate,
+        "binding": _binding_to_json(result.binding),
+        "physical_first_presentation_time": _time_to_json(
+            result.physical_first_presentation_time
+        ),
+    }
 
 
 def _binding_to_json(

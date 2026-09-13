@@ -452,7 +452,7 @@ def build_multi_audio_project(media_path: Path) -> Project:
         asset_id="multi-audio-asset",
         stream_id="multi-audio-stream",
         at=Time.seconds(2),
-        source_range=TimeRange(Time.seconds(4), Time.seconds(3)),
+        source_range=TimeRange(Time(9, 2), Time.seconds(3)),
         name="Second audio contribution",
         clip_id="multi-audio-clip-a2",
     )

@@ -8,6 +8,7 @@ import pytest
 
 import movix.app as app
 from movix.app import (
+    AudioDecodeContribution,
     AudioDecodeRequest,
     AudioDeviceRunState,
     FakeAudioDecoder,
@@ -166,15 +167,19 @@ def _audio_request() -> AudioDecodeRequest:
         request_id=3,
         timeline_id="timeline-1",
         timeline_range=TimeRange(Time.zero(), Time(1, 4)),
-        clip_id="clip-audio",
-        asset_id="asset-1",
-        stream_id="audio-0",
-        media_target=local_media_target("media/camera.mp4"),
-        source_range=TimeRange(Time.seconds(2), Time(1, 4)),
-        physical_first_presentation_time=Time.zero(),
-        source_sample_rate=48_000,
-        binding=ContainerStreamBinding(1, StreamKind.AUDIO, 11),
         output_spec=_output_spec(),
+        contributions=(
+            AudioDecodeContribution(
+                clip_id="clip-audio",
+                asset_id="asset-1",
+                stream_id="audio-0",
+                media_target=local_media_target("media/camera.mp4"),
+                source_range=TimeRange(Time.seconds(2), Time(1, 4)),
+                physical_first_presentation_time=Time.zero(),
+                source_sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 11),
+            ),
+        ),
     )
 
 

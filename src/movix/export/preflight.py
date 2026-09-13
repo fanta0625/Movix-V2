@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib.util import find_spec
 
 from movix.core import Project, create_project_semantic_snapshot
 from movix.media import MediaObservationBatchDelivery
@@ -36,6 +37,7 @@ _EXPORT_SUPPORTED_CAPABILITIES = frozenset(
         ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
         ProgramCapabilityKind.VIDEO_HARD_CUT,
         ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
+        ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX,
         ProgramCapabilityKind.CANONICAL_SILENCE,
     )
 )
@@ -107,6 +109,7 @@ def evaluate_export_program_preflight(
 def _export_capability_evidence(
     program: ProgramEvaluationSuccess,
 ) -> tuple[ProgramCapabilityEvidence, ...]:
+    available = _export_backend_available()
     return tuple(
         ProgramCapabilityEvidence(
             requirement,
@@ -115,12 +118,19 @@ def _export_capability_evidence(
             _EXPORT_EXECUTOR_REVISION,
             (
                 CapabilitySupport.SUPPORTED
-                if requirement.kind in _EXPORT_SUPPORTED_CAPABILITIES
+                if available
+                and requirement.kind in _EXPORT_SUPPORTED_CAPABILITIES
                 else CapabilitySupport.UNSUPPORTED
             ),
         )
         for requirement in program.capability_requirements
     )
+
+
+def _export_backend_available() -> bool:
+    """Report whether the real offline PyAV execution backend is installed."""
+
+    return find_spec("av") is not None
 
 
 def _export_result_issue_code(result: object) -> str | None:

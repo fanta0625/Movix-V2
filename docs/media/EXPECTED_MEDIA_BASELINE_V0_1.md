@@ -146,6 +146,7 @@ coded_width_pixels
 coded_height_pixels
 pixel_aspect_ratio
 sample_rate
+channel_count
 ```
 
 signature是保守的轻量变化证据：`match`只表示按`signature_kind`版本化字段未发现差异；不得对用户、日志或下游宣称密码学内容相同、bit-identical或不可碰撞。
@@ -375,6 +376,7 @@ coded_width_pixels
 coded_height_pixels
 pixel_aspect_ratio
 sample_rate
+channel_count
 ```
 
 规范示例：
@@ -408,7 +410,8 @@ sample_rate
         "coded_width_pixels": 1920,
         "coded_height_pixels": 1080,
         "pixel_aspect_ratio": { "numerator": 1, "denominator": 1 },
-        "sample_rate": null
+        "sample_rate": null,
+        "channel_count": null
       },
       {
         "container_stream_index": 1,
@@ -424,7 +427,8 @@ sample_rate
         "coded_width_pixels": null,
         "coded_height_pixels": null,
         "pixel_aspect_ratio": null,
-        "sample_rate": 48000
+        "sample_rate": 48000,
+        "channel_count": 2
       }
     ]
   },
@@ -492,7 +496,7 @@ opaque legacy字段的规范组合示例：
 - rational使用约分后的正`numerator`与正`denominator`；Time复用Core `{value, timescale}`，`timescale`为正整数。
 - nullable timing字段缺失事实必须写`null`，不得省略；后续preflight可据此形成typed missing issue。
 - video要求`frame_rate_mode`非空；仅`constant`时`frame_rate`非空。video的display transform与正coded dimensions/PAR必须成组存在；`sample_rate`必须为`null`。
-- audio要求正`sample_rate`；全部video-only字段必须为`null`。
+- audio要求正`sample_rate`；`channel_count`必填但可为显式`null`：正整数表示观察到的声道数（物理媒体事实，不进入Program mix intent），`null`表示未知；全部video-only字段（含`channel_count`）必须为`null`。
 - 所有object closed；未知字段、重复JSON key、错误类型、非法组合或未知enum均拒绝整个Project，不把坏baseline降级为`null`。
 
 ## 7. Legacy、malformed与future输入（历史设计记录，非当前规范）

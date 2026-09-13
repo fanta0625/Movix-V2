@@ -7,7 +7,7 @@
 - 状态：**Accepted。** 2026-08-04经战略总对话审核接受；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
 - 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §26接受独立节目音频、source-independent decoder交接、共同preflight与mixer延期边界。§§2–25保留为linked-only实现的历史记录；其中“audio-only/独立audio unsupported”、singular audio DTO、`AVClipLink`能力和linked-only选择规则均已由§26及本次原子cutover Supersede，不得再作为当前Program行为引用。
 - 长期 owner：`movix.program`。
-- 实施状态：**Program独立音频原子cutover已实现。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program基础实现与本任务`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`共同形成当前路线：三个公共evaluator使用可选video与有序audio contributions，package-root公开面为42项；旧silence/link/audio-only oracle已删除，既有30份语言无关语义向量已迁移到最终DTO。mixer真实执行、完整Product与正式GUI验收仍未完成。
+- 实施状态：**Program独立音频原子cutover已实现。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program基础实现与本任务`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`共同形成当前路线：三个公共evaluator使用可选video与有序audio contributions，package-root公开面为42项；旧silence/link/audio-only oracle已删除，既有30份语言无关语义向量已迁移到最终DTO。共享多贡献mixer已由后继`movix.media`实现并接入Preview/Export（见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）；完整Product与正式GUI/物理声音验收仍未完成。
 - 本文接受本身不授权代码实现；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`与本次`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`均来自用户独立明确授权。该授权不包含mixer DSP、Timeline unlink产品入口、Project schema/history、application entry、Diagnostics路线或Qt Quick。
 - 后继设计状态：[Program Consumer Preflight / Adapters v0.1](PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)的001C历史设计与v0.4-only admission reset均已Accepted；Preview与Export已接入Workspace唯一`MediaObservationOwner`，轻量Media Panel/Recheck已删除，完整Media Product仍未完成。
 
@@ -1453,11 +1453,12 @@ class ProgramInstantSemantics:
 
 ### 26.5 Preview/Export最终preflight与执行边界
 
-- Preview与Export的共同preflight必须接收完全相同的contributions、dependencies和requirements。每项exact requirement仍需一项对应evidence。
-- 当前mixer未实现时，Preview realtime与Export offline evidence对`AUDIO_CONTRIBUTION_MIX`必须分别为`UNSUPPORTED`或有typed reason的`UNKNOWN`；各自最终结果分别以现有`CAPABILITY_UNSUPPORTED`或`CAPABILITY_UNKNOWN`进入`BLOCKED`。
+- Preview与Export的共同preflight接收完全相同的contributions、dependencies和requirements。每项exact requirement仍需一项对应evidence。
+- 已知不支持或未知（显式`null`）的observed Audio `channel_count`由shared media evidence/preflight以typed `media_audio_layout_unsupported`/`media_audio_layout_unknown`在任何decoder/coordinator/backend启动前阻塞；Program不改变contributions，consumer不自行取前两声道或fallback。
+- Preview realtime与Export offline evidence对`AUDIO_CONTRIBUTION_MIX`均可为`SUPPORTED`；共享`movix.media` mixer（见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）已真实执行完整有序贡献。任一consumer仍须提供自己的executor evidence，缺证据、缺依赖或自身backend不支持时以existing`CAPABILITY_UNSUPPORTED`或`CAPABILITY_UNKNOWN`进入`BLOCKED`。
 - 被阻塞的consumer不得启动coordinator、decoder、renderer/backend或输出I/O；不得选择第一项、顺序播放各项、让lower/upper Track静默消失，也不得把多项误当规范静音。
-- realtime与offline未来可独立达到`SUPPORTED`，所以一端可READY而另一端BLOCKED；READY端仍执行同一Program集合，不得改变语义以迁就自身backend。
-- Preview可成为未来共享mixer的第一个真实consumer，但mixer不能成为Preview私有Program语义或复制贡献选择。共享DSP owner、算法、内部格式、latency和依赖选择登记为`FRONTIER-MIXER-DSP-OWNER-001`，必须在任何多贡献执行实现前另行完成设计；由于当前closed preflight能无损阻塞，这一FRONTIER不阻塞本节Accepted。
+- realtime与offline可以独立达到`SUPPORTED`，所以一端可READY而另一端BLOCKED；READY端仍执行同一Program集合，不得改变语义以迁就自身backend。
+- Preview与Export都是共享mixer的真实consumer但不拥有Program语义：mixer不重新解释contributions。共享DSP owner、算法、内部格式、latency和依赖选择已在[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)收口`FRONTIER-MIXER-DSP-OWNER-001`。
 
 ### 26.6 失败、取消、降级与隐私矩阵
 
@@ -1465,7 +1466,7 @@ class ProgramInstantSemantics:
 | --- | --- | --- |
 | audio-only或独立Audio Clip，零/一贡献且全部事实与能力ready | Program success；对应consumer可执行 | 不产生失败日志；零项规范静音、一项exact decode |
 | 两项及以上且mixer evidence unsupported/unknown | Program success + `AUDIO_CONTRIBUTION_MIX`；对应final preflight `BLOCKED` | 复用现有Preview admission或Export preflight/plan失败入口及既有恢复动作，不启动runtime |
-| READY后exact audio decode或未来mixer执行失败 | Program不变；由对应runtime/backend失败 | Preview优先复用`preview_playback_failure`，Export优先复用`export_backend_failure`；不得新增audio日志路线 |
+| READY后exact audio decode或共享mixer执行失败 | Program不变；由对应runtime/backend失败 | Preview优先复用`preview_playback_failure`，Export优先复用`export_backend_failure`；不得新增audio日志路线 |
 | 用户取消、切标签、关闭或请求stale | 对应consumer按既有generation/correlation取消或丢弃 | 取消不是失败；不得写Project/history/dirty或产生误导性failure |
 | Preview明确进入既有visual-only政策 | Program audio及requirements保持不变，显式notice | 只允许既有可见降级；不得把mixer缺失或decode失败静默降成无声成功。Export无对应降级 |
 | binding、timing、sample rate或revision不匹配 | Media admission/preflight阻塞，不改变Program选择 | 复用现有typed source fact issue与既有Diagnostics grammar |
@@ -1478,15 +1479,15 @@ class ProgramInstantSemantics:
 1. 稳定地基：在现有owner内准备最终贡献算法、DTO构造不变量和exact-stream decoder port；不得公开候选API或切换consumer。
 2. 消费者就绪：Preview/Export真实consumer能够读取最终tuple并对`AUDIO_CONTRIBUTION_MIX`提供closed evidence；仍不改变当前公共Program DTO。
 3. 原子接线：已同批替换Program DTO/enum/capability及全部consumer，切换source-independent decoder请求，删除linked-only resolver、link-derived dependency、旧unsupported oracle和cross-video audio验证；已同步`__all__`、API Map、Contract测试与测试向量，不保留兼容字段或fallback。
-4. 产品闭环：通过正式`movix`入口验证linked A/V共同编辑/组合显示、unlink前后声音一致、audio-only/独立audio、零/一贡献，以及多贡献缺mixer时Preview/Export明确阻塞。
+4. 产品闭环：通过正式`movix`入口验证linked A/V共同编辑/组合显示、unlink前后声音一致、audio-only/独立audio、零/一贡献，以及多贡献按同一共享mixer在Preview/Export执行。
 
-独立音频代码路径已实现；步骤4的正式`movix`入口人工验收仍是Product完成门。mixer真实执行、Timeline unlink产品入口、Diagnostics/application entry和完整Audio/Preview/Export Product不属于本次实现。
+独立音频代码路径已实现，多贡献共享mixer已由后继`movix.media`实现并接入两端；步骤4的正式`movix`入口人工验收仍是Product完成门。Timeline unlink产品入口、Diagnostics/application entry和完整Audio/Preview/Export Product不属于本次实现。
 
 ### 26.8 当前实现证据
 
 - 当前`movix.program.__all__`为42项；公开面不含`ProgramAudioKind`、`ProgramSilenceReason`、旧silence DTO或`link_id`/关联video字段。
-- full、range和Time求值均扫描独立Audio Track，按Timeline规范顺序产生零、一或多项贡献；多项只产生一个`AUDIO_CONTRIBUTION_MIX` requirement，不能被Preview或Export绕过preflight执行。
-- 当前测试覆盖audio-only、独立Audio Clip、linked/unlink等值、贡献边界、instant、dependency、capability、source revision、取消/stale及公共导入。完整自动门和正式入口人工门仍按本任务验证计划执行。
+- full、range和Time求值均扫描独立Audio Track，按Timeline规范顺序产生零、一或多项贡献；多项只产生一个`AUDIO_CONTRIBUTION_MIX` requirement，由共享`movix.media` mixer在Preview/Export各自READY后执行完整有序贡献。
+- 当前测试覆盖audio-only、独立Audio Clip、linked/unlink等值、贡献边界、instant、dependency、capability、source revision、取消/stale及公共导入；多贡献求与/饱和/block独立/失败不补零由`tests/media/test_audio_mix.py`覆盖。完整自动门和正式入口人工门仍按本任务验证计划执行。
 
 ### 26.9 当前语言无关向量覆盖
 

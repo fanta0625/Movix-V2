@@ -20,6 +20,10 @@ from .audio_time import (
 from .errors import MediaError, _media_error
 
 
+SUPPORTED_AUDIO_CHANNEL_COUNTS = frozenset({1, 2})
+"""Physical audio layouts the exact-Stream decoder can execute (mono/stereo)."""
+
+
 @dataclass(frozen=True, slots=True)
 class PyAVAudioDecodeRequest:
     """Pure request for one exact Timeline audio content segment."""
@@ -362,7 +366,7 @@ def _decode_resampled_payload(
                         },
                     )
                 channel_count = len(getattr(frame.layout, "channels", ()))
-                if channel_count not in (1, 2):
+                if channel_count not in SUPPORTED_AUDIO_CHANNEL_COUNTS:
                     raise _media_error(
                         "media_audio_layout_unsupported",
                         "v0.10 supports only mono/stereo source layouts",
@@ -801,6 +805,7 @@ __all__ = [
     "DecodedAudioSegment",
     "DecodedPCMBlock",
     "PyAVAudioDecodeRequest",
+    "SUPPORTED_AUDIO_CHANNEL_COUNTS",
     "decode_audio_with_pyav",
     "select_bound_pyav_stream",
 ]

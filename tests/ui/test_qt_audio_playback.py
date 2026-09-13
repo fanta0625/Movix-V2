@@ -10,13 +10,21 @@ import threading
 import pytest
 
 from movix.app import (
+    AudioDecodeContribution,
     AudioDecodeRequest,
     AudioDeviceRunState,
     PCMBlock,
     PlaybackErrorKind,
     PlaybackPortFailure,
 )
-from movix.core import ContainerStreamBinding, StreamKind, Time, TimeRange
+from movix.core import (
+    ContainerStreamBinding,
+    Project,
+    StreamKind,
+    Time,
+    TimeRange,
+    create_project_semantic_snapshot,
+)
 from movix.media import AudioOutputSpec, AudioSampleFormat
 
 
@@ -216,6 +224,142 @@ def test_pyav_audio_worker_emits_real_bounded_pcm_and_finished() -> None:
     assert buffered[0].blocks[0].output_start_frame == 0
     assert buffered[0].blocks[-1].output_end_frame == 4_800
     assert adapter.retained_tasks == 0
+
+
+def test_pyav_audio_worker_mixes_multiple_contributions_on_one_grid() -> None:
+    _ensure_app()
+    from movix.media import (
+        PyAVAudioDecodeRequest,
+        decode_audio_with_pyav,
+        mix_pcm_payloads,
+    )
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    base = _decode_request()
+    tone_binding = ContainerStreamBinding(1, StreamKind.AUDIO, 2)
+    tone_target = local_media_target(
+        str(MEDIA_ROOT / "av_sync_preview.mp4")
+    )
+    first = replace(
+        base.contributions[0],
+        media_target=tone_target,
+        binding=tone_binding,
+        source_range=TimeRange(Time.zero(), Time(1, 10)),
+    )
+    second = replace(
+        base.contributions[0],
+        media_target=tone_target,
+        binding=tone_binding,
+        source_range=TimeRange(Time.seconds(1), Time(1, 10)),
+    )
+    request = replace(base, contributions=(first, second))
+
+    def decode(contribution):
+        return decode_audio_with_pyav(
+            PyAVAudioDecodeRequest(
+                media_path=MEDIA_ROOT / "av_sync_preview.mp4",
+                timeline_range=request.timeline_range,
+                source_range=contribution.source_range,
+                binding=contribution.binding,
+                physical_first_presentation_time=(
+                    contribution.physical_first_presentation_time
+                ),
+                source_sample_rate=contribution.source_sample_rate,
+                output_spec=AudioOutputSpec(
+                    request.output_spec.sample_rate,
+                    request.output_spec.channel_count,
+                    AudioSampleFormat.FLOAT32,
+                ),
+                block_target=Time(1, 50),
+            )
+        )
+
+    expected = mix_pcm_payloads(
+        (
+            b"".join(block.payload for block in decode(first).blocks),
+            b"".join(block.payload for block in decode(second).blocks),
+        ),
+        frame_count=4_800,
+        output_spec=request.output_spec,
+    )
+
+    adapter = PyAVAudioDecoderAdapter()
+    buffered = []
+    errors = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    adapter.request(request)
+
+    _wait_until(lambda: bool(buffered or errors))
+
+    assert errors == []
+    assert len(buffered) == 1
+    assert b"".join(block.payload for block in buffered[0].blocks) == expected
+    adapter.close()
+
+
+def test_preview_coordinator_feeds_real_mixed_pcm_for_multiple_contributions() -> None:
+    _ensure_app()
+    from movix.app import (
+        AVPreviewCoordinator,
+        FakeAudioDevice,
+        FakePlaybackClock,
+        FakeVideoDecoder,
+    )
+    from movix.program import (
+        ProgramEvaluationSuccess,
+        ProgramInputCorrelation,
+        evaluate_full_program,
+    )
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    project = Project.load_json(MEDIA_ROOT / "multi_audio_project.movix.json")
+    program = evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            "preview-mix",
+            project.id,
+            project.sequence.id,
+            project.timeline.id,
+            0,
+            create_project_semantic_snapshot(project),
+        ),
+    )
+    assert isinstance(program, ProgramEvaluationSuccess)
+
+    device = FakeAudioDevice()
+    adapter = PyAVAudioDecoderAdapter()
+    requests = []
+    original_request = adapter.request
+
+    def capturing(request) -> None:
+        requests.append(request)
+        original_request(request)
+
+    adapter.request = capturing  # type: ignore[method-assign]
+    coordinator = AVPreviewCoordinator(
+        program=program,
+        clock=FakePlaybackClock(),
+        audio_device=device,
+        audio_decoder=adapter,
+        video_decoder=FakeVideoDecoder(),
+    )
+    adapter.pcm_buffered.connect(coordinator.accept_pcm_buffered)
+
+    coordinator.seek(Time.seconds(2))
+    coordinator.play()
+    _wait_until(
+        lambda: bool(device.accepted_blocks)
+        or coordinator.state.error is not None
+    )
+
+    assert coordinator.state.error is None
+    assert requests
+    assert len(requests[0].contributions) == 2
+    assert device.accepted_blocks
+    payload = b"".join(block.payload for block in device.accepted_blocks)
+    assert set(payload) != {0}
+    adapter.close()
     adapter.close()
 
 
@@ -226,7 +370,7 @@ def test_pyav_audio_worker_rapid_replace_never_emits_stale_pcm(
     import movix.ui.qt.audio_playback as playback
     from movix.ui.qt import PyAVAudioDecoderAdapter
 
-    original = playback.decode_audio_with_pyav
+    original = playback.decode_and_mix_audio
     started = threading.Event()
     release = threading.Event()
 
@@ -235,7 +379,7 @@ def test_pyav_audio_worker_rapid_replace_never_emits_stale_pcm(
         assert release.wait(5)
         return original(request, cancelled=cancelled)
 
-    monkeypatch.setattr(playback, "decode_audio_with_pyav", blocking_decode)
+    monkeypatch.setattr(playback, "decode_and_mix_audio", blocking_decode)
     adapter = PyAVAudioDecoderAdapter()
     buffered = []
     errors = []
@@ -265,10 +409,19 @@ def test_pyav_audio_worker_maps_offline_error_and_close_is_idempotent() -> None:
     adapter = PyAVAudioDecoderAdapter()
     errors = []
     adapter.error_ready.connect(errors.append)
+    request = _decode_request()
     adapter.request(
         replace(
-            _decode_request(),
-            media_target=local_media_target(str(MEDIA_ROOT / "offline-audio.mp4")),
+            request,
+            contributions=tuple(
+                replace(
+                    contribution,
+                    media_target=local_media_target(
+                        str(MEDIA_ROOT / "offline-audio.mp4")
+                    ),
+                )
+                for contribution in request.contributions
+            ),
         )
     )
 
@@ -326,15 +479,21 @@ def _decode_request() -> AudioDecodeRequest:
         request_id=5,
         timeline_id="timeline",
         timeline_range=TimeRange(Time.zero(), Time(1, 10)),
-        clip_id="audio-clip",
-        asset_id="asset",
-        stream_id="audio-stream",
-        media_target=local_media_target(str(MEDIA_ROOT / "av_multistream.mp4")),
-        source_range=TimeRange(Time.zero(), Time(1, 10)),
-        physical_first_presentation_time=Time.zero(),
-        source_sample_rate=48_000,
-        binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
         output_spec=AudioOutputSpec(48_000, 2, AudioSampleFormat.INT16),
+        contributions=(
+            AudioDecodeContribution(
+                clip_id="audio-clip",
+                asset_id="asset",
+                stream_id="audio-stream",
+                media_target=local_media_target(
+                    str(MEDIA_ROOT / "av_multistream.mp4")
+                ),
+                source_range=TimeRange(Time.zero(), Time(1, 10)),
+                physical_first_presentation_time=Time.zero(),
+                source_sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
     )
 
 

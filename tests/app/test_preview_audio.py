@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from movix.core import CoreError, Time, TrackKind
+from movix.core import Time, TimeRange, TrackKind
 from movix.app import (
     PreviewAudioSilenceReason,
     ResolvedPreviewAudioContent,
+    ResolvedPreviewAudioMix,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
     has_future_preview_audio,
@@ -86,7 +87,7 @@ def test_preview_zero_contribution_is_canonical_silence_and_outside_is_distinct(
     assert isinstance(outside, ResolvedPreviewOutsideTimeline)
 
 
-def test_preview_projection_rejects_multiple_contributions_before_decoder_resolution() -> None:
+def test_preview_projection_resolves_ordered_multi_contribution_mix() -> None:
     project = make_project()
     add_asset(project, asset_id="first", audio_id="first-stream")
     add_asset(project, asset_id="second", audio_id="second-stream")
@@ -105,5 +106,21 @@ def test_preview_projection_rejects_multiple_contributions_before_decoder_resolu
             at=Time.zero(),
             duration=Time.seconds(1),
         )
-    with pytest.raises(CoreError, match="mixer capability"):
-        resolve_preview_audio_at(_program(project), Time(1, 2))
+    mix = resolve_preview_audio_at(_program(project), Time(1, 2))
+    assert isinstance(mix, ResolvedPreviewAudioMix)
+    assert mix.timeline_range == TimeRange(Time(1, 2), Time(1, 2))
+    assert tuple(value.track_id for value in mix.contributions) == ("a1", "a2")
+    assert tuple(value.clip_id for value in mix.contributions) == (
+        "first-clip",
+        "second-clip",
+    )
+    assert all(
+        value.timeline_range == mix.timeline_range
+        for value in mix.contributions
+    )
+    with pytest.raises(ValueError):
+        ResolvedPreviewAudioMix(
+            timeline_id=mix.timeline_id,
+            timeline_range=mix.timeline_range,
+            contributions=mix.contributions[:1],
+        )

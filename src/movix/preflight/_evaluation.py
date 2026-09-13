@@ -16,6 +16,7 @@ from movix.media import (
     MediaBaselineUnverified,
     MediaComparisonPurpose,
     MediaObservationOutcome,
+    SUPPORTED_AUDIO_CHANNEL_COUNTS,
 )
 from movix.program import (
     ProgramCapabilityKind,
@@ -800,6 +801,7 @@ def _validate_dependency(
         )
     if actual.kind is not binding.kind:
         return
+    _validate_audio_layout(dependency, actual, blocked)
     _validate_source_facts(dependency, actual, blocked)
     if evidence.decode_status is MediaDecodeStatus.FAILED:
         _append(
@@ -821,6 +823,38 @@ def _validate_dependency(
             ),
             blocked,
         )
+
+
+def _validate_audio_layout(
+    dependency: ProgramSourceDependency,
+    actual: PhysicalStreamSignature,
+    blocked: list[ProgramPreflightBlockedIssue],
+) -> None:
+    if dependency.source.kind is not StreamKind.AUDIO:
+        return
+    channel_count = actual.channel_count
+    if channel_count is None:
+        _append(
+            ProgramPreflightSourceFactIssue(
+                ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNKNOWN,
+                dependency,
+                actual,
+                ProgramSourceFactField.AUDIO_CHANNEL_COUNT,
+            ),
+            blocked,
+        )
+        return
+    if channel_count in SUPPORTED_AUDIO_CHANNEL_COUNTS:
+        return
+    _append(
+        ProgramPreflightSourceFactIssue(
+            ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNSUPPORTED,
+            dependency,
+            actual,
+            ProgramSourceFactField.AUDIO_CHANNEL_COUNT,
+        ),
+        blocked,
+    )
 
 
 def _source_issue(

@@ -182,7 +182,7 @@ def test_single_audio_contribution_requests_the_existing_decoder_once() -> None:
     assert harness.device.accepted_blocks == ()
 
 
-def test_multiple_preview_audio_contributions_fail_before_decoder_or_pcm_io(
+def test_multiple_preview_audio_contributions_are_aggregated_into_one_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import movix.app.av_preview as implementation
@@ -202,12 +202,12 @@ def test_multiple_preview_audio_contributions_fail_before_decoder_or_pcm_io(
 
     state = harness.coordinator.play()
 
-    assert state.playback_status is PlaybackStatus.ERROR
-    assert state.error is not None
-    assert state.error.code == "playback_plan_invalid"
-    assert harness.audio_decoder.requests == ()
+    assert state.playback_status is PlaybackStatus.BUFFERING
+    requests = harness.audio_decoder.requests
+    assert len(requests) == 1
+    assert len(requests[0].contributions) == 2
+    assert requests[0].contributions[0].clip_id == requests[0].contributions[1].clip_id
     assert harness.device.accepted_blocks == ()
-    assert all(effect[0] not in {"write", "start"} for effect in harness.device.effects)
 
 
 def test_audio_master_crosses_gap_to_linked_content_in_one_epoch() -> None:

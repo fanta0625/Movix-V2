@@ -85,6 +85,7 @@ class PhysicalStreamSignature:
     coded_height_pixels: int | None
     pixel_aspect_ratio: Fraction | None
     sample_rate: int | None
+    channel_count: int | None = None
 
     def __post_init__(self) -> None:
         field_prefix = "physical_stream"
@@ -153,6 +154,11 @@ class PhysicalStreamSignature:
                 self.sample_rate,
                 field=f"{field_prefix}.sample_rate",
             )
+        if self.channel_count is not None:
+            _require_positive_int(
+                self.channel_count,
+                field=f"{field_prefix}.channel_count",
+            )
 
         if self.kind is StreamKind.VIDEO:
             self._validate_video_fields(field_prefix)
@@ -213,6 +219,12 @@ class PhysicalStreamSignature:
                 f"{field_prefix}.sample_rate",
                 "invalid_video_field",
                 "video sample_rate must be None",
+            )
+        if self.channel_count is not None:
+            _invalid(
+                f"{field_prefix}.channel_count",
+                "invalid_video_field",
+                "video channel_count must be None",
             )
 
     def _validate_audio_fields(self, field_prefix: str) -> None:

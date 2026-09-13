@@ -40,6 +40,7 @@ class ProgramSourceFactField(str, Enum):
     CODED_WIDTH_PIXELS = "coded_width_pixels"
     CODED_HEIGHT_PIXELS = "coded_height_pixels"
     PIXEL_ASPECT_RATIO = "pixel_aspect_ratio"
+    AUDIO_CHANNEL_COUNT = "audio_channel_count"
 
 
 class ProgramPreflightInvalidCode(str, Enum):
@@ -91,6 +92,8 @@ class ProgramPreflightBlockedCode(str, Enum):
     SOURCE_DECLARATION_MISMATCH = "source_declaration_mismatch"
     VIDEO_CODED_RASTER_MISSING = "video_coded_raster_missing"
     VIDEO_PIXEL_ASPECT_RATIO_MISSING = "video_pixel_aspect_ratio_missing"
+    MEDIA_AUDIO_LAYOUT_UNSUPPORTED = "media_audio_layout_unsupported"
+    MEDIA_AUDIO_LAYOUT_UNKNOWN = "media_audio_layout_unknown"
     CAPABILITY_UNSUPPORTED = "capability_unsupported"
     CAPABILITY_UNKNOWN = "capability_unknown"
 
@@ -385,6 +388,12 @@ _SOURCE_CODE_FIELDS = {
             ProgramSourceFactField.CODED_HEIGHT_PIXELS,
         )
     ),
+    ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNSUPPORTED: frozenset(
+        (ProgramSourceFactField.AUDIO_CHANNEL_COUNT,)
+    ),
+    ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNKNOWN: frozenset(
+        (ProgramSourceFactField.AUDIO_CHANNEL_COUNT,)
+    ),
     ProgramPreflightBlockedCode.VIDEO_PIXEL_ASPECT_RATIO_MISSING: frozenset(
         (ProgramSourceFactField.PIXEL_ASPECT_RATIO,)
     ),
@@ -528,6 +537,18 @@ def _recovery_actions_for_code(
         return (
             ProgramMediaRecoveryAction.RETRY_MEDIA,
             ProgramMediaRecoveryAction.RECHECK_MEDIA,
+            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
+        )
+    if code is ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNSUPPORTED:
+        return (
+            ProgramMediaRecoveryAction.RESELECT_STREAM,
+            ProgramMediaRecoveryAction.REPLACE,
+            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
+        )
+    if code is ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNKNOWN:
+        return (
+            ProgramMediaRecoveryAction.RECHECK_MEDIA,
+            ProgramMediaRecoveryAction.RESELECT_STREAM,
             ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
         )
     if code is ProgramPreflightBlockedCode.BINDING_MISSING:

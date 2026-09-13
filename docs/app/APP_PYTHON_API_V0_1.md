@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的175个唯一名称；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的177个唯一名称；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -43,13 +43,13 @@ Owner module：`movix.app.workspace`。
 | --- | --- | --- |
 | `movix.app.timeline_editing` | `TimelineEditCoordinator` | [Project Unified History](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/app/test_workspace_native_cutover.py` |
 
-### 2.5 Preview / audio / playback / media planning（38）
+### 2.5 Preview / audio / playback / media planning（40）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
 | `movix.app.av_preview` | `AVPreviewCoordinator` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md) |
-| `movix.app.playback` | `AVPlaybackTuning`, `AVPreviewFrame`, `AVPreviewState`, `AudioDecodeRequest`, `AudioDecoderPort`, `AudioDeviceObservation`, `AudioDevicePort`, `AudioDeviceRunState`, `MonotonicPlaybackClock`, `PCMBlock`, `PCMBuffered`, `PlaybackClockKind`, `PlaybackClockPort`, `PlaybackError`, `PlaybackErrorKind`, `PlaybackPortFailure`, `PlaybackStatus`, `PlaybackWorkerFinished`, `PlaybackWorkerKind`, `VideoDecoderPort`, `VisualStatus` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_audio_playback_vectors.py` |
-| `movix.app.preview_audio` | `PreviewAudioResolution`, `PreviewAudioSilenceReason`, `ResolvedPreviewAudioContent`, `ResolvedPreviewAudioSilence`, `ResolvedPreviewOutsideTimeline`, `has_future_linked_preview_audio`, `resolve_preview_audio_at` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_preview_audio.py` |
+| `movix.app.playback` | `AVPlaybackTuning`, `AVPreviewFrame`, `AVPreviewState`, `AudioDecodeContribution`, `AudioDecodeRequest`, `AudioDecoderPort`, `AudioDeviceObservation`, `AudioDevicePort`, `AudioDeviceRunState`, `MonotonicPlaybackClock`, `PCMBlock`, `PCMBuffered`, `PlaybackClockKind`, `PlaybackClockPort`, `PlaybackError`, `PlaybackErrorKind`, `PlaybackPortFailure`, `PlaybackStatus`, `PlaybackWorkerFinished`, `PlaybackWorkerKind`, `VideoDecoderPort`, `VisualStatus` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_audio_playback_vectors.py` |
+| `movix.app.preview_audio` | `PreviewAudioResolution`, `PreviewAudioSilenceReason`, `ResolvedPreviewAudioContent`, `ResolvedPreviewAudioMix`, `ResolvedPreviewAudioSilence`, `ResolvedPreviewOutsideTimeline`, `has_future_preview_audio`, `resolve_preview_audio_at` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_preview_audio.py` |
 | `movix.app.preview` | `PreviewCoordinator` | [A/V Preview](AV_PREVIEW_COORDINATION_V0_1.md)，`tests/app/test_preview_coordinator.py` |
 | `movix.app.media_observation_planning` | `MediaObservationBatchPlan`, `build_media_observation_batch_plan` | [Program Consumer Preflight / Adapters](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py` |
 | `movix.app.media_relink` | `MediaRelinkCheck`, `MediaRelinkReasonCode`, `evaluate_media_relink_candidate` | [Media Baseline](../media/EXPECTED_MEDIA_BASELINE_V0_1.md) §18，`tests/app/test_media_relink_product.py` |

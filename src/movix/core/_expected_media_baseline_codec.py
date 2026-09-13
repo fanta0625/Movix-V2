@@ -72,6 +72,7 @@ _STREAM_FIELDS = (
     "coded_height_pixels",
     "pixel_aspect_ratio",
     "sample_rate",
+    "channel_count",
 )
 
 
@@ -162,6 +163,7 @@ def encode_physical_stream_signature(
         "coded_height_pixels": value.coded_height_pixels,
         "pixel_aspect_ratio": _optional_fraction_document(value.pixel_aspect_ratio),
         "sample_rate": value.sample_rate,
+        "channel_count": value.channel_count,
     }
 
 
@@ -229,6 +231,9 @@ def decode_physical_stream_signature(
             ),
             sample_rate=_optional_positive_int(
                 _required(data, "sample_rate"), f"{path}.sample_rate"
+            ),
+            channel_count=_optional_positive_int(
+                _required(data, "channel_count"), f"{path}.channel_count"
             ),
         )
     except _ExpectedMediaBaselineValidationError as error:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Event
 from typing import Callable
 
@@ -36,12 +35,13 @@ from movix.app import (
 from movix.core import Time
 from movix.media import (
     AudioDecodeCancelled,
+    AudioMixContribution,
+    AudioMixRequest,
     AudioOutputSpec,
     AudioSampleFormat,
     MediaError,
-    PyAVAudioDecodeRequest,
     audio_sample_index_at_or_after,
-    decode_audio_with_pyav,
+    decode_and_mix_audio,
 )
 
 from .real_media import _MediaDecodeError, local_media_path_from_target
@@ -115,27 +115,20 @@ class _AudioDecodeTask(QRunnable):
     def __init__(
         self,
         request: AudioDecodeRequest,
-        *,
-        media_path: Path,
-        block_target: Time,
+        mix_request: AudioMixRequest,
     ) -> None:
         super().__init__()
         self.setAutoDelete(False)
         self.request = request
-        self.media_path = media_path
-        self.block_target = block_target
+        self.mix_request = mix_request
         self.cancelled = Event()
         self.signals = _DecodeSignals()
 
     @Slot()
     def run(self) -> None:
         try:
-            decoded = decode_audio_with_pyav(
-                _media_decode_request(
-                    self.request,
-                    media_path=self.media_path,
-                    block_target=self.block_target,
-                ),
+            mixed = decode_and_mix_audio(
+                self.mix_request,
                 cancelled=self.cancelled.is_set,
             )
         except AudioDecodeCancelled:
@@ -161,7 +154,7 @@ class _AudioDecodeTask(QRunnable):
                     output_end_frame=block.output_end_frame,
                     payload=block.payload,
                 )
-                for block in decoded.blocks
+                for block in mixed.blocks
             )
             self.signals.decoded.emit(
                 PCMBuffered(
@@ -217,18 +210,20 @@ class PyAVAudioDecoderAdapter(QObject):
         self._cancel_all_tasks()
         self._latest_identity = identity
         try:
-            media_path = local_media_path_from_target(request.media_target)
+            contributions = _mix_contributions(request)
         except _MediaDecodeError as error:
             raise PlaybackPortFailure(
                 PlaybackErrorKind.MEDIA,
                 error.code,
                 error.message,
             ) from error
-        task = _AudioDecodeTask(
-            request,
-            media_path=media_path,
+        mix_request = AudioMixRequest(
+            timeline_range=request.timeline_range,
+            output_spec=request.output_spec,
+            contributions=contributions,
             block_target=self._block_target,
         )
+        task = _AudioDecodeTask(request, mix_request)
         task.signals.decoded.connect(self._forward_decoded)
         task.signals.error.connect(self._forward_error)
         task.signals.finished.connect(self._task_finished)
@@ -608,21 +603,20 @@ class QtAudioDeviceAdapter(QObject):
             raise RuntimeError("Qt audio device adapter is closed")
 
 
-def _media_decode_request(
+def _mix_contributions(
     request: AudioDecodeRequest,
-    *,
-    media_path: Path,
-    block_target: Time,
-) -> PyAVAudioDecodeRequest:
-    return PyAVAudioDecodeRequest(
-        media_path=media_path,
-        timeline_range=request.timeline_range,
-        source_range=request.source_range,
-        binding=request.binding,
-        physical_first_presentation_time=request.physical_first_presentation_time,
-        source_sample_rate=request.source_sample_rate,
-        output_spec=request.output_spec,
-        block_target=block_target,
+) -> tuple[AudioMixContribution, ...]:
+    return tuple(
+        AudioMixContribution(
+            media_path=local_media_path_from_target(contribution.media_target),
+            source_range=contribution.source_range,
+            binding=contribution.binding,
+            physical_first_presentation_time=(
+                contribution.physical_first_presentation_time
+            ),
+            source_sample_rate=contribution.source_sample_rate,
+        )
+        for contribution in request.contributions
     )
 
 

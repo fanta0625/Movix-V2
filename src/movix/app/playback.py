@@ -150,12 +150,9 @@ class PlaybackPortFailure(Exception):
 
 
 @dataclass(frozen=True, slots=True)
-class AudioDecodeRequest:
-    generation: int
-    device_epoch: int
-    request_id: int
-    timeline_id: EntityId
-    timeline_range: TimeRange
+class AudioDecodeContribution:
+    """One exact Audio Stream contribution within an app decode request."""
+
     clip_id: EntityId
     asset_id: EntityId
     stream_id: EntityId
@@ -164,14 +161,10 @@ class AudioDecodeRequest:
     physical_first_presentation_time: Time
     source_sample_rate: int
     binding: ContainerStreamBinding
-    output_spec: AudioOutputSpec
 
     def __post_init__(self) -> None:
-        _validate_counter(self.generation, field="generation")
-        _validate_counter(self.device_epoch, field="device_epoch")
-        _validate_counter(self.request_id, field="request_id")
-        if self.timeline_range.duration != self.source_range.duration:
-            raise ValueError("Audio decode Timeline/source durations must match")
+        if not isinstance(self.source_range, TimeRange):
+            raise TypeError("source_range must be a TimeRange")
         if not isinstance(self.physical_first_presentation_time, Time):
             raise TypeError("physical_first_presentation_time must be a Time")
         if (
@@ -186,8 +179,42 @@ class AudioDecodeRequest:
             raise ValueError("binding must identify an exact AUDIO stream")
         if not isinstance(self.media_target, LocalSemanticMediaTarget):
             raise TypeError("media_target must be a LocalSemanticMediaTarget")
+
+
+@dataclass(frozen=True, slots=True)
+class AudioDecodeRequest:
+    generation: int
+    device_epoch: int
+    request_id: int
+    timeline_id: EntityId
+    timeline_range: TimeRange
+    output_spec: AudioOutputSpec
+    contributions: tuple[AudioDecodeContribution, ...]
+
+    def __post_init__(self) -> None:
+        _validate_counter(self.generation, field="generation")
+        _validate_counter(self.device_epoch, field="device_epoch")
+        _validate_counter(self.request_id, field="request_id")
+        if not isinstance(self.timeline_range, TimeRange):
+            raise TypeError("timeline_range must be a TimeRange")
         if not isinstance(self.output_spec, AudioOutputSpec):
             raise TypeError("output_spec must be an AudioOutputSpec")
+        contributions = tuple(self.contributions)
+        if any(
+            not isinstance(value, AudioDecodeContribution)
+            for value in contributions
+        ):
+            raise TypeError(
+                "contributions must contain AudioDecodeContribution values"
+            )
+        if any(
+            value.source_range.duration != self.timeline_range.duration
+            for value in contributions
+        ):
+            raise ValueError(
+                "Audio decode contribution durations must match the request range"
+            )
+        object.__setattr__(self, "contributions", contributions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +420,7 @@ __all__ = [
     "AVPlaybackTuning",
     "AVPreviewFrame",
     "AVPreviewState",
+    "AudioDecodeContribution",
     "AudioDecodeRequest",
     "AudioDecoderPort",
     "AudioDeviceObservation",

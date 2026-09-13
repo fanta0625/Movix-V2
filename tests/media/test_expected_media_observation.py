@@ -207,8 +207,8 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
         "MediaObservationScope",
         "MediaObservationWorkKey",
     }
-    assert len(public_media.__all__) == 63
-    assert len(set(public_media.__all__)) == 63
+    assert len(public_media.__all__) == 70
+    assert len(set(public_media.__all__)) == 70
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
         owner_value = getattr(observation_owner, name, None)

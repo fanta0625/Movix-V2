@@ -8,6 +8,14 @@ from .audio_time import (
     map_audio_physical_time_to_timeline,
     resolve_audio_sample_window,
 )
+from .audio_mix import (
+    AudioMixContribution,
+    AudioMixRequest,
+    MixedAudioChunk,
+    bytes_per_output_frame,
+    decode_and_mix_audio,
+    mix_pcm_payloads,
+)
 from .binding import select_bound_stream
 from .errors import MediaError, MediaErrorDetails
 from .importing import import_probed_asset
@@ -16,6 +24,7 @@ from .playback_audio import (
     DecodedAudioSegment,
     DecodedPCMBlock,
     PyAVAudioDecodeRequest,
+    SUPPORTED_AUDIO_CHANNEL_COUNTS,
     decode_audio_with_pyav,
     select_bound_pyav_stream,
 )
@@ -78,11 +87,17 @@ from .representative_thumbnail import (
 __all__ = [
     "AudioOutputSpec",
     "AudioDecodeCancelled",
+    "AudioMixContribution",
+    "AudioMixRequest",
     "AudioSampleFormat",
     "AudioSampleWindow",
     "CadenceProbeMode",
     "DecodedAudioSegment",
     "DecodedPCMBlock",
+    "MixedAudioChunk",
+    "bytes_per_output_frame",
+    "decode_and_mix_audio",
+    "mix_pcm_payloads",
     "IgnoredStream",
     "MediaDiagnostic",
     "MediaError",
@@ -92,6 +107,7 @@ __all__ = [
     "ProbedStream",
     "ProbedVideoStream",
     "PyAVAudioDecodeRequest",
+    "SUPPORTED_AUDIO_CHANNEL_COUNTS",
     "audio_sample_index_at_or_after",
     "decode_audio_with_pyav",
     "import_probed_asset",

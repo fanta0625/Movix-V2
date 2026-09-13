@@ -1,0 +1,344 @@
+{
+  "vector_schema": "movix.audio_playback.vector.v0.1",
+  "project": {
+    "schema": "movix.project.v0.4",
+    "id": "multi-audio-project",
+    "name": "Movix Multi-audio Acceptance",
+    "metadata": {},
+    "assets": [
+      {
+        "id": "multi-audio-asset",
+        "name": "A/V fixture mix source",
+        "uri_kind": "project_relative",
+        "uri": "av_sync_preview.mp4",
+        "expected_media_baseline": null,
+        "confirmed_stream_ids": [
+          "multi-audio-stream"
+        ],
+        "metadata": {},
+        "streams": [
+          {
+            "kind": "audio",
+            "id": "multi-audio-stream",
+            "duration": {
+              "value": 32,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "sample_rate": 48000,
+            "binding": {
+              "type": "container_stream",
+              "container_stream_index": 1,
+              "kind": "audio",
+              "format_stream_id": 2
+            },
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "sequence": {
+      "id": "multi-audio-sequence",
+      "name": "Program",
+      "timeline_id": "multi-audio-timeline",
+      "program_settings": {
+        "edit_rate": {
+          "numerator": 25,
+          "denominator": 1
+        },
+        "canvas": {
+          "width_pixels": 1920,
+          "height_pixels": 1080,
+          "pixel_aspect_ratio": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        }
+      },
+      "markers": []
+    },
+    "timeline": {
+      "id": "multi-audio-timeline",
+      "name": "Multi-audio Program",
+      "metadata": {},
+      "tracks": [
+        {
+          "id": "multi-audio-a1",
+          "name": "A1",
+          "kind": "audio",
+          "locked": false,
+          "sync_locked": true,
+          "muted": false,
+          "soloed": false,
+          "metadata": {},
+          "items": [
+            {
+              "type": "media",
+              "id": "multi-audio-clip-a1",
+              "name": "First audio contribution",
+              "asset_id": "multi-audio-asset",
+              "stream_id": "multi-audio-stream",
+              "source_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 4,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 0,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 4,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "muted": false,
+              "metadata": {}
+            }
+          ]
+        },
+        {
+          "id": "multi-audio-a2",
+          "name": "A2",
+          "kind": "audio",
+          "locked": false,
+          "sync_locked": true,
+          "muted": false,
+          "soloed": false,
+          "metadata": {},
+          "items": [
+            {
+              "type": "media",
+              "id": "multi-audio-clip-a2",
+              "name": "Second audio contribution",
+              "asset_id": "multi-audio-asset",
+              "stream_id": "multi-audio-stream",
+              "source_range": {
+                "start": {
+                  "value": 9,
+                  "timescale": 2
+                },
+                "duration": {
+                  "value": 3,
+                  "timescale": 1
+                }
+              },
+              "timeline_range": {
+                "start": {
+                  "value": 2,
+                  "timescale": 1
+                },
+                "duration": {
+                  "value": 3,
+                  "timescale": 1
+                }
+              },
+              "conform": "none",
+              "muted": false,
+              "metadata": {}
+            }
+          ]
+        }
+      ],
+      "av_clip_links": []
+    }
+  },
+  "cases": [
+    {
+      "name": "two_contributions_resolve_one_ordered_mix",
+      "operation": "resolve_preview_audio",
+      "assert_read_only": true,
+      "query": {
+        "timeline_id": "multi-audio-timeline",
+        "at": {
+          "value": 5,
+          "timescale": 2
+        }
+      },
+      "expected": {
+        "kind": "mix",
+        "timeline_id": "multi-audio-timeline",
+        "timeline_range": {
+          "start": {
+            "value": 5,
+            "timescale": 2
+          },
+          "duration": {
+            "value": 3,
+            "timescale": 2
+          }
+        },
+        "contributions": [
+          {
+            "kind": "content",
+            "timeline_id": "multi-audio-timeline",
+            "timeline_range": {
+              "start": {
+                "value": 5,
+                "timescale": 2
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 2
+              }
+            },
+            "track_id": "multi-audio-a1",
+            "clip_id": "multi-audio-clip-a1",
+            "asset_id": "multi-audio-asset",
+            "stream_id": "multi-audio-stream",
+            "media_target": "/project/av_sync_preview.mp4",
+            "source_range": {
+              "start": {
+                "value": 5,
+                "timescale": 2
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 2
+              }
+            },
+            "asset_presentation_range": {
+              "start": {
+                "value": 5,
+                "timescale": 2
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 2
+              }
+            },
+            "source_sample_rate": 48000,
+            "binding": {
+              "container_stream_index": 1,
+              "kind": "audio",
+              "format_stream_id": 2
+            },
+            "physical_first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            }
+          },
+          {
+            "kind": "content",
+            "timeline_id": "multi-audio-timeline",
+            "timeline_range": {
+              "start": {
+                "value": 5,
+                "timescale": 2
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 2
+              }
+            },
+            "track_id": "multi-audio-a2",
+            "clip_id": "multi-audio-clip-a2",
+            "asset_id": "multi-audio-asset",
+            "stream_id": "multi-audio-stream",
+            "media_target": "/project/av_sync_preview.mp4",
+            "source_range": {
+              "start": {
+                "value": 5,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 2
+              }
+            },
+            "asset_presentation_range": {
+              "start": {
+                "value": 5,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 2
+              }
+            },
+            "source_sample_rate": 48000,
+            "binding": {
+              "container_stream_index": 1,
+              "kind": "audio",
+              "format_stream_id": 2
+            },
+            "physical_first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "single_contribution_stays_exact_content",
+      "operation": "resolve_preview_audio",
+      "query": {
+        "timeline_id": "multi-audio-timeline",
+        "at": {
+          "value": 9,
+          "timescale": 2
+        }
+      },
+      "expected": {
+        "kind": "content",
+        "timeline_id": "multi-audio-timeline",
+        "timeline_range": {
+          "start": {
+            "value": 9,
+            "timescale": 2
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 2
+          }
+        },
+        "track_id": "multi-audio-a2",
+        "clip_id": "multi-audio-clip-a2",
+        "asset_id": "multi-audio-asset",
+        "stream_id": "multi-audio-stream",
+        "media_target": "/project/av_sync_preview.mp4",
+        "source_range": {
+          "start": {
+            "value": 7,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 2
+          }
+        },
+        "asset_presentation_range": {
+          "start": {
+            "value": 7,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 2
+          }
+        },
+        "source_sample_rate": 48000,
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        }
+      }
+    }
+  ]
+}

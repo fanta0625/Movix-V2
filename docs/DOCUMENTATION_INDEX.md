@@ -134,6 +134,8 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 
 维护规则由根 `AGENTS.md`拥有。已有领域内的普通实现无需修改本索引；只有文档新增/移除、导航位置或职责变化时才更新链接。小任务不新建设计文档，当前状态只更新Context摘要，证据保留一次并链接。历史文档不随新功能滚动更新。
 
+人工验收：[2026-09-13 Program 多音频混音](../test/人工smoke/2026-09-13-program-audio-mixer.md) — Program Preview / Export 多贡献混音、mute/solo、seek/EOS 与 Export 核对的本地 Windows 物理声音验收。
+
 ### 外部参考快照
 
 | 文档 | 用途 |

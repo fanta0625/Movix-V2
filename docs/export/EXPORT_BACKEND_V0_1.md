@@ -164,7 +164,7 @@ display pipeline 固定为 Core mirror/rotation → fit → 居中 black pad →
 
 公共 `AudioBlockDescriptor` 只包含 `start_sample/sample_count`。所有 block 在 absolute 48 kHz stereo grid 上从 0 连续、无重叠、无空洞；最后一块可短于 AAC frame size。backend只保存当前连续性cursor与累计count，每个block产生时增量校验，不保留随Timeline时长线性增长的descriptor序列。
 
-content chunk 直接复用 v0.10 `decode_audio_with_pyav()`：strict binding、physical first PTS、presentation-offset验证、44.1/48 kHz resample、fractional Timeline phase重基、absolute output crop。gap、unlinked 与 CFR tail padding写 stereo Int16 zero。编码前只把 bounded Int16 interleaved block转换为 spec 的 `fltp`；不改变逻辑 sample index。
+content chunk 经共享`movix.media.audio_mix`执行：每项有声contribution复用 v0.10 `decode_audio_with_pyav()`解码为headroom-preserving归一化float32（strict binding、physical first PTS、presentation-offset验证、44.1/48 kHz resample、fractional Timeline phase重基、absolute output crop），再在absolute grid上按unity增益float64求和并在最终转换时saturate到Int16。gap、unlinked 与 CFR tail padding写 stereo Int16 zero。编码前只把 bounded Int16 interleaved block转换为 spec 的 `fltp`；不改变逻辑 sample index。
 
 AAC priming/end padding不由 packet count推断。临时 MP4重新 decode 后要求第一有效 audio PTS=0、frame PTS落在48 kHz grid且连续，decoded tail相对逻辑 count为 `0..1024` samples；超界结构化失败。
 
@@ -259,6 +259,6 @@ v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无�
 - 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
 - v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。当前Preview尚未按Program Canvas执行fit/center/black视觉构图，不能声称Preview/Export Canvas parity；该差距不再绑定旧“v0.12.3”排期承诺。
-- backend只执行当前有限top-visible video + linked original audio plan；完整Program Semantic Evaluation、mix/effects/titles/captions/color与完整Product preflight/媒体恢复面仍未完成，不能由真实MP4成功推断完整Export / Delivery Product完成。
+- backend只执行冻结`ExportPlan`的可选video与有序audio contributions，并在音频侧调用共享`movix.media` mixer；完整Program Semantic Evaluation/mix/effects/titles/captions/color与完整Product preflight/媒体恢复面仍未完成，不能由真实MP4成功推断完整Export / Delivery Product完成。
 - replace intent尚未绑定overwrite确认时的目标revision/identity；确认后的外部目标变化stale保护仍需满足`EDL-REQ-028`。
 - 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。按ADR-0002，受控build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批是正式分发硬门禁；两者均未获正式发布批准。

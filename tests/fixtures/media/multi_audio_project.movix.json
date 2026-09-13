@@ -123,8 +123,8 @@
             "stream_id": "multi-audio-stream",
             "source_range": {
               "start": {
-                "value": 4,
-                "timescale": 1
+                "value": 9,
+                "timescale": 2
               },
               "duration": {
                 "value": 3,

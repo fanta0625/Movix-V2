@@ -194,6 +194,8 @@ _PREVIEW_PREFLIGHT_CODES = frozenset(
         "source_declaration_mismatch",
         "video_coded_raster_missing",
         "video_pixel_aspect_ratio_missing",
+        "media_audio_layout_unsupported",
+        "media_audio_layout_unknown",
         "capability_unsupported",
         "capability_unknown",
         "consumer_kind_mismatch",

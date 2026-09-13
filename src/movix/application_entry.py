@@ -1049,6 +1049,8 @@ _PREVIEW_PREFLIGHT_CODES = {
     b"source_declaration_mismatch",
     b"video_coded_raster_missing",
     b"video_pixel_aspect_ratio_missing",
+    b"media_audio_layout_unsupported",
+    b"media_audio_layout_unknown",
     b"capability_unsupported",
     b"capability_unknown",
     b"consumer_kind_mismatch",

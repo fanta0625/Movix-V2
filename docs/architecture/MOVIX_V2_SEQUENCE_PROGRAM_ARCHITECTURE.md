@@ -3,7 +3,7 @@
 ## 1. 文档状态、范围与真实来源
 
 - 架构版本：`movix.sequence-program.v0.1`。
-- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受；2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`由§19接受独立节目音频、source-independent decoder、共同preflight、Diagnostics复用与mixer延期边界。**
+- 状态：**Accepted；2026-07-27经战略总对话审核接受，2026-07-28由`DEC-PROJECT-EDIT-001`修订编辑迁移路线，2026-07-29的AUTH-NPE-D1-001增量由`REVIEW-NPE-D1-002`接受；2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`由§19接受独立节目音频、source-independent decoder、共同preflight与Diagnostics复用边界；§19.3的`FRONTIER-MIXER-DSP-OWNER-001`已由后继`movix.media`共享mixer收口（见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）。**
 - Media Admission reset状态：**Accepted，原子cutover已完成并通过最终人工门**。Sequence/Program owner与依赖方向继续Accepted；v0.4-only reader、baseline目的和consumer admission修订见第18节。v0.4-only Media cutover已提交为`21c54e4`；完整Media Product仍未完成。
 - 实施状态：本文的Architecture接受本身不提供blanket实施授权；当前代码已经有Project/Sequence/ProgramSettings、v0.4 writer、统一Project history、Compiler、ProjectSession、`movix.program`、`movix.preflight`及Preview/Export consumer接线。Expected Media/observation代码已切到唯一最终observation owner，Accept/legacy路线已删除；v0.4-only reset的本批原子实现和正式`movix`入口人工复验均已完成，完整Media产品闭环仍未完成。
 - 相关 ADR：[`ADR-0004`](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)，已于2026-07-27经战略总对话审核接受；Architecture/ADR自身不授权实现，001G来自2026-08-04用户独立明确授权。
@@ -500,7 +500,7 @@ Source与Program可以共享：
 | Clip trim/placement、Track顺序、audio/text/cut及未来对象effect | 统一归入Timeline graph或graph-owned领域对象 | 当前已有精确时间/Track/TextClip/A/V link直接复用；transition、title/caption、mask/keyframe等按未来领域Contract扩展同一graph，不进入ProgramSettings杂项 |
 | binding、presentation offset、display transform、exact source mapping | 直接复用 | v0.2迁移必须无损保留；供evaluation依赖和backend执行 |
 | `resolve_video_at()` | 降为Core低层time/layer primitive与首个闭环hard-cut测试向量 | 可被初始evaluator内部复用；`visible`不再代表完整Program上限 |
-| `resolve_preview_audio_at()` / audio sample mapping | 只消费Program贡献并复用exact grid/phase primitive | mixer不是本批执行范围；sample/PTS仍由media/backend执行 |
+| `resolve_preview_audio_at()` / audio sample mapping | 只消费Program贡献并复用exact grid/phase primitive | 共享mixer由`movix.media`拥有；sample/PTS仍由media/backend执行 |
 | `TimelineEditSession` / `EditHistory` | 可复用语义和测试向量已落入原生Project mutation/history；旧类和owner已由原生Project级入口替代 | 没有compatibility adapter、双构造路线、影子Project/history/cursor或兼容history projection；旧实现已删除 |
 | `DocumentSession` snapshot/dirty/project_revision/save | 完整baseline、revision、stale与publication向量已迁入per-tab ProjectSession | 旧单active类已删除；Workspace不拥有Program truth |
 | Simple Plan Compiler | 已复用单graph生成基础并生成一个合法Sequence | Compiler只产生Core Project，不成为AI/Program真相 |
@@ -720,7 +720,7 @@ Save不是editing transaction。它在ProjectSession/Workspace已接受publicati
 - 统一Project history当前覆盖Timeline与ProgramSettings；Media、AI及未来专业对象加入时，事务快照粒度、冲突检测和内存成本仍需要各领域Contract与性能证据。
 - Program Semantic Evaluation跨video/audio/color/effects/text增长后可能需要增量求值；性能优化不得让Preview/Export语义分叉。
 - `movix.preflight`共同纯子判定owner已经实现；新增capability仍必须同步共同词汇、两端evidence和跨consumer向量，防止“同名能力、不同含义”。
-- 当前Program/consumer测试已覆盖可选video、有序audio contributions、audio-only、独立audio与unlink等值；mixer执行、完整产品和正式GUI验收仍未完成，不能由代码路径完成倒推Product完成。
+- 当前Program/consumer测试已覆盖可选video、有序audio contributions、audio-only、独立audio与unlink等值；共享mixer由图后§14 owner实现，完整产品和正式GUI/物理声音验收仍未完成，不能由代码路径完成倒推Product完成。
 - 字体、DSP、GPU和color执行能力仍未选择；缺少可靠backend时相应consumer preflight必须阻塞，可能暂时缩小可监看或可交付fixture，但不能静默降级语义。
 - 五个子批次跨Core、JSON、program、consumer和真实产品接线；任何一批未独立验收都不能用后续集成结果倒推其完成，Workspace/composition前置延迟也可能阻塞最终产品闭环。
 
@@ -776,8 +776,8 @@ v0.4-only实现门已原子切换schema/reader/writer、Workspace Open、Compile
 - linked A/V继续是Timeline共同编辑和组合显示关系；`AVClipLink`只由Core/editing拥有，不决定节目声音。
 - audio-only与独立Audio Clip是合法节目内容。unlink只删除编辑关系，不改变Clip、Program contribution或可听结果。
 - `movix.program`以可选video和有序audio contributions表达唯一节目语义；Preview/Export不得私自遍历graph或link。
-- 零贡献是规范静音；一项由exact Audio Stream decoder执行；任一时刻两项及以上声明共同`AUDIO_CONTRIBUTION_MIX`能力。
-- 当前mixer未实现时，app Preview与export分别通过现有最终preflight明确BLOCKED，不允许第一项、Track优先、静默丢弃、假混音或无声fallback。
+- 零贡献是规范静音；一项由exact Audio Stream decoder执行；任一时刻两项及以上声明共同`AUDIO_CONTRIBUTION_MIX`能力，由共享`movix.media` mixer执行。
+- mixer实现前，app Preview与export通过现有最终preflight明确`BLOCKED`；实现后两端分别提供自己的`SUPPORTED` evidence。任何未支持环境仍fail-closed，不允许第一项、Track优先、静默丢弃、假混音或无声fallback。
 
 这不需要Project JSON字段或新持久owner：当前v0.4 Core已经持久表达Audio Track/Clip、source range、exact Stream和可选link。Program/plan/runtime DTO仍是派生纯值，不进入Project/history/dirty。
 
@@ -796,7 +796,7 @@ movix.app final realtime     movix.export final offline
 preflight/lifecycle          preflight/lifecycle
         ↓ READY                  ↓ READY
 exact Audio decoder          exact Audio decoder
-        └──── future shared mixer/DSP ────┘
+        └──── shared movix.media mixer/DSP ────┘
 ```
 
 - `movix.media.MediaObservationOwner`继续拥有binding、首PTS、presentation offset、sample rate和revision观察；shared preflight拥有声明/观察比较。
@@ -804,11 +804,20 @@ exact Audio decoder          exact Audio decoder
 - app/export adapter只把各自realtime/offline executor evidence投影到同一Program requirement；能力差异只改变各自READY/BLOCKED，不改变contributions。
 - renderer/backend只执行Program决定；不能以性能、codec或设备约束重新选择Track/Clip。
 
-### 19.3 mixer延期边界
+### 19.3 共享mixer owner（`FRONTIER-MIXER-DSP-OWNER-001` 已收口）
 
 Program拥有“哪些贡献必须共同合成”及其顺序，但不拥有DSP实现。Preview可以是未来mixer的首个真实consumer，却不能私有化contribution选择、mix含义或建立只供Preview使用的Program DTO。
 
-共享mixer的长期package/owner、算法、内部sample format、channel layout交接、latency、线程模型、第三方依赖与实时/离线复用方式登记为`FRONTIER-MIXER-DSP-OWNER-001`。这些决定只有在实现多贡献执行前才是硬前置；当前共同capability + 两端final preflight能完整、无损地阻塞，因此FRONTIER不阻塞本Architecture Accepted。未完成该设计前不得把mixer放入Preview private helper、Export backend分支或Core。
+`FRONTIER-MIXER-DSP-OWNER-001`已由后继批次收口，长期选择记录在[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)：
+
+- 共享DSP owner是`movix.media.audio_mix`（从`movix.media`根公开），只依赖`movix.core`、`movix.media`既有纯值与标准库；Preview与Export都已依赖`movix.media`公共API，因此没有新增模块依赖边，也没有把mixer放进Core、Program evaluator或任一consumer的私有helper。
+- 内部sample format/rate/channel layout均由consumer已有的`AudioOutputSpec`决定（Export固定48 kHz stereo Int16，Preview由设备协商）；精确节目时间到输出sample grid的映射继续复用既有`Q_R(t)=ceil(t*R)`与phase重基；block边界不改变节目时间关系。
+- 求和、headroom与最终量化政策：每项先解码为归一化`float32`（内部不提前量化/削波），在float64中unity增益求和，最后只做一次目标`AudioOutputSpec`转换：整数格式四舍五入后saturate（无回绕/溢出），`float32` clamp到`[-1,1]`；不加入limiter、loudness normalization或内容相关自动增益。above-full-scale headroom在求和后保留，反相信号可正确抵消。
+- 已知不支持或未知（显式`null`）的observed AUDIO `channel_count`在shared preflight以`media_audio_layout_unsupported`/`media_audio_layout_unknown`启动前阻塞；`channel_count`是owner-issued media evidence的一部分（JSON必填键），不属于Program mix intent。
+- 实时/离线核心语义与算法只实现一次；设备/codec/调度/取消/lifecycle仍由Preview与Export各自的adapter拥有。
+- 能力：Preview与Export各自final preflight evidence对`AUDIO_CONTRIBUTION_MIX`声明`SUPPORTED`；缺依赖、缺证据或backend不支持仍fail-closed。
+
+未完成该设计前不得把mixer放入Preview private helper、Export backend分支或Core；当前不存在第二实现。
 
 ### 19.4 Diagnostics与旧cross-video校验
 
@@ -823,13 +832,13 @@ Diagnostics不增加owner、runtime、writer、profile、redactor、category或�
 
 ### 19.5 ADR判断、cutover与完成线
 
-ADR-0004已经接受共享`movix.program` owner、audio contributions由同一evaluator解释、renderer不重决策及consumer能力差异只影响preflight。本修订没有改变Sequence aggregate、持久schema或模块依赖方向，因此不新增ADR；source-independent decoder和mixer延期是该既有决定下的Contract细化。若未来mixer选择形成难逆转的跨consumer长期执行owner或重大第三方依赖，再按ADR门槛评审。
+ADR-0004已经接受共享`movix.program` owner、audio contributions由同一evaluator解释、renderer不重决策及consumer能力差异只影响preflight。本修订没有改变Sequence aggregate、持久schema或模块依赖方向，因此不新增ADR；source-independent decoder与共享mixer是该既有决定下的Contract细化（mixer owner记录在[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，复用`movix.media`既有公共依赖边，未形成新的难逆转跨consumer执行owner或重大第三方依赖）。
 
 本任务已完成步骤1–3的原子接线：
 
 1. 在现有owner内准备最终Program算法/DTO与exact-stream decoder foundation，不提前公开API或切schema。已完成。
-2. Preview/Export consumer就绪，能消费完整tuple并为mix requirement提供closed evidence；不建立第二节目路线。已完成；当前mixer evidence按final preflight阻塞。
+2. Preview/Export consumer就绪，能消费完整tuple并为mix requirement提供closed evidence；不建立第二节目路线。已完成。
 3. 同批切Program DTO/capability、两端consumer、decoder request与backend，删除linked-only resolver、link字段、audio-only unsupported、cross-video验证和旧测试oracle；同步`__all__`/API Map/Contract测试，不保留兼容字段、双跑或fallback。已完成。
-4. 通过正式`movix`入口完成linked共同编辑/组合显示、unlink声音不变、audio-only、独立audio、零/一贡献与多贡献阻塞的人工产品验收。
+4. 通过正式`movix`入口完成linked共同编辑/组合显示、unlink声音不变、audio-only、独立audio、零/一/多贡献。人工物理声音验收见`test/人工smoke/`相应日期文档，当前`DEFERRED`。
 
-独立音频代码路径已完成；mixer DSP、完整Audio Product、Timeline unlink产品入口和正式GUI/产品入口验收仍未完成。Diagnostics/application entry属于本批非目标，保持既有owner与grammar不变。
+独立音频代码路径与共享`movix.media` mixer已完成；完整Audio Product、Timeline unlink产品入口和正式GUI/物理声音验收仍未完成。Diagnostics/application entry属于本批非目标，保持既有owner与grammar不变。

@@ -6,7 +6,7 @@
 - 历史实现阶段：Movix v2 v0.11.1；完整颜色纯契约于 v0.11.2 补齐
 - 历史状态：已实现并通过自动测试，2026-07-16；当时的preset、测试数据和Project/Timeline输入语义见下文历史说明
 - 当前状态：002T已将plan输入原子切换为exact `ProgramEvaluationSuccess`；`build_export_plan(program, preset_id)`不再读取Project/Timeline或解析URI，不改变`movix.export_plan.v0.1` wire/DTO版本
-- 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §13及本任务已完成audio-only/独立Audio Clip、有序audio contributions、source-independent backend交接与mixer缺失阻塞；它在目标行为上Supersede §§5–11依赖singular linked audio、`AVClipLink`、linked-only `has_audio_stream`及无video即失败的规定。旧段落继续作为VERIFIED/Historical v0.11.1机制，不是当前consumer/backend路线。
+- 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §13及本任务已完成audio-only/独立Audio Clip、有序audio contributions、source-independent backend交接；共享mixer缺失时阻塞的边界已由后续`movix.media` mixer实现替代；它在目标行为上Supersede §§5–11依赖singular linked audio、`AVClipLink`、linked-only `has_audio_stream`及无video即失败的规定。旧段落继续作为VERIFIED/Historical v0.11.1机制，不是当前consumer/backend路线。
 - Media Admission reset状态：**Accepted；001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项），001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = Accepted，已提交为`21c54e4`**。plan的纯输入与owner不变；只有最终Export admission READY后才能建立plan，fresh完整`unverified` observation可以READY，`changed/missing/unsupported`不得建立plan。完整Media Product仍未完成。
 - Python 公共入口：`movix.export`
 
@@ -337,7 +337,7 @@ schema：
 movix.export_plan.vector.v0.1
 ```
 
-既有语言无关vector与Python adapter已在独立音频原子cutover中迁移：segment使用有序`audio_contribution_clip_ids`数组，零项为空数组，不再出现singular `audio_clip_id`或`audio_silence_reason`。直接单测继续补充audio-only、多贡献preflight及backend行为。
+既有语言无关vector与Python adapter已在独立音频原子cutover中迁移：segment使用有序`audio_contribution_clip_ids`数组，零项为空数组，不再出现singular `audio_clip_id`或`audio_silence_reason`。直接单测继续补充audio-only、多贡献preflight与shared mixer执行。
 
 v0.1 固定以下可观察行为：
 
@@ -419,18 +419,18 @@ frozen Program
 | --- | --- | --- |
 | 零贡献 | 不要求decode/mixer | 可按video/black节目建立plan；无audio stream |
 | 任一时刻最多一项 | exact Audio Stream及offline decode能力ready | 建立有序single-contribution plan并严格解码 |
-| 任一时刻两项及以上 | `AUDIO_CONTRIBUTION_MIX=SUPPORTED` | 建立完整tuple plan，由未来shared offline mixer执行 |
+| 任一时刻两项及以上 | `AUDIO_CONTRIBUTION_MIX=SUPPORTED` | 建立完整tuple plan，由共享`movix.media` offline mixer执行 |
 | 任一时刻两项及以上 | mixer unsupported/unknown | 现有`CAPABILITY_UNSUPPORTED`/`CAPABILITY_UNKNOWN`使final Export preflight BLOCKED；不建plan、不创建job/backend/temp file |
 
-缺mixer时禁止选第一项、选择top/bottom Track、串行覆盖、输出部分Track或把多贡献写成silence。Preview realtime可与Export offline拥有不同evidence，但Export不得修改Program集合以取得READY。
+不得选第一项、选择top/bottom Track、串行覆盖、输出部分Track或把多贡献写成silence。Preview realtime可与Export offline拥有不同evidence，但Export不得修改Program集合以取得READY。
 
 ### 13.4 source-independent backend与Diagnostics
 
 - 每项`AudioRenderSource`只生成exact Audio Stream decode request；backend不打开关联video验证首PTS/offset。binding、first PTS、presentation offset、sample rate和revision比较继续由Media observation/shared preflight拥有。
 - READY后backend可以使用已冻结observation建立source-independent request；物理执行不得用unique stream/container order fallback，也不得让解码失败变成silence。
 - READY前的media/mixer capability blocked或plan typed failure继续复用现有`export_preflight_or_plan_failure` observation。
-- READY后的exact audio decode、resample、未来shared mixer、encode/mux/verify/publish typed failure优先复用现有`export_backend_failure` handoff、job/lease/lifecycle和Retry；不得新增audio日志路线、writer或observer。
-- future mixer若不能映射到既有closed Export backend error/phase与strict Entry grammar，必须保持preflight unsupported并返回设计门，不能用generic message或第二Diagnostics category实现。
+- READY后的exact audio decode、resample、共享mixer、encode/mux/verify/publish typed failure优先复用现有`export_backend_failure` handoff、job/lease/lifecycle和Retry；不得新增audio日志路线、writer或observer。
+- 共享mixer执行映射到既有closed Export backend error/phase与strict Entry grammar（decode/失败一律typed `MediaError`），不新增第二Diagnostics category。
 - success、用户取消/拒绝覆盖、stale、closed与正常late result继续不建立泛化observation；terminal late只按既有Debug-only规则丢弃。
 - 唯一observer/runtime/writer/redactor、四profile、safe alias、隐私过滤与Entry grammar保持冻结。本设计批不修改Local Diagnostics authority、application entry或Diagnostics源码。
 
@@ -438,4 +438,4 @@ frozen Program
 
 实现必须与Program DTO、Preview consumer和source-independent decoder同一原子cutover，删除singular `audio`、link/video字段、`ExportAudioSilenceReason`、无video即失败oracle、linked-only vector expected及旧backend request；既有语言无关vector/runner必须迁移到最终tuple，不能删除或以Python-only测试替代，不保留compat字段、双跑或fallback。自动门还必须覆盖audio-only black+audio、独立audio、unlink等值、零/一贡献、offline mixer supported与unsupported/unknown矩阵、round-trip source revision请求和取消/stale/late隔离。
 
-Export consumer、source-independent backend request与plan DTO已完成本任务的原子cutover；自动测试覆盖audio-only black+audio、独立audio、unlink等值、零/一贡献、多贡献preflight阻塞、source revision和取消/stale隔离。backend在多贡献未获mixer时于PREFLIGHT阶段停止，不调用capability或输出I/O。backend mixer、`EDL-SC-038`完整Product和正式GUI/入口验收仍未完成。
+Export consumer、source-independent backend request与plan DTO已完成原子cutover；自动测试覆盖audio-only black+audio、独立audio、unlink等值、零/一贡献、多贡献preflight READY与共享mixer执行（编码前PCM与逐项解码和相等）、source revision和取消/stale隔离。`EDL-SC-038`完整Product和正式GUI/入口验收仍未完成。

@@ -1742,7 +1742,7 @@ def test_snapshot_algorithm_and_public_surface_are_single_after_cutover() -> Non
     assert not (root / "src/movix/editing/_project_semantics.py").exists()
     assert len(core.__all__) == len(set(core.__all__)) == 68
     assert len(editing.__all__) == len(set(editing.__all__)) == 46
-    assert len(app.__all__) == len(set(app.__all__)) == 175
+    assert len(app.__all__) == len(set(app.__all__)) == 177
     for name in (
         "ProjectSession",
         "ProjectSessionState",

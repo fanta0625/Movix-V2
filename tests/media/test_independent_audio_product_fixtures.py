@@ -9,7 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from movix.app import evaluate_preview_program_preflight
+from movix.app import (
+    ResolvedPreviewAudioMix,
+    evaluate_preview_program_preflight,
+    resolve_preview_audio_at,
+)
 from movix.core import (
     AudioStream,
     ContainerStreamBinding,
@@ -132,6 +136,28 @@ def _program(project: Project) -> ProgramEvaluationSuccess:
     return result
 
 
+def test_multi_audio_fixture_resolves_one_ordered_preview_mix() -> None:
+    project = _load("multi_audio_project.movix.json")
+    program = _program(project)
+
+    resolution = resolve_preview_audio_at(
+        program,
+        Time.seconds(2) + Time(1, 4),
+    )
+
+    assert isinstance(resolution, ResolvedPreviewAudioMix)
+    assert tuple(
+        contribution.track_id for contribution in resolution.contributions
+    ) == ("multi-audio-a1", "multi-audio-a2")
+    assert all(
+        contribution.timeline_range == resolution.timeline_range
+        for contribution in resolution.contributions
+    )
+    assert tuple(
+        contribution.clip_id for contribution in resolution.contributions
+    ) == ("multi-audio-clip-a1", "multi-audio-clip-a2")
+
+
 def test_program_fixture_matrix_covers_zero_one_independent_and_multi_audio(
 ) -> None:
     zero = _program(_load("preview_project.movix.json"))
@@ -201,7 +227,11 @@ def test_linked_and_unlinked_sync_fixtures_have_equal_program_audio_results(
     assert linked.capability_requirements == unlinked.capability_requirements
 
 
-def _synthetic_observation(asset: object) -> AssetObservedMedia:
+def _synthetic_observation(
+    asset: object,
+    *,
+    audio_channel_count: int | None = 1,
+) -> AssetObservedMedia:
     assert hasattr(asset, "id")
     assert hasattr(asset, "semantic_media_target")
     assert hasattr(asset, "streams")
@@ -252,6 +282,7 @@ def _synthetic_observation(asset: object) -> AssetObservedMedia:
                     None,
                     None,
                     stream.sample_rate,
+                    audio_channel_count,
                 )
             )
     baseline = ExpectedMediaBaseline(
@@ -316,7 +347,111 @@ def test_single_audio_contribution_is_ready_for_preview_and_export(
 
 
 @pytest.mark.parametrize("consumer", ("preview", "export"))
-def test_multi_audio_final_preflight_blocks_without_mixer_or_runtime(
+def test_missing_execution_backend_blocks_before_start(
+    consumer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if consumer == "preview":
+        import movix.app.preview_preflight as adapter
+
+        monkeypatch.setattr(adapter, "_preview_backend_available", lambda: False)
+    else:
+        import movix.export.preflight as adapter
+
+        monkeypatch.setattr(adapter, "_export_backend_available", lambda: False)
+
+    project = _load("audio_only_project.movix.json")
+    prefix = f"backend-{consumer}"
+    batch = _media_batch(project, prefix=prefix)
+    kwargs = dict(
+        session_id=f"{prefix}-session",
+        project_revision=0,
+        tab_id=f"{prefix}-tab",
+        runtime_id=f"{prefix}-runtime",
+        runtime_generation=0,
+        source_context_id=f"{prefix}-source",
+        source_context_revision=0,
+        request_id=f"{prefix}-request",
+        batch=batch,
+    )
+    result = (
+        evaluate_preview_program_preflight(project, **kwargs)
+        if consumer == "preview"
+        else evaluate_export_program_preflight(project, **kwargs)
+    )
+
+    assert isinstance(result.result, ProgramPreflightBlocked)
+    assert any(
+        issue.code is ProgramPreflightBlockedCode.CAPABILITY_UNSUPPORTED
+        for issue in result.result.issues
+    )
+
+
+@pytest.mark.parametrize("consumer", ("preview", "export"))
+@pytest.mark.parametrize(
+    ("audio_channel_count", "expected_code"),
+    (
+        (None, ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNKNOWN),
+        (1, None),
+        (2, None),
+        (6, ProgramPreflightBlockedCode.MEDIA_AUDIO_LAYOUT_UNSUPPORTED),
+    ),
+)
+def test_observed_audio_channel_count_admission(
+    consumer: str,
+    audio_channel_count: int | None,
+    expected_code: ProgramPreflightBlockedCode | None,
+) -> None:
+    project = _load("audio_only_project.movix.json")
+    prefix = f"layout-{consumer}-{audio_channel_count}"
+    deliveries = tuple(
+        media_delivery(
+            asset,
+            _synthetic_observation(
+                asset,
+                audio_channel_count=audio_channel_count,
+            ),
+            tab_id=f"{prefix}-tab",
+            session_id=f"{prefix}-session",
+            runtime_id=f"{prefix}-runtime",
+            runtime_generation=0,
+            project_id=project.id,
+            project_revision=0,
+            source_context_id=f"{prefix}-source",
+            source_context_revision=0,
+        )
+        for asset in project.assets
+    )
+    kwargs = dict(
+        session_id=f"{prefix}-session",
+        project_revision=0,
+        tab_id=f"{prefix}-tab",
+        runtime_id=f"{prefix}-runtime",
+        runtime_generation=0,
+        source_context_id=f"{prefix}-source",
+        source_context_revision=0,
+        request_id=f"{prefix}-request",
+        batch=media_batch(deliveries),
+    )
+    result = (
+        evaluate_preview_program_preflight(project, **kwargs)
+        if consumer == "preview"
+        else evaluate_export_program_preflight(project, **kwargs)
+    )
+
+    if expected_code is None:
+        assert isinstance(result.result, ProgramPreflightReady)
+        assert result.program is result.result.program
+        return
+    assert isinstance(result.result, ProgramPreflightBlocked)
+    assert result.program is None
+    assert any(
+        issue.code is expected_code for issue in result.result.issues
+    )
+
+
+@pytest.mark.parametrize("consumer", ("preview", "export"))
+def test_multi_audio_final_preflight_ready_with_mixer_capability(
     consumer: str,
 ) -> None:
     project = _load("multi_audio_project.movix.json")
@@ -339,13 +474,9 @@ def test_multi_audio_final_preflight_blocks_without_mixer_or_runtime(
         else evaluate_export_program_preflight(project, **kwargs)
     )
 
-    assert isinstance(result.result, ProgramPreflightBlocked)
-    assert result.program is None
+    assert isinstance(result.result, ProgramPreflightReady)
+    assert result.program is result.result.program
     assert any(
-        issue.code is ProgramPreflightBlockedCode.CAPABILITY_UNSUPPORTED
-        and issue.requirement.kind
-        is ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX
-        for issue in result.result.issues
+        requirement.kind is ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX
+        for requirement in result.program.capability_requirements
     )
-    assert not hasattr(result.result, "decoder")
-    assert not hasattr(result.result, "backend")

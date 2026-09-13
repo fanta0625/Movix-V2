@@ -19,6 +19,7 @@ from .playback import (
     AVPlaybackTuning,
     AVPreviewFrame,
     AVPreviewState,
+    AudioDecodeContribution,
     AudioDecodeRequest,
     AudioDecoderPort,
     AudioDeviceObservation,
@@ -42,6 +43,7 @@ from .preview import _align_to_edit_rate
 from .preview_audio import (
     PreviewAudioResolution,
     ResolvedPreviewAudioContent,
+    ResolvedPreviewAudioMix,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
 )
@@ -77,6 +79,8 @@ def _preview_audio_contributions(
 ) -> tuple[ResolvedPreviewAudioContent, ...]:
     if isinstance(resolution, ResolvedPreviewAudioContent):
         return (resolution,)
+    if isinstance(resolution, ResolvedPreviewAudioMix):
+        return resolution.contributions
     if isinstance(
         resolution,
         (ResolvedPreviewAudioSilence, ResolvedPreviewOutsideTimeline),
@@ -1147,7 +1151,11 @@ class AVPreviewCoordinator:
                 break
             if not isinstance(
                 resolution,
-                (ResolvedPreviewAudioContent, ResolvedPreviewAudioSilence),
+                (
+                    ResolvedPreviewAudioContent,
+                    ResolvedPreviewAudioMix,
+                    ResolvedPreviewAudioSilence,
+                ),
             ):
                 self._set_error(
                     PlaybackErrorKind.PLAYBACK,
@@ -1156,13 +1164,6 @@ class AVPreviewCoordinator:
                 )
                 return
             contributions = _preview_audio_contributions(resolution)
-            if len(contributions) > 1:
-                self._set_error(
-                    PlaybackErrorKind.PLAYBACK,
-                    "playback_plan_invalid",
-                    "Audio preview requires a mixer for multiple contributions",
-                )
-                return
             if not contributions and not isinstance(
                 resolution,
                 ResolvedPreviewAudioSilence,
@@ -1170,12 +1171,12 @@ class AVPreviewCoordinator:
                 self._set_error(
                     PlaybackErrorKind.PLAYBACK,
                     "playback_plan_invalid",
-                    "Audio preview content did not produce one contribution",
+                    "Audio preview content did not produce a contribution",
                 )
                 return
-            if contributions and not isinstance(
+            if contributions and isinstance(
                 resolution,
-                ResolvedPreviewAudioContent,
+                ResolvedPreviewAudioSilence,
             ):
                 self._set_error(
                     PlaybackErrorKind.PLAYBACK,
@@ -1183,13 +1184,7 @@ class AVPreviewCoordinator:
                     "Audio preview silence produced a contribution",
                 )
                 return
-            content = contributions[0] if contributions else None
-            range_end = min(
-                content.timeline_range.end
-                if content is not None
-                else resolution.timeline_range.end,
-                target,
-            )
+            range_end = min(resolution.timeline_range.end, target)
             if range_end <= self._buffer_cursor:
                 self._set_error(
                     PlaybackErrorKind.PLAYBACK,
@@ -1237,36 +1232,41 @@ class AVPreviewCoordinator:
                 )
                 continue
 
-            assert content is not None
-            if content.binding is None:
-                self._set_error(
-                    PlaybackErrorKind.MEDIA,
-                    "media_binding_missing",
-                    "Selected audio stream has no physical binding",
+            decode_contributions: list[AudioDecodeContribution] = []
+            for content in contributions:
+                if content.binding is None:
+                    self._set_error(
+                        PlaybackErrorKind.MEDIA,
+                        "media_binding_missing",
+                        "Selected audio stream has no physical binding",
+                    )
+                    return
+                decode_contributions.append(
+                    AudioDecodeContribution(
+                        clip_id=content.clip_id,
+                        asset_id=content.asset_id,
+                        stream_id=content.stream_id,
+                        media_target=content.media_target,
+                        source_range=TimeRange(
+                            content.source_range.start,
+                            segment_range.duration,
+                        ),
+                        physical_first_presentation_time=(
+                            content.physical_first_presentation_time
+                        ),
+                        source_sample_rate=content.source_sample_rate,
+                        binding=content.binding,
+                    )
                 )
-                return
-            source_range = TimeRange(
-                content.source_range.start,
-                segment_range.duration,
-            )
             self._audio_request_sequence += 1
             request = AudioDecodeRequest(
                 generation=self._generation,
                 device_epoch=self._device_epoch,
                 request_id=self._audio_request_sequence,
-                timeline_id=content.timeline_id,
+                timeline_id=resolution.timeline_id,
                 timeline_range=segment_range,
-                clip_id=content.clip_id,
-                asset_id=content.asset_id,
-                stream_id=content.stream_id,
-                media_target=content.media_target,
-                source_range=source_range,
-                physical_first_presentation_time=(
-                    content.physical_first_presentation_time
-                ),
-                source_sample_rate=content.source_sample_rate,
-                binding=content.binding,
                 output_spec=self._audio_device.output_spec,
+                contributions=tuple(decode_contributions),
             )
             self._pending_audio_request = request
             self._state = replace(

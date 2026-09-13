@@ -92,6 +92,7 @@ def test_encode_uses_contract_order_and_explicit_nullable_fields() -> None:
         "coded_height_pixels",
         "pixel_aspect_ratio",
         "sample_rate",
+        "channel_count",
     ]
     assert document["file_identity"] is None
     assert document["physical_streams"][0]["sample_rate"] is None
@@ -170,6 +171,22 @@ def test_stream_codec_is_structured_and_model_errors_are_typed() -> None:
         decode_physical_stream_signature(stream_document)
     assert raised.value.field == "physical_stream.sample_rate"
     assert raised.value.reason == "non_positive_integer"
+
+
+def test_channel_count_must_be_present_and_explicit_null_is_unknown() -> None:
+    document = encode_physical_stream_signature(_audio())
+    assert "channel_count" in document
+    assert document["channel_count"] is None
+    assert decode_physical_stream_signature(document) == _audio()
+
+    document.pop("channel_count")
+    with pytest.raises(_ExpectedMediaBaselineCodecError) as raised:
+        decode_physical_stream_signature(document)
+    assert raised.value.field == "physical_stream.channel_count"
+    assert raised.value.reason == "missing_field"
+
+    document["channel_count"] = 2
+    assert decode_physical_stream_signature(document).channel_count == 2
 
 
 def test_codec_does_not_parse_json_or_change_public_core_surface() -> None:

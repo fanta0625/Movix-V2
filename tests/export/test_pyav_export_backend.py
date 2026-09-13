@@ -14,12 +14,20 @@ import av
 import pytest
 
 from movix.core import (
+    AudioStream,
     ConformPolicy,
+    ContainerStreamBinding,
     FrameRate,
     LinkedAVSplitIds,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     ProgramCanvas,
+    ProgramSettings,
+    Project,
+    StreamKind,
     Time,
     TimeRange,
+    TrackKind,
     VideoDisplayTransform,
     VideoFrameRateMode,
     create_project_semantic_snapshot,
@@ -754,21 +762,13 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import movix.export._pyav_backend as implementation
+    from movix.media import AudioMixRequest, decode_and_mix_audio as real_mix
 
     project, timeline_id = make_backend_project(duration=Time(1, 25))
     request = make_backend_request(project, timeline_id, Path("unused.mp4"))
     segment = request.plan.segments[0]
     assert len(segment.audio_contributions) == 1
-    audio = segment.audio_contributions[0]
 
-    assert implementation._audio_contributions_for_segment(
-        SimpleNamespace(audio_contributions=())
-    ) == ()
-    assert implementation._audio_contributions_for_segment(segment) == (
-        audio,
-    )
-
-    decode_calls = []
     monkeypatch.setattr(
         implementation,
         "_revalidate_target",
@@ -783,12 +783,21 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
         ),
     )
 
-    def decode(segment, source, descriptor, cancelled, **kwargs):
-        del kwargs
-        decode_calls.append((segment, source, descriptor))
-        return bytes(descriptor.sample_count * 4)
+    captured: list[AudioMixRequest] = []
 
-    monkeypatch.setattr(implementation, "_decode_audio_chunk", decode)
+    def mix(mix_request, *, cancelled=None):
+        del cancelled
+        captured.append(mix_request)
+        return real_mix(
+            AudioMixRequest(
+                timeline_range=mix_request.timeline_range,
+                output_spec=mix_request.output_spec,
+                contributions=(),
+                block_target=mix_request.block_target,
+            )
+        )
+
+    monkeypatch.setattr(implementation, "decode_and_mix_audio", mix)
     request = replace(
         request,
         execution_policy=ExecutionPolicy(
@@ -805,9 +814,27 @@ def test_audio_contribution_projection_preserves_zero_and_single_routes(
         )
     )
 
-    assert len(decode_calls) == 1
-    assert decode_calls[0][1] is audio
+    assert len(captured) == 1
+    assert len(captured[0].contributions) == 1
     assert all(set(block.payload) <= {0} for block in blocks)
+
+    silence_segment = replace(segment, audio_contributions=())
+    silence_request = replace(
+        request,
+        plan=replace(request.plan, segments=(silence_segment,)),
+    )
+    captured.clear()
+    silence_blocks = tuple(
+        implementation._iter_audio_blocks(
+            silence_request,
+            SimpleNamespace(),
+            {},
+            lambda: False,
+        )
+    )
+    assert len(captured) == 1
+    assert captured[0].contributions == ()
+    assert all(set(block.payload) <= {0} for block in silence_blocks)
 
 
 def test_zero_audio_contribution_emits_existing_silence() -> None:
@@ -844,63 +871,214 @@ def test_zero_audio_contribution_emits_existing_silence() -> None:
     assert all(set(block.payload) <= {0} for block in blocks)
 
 
-def test_multiple_export_audio_contributions_fail_before_backend_audio_io(
+def test_multiple_export_audio_contributions_share_one_ordered_mix_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import movix.export._pyav_backend as implementation
+    from movix.media import AudioMixRequest, decode_and_mix_audio as real_mix
 
-    calls = {"revalidate": 0, "decode": 0}
+    captured: list[AudioMixRequest] = []
 
-    def revalidate(*args, **kwargs):
-        calls["revalidate"] += 1
-
-    def decode(*args, **kwargs):
-        calls["decode"] += 1
-        return b""
-
-    monkeypatch.setattr(implementation, "_revalidate_target", revalidate)
-    monkeypatch.setattr(implementation, "_decode_audio_chunk", decode)
-    monkeypatch.setattr(
-        implementation,
-        "_audio_contributions_for_segment",
-        lambda segment: (object(), object()),
-    )
-    request = SimpleNamespace(
-        execution_policy=SimpleNamespace(audio_block_frames=2),
-        plan=SimpleNamespace(
-            segments=(
-                SimpleNamespace(
-                    audio_output_window=SimpleNamespace(
-                        start_frame=0,
-                        end_frame=4,
-                    ),
-                    audio_contributions=(),
-                ),
-            ),
-            audio_padding_window=None,
-            audio_frame_count=4,
-        ),
-    )
-
-    with pytest.raises(ExportBackendError) as raised:
-        next(
-            implementation._iter_audio_blocks(
-                request,
-                SimpleNamespace(),
-                {},
-                lambda: False,
+    def mix(mix_request, *, cancelled=None):
+        del cancelled
+        captured.append(mix_request)
+        return real_mix(
+            AudioMixRequest(
+                timeline_range=mix_request.timeline_range,
+                output_spec=mix_request.output_spec,
+                contributions=(),
+                block_target=mix_request.block_target,
             )
         )
 
-    assert raised.value.code is ExportBackendErrorCode.BACKEND_UNEXPECTED
-    assert calls == {"revalidate": 0, "decode": 0}
+    monkeypatch.setattr(implementation, "_revalidate_target", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        implementation,
+        "_approved_audio_observation",
+        lambda *args, **kwargs: SimpleNamespace(
+            first_presentation_time=Time.zero(),
+            sample_rate=48_000,
+        ),
+    )
+    monkeypatch.setattr(implementation, "decode_and_mix_audio", mix)
+
+    project, timeline_id = make_backend_project(duration=Time(1, 25))
+    base = make_backend_request(project, timeline_id, Path("unused.mp4"))
+    segment = base.plan.segments[0]
+    audio = segment.audio_contributions[0]
+    multi_segment = replace(segment, audio_contributions=(audio, audio))
+    request = replace(
+        base,
+        plan=replace(base.plan, segments=(multi_segment,)),
+        execution_policy=ExecutionPolicy(
+            audio_block_frames=base.plan.audio_frame_count,
+        ),
+    )
+
+    blocks = tuple(
+        implementation._iter_audio_blocks(
+            request,
+            SimpleNamespace(),
+            {},
+            lambda: False,
+        )
+    )
+
+    assert len(captured) == 1
+    assert len(captured[0].contributions) == 2
+    assert all(set(block.payload) <= {0} for block in blocks)
 
 
-def test_multiple_export_audio_contributions_stop_before_capability_or_output_io(
+def _audio_mix_project() -> Project:
+    project = Project.create(
+        name="Audio Mix",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            FrameRate(25),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id="audio-mix-project",
+        sequence_id="audio-mix-sequence",
+        timeline_id="audio-mix-timeline",
+    )
+
+    def target(name: str) -> LocalSemanticMediaTarget:
+        return LocalSemanticMediaTarget(
+            MediaPathFlavor.WINDOWS,
+            str((MEDIA_ROOT / name).resolve()).replace("\\", "/"),
+        )
+
+    project.add_asset(
+        asset_id="tone-asset",
+        name="Tone bursts",
+        semantic_media_target=target("av_sync_preview.mp4"),
+        streams=(
+            AudioStream(
+                id="tone-audio",
+                duration=Time.seconds(32),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
+    )
+    project.add_asset(
+        asset_id="multi-asset",
+        name="Continuous tone",
+        semantic_media_target=target("av_multistream.mp4"),
+        streams=(
+            AudioStream(
+                id="multi-audio",
+                duration=Time(20_448, 48_000),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
+    editor.add_track(track_id="a2", name="A2", kind=TrackKind.AUDIO)
+    editor.insert_media_clip(
+        track_id="a1",
+        asset_id="tone-asset",
+        stream_id="tone-audio",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time(11, 10)),
+        clip_id="clip-tone",
+    )
+    editor.insert_media_clip(
+        track_id="a2",
+        asset_id="multi-asset",
+        stream_id="multi-audio",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time(20_448, 48_000)),
+        clip_id="clip-multi",
+    )
+    return project
+
+
+def _decode_mix_envelope(path: Path, *, seconds: float = 1.3) -> list[float]:
+    samples = array("f")
+    with av.open(str(path)) as container:
+        stream = container.streams.audio[0]
+        resampler = av.AudioResampler(format="flt", layout="mono", rate=48_000)
+        for decoded in container.decode(stream):
+            for frame in resampler.resample(decoded):
+                block = array("f")
+                block.frombytes(bytes(frame.planes[0])[: frame.samples * 4])
+                samples.extend(block)
+        for frame in resampler.resample(None):
+            block = array("f")
+            block.frombytes(bytes(frame.planes[0])[: frame.samples * 4])
+            samples.extend(block)
+    step = 480
+    limit = int(seconds * 48_000)
+    envelope = []
+    for start in range(0, min(limit, len(samples)), step):
+        window = samples[start : start + step]
+        if not window:
+            envelope.append(0.0)
+            continue
+        envelope.append(
+            (sum(value * value for value in window) / len(window)) ** 0.5
+        )
+    return envelope
+
+
+def test_real_two_source_export_contains_both_contributions_with_timing(
+    tmp_path: Path,
+) -> None:
+    project = _audio_mix_project()
+    target = tmp_path / "audio-mix.mp4"
+    request = make_backend_request(project, project.timeline.id, target)
+
+    assert [len(segment.audio_contributions) for segment in request.plan.segments] == [
+        2,
+        1,
+    ]
+
+    receipt = export_with_pyav(request)
+
+    assert receipt.validation.audio_codec == "aac"
+    assert receipt.validation.audio_tail_error_samples <= 1_024
+    assert (
+        receipt.validation.decoded_audio_sample_count
+        >= receipt.validation.expected_audio_sample_count
+    )
+
+    envelope = _decode_mix_envelope(target)
+
+    def mean_rms(start: float, end: float) -> float:
+        window = envelope[int(start * 100) : int(end * 100)]
+        assert window
+        return sum(window) / len(window)
+
+    both = mean_rms(0.0, 0.04)
+    multi_only = mean_rms(0.2, 0.4)
+    tone_only = mean_rms(1.0, 1.04)
+    silence = mean_rms(0.5, 0.9)
+    tail = mean_rms(1.1, 1.2)
+
+    assert both > 0.2
+    assert multi_only > 0.1
+    assert tone_only > 0.1
+    assert both > multi_only
+    assert silence < 0.01
+    assert tail < 0.01
+
+
+def test_multiple_export_audio_contributions_reach_capability_and_mix_shared_dsp(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import movix.export._pyav_backend as implementation
+    from movix.media import (
+        AudioOutputSpec,
+        AudioSampleFormat,
+        PyAVAudioDecodeRequest,
+        decode_audio_with_pyav,
+        mix_pcm_payloads,
+    )
 
     project, timeline_id = make_backend_project(duration=Time(1, 25))
     base = make_backend_request(project, timeline_id, tmp_path / "multi.mp4")
@@ -914,27 +1092,47 @@ def test_multiple_export_audio_contributions_stop_before_capability_or_output_io
         base,
         plan=replace(base.plan, segments=(multi_segment,)),
     )
-    calls = {"capability": 0, "open": 0}
+    recorded: list[tuple[bytes, bytes]] = []
+    real_mix = implementation.decode_and_mix_audio
 
-    def capability(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        calls["capability"] += 1
-        raise AssertionError("capability probing must follow mixer preflight")
+    def recording(mix_request, *, cancelled=None):
+        chunk = real_mix(mix_request, cancelled=cancelled)
+        assert len(mix_request.contributions) == 2
+        contribution = mix_request.contributions[0]
+        single = decode_audio_with_pyav(
+            PyAVAudioDecodeRequest(
+                media_path=contribution.media_path,
+                timeline_range=mix_request.timeline_range,
+                source_range=contribution.source_range,
+                binding=contribution.binding,
+                physical_first_presentation_time=(
+                    contribution.physical_first_presentation_time
+                ),
+                source_sample_rate=contribution.source_sample_rate,
+                output_spec=AudioOutputSpec(
+                    mix_request.output_spec.sample_rate,
+                    2,
+                    AudioSampleFormat.FLOAT32,
+                ),
+                block_target=mix_request.block_target,
+            )
+        )
+        single_payload = b"".join(block.payload for block in single.blocks)
+        expected = mix_pcm_payloads(
+            (single_payload, single_payload),
+            frame_count=chunk.frame_count,
+            output_spec=mix_request.output_spec,
+        )
+        recorded.append((expected, chunk.payload))
+        return chunk
 
-    def load_pyav() -> object:
-        calls["open"] += 1
-        raise AssertionError("PyAV output must follow mixer preflight")
+    monkeypatch.setattr(implementation, "decode_and_mix_audio", recording)
 
-    monkeypatch.setattr(implementation, "inspect_pyav_capability", capability)
-    monkeypatch.setattr(implementation, "_load_pyav", load_pyav)
+    receipt = export_with_pyav(request)
 
-    with pytest.raises(ExportBackendError) as raised:
-        export_with_pyav(request)
-
-    assert raised.value.code is ExportBackendErrorCode.BACKEND_UNEXPECTED
-    assert raised.value.phase is ExportPhase.PREFLIGHT
-    assert calls == {"capability": 0, "open": 0}
-    assert not Path(request.target_path).exists()
+    assert Path(receipt.target_path).exists()
+    assert recorded
+    assert all(expected == actual for expected, actual in recorded)
 
 
 @pytest.mark.parametrize("phase", tuple(ExportPhase))

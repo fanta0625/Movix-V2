@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验属于历史v0.4-only Media cutover范围，已通过；本次Strict Relink正式GUI仍为`DEFERRED`，不能由该历史证据替代。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。**2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`及本任务已完成§24定义的Program/Preview/source-independent Audio consumer cutover。** 旧linked-only resolver、link字段和“unlinked即静音”只保留为历史证据；多贡献mixer、正式独立音频产品验收与GUI smoke仍未完成。
+- 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验属于历史v0.4-only Media cutover范围，已通过；本次Strict Relink正式GUI仍为`DEFERRED`，不能由该历史证据替代。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。**2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`及本任务已完成§24定义的Program/Preview/source-independent Audio consumer cutover。** 旧linked-only resolver、link字段和“unlinked即静音”只保留为历史证据；共享多贡献mixer已由`movix.media`实现并接入；正式独立音频产品验收与物理声音GUI smoke仍未完成。
 - 当前实施状态：每个READY标签拥有稳定且独立的私有`_WorkspacePreviewRuntime`。它先取得exact `ProgramEvaluationSuccess`并执行realtime shared preflight；只有最终`ProgramPreflightReady`才创建`AVPreviewCoordinator`及decoder/controller。fresh完整unverified与match可以在final READY后按policy通过；changed、missing/offline、unsupported、incomplete或capability问题保持typed blocked，终止态及无closed result的worker failure不进入preflight。`WorkspaceWindow`、`WorkspaceCommandRouter`、`QtAVPreviewController`和`ReferencePreviewPanel`只负责生命周期接线、exact-origin委托、调度或投影，不拥有第二份transport state。
 - 公共导入路径：`movix.app`。
 - 前置契约：`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`。
@@ -105,7 +105,7 @@ dropped_video_frames / diagnostics
 
 ### 4.3 请求、buffer 与 observation
 
-- `AudioDecodeRequest` 携带 generation、device epoch、单调 `request_id`、精确 Timeline/source range、link/stream/binding/offset 和 `AudioOutputSpec`。
+- `AudioDecodeRequest` 携带 generation、device epoch、单调 `request_id`、精确 Timeline range、`AudioOutputSpec` 与1..N项有序 `AudioDecodeContribution`（每项含clip/asset/stream/media target、exact AUDIO binding、source range、物理首PTS与sample rate）。
 - `PCMBlock` 携带 generation、epoch、绝对 output index 半开区间和 bytes；index 用于 ownership、连续性和 payload 校验，不表示已播放 frame count。
 - `PCMBuffered` 携带同一 request ID；一个结果完整覆盖该 bounded request 的精确 Timeline/output 区间。取消后晚到的同 generation/epoch result 也会被过滤。
 - `AVPreviewFrame` 携带 generation、Clip ID、精确 Timeline presentation time 和纯 label。
@@ -542,8 +542,8 @@ exact ProgramEvaluationSuccess
     -> Preview realtime shared preflight
     -> ProgramPreflightReady
     -> per-tab _WorkspacePreviewRuntime / AVPreviewCoordinator
-    -> exact Audio Stream decoder（0或1贡献）
-    -> future shared mixer（多贡献，仅在能力ready后）
+    -> movix.media.audio_mix shared mixer（0/1/多贡献，同一算法）
+    -> exact Audio Stream decoder（每项exact Audio Stream）
 ```
 
 Preview adapter、coordinator、Qt controller和panel不得重新遍历Timeline、查询`AVClipLink`、选择top-visible video的audio或建立第二份contribution order。`AVClipLink`只影响Timeline共同编辑/组合显示；unlink前后同一Program结果必须产生相同Preview声音。
@@ -554,7 +554,7 @@ Preview adapter、coordinator、Qt controller和panel不得重新遍历Timeline�
 | --- | --- | --- |
 | 零audio contributions | 不要求decode/mixer；保留规范静音能力 | 不创建audio decode request；video/gap/empty按Program投影，绝不保留旧PCM |
 | 任一时刻最多一项 | exact Audio Stream及realtime能力均ready才READY | 每项贡献用source-independent request解码；audio-only合法，画面使用Program Canvas背景且不得保留旧frame |
-| 任一时刻两项及以上，mixer supported | 共同`AUDIO_CONTRIBUTION_MIX` evidence为SUPPORTED才可READY | 未来shared mixer消费完整有序tuple；不得由Preview改变集合或顺序 |
+| 任一时刻两项及以上，mixer supported | 共同`AUDIO_CONTRIBUTION_MIX` evidence为SUPPORTED才可READY | 一次request携带完整有序contribution tuple，由共享`movix.media` mixer求和；不得由Preview改变集合或顺序 |
 | 任一时刻两项及以上，mixer unsupported/unknown | 现有`CAPABILITY_UNSUPPORTED`或`CAPABILITY_UNKNOWN`，最终BLOCKED | 不创建coordinator、decoder、device或worker；不选择第一项、不静默丢声、不进入visual-only |
 
 audio-only与video+audio使用同一transport timeline、generation、epoch、buffer ownership与EOS；差别只在`video is None`。零贡献与audio-only不同：前者是规范静音，后者是有Audio Program content且必须成功解码或明确失败。
@@ -566,14 +566,14 @@ audio-only与video+audio使用同一transport timeline、generation、epoch、bu
 1. 只要未来存在至少一项贡献，且realtime final preflight READY，整次run使用`AUDIO_DEVICE` master；gap或零贡献segment不在中途切换clock。
 2. 整段剩余scope均为零贡献才使用`MONOTONIC`。
 3. contribution存在但binding、timing、sample rate、revision、decoder、device或mixer不ready时明确BLOCKED/ERROR，不回退silent monotonic。
-4. coordinator的audio request只携带generation/epoch/request correlation、Program exact Audio contribution以及Media/preflight批准的Audio binding、首PTS、sample rate和output spec；不得携带link、linked video binding或linked video offset。
+4. coordinator的audio request只携带generation/epoch/request correlation、Program exact Audio contribution与Media/preflight批准的Audio binding、首PTS、sample rate和output spec；不得携带link、linked video binding或linked video offset。一个request可携带1..N项有序contribution，由共享`movix.media` mixer在worker线程求和。
 
 ### 24.4 Diagnostics与生命周期
 
 - Program/shared preflight在READY前因媒体事实或`AUDIO_CONTRIBUTION_MIX`阻塞，继续走现有Preview admission/preflight observation及其严格Entry grammar；它不是`preview_playback_failure`，且不得启动playback stack。
 - READY后exact Audio Stream的typed decode/resample/PTS/设备/port失败，优先复用现有`preview_playback_failure` handoff、`PlaybackError` closed set和Retry状态机。worker/port仍不得直接写日志。
 - `media_presentation_offset_mismatch`的media producer、Preview/Export mapping和测试oracle已随source-independent decoder原子cutover删除，不替换为新code；application entry与Local Diagnostics的既有非目标allowlist保持不变。
-- future mixer在没有能映射到既有closed typed code与同一observer/runtime grammar的实施设计前必须保持preflight unsupported；不得用generic message、第二category或第二writer抢跑。
+- 共享mixer执行中的typed decode/resample/PTS/mix失败同样优先复用现有`preview_playback_failure` handoff、`PlaybackError` closed set和Retry状态机；任一贡献失败使整个chunk失败，不填零。worker/port仍不得直接写日志。
 - 用户取消、stale、closed、terminal-late和正常worker finish继续不是failure；generation/epoch/request不匹配的结果只丢弃，不复活声音或状态。
 - 唯一observer、`LocalDiagnosticsRuntime`、writer、redactor、四profile、safe alias、隐私禁止项及严格Entry grammar全部冻结并复用。本节不修改`LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md`、application entry或Diagnostics源码。
 
@@ -581,4 +581,4 @@ audio-only与video+audio使用同一transport timeline、generation、epoch、bu
 
 现有明确用户选择的visual-only政策只处理其既定audio device场景；它不得覆盖mixer capability缺失、decode失败或Program贡献存在的默认行为。任何Preview降级都保持Program audio和requirements不变并显示既有typed notice，不能把无声输出冒充节目成功。
 
-Program DTO、Export consumer和source-independent decoder已完成同一原子cutover，已删除`resolve_preview_audio_at()`的linked-only owner行为、`has_future_linked_preview_audio()`决策、link字段request及旧silence oracle；当前函数只消费Program audio contributions。多贡献未获mixer时仍必须在final preflight阻塞，不得双跑或fallback。本批代码路径已实现；`PM-REQ-059`–`PM-REQ-072`的完整Product与GUI验收仍未完成。
+Program DTO、Export consumer、source-independent decoder与共享`movix.media` mixer已完成接线，已删除`resolve_preview_audio_at()`的linked-only owner行为、`has_future_linked_preview_audio()`决策、link字段request及旧silence oracle；当前函数只消费Program audio contributions，多贡献由一个audio request携带完整有序tuple。本批代码路径已实现；`PM-REQ-059`–`PM-REQ-072`的完整Product与GUI/物理声音验收仍未完成。

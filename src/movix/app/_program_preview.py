@@ -24,6 +24,7 @@ from .preview_audio import (
     PreviewAudioResolution,
     PreviewAudioSilenceReason,
     ResolvedPreviewAudioContent,
+    ResolvedPreviewAudioMix,
     ResolvedPreviewAudioSilence,
     ResolvedPreviewOutsideTimeline,
 )
@@ -136,13 +137,24 @@ class _ProgramPreviewProjection:
                 timeline_range=remaining,
                 reason=PreviewAudioSilenceReason.CANONICAL_SILENCE,
             )
-        if len(audio_contributions) != 1:
-            raise CoreError(
-                ErrorCode.UNSUPPORTED_OPERATION,
-                "Preview audio mixer capability was not admitted",
-                entity_id=self.timeline_id,
-            )
-        audio = audio_contributions[0]
+        contents = tuple(
+            self._audio_content(audio, at, remaining)
+            for audio in audio_contributions
+        )
+        if len(contents) == 1:
+            return contents[0]
+        return ResolvedPreviewAudioMix(
+            timeline_id=self.timeline_id,
+            timeline_range=remaining,
+            contributions=contents,
+        )
+
+    def _audio_content(
+        self,
+        audio: ProgramAudioSpan,
+        at: Time,
+        remaining: TimeRange,
+    ) -> ResolvedPreviewAudioContent:
         if not isinstance(audio, ProgramAudioSpan):
             raise TypeError("Preview Program audio contribution has an unsupported value")
         dependency = self._dependency(audio.source)

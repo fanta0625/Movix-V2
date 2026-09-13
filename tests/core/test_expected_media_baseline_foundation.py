@@ -103,6 +103,7 @@ def test_values_are_frozen_slotted_and_have_contract_field_order() -> None:
         "coded_height_pixels",
         "pixel_aspect_ratio",
         "sample_rate",
+        "channel_count",
     )
     assert tuple(field.name for field in fields(ExpectedMediaBaseline)) == (
         "signature_kind",

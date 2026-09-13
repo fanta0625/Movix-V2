@@ -555,6 +555,7 @@ def _adapt_stream(stream: object) -> PhysicalStreamSignature:
             coded_height_pixels=None,
             pixel_aspect_ratio=None,
             sample_rate=stream.sample_rate,
+            channel_count=stream.channel_count,
         )
     raise _baseline_probe_error("probe contains an unsupported stream value")
 

@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；多贡献仍在consumer final preflight阻塞，mixer DSP与完整Audio Product不属于本批。
+- 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover；§14已实现共享多贡献mixer，Preview与Export在同一算法上执行完整有序audio contributions。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；完整Audio Product、meter、level/pan与正式GUI/声音验收不属于本批。
 - 公共导入路径：`movix.app` 的 preview audio policy，以及 `movix.media` 的纯 sample/time API。
 - 前置契约：当前Core/v0.4 Project Contract、`PROGRAM_SEMANTIC_EVALUATION_V0_1.md`、`PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md`与`MEDIA_PROBE_IMPORT_V0_1.md`。旧`TIMELINE_CORE_V0_2.md`及v0.1-v0.3格式只作Historical/Superseded背景。
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 3、5、9、17 节。
@@ -388,4 +388,84 @@ Core `presentation_offset`继续是Asset内的声明事实，但其与物理obse
 
 ### 13.5 当前实施与剩余停止线
 
-Program最终DTO、Preview/Export consumer、shared preflight和source-independent decoder request/backend已在同一破坏性cutover完成：`PyAVAudioDecodeRequest`只接收批准的Audio binding、物理首PTS、source sample rate及既有时间范围，`DecodedAudioSegment`不再携带关联video事实。当前剩余停止线是多贡献mixer实现与正式产品/GUI验收；在此之前不得从preflight绕过`AUDIO_CONTRIBUTION_MIX`启动decoder。
+Program最终DTO、Preview/Export consumer、shared preflight和source-independent decoder request/backend已在同一破坏性cutover完成：`PyAVAudioDecodeRequest`只接收批准的Audio binding、物理首PTS、source sample rate及既有时间范围，`DecodedAudioSegment`不再携带关联video事实。多贡献mixer已由§14在同一`movix.media` owner内实现并接入Preview/Export；正式产品/GUI/物理声音验收仍是剩余停止线。
+
+## 14. Accepted后继：共享多贡献节目混音
+
+### 14.1 owner、公共API与依赖方向
+
+共享DSP owner为`movix.media.audio_mix`，从`movix.media`根公开：
+
+```text
+movix.program           贡献选择/顺序/source mapping（不改变）
+        ↓  有序 exact Audio contributions + capability
+movix.app Preview final realtime      movix.export final offline
+        ↓ READY                              ↓ READY
+movix.media.audio_mix   唯一求和/量化算法
+        ↓
+PyAVAudioDecodeRequest/decode_audio_with_pyav  每项exact Audio Stream解码/重采样
+```
+
+- `movix.media.audio_mix`只依赖`movix.core`、`movix.media`既有纯值与标准库；不依赖program/preflight/app/export/Qt。
+- Program继续拥有“哪些贡献、按什么顺序、各自source mapping”；mixer只执行已确定的贡献，不遍历Project、Timeline或`AVClipLink`，不重新解释mute/solo。
+- Preview与Export分别持有device/codec/scheduling/cancel/lifecycle；它们向同一`AudioMixRequest`提供同一`AudioOutputSpec`、同一Timeline range与各自贡献；不建立第二mixer实现。
+- mix不写Project、history、dirty、revision或内容EOS。
+
+公共名称：`AudioMixContribution`、`AudioMixRequest`、`MixedAudioChunk`、`mix_pcm_payloads()`、`decode_and_mix_audio()`、`bytes_per_output_frame()`。
+
+### 14.2 request与grid契约
+
+```python
+@dataclass(frozen=True, slots=True)
+class AudioMixContribution:
+    media_path: Path
+    source_range: TimeRange
+    binding: ContainerStreamBinding   # exact AUDIO
+    physical_first_presentation_time: Time
+    source_sample_rate: int
+
+@dataclass(frozen=True, slots=True)
+class AudioMixRequest:
+    timeline_range: TimeRange
+    output_spec: AudioOutputSpec
+    contributions: tuple[AudioMixContribution, ...]
+    block_target: Time = Time(1, 50)
+```
+
+- 每个`source_range`必须与`timeline_range`等长；source mapping由Program的affine规则在consumer侧算出后传入，mixer不再派生。
+- 每项贡献由既有`decode_audio_with_pyav()`用同一`timeline_range`、同一`output_spec`、各自`binding`/`physical_first_presentation_time`/`source_sample_rate`解码；输出frame ownership继续使用§6的绝对`Q_R(t)=ceil(t*R)` grid与§7 phase重基。
+- 贡献数量为0时返回同一grid上的规范静音`bytes`；1项时为该贡献的精确结果；2项及以上为其逐frame和。block边界只影响`DecodedPCMBlock`切分，不改变样本值。
+- 解码或求和任一步失败都使整个`decode_and_mix_audio()`以`MediaError`失败，不用零填充冒充成功。
+
+### 14.3 求和、headroom与量化政策
+
+- 每项贡献先由`decode_audio_with_pyav()`解码/重采样为**归一化`float32`**内部PCM（与consumer `AudioOutputSpec`同rate、同channel count）；内部不提前量化或削波。
+- 贡献在unity增益下于float64累加器中求和；不加入limiter、loudness normalization、内容相关自动增益或任何会改变节目集合的增益。因此单项的headroom（例如`1.5`）在与其他贡献相减前不会被截断，反相信号可以正确抵消。
+- 求和完成后只做一次`AudioOutputSpec`转换：整数格式按四舍五入（ties away from zero）后saturate到可表示范围（无整数回绕/溢出）；`UINT8`以128为静音中心；`FLOAT32`输出clamp到`[-1.0, 1.0]`，使不同设备采样格式下同一节目PCM一致。
+- 以上是静态、内容无关的最终full-scale饱和；它是产品可见政策，若要引入动态limiter或保留>1.0的float输出必须另走Product/Contract评审。
+- `mix_pcm_payloads()`是唯一kernel：输入N个归一化`float32` payload（同一window、同rate/channel count），输出目标`AudioOutputSpec`的混合payload；`()`为规范静音。
+
+### 14.4 实时/离线复用与能力
+
+- 语义与算法只实现一次（`decode_and_mix_audio()` + `mix_pcm_payloads()`）；Preview的`PyAVAudioDecoderAdapter`在worker线程调用，Export的PyAV backend在render循环调用，二者绝不各自实现求和。
+- `AUDIO_CONTRIBUTION_MIX`由Preview/Export各自final preflight evidence独立声明`SUPPORTED`；任一端backend缺失或依赖不可用时由自身preflight`BLOCKED`。当前两端evidence：Preview `movix.qt.pyav-preview.v0.1`、Export `movix.export.pyav.v0.1`；两者都在构建evidence时检查PyAV实际可用（`importlib.util.find_spec`），缺依赖时不再宣称支持。
+- 当前可证明范围：任意source sample rate的重采样到consumer`AudioOutputSpec`、`UINT8/INT16/INT32/FLOAT32`输出、mono/stereo source layout、任意贡献数量与任意block切分。
+- **已知/未知layout启动前阻塞**：observed AUDIO `PhysicalStreamSignature.channel_count`为已知值且不在`SUPPORTED_AUDIO_CHANNEL_COUNTS`（mono/stereo）内时，shared preflight以`media_audio_layout_unsupported`在启动前`BLOCKED`；显式`null`（未知）时以`media_audio_layout_unknown`同样在启动前`BLOCKED`（`RECHECK_MEDIA`恢复）。两者都不创建coordinator/decoder/job，不取前两声道、不fallback。`channel_count`是owner-issued media evidence（Core expected baseline与`movix.media` observation共同拥有），不是Program mix intent；JSON必须包含该键，缺字段由codec拒绝。
+- 贡献顺序来自Program规范tuple；求和按该顺序逐样本进行，结果对同一冻结输入与同一block/输出spec可重复。
+
+### 14.5 失败、取消与资源
+
+| 情况 | 结果 |
+| --- | --- |
+| 任一贡献decode/resample/PTS/内容不足失败 | 整个chunk以`MediaError`失败；不填零、不静默丢弃、不播其余贡献 |
+| `AudioDecodeCancelled` | 协作取消，不映射为媒体失败，不产生Project/history/dirty |
+| 贡献duration与Timeline range不等长，或payload长度与window不符 | `media_audio_mix_invalid` |
+| 零贡献 | 同一grid的规范静音，不创建decoder |
+| 容器/decoder | 每项`decode_audio_with_pyav()`在`finally`关闭container；mixer不缓存decoder或resampler |
+
+### 14.6 验证入口
+
+- `tests/media/test_audio_mix.py`：0/1/2/3+贡献、求和非平均/非首项/非重复、**above-full-scale headroom在求和后保留**、反相抵消、最终整数饱和无回绕、float clamp、block切分无关、subrange与连续mix对齐、不同source sample rate、真实float WAV 1.5+(-0.75)回归、取消、失败不补零。
+- `tests/app/test_preview_audio.py`、`tests/media/test_independent_audio_product_fixtures.py`：Preview解析出有序mix、final preflight READY，以及已知>2声道observed layout启动前`media_audio_layout_unsupported`阻塞。
+- `tests/ui/test_qt_audio_playback.py`：真实PyAV worker、真实coordinator把多贡献混合为一个`PCMBuffered`并写入device port，且与独立逐项解码和相等。
+- `tests/export/test_pyav_export_backend.py`：Export对多贡献plan以同一mixer生成编码前PCM，并新增**两个可区分真实音源**的audio-only导出：解码最终MP4，用基于源包络的独立oracle检查两份贡献、时序窗口、时长与尾块误差（AAC有损容差）。
