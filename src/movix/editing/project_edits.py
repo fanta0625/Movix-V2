@@ -538,6 +538,57 @@ class SetTrackSyncLockEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SetClipMuteEdit:
+    """One persistent Clip-level audio mute change.
+
+    The target must be a MediaClip on an Audio Track; a linked clip is
+    addressed by its own exact ID, so the caller resolves the audio member.
+    """
+
+    clip_id: EntityId
+    muted: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "clip_id",
+            _require_entity_id(self.clip_id, field_name="clip_id"),
+        )
+        if not isinstance(self.muted, bool):
+            raise TypeError("muted must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackMuteEdit:
+    track_id: EntityId
+    muted: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.muted, bool):
+            raise TypeError("muted must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackSoloEdit:
+    track_id: EntityId
+    soloed: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.soloed, bool):
+            raise TypeError("soloed must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
 class AddSequenceMarkerEdit:
     """Create one Sequence-owned point marker."""
 
@@ -1063,6 +1114,9 @@ ProjectEditOperation: TypeAlias = (
     | RemoveTrackEdit
     | SetTrackLockEdit
     | SetTrackSyncLockEdit
+    | SetClipMuteEdit
+    | SetTrackMuteEdit
+    | SetTrackSoloEdit
     | AppendClipsEdit
     | InsertClipsEdit
     | OverwriteClipsEdit
@@ -1098,6 +1152,9 @@ _OPERATION_TYPES = (
     RemoveTrackEdit,
     SetTrackLockEdit,
     SetTrackSyncLockEdit,
+    SetClipMuteEdit,
+    SetTrackMuteEdit,
+    SetTrackSoloEdit,
     AppendClipsEdit,
     InsertClipsEdit,
     OverwriteClipsEdit,
@@ -1327,7 +1384,10 @@ def _apply_graph_operation(
     | AddTrackEdit
     | RemoveTrackEdit
     | SetTrackLockEdit
-    | SetTrackSyncLockEdit,
+    | SetTrackSyncLockEdit
+    | SetClipMuteEdit
+    | SetTrackMuteEdit
+    | SetTrackSoloEdit,
 ) -> None:
     timeline = candidate.timeline
     if isinstance(operation, ReorderTrackEdit):
@@ -1381,6 +1441,24 @@ def _apply_graph_operation(
         candidate.edit_timeline(timeline.id).set_track_sync_lock(
             operation.track_id,
             operation.sync_locked,
+        )
+        return
+    if isinstance(operation, SetClipMuteEdit):
+        candidate.edit_timeline(timeline.id).set_clip_mute(
+            operation.clip_id,
+            operation.muted,
+        )
+        return
+    if isinstance(operation, SetTrackMuteEdit):
+        candidate.edit_timeline(timeline.id).set_track_mute(
+            operation.track_id,
+            operation.muted,
+        )
+        return
+    if isinstance(operation, SetTrackSoloEdit):
+        candidate.edit_timeline(timeline.id).set_track_solo(
+            operation.track_id,
+            operation.soloed,
         )
         return
     if isinstance(operation, (MoveClipEdit, MoveClipsEdit)):
@@ -2242,5 +2320,7 @@ def _track_configuration(
         snapshot.kind,
         snapshot.locked,
         snapshot.sync_locked,
+        snapshot.muted,
+        snapshot.soloed,
         snapshot.metadata,
     )

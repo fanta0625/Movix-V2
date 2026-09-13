@@ -399,12 +399,16 @@ def test_v04_round_trip_persists_renamed_track_without_schema_fields(
         "kind",
         "locked",
         "sync_locked",
+        "muted",
+        "soloed",
         "metadata",
         "items",
     }
     assert encoded_track["name"] == "Primary V"
     assert encoded_track["locked"] is False
     assert encoded_track["sync_locked"] is True
+    assert encoded_track["muted"] is False
+    assert encoded_track["soloed"] is False
 
     restored = target_project_from_v04_bytes(
         target_project_to_v04_bytes(project, target_context=context),

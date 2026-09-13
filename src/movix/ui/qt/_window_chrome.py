@@ -174,7 +174,7 @@ class _WindowTitleBar(QFrame):
         ):
             self._file_menu.addAction(actions[key])
         self._edit_menu = self._product_menu.addMenu(self.tr("&Edit"))
-        for key in ("undo", "redo", "delete", "split", "unlink"):
+        for key in ("undo", "redo", "delete", "split", "unlink", "mute_audio"):
             self._edit_menu.addAction(actions[key])
         self._product_menu.addSeparator()
         self._product_menu.addAction(actions["diagnostics"])

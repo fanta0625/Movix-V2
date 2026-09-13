@@ -39,7 +39,10 @@ from movix.editing.project_edits import (
     RippleTrimClipEndEdit,
     RippleTrimClipStartEdit,
     RollTrimEdit,
+    SetClipMuteEdit,
     SetTrackLockEdit,
+    SetTrackMuteEdit,
+    SetTrackSoloEdit,
     SetTrackSyncLockEdit,
     SlideClipEdit,
     SlipClipEdit,
@@ -1092,6 +1095,54 @@ class TimelineEditCoordinator:
             SetTrackLockEdit(track_id=track_id, locked=locked),
             name="Set track lock",
             impact_summary=(track_id,),
+            expected=expected,
+        )
+
+    def set_track_mute(
+        self,
+        track_id: EntityId,
+        muted: bool,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if not isinstance(muted, bool):
+            raise TypeError("muted must be a bool")
+        return self.execute(
+            SetTrackMuteEdit(track_id=track_id, muted=muted),
+            name="Set track mute",
+            impact_summary=(track_id,),
+            expected=expected,
+        )
+
+    def set_track_solo(
+        self,
+        track_id: EntityId,
+        soloed: bool,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if not isinstance(soloed, bool):
+            raise TypeError("soloed must be a bool")
+        return self.execute(
+            SetTrackSoloEdit(track_id=track_id, soloed=soloed),
+            name="Set track solo",
+            impact_summary=(track_id,),
+            expected=expected,
+        )
+
+    def set_clip_mute(
+        self,
+        clip_id: EntityId,
+        muted: bool,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if not isinstance(muted, bool):
+            raise TypeError("muted must be a bool")
+        return self.execute(
+            SetClipMuteEdit(clip_id=clip_id, muted=muted),
+            name="Set clip mute",
+            impact_summary=(clip_id,),
             expected=expected,
         )
 

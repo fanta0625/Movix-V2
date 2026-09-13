@@ -38,6 +38,8 @@
           "kind": "subtitle",
           "locked": false,
           "sync_locked": true,
+          "muted": false,
+          "soloed": false,
           "metadata": {},
           "items": [
             {

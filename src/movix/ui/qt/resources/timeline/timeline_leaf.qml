@@ -120,9 +120,47 @@ Item {
             { label: qsTr("Add Audio Track"), action: "add_audio_track", enabled: true },
             { label: qsTr("Delete Track"), action: "delete_track", enabled: true }
         ]
+        if (track.trackKind === "audio") {
+            rows.push({
+                label: track.muted
+                    ? qsTr("Unmute Track")
+                    : qsTr("Mute Track"),
+                action: "toggle_mute",
+                enabled: true
+            })
+            rows.push({
+                label: track.soloed
+                    ? qsTr("Unsolo Track")
+                    : qsTr("Solo Track"),
+                action: "toggle_solo",
+                enabled: true
+            })
+        }
         if (track.companionAudioTracks) {
             for (var i = 0; i < track.companionAudioTracks.length; i++) {
                 var cat = track.companionAudioTracks[i]
+                rows.push({
+                    label: cat.muted
+                        ? (qsTr("Unmute audio track") + " (" + cat.name + ")")
+                        : (qsTr("Mute audio track") + " (" + cat.name + ")"),
+                    action: "toggle_audio_mute:" + cat.visualKey,
+                    enabled: true
+                })
+                rows.push({
+                    label: cat.soloed
+                        ? (qsTr("Unsolo audio track") + " (" + cat.name + ")")
+                        : (qsTr("Solo audio track") + " (" + cat.name + ")"),
+                    action: "toggle_audio_solo:" + cat.visualKey,
+                    enabled: true
+                })
+                if (cat.soloFiltered === true) {
+                    rows.push({
+                        label: qsTr("Filtered by another track solo")
+                            + " (" + cat.name + ")",
+                        action: "companion_filtered:" + cat.visualKey,
+                        enabled: false
+                    })
+                }
                 rows.push({
                     label: cat.locked
                         ? (qsTr("Unlock audio track") + " (" + cat.name + ")")
@@ -777,6 +815,17 @@ Item {
                         font.pixelSize: 9
                     }
 
+                    Text {
+                        objectName: "timelineCardMuted-" + modelData.visualKey
+                        visible: modelData.muted === true
+                        x: 8
+                        y: 34
+                        text: qsTr("MUTED")
+                        color: root.themeColor("error")
+                        font.pixelSize: 9
+                        font.bold: true
+                    }
+
                     Repeater {
                         model: modelData.resourceVisuals
                         delegate: Rectangle {
@@ -994,7 +1043,10 @@ Item {
                                 width: modelData.hasCompanionAudio
                                     ? 38
                                     : Math.max(1, parent.width - 44)
-                                height: 20
+                                height: modelData.trackKind === "audio"
+                                    && !modelData.hasCompanionAudio
+                                    ? 18
+                                    : 20
                                 text: root.localizedProjectionLabel(
                                     modelData.label
                                 )
@@ -1023,6 +1075,96 @@ Item {
                                 font.pixelSize: 9
                                 elide: Text.ElideRight
                                 verticalAlignment: Text.AlignVCenter
+                            }
+
+                            Text {
+                                objectName: "timelineTrackMuteIndicator-"
+                                    + modelData.visualKey
+                                visible: modelData.trackKind === "audio"
+                                    && modelData.muted === true
+                                x: 8
+                                y: 25
+                                width: 12
+                                height: 11
+                                text: qsTr("M")
+                                color: root.themeColor("error")
+                                font.pixelSize: 11
+                                font.bold: true
+                                verticalAlignment: Text.AlignVCenter
+                                Accessible.name: qsTr("Audio track muted")
+                                Accessible.role: Accessible.StaticText
+                            }
+
+                            Text {
+                                objectName: "timelineTrackSoloIndicator-"
+                                    + modelData.visualKey
+                                visible: modelData.trackKind === "audio"
+                                    && modelData.soloed === true
+                                x: 22
+                                y: 25
+                                width: 12
+                                height: 11
+                                text: qsTr("S")
+                                color: root.themeColor("success")
+                                font.pixelSize: 11
+                                font.bold: true
+                                verticalAlignment: Text.AlignVCenter
+                                Accessible.name: qsTr("Audio track soloed")
+                                Accessible.role: Accessible.StaticText
+                            }
+
+                            Text {
+                                objectName: "timelineTrackSoloFilteredIndicator-"
+                                    + modelData.visualKey
+                                visible: modelData.trackKind === "audio"
+                                    && modelData.audioSoloFiltered === true
+                                x: 38
+                                y: 25
+                                width: Math.max(1, parent.width - 74)
+                                height: 11
+                                text: qsTr("filtered")
+                                color: root.themeColor("text_secondary")
+                                font.pixelSize: 9
+                                elide: Text.ElideRight
+                                verticalAlignment: Text.AlignVCenter
+                                Accessible.name: qsTr("Filtered by another track solo")
+                                Accessible.role: Accessible.StaticText
+                            }
+
+                            Text {
+                                objectName: "timelineTrackAudioMuteIndicator-"
+                                    + modelData.visualKey
+                                visible: modelData.hasCompanionAudio === true
+                                    && modelData.companionAudioMuted === true
+                                x: 25
+                                y: 35
+                                width: 10
+                                height: 20
+                                text: qsTr("M")
+                                color: root.themeColor("error")
+                                font.pixelSize: 10
+                                font.bold: true
+                                verticalAlignment: Text.AlignVCenter
+                                Accessible.name: qsTr("Companion audio track muted")
+                                Accessible.role: Accessible.StaticText
+                            }
+
+                            Text {
+                                objectName: "timelineTrackAudioSoloIndicator-"
+                                    + modelData.visualKey
+                                visible: modelData.hasCompanionAudio === true
+                                    && modelData.companionAudioSoloed === true
+                                x: 36
+                                y: 35
+                                width: 10
+                                height: 20
+                                text: qsTr("S")
+                                color: root.themeColor("success")
+                                font.pixelSize: 10
+                                font.bold: true
+                                verticalAlignment: Text.AlignVCenter
+                                Accessible.name: qsTr("Companion audio track soloed")
+                                Accessible.role: Accessible.StaticText
                             }
 
                             Rectangle {
@@ -1146,7 +1288,7 @@ Item {
                                 visible: modelData.hasCompanionAudio === true
                                 x: 8
                                 y: 35
-                                width: 36
+                                width: 16
                                 height: 20
                                 text: modelData.companionAudioLabel || ""
                                 color: root.themeColor("text_secondary")

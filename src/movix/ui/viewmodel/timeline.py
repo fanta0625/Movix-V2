@@ -30,6 +30,8 @@ class TrackView:
     height: int
     locked: bool
     sync_locked: bool
+    muted: bool = False
+    soloed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +52,7 @@ class ClipView:
     av_link_id: EntityId | None
     linked_partner_clip_id: EntityId | None
     is_linked: bool
+    muted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +126,8 @@ class TimelineViewModel:
                     height=resolved_track_height,
                     locked=track.locked,
                     sync_locked=track.sync_locked,
+                    muted=track.muted,
+                    soloed=track.soloed,
                 )
             )
             for item in track.items:
@@ -153,6 +158,7 @@ class TimelineViewModel:
                             None if linked is None else linked[1]
                         ),
                         is_linked=linked is not None,
+                        muted=isinstance(item, MediaClip) and item.muted,
                     )
                 )
 

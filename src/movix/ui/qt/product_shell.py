@@ -74,7 +74,10 @@ from movix.app import (
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
     SelectionSummary,
+    SetClipMuteCommandPayload,
     SetTrackLockCommandPayload,
+    SetTrackMuteCommandPayload,
+    SetTrackSoloCommandPayload,
     SetTrackSyncLockCommandPayload,
     TargetPatchBlocker,
     TargetPatchBlockerCode,
@@ -160,6 +163,7 @@ from ._workspace_layout import _WorkspaceLayout
 from movix.app.workspace_commands import (
     CommandReasonCode,
     _WorkspaceDiagnosticCorrelation,
+    _clip_mute_audio_targets,
     _workspace_caught_error_text,
     _workspace_owner_error_text,
     _workspace_user_error_text,
@@ -179,6 +183,16 @@ from movix.app.workspace_timeline_drag import (
     _WorkspaceTimelineDragBinding,
     _WorkspaceTimelineDragOwner,
 )
+
+
+def _timeline_clip_muted(project: object, clip_id: str) -> bool:
+    if project is None:
+        return False
+    try:
+        item = project.timeline.get_item(clip_id)
+    except CoreError:
+        return False
+    return bool(getattr(item, "muted", False))
 
 
 def _product_owner_error_text(error: object) -> str:
@@ -1429,6 +1443,13 @@ class WorkspaceWindow(QMainWindow):
                 self._unlink_current,
             ),
             (
+                "mute_audio",
+                CommandId.EDIT_SET_CLIP_MUTE,
+                self.tr("&Mute/Unmute Audio Clip"),
+                QKeySequence(),
+                self._toggle_clip_mute_current,
+            ),
+            (
                 "delete",
                 CommandId.EDIT_DELETE,
                 self.tr("&Delete"),
@@ -1502,6 +1523,7 @@ class WorkspaceWindow(QMainWindow):
                 CommandId.EDIT_DELETE,
                 CommandId.EDIT_SPLIT,
                 CommandId.EDIT_UNLINK,
+                CommandId.EDIT_SET_CLIP_MUTE,
             }:
                 action.setAutoRepeat(False)
             action.setProperty("movixCommandId", command_id.value)
@@ -2799,6 +2821,8 @@ class WorkspaceWindow(QMainWindow):
                     CommandId.EDIT_REMOVE_TRACK,
                     CommandId.EDIT_SET_TRACK_LOCK,
                     CommandId.EDIT_SET_TRACK_SYNC_LOCK,
+                    CommandId.EDIT_SET_TRACK_MUTE,
+                    CommandId.EDIT_SET_TRACK_SOLO,
                 }
                 else _timeline_command_rejection_code(result)
             )
@@ -4004,6 +4028,16 @@ class WorkspaceWindow(QMainWindow):
             _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
         ):
             command_id = CommandId.EDIT_SET_TRACK_SYNC_LOCK
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_MUTE,
+            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
+        ):
+            command_id = CommandId.EDIT_SET_TRACK_MUTE
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_SOLO,
+            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
+        ):
+            command_id = CommandId.EDIT_SET_TRACK_SOLO
         else:
             return None
         self._publish_qt_interaction()
@@ -4084,6 +4118,22 @@ class WorkspaceWindow(QMainWindow):
                 intent.track_id,
                 not intent.sync_locked,
             )
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_MUTE,
+            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
+        ):
+            payload = SetTrackMuteCommandPayload(
+                intent.track_id,
+                not intent.muted,
+            )
+        elif intent.action in (
+            _TrackHeaderAction.TOGGLE_SOLO,
+            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
+        ):
+            payload = SetTrackSoloCommandPayload(
+                intent.track_id,
+                not intent.soloed,
+            )
         else:
             return None
 
@@ -4126,6 +4176,32 @@ class WorkspaceWindow(QMainWindow):
                 self.tr("Track sync lock enabled")
                 if not intent.sync_locked
                 else self.tr("Track sync lock disabled"),
+                5_000,
+            )
+        elif (
+            intent.action in (
+                _TrackHeaderAction.TOGGLE_MUTE,
+                _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
+            )
+            and result.status is CommandResultStatus.EXECUTED
+        ):
+            self.statusBar().showMessage(
+                self.tr("Track muted")
+                if not intent.muted
+                else self.tr("Track unmuted"),
+                5_000,
+            )
+        elif (
+            intent.action in (
+                _TrackHeaderAction.TOGGLE_SOLO,
+                _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
+            )
+            and result.status is CommandResultStatus.EXECUTED
+        ):
+            self.statusBar().showMessage(
+                self.tr("Track soloed")
+                if not intent.soloed
+                else self.tr("Track solo cleared"),
                 5_000,
             )
         if (
@@ -4207,6 +4283,54 @@ class WorkspaceWindow(QMainWindow):
         return None if runtime is None else self._dispatch_timeline_command(
             runtime, CommandId.EDIT_UNLINK, None
         )
+
+    def _toggle_clip_mute_current(self) -> WorkspaceCommandResult | None:
+        """Unified Clip mute toggle for the current Audio Clip scope."""
+        runtime = self._current_runtime()
+        if runtime is None:
+            return None
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+        try:
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            return None
+        if projection is None or projection.interaction.timeline_drag_active:
+            return None
+        project = projection.session.project
+        targets = _clip_mute_audio_targets(project, projection.interaction.selection)
+        if not targets:
+            return None
+        muted = not all(_timeline_clip_muted(project, clip_id) for clip_id in targets)
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-clip-mute-command-{uuid4().hex}",
+                CommandId.EDIT_SET_CLIP_MUTE,
+                snapshot.workspace_revision,
+                target=target,
+                payload=SetClipMuteCommandPayload(muted),
+            )
+        )
+        self._accept_command_result(result)
+        if result.status is CommandResultStatus.EXECUTED:
+            self.statusBar().showMessage(
+                self.tr("Audio clip muted")
+                if muted
+                else self.tr("Audio clip unmuted"),
+                5_000,
+            )
+        return result
 
     def _split_current_at_playhead(self) -> WorkspaceCommandResult | None:
         runtime = self._current_runtime()

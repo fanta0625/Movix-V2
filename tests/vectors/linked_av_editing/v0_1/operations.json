@@ -103,6 +103,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -132,6 +134,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -146,6 +149,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -175,6 +180,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -189,6 +195,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": []
             },
@@ -198,6 +206,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": []
             }
@@ -323,6 +333,8 @@
                 "kind": "video",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": []
               },
@@ -332,6 +344,8 @@
                 "kind": "audio",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": []
               },
@@ -341,6 +355,8 @@
                 "kind": "video",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -370,6 +386,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "picture"
@@ -384,6 +401,8 @@
                 "kind": "audio",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -413,6 +432,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "original"
@@ -530,6 +550,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -559,6 +581,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -573,6 +596,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -602,6 +627,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -725,6 +751,8 @@
                 "kind": "video",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -754,6 +782,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "picture"
@@ -768,6 +797,8 @@
                 "kind": "audio",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -797,6 +828,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "original"
@@ -909,6 +941,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -938,6 +972,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -952,6 +987,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -981,6 +1018,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -1099,6 +1137,8 @@
                 "kind": "video",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -1128,6 +1168,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "picture"
@@ -1142,6 +1183,8 @@
                 "kind": "audio",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -1171,6 +1214,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "original"
@@ -1288,6 +1332,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -1317,6 +1363,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -1331,6 +1378,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -1360,6 +1409,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -1488,6 +1538,8 @@
                 "kind": "video",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -1517,6 +1569,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "picture"
@@ -1550,6 +1603,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "picture"
@@ -1564,6 +1618,8 @@
                 "kind": "audio",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -1593,6 +1649,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "original"
@@ -1626,6 +1683,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "original"
@@ -1753,6 +1811,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -1782,6 +1842,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -1815,6 +1876,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -1829,6 +1891,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -1858,6 +1922,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -1891,6 +1956,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -2021,6 +2087,8 @@
                 "kind": "video",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -2050,6 +2118,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "picture"
@@ -2064,6 +2133,8 @@
                 "kind": "audio",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": [
                   {
@@ -2093,6 +2164,7 @@
                       }
                     },
                     "conform": "none",
+                    "muted": false,
                     "metadata": {
                       "movix.test": {
                         "role": "original"
@@ -2205,6 +2277,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -2234,6 +2308,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -2248,6 +2323,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -2277,6 +2354,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -2391,6 +2469,8 @@
                 "kind": "video",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": []
               },
@@ -2400,6 +2480,8 @@
                 "kind": "audio",
                 "locked": false,
                 "sync_locked": true,
+                "muted": false,
+                "soloed": false,
                 "metadata": {},
                 "items": []
               }
@@ -2506,6 +2588,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -2535,6 +2619,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -2568,6 +2653,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {}
                 }
               ]
@@ -2578,6 +2664,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -2607,6 +2695,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -2730,6 +2819,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -2759,6 +2850,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -2773,6 +2865,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -2802,6 +2896,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -2935,6 +3030,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -2964,6 +3061,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -2978,6 +3076,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -3007,6 +3107,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -3130,6 +3231,8 @@
               "kind": "video",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -3159,6 +3262,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -3192,6 +3296,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "picture"
@@ -3206,6 +3311,8 @@
               "kind": "audio",
               "locked": false,
               "sync_locked": true,
+              "muted": false,
+              "soloed": false,
               "metadata": {},
               "items": [
                 {
@@ -3235,6 +3342,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"
@@ -3268,6 +3376,7 @@
                     }
                   },
                   "conform": "none",
+                  "muted": false,
                   "metadata": {
                     "movix.test": {
                       "role": "original"

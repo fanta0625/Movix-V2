@@ -233,6 +233,10 @@ class _TrackHeaderAction(str, Enum):
     TOGGLE_SYNC_LOCK = "toggle_sync_lock"
     TOGGLE_AUDIO_LOCK = "toggle_audio_lock"
     TOGGLE_AUDIO_SYNC_LOCK = "toggle_audio_sync_lock"
+    TOGGLE_MUTE = "toggle_mute"
+    TOGGLE_SOLO = "toggle_solo"
+    TOGGLE_AUDIO_MUTE = "toggle_audio_mute"
+    TOGGLE_AUDIO_SOLO = "toggle_audio_solo"
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,6 +394,8 @@ class _TrackHeaderIntent:
     locked: bool
     sync_locked: bool
     envelope: _TimelineRenderEnvelope
+    muted: bool = False
+    soloed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -787,12 +793,18 @@ class _TimelineQuickAdapter(QWidget):
             _TrackHeaderAction.TOGGLE_SYNC_LOCK: None,
             _TrackHeaderAction.TOGGLE_AUDIO_LOCK: None,
             _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK: None,
+            _TrackHeaderAction.TOGGLE_MUTE: None,
+            _TrackHeaderAction.TOGGLE_SOLO: None,
+            _TrackHeaderAction.TOGGLE_AUDIO_MUTE: None,
+            _TrackHeaderAction.TOGGLE_AUDIO_SOLO: None,
         }[action]
         if action in (_TrackHeaderAction.MOVE_UP, _TrackHeaderAction.MOVE_DOWN) and target_ordinal is None:
             return
         if action in (
             _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
             _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
+            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
         ):
             if not target.companion_audio_tracks:
                 return
@@ -824,6 +836,8 @@ class _TimelineQuickAdapter(QWidget):
                     locked=companion.locked,
                     sync_locked=companion.sync_locked,
                     envelope=envelope,
+                    muted=companion.muted,
+                    soloed=companion.soloed,
                 )
             )
             return
@@ -838,6 +852,8 @@ class _TimelineQuickAdapter(QWidget):
                 locked=target.locked,
                 sync_locked=target.sync_locked,
                 envelope=envelope,
+                muted=target.muted,
+                soloed=target.soloed,
             )
         )
 
@@ -858,6 +874,8 @@ class _TimelineQuickAdapter(QWidget):
         if intent.action in (
             _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
             _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
+            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
+            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
         ):
             companion = next(
                 (
@@ -874,12 +892,16 @@ class _TimelineQuickAdapter(QWidget):
                 companion.name == intent.current_name
                 and companion.locked == intent.locked
                 and companion.sync_locked == intent.sync_locked
+                and companion.muted == intent.muted
+                and companion.soloed == intent.soloed
             )
         return (
             target.track_id == intent.track_id
             and target.name == intent.current_name
             and target.locked == intent.locked
             and target.sync_locked == intent.sync_locked
+            and target.muted == intent.muted
+            and target.soloed == intent.soloed
             and (
                 intent.action in (
                     _TrackHeaderAction.RENAME,
@@ -888,6 +910,8 @@ class _TimelineQuickAdapter(QWidget):
                     _TrackHeaderAction.DELETE_TRACK,
                     _TrackHeaderAction.TOGGLE_LOCK,
                     _TrackHeaderAction.TOGGLE_SYNC_LOCK,
+                    _TrackHeaderAction.TOGGLE_MUTE,
+                    _TrackHeaderAction.TOGGLE_SOLO,
                 )
                 or intent.target_ordinal
                 == {
@@ -6311,6 +6335,9 @@ def _qml_companion_audio_track(
         "name": track.name,
         "locked": track.locked,
         "syncLocked": track.sync_locked,
+        "muted": track.muted,
+        "soloed": track.soloed,
+        "soloFiltered": track.solo_filtered,
     }
 
 
@@ -6331,6 +6358,9 @@ def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
             "canMoveDown": track.can_move_down,
             "locked": track.locked,
             "syncLocked": track.sync_locked,
+            "muted": track.muted,
+            "soloed": track.soloed,
+            "audioSoloFiltered": track.audio_solo_filtered,
             "companionAudioTracks": [
                 _qml_companion_audio_track(cat)
                 for cat in track.companion_audio_tracks
@@ -6339,6 +6369,11 @@ def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
             "companionAudioLabel": track.companion_audio_label,
             "companionAudioLocked": track.companion_audio_locked,
             "companionAudioSyncLocked": track.companion_audio_sync_locked,
+            "companionAudioMuted": track.companion_audio_muted,
+            "companionAudioSoloed": track.companion_audio_soloed,
+            "companionAudioSoloFiltered": (
+                track.companion_audio_solo_filtered
+            ),
         }
     )
     return payload
@@ -6405,6 +6440,7 @@ def _qml_card(
         "themeToken": card.theme_token,
         "visualKey": card.visual_key,
         "linked": card.companion_visual_key is not None,
+        "muted": card.muted,
         "resourceVisuals": resource_visuals,
         "layerZ": card.z_order,
     }

@@ -461,11 +461,16 @@ def _select_audio_contributions_for_interval(
         raise RuntimeError("Program audio interval must stay within Program EOS")
 
     contributions: list[ProgramAudioSpan] = []
+    solo_active = _audio_solo_active(admission.project.timeline)
     for track in admission.project.timeline.tracks:
         if track.kind is not TrackKind.AUDIO:
             continue
+        if not _audio_track_is_audible(track, solo_active=solo_active):
+            continue
         for item in track.items:
             if not isinstance(item, MediaClip):
+                continue
+            if item.muted:
                 continue
             if (
                 item.timeline_range.start > timeline_range.start
@@ -514,11 +519,16 @@ def _select_instant_audio(
         return ()
 
     contributions: list[ProgramInstantAudio] = []
+    solo_active = _audio_solo_active(admission.project.timeline)
     for track in admission.project.timeline.tracks:
         if track.kind is not TrackKind.AUDIO:
             continue
+        if not _audio_track_is_audible(track, solo_active=solo_active):
+            continue
         for item in track.items:
             if not isinstance(item, MediaClip) or not item.timeline_range.contains(at):
+                continue
+            if item.muted:
                 continue
             asset = admission.project.get_asset(item.asset_id)
             stream = asset.get_stream(item.stream_id)
@@ -542,6 +552,34 @@ def _select_instant_audio(
                 )
             )
     return tuple(contributions)
+
+
+def _audio_solo_active(timeline: Timeline) -> bool:
+    """Return whether any Audio Track in the Sequence is soloed.
+
+    Solo scope is every Audio Track of the current Sequence, including empty
+    Tracks, and is not limited to the query range or visible lanes.
+    """
+
+    return any(
+        track.kind is TrackKind.AUDIO and track.soloed
+        for track in timeline.tracks
+    )
+
+
+def _audio_track_is_audible(track: Track, *, solo_active: bool) -> bool:
+    """Apply persistent Track mute/solo to one Audio Track.
+
+    Track mute always wins over solo; solo only filters when at least one
+    Audio Track is soloed. Both persistent flags stay untouched because this
+    is a derived Program view, never a Project mutation.
+    """
+
+    if track.muted:
+        return False
+    if solo_active and not track.soloed:
+        return False
+    return True
 
 
 def _program_source_key(

@@ -61,6 +61,7 @@ def _media_item(
             "duration": _seconds(duration),
         },
         "conform": "none",
+        "muted": False,
         "metadata": {},
     }
 
@@ -177,6 +178,8 @@ def _multi_companion_project_file(path: Path) -> Path:
                 "kind": "audio",
                 "locked": False,
                 "sync_locked": True,
+                "muted": False,
+                "soloed": False,
                 "metadata": {},
                 "items": [
                     _media_item(

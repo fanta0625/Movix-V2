@@ -410,6 +410,34 @@ No visible video; canonical silence</source>
         <translation>解除&amp;音画关联</translation>
     </message>
     <message>
+        <source>&amp;Mute/Unmute Audio Clip</source>
+        <translation>&amp;静音/取消静音音频片段</translation>
+    </message>
+    <message>
+        <source>Audio clip muted</source>
+        <translation>音频片段已静音</translation>
+    </message>
+    <message>
+        <source>Audio clip unmuted</source>
+        <translation>音频片段已取消静音</translation>
+    </message>
+    <message>
+        <source>Track muted</source>
+        <translation>轨道已静音</translation>
+    </message>
+    <message>
+        <source>Track unmuted</source>
+        <translation>轨道已取消静音</translation>
+    </message>
+    <message>
+        <source>Track soloed</source>
+        <translation>轨道已独奏</translation>
+    </message>
+    <message>
+        <source>Track solo cleared</source>
+        <translation>已取消轨道独奏</translation>
+    </message>
+    <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="800"/>
         <source>&amp;Delete</source>
         <translation>&amp;删除</translation>
@@ -1280,6 +1308,66 @@ No visible video; canonical silence</source>
     <message>
         <source>Delete Track</source>
         <translation>删除轨道</translation>
+    </message>
+    <message>
+        <source>Mute Track</source>
+        <translation>静音轨道</translation>
+    </message>
+    <message>
+        <source>Unmute Track</source>
+        <translation>取消轨道静音</translation>
+    </message>
+    <message>
+        <source>Solo Track</source>
+        <translation>独奏轨道</translation>
+    </message>
+    <message>
+        <source>Unsolo Track</source>
+        <translation>取消轨道独奏</translation>
+    </message>
+    <message>
+        <source>Mute audio track</source>
+        <translation>静音音频轨道</translation>
+    </message>
+    <message>
+        <source>Unmute audio track</source>
+        <translation>取消音频轨道静音</translation>
+    </message>
+    <message>
+        <source>Solo audio track</source>
+        <translation>独奏音频轨道</translation>
+    </message>
+    <message>
+        <source>Unsolo audio track</source>
+        <translation>取消音频轨道独奏</translation>
+    </message>
+    <message>
+        <source>MUTED</source>
+        <translation>已静音</translation>
+    </message>
+    <message>
+        <source>filtered</source>
+        <translation>已筛除</translation>
+    </message>
+    <message>
+        <source>Audio track muted</source>
+        <translation>音频轨道已静音</translation>
+    </message>
+    <message>
+        <source>Audio track soloed</source>
+        <translation>音频轨道已独奏</translation>
+    </message>
+    <message>
+        <source>Filtered by another track solo</source>
+        <translation>被其他轨道独奏筛除</translation>
+    </message>
+    <message>
+        <source>Companion audio track muted</source>
+        <translation>伴随音频轨道已静音</translation>
+    </message>
+    <message>
+        <source>Companion audio track soloed</source>
+        <translation>伴随音频轨道已独奏</translation>
     </message>
     <message>
         <source>Add Marker Here</source>

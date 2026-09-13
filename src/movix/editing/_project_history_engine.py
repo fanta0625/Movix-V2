@@ -10,6 +10,7 @@ from movix.core import (
     EntityId,
     ErrorCode,
     Track,
+    TrackKind,
 )
 from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
 from movix.core._target_project import _TargetProject
@@ -559,6 +560,8 @@ def _apply_timeline_track_structure(
                 metadata=t.thaw_metadata(),
                 locked=t.locked,
                 sync_locked=t.sync_locked,
+                muted=t.muted,
+                soloed=t.soloed,
             )
 
     track_ids_by_kind: dict[object, list[EntityId]] = {}
@@ -570,8 +573,12 @@ def _apply_timeline_track_structure(
 
     for t in target:
         editor.rename_track(t.track_id, t.name)
-        editor.set_track_lock(t.track_id, t.locked)
         editor.set_track_sync_lock(t.track_id, t.sync_locked)
+        if t.kind is TrackKind.AUDIO:
+            editor.set_track_lock(t.track_id, False)
+            editor.set_track_mute(t.track_id, t.muted)
+            editor.set_track_solo(t.track_id, t.soloed)
+        editor.set_track_lock(t.track_id, t.locked)
 
     current = tuple(
         TrackSnapshot.from_track(track, index)
@@ -733,6 +740,8 @@ def _apply_timeline_target(
                 metadata=track.metadata,
                 locked=track.locked,
                 sync_locked=track.sync_locked,
+                muted=track.muted,
+                soloed=track.soloed,
             )
             for track in without_links.tracks
         ),
@@ -744,8 +753,14 @@ def _apply_timeline_target(
     editor = project.edit_timeline(candidate.timeline.id)
     for track in target.tracks:
         editor.rename_track(track.track_id, track.name)
-        editor.set_track_lock(track.track_id, track.locked)
         editor.set_track_sync_lock(track.track_id, track.sync_locked)
+        if track.kind is TrackKind.AUDIO:
+            # Restore persistent Audio mix state before the final lock so a
+            # snapshot that is both locked and muted/soloed round-trips.
+            editor.set_track_lock(track.track_id, False)
+            editor.set_track_mute(track.track_id, track.muted)
+            editor.set_track_solo(track.track_id, track.soloed)
+        editor.set_track_lock(track.track_id, track.locked)
 
     for placed in target.clips:
         snapshot = placed.clip
@@ -774,6 +789,7 @@ def _apply_timeline_target(
                 conform=snapshot.conform,
                 clip_id=snapshot.clip_id,
                 metadata=metadata,
+                muted=snapshot.muted,
             )
         elif snapshot.clip_type == "text":
             if snapshot.text is None:

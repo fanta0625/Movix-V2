@@ -48,6 +48,8 @@ v0.4顶层字段完整、closed且自包含，不从v0.3继承runtime规则：
 
 `locked`与`sync_locked`是**必填JSON布尔**的持久Track控制状态，由`movix.core`唯一拥有；reader不提供缺省、兼容字段、fallback或第二reader。新建Track的Core默认值为`locked=False`、`sync_locked=True`。缺少、类型非bool或未知字段均以`ProjectFormatError`拒绝整个document。
 
+`muted`与`soloed`是**必填JSON布尔**的持久Track Audio mix控制状态；`items[]`中每个`type="media"`项也带**必填JSON布尔**`muted`。三者由`movix.core`唯一拥有：新建Track与Clip默认为`false`；Track `muted`/`soloed`只允许`kind="audio"`，非Audio Track取`true`时reader以`ProjectFormatError`拒绝；Audio Track `items[]`中`type="media"`项的`muted`表示Clip Audio mute，非Audio Track的Media Clip取`true`时同样拒绝。它们不改变Clip/Track identity、order、item membership、source/timeline range、binding、`conform`或link，也不进入metadata。
+
 v0.4 reader在发布Project前必须完整验证：
 
 - Project、Sequence、Timeline、Asset、Stream、Track、Clip、marker与link identity符合当前Core规则，所有引用命中exact实体且不得产生非法alias/duplicate；
@@ -151,3 +153,12 @@ Save As不复制、移动或重新定位媒体，也不改变Project semantic sn
 - Program audio contributions、Preview/Export execution DTO、mixer capability、physical first PTS observation、decoder request、meter、Diagnostics与runtime状态均不写入Project JSON。
 
 因此独立音频实现不需要v0.5、migration、兼容字段或第二writer。若未来专业mix引入新的持久节目意图，必须由其Product/Core/format设计单独接受，不能把本次派生Program DTO偷写进v0.4。
+
+## 10. Accepted持久Audio Mix控制
+
+用户可观察行为由[Audio / Mixing Requirements](../product/AUDIO_MIXING_REQUIREMENTS_V0_1.md) `AUD-REQ-028`–`AUD-REQ-043`拥有，本节的唯一职责是v0.4表示：
+
+- Track上新增必填布尔`muted`与`soloed`；Media Clip上新增必填布尔`muted`。
+- 默认全为`false`；`kind`不是`audio`的Track及其Media Clip不得取`true`，reader以`ProjectFormatError`拒绝而非静默重写。
+- Clip mute与Track mute/solo的持久意图只属于Core Project；它们不写入Program contribution、preflight evidence、Preview/Export job、meter或runtime状态。
+- Track lock阻止该轨上全部持久Audio mix mutation；writer仍按当前持久值输出，锁本身不隐式静音或改变任何`muted`/`soloed`。

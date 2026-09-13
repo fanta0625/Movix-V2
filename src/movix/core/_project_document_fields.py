@@ -120,6 +120,8 @@ def _track_document(track: Track) -> dict[str, JSONValue]:
         "kind": track.kind.value,
         "locked": track.locked,
         "sync_locked": track.sync_locked,
+        "muted": track.muted,
+        "soloed": track.soloed,
         "metadata": _metadata_document(track.metadata),
         "items": [_item_document(item) for item in track.items],
     }
@@ -136,6 +138,7 @@ def _item_document(item: MediaClip | TextClip) -> dict[str, JSONValue]:
             "source_range": _range_document(item.source_range),
             "timeline_range": _range_document(item.timeline_range),
             "conform": item.conform.value,
+            "muted": item.muted,
             "metadata": _metadata_document(item.metadata),
         }
     return {
@@ -346,7 +349,17 @@ def _parse_track_into(
     _require_closed_fields(
         data,
         path,
-        {"id", "name", "kind", "locked", "sync_locked", "metadata", "items"},
+        {
+            "id",
+            "name",
+            "kind",
+            "locked",
+            "sync_locked",
+            "muted",
+            "soloed",
+            "metadata",
+            "items",
+        },
     )
     track = editor.add_track(
         track_id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
@@ -362,6 +375,12 @@ def _parse_track_into(
         sync_locked=_boolean(
             _required(data, "sync_locked", f"{path}.sync_locked"),
             f"{path}.sync_locked",
+        ),
+        muted=_boolean(
+            _required(data, "muted", f"{path}.muted"), f"{path}.muted"
+        ),
+        soloed=_boolean(
+            _required(data, "soloed", f"{path}.soloed"), f"{path}.soloed"
         ),
         metadata=_parse_metadata(
             _required(data, "metadata", f"{path}.metadata"), f"{path}.metadata"
@@ -388,7 +407,7 @@ def _parse_item_into(
             path,
             {
                 "type", "id", "name", "asset_id", "stream_id", "source_range",
-                "timeline_range", "conform", "metadata",
+                "timeline_range", "conform", "muted", "metadata",
             },
         )
         editor.insert_media_clip(
@@ -418,6 +437,9 @@ def _parse_item_into(
             clip_id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
             metadata=_parse_metadata(
                 _required(data, "metadata", f"{path}.metadata"), f"{path}.metadata"
+            ),
+            muted=_boolean(
+                _required(data, "muted", f"{path}.muted"), f"{path}.muted"
             ),
         )
         expected_range = _parse_range(

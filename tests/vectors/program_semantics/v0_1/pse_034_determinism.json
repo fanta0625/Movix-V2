@@ -116,6 +116,8 @@
           "kind": "video",
           "locked": false,
           "sync_locked": true,
+          "muted": false,
+          "soloed": false,
           "metadata": {},
           "items": [
             {
@@ -145,6 +147,7 @@
                 }
               },
               "conform": "none",
+              "muted": false,
               "metadata": {}
             },
             {
@@ -174,6 +177,7 @@
                 }
               },
               "conform": "none",
+              "muted": false,
               "metadata": {}
             }
           ]

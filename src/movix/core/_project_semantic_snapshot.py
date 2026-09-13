@@ -185,6 +185,8 @@ def _track_document(track: Track) -> dict[str, JSONValue]:
         "kind": track.kind.value,
         "locked": track.locked,
         "sync_locked": track.sync_locked,
+        "muted": track.muted,
+        "soloed": track.soloed,
         "metadata": _metadata_document(track.metadata),
         "items": [_item_document(item) for item in track.items],
     }
@@ -201,6 +203,7 @@ def _item_document(item: MediaClip | TextClip) -> dict[str, JSONValue]:
             "source_range": _range_document(item.source_range),
             "timeline_range": _range_document(item.timeline_range),
             "conform": item.conform.value,
+            "muted": item.muted,
             "metadata": _metadata_document(item.metadata),
         }
     return {

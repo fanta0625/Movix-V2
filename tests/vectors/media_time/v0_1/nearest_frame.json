@@ -111,6 +111,8 @@
           "kind": "video",
           "locked": false,
           "sync_locked": true,
+          "muted": false,
+          "soloed": false,
           "metadata": {},
           "items": [
             {
@@ -140,6 +142,7 @@
                 }
               },
               "conform": "nearest_frame",
+              "muted": false,
               "metadata": {}
             },
             {
@@ -169,6 +172,7 @@
                 }
               },
               "conform": "nearest_frame",
+              "muted": false,
               "metadata": {}
             },
             {
@@ -198,6 +202,7 @@
                 }
               },
               "conform": "nearest_frame",
+              "muted": false,
               "metadata": {}
             },
             {
@@ -227,6 +232,7 @@
                 }
               },
               "conform": "nearest_frame",
+              "muted": false,
               "metadata": {}
             }
           ]

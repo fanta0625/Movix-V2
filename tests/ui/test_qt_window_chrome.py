@@ -283,7 +283,7 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
         ]
         assert [action.text() for action in chrome.edit_menu.actions()] == [
             window._actions[key].text()
-            for key in ("undo", "redo", "delete", "split", "unlink")
+            for key in ("undo", "redo", "delete", "split", "unlink", "mute_audio")
         ]
         for menu, keys in (
             (

@@ -1376,7 +1376,7 @@ Program Semantic Evaluation本身不存在需要保留的TBD、第二owner、兼
 对full、range和Time三类求值，视频继续按§8选择可选的top-visible `ProgramVideoSpan`/`ProgramInstantVideo`。音频独立执行以下规则：
 
 1. 在query scope内扫描全部Audio Track的合法Audio `MediaClip`，不先选择video，也不遍历`AVClipLink`。
-2. 当前节目时刻覆盖的每个合法、按当前Project节目控制仍可听的Audio Clip形成一项贡献；当前Core尚无mix控制字段时，每个覆盖时刻的Audio Clip均形成贡献。
+2. 当前节目时刻覆盖的每个合法、按当前Project节目控制仍可听的Audio Clip形成一项贡献。当前Project节目控制为持久Clip/Track `muted`与Track `soloed`：Clip mute只排除该Clip；Track mute排除整条Audio Track；任一Audio Track soloed时只保留solo Track。mute优先于solo，派生筛除不得写回其他Track。solo scope是本Sequence的全部Audio Track（含空Track），不受query范围、可见lane或linked显示压缩限制。未设置任何Audio mix控制时，每个覆盖时刻的Audio Clip均形成贡献。
 3. 每项贡献的source必须是该Clip引用Asset中的exact Audio Stream；source mapping固定为`clip.source_range.start + (program_time - clip.timeline_range.start)`，不借用video frame、video presentation offset或link identity。
 4. contribution tuple按Core `Timeline.tracks`的规范tuple顺序排列；同一Track内按规范item顺序，稳定tie-break为`timeline_range.start`后`clip_id`。同轨重叠仍由Core完整性规则拒绝，不能靠排序选择赢家。
 5. segment边界是query边界、video选择变化以及所有Audio Clip起止边界的有序并集。相邻segment只有在video、全部贡献identity与各自affine source mapping均连续时才能合并。

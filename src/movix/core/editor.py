@@ -309,6 +309,8 @@ class _TimelineEditorAlgorithms:
         metadata: Metadata | None = None,
         locked: bool = False,
         sync_locked: bool = True,
+        muted: bool = False,
+        soloed: bool = False,
     ) -> Track:
         timeline = self.timeline
         if index is None:
@@ -344,6 +346,8 @@ class _TimelineEditorAlgorithms:
             metadata=metadata,
             locked=locked,
             sync_locked=sync_locked,
+            muted=muted,
+            soloed=soloed,
         )
         tracks = list(timeline.tracks)
         tracks.insert(target_index, track)
@@ -419,6 +423,8 @@ class _TimelineEditorAlgorithms:
             metadata=track.metadata,
             locked=track.locked,
             sync_locked=track.sync_locked,
+            muted=track.muted,
+            soloed=track.soloed,
         )
         if renamed == track:
             return track
@@ -444,6 +450,8 @@ class _TimelineEditorAlgorithms:
             metadata=track.metadata,
             locked=locked,
             sync_locked=track.sync_locked,
+            muted=track.muted,
+            soloed=track.soloed,
         )
         self._commit_track_updates({track.id: updated})
         return updated
@@ -467,8 +475,120 @@ class _TimelineEditorAlgorithms:
             metadata=track.metadata,
             locked=track.locked,
             sync_locked=sync_locked,
+            muted=track.muted,
+            soloed=track.soloed,
         )
         self._commit_track_updates({track.id: updated})
+        return updated
+
+    def _require_audio_track_kind(self, track: Track, *, operation: str) -> None:
+        if track.kind is not TrackKind.AUDIO:
+            timeline = self.timeline
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Audio mix controls only apply to Audio Tracks",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"track_kind": track.kind.value, "operation": operation},
+            )
+
+    def _require_track_unlocked_for_mix(
+        self, track: Track, *, operation: str
+    ) -> None:
+        if track.locked:
+            timeline = self.timeline
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Locked Track cannot be edited",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"reason": "track_locked", "operation": operation},
+            )
+
+    def set_track_mute(self, track_id: EntityId, muted: bool) -> Track:
+        if not isinstance(muted, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track muted must be a boolean",
+                details={"muted": repr(muted)},
+            )
+        track = self.timeline.get_track(track_id)
+        self._require_audio_track_kind(track, operation="track_mute")
+        if track.muted == muted:
+            return track
+        self._require_track_unlocked_for_mix(track, operation="track_mute")
+        updated = Track(
+            id=track.id,
+            name=track.name,
+            kind=track.kind,
+            items=track.items,
+            metadata=track.metadata,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
+            muted=muted,
+            soloed=track.soloed,
+        )
+        self._commit_track_updates({track.id: updated})
+        return updated
+
+    def set_track_solo(self, track_id: EntityId, soloed: bool) -> Track:
+        if not isinstance(soloed, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track soloed must be a boolean",
+                details={"soloed": repr(soloed)},
+            )
+        track = self.timeline.get_track(track_id)
+        self._require_audio_track_kind(track, operation="track_solo")
+        if track.soloed == soloed:
+            return track
+        self._require_track_unlocked_for_mix(track, operation="track_solo")
+        updated = Track(
+            id=track.id,
+            name=track.name,
+            kind=track.kind,
+            items=track.items,
+            metadata=track.metadata,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
+            muted=track.muted,
+            soloed=soloed,
+        )
+        self._commit_track_updates({track.id: updated})
+        return updated
+
+    def set_clip_mute(self, clip_id: EntityId, muted: bool) -> MediaClip:
+        if not isinstance(muted, bool):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "MediaClip muted must be a boolean",
+                details={"muted": repr(muted)},
+            )
+        timeline, track, item = self._locate_item(clip_id)
+        if not isinstance(item, MediaClip):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Clip mute only applies to Audio Track Clips",
+                entity_id=item.id,
+                path=f"timelines.{timeline.id}.items.{item.id}",
+                details={"operation": "clip_mute"},
+            )
+        self._require_audio_track_kind(track, operation="clip_mute")
+        if item.muted == muted:
+            return item
+        self._require_track_unlocked_for_mix(track, operation="clip_mute")
+        updated = MediaClip(
+            id=item.id,
+            name=item.name,
+            asset_id=item.asset_id,
+            stream_id=item.stream_id,
+            source_range=item.source_range,
+            timeline_range=item.timeline_range,
+            conform=item.conform,
+            metadata=item.metadata,
+            muted=muted,
+        )
+        self._replace_item(track, item.id, (updated,))
         return updated
 
     def insert_media_clip(
@@ -483,6 +603,7 @@ class _TimelineEditorAlgorithms:
         conform: ConformPolicy = ConformPolicy.NONE,
         clip_id: EntityId | None = None,
         metadata: Metadata | None = None,
+        muted: bool = False,
     ) -> MediaClip:
         timeline = self.timeline
         track = timeline.get_track(track_id)
@@ -512,6 +633,7 @@ class _TimelineEditorAlgorithms:
             timeline_range=TimeRange(start=at, duration=source_range.duration),
             conform=conform,
             metadata=metadata,
+            muted=muted,
         )
         self._validate_media_clip(track, stream, clip)
         self._commit_item(track, clip)
@@ -3524,6 +3646,8 @@ class _TimelineEditorAlgorithms:
             metadata=track.metadata,
             locked=track.locked,
             sync_locked=track.sync_locked,
+            muted=track.muted,
+            soloed=track.soloed,
         )
         tracks = tuple(
             updated_track if value.id == track.id else value
@@ -3928,6 +4052,7 @@ class _TimelineEditorAlgorithms:
                 timeline_range=resolved_timeline_range,
                 conform=item.conform,
                 metadata=item.metadata,
+                muted=item.muted,
             )
         return TextClip(
             id=resolved_id,
@@ -3948,6 +4073,8 @@ class _TimelineEditorAlgorithms:
             metadata=track.metadata,
             locked=track.locked,
             sync_locked=track.sync_locked,
+            muted=track.muted,
+            soloed=track.soloed,
         )
 
     def _commit_track_updates(self, updates: dict[EntityId, Track]) -> Timeline:

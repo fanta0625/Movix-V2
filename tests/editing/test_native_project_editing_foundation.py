@@ -25,7 +25,10 @@ from movix.editing.project_edits import (
     RollTrimEdit,
     SlideClipEdit,
     SlipClipEdit,
+    SetClipMuteEdit,
     SetTrackLockEdit,
+    SetTrackMuteEdit,
+    SetTrackSoloEdit,
     SetTrackSyncLockEdit,
     SplitClipEdit,
     TrimClipEndEdit,
@@ -150,6 +153,12 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.SetTrackLockEdit is SetTrackLockEdit
     assert "SetTrackSyncLockEdit" in editing.__all__
     assert editing.SetTrackSyncLockEdit is SetTrackSyncLockEdit
+    assert "SetTrackMuteEdit" in editing.__all__
+    assert editing.SetTrackMuteEdit is SetTrackMuteEdit
+    assert "SetTrackSoloEdit" in editing.__all__
+    assert editing.SetTrackSoloEdit is SetTrackSoloEdit
+    assert "SetClipMuteEdit" in editing.__all__
+    assert editing.SetClipMuteEdit is SetClipMuteEdit
     assert "MoveClipsEdit" in editing.__all__
     assert editing.MoveClipsEdit is MoveClipsEdit
     assert "AppendClipsEdit" in editing.__all__
@@ -168,4 +177,4 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.SlideClipEdit is SlideClipEdit
     assert "UnlinkAVClipsEdit" in editing.__all__
     assert editing.UnlinkAVClipsEdit is UnlinkAVClipsEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 43
+    assert len(editing.__all__) == len(set(editing.__all__)) == 46

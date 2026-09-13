@@ -189,6 +189,91 @@ class TrackLockContractTests(TestCase):
                         **fields,
                     )
 
+    def test_audio_mute_and_solo_default_and_persist(self) -> None:
+        default = Track(id="track-a1", name="A1", kind=TrackKind.AUDIO)
+        self.assertFalse(default.muted)
+        self.assertFalse(default.soloed)
+
+        controlled = Track(
+            id="track-a1",
+            name="A1",
+            kind=TrackKind.AUDIO,
+            muted=True,
+            soloed=True,
+        )
+        self.assertTrue(controlled.muted)
+        self.assertTrue(controlled.soloed)
+        with self.assertRaises(FrozenInstanceError):
+            controlled.muted = False  # type: ignore[misc]
+
+    def test_non_audio_tracks_reject_mute_and_solo(self) -> None:
+        invalid_cases = (
+            {"kind": TrackKind.VIDEO, "muted": True},
+            {"kind": TrackKind.VIDEO, "soloed": True},
+            {"kind": TrackKind.SUBTITLE, "muted": True},
+            {"kind": TrackKind.SUBTITLE, "soloed": True},
+        )
+        for fields in invalid_cases:
+            with self.subTest(fields=fields):
+                with expect_core_error(self, ErrorCode.INVALID_TRACK):
+                    Track(  # type: ignore[arg-type]
+                        id="track-x",
+                        name="X",
+                        **fields,
+                    )
+
+    def test_track_rejects_non_boolean_mute_and_solo(self) -> None:
+        invalid_cases = (
+            {"muted": 1},
+            {"muted": None},
+            {"soloed": 0},
+            {"soloed": "true"},
+        )
+        for fields in invalid_cases:
+            with self.subTest(fields=fields):
+                with expect_core_error(self, ErrorCode.INVALID_TRACK):
+                    Track(  # type: ignore[arg-type]
+                        id="track-a1",
+                        name="A1",
+                        kind=TrackKind.AUDIO,
+                        **fields,
+                    )
+
+    def test_editor_audio_mix_setters_preserve_other_state_and_reject_locked(self) -> None:
+        editor = make_editor()
+        editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
+        editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
+
+        muted = editor.set_track_mute("track-a1", True)
+        self.assertTrue(muted.muted)
+        self.assertFalse(muted.soloed)
+        self.assertEqual(editor.timeline.get_track("track-a1").muted, True)
+
+        soloed = editor.set_track_solo("track-a1", True)
+        self.assertTrue(soloed.soloed)
+        self.assertTrue(soloed.muted)
+
+        with expect_core_error(self, ErrorCode.INVALID_TRACK):
+            editor.set_track_mute("track-a1", 1)  # type: ignore[arg-type]
+        with expect_core_error(self, ErrorCode.INVALID_TRACK):
+            editor.set_track_solo("track-a1", 0)  # type: ignore[arg-type]
+        with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
+            editor.set_track_mute("track-v1", True)
+        with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
+            editor.set_track_solo("track-v1", True)
+        # A false request on a non-Audio Track is still an illegal target, not
+        # a silent no-op.
+        with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
+            editor.set_track_mute("track-v1", False)
+        with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
+            editor.set_track_solo("track-v1", False)
+
+        editor.set_track_lock("track-a1", True)
+        with expect_core_error(self, ErrorCode.TRACK_LOCKED):
+            editor.set_track_mute("track-a1", False)
+        with expect_core_error(self, ErrorCode.TRACK_LOCKED):
+            editor.set_track_solo("track-a1", False)
+
     def test_editor_lock_setters_preserve_other_track_state(self) -> None:
         editor = make_editor()
         v1 = editor.add_track(

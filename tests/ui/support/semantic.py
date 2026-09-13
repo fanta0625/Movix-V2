@@ -938,6 +938,243 @@ class TimelineDriver(QtSemanticDriver):
                 return str(text).strip()
         return None
 
+    def _track_model_data(self, index: int) -> dict[str, Any]:
+        header = self._track_header(index)
+        model_data = header.property("modelData")
+        if not isinstance(model_data, dict):
+            raise AssertionError(
+                f"track {index} has no dict modelData: {model_data!r}"
+            )
+        return model_data
+
+    def toggle_track_mute(self, index: int) -> None:
+        self._open_track_menu(index)
+        self._click_track_action("toggle_mute")
+        self.process_events()
+
+    def toggle_track_solo(self, index: int) -> None:
+        self._open_track_menu(index)
+        self._click_track_action("toggle_solo")
+        self.process_events()
+
+    def track_mute_active(self, index: int) -> bool:
+        return bool(self._track_model_data(index).get("muted"))
+
+    def track_solo_active(self, index: int) -> bool:
+        return bool(self._track_model_data(index).get("soloed"))
+
+    def track_audio_solo_filtered(self, index: int) -> bool:
+        return bool(self._track_model_data(index).get("audioSoloFiltered"))
+
+    def track_mute_indicator_visible(self, index: int) -> bool:
+        from PySide6.QtQuick import QQuickItem
+
+        header = self._track_header(index)
+        prefix = "timelineTrackMuteIndicator-"
+        items = [
+            item
+            for item in header.findChildren(QQuickItem)
+            if item.objectName().startswith(prefix)
+        ]
+        return bool(items) and items[0].isVisible()
+
+    def track_solo_indicator_visible(self, index: int) -> bool:
+        from PySide6.QtQuick import QQuickItem
+
+        header = self._track_header(index)
+        prefix = "timelineTrackSoloIndicator-"
+        items = [
+            item
+            for item in header.findChildren(QQuickItem)
+            if item.objectName().startswith(prefix)
+        ]
+        return bool(items) and items[0].isVisible()
+
+    def track_header_indicator_geometry(
+        self, index: int
+    ) -> dict[str, tuple[float, float, float, float, bool]]:
+        """Return rendered rects for the label and audio state indicators."""
+        from PySide6.QtQuick import QQuickItem
+
+        header = self._track_header(index)
+        prefixes = (
+            ("timelineTrackHeaderLabel-", "label"),
+            ("timelineTrackMuteIndicator-", "mute"),
+            ("timelineTrackSoloIndicator-", "solo"),
+            ("timelineTrackSoloFilteredIndicator-", "filtered"),
+            ("timelineTrackAudioMuteIndicator-", "companionMute"),
+            ("timelineTrackAudioSoloIndicator-", "companionSolo"),
+            ("timelineTrackActions-", "menu"),
+        )
+        geometry: dict[str, tuple[float, float, float, float, bool]] = {}
+        for prefix, key in prefixes:
+            for item in header.findChildren(QQuickItem):
+                if item.objectName().startswith(prefix):
+                    geometry[key] = (
+                        float(item.x()),
+                        float(item.y()),
+                        float(item.width()),
+                        float(item.height()),
+                        bool(item.isVisible()),
+                    )
+                    break
+        return geometry
+
+    def _resolve_companion(self, index: int, companion_index, audio_track_id):
+        companions = self._track_model_data(index).get(
+            "companionAudioTracks", []
+        )
+        if audio_track_id is not None:
+            for companion in companions:
+                if (
+                    companion.get("trackId") == audio_track_id
+                    or companion.get("name") == audio_track_id
+                ):
+                    return companion
+            raise IndexError(
+                f"no companion audio track {audio_track_id!r} on track {index}"
+            )
+        if companion_index >= len(companions):
+            raise IndexError(
+                f"companion_index {companion_index} out of range "
+                f"({len(companions)})"
+            )
+        return companions[companion_index]
+
+    def toggle_track_audio_mute(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> None:
+        companion = self._resolve_companion(
+            index, companion_index, audio_track_id
+        )
+        self._open_track_menu(index)
+        self._click_track_action(
+            f"toggle_audio_mute:{companion['visualKey']}"
+        )
+        self.process_events()
+
+    def toggle_track_audio_solo(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> None:
+        companion = self._resolve_companion(
+            index, companion_index, audio_track_id
+        )
+        self._open_track_menu(index)
+        self._click_track_action(
+            f"toggle_audio_solo:{companion['visualKey']}"
+        )
+        self.process_events()
+
+    def track_audio_mute_active(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> bool:
+        companion = self._resolve_companion(
+            index, companion_index, audio_track_id
+        )
+        return bool(companion.get("muted"))
+
+    def track_audio_solo_active(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> bool:
+        companion = self._resolve_companion(
+            index, companion_index, audio_track_id
+        )
+        return bool(companion.get("soloed"))
+
+    def track_audio_solo_filtered_state(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> bool:
+        companion = self._resolve_companion(
+            index, companion_index, audio_track_id
+        )
+        return bool(companion.get("soloFiltered"))
+
+    def track_menu_audio_filtered_present(
+        self,
+        index: int,
+        companion_index: int = 0,
+        *,
+        audio_track_id: str | None = None,
+    ) -> bool:
+        """Open the track menu and report a per-companion filtered row."""
+        from PySide6.QtCore import QMetaObject, QObject, Qt
+
+        companion = self._resolve_companion(
+            index, companion_index, audio_track_id
+        )
+        target = (
+            "timelineTrackAction-companion_filtered:"
+            + str(companion["visualKey"])
+        )
+        self._open_track_menu(index)
+        try:
+            menu = self._quick_item("timelineTrackActionsMenu")
+            repeater = menu.findChild(QObject, "timelineTrackActionRows")
+            if repeater is None:
+                raise AssertionError(
+                    "track action menu has no action repeater"
+                )
+            count = repeater.property("count")
+            for item_index in range(count):
+                item = self._repeater_item(repeater, item_index)
+                if item is not None and item.objectName() == target:
+                    return True
+            return False
+        finally:
+            QMetaObject.invokeMethod(
+                self.qml_root,
+                "closeTrackActionMenu",
+                Qt.ConnectionType.DirectConnection,
+            )
+            self.process_events()
+
+    def toggle_clip_mute(self) -> None:
+        self.open_product_edit_menu()
+        self.click_edit_menu_action("mute_audio")
+        self.process_events()
+
+    def card_muted(self, clip_id: str) -> bool:
+        from PySide6.QtCore import QObject
+
+        visual_key = self.card_key_for_clip(clip_id)
+        repeater = self.qml_root.findChild(QObject, "timelineCards")
+        if repeater is None:
+            raise AssertionError("Timeline has no rendered card repeater")
+        count = repeater.property("count")
+        for index in range(count):
+            item = self._repeater_item(repeater, index)
+            if item is None:
+                continue
+            model_data = item.property("modelData")
+            if (
+                isinstance(model_data, dict)
+                and model_data.get("visualKey") == visual_key
+            ):
+                return bool(model_data.get("muted"))
+        raise AssertionError(
+            f"Timeline has no rendered card {visual_key!r}"
+        )
+
     def track_count(self) -> int:
         return len(self._track_headers())
 

@@ -5,7 +5,15 @@ from fractions import Fraction
 from typing import Final
 from uuid import uuid4
 
-from movix.core import EntityId, FrameRate, MarkerColor, SequenceMarker, Time, TimeRange
+from movix.core import (
+    EntityId,
+    FrameRate,
+    MarkerColor,
+    SequenceMarker,
+    Time,
+    TimeRange,
+    TrackKind,
+)
 
 from .time_mapping import pixel_x_to_time
 from .timeline import (
@@ -107,6 +115,9 @@ class _TimelineRenderCompanionAudioTrack:
     name: str
     locked: bool
     sync_locked: bool
+    muted: bool = False
+    soloed: bool = False
+    solo_filtered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +139,12 @@ class _TimelineRenderTrack:
     companion_audio_label: str = ""
     companion_audio_locked: bool = False
     companion_audio_sync_locked: bool = True
+    muted: bool = False
+    soloed: bool = False
+    audio_solo_filtered: bool = False
+    companion_audio_muted: bool = False
+    companion_audio_soloed: bool = False
+    companion_audio_solo_filtered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +158,8 @@ class _TimelineTrackTarget:
     locked: bool
     sync_locked: bool
     companion_audio_tracks: tuple[_TimelineRenderCompanionAudioTrack, ...] = ()
+    muted: bool = False
+    soloed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +183,7 @@ class _TimelineRenderClip:
     linked_card_key: str | None
     member_role: str
     z_order: int
+    muted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +226,7 @@ class _TimelineRenderCard:
     companion_role: str | None
     member_visual_keys: tuple[str, ...]
     z_order: int
+    muted: bool = False
 
     def __post_init__(self) -> None:
         _identity(self.visual_key, "card visual_key")
@@ -1103,6 +1124,10 @@ class _TimelineRenderProjection:
             ):
                 valid_link_ids.add(link_id)
 
+        solo_active = any(
+            track.kind is TrackKind.AUDIO and track.soloed
+            for track in view_model.tracks
+        )
         hidden_audio_tracks = {
             track.index
             for track in view_model.tracks
@@ -1213,6 +1238,8 @@ class _TimelineRenderProjection:
                         locked=at.locked,
                         sync_locked=at.sync_locked,
                         companion_audio_tracks=(),
+                        muted=at.muted,
+                        soloed=at.soloed,
                     )
                 )
                 companions.append(
@@ -1221,6 +1248,9 @@ class _TimelineRenderProjection:
                         name=at.name,
                         locked=at.locked,
                         sync_locked=at.sync_locked,
+                        muted=at.muted,
+                        soloed=at.soloed,
+                        solo_filtered=solo_active and not at.soloed,
                     )
                 )
             companion_tuple = tuple(companions)
@@ -1233,6 +1263,8 @@ class _TimelineRenderProjection:
                 locked=track.locked,
                 sync_locked=track.sync_locked,
                 companion_audio_tracks=companion_tuple,
+                muted=track.muted,
+                soloed=track.soloed,
             )
             self._track_targets_by_visual_key[visual_key] = target
             tracks.append(
@@ -1279,6 +1311,28 @@ class _TimelineRenderProjection:
                         True
                         if first_companion is None
                         else first_companion.sync_locked
+                    ),
+                    muted=track.muted,
+                    soloed=track.soloed,
+                    audio_solo_filtered=(
+                        track.kind is TrackKind.AUDIO
+                        and solo_active
+                        and not track.soloed
+                    ),
+                    companion_audio_muted=(
+                        False
+                        if first_companion is None
+                        else first_companion.muted
+                    ),
+                    companion_audio_soloed=(
+                        False
+                        if first_companion is None
+                        else first_companion.soloed
+                    ),
+                    companion_audio_solo_filtered=(
+                        first_companion is not None
+                        and solo_active
+                        and not first_companion.soloed
                     ),
                 )
             )
@@ -1344,6 +1398,7 @@ class _TimelineRenderProjection:
                 linked_card_key=linked_card_key,
                 member_role=member_role,
                 z_order=_CLIP_Z_ORDER,
+                muted=clip.muted,
             )
             clips.append(rendered_clip)
 
@@ -1376,6 +1431,7 @@ class _TimelineRenderProjection:
                     companion_role="audio",
                     member_visual_keys=(video.visual_key, audio.visual_key),
                     z_order=_CLIP_Z_ORDER,
+                    muted=audio.muted,
                 )
             )
             card_keys.add(video.visual_key)
@@ -1398,6 +1454,7 @@ class _TimelineRenderProjection:
                     companion_role=None,
                     member_visual_keys=(clip.visual_key,),
                     z_order=clip.z_order,
+                    muted=clip.muted,
                 )
             )
 

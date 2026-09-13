@@ -1,3 +1,4 @@
+from dataclasses import FrozenInstanceError
 from unittest import TestCase
 
 from movix.core import (
@@ -96,6 +97,46 @@ class MediaClipContractTests(TestCase):
         )
         metadata["movix.clip"]["labels"].append("changed")  # type: ignore[index,union-attr]
         self.assertEqual(clip.metadata["movix.clip"], {"labels": ["hero"]})
+
+
+    def test_media_clip_mute_defaults_and_validates_boolean(self) -> None:
+        clip = MediaClip(
+            id="clip-1",
+            name="Shot",
+            asset_id="asset-1",
+            stream_id="audio-0",
+            source_range=TimeRange(Time.seconds(0), Time.seconds(1)),
+            timeline_range=TimeRange(Time.seconds(0), Time.seconds(1)),
+            conform=ConformPolicy.NONE,
+        )
+        self.assertFalse(clip.muted)
+
+        muted = MediaClip(
+            id="clip-1",
+            name="Shot",
+            asset_id="asset-1",
+            stream_id="audio-0",
+            source_range=TimeRange(Time.seconds(0), Time.seconds(1)),
+            timeline_range=TimeRange(Time.seconds(0), Time.seconds(1)),
+            conform=ConformPolicy.NONE,
+            muted=True,
+        )
+        self.assertTrue(muted.muted)
+        with self.assertRaises(FrozenInstanceError):
+            muted.muted = False  # type: ignore[misc]
+        for invalid in (1, None, "true"):
+            with self.subTest(invalid=invalid):
+                with expect_core_error(self, ErrorCode.INVALID_CLIP):
+                    MediaClip(
+                        id="clip-1",
+                        name="Shot",
+                        asset_id="asset-1",
+                        stream_id="audio-0",
+                        source_range=TimeRange(Time.seconds(0), Time.seconds(1)),
+                        timeline_range=TimeRange(Time.seconds(0), Time.seconds(1)),
+                        conform=ConformPolicy.NONE,
+                        muted=invalid,  # type: ignore[arg-type]
+                    )
 
 
 class TextClipContractTests(TestCase):

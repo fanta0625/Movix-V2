@@ -14,6 +14,7 @@ from movix.core import (
     CoreError,
     EntityId,
     MarkerColor,
+    MediaClip,
     ProgramSettings,
     ProjectFormatError,
     Time,
@@ -32,6 +33,7 @@ from movix.editing import (
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
+    SetClipMuteEdit,
     SplitClipEdit,
     UnlinkAVClipsEdit,
 )
@@ -191,6 +193,9 @@ class CommandId(str, Enum):
     EDIT_REMOVE_TRACK = "edit.remove_track"
     EDIT_SET_TRACK_LOCK = "edit.set_track_lock"
     EDIT_SET_TRACK_SYNC_LOCK = "edit.set_track_sync_lock"
+    EDIT_SET_TRACK_MUTE = "edit.set_track_mute"
+    EDIT_SET_TRACK_SOLO = "edit.set_track_solo"
+    EDIT_SET_CLIP_MUTE = "edit.set_clip_mute"
     EDIT_ADD_MARKER = "edit.add_marker"
     EDIT_MOVE_MARKER = "edit.move_marker"
     EDIT_RENAME_MARKER = "edit.rename_marker"
@@ -696,6 +701,36 @@ class SetTrackSyncLockCommandPayload:
     def __post_init__(self) -> None:
         _identity(self.track_id, "track_id")
         _strict_bool(self.sync_locked, "sync_locked")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipMuteCommandPayload:
+    """Unified Clip mute value applied to the resolved Audio Clip scope."""
+
+    muted: bool
+
+    def __post_init__(self) -> None:
+        _strict_bool(self.muted, "muted")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackMuteCommandPayload:
+    track_id: EntityId
+    muted: bool
+
+    def __post_init__(self) -> None:
+        _identity(self.track_id, "track_id")
+        _strict_bool(self.muted, "muted")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackSoloCommandPayload:
+    track_id: EntityId
+    soloed: bool
+
+    def __post_init__(self) -> None:
+        _identity(self.track_id, "track_id")
+        _strict_bool(self.soloed, "soloed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1601,6 +1636,48 @@ _COMMAND_DEFINITIONS = (
         "project_edit",
     ),
     _definition(
+        CommandId.EDIT_SET_TRACK_MUTE,
+        _C,
+        None,
+        _LOCAL,
+        (SetTrackMuteCommandPayload,),
+        _NO_RESUME,
+        "editing.set_track_mute",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_TRACK_SOLO,
+        _C,
+        None,
+        _LOCAL,
+        (SetTrackSoloCommandPayload,),
+        _NO_RESUME,
+        "editing.set_track_solo",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_MUTE,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        (SetClipMuteCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_mute",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
         CommandId.EDIT_ADD_MARKER,
         _C,
         None,
@@ -1791,7 +1868,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 50
+    or len(_COMMAND_REGISTRY) != 53
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -2497,6 +2574,16 @@ class _WorkspaceCommandProjectionOwner:
                 # linked A/V pair, so the entry stays disabled instead of
                 # producing an empty history entry.
                 reason = CommandReasonCode.NOT_LINKED
+            elif command_id is CommandId.EDIT_SET_CLIP_MUTE and (
+                selection is None or not selection.selected_clip_ids
+            ):
+                reason = CommandReasonCode.NO_SELECTION
+            elif command_id is CommandId.EDIT_SET_CLIP_MUTE and (
+                _clip_mute_audio_targets(session.project, selection) is None
+            ):
+                # No selected object resolves to an Audio Clip, so the entry
+                # stays disabled instead of producing an empty history entry.
+                reason = CommandReasonCode.NO_SELECTION
             elif command_id is CommandId.VIEW_TIMELINE_FIT_SELECTION and (
                 selection is None or not selection.selected_clip_ids
             ):
@@ -3516,6 +3603,30 @@ class WorkspaceCommandRouter:
             ):
                 self._publish_unlink_selection(origin, request_or_reason)
             return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_SET_CLIP_MUTE:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip mute command requires a target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, SetClipMuteCommandPayload):
+                raise AssertionError(
+                    "Set Clip Mute payload gate accepted an invalid value"
+                )
+            request_or_reason = _clip_mute_edit_request(b_projection, payload.muted)
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
         if invocation.command_id in {
             CommandId.EDIT_RENAME_TRACK,
             CommandId.EDIT_REORDER_TRACK,
@@ -3523,6 +3634,8 @@ class WorkspaceCommandRouter:
             CommandId.EDIT_REMOVE_TRACK,
             CommandId.EDIT_SET_TRACK_LOCK,
             CommandId.EDIT_SET_TRACK_SYNC_LOCK,
+            CommandId.EDIT_SET_TRACK_MUTE,
+            CommandId.EDIT_SET_TRACK_SOLO,
         }:
             if b_projection is None or origin.target is None:
                 raise AssertionError(
@@ -3587,6 +3700,28 @@ class WorkspaceCommandRouter:
                 result = coordinator.set_track_lock(
                     payload.track_id,
                     payload.locked,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_SET_TRACK_MUTE:
+                payload = invocation.payload
+                if not isinstance(payload, SetTrackMuteCommandPayload):
+                    raise AssertionError(
+                        "Set Track Mute payload gate accepted an invalid value"
+                    )
+                result = coordinator.set_track_mute(
+                    payload.track_id,
+                    payload.muted,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_SET_TRACK_SOLO:
+                payload = invocation.payload
+                if not isinstance(payload, SetTrackSoloCommandPayload):
+                    raise AssertionError(
+                        "Set Track Solo payload gate accepted an invalid value"
+                    )
+                result = coordinator.set_track_solo(
+                    payload.track_id,
+                    payload.soloed,
                     expected=expected,
                 )
             else:
@@ -5678,6 +5813,69 @@ def _timeline_edit_request(
     )
 
 
+def _clip_mute_audio_targets(
+    project,
+    selection: SelectionSummary | None,
+) -> tuple[EntityId, ...] | None:
+    """Resolve the exact Audio Clip scope for a Clip mute command.
+
+    A linked Video member resolves to its own exact Audio member; a linked
+    Audio member resolves to itself. Any selected object without an Audio
+    Clip (Video-only Clip, Text Clip, gap or marker) rejects the whole
+    scope instead of silently muting a subset.
+    """
+
+    if project is None or selection is None or not selection.selected_clip_ids:
+        return None
+    timeline = project.timeline
+    targets: list[EntityId] = []
+    seen: set[EntityId] = set()
+    for selected_id in selection.selected_clip_ids:
+        try:
+            item = timeline.get_item(selected_id)
+        except CoreError:
+            return None
+        resolved = _audio_member_for_clip(project, item.id)
+        if resolved is None:
+            return None
+        if resolved not in seen:
+            seen.add(resolved)
+            targets.append(resolved)
+    return tuple(targets)
+
+
+def _audio_member_for_clip(project, clip_id: EntityId) -> EntityId | None:
+    timeline = project.timeline
+    link = timeline.find_av_clip_link_for_clip(clip_id)
+    member_id = clip_id if link is None else link.audio_clip_id
+    for track in timeline.tracks:
+        if track.kind is not TrackKind.AUDIO:
+            continue
+        for item in track.items:
+            if item.id == member_id and isinstance(item, MediaClip):
+                return member_id
+    return None
+
+
+def _clip_mute_edit_request(
+    projection: _TabProjection, muted: bool
+) -> ProjectEditRequest | str:
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    targets = _clip_mute_audio_targets(
+        project, projection.interaction.selection
+    )
+    if targets is None:
+        return "clip_mute_scope_invalid"
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        tuple(SetClipMuteEdit(clip_id, muted) for clip_id in targets),
+        "Mute audio clips" if muted else "Unmute audio clips",
+        impact_summary=targets,
+    )
+
+
 def _unlink_target(project, selection: SelectionSummary | None):
     """Resolve the exact AVClipLink owned by the current primary Clip."""
     if project is None or selection is None:
@@ -5872,7 +6070,10 @@ __all__ = [
     "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
+    "SetClipMuteCommandPayload",
     "SetTrackLockCommandPayload",
+    "SetTrackMuteCommandPayload",
+    "SetTrackSoloCommandPayload",
     "SetTrackSyncLockCommandPayload",
     "CommandDialogCancelledPayload",
     "CommandOwnerError",

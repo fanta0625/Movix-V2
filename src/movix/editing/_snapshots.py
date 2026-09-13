@@ -70,6 +70,7 @@ class ClipSnapshot:
     stream_id: EntityId | None = None
     source_range: TimeRange | None = None
     conform: ConformPolicy | None = None
+    muted: bool = False
     text: str | None = None
 
     @classmethod
@@ -88,6 +89,7 @@ class ClipSnapshot:
                 stream_id=item.stream_id,
                 source_range=item.source_range,
                 conform=item.conform,
+                muted=item.muted,
             )
         if isinstance(item, TextClip):
             return cls(
@@ -123,6 +125,8 @@ class TrackSnapshot:
     sync_locked: bool
     metadata: FrozenJSONDict
     item_ids: tuple[EntityId, ...]
+    muted: bool = False
+    soloed: bool = False
 
     def __post_init__(self) -> None:
         validate_entity_id(self.track_id)
@@ -138,6 +142,10 @@ class TrackSnapshot:
             raise TypeError("locked must be a bool")
         if not isinstance(self.sync_locked, bool):
             raise TypeError("sync_locked must be a bool")
+        if not isinstance(self.muted, bool):
+            raise TypeError("muted must be a bool")
+        if not isinstance(self.soloed, bool):
+            raise TypeError("soloed must be a bool")
         if not isinstance(self.metadata, FrozenJSONDict):
             raise TypeError("metadata must be a FrozenJSONDict")
         if not isinstance(self.item_ids, tuple):
@@ -165,6 +173,8 @@ class TrackSnapshot:
             sync_locked=track.sync_locked,
             metadata=metadata,
             item_ids=tuple(item.id for item in track.items),
+            muted=track.muted,
+            soloed=track.soloed,
         )
 
     def thaw_metadata(self) -> dict[str, object]:

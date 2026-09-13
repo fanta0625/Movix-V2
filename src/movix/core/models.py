@@ -465,6 +465,7 @@ class MediaClip:
     source_range: TimeRange
     timeline_range: TimeRange
     conform: ConformPolicy
+    muted: bool
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -477,6 +478,8 @@ class MediaClip:
         timeline_range: TimeRange,
         conform: ConformPolicy,
         metadata: Metadata | None = None,
+        *,
+        muted: bool = False,
     ) -> None:
         clip_id = validate_entity_id(id)
         resolved_asset_id = validate_entity_id(asset_id)
@@ -515,6 +518,13 @@ class MediaClip:
                 entity_id=clip_id,
                 details={"conform": repr(conform)},
             )
+        if not isinstance(muted, bool):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "MediaClip muted must be a boolean",
+                entity_id=clip_id,
+                details={"muted": repr(muted)},
+            )
 
         object.__setattr__(self, "id", clip_id)
         object.__setattr__(self, "name", name)
@@ -523,6 +533,7 @@ class MediaClip:
         object.__setattr__(self, "source_range", source)
         object.__setattr__(self, "timeline_range", timeline)
         object.__setattr__(self, "conform", conform)
+        object.__setattr__(self, "muted", muted)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property
@@ -589,6 +600,8 @@ class Track:
     items: tuple[TimelineItem, ...]
     locked: bool
     sync_locked: bool
+    muted: bool
+    soloed: bool
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -601,6 +614,8 @@ class Track:
         *,
         locked: bool = False,
         sync_locked: bool = True,
+        muted: bool = False,
+        soloed: bool = False,
     ) -> None:
         track_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -630,6 +645,31 @@ class Track:
                 "Track sync_locked must be a boolean",
                 entity_id=track_id,
                 details={"sync_locked": repr(sync_locked)},
+            )
+        if not isinstance(muted, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track muted must be a boolean",
+                entity_id=track_id,
+                details={"muted": repr(muted)},
+            )
+        if not isinstance(soloed, bool):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track soloed must be a boolean",
+                entity_id=track_id,
+                details={"soloed": repr(soloed)},
+            )
+        if kind is not TrackKind.AUDIO and (muted or soloed):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track mute and solo only apply to Audio Tracks",
+                entity_id=track_id,
+                details={
+                    "kind": kind.value,
+                    "muted": muted,
+                    "soloed": soloed,
+                },
             )
         try:
             item_values = tuple(items)
@@ -672,6 +712,13 @@ class Track:
                     entity_id=item.id,
                     path=f"tracks.{track_id}.items.{item.id}",
                 )
+            if kind is not TrackKind.AUDIO and isinstance(item, MediaClip) and item.muted:
+                raise CoreError(
+                    ErrorCode.INVALID_TRACK,
+                    "Clip mute only applies to Audio Track Clips",
+                    entity_id=item.id,
+                    path=f"tracks.{track_id}.items.{item.id}",
+                )
 
         sorted_items = tuple(
             sorted(
@@ -695,6 +742,8 @@ class Track:
         object.__setattr__(self, "items", sorted_items)
         object.__setattr__(self, "locked", locked)
         object.__setattr__(self, "sync_locked", sync_locked)
+        object.__setattr__(self, "muted", muted)
+        object.__setattr__(self, "soloed", soloed)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property

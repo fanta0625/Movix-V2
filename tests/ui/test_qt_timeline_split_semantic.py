@@ -68,6 +68,7 @@ def _media_item(
             "duration": _seconds(duration),
         },
         "conform": "none",
+        "muted": False,
         "metadata": {},
     }
 
