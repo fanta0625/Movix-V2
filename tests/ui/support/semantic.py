@@ -1418,30 +1418,40 @@ class TimelineDriver(QtSemanticDriver):
             description="Edit submenu to open",
         )
 
-    def click_split_menu_action(self) -> None:
-        """Click the Split action with real pointer input in the open menu."""
+    def click_edit_menu_action(self, key: str) -> None:
+        """Click one Product > Edit action with real pointer input."""
 
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
 
         window = self.root.window()
         edit_menu = window._window_chrome.edit_menu
-        split = window._actions["split"]
-        split_point = QPoint(edit_menu.actionGeometry(split).center())
-        QTest.mouseMove(edit_menu, split_point)
+        action = window._actions[key]
+        point = QPoint(edit_menu.actionGeometry(action).center())
+        QTest.mouseMove(edit_menu, point)
         QTest.mousePress(
             edit_menu,
             Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.NoModifier,
-            split_point,
+            point,
         )
         QTest.mouseRelease(
             edit_menu,
             Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.NoModifier,
-            split_point,
+            point,
         )
         self.process_events()
+
+    def click_split_menu_action(self) -> None:
+        """Click the Split action with real pointer input in the open menu."""
+
+        self.click_edit_menu_action("split")
+
+    def click_unlink_menu_action(self) -> None:
+        """Click the Unlink action with real pointer input in the open menu."""
+
+        self.click_edit_menu_action("unlink")
 
     def dismiss_product_menu(self) -> None:
         """Exit an open Product/Edit menu with real Escape keys."""
@@ -1474,6 +1484,13 @@ class TimelineDriver(QtSemanticDriver):
 
         self.open_product_edit_menu()
         self.click_split_menu_action()
+        self.dismiss_product_menu()
+
+    def unlink_from_product_menu(self) -> None:
+        """Open the real Product > Edit menu and click the Unlink action."""
+
+        self.open_product_edit_menu()
+        self.click_unlink_menu_action()
         self.dismiss_product_menu()
 
     def press_clip_body(self, clip_id: str) -> None:

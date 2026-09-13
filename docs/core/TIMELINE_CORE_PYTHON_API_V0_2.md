@@ -489,4 +489,4 @@ assert editor.timeline.find_av_clip_link_for_clip(pair.video.id) == pair.link
 5. Core/Editing不计算可听结果；Program负责证明unlink前后audio contributions逐值相同。Preview/Export不得借Core link query重建节目选择。
 6. v0.4 serialization只通过`timeline.av_clip_links`是否包含该关系保存unlink结果；不增加`linked`布尔、audio role、Program DTO、mixer或migration字段。
 
-当前代码尚无公开unlink intent/operation，因此这是Accepted而未实现的局部能力。精确API名称、DTO、错误与public/private位置须在实现批结合现有`ProjectEditSession`和Core primitive确定；若形成公共API，必须同批同步owner module、package `__all__`、详细Contract和公共导入测试。候选名称不得提前进入API Map。
+当前代码已实现该能力：`movix.core.TimelineEditor.unlink_av_clips(link_id)`只删除exact `AVClipLink`；`movix.editing.UnlinkAVClipsEdit(clip_id)`把它接入唯一`ProjectEditRequest`/history事务，目标未linked、pair不完整、成员Track locked或Project版本stale时typed拒绝而不产生空entry；`movix.app.CommandId.EDIT_UNLINK`（`"edit.unlink"`）经唯一`WorkspaceCommandRouter`从当前primary解析完整pair，正式Qt入口为Product > Edit的`Unlink Audio and Video`。精确公共名称以package `__all__`为oracle。

@@ -406,6 +406,11 @@ No visible video; canonical silence</source>
     </message>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="800"/>
+        <source>&amp;Unlink Audio and Video</source>
+        <translation>解除&amp;音画关联</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="800"/>
         <source>&amp;Delete</source>
         <translation>&amp;删除</translation>
     </message>
@@ -526,6 +531,11 @@ No visible video; canonical silence</source>
         <location filename="../src/movix/ui/qt/product_shell.py" line="210"/>
         <source>Select at least one Timeline clip first.</source>
         <translation>请先选择至少一个时间线片段。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py" line="218"/>
+        <source>Select a linked audio/video clip first.</source>
+        <translation>请先选择一个已关联音画的片段。</translation>
     </message>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="218"/>

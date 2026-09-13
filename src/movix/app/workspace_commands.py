@@ -33,6 +33,7 @@ from movix.editing import (
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
     SplitClipEdit,
+    UnlinkAVClipsEdit,
 )
 from movix.media import MediaObservationScope
 
@@ -183,6 +184,7 @@ class CommandId(str, Enum):
     EDIT_REDO = "edit.redo"
     EDIT_SPLIT = "edit.split"
     EDIT_DELETE = "edit.delete"
+    EDIT_UNLINK = "edit.unlink"
     EDIT_RENAME_TRACK = "edit.rename_track"
     EDIT_REORDER_TRACK = "edit.reorder_track"
     EDIT_ADD_TRACK = "edit.add_track"
@@ -235,6 +237,7 @@ class CommandReasonCode(str, Enum):
     TIMELINE_DRAG_ACTIVE = "timeline_drag_active"
     FOCUS_OUTSIDE_SCOPE = "focus_outside_scope"
     NO_SELECTION = "no_selection"
+    NOT_LINKED = "not_linked"
     NOTHING_TO_UNDO = "nothing_to_undo"
     NOTHING_TO_REDO = "nothing_to_redo"
     PREVIEW_UNAVAILABLE = "preview_unavailable"
@@ -1512,6 +1515,7 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EDIT_REDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.redo", (_T, _P), _PRODUCT, "history_redo", "edit", "project_edit"),
     _definition(CommandId.EDIT_SPLIT, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.split", (_T, _P), _PRODUCT, "timeline_split", "edit", "project_edit"),
     _definition(CommandId.EDIT_DELETE, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.delete", (_T, _P), _PRODUCT, "timeline_delete", "edit", "project_edit"),
+    _definition(CommandId.EDIT_UNLINK, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.unlink", (_T, _P), _PRODUCT, "timeline_unlink", "edit", "project_edit"),
     _definition(
         CommandId.EDIT_RENAME_TRACK,
         _C,
@@ -1787,7 +1791,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 49
+    or len(_COMMAND_REGISTRY) != 50
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -2482,6 +2486,17 @@ class _WorkspaceCommandProjectionOwner:
                 str,
             ):
                 reason = CommandReasonCode.NO_SELECTION
+            elif command_id is CommandId.EDIT_UNLINK and (
+                selection is None or not selection.selected_clip_ids
+            ):
+                reason = CommandReasonCode.NO_SELECTION
+            elif command_id is CommandId.EDIT_UNLINK and (
+                _unlink_target(session.project, selection) is None
+            ):
+                # The target is not (or no longer) part of a resolvable, exact
+                # linked A/V pair, so the entry stays disabled instead of
+                # producing an empty history entry.
+                reason = CommandReasonCode.NOT_LINKED
             elif command_id is CommandId.VIEW_TIMELINE_FIT_SELECTION and (
                 selection is None or not selection.selected_clip_ids
             ):
@@ -3250,6 +3265,15 @@ class WorkspaceCommandRouter:
                 if invocation.command_id is CommandId.EDIT_UNDO
                 else editing.redo(expected=expected)
             )
+            if edit_result.status is ProjectEditStatus.COMMITTED:
+                # A history operation can restore an AVClipLink under the
+                # current selection, so the interaction owner (not the render
+                # layer) must collapse any now-linked member onto its Video
+                # primary before the result is published.
+                self._normalize_interaction_selection(
+                    origin,
+                    b_projection.interaction.selection,
+                )
             return self._project_edit_result(origin, edit_result)
         if invocation.command_id is CommandId.MEDIA_IMPORT:
             if b_projection is None or origin.target is None:
@@ -3458,7 +3482,11 @@ class WorkspaceCommandRouter:
                 )
             )
             return self._project_edit_result(origin, result)
-        if invocation.command_id in {CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT}:
+        if invocation.command_id in {
+            CommandId.EDIT_DELETE,
+            CommandId.EDIT_SPLIT,
+            CommandId.EDIT_UNLINK,
+        }:
             if b_projection is None:
                 raise AssertionError("Timeline command requires a target projection")
             request_or_reason = _timeline_edit_request(
@@ -3482,6 +3510,11 @@ class WorkspaceCommandRouter:
                 and result.status is ProjectEditStatus.COMMITTED
             ):
                 self._publish_split_selection(origin, request_or_reason)
+            if (
+                invocation.command_id is CommandId.EDIT_UNLINK
+                and result.status is ProjectEditStatus.COMMITTED
+            ):
+                self._publish_unlink_selection(origin, request_or_reason)
             return self._project_edit_result(origin, result)
         if invocation.command_id in {
             CommandId.EDIT_RENAME_TRACK,
@@ -4118,6 +4151,81 @@ class WorkspaceCommandRouter:
         if selection is None:
             return
         selected_clip_ids, primary_clip_id = selection
+        self._projection.update_interaction(
+            target=origin.target,
+            selected_clip_ids=selected_clip_ids,
+            primary_clip_id=primary_clip_id,
+        )
+
+    def _publish_unlink_selection(
+        self,
+        origin: WorkspaceCommandOrigin,
+        request: ProjectEditRequest,
+    ) -> None:
+        """Publish the documented post-Unlink selection to the owner.
+
+        TE-REQ-049A / TE-REQ-051: unlinking keeps both member Clips, so the
+        still-valid composite-card selection (its Video member as primary) is
+        preserved while the Audio member becomes independently selectable.
+        Restoring the link through Undo derives that selection back onto the
+        single composite card through the same Timeline projection, and Redo
+        expands it again.
+        """
+        operation = request.operations[0]
+        if not isinstance(operation, UnlinkAVClipsEdit):
+            return
+        pair = request.impact_summary
+        if len(pair) != 2:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=origin.target.tab_id,
+            session_id=origin.target.session_id,
+        )
+        selection = _unlink_result_selection(
+            session.observe().project,
+            video_clip_id=pair[0],
+            audio_clip_id=pair[1],
+        )
+        if selection is None:
+            return
+        selected_clip_ids, primary_clip_id = selection
+        self._projection.update_interaction(
+            target=origin.target,
+            selected_clip_ids=selected_clip_ids,
+            primary_clip_id=primary_clip_id,
+        )
+
+    def _normalize_interaction_selection(
+        self,
+        origin: WorkspaceCommandOrigin,
+        current: SelectionSummary | None,
+    ) -> None:
+        """Collapse linked members onto their Video primary in the owner.
+
+        TE-REQ-026: while a pair is linked the selection is the whole composite
+        card and its Video member is the primary; an Audio companion must never
+        survive as a hidden primary. This runs after a history operation that can
+        restore a link, so the Router (not the render layer) owns the
+        normalization while other still-valid multi-select members are kept.
+        """
+        if current is None:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=origin.target.tab_id,
+            session_id=origin.target.session_id,
+        )
+        normalized = _normalize_selection_for_links(
+            session.observe().project,
+            current,
+        )
+        if normalized is None:
+            return
+        selected_clip_ids, primary_clip_id = normalized
+        if (
+            selected_clip_ids == current.selected_clip_ids
+            and primary_clip_id == current.primary_clip_id
+        ):
+            return
         self._projection.update_interaction(
             target=origin.target,
             selected_clip_ids=selected_clip_ids,
@@ -5548,6 +5656,16 @@ def _timeline_edit_request(
             "Delete selected clips",
             impact_summary=selection.selected_clip_ids,
         )
+    if command_id is CommandId.EDIT_UNLINK:
+        link = _unlink_target(project, selection)
+        if link is None:
+            return "clip_not_linked"
+        return ProjectEditRequest(
+            projection.session.editing.version,
+            (UnlinkAVClipsEdit(selection.primary_clip_id),),
+            "Unlink audio and video",
+            impact_summary=(link.video_clip_id, link.audio_clip_id),
+        )
     split = _split_target(project, selection, projection.playhead)
     if isinstance(split, str):
         return split
@@ -5558,6 +5676,83 @@ def _timeline_edit_request(
         "Split selected clip",
         impact_summary=(selection.primary_clip_id,),
     )
+
+
+def _unlink_target(project, selection: SelectionSummary | None):
+    """Resolve the exact AVClipLink owned by the current primary Clip."""
+    if project is None or selection is None:
+        return None
+    primary = selection.primary_clip_id
+    if primary is None:
+        return None
+    timeline = project.timeline
+    try:
+        timeline.get_item(primary)
+    except CoreError:
+        return None
+    return timeline.find_av_clip_link_for_clip(primary)
+
+
+def _unlink_result_selection(
+    project,
+    *,
+    video_clip_id: EntityId,
+    audio_clip_id: EntityId,
+) -> tuple[tuple[EntityId, ...], EntityId] | None:
+    """Return the post-Unlink selection: the Video member stays the primary.
+
+    The composite card's selection identity is its Video member, so Unlink keeps
+    that still-valid selection. The Audio member becomes independently
+    selectable, and restoring the link through Undo derives the same selection
+    back onto the single composite card through the Timeline projection.
+    """
+    if project is None:
+        return None
+    timeline = project.timeline
+    for clip_id in (video_clip_id, audio_clip_id):
+        try:
+            timeline.get_item(clip_id)
+        except CoreError:
+            return None
+    return (video_clip_id,), video_clip_id
+
+
+def _normalize_selection_for_links(
+    project,
+    selection: SelectionSummary,
+) -> tuple[tuple[EntityId, ...], EntityId | None] | None:
+    """Collapse linked members onto their Video primary, preserving order.
+
+    Members of an exact, resolvable ``AVClipLink`` are replaced by that link's
+    Video member, which is the stable selection identity of the composite card.
+    Clips that the fresh Project no longer contains are dropped, so the owner
+    never publishes a selection that references a deleted identity; unrelated
+    still-valid members keep their own identity.
+    """
+    if project is None:
+        return None
+    timeline = project.timeline
+    present = {
+        item.id for track in timeline.tracks for item in track.items
+    }
+    normalized: list[EntityId] = []
+    for clip_id in selection.selected_clip_ids:
+        if clip_id not in present:
+            continue
+        link = timeline.find_av_clip_link_for_clip(clip_id)
+        representative = clip_id if link is None else link.video_clip_id
+        if representative not in normalized:
+            normalized.append(representative)
+    primary = selection.primary_clip_id
+    resolved_primary: EntityId | None = None
+    if primary is not None and primary in present:
+        link = timeline.find_av_clip_link_for_clip(primary)
+        resolved_primary = primary if link is None else link.video_clip_id
+    if not normalized:
+        return (), None
+    if resolved_primary not in normalized:
+        resolved_primary = normalized[0]
+    return tuple(normalized), resolved_primary
 
 
 def _split_target(project, selection: SelectionSummary, playhead: Time):

@@ -30,6 +30,7 @@ from movix.editing.project_edits import (
     SplitClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
+    UnlinkAVClipsEdit,
 )
 from movix.editing.project_history import ProjectMutationOrigin
 from movix.editing.project_result import (
@@ -51,6 +52,7 @@ def test_native_dto_and_enum_shapes_remain_frozen_and_exact() -> None:
         TrimClipEndEdit("clip", Time.seconds(2)),
         DeleteClipEdit("clip"),
         SplitClipEdit("clip", Time.seconds(1)),
+        UnlinkAVClipsEdit("clip"),
         RenameTrackEdit("track", "Renamed"),
         ReorderTrackEdit("track", 0),
         ReplaceProgramSettingsEdit(
@@ -164,4 +166,6 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.SlipClipEdit is SlipClipEdit
     assert "SlideClipEdit" in editing.__all__
     assert editing.SlideClipEdit is SlideClipEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 42
+    assert "UnlinkAVClipsEdit" in editing.__all__
+    assert editing.UnlinkAVClipsEdit is UnlinkAVClipsEdit
+    assert len(editing.__all__) == len(set(editing.__all__)) == 43

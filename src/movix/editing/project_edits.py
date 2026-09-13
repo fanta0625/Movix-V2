@@ -288,6 +288,26 @@ class SplitClipEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class UnlinkAVClipsEdit:
+    """Remove the AVClipLink that the referenced member Clip currently owns.
+
+    The edit keeps both member Clips, their Tracks, time ranges, source
+    mappings and media references byte-for-byte and only deletes the exact
+    existing link. A Clip that is not linked is rejected instead of becoming
+    a silent no-op.
+    """
+
+    clip_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "clip_id",
+            _require_entity_id(self.clip_id, field_name="clip_id"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ReplaceProgramSettingsEdit:
     program_settings: ProgramSettings
 
@@ -1031,6 +1051,7 @@ ProjectEditOperation: TypeAlias = (
     | SlideClipEdit
     | DeleteClipEdit
     | SplitClipEdit
+    | UnlinkAVClipsEdit
     | ReplaceProgramSettingsEdit
     | ImportMediaAssetsEdit
     | RelinkMediaAssetEdit
@@ -1065,6 +1086,7 @@ _OPERATION_TYPES = (
     SlideClipEdit,
     DeleteClipEdit,
     SplitClipEdit,
+    UnlinkAVClipsEdit,
     ReplaceProgramSettingsEdit,
     ImportMediaAssetsEdit,
     RelinkMediaAssetEdit,
@@ -1299,6 +1321,7 @@ def _apply_graph_operation(
     | SlideClipEdit
     | DeleteClipEdit
     | SplitClipEdit
+    | UnlinkAVClipsEdit
     | RenameTrackEdit
     | ReorderTrackEdit
     | AddTrackEdit
@@ -1794,6 +1817,25 @@ def _apply_graph_operation(
             editor.delete_clip(operation.clip_id)
         else:
             editor.delete_linked_av(link.id)
+        return
+    if isinstance(operation, UnlinkAVClipsEdit):
+        # Unlink acts on the complete linked pair the target Clip currently
+        # belongs to. A non-linked or unresolvable target is rejected so the
+        # command never produces an empty history entry.
+        if link is None:
+            raise CoreError(
+                ErrorCode.INVALID_AV_LINK,
+                "Unlink requires a Clip that belongs to an AVClipLink",
+                entity_id=operation.clip_id,
+                path=f"timelines.{timeline.id}.items.{operation.clip_id}",
+                details={"clip_id": operation.clip_id},
+            )
+        _ensure_tracks_unlocked(
+            timeline,
+            _clip_edit_track_ids(timeline, operation.clip_id, link),
+            operation="unlink",
+        )
+        editor.unlink_av_clips(link.id)
         return
     if isinstance(operation, SplitClipEdit):
         _ensure_tracks_unlocked(

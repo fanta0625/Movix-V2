@@ -33,6 +33,7 @@ from .project_edits import (
     SplitClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
+    UnlinkAVClipsEdit,
 )
 from .project_history import (
     ProjectHistoryItemMetadata,
@@ -94,4 +95,5 @@ __all__ = [
     "SplitClipEdit",
     "TrimClipEndEdit",
     "TrimClipStartEdit",
+    "UnlinkAVClipsEdit",
 ]

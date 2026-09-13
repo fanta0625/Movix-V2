@@ -288,6 +288,10 @@ _COMMAND_REASON_USER_TEXT: dict[CommandReasonCode, str] = {
         "WorkspaceWindow",
         "Select at least one Timeline clip first.",
     ),
+    CommandReasonCode.NOT_LINKED: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Select a linked audio/video clip first.",
+    ),
     CommandReasonCode.NOTHING_TO_UNDO: QT_TRANSLATE_NOOP(
         "WorkspaceWindow",
         "Make a project change first.",
@@ -1418,6 +1422,13 @@ class WorkspaceWindow(QMainWindow):
                 self._split_current_at_playhead,
             ),
             (
+                "unlink",
+                CommandId.EDIT_UNLINK,
+                self.tr("&Unlink Audio and Video"),
+                QKeySequence(),
+                self._unlink_current,
+            ),
+            (
                 "delete",
                 CommandId.EDIT_DELETE,
                 self.tr("&Delete"),
@@ -1487,7 +1498,11 @@ class WorkspaceWindow(QMainWindow):
             action.setShortcut(shortcut)
             action.setToolTip(label.replace("&", "").replace("…", ""))
             action.setStatusTip(label.replace("&", "").replace("…", ""))
-            if command_id in {CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT}:
+            if command_id in {
+                CommandId.EDIT_DELETE,
+                CommandId.EDIT_SPLIT,
+                CommandId.EDIT_UNLINK,
+            }:
                 action.setAutoRepeat(False)
             action.setProperty("movixCommandId", command_id.value)
             action.triggered.connect(lambda _checked=False, fn=callback: fn())
@@ -3453,8 +3468,12 @@ class WorkspaceWindow(QMainWindow):
         command_id: CommandId,
         at: object,
     ) -> WorkspaceCommandResult | None:
-        if command_id not in {CommandId.EDIT_DELETE, CommandId.EDIT_SPLIT}:
-            raise ValueError("Timeline local command is not Delete or Split")
+        if command_id not in {
+            CommandId.EDIT_DELETE,
+            CommandId.EDIT_SPLIT,
+            CommandId.EDIT_UNLINK,
+        }:
+            raise ValueError("Timeline local command is not Delete, Split or Unlink")
         tab = next(
             (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
             None,
@@ -4181,6 +4200,12 @@ class WorkspaceWindow(QMainWindow):
         runtime = self._current_runtime()
         return None if runtime is None else self._dispatch_timeline_command(
             runtime, CommandId.EDIT_DELETE, None
+        )
+
+    def _unlink_current(self) -> WorkspaceCommandResult | None:
+        runtime = self._current_runtime()
+        return None if runtime is None else self._dispatch_timeline_command(
+            runtime, CommandId.EDIT_UNLINK, None
         )
 
     def _split_current_at_playhead(self) -> WorkspaceCommandResult | None:

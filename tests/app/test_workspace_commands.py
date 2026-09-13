@@ -1566,13 +1566,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 49
+    assert len(definitions) == len(registry) == len(CommandId) == 50
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 49
+    assert len({item.command_id for item in definitions}) == 50
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 45
+        == 46
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -1589,7 +1589,7 @@ def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
         registry[CommandId.DOCUMENT_NEW] = definitions[0]
     assert len(CommandReasonCode) == len(
         {item.value for item in CommandReasonCode}
-    ) == 31
+    ) == 32
     assert len(WorkspaceCommandPendingKind) == 3
 
 
@@ -1888,7 +1888,8 @@ def test_program_settings_command_definition_and_order_are_exact() -> None:
 def test_track_commands_are_exact_local_product_project_edits() -> None:
     command_ids = tuple(CommandId)
     rename_index = command_ids.index(CommandId.EDIT_RENAME_TRACK)
-    assert command_ids[rename_index - 1] is CommandId.EDIT_DELETE
+    assert command_ids[rename_index - 1] is CommandId.EDIT_UNLINK
+    assert command_ids[rename_index - 2] is CommandId.EDIT_DELETE
     assert command_ids[rename_index + 1] is CommandId.EDIT_REORDER_TRACK
     assert command_ids[rename_index + 2] is CommandId.EDIT_ADD_TRACK
     assert command_ids[rename_index + 3] is CommandId.EDIT_REMOVE_TRACK
@@ -3054,7 +3055,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 49
+    assert len(empty.states) == 50
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -3070,7 +3071,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 41
+    assert len(tab.states) == 42
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)

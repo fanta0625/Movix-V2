@@ -1911,6 +1911,17 @@ class _TimelineEditorAlgorithms:
         )
         return deleted
 
+    def unlink_av_clips(self, link_id: EntityId) -> AVClipLink:
+        """Remove one exact ``AVClipLink`` while keeping both member Clips."""
+
+        located = self._locate_linked_av(link_id)
+        self._commit_av_clip_links(
+            link
+            for link in located.timeline.av_clip_links
+            if link.id != located.link.id
+        )
+        return located.link
+
     def insert_text_clip(
         self,
         *,

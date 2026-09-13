@@ -679,6 +679,34 @@ def test_delete_linked_av_missing_link_is_atomic() -> None:
     )
 
 
+def test_unlink_av_clips_removes_only_the_exact_link() -> None:
+    scenario = _make_scenario()
+    timeline = scenario.editor.timeline
+    before_tracks = timeline.tracks
+    before_video = timeline.get_item("clip-video-left")
+    before_audio = timeline.get_item("clip-audio-left")
+
+    removed = scenario.editor.unlink_av_clips("link-left")
+
+    assert removed == scenario.pair.link
+    timeline = scenario.editor.timeline
+    assert timeline.av_clip_links == ()
+    assert timeline.tracks == before_tracks
+    assert timeline.get_item("clip-video-left") == before_video
+    assert timeline.get_item("clip-audio-left") == before_audio
+    assert timeline.find_av_clip_link_for_clip("clip-video-left") is None
+    assert timeline.find_av_clip_link_for_clip("clip-audio-left") is None
+
+
+def test_unlink_av_clips_missing_link_is_atomic() -> None:
+    scenario = _make_scenario()
+    _assert_atomic_error(
+        scenario,
+        ErrorCode.ENTITY_NOT_FOUND,
+        lambda: scenario.editor.unlink_av_clips("missing"),
+    )
+
+
 def test_vfr_linked_edit_keeps_explicit_frame_rate_mode() -> None:
     scenario = _make_scenario(
         video_frame_rate=None,

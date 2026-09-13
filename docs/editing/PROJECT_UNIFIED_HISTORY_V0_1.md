@@ -679,6 +679,7 @@ Timeline UI intent到`MoveClipEdit`等公共operation的纯值翻译属于app `T
 | `TrimClipStartEdit` / `TrimClipEndEdit` | exact边界、source、邻接overlap、rate alignment、link | 一个graph change | linked pair共同变化；app可作UX clamp，但façade/Core作最终授权且一次request最多一个entry |
 | `DeleteClipEdit` | exact Clip/link参与闭包 | 一个graph change | linked member删除整对及link；unlinked只删目标Clip；无partner遗漏 |
 | `SplitClipEdit` | strict内部时间、完整Clip/link与目标ID占用 | 一个graph change | candidate内生成并记录稳定right Clip/link IDs；Redo只回放记录值，不重新生成 |
+| `UnlinkAVClipsEdit` | exact Clip、其当前`AVClipLink`、两成员Track与expected version | 一个graph change | 只删除该exact link，保留两个member Clip全部字段、Track归属、时间范围与source mapping；目标未linked时typed拒绝而非NO_OP |
 | `RenameTrackEdit` | exact Timeline、Track、Track属性与expected version | 一个`TimelineGraphChange` | 只改变`Track.name`；保留Track ID、kind、metadata、items、顺序及所有Clip/link关系；相同名称为NO_OP |
 | `ReorderTrackEdit` | exact Timeline、完整Track顺序与expected version | 一个`TimelineTrackOrderChange` | target是目标kind子序列最终 ordinal；只重排一个kind占据的全局槽位，允许同一kind内任意合法距离移动；完整before/after只保留TrackSnapshot，item_ids用于membership冲突校验；同 ordinal为NO_OP |
 | `SetTrackLockEdit` | exact Timeline、Track与expected version | 一个`TimelineGraphChange` | 只改变该Track的`locked`持久布尔；保留Track ID、name、kind、metadata、items、顺序及所有Clip/link关系；同一值为NO_OP |
