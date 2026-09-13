@@ -794,6 +794,7 @@ class _TimelineRenderProjection:
         "_duration",
         "_edit_rate",
         "_markers",
+        "_member_track_locked_by_visual_key",
         "_playhead",
         "_pixels_per_second",
         "_snapshot",
@@ -820,6 +821,7 @@ class _TimelineRenderProjection:
         )
         self._clip_ids_by_visual_key: dict[str, EntityId] = {}
         self._visual_keys_by_clip_id: dict[EntityId, str] = {}
+        self._member_track_locked_by_visual_key: dict[str, bool] = {}
         self._track_targets_by_visual_key: dict[str, _TimelineTrackTarget] = {}
         self._track_key_namespace = track_key_namespace
         self._snapshot = self._build_snapshot(view_model)
@@ -841,6 +843,9 @@ class _TimelineRenderProjection:
         projection._playhead = resolved_playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._member_track_locked_by_visual_key = dict(
+            self._member_track_locked_by_visual_key
+        )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
         )
@@ -879,6 +884,9 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._member_track_locked_by_visual_key = dict(
+            self._member_track_locked_by_visual_key
+        )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
         )
@@ -959,6 +967,9 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._member_track_locked_by_visual_key = dict(
+            self._member_track_locked_by_visual_key
+        )
         projection._track_targets_by_visual_key = dict(
             self._track_targets_by_visual_key
         )
@@ -992,6 +1003,13 @@ class _TimelineRenderProjection:
             return self._visual_keys_by_clip_id[clip_id]
         except KeyError as error:
             raise KeyError(f"Unknown Timeline clip id: {clip_id}") from error
+
+    def _member_track_locked(self, visual_key: str) -> bool:
+        """Return the owning Track lock for one opaque member visual key."""
+
+        if not isinstance(visual_key, str):
+            raise TypeError("visual_key must be a string")
+        return bool(self._member_track_locked_by_visual_key.get(visual_key, False))
 
     def _resolve_track_target(self, visual_key: str) -> _TimelineTrackTarget:
         if not isinstance(visual_key, str):
@@ -1297,6 +1315,9 @@ class _TimelineRenderProjection:
                 raise ValueError(f"Timeline clip id is not unique: {clip.id}")
             self._clip_ids_by_visual_key[visual_key] = clip.id
             self._visual_keys_by_clip_id[clip.id] = visual_key
+            self._member_track_locked_by_visual_key[visual_key] = (
+                view_model.tracks[clip.track_index].locked
+            )
 
             linked_card_key: str | None = None
             member_role = "none"

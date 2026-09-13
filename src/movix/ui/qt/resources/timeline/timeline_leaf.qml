@@ -47,6 +47,7 @@ Item {
     property real timelineGutterWidth: projection.gutterWidth || 128
 
     property var pointerVisual: []
+    property var bladeVisual: ({})
     property int renderedCardCount: projection.cards.length
     property int renderedTrackCount: projection.tracks.length
     property int renderedTickCount: projection.ticks.length
@@ -861,6 +862,26 @@ Item {
                         : root.dragOverlayColor(modelData.mode)
                     z: modelData.layerZ
                 }
+            }
+
+            Rectangle {
+                objectName: "timelineBladeRazor"
+                visible: root.bladeVisual.active === true
+                x: (root.bladeVisual.active === true
+                    ? root.bladeVisual.x
+                    : 0) * root.projection.viewport.scaleX
+                y: (root.bladeVisual.active === true
+                    ? root.bladeVisual.y
+                    : 0) - root.projection.ruler.geometry.height
+                width: 1
+                height: Math.max(
+                    1,
+                    root.bladeVisual.active === true
+                        ? root.bladeVisual.height
+                        : 1
+                )
+                color: root.themeColor("playhead")
+                z: 9000
             }
 
             Rectangle {

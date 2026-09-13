@@ -1229,6 +1229,11 @@ No visible video; canonical silence</source>
         <translation>吸附</translation>
     </message>
     <message>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="732"/>
+        <source>Blade</source>
+        <translation>剃刀</translation>
+    </message>
+    <message>
         <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="500"/>
         <source>LINKED</source>
         <translation>已关联</translation>

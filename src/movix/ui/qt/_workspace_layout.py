@@ -63,6 +63,7 @@ class _TimelineToolIcon(Enum):
     FIT_SEQUENCE = "fit_sequence"
     FIT_SELECTION = "fit_selection"
     SNAP = "snap"
+    BLADE = "blade"
 
 
 _WORKSPACE_HANDLE_HOVER_PROPERTY = "movixWorkspaceHover"
@@ -550,7 +551,7 @@ class _WorkspaceLayout(QObject):
         self.timeline_tools = QWidget(self.timeline_panel)
         self.timeline_tools.setObjectName("movix-timeline-tools")
         self.timeline_tools.setFixedSize(
-            self._TIMELINE_TOOL_BUTTON_WIDTH * 7
+            self._TIMELINE_TOOL_BUTTON_WIDTH * 8
             + 2 * 6
             + 4,
             self._TIMELINE_TOOL_BUTTON_HEIGHT,
@@ -594,6 +595,8 @@ class _WorkspaceLayout(QObject):
             timeline_tools_layout.addWidget(button)
         self.timeline_snap_button = self._make_timeline_snap_button(timeline)
         timeline_tools_layout.addWidget(self.timeline_snap_button)
+        self.timeline_blade_button = self._make_timeline_blade_button(timeline)
+        timeline_tools_layout.addWidget(self.timeline_blade_button)
         timeline_layout = QGridLayout(self.timeline_panel)
         timeline_layout.setContentsMargins(0, 0, 0, 0)
         timeline_layout.setSpacing(0)
@@ -708,6 +711,33 @@ class _WorkspaceLayout(QObject):
         button.setChecked(timeline.snap_enabled)
         return button
 
+    def _make_timeline_blade_button(self, timeline: QWidget) -> QToolButton:
+        button = QToolButton(self.timeline_tools)
+        button.setObjectName("timeline-blade-button")
+        button.setIcon(self._make_timeline_tool_icon(_TimelineToolIcon.BLADE))
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        button.setAutoRaise(True)
+        button.setCheckable(True)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setFixedSize(
+            self._TIMELINE_TOOL_BUTTON_WIDTH,
+            self._TIMELINE_TOOL_BUTTON_HEIGHT,
+        )
+        button.setIconSize(
+            QSize(
+                self._TIMELINE_TOOL_ICON_SIZE,
+                self._TIMELINE_TOOL_ICON_SIZE,
+            )
+        )
+        label = QCoreApplication.translate("timeline_leaf", "Blade")
+        button.setToolTip(label)
+        button.setStatusTip(label)
+        button.setAccessibleName(label)
+        button.toggled.connect(timeline.set_blade_enabled)
+        timeline.blade_enabled_changed.connect(button.setChecked)
+        button.setChecked(timeline.blade_enabled)
+        return button
+
     def _make_timeline_tool_icon(
         self,
         icon_kind: _TimelineToolIcon,
@@ -811,6 +841,15 @@ class _WorkspaceLayout(QObject):
             painter.drawArc(QRectF(4.0, 5.0, 8.0, 8.0), 180 * 16, 180 * 16)
             painter.drawLine(QPointF(2.5, 3.0), QPointF(5.5, 3.0))
             painter.drawLine(QPointF(10.5, 3.0), QPointF(13.5, 3.0))
+            return
+
+        if icon_kind is _TimelineToolIcon.BLADE:
+            # A vertical razor through the cut with a small handle grip.
+            painter.drawLine(QPointF(9.0, 2.0), QPointF(9.0, 16.0))
+            painter.drawLine(QPointF(5.0, 4.5), QPointF(9.0, 4.5))
+            painter.drawLine(QPointF(5.0, 13.5), QPointF(9.0, 13.5))
+            painter.drawLine(QPointF(12.0, 4.5), QPointF(14.5, 7.0))
+            painter.drawLine(QPointF(12.0, 13.5), QPointF(14.5, 11.0))
             return
 
     def _make_panel_title(

@@ -48,6 +48,7 @@ from movix.ui import (
     RollTrimIntent,
     SlideClipIntent,
     SlipClipIntent,
+    SplitClipIntent,
     TrimClipEndIntent,
     TrimClipStartIntent,
 )
@@ -235,6 +236,41 @@ class _TrackHeaderAction(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class _BladePressCorrelation:
+    """Frozen identity of the render envelope that armed one razor."""
+
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    tab_revision: int
+    session_revision: int
+    project_revision: int
+    runtime_revision: int
+    render_generation: int
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingBlade:
+    """One session-only razor press waiting for its release."""
+
+    visual_key: str
+    clip_id: str
+    at: Time
+    press_window_x: Fraction
+    press_window_y: Fraction
+    correlation: _BladePressCorrelation
+
+
+@dataclass(frozen=True, slots=True)
+class _BladeSplitRequest:
+    """One typed razor result with its frozen press correlation."""
+
+    intent: SplitClipIntent
+    correlation: _BladePressCorrelation
+
+
+@dataclass(frozen=True, slots=True)
 class _PointerHit:
     visual_key: str
     edge: _PointerMode | None
@@ -393,6 +429,8 @@ class _TimelineQuickAdapter(QWidget):
     roll_trim_intent_created = Signal(object)
     slip_intent_created = Signal(object)
     slide_intent_created = Signal(object)
+    split_intent_created = Signal(object)
+    blade_enabled_changed = Signal(bool)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
     selected_clip_id_changed = Signal(object)
@@ -473,6 +511,10 @@ class _TimelineQuickAdapter(QWidget):
         self._last_roll_trim_intent: RollTrimIntent | None = None
         self._last_slip_intent: SlipClipIntent | None = None
         self._last_slide_intent: SlideClipIntent | None = None
+        self._last_blade_request: _BladeSplitRequest | None = None
+        self._blade_enabled = False
+        self._blade_pending: _PendingBlade | None = None
+        self._blade_visual: dict[str, object] | None = None
         self._viewport_schedule_serial = 0
         self._active_move_bounds: _ActiveMoveBounds | None = None
         self._active_target_track_id: str | None = None
@@ -568,6 +610,45 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def last_slide_intent(self) -> SlideClipIntent | None:
         return self._last_slide_intent
+
+    @property
+    def last_split_intent(self) -> SplitClipIntent | None:
+        request = self._last_blade_request
+        return None if request is None else request.intent
+
+    @property
+    def last_blade_request(self) -> _BladeSplitRequest | None:
+        return self._last_blade_request
+
+    @property
+    def blade_enabled(self) -> bool:
+        return self._blade_enabled
+
+    @property
+    def has_active_blade(self) -> bool:
+        return self._blade_pending is not None
+
+    def set_blade_enabled(self, enabled: bool) -> None:
+        """Set this tab's session-only razor tool preference."""
+
+        if type(enabled) is not bool:
+            raise TypeError("enabled must be a bool")
+        if self._blade_enabled == enabled:
+            return
+        self._blade_enabled = enabled
+        if not enabled:
+            self._cancel_pending_blade()
+        self.blade_enabled_changed.emit(enabled)
+        self._set_pointer_cursor(
+            Qt.CursorShape.CrossCursor
+            if enabled
+            else Qt.CursorShape.ArrowCursor
+        )
+
+    def take_split_intent(self) -> SplitClipIntent | None:
+        request = self._last_blade_request
+        self._last_blade_request = None
+        return None if request is None else request.intent
 
     @property
     def snap_enabled(self) -> bool:
@@ -864,6 +945,8 @@ class _TimelineQuickAdapter(QWidget):
             self._selected_marker_id = None
             self._publish_marker_visual()
             self.marker_selection_changed.emit(None)
+        if self._blade_enabled:
+            return self._begin_blade_press(position, envelope)
         hit = self._hit_test_at(position, envelope)
         self._hover_hit = hit
         if hit is None:
@@ -961,6 +1044,15 @@ class _TimelineQuickAdapter(QWidget):
         self._last_pointer_window_x = _fraction_from_float(position.x())
         if self._marker_pointer is not None:
             return self._apply_marker_drag(position, envelope)
+        if self._blade_pending is not None:
+            if _pointer_distance_from_anchor(
+                self._blade_pending.press_window_x,
+                self._blade_pending.press_window_y,
+                position,
+            ) >= QApplication.startDragDistance():
+                # A razor is a click: moving the pointer abandons the press.
+                self._cancel_blade_gesture()
+            return True
         state = self._pointer_state
         if state is None:
             self.update_hover(position)
@@ -1021,12 +1113,18 @@ class _TimelineQuickAdapter(QWidget):
         | RollTrimIntent
         | SlipClipIntent
         | SlideClipIntent
+        | _BladeSplitRequest
         | None
     ):
         """Translate one release into at most one typed edit intent."""
 
         state = self._pointer_state
         envelope = self._input_envelope()
+        if self._blade_pending is not None:
+            if envelope is None:
+                self._cancel_blade_gesture()
+                return None
+            return self._release_blade_pending(_as_qpointf(window_pos), envelope)
         if self._marker_pointer is not None:
             if envelope is None:
                 self._finish_marker_gesture()
@@ -1103,7 +1201,237 @@ class _TimelineQuickAdapter(QWidget):
     def cancel_active_drag(self) -> None:
         """Cancel the current pointer gesture without creating an intent."""
 
+        self._cancel_pending_blade()
         self._cancel_pointer_interaction()
+
+    def _begin_blade_press(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        """Arm one session-only razor press without moving Project state."""
+
+        self._left_press_handled = True
+        self._focus_input()
+        hit = self._hit_test_at(position, envelope)
+        self._hover_hit = None
+        target = self._blade_target(hit, envelope, position)
+        if target is None:
+            # Edge, gap, EOS, locked or unprovable razor targets keep the last
+            # legal state: no selection change, no intent and no history.
+            self._cancel_pending_blade()
+            self._set_pointer_visual()
+            self._set_pointer_cursor(Qt.CursorShape.CrossCursor)
+            return True
+        card, clip_id, at = target
+        if not self._publish_selection((clip_id,), primary_clip_id=clip_id):
+            self._left_press_handled = False
+            return False
+        current = self._input_envelope()
+        if current is None:
+            self._left_press_handled = False
+            return False
+        self._blade_pending = _PendingBlade(
+            visual_key=card.visual_key,
+            clip_id=clip_id,
+            at=at,
+            press_window_x=_fraction_from_float(position.x()),
+            press_window_y=_fraction_from_float(position.y()),
+            correlation=self._blade_correlation(current),
+        )
+        self._set_pointer_visual()
+        self._publish_blade_visual()
+        self._set_pointer_cursor(Qt.CursorShape.CrossCursor)
+        self._capture_pointer()
+        self.drag_active_changed.emit(True)
+        return True
+
+    @staticmethod
+    def _blade_correlation(
+        envelope: _TimelineRenderEnvelope,
+    ) -> _BladePressCorrelation:
+        return _BladePressCorrelation(
+            tab_id=envelope.tab_id,
+            session_id=envelope.session_id,
+            runtime_id=envelope.runtime_id,
+            runtime_generation=envelope.runtime_generation,
+            tab_revision=envelope.tab_revision,
+            session_revision=envelope.session_revision,
+            project_revision=envelope.project_revision,
+            runtime_revision=envelope.runtime_revision,
+            render_generation=envelope.render_generation,
+        )
+
+    @staticmethod
+    def _blade_correlation_matches(
+        correlation: _BladePressCorrelation,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        return correlation == _TimelineQuickAdapter._blade_correlation(envelope)
+
+    def _blade_target(
+        self,
+        hit: _PointerHit | None,
+        envelope: _TimelineRenderEnvelope,
+        position: QPointF,
+    ) -> tuple[_TimelineRenderCard, str, Time] | None:
+        """Resolve one opaque razor target or reject without side effects."""
+
+        if hit is None or hit.edge is not None:
+            return None
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        card = self._card_for_key(envelope, hit.visual_key)
+        if card is None:
+            return None
+        content_x = self._marker_content_x_for_window_x(
+            _fraction_from_float(position.x()),
+            envelope,
+        )
+        left = card.geometry.x
+        right = card.geometry.x + card.geometry.width
+        if not (left < content_x < right):
+            return None
+        at = projection._time_for_content_x(content_x)
+        card_start = projection._time_for_content_x(left)
+        card_end = projection._time_for_content_x(right)
+        if not (card_start < at < card_end):
+            return None
+        if self._card_tracks_locked(envelope, card):
+            return None
+        try:
+            clip_id = str(projection._resolve_clip_id(card.primary_visual_key))
+        except (KeyError, TypeError):
+            return None
+        return card, clip_id, at
+
+    def _card_tracks_locked(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        card: _TimelineRenderCard,
+    ) -> bool:
+        del envelope
+        projection = self._render_owner.projection
+        if projection is None:
+            return True
+        return any(
+            projection._member_track_locked(member_key)
+            for member_key in card.member_visual_keys
+        )
+
+    def _release_blade_pending(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _BladeSplitRequest | None:
+        pending = self._blade_pending
+        self._blade_pending = None
+        if pending is None:
+            return None
+        moved = _pointer_distance_from_anchor(
+            pending.press_window_x,
+            pending.press_window_y,
+            position,
+        ) >= QApplication.startDragDistance()
+        self._publish_blade_visual()
+        self._release_pointer_capture()
+        self._set_pointer_cursor(
+            Qt.CursorShape.CrossCursor
+            if self._blade_enabled
+            else Qt.CursorShape.ArrowCursor
+        )
+        self._left_press_handled = False
+        self._hover_hit = None
+        self.drag_active_changed.emit(False)
+        if moved:
+            return None
+        # A razor result is only valid for the exact envelope that armed it.
+        if not self._blade_correlation_matches(pending.correlation, envelope):
+            return None
+        card = self._card_for_key(envelope, pending.visual_key)
+        if card is None:
+            return None
+        request = _BladeSplitRequest(
+            intent=SplitClipIntent(clip_id=pending.clip_id, at=pending.at),
+            correlation=pending.correlation,
+        )
+        self._last_blade_request = request
+        self.split_intent_created.emit(request)
+        return request
+
+    def _cancel_pending_blade(self) -> None:
+        if self._blade_pending is None and self._blade_visual is None:
+            return
+        self._blade_pending = None
+        self._publish_blade_visual()
+        self._set_pointer_cursor(
+            Qt.CursorShape.CrossCursor
+            if self._blade_enabled
+            else Qt.CursorShape.ArrowCursor
+        )
+
+    def _cancel_blade_gesture(self) -> bool:
+        """Cancel one armed razor press and release its transient capture."""
+
+        if self._blade_pending is None:
+            return False
+        self._blade_pending = None
+        self._publish_blade_visual()
+        self._release_pointer_capture()
+        self._left_press_handled = False
+        self._hover_hit = None
+        self._set_pointer_cursor(
+            Qt.CursorShape.CrossCursor
+            if self._blade_enabled
+            else Qt.CursorShape.ArrowCursor
+        )
+        self.drag_active_changed.emit(False)
+        return True
+
+    def _blade_visual_payload(self) -> dict[str, object] | None:
+        envelope = self._accepted_render_envelope
+        pending = self._blade_pending
+        if envelope is None or pending is None:
+            return None
+        card = self._card_for_key(envelope, pending.visual_key)
+        if card is None:
+            return None
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        return {
+            "active": True,
+            "visualKey": card.visual_key,
+            # Project the normalized, frame-aligned hit time so the razor line
+            # matches the exact split point rather than the raw press pixel.
+            "x": float(
+                pending.at.to_fraction() * projection._pixels_per_second
+            ),
+            "y": float(card.geometry.y),
+            "height": float(card.geometry.height),
+        }
+
+    def _publish_blade_visual(self) -> None:
+        payload = self._blade_visual_payload()
+        self._blade_visual = payload
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            root = quick_view.rootObject()
+            if root is not None:
+                root.setProperty(
+                    "bladeVisual",
+                    {} if payload is None else dict(payload),
+                )
+        except RuntimeError:
+            return
+
+    def _set_qml_blade_visual(self, root: object) -> None:
+        payload = self._blade_visual_payload()
+        self._blade_visual = payload
+        root.setProperty("bladeVisual", {} if payload is None else dict(payload))
 
     def _primary_track_id(self) -> str | None:
         bounds = self._active_move_bounds
@@ -1355,6 +1683,11 @@ class _TimelineQuickAdapter(QWidget):
             self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
             return Qt.CursorShape.SizeHorCursor
         self._hover_hit = self._hit_test_at(_as_qpointf(window_pos), envelope)
+        if self._blade_enabled:
+            self._hover_hit = None
+            self._set_pointer_visual()
+            self._set_pointer_cursor(Qt.CursorShape.CrossCursor)
+            return Qt.CursorShape.CrossCursor
         cursor = (
             Qt.CursorShape.SizeHorCursor
             if self._hover_hit is not None and self._hover_hit.edge is not None
@@ -4397,6 +4730,8 @@ class _TimelineQuickAdapter(QWidget):
             if self._snap_inverted:
                 self._snap_inverted = False
                 self._publish_snap_visual()
+            if self._blade_pending is not None:
+                self._cancel_blade_gesture()
             if self._pointer_state is not None or self._left_press_handled:
                 self._cancel_pointer_interaction()
         elif event_type is QEvent.Type.Leave:
@@ -4517,6 +4852,11 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if (
             event.key() == Qt.Key.Key_Escape
+            and self._cancel_blade_gesture()
+        ):
+            return True
+        if (
+            event.key() == Qt.Key.Key_Escape
             and (
                 self._pointer_state is not None
                 or self._left_press_handled
@@ -4597,6 +4937,7 @@ class _TimelineQuickAdapter(QWidget):
             self._set_qml_theme_tokens(root)
             self._set_qml_snap_visual(root)
             self._set_qml_marker_visual(root)
+            self._set_qml_blade_visual(root)
             projection = _qml_projection(envelope)
             root.setProperty("projection", projection)
             self._set_qml_rejection_visual(root)
@@ -4637,6 +4978,11 @@ class _TimelineQuickAdapter(QWidget):
             for card in envelope.snapshot.cards
         ):
             self._rejection_visual = None
+        if self._blade_pending is not None and not any(
+            card.visual_key == self._blade_pending.visual_key
+            for card in envelope.snapshot.cards
+        ):
+            self._cancel_blade_gesture()
         self._sync_selected_clip_id(envelope)
         self._publish_rejection_visual()
         self._set_pointer_visual()
@@ -5320,6 +5666,7 @@ class _TimelineQuickAdapter(QWidget):
         self._viewport_schedule_key = None
         self._reset_scrollbars()
         self._cancel_pointer_interaction(publish_overlay=False)
+        self._cancel_blade_gesture()
         self._snap_inverted = False
         self._accepted_render_envelope = None
         self._active_move_bounds = None
@@ -5632,6 +5979,16 @@ def _fraction_from_float(value: float) -> Fraction:
 def _pointer_drag_distance(state: _PointerState, position: QPointF) -> float:
     dx = float(_fraction_from_float(position.x()) - state.press_window_x)
     dy = float(_fraction_from_float(position.y()) - state.press_window_y)
+    return math.hypot(dx, dy)
+
+
+def _pointer_distance_from_anchor(
+    anchor_x: Fraction,
+    anchor_y: Fraction,
+    position: QPointF,
+) -> float:
+    dx = float(_fraction_from_float(position.x()) - anchor_x)
+    dy = float(_fraction_from_float(position.y()) - anchor_y)
     return math.hypot(dx, dy)
 
 

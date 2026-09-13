@@ -446,6 +446,18 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 - release 最多交付一个 `SlipClipIntent`/`SlideClipIntent`，经唯一 `WorkspaceCommandRouter` 与 `ProjectSession` transaction 一次原子提交。linked A/V 共同参与；cancel、stale、tab 切换、关闭与 renderer failure 语义与基础 trim 完全一致。
 - 本接线不新增第二 renderer、第二 owner、Project/schema、history 或持久化偏好；slip/slide 不改轨、不改写其他 Clip 的 Program 位置，也不参与 sync lock 位移。
 
+#### 5.7c P1 Blade 卡面命中接线
+
+`TE-REQ-058` / `TE-SC-009` 的卡面 razor 在既有 Split 命令 owner 上补齐，不新增第二编辑路线：
+
+- 唯一 Timeline 工具栏提供 checkable 的 `timeline-blade-button`（`_TimelineToolIcon.BLADE`）。Blade 开关是每标签、session-only 的 adapter 偏好，经 `blade_enabled_changed` 同步按钮，不进入 Project JSON、history、dirty、revision 或持久化偏好；关闭标签即丢弃。
+- blade 开启时，press 先在命中卡面内部解析 opaque card visual key 与最近 edit frame；只有严格落在卡内部且未被 edge/seam lane、gap/EOS、locked primary 或 locked linked companion 拒绝时才发布 selection 并 arm 一个 `_PendingBlade`。invalid 命中保持最后合法状态：不改 selection，不产生 intent。
+- 每次 press 都冻结一个 private `_BladePressCorrelation`（tab/session/runtime/generation、tab/session/project/runtime revision、render generation）。release 时，adapter 只在当前 accepted envelope 仍逐值匹配该 correlation 时才交付；否则静默取消。
+- adapter 按命中卡的实际成员逐个解析所属 Track 锁：`_TimelineRenderProjection` 维护只以 opaque member visual key 为键的 private member→track-locked 映射，能区分同一视频卡下多个伴随音轨（A1/A2）各自的 locked 状态，不向 QML 泄露 Track/Clip 领域 ID。
+- release 未超过 `QApplication.startDragDistance()` 时最多交付一个带 frozen correlation 的 typed razor request（内含 `SplitClipIntent(clip_id, at)`）；唯一 `WorkspaceCommandRouter` 在修改 selection/playhead 之前先把 correlation 与当前 runtime/tab/router revision 逐值校验，不匹配即拒绝，禁止用最新 target 绕过 stale。校验通过后才复用既有 `EDIT_SPLIT` / `SplitClipEdit` / Core `split`/`split_linked_av` 一次原子提交。linked A/V 使用同一 composite card 的单次 hit，不产生第二 Audio 命中面或第二可见卡。
+- 拖动超过阈值、`Esc`、tab 切换/失焦、renderer revoke 与 envelope 移除命中卡都会取消 pending razor；取消不提交任何 mutation。razor 只在 pending press 期间以 `bladeVisual` 投影到 QML，其 x 由规范化后的帧对齐 `at` 而非原始 press 像素投影；QML 仍不拥有 selection、Project 或编辑真相。
+- 本接线不新增 Core/editing/app owner、Project schema、公共 API 或第二 split 路线；菜单/快捷键 `Ctrl+B` 与卡面 razor 共享同一命令与结果。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |

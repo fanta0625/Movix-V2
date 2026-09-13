@@ -583,7 +583,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.program_title.parent() is layout.program_panel
     assert layout.timeline_title.text() == "Timeline"
     assert layout.timeline_title.parent() is layout.timeline_panel
-    assert layout.timeline_tools.size() == QSize(184, 24)
+    assert layout.timeline_tools.size() == QSize(208, 24)
     assert len(layout.timeline_tool_buttons) == 6
     assert all(
         button.size() == QSize(24, 24)
@@ -610,6 +610,10 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.timeline_snap_button.iconSize() == QSize(18, 18)
     assert layout.timeline_snap_button.isCheckable()
     assert layout.timeline_snap_button.focusPolicy() is Qt.FocusPolicy.TabFocus
+    assert layout.timeline_blade_button.size() == QSize(24, 24)
+    assert layout.timeline_blade_button.iconSize() == QSize(18, 18)
+    assert layout.timeline_blade_button.isCheckable()
+    assert layout.timeline_blade_button.focusPolicy() is Qt.FocusPolicy.TabFocus
     assert layout.timeline_tool_buttons[0].defaultAction() is window._actions[
         "undo"
     ]

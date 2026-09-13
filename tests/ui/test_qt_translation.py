@@ -81,6 +81,7 @@ def test_non_zh_cn_locales_keep_english_source_text(qt_application: object) -> N
         assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == (
             "Zoom In"
         )
+        assert QCoreApplication.translate("timeline_leaf", "Blade") == "Blade"
     finally:
         owner.close()
 
@@ -244,6 +245,7 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
         assert QCoreApplication.translate("_WorkspaceLayout", "Timeline") == (
             "时间线"
         )
+        assert QCoreApplication.translate("timeline_leaf", "Blade") == "剃刀"
 
         engine = QQmlEngine()
         component = QQmlComponent(
@@ -359,6 +361,7 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
         text_values = _qml_text_values(root)
         assert "时间线渲染器已降级" in text_values
         assert _qml_translation(root, "Snap") == "吸附"
+        assert _qml_translation(root, "Blade") == "剃刀"
         assert _qml_translation(root, "Trim start") == "裁剪起点"
         assert _qml_translation(root, "Trim end") == "裁剪终点"
         assert _qml_translation(root, "Move start") == "移动起点"
@@ -384,6 +387,51 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
             root.deleteLater()
         owner.close()
         qt_application.processEvents()
+
+
+def test_zh_cn_blade_tool_button_tooltip_and_accessible_name(
+    qt_application: object,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    fixture = (
+        Path(__file__).resolve().parents[2]
+        / "tests"
+        / "fixtures"
+        / "media"
+        / "linked_av_project.movix.json"
+    )
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    window = WorkspaceWindow()
+    try:
+        assert window.open_project(fixture) is not None
+        window.show()
+        qt_application.processEvents()
+        layout = window._current_runtime().workspace_layout
+        assert layout.timeline_blade_button.toolTip() == "剃刀"
+        assert layout.timeline_blade_button.statusTip() == "剃刀"
+        assert layout.timeline_blade_button.accessibleName() == "剃刀"
+    finally:
+        window.hide()
+        window.deleteLater()
+        qt_application.processEvents()
+        owner.close()
+
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    fallback_window = WorkspaceWindow()
+    try:
+        assert fallback_window.open_project(fixture) is not None
+        fallback_window.show()
+        qt_application.processEvents()
+        fallback_layout = fallback_window._current_runtime().workspace_layout
+        assert fallback_layout.timeline_blade_button.toolTip() == "Blade"
+        assert fallback_layout.timeline_blade_button.statusTip() == "Blade"
+        assert fallback_layout.timeline_blade_button.accessibleName() == "Blade"
+    finally:
+        fallback_window.hide()
+        fallback_window.deleteLater()
+        qt_application.processEvents()
+        fallback.close()
 
 
 def test_zh_cn_command_reason_uses_runtime_catalogue(

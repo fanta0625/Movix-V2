@@ -112,6 +112,7 @@ from movix.core import (
     VideoStream,
 )
 from movix.media import MediaObservationScope
+from movix.ui import SplitClipIntent
 
 _MARKER_COLOR_ACTIONS: dict[str, MarkerColor] = {
     "color_default": MarkerColor.DEFAULT,
@@ -128,6 +129,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
 )
 from ._timeline_quick_adapter import (
     _ActiveMoveTargetBounds,
+    _BladeSplitRequest,
     _TimelineQuickAdapter,
     _TrackHeaderAction,
     _TrackHeaderIntent,
@@ -2014,6 +2016,9 @@ class WorkspaceWindow(QMainWindow):
         timeline.slide_intent_created.connect(
             lambda intent, owned=runtime: self._apply_intent(owned, intent)
         )
+        timeline.split_intent_created.connect(
+            lambda intent, owned=runtime: self._dispatch_blade_split(owned, intent)
+        )
         timeline.move_marker_intent_created.connect(
             lambda intent, owned=runtime: self._apply_marker_intent(owned, intent)
         )
@@ -3115,6 +3120,10 @@ class WorkspaceWindow(QMainWindow):
         )
         if tab is None:
             return
+        if runtime.timeline.has_active_blade:
+            # A razor press owns no Timeline edit binding or drag state; only
+            # the Escape arbitration above is needed so it stays cancellable.
+            return
         if not active:
             binding = runtime.drag_binding
             if binding is not None:
@@ -3268,6 +3277,7 @@ class WorkspaceWindow(QMainWindow):
                 runtime.drag_binding is not None
                 or runtime.timeline.has_active_drag
                 or runtime.timeline.has_active_marker_drag
+                or runtime.timeline.has_active_blade
             ):
                 self._cancel_runtime_drag(runtime)
 
@@ -3343,6 +3353,93 @@ class WorkspaceWindow(QMainWindow):
             WorkspaceCommandInvocation(
                 f"timeline-viewport-command-{uuid4().hex}",
                 command_id,
+                snapshot.workspace_revision,
+                target=target,
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _dispatch_blade_split(
+        self,
+        runtime: _TabRuntime,
+        request: object,
+    ) -> WorkspaceCommandResult | None:
+        """Commit one card-face razor hit through the unique Split owner.
+
+        The razor result is only valid for the exact render-envelope identity
+        that armed it. The press-time correlation is re-validated against the
+        current runtime, tab and router revisions *before* any selection or
+        playhead mutation, so a stale result can never be re-targeted at the
+        latest tab or Project state.
+        """
+
+        if not isinstance(request, _BladeSplitRequest):
+            return None
+        correlation = request.correlation
+        intent = request.intent
+        if not isinstance(intent, SplitClipIntent):
+            return None
+        state = self._workspace.observe()
+        if state.status is not WorkspaceStatus.ACTIVE:
+            return None
+        if state.current_tab_id != correlation.tab_id:
+            return None
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == correlation.tab_id
+            ),
+            None,
+        )
+        if tab is None or tab.status is not ProjectTabStatus.READY:
+            return None
+        if (
+            runtime.tab_id != correlation.tab_id
+            or runtime.session_id != correlation.session_id
+            or runtime.runtime_id != correlation.runtime_id
+            or runtime.runtime_generation != correlation.runtime_generation
+            or tab.session_id != correlation.session_id
+            or tab.runtime_id != correlation.runtime_id
+            or tab.runtime_generation != correlation.runtime_generation
+        ):
+            return None
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+        try:
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            return None
+        if projection is None or projection.interaction.timeline_drag_active:
+            return None
+        snapshot = projection.snapshot
+        if (
+            snapshot.tab_revision != correlation.tab_revision
+            or snapshot.session_revision != correlation.session_revision
+            or snapshot.project_revision != correlation.project_revision
+            or snapshot.runtime_revision != correlation.runtime_revision
+        ):
+            return None
+        # The frozen hit owns the target Clip and frame; publish them together
+        # so the command resolves the hit card rather than an unrelated
+        # selection. The committed transaction republishes the documented
+        # left/right selection in ``_publish_split_selection``.
+        try:
+            self._command_router.update_interaction(
+                target=target,
+                playhead=intent.at,
+                selected_clip_ids=(intent.clip_id,),
+                primary_clip_id=intent.clip_id,
+            )
+        except (RuntimeError, ValueError):
+            return None
+        target = self._target_for_tab(tab)
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-blade-command-{uuid4().hex}",
+                CommandId.EDIT_SPLIT,
                 snapshot.workspace_revision,
                 target=target,
             )

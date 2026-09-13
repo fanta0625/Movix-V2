@@ -251,7 +251,8 @@ QToolButton#timeline-zoom-out-button,
 QToolButton#timeline-zoom-in-button,
 QToolButton#timeline-fit-sequence-button,
 QToolButton#timeline-fit-selection-button,
-QToolButton#timeline-snap-button {
+QToolButton#timeline-snap-button,
+QToolButton#timeline-blade-button {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 2px;
@@ -269,7 +270,8 @@ QToolButton#timeline-zoom-out-button:hover,
 QToolButton#timeline-zoom-in-button:hover,
 QToolButton#timeline-fit-sequence-button:hover,
 QToolButton#timeline-fit-selection-button:hover,
-QToolButton#timeline-snap-button:hover {
+QToolButton#timeline-snap-button:hover,
+QToolButton#timeline-blade-button:hover {
     background: {{hover_overlay}};
     border: 1px solid {{divider}};
 }
@@ -280,7 +282,8 @@ QToolButton#timeline-zoom-out-button:pressed,
 QToolButton#timeline-zoom-in-button:pressed,
 QToolButton#timeline-fit-sequence-button:pressed,
 QToolButton#timeline-fit-selection-button:pressed,
-QToolButton#timeline-snap-button:pressed {
+QToolButton#timeline-snap-button:pressed,
+QToolButton#timeline-blade-button:pressed {
     background: {{pressed_overlay}};
 }
 
@@ -290,7 +293,8 @@ QToolButton#timeline-zoom-out-button:disabled,
 QToolButton#timeline-zoom-in-button:disabled,
 QToolButton#timeline-fit-sequence-button:disabled,
 QToolButton#timeline-fit-selection-button:disabled,
-QToolButton#timeline-snap-button:disabled {
+QToolButton#timeline-snap-button:disabled,
+QToolButton#timeline-blade-button:disabled {
     background: transparent;
     color: {{text_disabled}};
 }
@@ -318,6 +322,32 @@ QToolButton#timeline-snap-button:checked:disabled {
 }
 
 QToolButton#timeline-snap-button:focus {
+    border: 1px solid {{focus_ring}};
+}
+
+QToolButton#timeline-blade-button:checked {
+    background: {{checked_overlay}};
+    border: 1px solid {{accent_hover}};
+    color: {{text_primary}};
+}
+
+QToolButton#timeline-blade-button:checked:hover {
+    background: {{hover_overlay}};
+    border: 1px solid {{accent_hover}};
+}
+
+QToolButton#timeline-blade-button:checked:pressed {
+    background: {{pressed_overlay}};
+    border: 1px solid {{accent_hover}};
+}
+
+QToolButton#timeline-blade-button:checked:disabled {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    color: {{text_disabled}};
+}
+
+QToolButton#timeline-blade-button:focus {
     border: 1px solid {{focus_ring}};
 }
 

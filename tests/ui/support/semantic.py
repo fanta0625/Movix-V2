@@ -1110,6 +1110,208 @@ class TimelineDriver(QtSemanticDriver):
         )
         self.process_events()
 
+    def blade_button(self) -> Any:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(
+            QToolButton,
+            "timeline-blade-button",
+        )
+        if button is None:
+            raise AssertionError("Timeline has no Blade tool button")
+        return button
+
+    def toggle_blade(self) -> None:
+        """Toggle the session-only razor tool with a real pointer click."""
+
+        self._click_widget(
+            self.blade_button(),
+            description="Timeline Blade tool button",
+        )
+        self.process_events()
+
+    def blade_enabled(self) -> bool:
+        return bool(self.root.blade_enabled)
+
+    def blade_razor_visual(self) -> dict[str, Any]:
+        return dict(self.qml_root.property("bladeVisual") or {})
+
+    def _card_window_box(
+        self,
+        clip_id: str,
+    ) -> tuple[float, float, float, float, Any]:
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        projection = adapter._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no active projection")
+        visual_key = projection._resolve_visual_key(clip_id)
+        card = next(
+            (c for c in envelope.snapshot.cards if c.visual_key == visual_key),
+            None,
+        )
+        if card is None:
+            raise AssertionError(f"Timeline has no card for clip {clip_id!r}")
+        left, top, width, height = adapter._card_window_geometry(card, envelope)
+        return (
+            float(left),
+            float(top),
+            float(width),
+            float(height),
+            card,
+        )
+
+    def card_body_point(
+        self,
+        clip_id: str,
+        fraction: float = 0.5,
+        *,
+        dy: float = 0.0,
+    ) -> Any:
+        """Return a window point inside the card at ``fraction`` of its width."""
+
+        from PySide6.QtCore import QPoint
+
+        if not 0.0 <= fraction <= 1.0:
+            raise ValueError("fraction must be between 0.0 and 1.0")
+        left, top, width, height, _card = self._card_window_box(clip_id)
+        return QPoint(
+            round(left + width * fraction),
+            round(top + height / 2 + dy),
+        )
+
+    def card_body_content_x(self, clip_id: str, fraction: float = 0.5) -> Any:
+        """Return the exact content x for one card-body fraction."""
+
+        _left, _top, _width, _height, card = self._card_window_box(clip_id)
+        return card.geometry.x + card.geometry.width * fraction
+
+    def card_content_bounds(self, clip_id: str) -> tuple[Any, Any]:
+        """Return the exact (start, end) content x of one rendered card."""
+
+        _left, _top, _width, _height, card = self._card_window_box(clip_id)
+        return card.geometry.x, card.geometry.x + card.geometry.width
+
+    def click_clip_content_x(self, clip_id: str, content_x: Any) -> Any:
+        """Click one card at an exact content x; return the window point."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        left, top, _width, height, card = self._card_window_box(clip_id)
+        fraction = (content_x - card.geometry.x) / card.geometry.width
+        point = QPoint(
+            round(left + float(card.geometry.width) * float(fraction)),
+            round(top + height / 2),
+        )
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+        return point
+
+    def pixels_per_second(self) -> int:
+        projection = self.root._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no active projection")
+        return int(projection._pixels_per_second)
+
+    def time_for_window_x(self, window_x: float) -> Any:
+        """Resolve one window x to the nearest edit frame via the projection."""
+
+        from fractions import Fraction
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render projection")
+        exact = Fraction(str(window_x)).limit_denominator(1_000_000)
+        content_x = adapter._marker_content_x_for_window_x(exact, envelope)
+        return projection._time_for_content_x(content_x)
+
+    def click_clip_frame(self, clip_id: str, fraction: float = 0.5) -> None:
+        """Click one card interior frame with a real pointer press/release."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self.card_body_point(clip_id, fraction)
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def press_clip_frame(self, clip_id: str, fraction: float = 0.5) -> None:
+        """Press one card interior frame and retain the pointer capture."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self.card_body_point(clip_id, fraction)
+        self._timeline_drag_pointer = point
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def press_clip_content_x(self, clip_id: str, content_x: Any) -> Any:
+        """Press one card at an exact content x; return the window point."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        left, top, _width, height, card = self._card_window_box(clip_id)
+        fraction = (content_x - card.geometry.x) / card.geometry.width
+        point = QPoint(
+            round(left + float(card.geometry.width) * float(fraction)),
+            round(top + height / 2),
+        )
+        self._timeline_drag_pointer = point
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+        return point
+
+    def release_clip_frame(self, clip_id: str, fraction: float = 0.5) -> None:
+        """Release one retained razor press at the same card frame."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self._timeline_drag_pointer = None
+        point = self.card_body_point(clip_id, fraction)
+        QTest.mouseRelease(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def cancel_blade_with_escape(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self._timeline_drag_pointer = None
+        QTest.keyClick(self.root, Qt.Key.Key_Escape)
+        self.process_events()
+
     def _timeline_track_lane_center(self, index: int) -> Any:
         from PySide6.QtCore import QPointF
 

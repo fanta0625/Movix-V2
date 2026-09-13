@@ -423,7 +423,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-zoom-in-button,\n"
         "QToolButton#timeline-fit-sequence-button,\n"
         "QToolButton#timeline-fit-selection-button,\n"
-        "QToolButton#timeline-snap-button"
+        "QToolButton#timeline-snap-button,\n"
+        "QToolButton#timeline-blade-button"
     )
     timeline_buttons_hover = block(
         "QToolButton#timeline-undo-button:hover,\n"
@@ -432,7 +433,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-zoom-in-button:hover,\n"
         "QToolButton#timeline-fit-sequence-button:hover,\n"
         "QToolButton#timeline-fit-selection-button:hover,\n"
-        "QToolButton#timeline-snap-button:hover"
+        "QToolButton#timeline-snap-button:hover,\n"
+        "QToolButton#timeline-blade-button:hover"
     )
     timeline_buttons_pressed = block(
         "QToolButton#timeline-undo-button:pressed,\n"
@@ -441,7 +443,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-zoom-in-button:pressed,\n"
         "QToolButton#timeline-fit-sequence-button:pressed,\n"
         "QToolButton#timeline-fit-selection-button:pressed,\n"
-        "QToolButton#timeline-snap-button:pressed"
+        "QToolButton#timeline-snap-button:pressed,\n"
+        "QToolButton#timeline-blade-button:pressed"
     )
     timeline_buttons_disabled = block(
         "QToolButton#timeline-undo-button:disabled,\n"
@@ -450,7 +453,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-zoom-in-button:disabled,\n"
         "QToolButton#timeline-fit-sequence-button:disabled,\n"
         "QToolButton#timeline-fit-selection-button:disabled,\n"
-        "QToolButton#timeline-snap-button:disabled"
+        "QToolButton#timeline-snap-button:disabled,\n"
+        "QToolButton#timeline-blade-button:disabled"
     )
     assert "border-radius: 2px;" in timeline_buttons
     assert "min-width: 24px;" in timeline_buttons
@@ -476,6 +480,23 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     assert "background: {{pressed_overlay}};" in snap_checked_pressed
     assert "background: {{panel}};" in snap_checked_disabled
     assert "color: {{text_disabled}};" in snap_checked_disabled
+
+    blade_checked = block("QToolButton#timeline-blade-button:checked")
+    blade_checked_hover = block(
+        "QToolButton#timeline-blade-button:checked:hover"
+    )
+    blade_checked_pressed = block(
+        "QToolButton#timeline-blade-button:checked:pressed"
+    )
+    blade_checked_disabled = block(
+        "QToolButton#timeline-blade-button:checked:disabled"
+    )
+    assert "background: {{checked_overlay}};" in blade_checked
+    assert "border: 1px solid {{accent_hover}};" in blade_checked
+    assert "background: {{hover_overlay}};" in blade_checked_hover
+    assert "background: {{pressed_overlay}};" in blade_checked_pressed
+    assert "background: {{panel}};" in blade_checked_disabled
+    assert "color: {{text_disabled}};" in blade_checked_disabled
 
     export_back = block("QToolButton#movix-export-back-button")
     export_back_hover = block(

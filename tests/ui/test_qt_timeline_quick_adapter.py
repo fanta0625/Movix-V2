@@ -2445,6 +2445,237 @@ def test_qquickview_adapter_trim_snap_feedback_clears_on_renderer_failure(
     adapter.close()
 
 
+def test_qquickview_adapter_blade_emits_typed_intent_and_clears_on_revoke(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    emitted: list[object] = []
+    adapter.split_intent_created.connect(emitted.append)
+    adapter.set_blade_enabled(True)
+    assert adapter.blade_enabled is True
+
+    card = envelope.snapshot.cards[0]
+    left, top, width, height = adapter._card_window_geometry(card, envelope)
+    press = QPointF(float(left + width / 2), float(top + height / 2))
+    assert adapter.handle_mouse_press(press) is True
+    assert adapter.has_active_blade is True
+    assert adapter._blade_visual is not None
+
+    # A renderer failure before release discards the armed razor with no intent.
+    adapter._revoke_acceptance(clear_projection=True)
+    _process_events(qt_application)
+    assert adapter.has_active_blade is False
+    assert adapter._blade_visual is None
+    assert adapter.last_split_intent is None
+    assert emitted == []
+    adapter.close()
+
+
+def _multi_companion_envelope():
+    """Build V1 with two hidden linked audio companions A1 and A2."""
+
+    from movix.core import Time, TimeRange, TrackKind
+    from movix.ui.viewmodel import TimelineViewModel
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineRenderProjectionOwner,
+    )
+    from tests.core.support import make_linked_av_scenario
+
+    scenario = make_linked_av_scenario()
+    audio_two = scenario.editor.add_track(
+        track_id="track-a2",
+        name="A2",
+        kind=TrackKind.AUDIO,
+    )
+    scenario.editor.insert_linked_av_clips(
+        video_track_id=scenario.video_track.id,
+        audio_track_id=audio_two.id,
+        asset_id=scenario.asset.id,
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.seconds(6),
+        asset_source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
+        video_clip_id="clip-video-right",
+        audio_clip_id="clip-audio-right",
+        link_id="link-right",
+    )
+    scenario.editor.set_track_lock(audio_two.id, True)
+    view_model = TimelineViewModel.from_timeline(
+        scenario.editor.timeline,
+        edit_rate=scenario.project.sequence.program_settings.edit_rate,
+    )
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+    )
+    envelope = owner.publish_view_model(
+        view_model,
+        tab_id="tab-quick",
+        session_id="session-quick",
+        runtime_id="runtime-quick",
+        runtime_generation=0,
+        tab_revision=0,
+        session_revision=0,
+        project_revision=0,
+        runtime_revision=0,
+        selection_correlation="selection-quick",
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert envelope is not None
+    return owner, envelope
+
+
+def test_qquickview_adapter_blade_release_emits_one_split_intent(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui import SplitClipIntent
+    from movix.ui.qt._timeline_quick_adapter import (
+        _BladeSplitRequest,
+        _TimelineQuickAdapter,
+    )
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    emitted: list[object] = []
+    adapter.split_intent_created.connect(emitted.append)
+    adapter.set_blade_enabled(True)
+    card = envelope.snapshot.cards[0]
+    left, top, width, height = adapter._card_window_geometry(card, envelope)
+    press = QPointF(float(left + width / 2), float(top + height / 2))
+    assert adapter.handle_mouse_press(press) is True
+    released = adapter.handle_mouse_release(press)
+    assert isinstance(released, _BladeSplitRequest)
+    assert isinstance(released.intent, SplitClipIntent)
+    assert released.correlation == adapter.last_blade_request.correlation
+    assert adapter.last_split_intent == released.intent
+    assert adapter.take_split_intent() == released.intent
+    assert adapter.last_split_intent is None
+    assert emitted == [released]
+    adapter.close()
+
+
+def test_qquickview_adapter_blade_correlation_invalidated_by_new_revision(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _rendered_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+
+    emitted: list[object] = []
+    adapter.split_intent_created.connect(emitted.append)
+    adapter.set_blade_enabled(True)
+    card = envelope.snapshot.cards[0]
+    left, top, width, height = adapter._card_window_geometry(card, envelope)
+    press = QPointF(float(left + width / 2), float(top + height / 2))
+    assert adapter.handle_mouse_press(press) is True
+    correlation = adapter._blade_pending.correlation
+
+    # A newer Project revision republishes the same card under a stale
+    # correlation; the release must not create an intent.
+    stale = owner.publish_selection(
+        tab_id=correlation.tab_id,
+        session_id=correlation.session_id,
+        runtime_id=correlation.runtime_id,
+        runtime_generation=correlation.runtime_generation,
+        tab_revision=correlation.tab_revision,
+        session_revision=correlation.session_revision + 1,
+        project_revision=correlation.project_revision + 1,
+        runtime_revision=correlation.runtime_revision + 1,
+        selection_correlation=envelope.selection_correlation,
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert stale is not None
+    assert adapter._set_render_envelope(stale)
+    assert adapter.handle_mouse_release(press) is None
+    assert adapter.has_active_blade is False
+    assert adapter.last_split_intent is None
+    assert emitted == []
+    adapter.close()
+
+
+def test_qquickview_adapter_blade_resolves_each_member_track_lock(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QPointF
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+
+    owner, envelope = _multi_companion_envelope()
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    adapter.set_blade_enabled(True)
+
+    projection = owner.projection
+    assert projection is not None
+    # A1 is unlocked while A2 is locked; the second companion card must be a
+    # razor no-op even though it is not the first companion track.
+    first_card = next(
+        card
+        for card in envelope.snapshot.cards
+        if card.visual_key
+        == projection._resolve_visual_key("clip-video-left")
+    )
+    second_card = next(
+        card
+        for card in envelope.snapshot.cards
+        if card.visual_key
+        == projection._resolve_visual_key("clip-video-right")
+    )
+    assert adapter._card_tracks_locked(envelope, first_card) is False
+    assert adapter._card_tracks_locked(envelope, second_card) is True
+
+    emitted: list[object] = []
+    adapter.split_intent_created.connect(emitted.append)
+
+    def press_card(card: object) -> None:
+        left, top, width, height = adapter._card_window_geometry(card, envelope)
+        adapter.handle_mouse_press(
+            QPointF(float(left + width / 2), float(top + height / 2))
+        )
+
+    press_card(second_card)
+    assert adapter.has_active_blade is False
+    assert adapter.handle_mouse_release(
+        QPointF(0.0, 0.0)
+    ) is None
+    press_card(first_card)
+    assert adapter.has_active_blade is True
+    adapter._cancel_blade_gesture()
+    assert emitted == []
+    adapter.close()
+
+
 def test_qquickview_adapter_esc_and_revoke_discard_late_release(
     qt_application: object,
 ) -> None:
