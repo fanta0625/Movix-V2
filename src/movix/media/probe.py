@@ -24,6 +24,15 @@ class _MediaProbeCancelled(Exception):
     """Internal control flow for cooperative observation cancellation."""
 
 
+# AVFormat reports an unspecified sample aspect ratio as 0/1, which PyAV
+# surfaces as None, and av_guess_sample_aspect_ratio keeps returning undefined
+# 0/1 when it cannot determine a value.  Square pixels are therefore an
+# explicit Movix normalization policy: the media observation owner maps an
+# absent fact to 1/1 instead of dropping the stream.  Explicit non-1:1 values
+# are always preserved unchanged.
+_UNSPECIFIED_PIXEL_ASPECT_RATIO = Fraction(1, 1)
+
+
 class CadenceProbeMode(str, Enum):
     NONE = "none"
     FULL_SCAN = "full_scan"

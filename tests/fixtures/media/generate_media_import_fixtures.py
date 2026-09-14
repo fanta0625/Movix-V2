@@ -26,6 +26,7 @@ class VideoSpec:
     pts: tuple[int, ...]
     marker_offset: int
     rotation_degrees_cw: int = 0
+    codec: str = "mpeg4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +119,19 @@ FIXTURE_SPECS: dict[str, tuple[StreamSpec, ...]] = {
             rotation_degrees_cw=90,
         ),
     ),
+    # H.264 carries no VUI sample aspect ratio here, so AVFormat leaves the
+    # stream sample aspect ratio unspecified (PyAV reports None).  This fixture
+    # reproduces the ordinary producer case that must still import.
+    "video_missing_sar.mp4": (
+        VideoSpec(
+            title="h264-no-sample-aspect-ratio",
+            rate=Fraction(25, 1),
+            time_base=Fraction(1, 25),
+            pts=tuple(range(8)),
+            marker_offset=100,
+            codec="h264",
+        ),
+    ),
 }
 
 
@@ -144,7 +158,7 @@ def _generate_fixture(av: object, path: Path, specs: tuple[StreamSpec, ...]) -> 
         events = []
         for order, spec in enumerate(specs):
             if isinstance(spec, VideoSpec):
-                stream = container.add_stream("mpeg4", rate=spec.rate)
+                stream = container.add_stream(spec.codec, rate=spec.rate)
                 stream.width = WIDTH
                 stream.height = HEIGHT
                 stream.pix_fmt = "yuv420p"

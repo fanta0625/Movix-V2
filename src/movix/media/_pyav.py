@@ -20,6 +20,7 @@ from .probe import (
     ProbedAudioStream,
     ProbedVideoStream,
     _MediaProbeCancelled,
+    _UNSPECIFIED_PIXEL_ASPECT_RATIO,
     _check_cancelled,
 )
 
@@ -265,6 +266,8 @@ def _stream_header(stream: Any) -> _StreamHeader:
         pixel_aspect_ratio = _optional_positive_fraction(
             getattr(codec_context, "sample_aspect_ratio", None)
         )
+    if pixel_aspect_ratio is None and stream_type == "video":
+        pixel_aspect_ratio = _UNSPECIFIED_PIXEL_ASPECT_RATIO
     metadata_value = getattr(stream, "metadata", {})
     try:
         metadata = tuple(

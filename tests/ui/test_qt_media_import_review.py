@@ -45,6 +45,9 @@ from tests.core.support import make_empty_project
 from tests.media.support import make_probe
 
 
+MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+
+
 def _app() -> QApplication:
     application = QApplication.instance()
     if application is None:
@@ -503,3 +506,21 @@ def test_review_rechecks_changed_file_and_waits_for_cancellation(
         assert cancelled.result() == QDialog.DialogCode.Rejected
     finally:
         cancelled.close()
+
+
+def test_real_probe_accepts_missing_sample_aspect_ratio() -> None:
+    pytest.importorskip("av")
+    path = MEDIA_ROOT / "video_missing_sar.mp4"
+
+    outcome = review_module._probe_path(path, Event())
+
+    assert outcome.status is review_module._ReviewStatus.SUCCESS
+    assert outcome.error is None
+    assert outcome.exception is None
+    assert outcome.baseline is not None
+    video = next(
+        stream
+        for stream in outcome.baseline.physical_streams
+        if stream.kind is StreamKind.VIDEO
+    )
+    assert video.pixel_aspect_ratio == Fraction(1, 1)

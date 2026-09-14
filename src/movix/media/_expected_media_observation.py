@@ -32,6 +32,7 @@ from .probe import (
     ProbedAudioStream,
     ProbedVideoStream,
     _MediaProbeCancelled,
+    _UNSPECIFIED_PIXEL_ASPECT_RATIO,
     probe_local_media,
 )
 
@@ -506,13 +507,17 @@ def _adapt_stream(stream: object) -> PhysicalStreamSignature:
         for field_name, value in (
             ("coded_width_pixels", stream.coded_width_pixels),
             ("coded_height_pixels", stream.coded_height_pixels),
-            ("pixel_aspect_ratio", stream.pixel_aspect_ratio),
         ):
             if value is None:
                 raise _baseline_probe_error(
                     f"video stream {field_name} is unavailable",
                     stream.container_stream_index,
                 )
+        # An unspecified container sample aspect ratio is normalized to
+        # explicit square pixels; only a truly unreadable coded raster blocks.
+        pixel_aspect_ratio = stream.pixel_aspect_ratio
+        if pixel_aspect_ratio is None:
+            pixel_aspect_ratio = _UNSPECIFIED_PIXEL_ASPECT_RATIO
         return PhysicalStreamSignature(
             container_stream_index=stream.container_stream_index,
             format_stream_id=stream.format_stream_id,
@@ -526,7 +531,7 @@ def _adapt_stream(stream: object) -> PhysicalStreamSignature:
             display_transform=stream.display_transform,
             coded_width_pixels=stream.coded_width_pixels,
             coded_height_pixels=stream.coded_height_pixels,
-            pixel_aspect_ratio=stream.pixel_aspect_ratio,
+            pixel_aspect_ratio=pixel_aspect_ratio,
             sample_rate=None,
         )
     if isinstance(stream, ProbedAudioStream):

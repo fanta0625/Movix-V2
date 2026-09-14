@@ -5,6 +5,7 @@ from tests.core.support import local_media_target
 from movix.core import create_project_semantic_snapshot
 
 import importlib.util
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from movix.media import (
     MediaError,
     ProbedAudioStream,
     ProbedVideoStream,
+    adapt_probe_to_expected_media_baseline,
     import_probed_asset,
     probe_local_media,
     select_bound_stream,
@@ -198,6 +200,42 @@ def test_real_rotation_display_matrix_normalizes_to_core_clockwise_transform() -
 
     assert isinstance(video, ProbedVideoStream)
     assert video.display_transform == VideoDisplayTransform(90, False)
+
+
+def test_real_missing_sample_aspect_ratio_becomes_square_pixels() -> None:
+    path = MEDIA_ROOT / "video_missing_sar.mp4"
+
+    probe = probe_local_media(
+        path,
+        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+    )
+    video = probe.streams[0]
+    assert isinstance(video, ProbedVideoStream)
+    assert video.pixel_aspect_ratio == Fraction(1, 1)
+
+    before = path.stat()
+    baseline = adapt_probe_to_expected_media_baseline(
+        probe,
+        file_identity=None,
+        size_bytes=before.st_size,
+        modified_time_ns=before.st_mtime_ns,
+    )
+    assert baseline.physical_streams[0].pixel_aspect_ratio == Fraction(1, 1)
+
+    project = make_empty_project(name="Square", project_id="project-1")
+    asset = import_probed_asset(
+        project,
+        probe,
+        asset_id="asset-1",
+        name="Square",
+        semantic_media_target=local_media_target(
+            "media/video_missing_sar.mp4"
+        ),
+        expected_media_baseline=baseline,
+    )
+    assert [
+        stream.binding.container_stream_index for stream in asset.streams
+    ] == [0]
 
 
 @pytest.mark.parametrize(

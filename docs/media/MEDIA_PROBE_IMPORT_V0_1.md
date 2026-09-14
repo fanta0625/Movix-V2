@@ -175,6 +175,14 @@ presentation_offset = physical_start - asset_origin
 - matrix 与 tag 冲突时 matrix 胜出，并产生 `display_transform_conflict` diagnostic。
 - 非 0/90/180/270 tag、shear、任意角度、perspective、translation 或其他不能精确表示的 matrix 返回 `unsupported_display_transform`，不能降级 identity。
 
+### 4.5 pixel aspect ratio
+
+- 优先读取 `AVStream.sample_aspect_ratio`，为空时读取 codec context 的同一字段。
+- 容器或 VUI 未声明 sample aspect ratio 时，AVFormat 报告为未指定（PyAV `None`）；`av_guess_sample_aspect_ratio` 在无法判定时同样返回未定义 `0/1`。因此显式 `1/1` 是 Movix observation owner 自己声明的规范化政策，不是 FFmpeg 的默认值；未声明 PAR 不把整条视频流当作 probe 失败。
+- 显式非 `1/1` 的 PAR 逐值保留，不得规范化、取整或猜测。
+- coded raster（`coded_width_pixels`/`coded_height_pixels`）无法读取仍是真实文件/Stream 失败；只有 PAR 未声明才使用 `1/1`。
+- 规范化结果同时进入 probe Stream、`expected_media_baseline` 与代表缩略图校验，不能出现同一物理流在 baseline 与 fresh observation 之间取值不一致。
+
 ## 5. `import_probed_asset()`
 
 v0.4-only reset已经Accepted：底层`import_probed_asset()`只负责在隔离candidate Project中把fresh FULL_SCAN转换为完整Core Asset；它不拥有live Project、ProjectSession或history。正式产品Import已接入`WorkspaceCommandRouter -> ProjectSession.editing`：用户在Review中确认有效集合后，candidate Asset、全部受支持Stream、`expected_media_baseline`和`confirmed_stream_ids`作为一个统一Project transaction提交；失败、取消、重复冲突或stale不留下部分Asset/baseline/history。

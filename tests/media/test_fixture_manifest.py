@@ -24,6 +24,7 @@ def test_committed_media_fixtures_match_sha256_manifest() -> None:
         "export_bt709_vfr.mp4",
         "export_unspecified_hd_720p.mp4",
         "preview_25fps.mp4",
+        "video_missing_sar.mp4",
         "video_only.mp4",
         "video_rotated.mp4",
         "video_vfr.mp4",

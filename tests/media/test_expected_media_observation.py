@@ -383,8 +383,12 @@ def test_observation_reason_none_is_rejected(value_type: type[object]) -> None:
         value_type("asset-1", None, outcome, None)  # type: ignore[arg-type]
 
 
-def test_pyav_preserves_explicit_par_and_keeps_missing_par_unknown() -> None:
-    def fake_video_stream(pixel_aspect_ratio: object) -> SimpleNamespace:
+def test_pyav_preserves_explicit_par_and_normalizes_unspecified_par() -> None:
+    def fake_video_stream(
+        pixel_aspect_ratio: object,
+        *,
+        codec_pixel_aspect_ratio: object = None,
+    ) -> SimpleNamespace:
         return SimpleNamespace(
             index=0,
             type="video",
@@ -402,18 +406,41 @@ def test_pyav_preserves_explicit_par_and_keeps_missing_par_unknown() -> None:
                 sample_rate=None,
                 width=1_920,
                 height=1_080,
-                sample_aspect_ratio=None,
+                sample_aspect_ratio=codec_pixel_aspect_ratio,
             ),
         )
 
     explicit = _stream_header(fake_video_stream(Fraction(4, 3)))
-    missing = _stream_header(fake_video_stream(None))
+    codec_only = _stream_header(
+        fake_video_stream(None, codec_pixel_aspect_ratio=Fraction(16, 15))
+    )
+    unspecified = _stream_header(fake_video_stream(None))
     assert explicit.pixel_aspect_ratio == Fraction(4, 3)
-    assert missing.pixel_aspect_ratio is None
+    assert codec_only.pixel_aspect_ratio == Fraction(16, 15)
+    assert unspecified.pixel_aspect_ratio == Fraction(1, 1)
 
-    with pytest.raises(MediaError, match="pixel_aspect_ratio"):
+
+def test_adapter_normalizes_unspecified_par_and_keeps_explicit() -> None:
+    normalized = observation.adapt_probe_to_expected_media_baseline(
+        _probe(replace(_video(), pixel_aspect_ratio=None), _audio()),
+        file_identity=None,
+        size_bytes=1,
+        modified_time_ns=1,
+    )
+    explicit = observation.adapt_probe_to_expected_media_baseline(
+        _probe(replace(_video(), pixel_aspect_ratio=Fraction(4, 3)), _audio()),
+        file_identity=None,
+        size_bytes=1,
+        modified_time_ns=1,
+    )
+    assert normalized.physical_streams[0].pixel_aspect_ratio == Fraction(1, 1)
+    assert explicit.physical_streams[0].pixel_aspect_ratio == Fraction(4, 3)
+
+
+def test_adapter_still_rejects_missing_video_coded_raster() -> None:
+    with pytest.raises(MediaError, match="coded_height_pixels"):
         observation.adapt_probe_to_expected_media_baseline(
-            _probe(replace(_video(), pixel_aspect_ratio=None)),
+            _probe(replace(_video(), coded_height_pixels=None), _audio()),
             file_identity=None,
             size_bytes=1,
             modified_time_ns=1,

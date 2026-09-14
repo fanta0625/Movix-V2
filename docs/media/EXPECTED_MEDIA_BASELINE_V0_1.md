@@ -495,7 +495,7 @@ opaque legacy字段的规范组合示例：
 - `container_stream_index`为非负整数；`format_stream_id`为整数或`null`；`kind`只为`video`或`audio`。
 - rational使用约分后的正`numerator`与正`denominator`；Time复用Core `{value, timescale}`，`timescale`为正整数。
 - nullable timing字段缺失事实必须写`null`，不得省略；后续preflight可据此形成typed missing issue。
-- video要求`frame_rate_mode`非空；仅`constant`时`frame_rate`非空。video的display transform与正coded dimensions/PAR必须成组存在；`sample_rate`必须为`null`。
+- video要求`frame_rate_mode`非空；仅`constant`时`frame_rate`非空。video的display transform与正coded dimensions/PAR必须成组存在；`sample_rate`必须为`null`。持久baseline中的video PAR始终为正有理数：容器未声明sample aspect ratio时由observation owner按[MEDIA_PROBE_IMPORT §4.5](MEDIA_PROBE_IMPORT_V0_1.md)规范为显式`1/1`，不是缺失事实。
 - audio要求正`sample_rate`；`channel_count`必填但可为显式`null`：正整数表示观察到的声道数（物理媒体事实，不进入Program mix intent），`null`表示未知；全部video-only字段（含`channel_count`）必须为`null`。
 - 所有object closed；未知字段、重复JSON key、错误类型、非法组合或未知enum均拒绝整个Project，不把坏baseline降级为`null`。
 

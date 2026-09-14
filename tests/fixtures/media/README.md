@@ -29,6 +29,7 @@ python tests\fixtures\media\generate_preview_fixture.py
 | `video_only.mp4` | 25 fps MPEG-4 Part 2，无音频，证明静音视频可导入 |
 | `video_vfr.mp4` | nominal 30 fps time base，帧 PTS 为 `0,1,3,6,10,15`，包含五种正 delta；header average `45/4` 只作诊断 |
 | `video_rotated.mp4` | 25 fps；使用 PyAV `set_display_rotation(-90)` 写入 MP4 display matrix，规范结果为顺时针 90° |
+| `video_missing_sar.mp4` | 25 fps H.264，无 VUI/容器 sample aspect ratio；AVFormat 报告为未指定（PyAV `None`），observation owner 规范为显式 1:1，仍可正常导入 |
 
 重新生成全部 v0.9.2 fixtures：
 
