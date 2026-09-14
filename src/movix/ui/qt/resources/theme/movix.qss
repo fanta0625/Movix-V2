@@ -69,8 +69,7 @@ QToolButton#movix-media-panel-empty-import:hover {
 
 QToolButton#movix-media-panel-import:focus,
 QToolButton#movix-media-panel-recheck:focus,
-QToolButton#movix-media-panel-empty-import:focus,
-QListWidget#movix-media-asset-list:focus {
+QToolButton#movix-media-panel-empty-import:focus {
     border: 1px solid {{focus_ring}};
 }
 
@@ -90,23 +89,47 @@ QLabel#movix-media-asset-details {
     padding: 0 10px;
 }
 
-QListWidget#movix-media-asset-list {
+QAbstractScrollArea#movix-media-asset-grid {
     background: {{panel}};
     border: none;
     color: {{text_primary}};
     outline: none;
 }
 
-QListWidget#movix-media-asset-list::item {
-    border-bottom: 1px solid {{divider}};
+QWidget#movix-media-asset-card {
+    background: {{panel}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
 }
 
-QListWidget#movix-media-asset-list::item:hover {
+QWidget#movix-media-asset-card:hover {
     background: {{hover_overlay}};
+    border-color: {{accent_hover}};
 }
 
-QListWidget#movix-media-asset-list::item:selected {
+QWidget#movix-media-asset-card[mediaSelected="true"] {
     background: {{selection}};
+    border-color: {{accent}};
+}
+
+QWidget#movix-media-asset-card[mediaSelected="true"][mediaViewFocused="true"] {
+    border: 1px solid {{focus_ring}};
+}
+
+QWidget#movix-media-asset-card-thumbnail {
+    background: {{thumbnail_placeholder}};
+    border: none;
+    border-radius: 3px;
+}
+
+QLabel#movix-media-asset-card-name {
+    color: {{text_primary}};
+    font-weight: 600;
+}
+
+QLabel#movix-media-asset-card-meta,
+QLabel#movix-media-asset-card-status {
+    color: {{text_secondary}};
 }
 
 QWidget#movix-program-monitor {

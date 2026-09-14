@@ -1944,26 +1944,26 @@ class WorkspaceWindow(QMainWindow):
                 asset_id,
             )
         )
-        media_list = media_panel_runtime.panel.asset_list
-        media_list.drag_started.connect(
+        media_view = media_panel_runtime.panel.asset_view
+        media_view.drag_started.connect(
             lambda asset_id, owned_runtime=runtime: self._begin_media_drag(
                 owned_runtime,
                 asset_id,
             )
         )
-        media_list.drag_moved.connect(
+        media_view.drag_moved.connect(
             lambda position, owned_runtime=runtime: self._update_media_drag(
                 owned_runtime,
                 position,
             )
         )
-        media_list.drag_released.connect(
+        media_view.drag_released.connect(
             lambda position, owned_runtime=runtime: self._release_media_drag(
                 owned_runtime,
                 position,
             )
         )
-        media_list.drag_cancelled.connect(
+        media_view.drag_cancelled.connect(
             lambda owned_runtime=runtime: self._cancel_media_drag(owned_runtime)
         )
         timeline.media_drag_finished.connect(

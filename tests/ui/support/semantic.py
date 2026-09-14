@@ -274,7 +274,7 @@ class WorkspaceDriver(QtSemanticDriver):
         timeline = self.timeline()
         if timeline.root._quick_view is None:
             raise AssertionError("Timeline has no embedded Qt Quick window")
-        start = self.media_panel().row_global_center(asset_id)
+        start = self.media_panel().card_global_center(asset_id)
         threshold = QPoint(
             start.x() + int(QApplication.startDragDistance()) + 8,
             start.y(),
@@ -2967,16 +2967,28 @@ class PreviewDriver(QtSemanticDriver):
 
 
 class MediaPanelDriver(QtSemanticDriver):
-    """Drive Media Panel list intents and inspect its frozen projections."""
+    """Drive Media Panel card intents and inspect its frozen projections."""
 
-    def _asset_list(self) -> Any:
-        from PySide6.QtWidgets import QListWidget
+    def __init__(self, root: Any, *, application: Any | None = None) -> None:
+        super().__init__(root, application=application)
+        self._drag_card: Any = None
+
+    def _asset_grid(self) -> Any:
+        from PySide6.QtWidgets import QAbstractScrollArea
 
         return self.find_child(
-            QListWidget,
-            "movix-media-asset-list",
-            semantic="Media Panel asset list",
+            QAbstractScrollArea,
+            "movix-media-asset-grid",
+            semantic="Media Panel asset view",
         )
+
+    def card(self, asset_id: str) -> Any:
+        """Return the real card widget for one committed Asset identity."""
+
+        card = self._asset_grid().card(asset_id)
+        if card is None:
+            raise AssertionError(f"Media Panel has no Asset card {asset_id!r}")
+        return card
 
     def row(self, asset_id: str) -> Any:
         for projection in self.root.projections:
@@ -2984,22 +2996,14 @@ class MediaPanelDriver(QtSemanticDriver):
                 return projection
         raise AssertionError(f"Media Panel has no Asset row {asset_id!r}")
 
-    def row_global_center(self, asset_id: str) -> Any:
-        """Return the global screen center of one Asset row's real geometry."""
+    def card_global_center(self, asset_id: str) -> Any:
+        """Return the global screen center of one Asset card's real geometry."""
 
-        asset_list = self._asset_list()
-        viewport = asset_list.viewport()
-        for index, projection in enumerate(self.root.projections):
-            if projection.asset_id != asset_id:
-                continue
-            item = asset_list.item(index)
-            if item is None:
-                break
-            rect = asset_list.visualItemRect(item)
-            if not rect.isValid():
-                break
-            return viewport.mapToGlobal(rect.center())
-        raise AssertionError(f"Media Panel has no draggable row {asset_id!r}")
+        card = self.card(asset_id)
+        rect = card.rect()
+        if rect.isEmpty():
+            raise AssertionError(f"Media Panel Asset card {asset_id!r} has no geometry")
+        return card.mapToGlobal(rect.center())
 
     def _row_summary(self, asset_id: str) -> Any:
         try:
@@ -3037,43 +3041,33 @@ class MediaPanelDriver(QtSemanticDriver):
             raise AssertionError(
                 f"Asset {asset_id} has no ready thumbnail artifact"
             )
-        index = next(
-            index
-            for index, candidate in enumerate(self.root.projections)
-            if candidate.asset_id == asset_id
-        )
-        asset_list = self._asset_list()
-        item = asset_list.item(index)
-        if item is None or item.isHidden():
-            raise AssertionError(f"Asset {asset_id} row is not visible")
-        if asset_list.visualItemRect(item).isNull():
+        card = self.card(asset_id)
+        if not card.isVisible():
+            raise AssertionError(f"Asset {asset_id} card is not visible")
+        if card.rect().isEmpty():
             raise AssertionError(
-                f"Asset {asset_id} row has no visible geometry"
+                f"Asset {asset_id} card has no visible geometry"
+            )
+        grid = self._asset_grid()
+        viewport = grid.viewport()
+        visible = card.geometry().intersected(viewport.rect())
+        if visible.width() <= 0 or visible.height() <= 0:
+            raise AssertionError(
+                f"Asset {asset_id} card is outside the visible Media Panel area"
             )
         return projection
 
     def select_asset(self, asset_id: str) -> None:
-        asset_list = self._asset_list()
-        for index, projection in enumerate(self.root.projections):
-            if projection.asset_id != asset_id:
-                continue
-            item = asset_list.item(index)
-            if item is None:
-                break
-            rect = asset_list.visualItemRect(item)
-            if not rect.isValid():
-                raise AssertionError(f"Asset {asset_id} row has no geometry")
-            self._click_widget(
-                asset_list,
-                description=f"Media Panel Asset {asset_id} row",
-                position=rect.center(),
-            )
-            self.wait_for(
-                lambda: asset_list.currentItem() is item,
-                description=f"Asset {asset_id} to become selected",
-            )
-            return
-        raise AssertionError(f"Media Panel has no Asset row {asset_id!r}")
+        card = self.card(asset_id)
+        self._click_widget(
+            card,
+            description=f"Media Panel Asset card {asset_id}",
+            position=card.rect().center(),
+        )
+        self.wait_for(
+            lambda: self._asset_grid().selected_asset_id == asset_id,
+            description=f"Asset {asset_id} to become selected",
+        )
 
     def click_recheck(self) -> None:
         from PySide6.QtWidgets import QToolButton
@@ -3089,48 +3083,37 @@ class MediaPanelDriver(QtSemanticDriver):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
-        asset_list = self._asset_list()
-        for index, projection in enumerate(self.root.projections):
-            if projection.asset_id != asset_id:
-                continue
-            item = asset_list.item(index)
-            if item is None:
-                break
-            rect = asset_list.visualItemRect(item)
-            if not rect.isValid():
-                raise AssertionError(f"Asset {asset_id} row has no geometry")
-            QTest.mouseClick(
-                asset_list.viewport(),
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-                rect.center(),
-            )
-            QTest.mouseDClick(
-                asset_list.viewport(),
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-                rect.center(),
-            )
-            self.process_events()
-            return
-        raise AssertionError(f"Media Panel has no Asset row {asset_id!r}")
+        card = self.card(asset_id)
+        position = card.rect().center()
+        QTest.mouseClick(
+            card,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            position,
+        )
+        QTest.mouseDClick(
+            card,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            position,
+        )
+        self.process_events()
 
     def press_enter_on_asset(self, asset_id: str) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
         self.select_asset(asset_id)
-        asset_list = self._asset_list()
-        QTest.keyClick(asset_list, Qt.Key.Key_Return)
+        QTest.keyClick(self._asset_grid(), Qt.Key.Key_Return)
         self.process_events()
 
     def drag_asset_to(self, asset_id: str, global_point: Any) -> None:
-        """Drag one Asset row to a global screen point with real pointer events.
+        """Drag one Asset card to a global screen point with real pointer events.
 
         Qt routes every move/release of a held left button to the widget that
-        received the press, so the Media Panel list keeps receiving them after
-        the pointer leaves its rectangle. The list reports the position, and the
-        Timeline resolves the hit; the test only supplies real coordinates.
+        received the press, so the card keeps receiving them after the pointer
+        leaves its rectangle. The view reports the position, and the Timeline
+        resolves the hit; the test only supplies real coordinates.
         """
 
         self.drag_asset_over(asset_id, (global_point,))
@@ -3148,33 +3131,22 @@ class MediaPanelDriver(QtSemanticDriver):
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication
 
-        asset_list = self._asset_list()
-        viewport = asset_list.viewport()
-        rect = None
-        for index, projection in enumerate(self.root.projections):
-            if projection.asset_id != asset_id:
-                continue
-            item = asset_list.item(index)
-            if item is not None:
-                rect = asset_list.visualItemRect(item)
-            break
-        if rect is None or not rect.isValid():
-            raise AssertionError(f"Media Panel has no draggable row {asset_id!r}")
+        card = self.card(asset_id)
 
         def send_move(local: Any) -> None:
             event = QMouseEvent(
                 QEvent.Type.MouseMove,
                 QPointF(local),
-                QPointF(viewport.mapToGlobal(local)),
+                QPointF(card.mapToGlobal(local)),
                 Qt.MouseButton.NoButton,
                 Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.NoModifier,
             )
-            QApplication.sendEvent(viewport, event)
+            QApplication.sendEvent(card, event)
 
-        start = rect.center()
+        start = card.rect().center()
         QTest.mousePress(
-            viewport,
+            card,
             Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.NoModifier,
             start,
@@ -3183,8 +3155,9 @@ class MediaPanelDriver(QtSemanticDriver):
         send_move(start + QPoint(QApplication.startDragDistance() + 8, 0))
         self.process_events()
         for point in global_points:
-            send_move(viewport.mapFromGlobal(point))
+            send_move(card.mapFromGlobal(point))
             self.process_events()
+        self._drag_card = card
 
     def release_asset_drag(self, global_point: Any) -> None:
         """Release a drag started by :meth:`drag_asset_over`."""
@@ -3192,12 +3165,15 @@ class MediaPanelDriver(QtSemanticDriver):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
-        viewport = self._asset_list().viewport()
+        card = self._drag_card
+        if card is None:
+            raise AssertionError("no Media Panel card drag is active")
+        self._drag_card = None
         QTest.mouseRelease(
-            viewport,
+            card,
             Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.NoModifier,
-            viewport.mapFromGlobal(global_point),
+            card.mapFromGlobal(global_point),
         )
         self.process_events()
 
@@ -3207,7 +3183,8 @@ class MediaPanelDriver(QtSemanticDriver):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
-        QTest.keyClick(self._asset_list(), Qt.Key.Key_Escape)
+        self._drag_card = None
+        QTest.keyClick(self._asset_grid(), Qt.Key.Key_Escape)
         self.process_events()
 
 

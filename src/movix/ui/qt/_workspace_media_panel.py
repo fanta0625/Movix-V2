@@ -12,24 +12,18 @@ try:
         QObject,
         QPoint,
         QRect,
-        QSignalBlocker,
         QSize,
         Qt,
         Signal,
         Slot,
     )
-    from PySide6.QtGui import QAction, QFont, QIcon, QImage, QPainter
+    from PySide6.QtGui import QAction
     from PySide6.QtWidgets import (
-        QAbstractItemView,
         QApplication,
         QHBoxLayout,
         QLabel,
-        QListWidget,
-        QListWidgetItem,
         QSizePolicy,
         QStyle,
-        QStyledItemDelegate,
-        QStyleOptionViewItem,
         QToolButton,
         QVBoxLayout,
         QWidget,
@@ -46,6 +40,7 @@ from movix.core import (
     AudioStream,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
+    PhysicalStreamSignature,
     Project,
     VideoStream,
 )
@@ -82,11 +77,35 @@ from movix.media import (
     compare_media_revision_signatures,
 )
 
+from ._media_panel_masonry import (
+    _ElidedTextLabel,
+    _MediaCardContent,
+    _MediaMasonryView,
+)
 
-_PROJECTION_ROLE = int(Qt.ItemDataRole.UserRole)
-_THUMBNAIL_DISPLAY_WIDTH = 72
-_THUMBNAIL_DISPLAY_HEIGHT = 48
-_MEDIA_PANEL_ROW_HEIGHT = 84
+
+_TOOLBAR_TEXT_MIN_WIDTH = 420
+_TOOLBAR_ACTION_MINIMUM_WIDTH = 24
+_THUMBNAIL_REQUEST_MAX_PIXELS = 256
+
+
+def _card_content(
+    projection: _MediaPanelAssetProjection,
+) -> _MediaCardContent:
+    """Map one frozen projection onto masonry card presentation input."""
+
+    return _MediaCardContent(
+        asset_id=projection.asset_id,
+        name=projection.name,
+        secondary_text=_row_secondary_text(projection),
+        status_token=projection.status_token,
+        status_text=_row_status_text(projection),
+        placeholder_token=projection.placeholder_token,
+        thumbnail_artifact=projection.thumbnail_artifact,
+        display_aspect_ratio=projection.display_aspect_ratio,
+        accessible_text=_accessible_row_text(projection),
+        tooltip=f"{projection.name}\n{projection.full_path}",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +126,7 @@ class _MediaPanelAssetProjection:
     thumbnail_state: str
     thumbnail_text: str
     thumbnail_artifact: RepresentativeThumbnailArtifact | None
+    display_aspect_ratio: Fraction | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,190 +171,6 @@ class _MediaPanelSignals(QObject):
     thumbnail_delivery = Signal(object)
 
 
-class _MediaPanelItemDelegate(QStyledItemDelegate):
-    """Draw dense rows with real Unicode-aware Qt elision, including CJK text."""
-
-    _NAME_HEIGHT = 20
-
-    def paint(
-        self,
-        painter: QPainter,
-        option: QStyleOptionViewItem,
-        index,
-    ) -> None:
-        projection = index.data(_PROJECTION_ROLE)
-        if not isinstance(projection, _MediaPanelAssetProjection):
-            super().paint(painter, option, index)
-            return
-        option_copy = QStyleOptionViewItem(option)
-        option_copy.text = ""
-        option.widget.style().drawControl(
-            QStyle.ControlElement.CE_ItemViewItem,
-            option_copy,
-            painter,
-            option.widget,
-        )
-        thumbnail_rect = QRect(
-            option.rect.left() + 8,
-            option.rect.top() + 18,
-            _THUMBNAIL_DISPLAY_WIDTH,
-            _THUMBNAIL_DISPLAY_HEIGHT,
-        )
-        image = _thumbnail_image(projection.thumbnail_artifact)
-        if image is None:
-            _icon_for_placeholder(
-                option.widget,
-                projection.placeholder_token,
-            ).paint(painter, thumbnail_rect)
-        else:
-            scaled = image.scaled(
-                thumbnail_rect.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            image_rect = QRect(
-                thumbnail_rect.left()
-                + (thumbnail_rect.width() - scaled.width()) // 2,
-                thumbnail_rect.top()
-                + (thumbnail_rect.height() - scaled.height()) // 2,
-                scaled.width(),
-                scaled.height(),
-            )
-            painter.drawImage(image_rect, scaled)
-        status_rect = QRect(
-            option.rect.left() + 84,
-            option.rect.bottom() - 23,
-            16,
-            16,
-        )
-        _icon_for_status(option.widget, projection.status_token).paint(
-            painter,
-            status_rect,
-        )
-        text_rect = option.rect.adjusted(108, 10, -8, -6)
-        primary_font = QFont(option.font)
-        primary_font.setWeight(QFont.Weight.DemiBold)
-        metrics = option.fontMetrics
-        primary_metrics = option.fontMetrics
-        painter.save()
-        painter.setFont(primary_font)
-        painter.setPen(option.palette.text().color())
-        painter.drawText(
-            text_rect.left(),
-            text_rect.top() + self._NAME_HEIGHT - 4,
-            primary_metrics.elidedText(
-                projection.name,
-                Qt.TextElideMode.ElideRight,
-                text_rect.width(),
-            ),
-        )
-        secondary = _row_secondary_text(projection)
-        painter.setFont(option.font)
-        painter.setPen(option.palette.mid().color())
-        painter.drawText(
-            text_rect.left(),
-            text_rect.top() + self._NAME_HEIGHT + 14,
-            metrics.elidedText(
-                secondary,
-                Qt.TextElideMode.ElideRight,
-                text_rect.width(),
-            ),
-        )
-        painter.drawText(
-            text_rect.left(),
-            text_rect.bottom() - 3,
-            metrics.elidedText(
-                _row_status_text(projection),
-                Qt.TextElideMode.ElideRight,
-                text_rect.width(),
-            ),
-        )
-        painter.restore()
-
-    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
-        del option, index
-        return QSize(0, _MEDIA_PANEL_ROW_HEIGHT)
-
-
-class _MediaAssetListWidget(QListWidget):
-    """Asset list that reports one cross-control pointer drag as user intent.
-
-    The list only states which committed Asset the user pressed and where the
-    pointer is; placement, track matching, source range, and A/V pairing stay in
-    the app/Timeline owners. It never starts a ``QDrag`` and never mutates the
-    Project, so the same real press/move/release path is observable in tests.
-    """
-
-    drag_started = Signal(str)
-    drag_moved = Signal(object)
-    drag_released = Signal(object)
-    drag_cancelled = Signal()
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._pressed_asset_id: str | None = None
-        self._pressed_position: QPoint | None = None
-        self._dragging = False
-
-    def dragging(self) -> bool:
-        return self._dragging
-
-    def mousePressEvent(self, event: object) -> None:
-        super().mousePressEvent(event)
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        item = self.itemAt(event.position().toPoint())
-        projection = None if item is None else item.data(_PROJECTION_ROLE)
-        self._pressed_asset_id = (
-            projection.asset_id
-            if isinstance(projection, _MediaPanelAssetProjection)
-            else None
-        )
-        self._pressed_position = event.position().toPoint()
-        self._dragging = False
-
-    def mouseMoveEvent(self, event: object) -> None:
-        super().mouseMoveEvent(event)
-        if not (event.buttons() & Qt.MouseButton.LeftButton):
-            return
-        if self._pressed_asset_id is None or self._pressed_position is None:
-            return
-        if not self._dragging:
-            distance = (event.position().toPoint() - self._pressed_position)
-            if distance.manhattanLength() < QApplication.startDragDistance():
-                return
-            self._dragging = True
-            self.drag_started.emit(self._pressed_asset_id)
-        self.drag_moved.emit(event.globalPosition())
-
-    def mouseReleaseEvent(self, event: object) -> None:
-        dragging = self._dragging
-        asset_id = self._pressed_asset_id
-        super().mouseReleaseEvent(event)
-        self._pressed_asset_id = None
-        self._pressed_position = None
-        self._dragging = False
-        if not dragging or asset_id is None:
-            return
-        if event.button() != Qt.MouseButton.LeftButton:
-            self.drag_cancelled.emit()
-            return
-        self.drag_released.emit(event.globalPosition())
-
-    def keyPressEvent(self, event: object) -> None:
-        if (
-            self._dragging
-            and event.key() == int(Qt.Key.Key_Escape)
-        ):
-            self._pressed_asset_id = None
-            self._pressed_position = None
-            self._dragging = False
-            self.drag_cancelled.emit()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-
 class _WorkspaceMediaPanel(QWidget):
     """Widget-only view of immutable Media projection rows and emitted intents."""
 
@@ -360,8 +196,13 @@ class _WorkspaceMediaPanel(QWidget):
         import_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         import_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         import_button.setAccessibleName(_action_label(import_action))
-        self._summary = QLabel(self._toolbar)
+        self._summary = _ElidedTextLabel(self._toolbar)
         self._summary.setObjectName("movix-media-panel-summary")
+        self._summary.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Preferred,
+        )
+        self._summary.setFullText(self.tr("No media assets yet."))
         self._summary.setText(self.tr("No media assets yet."))
         self._recheck_button = QToolButton(self._toolbar)
         self._recheck_button.setObjectName("movix-media-panel-recheck")
@@ -432,16 +273,35 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._reselect_button.setEnabled(False)
         self._reselect_button.clicked.connect(self._emit_reselect_streams)
-        toolbar_layout = QHBoxLayout(self._toolbar)
+        self._asset_action_buttons = (
+            self._relink_button,
+            self._replace_button,
+            self._reselect_button,
+            self._recheck_button,
+        )
+        for button in self._asset_action_buttons:
+            # Keep the toolbar's minimum small enough for the documented narrow
+            # Media Panel; the density switch below then removes the text before
+            # any label could be truncated.
+            button.setMinimumWidth(_TOOLBAR_ACTION_MINIMUM_WIDTH)
+        primary_row = QHBoxLayout()
+        primary_row.setContentsMargins(0, 0, 0, 0)
+        primary_row.setSpacing(4)
+        primary_row.addWidget(import_button)
+        primary_row.addStretch(1)
+        primary_row.addWidget(self._summary)
+        action_row = QHBoxLayout()
+        action_row.setContentsMargins(0, 0, 0, 0)
+        action_row.setSpacing(4)
+        for button in self._asset_action_buttons:
+            action_row.addWidget(button)
+        action_row.addStretch(1)
+        toolbar_layout = QVBoxLayout(self._toolbar)
         toolbar_layout.setContentsMargins(8, 6, 8, 4)
         toolbar_layout.setSpacing(4)
-        toolbar_layout.addWidget(import_button)
-        toolbar_layout.addStretch(1)
-        toolbar_layout.addWidget(self._summary)
-        toolbar_layout.addWidget(self._relink_button)
-        toolbar_layout.addWidget(self._replace_button)
-        toolbar_layout.addWidget(self._reselect_button)
-        toolbar_layout.addWidget(self._recheck_button)
+        toolbar_layout.addLayout(primary_row)
+        toolbar_layout.addLayout(action_row)
+        self._apply_toolbar_density()
 
         self._empty_page = QWidget(self)
         self._empty_page.setObjectName("movix-media-panel-empty")
@@ -462,17 +322,9 @@ class _WorkspaceMediaPanel(QWidget):
         empty_layout.addWidget(empty_action, 0, Qt.AlignmentFlag.AlignLeft)
         empty_layout.addStretch(1)
 
-        self._list = _MediaAssetListWidget(self)
-        self._list.setObjectName("movix-media-asset-list")
-        self._list.setItemDelegate(_MediaPanelItemDelegate(self._list))
-        self._list.setUniformItemSizes(True)
-        self._list.setSelectionMode(
-            QAbstractItemView.SelectionMode.SingleSelection
-        )
-        self._list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self._list.currentItemChanged.connect(self._selection_changed)
-        self._list.itemActivated.connect(self._on_item_activated)
-        self._list.itemDoubleClicked.connect(self._on_item_activated)
+        self._asset_view = _MediaMasonryView(self)
+        self._asset_view.selection_intended.connect(self._selection_changed)
+        self._asset_view.asset_activated.connect(self.asset_activated.emit)
         self._details = QLabel(self)
         self._details.setObjectName("movix-media-asset-details")
         self._details.setWordWrap(True)
@@ -487,7 +339,7 @@ class _WorkspaceMediaPanel(QWidget):
         list_layout = QVBoxLayout(self._list_page)
         list_layout.setContentsMargins(0, 0, 0, 6)
         list_layout.setSpacing(6)
-        list_layout.addWidget(self._list, 1)
+        list_layout.addWidget(self._asset_view, 1)
         list_layout.addWidget(self._details)
 
         self._content = QWidget(self)
@@ -508,8 +360,10 @@ class _WorkspaceMediaPanel(QWidget):
         return self._projections
 
     @property
-    def asset_list(self) -> _MediaAssetListWidget:
-        return self._list
+    def asset_view(self) -> _MediaMasonryView:
+        """The masonry Asset view; selection and drag intent live in its owner."""
+
+        return self._asset_view
 
     def set_projections(
         self,
@@ -518,56 +372,65 @@ class _WorkspaceMediaPanel(QWidget):
         selected_asset_id: str | None,
     ) -> None:
         self._projections = projections
-        with QSignalBlocker(self._list):
-            self._list.clear()
-            for projection in projections:
-                item = QListWidgetItem(projection.name)
-                item.setData(_PROJECTION_ROLE, projection)
-                item.setToolTip(projection.full_path)
-                item.setData(
-                    Qt.ItemDataRole.AccessibleTextRole,
-                    _accessible_row_text(projection),
-                )
-                self._list.addItem(item)
-                if projection.asset_id == selected_asset_id:
-                    self._list.setCurrentItem(item)
+        self._asset_view.set_contents(
+            tuple(_card_content(projection) for projection in projections),
+            selected_asset_id=selected_asset_id,
+        )
         if not projections:
             self._show_empty()
             return
         self._list_page.show()
         self._empty_page.hide()
-        self._summary.setText(_panel_summary_text(projections))
+        self._summary.setFullText(_panel_summary_text(projections))
         self._update_details()
 
     def _show_empty(self) -> None:
         self._empty_page.show()
         self._list_page.hide()
+        self._asset_view.set_contents((), selected_asset_id=None)
         self._details.clear()
-        self._summary.setText(self.tr("No media assets yet."))
+        self._summary.setFullText(self.tr("No media assets yet."))
         self._relink_button.setEnabled(False)
         self._replace_button.setEnabled(False)
         self._reselect_button.setEnabled(False)
         self._recheck_button.setEnabled(False)
 
-    def _on_item_activated(self, item: QListWidgetItem) -> None:
-        projection = item.data(_PROJECTION_ROLE)
-        if isinstance(projection, _MediaPanelAssetProjection):
-            self.asset_activated.emit(projection.asset_id)
-
-    def _selection_changed(
-        self,
-        current: QListWidgetItem | None,
-        _previous: QListWidgetItem | None,
-    ) -> None:
-        projection = (
-            None if current is None else current.data(_PROJECTION_ROLE)
-        )
+    def _selection_changed(self, asset_id: str) -> None:
         self._update_details()
-        if isinstance(projection, _MediaPanelAssetProjection):
-            self.selection_intended.emit(projection.asset_id)
+        self.selection_intended.emit(asset_id)
+
+    def resizeEvent(self, event: object) -> None:
+        super().resizeEvent(event)
+        self._apply_toolbar_density()
+
+    def _apply_toolbar_density(self) -> None:
+        """Keep every Asset action reachable when the panel is narrow."""
+
+        style = (
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+            if self.width() < _TOOLBAR_TEXT_MIN_WIDTH
+            else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        if self._asset_action_buttons[0].toolButtonStyle() == style:
+            return
+        for button in self._asset_action_buttons:
+            button.setToolButtonStyle(style)
+
+    def _selected_projection(self) -> _MediaPanelAssetProjection | None:
+        asset_id = self._asset_view.selected_asset_id
+        if asset_id is None:
+            return None
+        return next(
+            (
+                projection
+                for projection in self._projections
+                if projection.asset_id == asset_id
+            ),
+            None,
+        )
 
     def _update_details(self) -> None:
-        projection = _selected_projection(self._list)
+        projection = self._selected_projection()
         if projection is None:
             self._details.clear()
             self._relink_button.setEnabled(False)
@@ -577,6 +440,7 @@ class _WorkspaceMediaPanel(QWidget):
             return
         detail = "\n".join(
             (
+                projection.name,
                 projection.stream_summary,
                 projection.stream_identity_summary,
                 projection.duration_summary,
@@ -602,22 +466,22 @@ class _WorkspaceMediaPanel(QWidget):
         )
 
     def _emit_recheck(self) -> None:
-        projection = _selected_projection(self._list)
+        projection = self._selected_projection()
         if projection is not None:
             self.recheck_requested.emit(projection.asset_id)
 
     def _emit_relink(self) -> None:
-        projection = _selected_projection(self._list)
+        projection = self._selected_projection()
         if projection is not None:
             self.relink_requested.emit(projection.asset_id)
 
     def _emit_replace(self) -> None:
-        projection = _selected_projection(self._list)
+        projection = self._selected_projection()
         if projection is not None and projection.status_token == "changed":
             self.replace_requested.emit(projection.asset_id)
 
     def _emit_reselect_streams(self) -> None:
-        projection = _selected_projection(self._list)
+        projection = self._selected_projection()
         if projection is not None and projection.status_token != "checking":
             self.reselect_streams_requested.emit(projection.asset_id)
 
@@ -1375,6 +1239,64 @@ def _projection_for_asset(
         thumbnail_state=resolved_thumbnail_state.value,
         thumbnail_text=_thumbnail_text(resolved_thumbnail_state),
         thumbnail_artifact=thumbnail_artifact,
+        display_aspect_ratio=_display_aspect_ratio(asset, observation),
+    )
+
+
+def _display_aspect_ratio(
+    asset: Asset,
+    observation: AssetMediaObservation | None,
+) -> Fraction | None:
+    """True display aspect ratio from the fresh observation, never the artifact.
+
+    The thumbnail artifact is a fitted downscale, so its pixel size says nothing
+    about the source aspect. The ratio comes from the exact physical stream
+    signature that the representative thumbnail request is built from, with the
+    Core display transform applied the same way the media owner applies it.
+    """
+
+    stream = _single_confirmed_video_stream(asset)
+    if stream is None or not isinstance(observation, AssetObservedMedia):
+        return None
+    if not _thumbnail_stream_matches_observation(stream, observation):
+        return None
+    signature = _physical_stream_signature(stream, observation)
+    if signature is None:
+        return None
+    width = signature.coded_width_pixels
+    height = signature.coded_height_pixels
+    pixel_aspect_ratio = signature.pixel_aspect_ratio
+    if (
+        not width
+        or not height
+        or pixel_aspect_ratio is None
+        or pixel_aspect_ratio <= 0
+    ):
+        return None
+    if stream.display_transform.rotation_degrees_cw in (90, 270):
+        return Fraction(height, width) / pixel_aspect_ratio
+    return Fraction(width, height) * pixel_aspect_ratio
+
+
+def _physical_stream_signature(
+    stream: VideoStream,
+    observation: AssetObservedMedia,
+) -> PhysicalStreamSignature | None:
+    binding = stream.binding
+    if binding is None:
+        return None
+    return next(
+        (
+            value
+            for value in observation.revision_signature.physical_streams
+            if value.container_stream_index == binding.container_stream_index
+            and value.kind is binding.kind
+            and (
+                binding.format_stream_id is None
+                or value.format_stream_id == binding.format_stream_id
+            )
+        ),
+        None,
     )
 
 
@@ -1629,54 +1551,6 @@ def _placeholder_for(
     return "audio"
 
 
-def _icon_for_placeholder(widget: QWidget | None, placeholder: str) -> QIcon:
-    style = widget.style() if widget is not None else None
-    if style is None:
-        return QIcon()
-    standard = {
-        "video": QStyle.StandardPixmap.SP_MediaPlay,
-        "audio": QStyle.StandardPixmap.SP_MediaVolume,
-        "mixed": QStyle.StandardPixmap.SP_MediaPlay,
-        "checking": QStyle.StandardPixmap.SP_BrowserReload,
-        "offline": QStyle.StandardPixmap.SP_DialogNoButton,
-        "missing": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "changed": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "unbound": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "binding_mismatch": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "decode_failure": QStyle.StandardPixmap.SP_MessageBoxCritical,
-        "observation_failed": QStyle.StandardPixmap.SP_MessageBoxCritical,
-        "unsupported": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "check_cancelled": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "no_representative_stream": QStyle.StandardPixmap.SP_MessageBoxWarning,
-    }
-    return style.standardIcon(
-        standard.get(placeholder, QStyle.StandardPixmap.SP_FileIcon)
-    )
-
-
-def _icon_for_status(widget: QWidget | None, status_token: str) -> QIcon:
-    style = widget.style() if widget is not None else None
-    if style is None:
-        return QIcon()
-    standard = {
-        "checking": QStyle.StandardPixmap.SP_BrowserReload,
-        "match": QStyle.StandardPixmap.SP_DialogApplyButton,
-        "unverified": QStyle.StandardPixmap.SP_MessageBoxInformation,
-        "changed": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "missing": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "offline": QStyle.StandardPixmap.SP_DialogNoButton,
-        "unbound": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "binding_mismatch": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "decode_failure": QStyle.StandardPixmap.SP_MessageBoxCritical,
-        "observation_failed": QStyle.StandardPixmap.SP_MessageBoxCritical,
-        "unsupported": QStyle.StandardPixmap.SP_MessageBoxWarning,
-        "check_cancelled": QStyle.StandardPixmap.SP_MessageBoxWarning,
-    }
-    return style.standardIcon(
-        standard.get(status_token, QStyle.StandardPixmap.SP_MessageBoxInformation)
-    )
-
-
 def _row_secondary_text(projection: _MediaPanelAssetProjection) -> str:
     return " - ".join(
         value
@@ -1693,21 +1567,6 @@ def _row_status_text(projection: _MediaPanelAssetProjection) -> str:
     if projection.thumbnail_text and projection.thumbnail_state != "ready":
         return f"{projection.status_text} - {projection.thumbnail_text}"
     return projection.status_text
-
-
-def _thumbnail_image(
-    artifact: RepresentativeThumbnailArtifact | None,
-) -> QImage | None:
-    if artifact is None:
-        return None
-    image = QImage(
-        artifact.rgb_bytes,
-        artifact.width_pixels,
-        artifact.height_pixels,
-        artifact.width_pixels * 3,
-        QImage.Format.Format_RGB888,
-    ).copy()
-    return None if image.isNull() else image
 
 
 def _thumbnail_text(
@@ -1837,8 +1696,8 @@ def _representative_thumbnail_request(
         source_time=stream.presentation_offset,
         presentation_offset=stream.presentation_offset,
         display_transform=stream.display_transform,
-        display_width_pixels=_THUMBNAIL_DISPLAY_WIDTH,
-        display_height_pixels=_THUMBNAIL_DISPLAY_HEIGHT,
+        display_width_pixels=_THUMBNAIL_REQUEST_MAX_PIXELS,
+        display_height_pixels=_THUMBNAIL_REQUEST_MAX_PIXELS,
         implementation_revision=(
             REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION
         ),
@@ -1913,16 +1772,6 @@ def _accessible_row_text(projection: _MediaPanelAssetProjection) -> str:
             projection.thumbnail_text,
         )
     )
-
-
-def _selected_projection(
-    asset_list: QListWidget,
-) -> _MediaPanelAssetProjection | None:
-    item = asset_list.currentItem()
-    if item is None:
-        return None
-    projection = item.data(_PROJECTION_ROLE)
-    return projection if isinstance(projection, _MediaPanelAssetProjection) else None
 
 
 def _action_label(action: QAction) -> str:

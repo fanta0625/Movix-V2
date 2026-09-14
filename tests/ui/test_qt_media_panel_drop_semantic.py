@@ -869,7 +869,7 @@ def test_cross_native_window_release_outside_timeline_places_nothing(
 
         driver.drag_media_asset_over_timeline(asset_id, target)
         assert timeline.placement_ghost().get("active") is True
-        outside = media.row_global_center(asset_id)
+        outside = media.card_global_center(asset_id)
         driver.release_media_drag_at(outside)
         driver.process_events()
         assert timeline.media_drag_active() is False

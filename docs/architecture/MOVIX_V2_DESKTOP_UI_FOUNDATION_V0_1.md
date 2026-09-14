@@ -1777,7 +1777,8 @@ Desktop UI、完整 Product 场景和发布门，不因本次 GUI 证据而改�
   delivery不进入其他标签。
 - 本批只实现Media observation；Replace、Relink、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、
   排序、真实thumbnail、proxy/cache和完整恢复工作流仍未实现。物理Windows正式窗口验收另记为`DEFERRED`，
-  SSH下的offscreen/QTest不替代该证据。
+  SSH下的offscreen/QTest不替代该证据。该范围是本批次成文时的边界；后续批次已实现Strict Relink/
+  Replace/Reselect、Source Monitor与代表缩略图，当前Media Panel的可见布局与交互规则由§20.19拥有。
 
 ### 20.17 `DESIGN-QT-UI-INTERNATIONALIZATION-FOUNDATION-009E = Accepted`
 
@@ -2041,3 +2042,79 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
 009B Media splitter 的独立完整人工矩阵现为 `PASS`。009E 的 `zh_CN` 正式 GUI 子门为 `PASS`；只有非
 `zh_CN` 真实 Windows 系统 locale 的正式 GUI 验收仍为 `DEFERRED`，因此不宣称双 locale 门完成。上述独立
 门的其他范围边界不会因本节登记而改变。
+
+### 20.19 `IMPL-MEDIA-PANEL-MASONRY-001 = 自动回归通过，正式 GUI = DEFERRED`
+
+本节是当前 Media Panel 卡片式素材展示的唯一规则来源。它把既有按标签只读 observation、唯一
+`RepresentativeThumbnailOwner`、`_WorkspaceCommandRouter` 与 Media Panel → Timeline 拖放语义
+放入新的适配式瀑布流容器，不新增 Product scenario、owner、Project schema、公共 API、持久化字段或
+第二条媒体/selection/drag 路线。直接 Product 锚点仍是
+[Media Requirements](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) §10.1（Asset 摘要）、
+§10.2（选择、焦点与键盘）、§11.2（代表缩略图显示转换）与 §12（Add to Timeline 交接），
+以及 Desktop `MED-005` / `OPEN-008`。
+
+#### 20.19.1 布局与几何规则
+
+- 卡片容器是私有 `_MediaMasonryView`（`movix.ui.qt._media_panel_masonry`），每列等宽；列数为
+  `floor((可用宽度 + 间距) / (最小卡片宽度 + 间距))`，可用宽度取视图宽度减去竖直滚动条预留宽度，
+  不随滚动条临时显隐变化。
+- 卡片按 Core `Project.assets` 顺序以“最短列优先、同高取最左列”确定地放入列中；同一输入的几何结果
+  可重复，缩略图迟到不改变顺序、不重排已有卡片。
+- 卡片高度由代表视频 Stream 的真实显示宽高比决定：`rotation in (0,180)` 时
+  `coded_width / coded_height * pixel_aspect_ratio`，`rotation in (90,270)` 时
+  `coded_height / coded_width / pixel_aspect_ratio`；数值来自当前 fresh observation 的
+  `PhysicalStreamSignature`，与 `_resize_rgb_to_fit` 使用同一公式与同一 Core `display_transform`。
+- 缩略图区域高度夹在合理上下界内；超出时以 `KeepAspectRatio` 居中绘制并留边，不拉伸、不裁切内容。
+  代表图缺失或不适用时使用既有占位 token，占位不冒充成功缩略图。
+- 不依赖 artifact 像素尺寸推断原素材比例；artifact 只影响实际绘制的画面，不影响卡片几何。
+- 每个 Asset identity 对应一个可复用卡片 widget；刷新只更新变化内容，不为每次交付重建全部卡片。
+- resize 后保持选中 Asset identity 与焦点，并以“原首个可见卡片 + 相对视口偏移”恢复滚动锚点。
+
+#### 20.19.2 卡片内容、焦点与键盘
+
+- 卡片显示可读名称（最多两行，超出以省略号结束，完整名称与路径在 tooltip/无障碍名称中）、
+  路径消歧、时长或诚实未知状态、已确认 Stream 摘要、既有 checking/offline/changed/unbound/
+  binding mismatch/decode failure 等状态与恢复提示；完整详情仍在既有详情区。
+- 选择只属于当前标签，与 Timeline Clip selection、Source Monitor range 和 Program playhead 分离；
+  单击不修改 Project、history、dirty 或 revision。
+- Media 焦点下 `Delete`/`Backspace` 在面板内被消费，不落到 Timeline Clip 删除。
+- 键盘使用列表顺序（`Up`/`Left` 上一项、`Down`/`Right` 下一项、`Home`/`End` 首尾、
+  `PageUp`/`PageDown` 近似一屏、`Enter`/`Return` 激活）；选中卡片同时以选中高亮与
+  可见焦点环表达，不只用颜色。
+
+#### 20.19.3 拖放、工具栏与窄面板不变量
+
+- 拖动状态机仍位于面板私有视图内并以 Asset identity（不是行号或索引）冻结本次拖动；
+  超过既有 `startDragDistance` 才报告拖动开始，布局更新或缩略图到达不改变被拖 Asset。
+- 继续交付既有 `drag_started`/`drag_moved`/`drag_released`/`drag_cancelled` intent；
+  `movix.app` 仍唯一拥有放置计划、目标解析、fresh admission 与 `PlaceClipsEdit` 原子提交，
+  跨 QWidget/Qt Quick 原生窗口边界的 move/release 交接不变。
+- 卡片主体与缩略图区域都是合法拖动起点；卡片内没有会误触发拖动的内联按钮。
+- Media Panel 工具栏分两行：第一行为 Import 与面板汇总状态，第二行为 Relink / Replace /
+  Reselect / Recheck。面板宽度小于阈值时第二行切换为图标按钮，宽度足够时恢复文字标签；
+  任何宽度下按钮完整可见、不截断，汇总状态以省略号收尾而不是裁切字形。
+- 竖直滚动条按需显示，横向滚动条始终关闭；内容宽度始终不超过视图宽度。
+- 代表缩略图请求的显示规格从 `72x48` 行缩略图提升为有界的 `256x256` 请求上限（见
+  [Expected Media Baseline §19.6](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)）：request identity 字段、
+  owner 归属与 owner cache 条目上限不变，单条 artifact 因此变大。
+- 图片持有边界由两个独立上限组成，不得合并表述：owner 的 bounded LRU 只按条目数约束（默认 128 条）；
+  Media Panel 的冻结投影按 Asset identity 各保留至多一条 artifact（重绘所需，按 Asset 数量有界，
+  单条 ≤ 192 KiB，卡片只共享该对象，不复制）；拟合显示图只在卡片位于可见带（视口上下各一屏）时保留，
+  离屏、标签页隐藏、Asset 移除或缩略图失效都会释放，重新进入可见带时从同一 artifact 重新导出，
+  不产生新的 owner 请求，也不新增第二套缓存 owner。本节不声明任何具体项目规模下的总内存数字。
+
+#### 20.19.4 自动证据与未完成边界
+
+已登记的自动证据为：`tests/ui/test_qt_media_panel_masonry.py` 新增 36 项聚焦测试（列数/等宽列/
+不重叠/确定性、显示宽高比与旋转、极端比例夹取、artifact 像素不参与几何、长中英文名称省略、
+单列窄面板与无横向滚动、滚动可达性、resize 锚点、选中/焦点投影、卡片复用与移除回收、
+拖动期间缩略图迟到不换素材、Esc 取消、阈值以下只选择、键盘导航与激活、窄面板工具栏不截断、
+竖屏/横屏/方形/audio-only 真实工程路径、迟到交付不重排、布局不修改 Project/history，以及
+图片生命周期：派生显示图按可见带有界、离屏/隐藏/移除/失效释放、重新进入可见带从同一 artifact
+重导且不新增 owner 请求、不保留全尺寸副本、每个 Asset 只共享一条 artifact），
+以及 Media Panel、拖放、Relink/Replace/Reselect、Import、Source→Timeline、主题与 i18n
+既有回归；离屏截图只用于布局目视检查，不作为桌面证据。
+
+正式 Windows 物理鼠标、hover、真实焦点、DPI 与窗口验收按
+`test/人工smoke/2026-09-14-media-panel-masonry.md` 标记为 `DEFERRED`。本节不宣称完整 Media Product、
+搜索/bins/排序/Asset 删除/批量放置/hover 播放/filmstrip/waveform/proxy、无障碍、性能或发布完成。

@@ -101,6 +101,23 @@ def _rows_by_asset_id(panel) -> dict[str, object]:
     return {projection.asset_id: projection for projection in panel.projections}
 
 
+def _click_card(panel, asset_id: str) -> None:
+    """Press one real Asset card through the same path a user pointer takes."""
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    card = panel.asset_view.card(asset_id)
+    assert card is not None
+    QTest.mouseClick(
+        card,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        card.rect().center(),
+    )
+    _app().processEvents()
+
+
 def test_empty_panel_reuses_the_formal_import_action(tmp_path: Path) -> None:
     from PySide6.QtWidgets import QToolButton, QWidget
     from movix.ui.qt import WorkspaceWindow
@@ -163,7 +180,9 @@ def test_asset_rows_details_and_recheck_are_runtime_only(
     assert projection.duration_summary == "Duration 00:00:01"
     assert projection.status_text == "Match"
     assert projection.full_path == str(media_path.resolve()).replace("\\", "/")
-    assert panel.asset_list.item(0).toolTip() == projection.full_path
+    tooltip = panel.asset_view.card("asset-camera").toolTip()
+    assert projection.full_path in tooltip
+    assert projection.name in tooltip
     reselect_button = panel.findChild(
         QToolButton,
         "movix-media-panel-reselect-streams",
@@ -191,10 +210,10 @@ def test_asset_rows_details_and_recheck_are_runtime_only(
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    panel.asset_list.setFocus()
-    QTest.keyClick(panel.asset_list, Qt.Key.Key_Delete)
+    panel.asset_view.setFocus()
+    QTest.keyClick(panel.asset_view, Qt.Key.Key_Delete)
     assert media_runtime.selected_asset_id == "asset-camera"
-    assert panel.asset_list.count() == 1
+    assert panel.asset_view.asset_ids() == ("asset-camera",)
     before_calls = len(calls)
     panel.findChild(QToolButton, "movix-media-panel-recheck").click()
     _wait_until(
@@ -259,16 +278,12 @@ def test_recheck_preserves_other_results_and_runtime_selection(
             row.status_token for row in panel.projections
         } == {"match"}
     )
-    panel.asset_list.setCurrentRow(1)
-    _app().processEvents()
+    _click_card(panel, "asset-b")
     assert media_runtime.selected_asset_id == "asset-b"
     media_runtime._publish_rows()
-    selected = panel.asset_list.currentItem()
-    assert selected is not None
-    assert selected.data(Qt.ItemDataRole.UserRole).asset_id == "asset-b"
+    assert panel.asset_view.selected_asset_id == "asset-b"
 
-    panel.asset_list.setCurrentRow(0)
-    _app().processEvents()
+    _click_card(panel, "asset-a")
     recheck = panel.findChild(QToolButton, "movix-media-panel-recheck")
     assert recheck is not None
     recheck.click()
@@ -826,7 +841,7 @@ def test_formal_panel_renders_real_thumbnail_without_project_side_effects(
         assert artifact.height_pixels > 0
         assert any(artifact.rgb_bytes)
         assert artifact.binding.container_stream_index == 0
-        assert panel.asset_list.sizeHintForRow(0) == 84
+        assert panel.asset_view.asset_ids() == ("asset-real-thumbnail",)
 
         tab = window.workspace.observe().tabs[0]
         before = window.workspace.get_project_session(

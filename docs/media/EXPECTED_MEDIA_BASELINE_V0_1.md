@@ -1047,6 +1047,8 @@ v1 采样政策固定为选定视频 Stream 的第一个可解码 presentation f
 
 artifact 是 immutable RGB24 bytes、尺寸、实际 source presentation time 及完整 request identity 的值；缓存只在内存中使用 bounded LRU，支持清空、可删除和重建，不进入 Project JSON、history、dirty 或 Project revision。relink、replace、reselect、media revision、binding、confirmed set、display transform、tab close、Panel runtime close 或 generation 变化会撤销旧 acceptance；旧 artifact 被丢弃，迟到 delivery 不得更新其他 tab、覆盖新状态或复活已关闭 runtime。Panel 隐藏只改变 presentation 可见性，不取消或修改 Project。
 
+display size 是每个 request 冻结的 presentation 参数，本 Contract 不固定单一像素值。当前 Media Panel 的请求上限为 `256x256` logical px，因此单条 RGB24 artifact 最多 `256 * 256 * 3 = 192 KiB`（16:9 来源实际约 108 KiB）。owner cache 只按条目数有界（默认 128 条），所以 owner 的字节上限是 `条目上限 * 单条 artifact 上限`；它不约束消费方自己保存的 presentation 状态。当前唯一消费方 Media Panel 按 Asset identity 各保留至多一条当前 artifact 用于重绘（按 Asset 数量有界，不复制），只在卡片位于可见显示带时保留拟合图，离屏、tab 隐藏、Asset 移除或缩略图失效即释放，不保留与 artifact 等大的全尺寸副本。新增或提高 display size 上限或消费方持有策略必须在同一变更中说明它对这两项上限的影响；本文不声明任何具体项目规模下的总内存数字。
+
 ## 20. 001D4正式产品人工证据与已提交状态（Accepted）
 
 删除轻量Media Panel/Recheck后，用户已使用正式GUI入口重新确认当前代码态：

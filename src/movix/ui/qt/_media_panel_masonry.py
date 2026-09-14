@@ -1,0 +1,1026 @@
+"""Adaptive masonry card presentation for the Workspace Media Panel.
+
+The view is a pure presentation consumer: it owns the equal-width column
+layout, one reusable card widget per Asset identity, selection/focus
+presentation and the press/threshold drag intent. It never probes, decodes,
+mutates a Project or invents a second media/selection owner.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from fractions import Fraction
+
+try:
+    from PySide6.QtCore import (
+        QEvent,
+        QPoint,
+        QRect,
+        QSize,
+        Qt,
+        Signal,
+    )
+    from PySide6.QtGui import (
+        QFont,
+        QFontMetrics,
+        QImage,
+        QIcon,
+        QPainter,
+        QTextLayout,
+        QTextOption,
+    )
+    from PySide6.QtWidgets import (
+        QAbstractScrollArea,
+        QApplication,
+        QFrame,
+        QHBoxLayout,
+        QLabel,
+        QSizePolicy,
+        QStyle,
+        QStyleOption,
+        QVBoxLayout,
+        QWidget,
+    )
+except ModuleNotFoundError as error:
+    if error.name == "PySide6":
+        raise ModuleNotFoundError(
+            "movix.ui.qt requires PySide6 to use the Media Panel."
+        ) from error
+    raise
+
+from movix.media import RepresentativeThumbnailArtifact
+
+
+_MIN_CARD_WIDTH = 132
+_CARD_SPACING = 8
+_VIEW_MARGIN = 8
+_CARD_PADDING = 8
+_CARD_INNER_SPACING = 6
+_THUMBNAIL_MIN_HEIGHT = 40
+_THUMBNAIL_MAX_HEIGHT_FACTOR = 2
+_THUMBNAIL_ICON_PIXELS = 28
+_THUMBNAIL_RADIUS = 3
+_DEFAULT_DISPLAY_ASPECT = Fraction(16, 9)
+_NAME_MAX_LINES = 2
+_STATUS_ICON_PIXELS = 14
+_SCROLL_SINGLE_STEP = 24
+
+_CARD_OBJECT_NAME = "movix-media-asset-card"
+_THUMBNAIL_OBJECT_NAME = "movix-media-asset-card-thumbnail"
+_NAME_OBJECT_NAME = "movix-media-asset-card-name"
+_META_OBJECT_NAME = "movix-media-asset-card-meta"
+_STATUS_OBJECT_NAME = "movix-media-asset-card-status"
+_STATUS_ICON_OBJECT_NAME = "movix-media-asset-card-status-icon"
+
+_PLACEHOLDER_ICONS = {
+    "video": "SP_MediaPlay",
+    "audio": "SP_MediaVolume",
+    "mixed": "SP_MediaPlay",
+    "checking": "SP_BrowserReload",
+    "offline": "SP_DialogNoButton",
+    "missing": "SP_MessageBoxWarning",
+    "changed": "SP_MessageBoxWarning",
+    "unbound": "SP_MessageBoxWarning",
+    "binding_mismatch": "SP_MessageBoxWarning",
+    "decode_failure": "SP_MessageBoxCritical",
+    "observation_failed": "SP_MessageBoxCritical",
+    "unsupported": "SP_MessageBoxWarning",
+    "check_cancelled": "SP_MessageBoxWarning",
+    "no_representative_stream": "SP_MessageBoxWarning",
+}
+_STATUS_ICONS = {
+    "checking": "SP_BrowserReload",
+    "match": "SP_DialogApplyButton",
+    "unverified": "SP_MessageBoxInformation",
+    "changed": "SP_MessageBoxWarning",
+    "missing": "SP_MessageBoxWarning",
+    "offline": "SP_DialogNoButton",
+    "unbound": "SP_MessageBoxWarning",
+    "binding_mismatch": "SP_MessageBoxWarning",
+    "decode_failure": "SP_MessageBoxCritical",
+    "observation_failed": "SP_MessageBoxCritical",
+    "unsupported": "SP_MessageBoxWarning",
+    "check_cancelled": "SP_MessageBoxWarning",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _MediaCardContent:
+    """Frozen presentation input for one Media Panel Asset card."""
+
+    asset_id: str
+    name: str
+    secondary_text: str
+    status_token: str
+    status_text: str
+    placeholder_token: str
+    thumbnail_artifact: RepresentativeThumbnailArtifact | None
+    display_aspect_ratio: Fraction | None
+    accessible_text: str
+    tooltip: str
+
+
+@dataclass(frozen=True, slots=True)
+class _MasonryMetrics:
+    """Deterministic equal-width column placement for one viewport width."""
+
+    columns: int
+    card_width: int
+    content_height: int
+    origins: tuple[tuple[int, int], ...]
+
+
+def _masonry_metrics(
+    heights: tuple[int, ...],
+    available_width: int,
+    *,
+    min_card_width: int = _MIN_CARD_WIDTH,
+    spacing: int = _CARD_SPACING,
+    margin: int = _VIEW_MARGIN,
+) -> _MasonryMetrics:
+    """Place cards top-down into the shortest column, leftmost column first."""
+
+    usable = max(1, available_width - 2 * margin)
+    columns = max(1, (usable + spacing) // (min_card_width + spacing))
+    card_width = max(1, (usable - spacing * (columns - 1)) // columns)
+    column_heights = [margin] * columns
+    origins: list[tuple[int, int]] = []
+    for height in heights:
+        column = min(
+            range(columns),
+            key=lambda index: (column_heights[index], index),
+        )
+        origins.append((margin + column * (card_width + spacing), column_heights[column]))
+        column_heights[column] += height + spacing
+    if not heights:
+        return _MasonryMetrics(columns, card_width, 0, ())
+    content_height = max(column_heights) - spacing + margin
+    return _MasonryMetrics(columns, card_width, content_height, tuple(origins))
+
+
+def _thumbnail_region_height(width: int, aspect_ratio: Fraction | None) -> int:
+    """Reserve a thumbnail region honouring the real display aspect ratio."""
+
+    resolved = aspect_ratio if aspect_ratio and aspect_ratio > 0 else _DEFAULT_DISPLAY_ASPECT
+    fitted = Fraction(width, 1) / resolved
+    height = int(round(fitted))
+    maximum = max(_THUMBNAIL_MIN_HEIGHT, width * _THUMBNAIL_MAX_HEIGHT_FACTOR)
+    return max(_THUMBNAIL_MIN_HEIGHT, min(height, maximum))
+
+
+def _elided_lines(
+    metrics: QFontMetrics,
+    font: QFont,
+    text: str,
+    width: int,
+    max_lines: int,
+) -> tuple[str, ...]:
+    """Wrap ``text`` into at most ``max_lines`` lines, eliding the overflow."""
+
+    if width <= 0 or not text:
+        return ("",)
+    layout = QTextLayout(text, font)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    spans: list[tuple[int, int]] = []
+    while len(spans) < max_lines:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(width)
+        spans.append((line.textStart(), line.textLength()))
+    layout.endLayout()
+    if not spans:
+        return ("",)
+    rendered: list[str] = []
+    for index, (start, length) in enumerate(spans):
+        is_last = index == len(spans) - 1
+        truncated = start + length < len(text)
+        segment = text[start : start + length]
+        if is_last and truncated:
+            segment = metrics.elidedText(
+                text[start:],
+                Qt.TextElideMode.ElideRight,
+                width,
+            )
+        rendered.append(segment)
+    return tuple(rendered)
+
+
+def _standard_pixmap(widget: QWidget, name: str):
+    return getattr(QStyle.StandardPixmap, name, QStyle.StandardPixmap.SP_FileIcon)
+
+
+def _icon_for_placeholder(widget: QWidget, placeholder: str) -> QIcon:
+    return widget.style().standardIcon(
+        _standard_pixmap(widget, _PLACEHOLDER_ICONS.get(placeholder, "")),
+    )
+
+
+def _icon_for_status(widget: QWidget, status_token: str) -> QIcon:
+    return widget.style().standardIcon(
+        _standard_pixmap(widget, _STATUS_ICONS.get(status_token, "")),
+    )
+
+
+class _ElidedTextLabel(QLabel):
+    """Status label that renders one elided line instead of clipping text."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full_text = ""
+        self.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        """An eliding label can shrink to nothing without cutting a label."""
+
+        hint = super().minimumSizeHint()
+        return QSize(0, hint.height())
+
+    def setFullText(self, text: str) -> None:  # noqa: N802 - Qt setter naming
+        self._full_text = text
+        self.setAccessibleName(text)
+        self.setToolTip(text)
+        super().setText(text)
+        self.update()
+
+    def paintEvent(self, event: object) -> None:
+        del event
+        painter = QPainter(self)
+        metrics = QFontMetrics(self.font())
+        painter.setPen(
+            self.palette().color(self.foregroundRole()),
+        )
+        painter.drawText(
+            self.rect(),
+            int(self.alignment()),
+            metrics.elidedText(
+                self._full_text,
+                Qt.TextElideMode.ElideRight,
+                self.width(),
+            ),
+        )
+
+
+class _MediaThumbnailRegion(QWidget):
+    """Painted representative thumbnail region with an honest placeholder.
+
+    The artifact is owned by the Media Panel projection; the region only holds
+    the reference it is currently showing. It never stores a full-size copy of
+    the artifact bytes: the display image is derived straight into the fitted,
+    region-sized ``QImage`` cache, which exists only while the region is on the
+    display band and is dropped as soon as the card leaves it.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName(_THUMBNAIL_OBJECT_NAME)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._artifact: RepresentativeThumbnailArtifact | None = None
+        self._placeholder_token = ""
+        self._display_active = True
+        self._scaled: tuple[QSize, QImage] | None = None
+
+    def set_content(
+        self,
+        *,
+        artifact: RepresentativeThumbnailArtifact | None,
+        placeholder_token: str,
+        accessible_text: str,
+        tooltip: str,
+    ) -> None:
+        if artifact is not self._artifact:
+            self._artifact = artifact
+            self._scaled = None
+        self._placeholder_token = placeholder_token
+        self.setAccessibleName(accessible_text)
+        self.setToolTip(tooltip)
+        self.update()
+
+    def set_display_active(self, active: bool) -> None:
+        """Keep or drop the derived display image for the current band."""
+
+        if self._display_active == active:
+            return
+        self._display_active = active
+        if not active:
+            self._scaled = None
+
+    def release_display(self) -> None:
+        """Forget the artifact and its derived image when the card is retired."""
+
+        self._artifact = None
+        self._scaled = None
+
+    def paintEvent(self, event: object) -> None:
+        del event
+        option = QStyleOption()
+        option.initFrom(self)
+        painter = QPainter(self)
+        self.style().drawPrimitive(
+            QStyle.PrimitiveElement.PE_Widget,
+            option,
+            painter,
+            self,
+        )
+        region = self.rect()
+        if self._artifact is None:
+            size = min(
+                _THUMBNAIL_ICON_PIXELS,
+                max(8, min(region.width(), region.height()) - 4),
+            )
+            icon = _icon_for_placeholder(self, self._placeholder_token)
+            icon.paint(
+                painter,
+                QRect(
+                    region.center().x() - size // 2,
+                    region.center().y() - size // 2,
+                    size,
+                    size,
+                ),
+            )
+            return
+        scaled = self._scaled_image(region.size())
+        if scaled is None:
+            return
+        painter.drawImage(
+            QRect(
+                region.center().x() - scaled.width() // 2,
+                region.center().y() - scaled.height() // 2,
+                scaled.width(),
+                scaled.height(),
+            ),
+            scaled,
+        )
+
+    def _scaled_image(self, size: QSize) -> QImage | None:
+        if size.width() <= 0 or size.height() <= 0:
+            return None
+        if self._scaled is not None and self._scaled[0] == size:
+            return self._scaled[1]
+        scaled = self._derive_scaled(size)
+        if scaled is None:
+            return None
+        if self._display_active:
+            self._scaled = (QSize(size), scaled)
+        return scaled
+
+    def _derive_scaled(self, size: QSize) -> QImage | None:
+        """Fit the owned artifact bytes without keeping a full-size copy."""
+
+        artifact = self._artifact
+        if artifact is None:
+            return None
+        source = QImage(
+            artifact.rgb_bytes,
+            artifact.width_pixels,
+            artifact.height_pixels,
+            artifact.width_pixels * 3,
+            QImage.Format.Format_RGB888,
+        )
+        if source.isNull():
+            return None
+        scaled = source.scaled(
+            size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        return None if scaled.isNull() else scaled
+
+
+class _MediaAssetCard(QWidget):
+    """One reusable Asset card owning only its presentation and press intent."""
+
+    selection_requested = Signal(str)
+    activation_requested = Signal(str)
+    drag_started = Signal(str)
+    drag_moved = Signal(object)
+    drag_released = Signal(object)
+    drag_cancelled = Signal()
+
+    def __init__(self, content: _MediaCardContent, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName(_CARD_OBJECT_NAME)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._content: _MediaCardContent | None = None
+        self._selected = False
+        self._view_focused = False
+        self.setProperty("mediaSelected", False)
+        self.setProperty("mediaViewFocused", False)
+        self._adapted_width = -1
+        self._press_position: QPoint | None = None
+        self._pressed = False
+        self._dragging = False
+
+        self._thumbnail = _MediaThumbnailRegion(self)
+        self._name = QLabel(self)
+        self._name.setObjectName(_NAME_OBJECT_NAME)
+        self._name.setWordWrap(True)
+        self._name.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._meta = QLabel(self)
+        self._meta.setObjectName(_META_OBJECT_NAME)
+        self._meta.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._status_icon = QLabel(self)
+        self._status_icon.setObjectName(_STATUS_ICON_OBJECT_NAME)
+        self._status_icon.setFixedSize(_STATUS_ICON_PIXELS, _STATUS_ICON_PIXELS)
+        self._status_icon.setSizePolicy(
+            QSizePolicy.Policy.Fixed,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._status = QLabel(self)
+        self._status.setObjectName(_STATUS_OBJECT_NAME)
+        self._status.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
+        )
+        status_row = QWidget(self)
+        status_layout = QHBoxLayout(status_row)
+        status_layout.setContentsMargins(0, 0, 0, 0)
+        status_layout.setSpacing(4)
+        status_layout.addWidget(self._status_icon)
+        status_layout.addWidget(self._status, 1)
+        self._status_row = status_row
+
+        card_layout = QVBoxLayout(self)
+        card_layout.setContentsMargins(
+            _CARD_PADDING,
+            _CARD_PADDING,
+            _CARD_PADDING,
+            _CARD_PADDING,
+        )
+        card_layout.setSpacing(_CARD_INNER_SPACING)
+        card_layout.addWidget(self._thumbnail)
+        card_layout.addWidget(self._name)
+        card_layout.addWidget(self._meta)
+        card_layout.addWidget(self._status_row)
+        self._card_layout = card_layout
+
+    @property
+    def asset_id(self) -> str:
+        assert self._content is not None
+        return self._content.asset_id
+
+    @property
+    def content(self) -> _MediaCardContent | None:
+        return self._content
+
+    @property
+    def dragging(self) -> bool:
+        return self._dragging
+
+    def apply_content(self, content: _MediaCardContent) -> None:
+        if self._content is not None and self._content.asset_id != content.asset_id:
+            raise ValueError("Media Panel card identity cannot change")
+        self._content = content
+        self._adapted_width = -1
+        self.setToolTip(content.tooltip)
+        self.setAccessibleName(content.accessible_text)
+        self._status_icon.setPixmap(
+            _icon_for_status(self, content.status_token).pixmap(
+                _STATUS_ICON_PIXELS,
+            )
+        )
+        self._thumbnail.set_content(
+            artifact=content.thumbnail_artifact,
+            placeholder_token=content.placeholder_token,
+            accessible_text=content.accessible_text,
+            tooltip=content.tooltip,
+        )
+        needed = self.preferred_height(max(self.width(), _MIN_CARD_WIDTH))
+        if self.height() != needed:
+            self.setFixedHeight(needed)
+
+    def preferred_height(self, width: int) -> int:
+        """Height of this card at ``width``, adapting its own fixed regions."""
+
+        self._adapt_to_width(width)
+        return self._card_layout.sizeHint().height()
+
+    def set_selected(self, selected: bool) -> None:
+        if self._selected == selected:
+            return
+        self._selected = selected
+        self.setProperty("mediaSelected", selected)
+        self._repolish()
+
+    def set_view_focused(self, focused: bool) -> None:
+        if self._view_focused == focused:
+            return
+        self._view_focused = focused
+        self.setProperty("mediaViewFocused", focused)
+        self._repolish()
+
+    def set_display_active(self, active: bool) -> None:
+        """Keep the fitted display image only while the card is on the band."""
+
+        self._thumbnail.set_display_active(active)
+
+    def release_display(self) -> None:
+        """Drop the artifact reference and display image for a retired card."""
+
+        self._thumbnail.release_display()
+
+    def abort_drag(self) -> None:
+        self._press_position = None
+        self._pressed = False
+        self._dragging = False
+
+    def _repolish(self) -> None:
+        style = self.style()
+        style.unpolish(self)
+        style.polish(self)
+        self.update()
+
+    def _adapt_to_width(self, width: int) -> None:
+        content = self._content
+        if content is None:
+            return
+        if width == self._adapted_width:
+            return
+        self._adapted_width = width
+        inner = max(1, width - 2 * _CARD_PADDING)
+        metrics = QFontMetrics(self._name.font())
+        line_height = metrics.lineSpacing()
+        lines = _elided_lines(
+            metrics,
+            self._name.font(),
+            content.name,
+            inner,
+            _NAME_MAX_LINES,
+        )
+        self._name.setText("\n".join(lines))
+        self._name.setFixedHeight(max(1, len(lines)) * line_height + 2)
+        self._meta.setText(
+            metrics.elidedText(
+                content.secondary_text,
+                Qt.TextElideMode.ElideRight,
+                inner,
+            )
+        )
+        self._meta.setFixedHeight(line_height + 2)
+        self._status.setText(
+            metrics.elidedText(
+                content.status_text,
+                Qt.TextElideMode.ElideRight,
+                max(1, inner - _STATUS_ICON_PIXELS - 4),
+            )
+        )
+        self._status.setToolTip(f"{content.status_text}\n{content.tooltip}")
+        self._status.setFixedHeight(line_height + 2)
+        self._status_row.setFixedHeight(
+            max(line_height + 2, _STATUS_ICON_PIXELS + 2)
+        )
+        self._thumbnail.setFixedHeight(
+            _thumbnail_region_height(inner, content.display_aspect_ratio)
+        )
+
+    def resizeEvent(self, event: object) -> None:
+        self._adapt_to_width(self.width())
+        super().resizeEvent(event)
+
+    def sizeHint(self) -> QSize:
+        size = super().sizeHint()
+        width = max(self.width(), _MIN_CARD_WIDTH)
+        height = self.height() if self.height() > 0 else _MIN_CARD_WIDTH
+        return QSize(max(size.width(), width), max(size.height(), height))
+
+    def mousePressEvent(self, event: object) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        self.selection_requested.emit(self.asset_id)
+        self._press_position = event.position().toPoint()
+        self._pressed = True
+        self._dragging = False
+        event.accept()
+
+    def mouseMoveEvent(self, event: object) -> None:
+        if (
+            not self._pressed
+            or self._press_position is None
+            or not (event.buttons() & Qt.MouseButton.LeftButton)
+        ):
+            super().mouseMoveEvent(event)
+            return
+        if not self._dragging:
+            offset = event.position().toPoint() - self._press_position
+            if offset.manhattanLength() < QApplication.startDragDistance():
+                return
+            self._dragging = True
+            self.drag_started.emit(self.asset_id)
+        self.drag_moved.emit(event.globalPosition())
+        event.accept()
+
+    def mouseReleaseEvent(self, event: object) -> None:
+        dragging = self._dragging
+        self._press_position = None
+        self._pressed = False
+        self._dragging = False
+        if not dragging:
+            super().mouseReleaseEvent(event)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            self.drag_cancelled.emit()
+            return
+        self.drag_released.emit(event.globalPosition())
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event: object) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.activation_requested.emit(self.asset_id)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
+class _MediaMasonryView(QAbstractScrollArea):
+    """Scrolling equal-column masonry view of reusable Asset cards.
+
+    The view reports which committed Asset the user pressed, where the pointer
+    is and which Asset the pointer activated. Placement, media admission,
+    source ranges and A/V pairing stay with the app/Timeline owners; the view
+    never mutates the Project.
+    """
+
+    selection_intended = Signal(str)
+    asset_activated = Signal(str)
+    drag_started = Signal(str)
+    drag_moved = Signal(object)
+    drag_released = Signal(object)
+    drag_cancelled = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-media-asset-grid")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
+        )
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded,
+        )
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+        self._cards: dict[str, _MediaAssetCard] = {}
+        self._order: tuple[str, ...] = ()
+        self._selected_asset_id: str | None = None
+        self._placements: dict[str, QRect] = {}
+        self._content_height = 0
+        self._laid_out_width = -1
+        self._recomputing = False
+        self._drag_asset_id: str | None = None
+        self._hidden = False
+        bar = self.verticalScrollBar()
+        bar.setSingleStep(_SCROLL_SINGLE_STEP)
+        bar.setPageStep(1)
+        bar.rangeChanged.connect(self._on_scroll_range_changed)
+        self.viewport().installEventFilter(self)
+
+    # -- presentation input ------------------------------------------------
+
+    def set_contents(
+        self,
+        contents: tuple[_MediaCardContent, ...],
+        *,
+        selected_asset_id: str | None,
+    ) -> None:
+        incoming = {content.asset_id: content for content in contents}
+        for asset_id in tuple(self._cards):
+            if asset_id not in incoming:
+                card = self._cards.pop(asset_id)
+                card.release_display()
+                card.hide()
+                card.deleteLater()
+        for content in contents:
+            card = self._cards.get(content.asset_id)
+            if card is None:
+                card = _MediaAssetCard(content, self.viewport())
+                card.selection_requested.connect(self._on_selection_requested)
+                card.activation_requested.connect(self.asset_activated.emit)
+                card.drag_started.connect(self._on_card_drag_started)
+                card.drag_moved.connect(self._on_card_drag_moved)
+                card.drag_released.connect(self._on_card_drag_released)
+                card.drag_cancelled.connect(self._on_card_drag_cancelled)
+                self._cards[content.asset_id] = card
+            card.apply_content(content)
+        self._order = tuple(content.asset_id for content in contents)
+        if (
+            self._drag_asset_id is not None
+            and self._drag_asset_id not in incoming
+        ):
+            self._cancel_active_drag()
+        self._selected_asset_id = (
+            selected_asset_id if selected_asset_id in incoming else None
+        )
+        self._sync_selection()
+        self._recompute_layout()
+
+    @property
+    def selected_asset_id(self) -> str | None:
+        return self._selected_asset_id
+
+    def asset_ids(self) -> tuple[str, ...]:
+        return self._order
+
+    def card(self, asset_id: str) -> _MediaAssetCard | None:
+        return self._cards.get(asset_id)
+
+    # -- geometry ----------------------------------------------------------
+
+    def _recompute_layout(self, *, anchor: bool = True) -> None:
+        if self._recomputing:
+            return
+        self._recomputing = True
+        try:
+            self._place_cards(anchor=anchor)
+        finally:
+            self._recomputing = False
+
+    def _available_width(self) -> int:
+        """Column width source, independent of the transient scrollbar.
+
+        Deriving the masonry width from the live viewport would feed the
+        scrollbar back into the column count: showing the bar narrows the
+        viewport, the narrower viewport changes the content height, and the two
+        can oscillate forever. Reserving the bar extent keeps one stable width.
+        """
+
+        extent = self.verticalScrollBar().sizeHint().width()
+        return max(1, self.width() - extent)
+
+    def _place_cards(self, *, anchor: bool) -> None:
+        width = self._available_width()
+        anchor_state = (
+            self._scroll_anchor()
+            if anchor and self._laid_out_width == width
+            else None
+        )
+        heights = tuple(
+            self._cards[asset_id].preferred_height(self._card_width_for(width))
+            for asset_id in self._order
+        )
+        metrics = _masonry_metrics(heights, width)
+        self._placements = {
+            asset_id: QRect(
+                metrics.origins[index][0],
+                metrics.origins[index][1],
+                metrics.card_width,
+                heights[index],
+            )
+            for index, asset_id in enumerate(self._order)
+        }
+        self._content_height = metrics.content_height
+        self._laid_out_width = width
+        bar = self.verticalScrollBar()
+        bar.setPageStep(max(1, self.viewport().height()))
+        bar.setRange(0, max(0, self._content_height - self.viewport().height()))
+        if anchor_state is not None:
+            asset_id, offset = anchor_state
+            rect = self._placements.get(asset_id)
+            if rect is not None:
+                bar.setValue(
+                    max(0, min(rect.y() - offset, bar.maximum())),
+                )
+        self._apply_geometry()
+
+    def _card_width_for(self, width: int) -> int:
+        return _masonry_metrics((), width).card_width
+
+    def _apply_geometry(self) -> None:
+        scroll = self.verticalScrollBar().value()
+        viewport = self.viewport()
+        band = self._display_band(scroll, viewport.size())
+        for asset_id, rect in self._placements.items():
+            card = self._cards.get(asset_id)
+            if card is None:
+                continue
+            card.setGeometry(rect.translated(0, -scroll))
+            card.set_display_active(
+                not self._hidden and band.intersects(rect)
+            )
+        viewport.update()
+
+    def _display_band(self, scroll: int, size: QSize) -> QRect:
+        """Content-space band that keeps fitted display images in memory.
+
+        One extra viewport of margin keeps short scrolls and resizes from
+        releasing and re-deriving the same images repeatedly, while the band
+        still grows with the viewport instead of with the Asset count.
+        """
+
+        height = max(1, size.height())
+        return QRect(
+            0,
+            scroll - height,
+            max(1, size.width()),
+            3 * height,
+        )
+
+    def _release_display_images(self) -> None:
+        for card in self._cards.values():
+            card.set_display_active(False)
+
+    def hideEvent(self, event: object) -> None:
+        super().hideEvent(event)
+        self._hidden = True
+        self._release_display_images()
+
+    def showEvent(self, event: object) -> None:
+        super().showEvent(event)
+        self._hidden = False
+        self._apply_geometry()
+
+    def _scroll_anchor(self) -> tuple[str, int] | None:
+        scroll = self.verticalScrollBar().value()
+        for asset_id in self._order:
+            rect = self._placements.get(asset_id)
+            if rect is not None and rect.bottom() > scroll:
+                return asset_id, rect.y() - scroll
+        return None
+
+    def _sync_selection(self) -> None:
+        focused = self.hasFocus()
+        for asset_id, card in self._cards.items():
+            card.set_view_focused(focused)
+            card.set_selected(asset_id == self._selected_asset_id)
+
+    def _ensure_selected_visible(self) -> None:
+        if self._selected_asset_id is None:
+            return
+        rect = self._placements.get(self._selected_asset_id)
+        if rect is None:
+            return
+        bar = self.verticalScrollBar()
+        viewport_height = self.viewport().height()
+        if rect.top() < bar.value():
+            bar.setValue(rect.top())
+        elif rect.bottom() > bar.value() + viewport_height:
+            bar.setValue(rect.bottom() - viewport_height)
+        self._apply_geometry()
+
+    # -- Qt events ---------------------------------------------------------
+
+    def eventFilter(self, watched: object, event: object) -> bool:
+        if (
+            watched is self.viewport()
+            and event.type() == QEvent.Type.Resize
+        ):
+            if self._available_width() != self._laid_out_width:
+                self._recompute_layout()
+            else:
+                bar = self.verticalScrollBar()
+                bar.setPageStep(max(1, self.viewport().height()))
+                bar.setRange(
+                    0,
+                    max(0, self._content_height - self.viewport().height()),
+                )
+                self._apply_geometry()
+            return False
+        return super().eventFilter(watched, event)
+
+    def _on_scroll_range_changed(self, _minimum: int, _maximum: int) -> None:
+        if self._available_width() != self._laid_out_width:
+            self._recompute_layout()
+
+    def resizeEvent(self, event: object) -> None:
+        super().resizeEvent(event)
+        if self._available_width() != self._laid_out_width:
+            self._recompute_layout()
+        else:
+            self._apply_geometry()
+
+    def scrollContentsBy(self, dx: int, dy: int) -> None:
+        del dx, dy
+        self._apply_geometry()
+
+    def focusInEvent(self, event: object) -> None:
+        super().focusInEvent(event)
+        self._sync_selection()
+
+    def focusOutEvent(self, event: object) -> None:
+        super().focusOutEvent(event)
+        self._sync_selection()
+
+    def keyPressEvent(self, event: object) -> None:
+        key = event.key()
+        if key == int(Qt.Key.Key_Escape) and self._drag_asset_id is not None:
+            self._cancel_active_drag()
+            event.accept()
+            return
+        if key in (
+            int(Qt.Key.Key_Delete),
+            int(Qt.Key.Key_Backspace),
+        ):
+            # Media focus must never fall through to Timeline Clip deletion.
+            event.accept()
+            return
+        if key in (int(Qt.Key.Key_Return), int(Qt.Key.Key_Enter)):
+            if self._selected_asset_id is not None:
+                self.asset_activated.emit(self._selected_asset_id)
+            event.accept()
+            return
+        if not self._order:
+            super().keyPressEvent(event)
+            return
+        index = self._selected_index()
+        if key in (int(Qt.Key.Key_Down), int(Qt.Key.Key_Right)):
+            index = min(len(self._order) - 1, index + 1)
+        elif key in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Left)):
+            index = max(0, index - 1)
+        elif key == int(Qt.Key.Key_Home):
+            index = 0
+        elif key == int(Qt.Key.Key_End):
+            index = len(self._order) - 1
+        elif key == int(Qt.Key.Key_PageDown):
+            index = min(len(self._order) - 1, index + self._page_step())
+        elif key == int(Qt.Key.Key_PageUp):
+            index = max(0, index - self._page_step())
+        else:
+            super().keyPressEvent(event)
+            return
+        self._selected_asset_id = self._order[index]
+        self._sync_selection()
+        self._ensure_selected_visible()
+        self.selection_intended.emit(self._selected_asset_id)
+        event.accept()
+
+    def _selected_index(self) -> int:
+        if self._selected_asset_id in self._order:
+            return self._order.index(self._selected_asset_id)
+        return 0
+
+    def _page_step(self) -> int:
+        height = max(1, self.viewport().height())
+        rect = self._placements.get(self._selected_asset_id or "")
+        card_height = max(1, 0 if rect is None else rect.height())
+        return max(1, height // card_height)
+
+    def card_at(self, position: QPoint) -> _MediaAssetCard | None:
+        child = self.viewport().childAt(position)
+        while child is not None and child is not self.viewport():
+            if isinstance(child, _MediaAssetCard):
+                return child
+            child = child.parentWidget()
+        return None
+
+    # -- card intent relay -------------------------------------------------
+
+    def _on_selection_requested(self, asset_id: str) -> None:
+        if asset_id not in self._cards:
+            return
+        self._selected_asset_id = asset_id
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        self._sync_selection()
+        self.selection_intended.emit(asset_id)
+
+    def _on_card_drag_started(self, asset_id: str) -> None:
+        if asset_id not in self._cards:
+            return
+        self._drag_asset_id = asset_id
+        self.drag_started.emit(asset_id)
+
+    def _on_card_drag_moved(self, position: object) -> None:
+        if self._drag_asset_id is None:
+            return
+        self.drag_moved.emit(position)
+
+    def _on_card_drag_released(self, position: object) -> None:
+        if self._drag_asset_id is None:
+            return
+        self._drag_asset_id = None
+        self.drag_released.emit(position)
+
+    def _on_card_drag_cancelled(self) -> None:
+        if self._drag_asset_id is None:
+            return
+        self._drag_asset_id = None
+        self.drag_cancelled.emit()
+
+    def _cancel_active_drag(self) -> None:
+        card = self._cards.get(self._drag_asset_id or "")
+        if card is not None:
+            card.abort_drag()
+        self._drag_asset_id = None
+        self.drag_cancelled.emit()
+
+
+__all__: list[str] = []
