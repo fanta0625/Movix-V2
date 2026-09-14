@@ -63,7 +63,7 @@ from .project_session import (
     ProjectSessionStatus,
 )
 from .project_storage import ProjectStorageError
-from .target_patch import MediaDropPlan
+from .target_patch import MediaDropNewTrack, MediaDropPlan
 from .timeline_editing import TimelineEditCoordinator
 from .workspace import (
     CloseProjectTabRequest,
@@ -953,6 +953,10 @@ class PlaceCommandPayload:
     video_stream_id: str | None = None
     audio_track_id: str | None = None
     audio_stream_id: str | None = None
+    # Empty-Timeline direct placement (``TE-REQ-052A``): Tracks the editor must
+    # create together with the Clips in the same transaction. Empty for every
+    # existing-track drop.
+    new_tracks: tuple[MediaDropNewTrack, ...] = ()
 
     def __post_init__(self) -> None:
         _identity(self.asset_id, "asset_id")
@@ -990,6 +994,25 @@ class PlaceCommandPayload:
             _identity(self.audio_track_id, "audio_track_id")
             _identity(self.audio_stream_id, "audio_stream_id")
 
+        if not isinstance(self.new_tracks, tuple):
+            raise TypeError("new_tracks must be a tuple")
+        created_ids: set[str] = set()
+        for track in self.new_tracks:
+            if not isinstance(track, MediaDropNewTrack):
+                raise TypeError("new_tracks must contain MediaDropNewTrack values")
+            if track.track_id in created_ids:
+                raise ValueError("new_tracks must not repeat a Track id")
+            created_ids.add(track.track_id)
+            target = (
+                self.video_track_id
+                if track.kind is TrackKind.VIDEO
+                else self.audio_track_id
+            )
+            if target != track.track_id:
+                raise ValueError(
+                    "a created Track must be the payload's target for its component"
+                )
+
 
 def place_payload_from_drop_plan(plan: MediaDropPlan) -> PlaceCommandPayload:
     """Translate one resolved Media Panel drop plan into the Router payload."""
@@ -1004,6 +1027,7 @@ def place_payload_from_drop_plan(plan: MediaDropPlan) -> PlaceCommandPayload:
         video_stream_id=plan.video_stream_id,
         audio_track_id=plan.audio_track_id,
         audio_stream_id=plan.audio_stream_id,
+        new_tracks=plan.new_tracks,
     )
 
 
@@ -4096,6 +4120,7 @@ class WorkspaceCommandRouter:
                 video_stream_id=payload.video_stream_id,
                 audio_track_id=payload.audio_track_id,
                 audio_stream_id=payload.audio_stream_id,
+                new_tracks=payload.new_tracks,
                 expected=expected,
             )
             return self._project_edit_result(origin, result)

@@ -1696,6 +1696,42 @@ class TimelineDriver(QtSemanticDriver):
             self.lane_window_point(index, time)
         )
 
+    def canvas_window_point(self, time: Any, *, lane_offset: float = 16.0) -> Any:
+        """Quick-window point on the empty-Timeline canvas below the ruler.
+
+        ``TE-REQ-052A`` empty-Timeline drop: with no rendered Track there is no
+        lane, so this addresses the real editing canvas just under the time
+        ruler using the same projection mapping the adapter uses.
+        """
+
+        from fractions import Fraction
+
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render envelope")
+        visual = envelope.viewport_visual
+        window_x = (
+            128
+            + visual.framing_inset_x
+            + Fraction(time.to_fraction())
+            * projection._pixels_per_second
+            * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+        window_y = (
+            envelope.snapshot.ruler.geometry.height + lane_offset
+        )
+        return QPointF(float(window_x), float(window_y))
+
+    def canvas_global_point(self, time: Any, *, lane_offset: float = 16.0) -> Any:
+        return self.global_point_for_window_point(
+            self.canvas_window_point(time, lane_offset=lane_offset)
+        )
+
     def placement_ghost(self) -> dict[str, Any]:
         """Return the current placement ghost projection, if any."""
 

@@ -1922,3 +1922,68 @@ def test_timeline_renderer_debug_projection_rejects_open_or_unbounded_fields(
 
     assert not module._is_timeline_renderer_projection(projection)
     assert not module._is_debug_projection(projection)
+
+
+_MEDIA_DROP_PROJECTION = (
+    b"media-drop run=0123456789abcdef0123456789abcdef ordinal=6 "
+    b"time=2026-08-17T00:00:00.000+00:00 source=media_drop "
+    b"category=media_drop_lifecycle phase=placement lifecycle=blocked "
+    b"late_discarded=false origin=timeline_media_drop gesture=Gesture-owned "
+    b"asset=Asset-owned code=media_drop_placement_blocked "
+    b"reason=target_collision track=Track-owned at=50/25 "
+    b"window=1280x720 scale=200\n"
+)
+
+
+
+def test_terminal_capability_accepts_filtered_media_drop_projection() -> None:
+    module = _entry_module()
+    stdout = _TerminalStream()
+    stderr = _TerminalStream()
+    capability = module._TerminalCapability(stdout, stderr)
+    capability._bind_runtime()
+
+    capability._write_debug_projection(_MEDIA_DROP_PROJECTION)
+
+    assert stderr.writes == [_MEDIA_DROP_PROJECTION.decode("ascii")]
+    for forged in (
+        _MEDIA_DROP_PROJECTION.replace(b"source=media_drop", b"source=media"),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"category=media_drop_lifecycle",
+            b"category=media_drop_other",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"origin=timeline_media_drop",
+            b"origin=other",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"phase=placement lifecycle=blocked",
+            b"phase=dispatch lifecycle=blocked",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"reason=target_collision",
+            b"reason=RAW_REASON",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"reason=target_collision",
+            b"reason=-",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(b"late_discarded=false", b"late_discarded=maybe"),
+        _MEDIA_DROP_PROJECTION.replace(b" ordinal=6", b" ordinal=0"),
+        _MEDIA_DROP_PROJECTION.replace(b"at=50/25", b"at=50"),
+        _MEDIA_DROP_PROJECTION.replace(b"at=50/25", b"at=50/0"),
+        _MEDIA_DROP_PROJECTION.replace(b"window=1280x720", b"window=1280x"),
+        _MEDIA_DROP_PROJECTION.replace(b"scale=200", b"scale=0"),
+        _MEDIA_DROP_PROJECTION.replace(b"asset=Asset-owned", b"asset=sp ace"),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"code=media_drop_placement_blocked",
+            b"code=media_drop_placement_blocked extra=raw",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"asset=Asset-owned",
+            b"extra=raw asset=Asset-owned",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(b"\n", b"\r\n"),
+    ):
+        with pytest.raises(module._BootstrapInvariantError):
+            capability._write_debug_projection(forged)

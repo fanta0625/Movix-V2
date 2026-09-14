@@ -48,6 +48,7 @@ from movix.app.source_range import (
     SourceRangeSession,
 )
 from movix.app.target_patch import (
+    MediaDragIdentity,
     MediaDropEvaluation,
     PatchComponent,
     SourceAvailability,
@@ -57,6 +58,7 @@ from movix.app.target_patch import (
     TargetPatchEvaluation,
     TargetPatchSession,
     TargetTrackView,
+    media_drag_identity,
     resolve_media_drop_plan,
 )
 from movix.core import (
@@ -168,7 +170,7 @@ class DropAdmissionToken:
     project_revision: int
     source_context_id: str
     source_context_revision: int
-    target_track_id: str
+    target_track_id: str | None
     at: Time
 
 
@@ -931,6 +933,34 @@ class _WorkspaceSourceRuntime(QObject):
             stream_ranges=tuple(stream_ranges_list),
         )
 
+    def build_media_drag_identity(
+        self,
+        asset_id: str,
+        tab_id: str,
+    ) -> MediaDragIdentity | None:
+        """Build the app-owned ghost projection for one dragged Asset.
+
+        It uses the same ``movix.app`` participation/effective-range projection
+        as the drop admission, so the empty-Timeline ghost width, promised
+        components and committed placement cannot disagree. It is read-only:
+        no Project/history/dirty/revision mutation; fresh media admission still
+        happens on release.
+        """
+
+        if self._closed:
+            return None
+        asset = self._project.get_asset(asset_id)
+        if asset is None:
+            return None
+        availability = self._build_availability(asset, ready=True)
+        return media_drag_identity(
+            self._project,
+            asset_id,
+            tab_id=tab_id,
+            patch=self._target_patch,
+            availability=availability,
+        )
+
     def _evaluate_media_status(self, asset: Asset) -> str:
         """Evaluate observation against project expected baseline for asset."""
         return self._media_status_for(
@@ -1298,7 +1328,7 @@ class _WorkspaceSourceRuntime(QObject):
     def begin_drop_admission(
         self,
         asset_id: str,
-        target_track_id: str,
+        target_track_id: str | None,
         at: Time,
     ) -> DropAdmissionToken | None:
         """Start the async fresh owner-issued admission probe for one drop.
@@ -1306,6 +1336,8 @@ class _WorkspaceSourceRuntime(QObject):
         The dragged Asset may differ from the current Source Monitor Asset, so
         the probe never writes the Source Monitor observation; it resolves the
         drop plan from its own delivery and keeps the GUI thread free.
+        ``target_track_id=None`` is the empty-Timeline exception: the plan then
+        creates the required Tracks in the same transaction.
         """
         if self._closed:
             return None

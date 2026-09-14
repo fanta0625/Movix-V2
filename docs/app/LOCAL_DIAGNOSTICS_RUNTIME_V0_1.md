@@ -1539,3 +1539,66 @@ movix --debug PATH_TO_PROJECT
 006C 正式 Normal与Debug evidence保持`VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为`embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为`initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无`typed_failure`。File/Debug技术元数据一致、`run_id`不同；`826dab3f...`不属于最终配对。
 
 `direct3d11`与`device_state=null`只是本次技术观察，不是硬件承诺、性能 SLA或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign已撤销，不构成当前门。本`VERIFIED`只表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI范围、006B清理和生产 RHI evidence闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance或发布完成。`RDI-REQ-080–090`与`RDI-SC-043–047`的设计状态仍为`DECIDED`，不因本证据变为完整 Diagnostics Product或新的兼容承诺。
+
+## 43. `IMPL-DIAGNOSTICS-MEDIA-DROP-LIFECYCLE-001`（有界拖放诊断，2026-09-14）
+
+本节只闭合 Media Panel → Timeline 直接拖放（direct-manipulation Add）阶段转换在唯一 Diagnostics runtime 中的观察。触发证据是：正式 Windows 桌面用真实鼠标拖放无法完成时，Debug terminal 与 File log 只有 renderer 事件，无法区分“未达到阈值 / 已 armed / 没有 ghost / 非法落点 / release 丢失 / admission 失败 / dispatch 拒绝 / 取消原因”。本节不改变 Media 准入、placement 解析、Project、history、dirty、revision、Asset/Stream/binding identity、Timeline renderer、pointer bridge 或既有 drag owner；Diagnostics 只旁观既有 `movix.ui.qt` Media drag lifecycle 已经归一的阶段值。
+
+### 43.1 REOPEN / SUPERSEDE 与唯一 owner
+
+`REOPEN` §25.2 与 §41.1 中“普通成功不建立 observation / 例外严格限于 `media_import_review`”的子集，并 `SUPERSEDE` 为：本 family 可记录 Media Panel → Timeline 拖放的阶段转换（含最终提交成功）。该例外严格限于 `media_drop_lifecycle`；每个手势只产生固定、少量阶段行，禁止逐帧记录 pointer move、hover 抖动或每帧坐标；其他 family 的普通成功策略不变，不授权通用 trace 或新的 verbosity policy。
+
+唯一 source 是既有 `movix.ui.qt` Media drag lifecycle：`WorkspaceWindow` 的 `_on_media_card_pressed`/`_begin_media_drag`/`_update_media_drag`/`_release_media_drag`/`_dispatch_media_drop`/`_resume_media_drop`/`_cancel_media_drag`/`_on_media_drop_release`，以及既有 `_TimelineQuickAdapter.media_drag_cancelled`、`media_drop_release_resolved` 与 `_MediaMasonryView.card_pressed` 私有信号；release stage 由 adapter 在两条 pointer 路径（卡片持键与嵌入式 Qt Quick 原生窗口）的同一 `_commit_media_drag` 归属点发出，不新增第二 pointer/placement owner。唯一 consumer 是既有 `LocalDiagnosticsRuntime` / `_WorkspaceDiagnosticsObserver`、canonical observation、redaction、file writer 与 Debug terminal writer。composition 仍只把同一个 application-global observer 传给 `WorkspaceWindow`；不存在第二 runtime、writer、redactor、observer、开关、日志 owner 或 root/stderr fallback。UI 只通过既有 `getattr(observer, "_observe_media_drop_lifecycle", None)` 可调用边界投递纯标量，不直接写文件、终端或 View；无 observer 时该路径立即返回。
+
+### 43.2 封闭 canonical input
+
+固定 `source=media_drop`、`category=media_drop_lifecycle`、`origin=timeline_media_drop`，字段恰为：
+
+```text
+run ordinal time source category phase lifecycle late_discarded origin
+gesture asset code reason track at window scale
+```
+
+`run`、`ordinal`、`time` 由唯一 runtime 签发。`gesture` 是每次 card press 起算的 one-gesture opaque correlation（`drop-NNNNNN`），File/View/Copy 经既有 HMAC alias，Debug 保留 runtime 过滤后的完整值；`asset` 与 `track` 是既有 Core identity 或 `-`。`at` 是精确 edit-frame time 的 `<value>/<timescale>` 或 `-`；`window` 是逻辑窗口 `<width>x<height>` 或 `-`；`scale` 是 device-pixel-ratio×100 的正整数或 `-`。`late_discarded` 是布尔值。`code` 只接受下表闭集并同时固定 `phase`/`lifecycle`；`reason` 只接受该行闭集；未知 code、跨行拼接、非布尔 `late_discarded`、空/带空格/sentinel identity、非 ASCII 或控制字符一律在 private intake 整体拒绝并且不产生任何 sink 输出。
+
+| phase | code 闭集 | lifecycle | reason 闭集 |
+| --- | --- | --- | --- |
+| `press` | `media_drop_pressed` | `started` | `-` |
+| `threshold` | `media_drop_threshold_crossed` | `armed` | `-` |
+| `threshold` | `media_drop_arm_rejected` | `rejected` | `no_render_envelope`、`tab_mismatch`、`identity_unavailable` |
+| `placement` | `media_drop_placement_valid` | `ready` | `-`、`new_tracks` |
+| `placement` | `media_drop_placement_blocked` | `blocked` | 下表 blocker 闭集 |
+| `release` | `media_drop_released` | `released` | `-`、`new_tracks` |
+| `release` | `media_drop_release_blocked` | `blocked` | blocker 闭集 + `release_outside` |
+| `admission` | `media_drop_admission_pending` | `pending` | `-` |
+| `admission` | `media_drop_admission_accepted` | `accepted` | `-` |
+| `admission` | `media_drop_admission_failed` | `failed` | blocker 闭集 + `admission_failed` |
+| `admission` | `media_drop_admission_late` | `discarded` | `-`（只允许 `late_discarded=true`） |
+| `dispatch` | `media_drop_committed` | `committed` | `-` |
+| `dispatch` | `media_drop_dispatch_failed` | `failed` | blocker 闭集 + `dispatch_failed` |
+| `cancel` | `media_drop_cancelled` | `cancelled` | `escape`、`window_deactivate`、`tab_switch`、`tab_close`、`asset_removed`、`superseded`、`renderer_revoked`、`release_outside`、`project_changed` |
+
+blocker 闭集与 `movix.app.target_patch.TargetPatchBlockerCode` 逐值一致：`stale_revision`、`source_not_ready`、`component_unavailable`、`stream_ambiguous`、`source_range_unavailable`、`patch_disabled`、`patch_target_missing`、`no_compatible_target`、`target_not_found`、`target_locked`、`target_collision`、`drop_target_incompatible`。它由既有 target/patch owner 拥有，本 family 只镜像，不新建第二 blocker 词汇。
+
+每次手势的阶段行固定为：press → threshold(armed/rejected) → 首次 valid 或 blocked placement → release(released/blocked/outside) → admission(pending → accepted/failed) → dispatch(committed/failed)，或任一阶段的一次 cancel。`media_drop_placement_valid` 与 `media_drop_placement_blocked` 每次手势各最多一次（只记首次有效与首次无效），指针移动本身永不建立 observation。`TE-REQ-052A` 空 Timeline 合法拖放的 valid placement 与 release 使用 `reason=new_tracks`，表示该计划将在同一事务创建新轨；此时 `track=-` 是诚实的计划阶段，admission 阶段才记录 app 分配的计划 Track ID，不为日志提前写 Project。
+
+### 43.3 四 profile、迟到与隐私
+
+| profile | 本 family 允许结果 |
+| --- | --- |
+| File | 一条最小 ASCII header，含固定 family metadata、aliased `gesture`/`asset`/`track`、`code`、`phase`、`lifecycle`、`reason`、`at`、`window`、`scale` 与显式 `truncated=` |
+| Debug | 同一已验证 header 的完整技术 metadata，`gesture`/`asset`/`track` 保留 runtime 过滤后的完整值；不增加异常链、frame、本地路径或媒体字节 |
+| View | 一条产品安全 summary（`code`、`phase`、`lifecycle`、`reason`、`late_discarded`、aliased `gesture`）；不新增 UI 文案 owner |
+| Details / Copy | 不建立 family 专属 payload；继续消费既有 product-redacted snapshot，Details 的 001F7 路径能力不改 |
+
+`late_discarded=true`（手势已取消/结束或已被新手势取代后到达的 admission 结果）只产生一次 Debug-only `media_drop_admission_late`；File/View/Copy 为空，不复活拖放、不重投、不改变 Project/history/selection/playhead。取消（`media_drop_cancelled`）、非法落点（`*_blocked`）与失败（`*_failed`）是非成功 typed outcome，按上表进入 File/Debug。所有 profile 均禁止异常消息/traceback、完整本机路径、媒体内容、Project/JSON、secret/token 与 free text；identity 只经既有单一 redaction pipeline。
+
+### 43.4 Application Entry 与真实 consumer 删除条件
+
+Debug terminal 继续只消费 runtime 已过滤的独立 Debug projection。`movix.application_entry` 新增一个封闭的 `media-drop` strict grammar：header 必须以独立 token `media-drop` 开始，恰好一次包含上表固定字段与固定顺序，`code`/`phase`/`lifecycle` 必须匹配同一封闭矩阵，`reason` 必须匹配该行闭集，`late_discarded` 只能是布尔且与 `media_drop_admission_late` 一一对应，`ordinal`/`scale` 为正十进制，`run`/`time`/`gesture` 为非 sentinel printable ASCII，`asset`/`track` 允许 `-`，`at` 只允许 `-` 或 `<nonneg>/<positive>`，`window` 只允许 `-` 或 `<nonneg>x<nonneg>`，body 只允许非空 `truncated=` 行；非 ASCII/控制字符/CR/缺末尾 LF/未知或重复或乱序字段/超限 bytes 整体拒绝。入口仍拒绝其他未授权 future family，本身不是 observer、redactor 或业务 owner。
+
+本 family 的真实 consumer 是唯一 `WorkspaceWindow` Media drag lifecycle；它没有独立开关，也没有测试专用生产入口。若未来 Media Panel → Timeline 拖放被替换，则本 family 与 `media-drop` grammar 必须随旧生命周期同批删除，不得保留只被测试消费的诊断路径。
+
+### 43.5 验证、不变量与边界
+
+聚焦证据覆盖：全部 14 个封闭 code 的 canonical/File/Debug 投影与 Application Entry 接受、未知 code/reason/identity/布尔/at/window/scale 注入与乱序字段的整体拒绝、identity 的既有 redaction、`media_drop_admission_late` 的 Debug-only 行为、以及真实 `WorkspaceWindow` 拖放路径上的完整阶段序列与非法落点/取消/异步失败结构化 reason。诊断不改变结果：同一拖放成功仍恰好 1 个 history entry；非法落点、取消与异步失败仍零 Project/history 变更。本节不新增公共 API、第二 writer/observer/redactor、开关、持久化或遥测；正式 Windows 物理 console 的 `movix --debug` 复验记录在 `test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md`，当前为 `DEFERRED`。

@@ -50,7 +50,12 @@ from movix.editing.project_edits import (
     TrimClipEndEdit,
     TrimClipStartEdit,
 )
-from movix.editing.project_result import ProjectEditResult
+from movix.editing.project_result import (
+    ProjectEditingError,
+    ProjectEditingErrorCode,
+    ProjectEditResult,
+    ProjectEditStatus,
+)
 from movix.editing.project_session import ProjectEditSession
 from movix.editing.project_session import ProjectEditVersion
 from movix.ui import (
@@ -66,6 +71,7 @@ from movix.ui import (
 from movix.ui.viewmodel import TimelineViewModel
 
 from .project_session import ProjectSession, ProjectSessionObservation
+from .target_patch import MediaDropNewTrack
 
 
 @dataclass(frozen=True, slots=True)
@@ -1466,13 +1472,42 @@ class TimelineEditCoordinator:
         video_name: str = "",
         audio_name: str = "",
         video_conform: ConformPolicy = ConformPolicy.NONE,
+        new_tracks: tuple[MediaDropNewTrack, ...] = (),
         expected: ProjectEditVersion | None = None,
     ) -> ProjectEditResult:
-        """Add confirmed media at one exact user-chosen position, atomically."""
+        """Add confirmed media at one exact user-chosen position, atomically.
+
+        ``new_tracks`` is the ``TE-REQ-052A`` empty-Timeline exception: the same
+        transaction creates those Tracks before placing the Clips, so Undo once
+        removes both the new content and the Tracks it required.
+        """
         has_video = video_track_id is not None and video_stream_id is not None
         has_audio = audio_track_id is not None and audio_stream_id is not None
         if not has_video and not has_audio:
             raise ValueError("place requires at least one video or audio component")
+
+        if new_tracks:
+            # ``TE-REQ-052A`` empty-Timeline exception is an app product rule:
+            # creating Tracks while dropping is only allowed when the current
+            # Timeline has no Video/Audio Track. The editing composite stays
+            # generic; the single app command path enforces the product limit
+            # before any Project mutation.
+            observation = self.observe()
+            project = observation.project
+            # The empty-Timeline exception keys off the complete Track list, not
+            # a filtered visible/Video-Audio set: any existing Track (including
+            # a subtitle Track) forbids implicit Track creation.
+            if project is None or project.timeline.tracks:
+                return ProjectEditResult(
+                    status=ProjectEditStatus.REJECTED,
+                    observation=self._editing.observe(),
+                    error=ProjectEditingError(
+                        ProjectEditingErrorCode.INVALID_REQUEST,
+                        "Empty-Timeline Track creation requires a Timeline "
+                        "with no Tracks",
+                        details={"reason": "timeline_not_empty"},
+                    ),
+                )
 
         resolved_video_id = (
             str(uuid4()) if has_video and video_clip_id is None else video_clip_id
@@ -1509,8 +1544,13 @@ class TimelineEditCoordinator:
             audio_name=audio_name,
             video_conform=video_conform,
         )
+        operations: list[ProjectEditOperation] = [
+            AddTrackEdit(kind=track.kind, name=track.name, track_id=track.track_id)
+            for track in new_tracks
+        ]
+        operations.append(operation)
         return self.execute(
-            operation,
+            *operations,
             name=name,
             impact_summary=impact_summary,
             expected=expected,

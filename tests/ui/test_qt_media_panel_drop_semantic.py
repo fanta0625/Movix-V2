@@ -28,6 +28,7 @@ from movix.core import (
     MediaPathFlavor,
     ProjectDocumentContext,
     Time,
+    TrackKind,
     target_project_from_v04_bytes,
 )
 from movix.ui.qt import WorkspaceWindow
@@ -101,6 +102,76 @@ def _track_items(window: WorkspaceWindow, track_id: str) -> tuple[Any, ...]:
     return tuple(_session(window).observe().project.timeline.get_track(track_id).items)
 
 
+def _empty_timeline_from_fixture(
+    tmp_path: Path,
+    project: str,
+    media: str,
+    filename: str = "drop-empty-timeline.movix.json",
+) -> Path:
+    """Strip every Track from a real project fixture (``TE-REQ-052A``)."""
+
+    shutil.copy2((_FIXTURES / media).resolve(), tmp_path / media)
+    target = tmp_path / filename
+    with open(_FIXTURES / project, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    data["timeline"]["tracks"] = []
+    data["timeline"]["av_clip_links"] = []
+    with open(target, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    return target
+
+
+def _empty_timeline_project(
+    tmp_path: Path,
+    filename: str = "drop-empty-timeline.movix.json",
+    *,
+    media: str = "av_sync_preview.mp4",
+) -> Path:
+    """A real project whose Timeline has zero Tracks (``TE-REQ-052A``)."""
+
+    return _empty_timeline_from_fixture(
+        tmp_path,
+        "av_sync_preview_project.movix.json",
+        media,
+        filename,
+    )
+
+
+def _subtitle_only_project(
+    tmp_path: Path,
+    filename: str = "drop-subtitle-only.movix.json",
+    *,
+    media: str = "av_sync_preview.mp4",
+) -> Path:
+    """A project whose only Track is a subtitle Track."""
+
+    shutil.copy2((_FIXTURES / media).resolve(), tmp_path / media)
+    target = tmp_path / filename
+    with open(
+        _FIXTURES / "av_sync_preview_project.movix.json",
+        "r",
+        encoding="utf-8",
+    ) as handle:
+        data = json.load(handle)
+    data["timeline"]["tracks"] = [
+        {
+            "id": "sub-1",
+            "name": "S1",
+            "kind": "subtitle",
+            "locked": False,
+            "sync_locked": True,
+            "muted": False,
+            "soloed": False,
+            "metadata": {},
+            "items": [],
+        }
+    ]
+    data["timeline"]["av_clip_links"] = []
+    with open(target, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    return target
+
+
 def _open(
     window: WorkspaceWindow,
     project_file: Path,
@@ -129,6 +200,137 @@ def _wait_cards(
     description: str,
 ) -> None:
     driver.wait_for(predicate, description=description, timeout_ms=15_000)
+
+
+def test_subtitle_only_timeline_never_offers_an_auto_create_ghost(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A non-empty Timeline must not look like an auto-create canvas."""
+
+    project_file = _subtitle_only_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        target = timeline.canvas_global_point(Time.seconds(2))
+        media.drag_asset_over(asset_id, (target,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is not True
+
+        media.release_asset_drag(target)
+        driver.process_events()
+        state = _session(window).observe()
+        assert [track.id for track in state.project.timeline.tracks] == ["sub-1"]
+        assert state.project.timeline.get_track("sub-1").items == ()
+        assert state.editing.history.entry_count == 0
+        assert timeline.media_drag_active() is False
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drop_on_empty_timeline_creates_tracks_and_places_at_non_zero_time(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-052A``: an empty Timeline drop creates the Tracks atomically."""
+
+    project_file = _empty_timeline_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        assert len(timeline.rendered_tracks()) == 0
+        zoom_before = timeline.root._input_envelope().viewport_visual.scale_x
+
+        target = timeline.canvas_global_point(Time.seconds(3))
+        media.drag_asset_over(asset_id, (target,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is True
+        projection = timeline.root._render_owner.projection
+        assert int(ghost["x"]) == 3 * projection._pixels_per_second
+        # The ghost promises the created Tracks; nothing is mutated yet.
+        assert "V1" in str(ghost.get("label"))
+        assert "A1" in str(ghost.get("label"))
+        assert _session(window).observe().editing.history.entry_count == 0
+        assert len(_session(window).observe().project.timeline.tracks) == 0
+
+        media.release_asset_drag(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="empty-Timeline drop committed",
+        )
+        session = _session(window)
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        tracks = state.project.timeline.tracks
+        assert [track.kind for track in tracks] == [
+            TrackKind.VIDEO,
+            TrackKind.AUDIO,
+        ]
+        assert [track.name for track in tracks] == ["V1", "A1"]
+        video_items = tuple(tracks[0].items)
+        audio_items = tuple(tracks[1].items)
+        assert len(video_items) == 1 and len(audio_items) == 1
+        assert video_items[0].timeline_range.start == Time.seconds(3)
+        assert audio_items[0].timeline_range.start == Time.seconds(3)
+        assert (
+            state.project.timeline.find_av_clip_link_for_clip(video_items[0].id)
+            is not None
+        )
+        video_clip_id = video_items[0].id
+        assert timeline.root.selected_clip_id == video_clip_id
+        assert driver.preview().position() == Time.zero()
+        assert (
+            timeline.root._input_envelope().viewport_visual.scale_x == zoom_before
+        )
+
+        # One Undo removes both the new Clips and the Tracks they required.
+        timeline.click_undo()
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 0,
+            description="undo removes the created Tracks and content",
+        )
+        assert len(session.observe().project.timeline.tracks) == 0
+        timeline.click_redo()
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="redo restores the created Tracks and content",
+        )
+        redone = session.observe().project.timeline
+        assert [track.name for track in redone.tracks] == ["V1", "A1"]
+        assert redone.get_track(redone.tracks[0].id).items[0].id == video_clip_id
+
+        # Save/Reopen keeps the created Tracks and the link.
+        window._actions["save"].trigger()
+        driver.process_events()
+        context = ProjectDocumentContext(
+            _flavor(),
+            str(project_file.resolve()).replace("\\", "/"),
+        )
+        reopened = target_project_from_v04_bytes(
+            project_file.read_bytes(),
+            source_context=context,
+        )
+        assert [track.name for track in reopened.timeline.tracks] == ["V1", "A1"]
+        reopened_video = tuple(reopened.timeline.tracks[0].items)
+        assert len(reopened_video) == 1
+        assert reopened_video[0].timeline_range.start == Time.seconds(3)
+        assert (
+            reopened.timeline.find_av_clip_link_for_clip(reopened_video[0].id)
+            is not None
+        )
+    finally:
+        _dispose(window, qt_application)
 
 
 def test_drop_linked_av_at_non_zero_time_is_one_atomic_history_entry(
@@ -1002,6 +1204,589 @@ def test_drop_on_incompatible_lane_reports_blocker(
         assert "no component for this track type" in hint.lower()
         assert "compatible video or audio track" in hint.lower()
         assert len(timeline.rendered_card_keys()) == 0
+        assert _session(window).observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
+
+
+class _DropDiagnosticsTerminal:
+    def __init__(self) -> None:
+        self.projections: list[bytes] = []
+
+    def _bind_runtime(self) -> None:
+        return None
+
+    def _write_debug_projection(self, projection: bytes) -> None:
+        self.projections.append(projection)
+
+
+def _drop_rows(terminal: _DropDiagnosticsTerminal) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for projection in terminal.projections:
+        for line in projection.decode("ascii").splitlines():
+            if not line.startswith("media-drop "):
+                continue
+            fields = {}
+            for token in line.split(" ")[1:]:
+                key, _, value = token.partition("=")
+                fields[key] = value
+            rows.append(fields)
+    return rows
+
+
+def _open_with_drop_diagnostics(
+    window: WorkspaceWindow,
+    project_file: Path,
+    terminal: _DropDiagnosticsTerminal,
+) -> WorkspaceDriver:
+    window.resize(1_920, 1_080)
+    window.show()
+    assert window.open_project(project_file) is not None
+    driver = WorkspaceDriver(window, application=_application())
+    driver.process_events()
+    return driver
+
+
+def _diagnostics_runtime(terminal: _DropDiagnosticsTerminal) -> Any:
+    from movix.app import _local_diagnostics as diagnostics_module
+
+    return diagnostics_module.create_local_diagnostics_runtime(
+        _terminal_capability=terminal
+    )
+
+
+def test_media_drop_diagnostics_trace_success_changes_nothing(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """One drop emits one bounded stage trace and still commits once."""
+
+    project_file = _empty_sequence_project(tmp_path)
+    terminal = _DropDiagnosticsTerminal()
+    runtime = _diagnostics_runtime(terminal)
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    try:
+        driver = _open_with_drop_diagnostics(window, project_file, terminal)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        media.drag_asset_to(asset_id, target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="diagnosed drop committed",
+        )
+        assert _session(window).observe().editing.history.entry_count == 1
+        assert len(_track_items(window, "v1")) == 1
+
+        rows = _drop_rows(terminal)
+        assert [row["code"] for row in rows] == [
+            "media_drop_pressed",
+            "media_drop_threshold_crossed",
+            "media_drop_placement_valid",
+            "media_drop_released",
+            "media_drop_admission_pending",
+            "media_drop_admission_accepted",
+            "media_drop_committed",
+        ]
+        assert len({row["gesture"] for row in rows}) == 1
+        assert rows[2]["asset"] == asset_id
+        assert rows[2]["track"] == "v1"
+        assert rows[2]["at"] == "50/25"
+        assert rows[0]["late_discarded"] == "false"
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        assert "gesture=" in file_text
+        assert "Asset-" in file_text
+        assert "Media drop diagnostics" in runtime._product_snapshot().errors[0]
+    finally:
+        _dispose(window, qt_application)
+        runtime.close()
+
+
+def test_media_drop_diagnostics_records_blocked_placement_and_release(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A locked lane records the exact blocker and leaves the Project alone."""
+
+    project_file = _empty_sequence_project(tmp_path)
+    terminal = _DropDiagnosticsTerminal()
+    runtime = _diagnostics_runtime(terminal)
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    try:
+        driver = _open_with_drop_diagnostics(window, project_file, terminal)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        timeline.toggle_track_lock(0)
+        driver.process_events()
+        history_before = _session(window).observe().editing.history.entry_count
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        media.drag_asset_over(asset_id, (target,))
+        assert timeline.placement_ghost().get("valid") is False
+        media.release_asset_drag(target)
+        driver.process_events()
+
+        assert len(timeline.rendered_card_keys()) == 0
+        assert (
+            _session(window).observe().editing.history.entry_count
+            == history_before
+        )
+        rows = _drop_rows(terminal)
+        codes = [row["code"] for row in rows]
+        assert "media_drop_threshold_crossed" in codes
+        assert "media_drop_placement_blocked" in codes
+        assert "media_drop_release_blocked" in codes
+        assert "media_drop_committed" not in codes
+        blocked = next(
+            row for row in rows if row["code"] == "media_drop_placement_blocked"
+        )
+        released = next(
+            row for row in rows if row["code"] == "media_drop_release_blocked"
+        )
+        assert blocked["reason"] == "target_locked"
+        assert released["reason"] == "target_locked"
+        assert blocked["track"] == "v1"
+    finally:
+        _dispose(window, qt_application)
+        runtime.close()
+
+
+def test_media_drop_diagnostics_records_escape_cancel(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Escape records one structured cancel and changes nothing."""
+
+    project_file = _empty_sequence_project(tmp_path)
+    terminal = _DropDiagnosticsTerminal()
+    runtime = _diagnostics_runtime(terminal)
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    try:
+        driver = _open_with_drop_diagnostics(window, project_file, terminal)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        media.drag_asset_over(asset_id, (target,))
+        assert timeline.media_drag_active() is True
+        timeline.cancel_media_drag_with_escape()
+        driver.process_events()
+        assert timeline.media_drag_active() is False
+        assert len(timeline.rendered_card_keys()) == 0
+        assert _session(window).observe().editing.history.entry_count == 0
+
+        rows = _drop_rows(terminal)
+        cancel = [row for row in rows if row["code"] == "media_drop_cancelled"]
+        assert len(cancel) == 1
+        assert cancel[0]["reason"] == "escape"
+        assert cancel[0]["lifecycle"] == "cancelled"
+    finally:
+        _dispose(window, qt_application)
+        runtime.close()
+
+
+def test_media_drop_diagnostics_records_async_admission_failure(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A blocked fresh admission records the structured reason, not a commit."""
+
+    project_file = _empty_sequence_project(tmp_path)
+    terminal = _DropDiagnosticsTerminal()
+    runtime = _diagnostics_runtime(terminal)
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    try:
+        driver = _open_with_drop_diagnostics(window, project_file, terminal)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        timeline.delete_track(1)
+        driver.process_events()
+        history_before = _session(window).observe().editing.history.entry_count
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        media.drag_asset_to(asset_id, target)
+        driver.wait_for(
+            lambda: any(
+                row["code"] == "media_drop_admission_failed"
+                for row in _drop_rows(terminal)
+            ),
+            description="drop admission failure recorded",
+            timeout_ms=20_000,
+        )
+        assert len(timeline.rendered_card_keys()) == 0
+        assert (
+            _session(window).observe().editing.history.entry_count
+            == history_before
+        )
+
+        rows = _drop_rows(terminal)
+        codes = [row["code"] for row in rows]
+        assert "media_drop_admission_pending" in codes
+        assert "media_drop_admission_failed" in codes
+        assert "media_drop_committed" not in codes
+        failed = next(
+            row for row in rows if row["code"] == "media_drop_admission_failed"
+        )
+        assert failed["reason"] != "-"
+        assert failed["phase"] == "admission"
+    finally:
+        _dispose(window, qt_application)
+        runtime.close()
+
+
+def test_media_drop_diagnostics_records_native_window_release_outside(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A release outside the Timeline is recorded as release_outside, not a drop."""
+
+    project_file = _empty_sequence_project(tmp_path)
+    terminal = _DropDiagnosticsTerminal()
+    runtime = _diagnostics_runtime(terminal)
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    try:
+        driver = _open_with_drop_diagnostics(window, project_file, terminal)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        assert timeline.media_drag_active() is True
+        outside = media.card_global_center(asset_id)
+        driver.release_media_drag_at(outside)
+        driver.process_events()
+        assert timeline.media_drag_active() is False
+        assert len(timeline.rendered_card_keys()) == 0
+        assert _session(window).observe().editing.history.entry_count == 0
+
+        rows = _drop_rows(terminal)
+        cancel = [row for row in rows if row["code"] == "media_drop_cancelled"]
+        assert len(cancel) == 1
+        assert cancel[0]["reason"] == "release_outside"
+        assert cancel[0]["lifecycle"] == "cancelled"
+    finally:
+        _dispose(window, qt_application)
+        runtime.close()
+
+
+def test_drop_on_empty_timeline_creates_only_the_video_track_for_a_video_asset(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    project_file = _empty_timeline_from_fixture(
+        tmp_path,
+        "preview_project.movix.json",
+        "preview_25fps.mp4",
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        assert len(timeline.rendered_tracks()) == 0
+
+        target = timeline.canvas_global_point(Time.seconds(1))
+        media.drag_asset_over(asset_id, (target,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert "V1" in str(ghost.get("label"))
+        assert "A1" not in str(ghost.get("label"))
+
+        media.release_asset_drag(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="empty-Timeline video-only drop committed",
+        )
+        tracks = _session(window).observe().project.timeline.tracks
+        assert [track.kind for track in tracks] == [TrackKind.VIDEO]
+        assert len(tracks[0].items) == 1
+        assert tracks[0].items[0].timeline_range.start == Time.seconds(1)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drop_on_empty_timeline_creates_only_the_audio_track_for_an_audio_asset(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    project_file = _empty_timeline_from_fixture(
+        tmp_path,
+        "audio_only_project.movix.json",
+        "av_sync_preview.mp4",
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        target = timeline.canvas_global_point(Time.seconds(4))
+        media.drag_asset_over(asset_id, (target,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert "A1" in str(ghost.get("label"))
+        assert "V1" not in str(ghost.get("label"))
+
+        media.release_asset_drag(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="empty-Timeline audio-only drop committed",
+        )
+        tracks = _session(window).observe().project.timeline.tracks
+        assert [track.kind for track in tracks] == [TrackKind.AUDIO]
+        assert tracks[0].items[0].timeline_range.start == Time.seconds(4)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drop_on_empty_timeline_time_ruler_creates_nothing(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    project_file = _empty_timeline_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        # Above the canvas, on the time ruler: never an accepted drop region.
+        target = timeline.canvas_global_point(Time.seconds(1), lane_offset=-8)
+        media.drag_asset_over(asset_id, (target,))
+        assert timeline.placement_ghost() == {}
+        media.release_asset_drag(target)
+        driver.process_events()
+        assert tuple(_session(window).observe().project.timeline.tracks) == ()
+        assert _session(window).observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_second_drop_reuses_existing_tracks_without_creating_more(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    project_file = _empty_timeline_from_fixture(
+        tmp_path,
+        "preview_project.movix.json",
+        "preview_25fps.mp4",
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        first = timeline.canvas_global_point(Time.seconds(1))
+        media.drag_asset_to(asset_id, first)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="first empty-Timeline drop committed",
+        )
+        tracks = _session(window).observe().project.timeline.tracks
+        assert [track.name for track in tracks] == ["V1"]
+        first_end = tracks[0].items[0].timeline_range.end
+
+        # The second drop targets the now-visible Track, never auto-creates again.
+        second_time = first_end + Time.seconds(1)
+        second = timeline.lane_global_point(0, second_time)
+        media.drag_asset_over(asset_id, (second,))
+        second_ghost = timeline.placement_ghost()
+        assert second_ghost.get("valid") is True, second_ghost
+        media.release_asset_drag(second)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 2,
+            description="second drop committed onto the existing Track",
+        )
+        state = _session(window).observe()
+        assert state.editing.history.entry_count == 2
+        tracks = state.project.timeline.tracks
+        assert [track.name for track in tracks] == ["V1"]
+        assert len(tracks[0].items) == 2
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_pending_empty_timeline_drop_is_rejected_when_a_track_is_added(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A frozen empty-Timeline plan never lands on a Track added meanwhile."""
+
+    from movix.app import (
+        AddTrackCommandPayload,
+        CommandId,
+        CommandResultStatus,
+        WorkspaceCommandInvocation,
+    )
+
+    project_file = _empty_timeline_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        driver.wait_for(
+            lambda: len(media.root.projections) == 1,
+            description="Media Panel Asset row",
+        )
+
+        owner = window.workspace.media_observation_owner
+        original = owner.subscribe_batch
+        held: list[tuple[Any, Any]] = []
+
+        def controlled_subscribe(request, callback):  # noqa: ANN001
+            def delayed(delivery):
+                held.append((callback, delivery))
+
+            return original(request, delayed)
+
+        monkeypatch.setattr(owner, "subscribe_batch", controlled_subscribe)
+
+        target = timeline.canvas_global_point(Time.seconds(2))
+        media.drag_asset_to(asset_id, target)
+        driver.process_events()
+        runtime = window._tabs_by_id[
+            window.workspace.observe().tabs[0].tab_id
+        ].source_runtime
+        assert runtime.drop_admission_is_pending() is True
+        driver.wait_for(
+            lambda: bool(held),
+            description="empty-Timeline drop probe delivered while pending",
+        )
+
+        # A real Router track addition advances the Project revision.
+        snapshot = window._command_router.snapshot()
+        invocation_target = snapshot.current_target
+        assert invocation_target is not None
+        added = window._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                "add-track-while-pending",
+                CommandId.EDIT_ADD_TRACK,
+                snapshot.workspace_revision,
+                target=invocation_target,
+                payload=AddTrackCommandPayload(kind=TrackKind.VIDEO, name="V1"),
+            )
+        )
+        assert added.status is CommandResultStatus.EXECUTED
+
+        # The late fresh delivery must be rejected as stale, not re-targeted.
+        pending = list(held)
+        held.clear()
+        for callback, delivery in pending:
+            callback(delivery)
+        driver.process_events()
+
+        state = _session(window).observe()
+        assert state.editing.history.entry_count == 1
+        tracks = state.project.timeline.tracks
+        assert [track.name for track in tracks] == ["V1"]
+        assert len(tracks[0].items) == 0
+        assert len(timeline.rendered_card_keys()) == 0
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_empty_timeline_ghost_and_commit_use_the_explicit_source_range(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """The empty-canvas ghost width must match the committed source range."""
+
+    project_file = _empty_timeline_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        media.double_click_asset(asset_id)
+        driver.process_events()
+        source = driver.source_monitor()
+        for _ in range(3):
+            source.step_next_frame()
+        source.mark_in()
+        for _ in range(3):
+            source.step_next_frame()
+        source.mark_out()
+        driver.process_events()
+        explicit = source.source_range()
+        assert explicit is not None and explicit.duration > Time.zero()
+
+        target = timeline.canvas_global_point(Time.seconds(2))
+        media.drag_asset_over(asset_id, (target,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True, ghost
+        projection = timeline.root._render_owner.projection
+        expected_width = max(
+            24.0,
+            float(explicit.duration.to_fraction())
+            * projection._pixels_per_second,
+        )
+        assert float(ghost["width"]) == expected_width
+
+        media.release_asset_drag(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="explicit-range empty-Timeline drop committed",
+        )
+        tracks = _session(window).observe().project.timeline.tracks
+        assert [track.name for track in tracks] == ["V1", "A1"]
+        assert tracks[0].items[0].timeline_range.duration == explicit.duration
+        assert tracks[1].items[0].timeline_range.duration == explicit.duration
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_empty_timeline_unprovable_range_shows_an_invalid_ghost(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A drop whose source range cannot be proven never shows a legal ghost."""
+
+    project_file = _empty_timeline_from_fixture(
+        tmp_path,
+        "linked_av_project.movix.json",
+        "av_multistream.mp4",
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = next(
+            projection.asset_id
+            for projection in media.root.projections
+            if projection.asset_id == "asset-main"
+        )
+
+        target = timeline.canvas_global_point(Time.seconds(2))
+        media.drag_asset_over(asset_id, (target,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is False
+
+        media.release_asset_drag(target)
+        driver.process_events()
+        assert tuple(_session(window).observe().project.timeline.tracks) == ()
         assert _session(window).observe().editing.history.entry_count == 0
     finally:
         _dispose(window, qt_application)

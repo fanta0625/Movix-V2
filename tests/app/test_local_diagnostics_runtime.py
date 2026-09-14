@@ -2806,3 +2806,163 @@ def test_timeline_renderer_runtime_family_stops_at_192_rows(
         assert runtime.active_log_path.read_bytes() == before_file
     finally:
         runtime.close()
+
+
+def _media_drop_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "source": "media_drop",
+        "category": "media_drop_lifecycle",
+        "origin": "timeline_media_drop",
+        "gesture_id": "drop-000001",
+        "asset_id": "sync-asset",
+        "code": "media_drop_pressed",
+        "reason": "-",
+        "late_discarded": False,
+        "track_id": "v1",
+        "at_value": 50,
+        "at_timescale": 25,
+        "window_width": 1280,
+        "window_height": 720,
+        "scale_percent": 200,
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_media_drop_lifecycle_projects_closed_rows_and_rejects_forgery(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    entry_module = importlib.import_module("movix.application_entry")
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        # Every closed row keeps its matrix-fixed phase and lifecycle, and the
+        # Application Entry accepts the exact runtime-filtered bytes.
+        for code, (phase, lifecycle) in sorted(module._MEDIA_DROP_ROWS.items()):
+            allowed = module._MEDIA_DROP_REASONS_BY_CODE[code]
+            reason = "-" if "-" in allowed else sorted(allowed)[0]
+            late = code == "media_drop_admission_late"
+            assert observer._observe_media_drop_lifecycle(
+                **_media_drop_fields(
+                    code=code,
+                    reason=reason,
+                    late_discarded=late,
+                )
+            ), code
+            debug_text = terminal.projections[-1].decode("ascii")
+            for token in (
+                "source=media_drop",
+                "category=media_drop_lifecycle",
+                "origin=timeline_media_drop",
+                "phase=" + phase,
+                "lifecycle=" + lifecycle,
+                "code=" + code,
+                "reason=" + reason,
+            ):
+                assert token in debug_text, (code, token)
+            assert entry_module._is_debug_projection(terminal.projections[-1])
+
+        # File/View alias the gesture, asset and track; Debug keeps the full
+        # runtime-filtered values.
+        assert observer._observe_media_drop_lifecycle(
+            **_media_drop_fields(code="media_drop_placement_blocked", reason="target_collision")
+        )
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        debug_text = terminal.projections[-1].decode("ascii")
+        for raw in ("drop-000001", "sync-asset", "v1"):
+            assert raw not in file_text
+            assert raw in debug_text
+        assert "window=1280x720" in file_text
+        assert "scale=200" in file_text
+        assert "at=50/25" in file_text
+
+        before = runtime.active_log_path.read_bytes()
+        for forged in (
+            _media_drop_fields(code="forged_code"),
+            _media_drop_fields(source="media"),
+            _media_drop_fields(category="media_drop_other"),
+            _media_drop_fields(origin="other"),
+            _media_drop_fields(gesture_id=""),
+            _media_drop_fields(gesture_id="-"),
+            _media_drop_fields(asset_id="bad asset"),
+            _media_drop_fields(track_id="sp ace"),
+            _media_drop_fields(late_discarded="false"),
+            _media_drop_fields(reason="escape"),
+            _media_drop_fields(code="media_drop_placement_blocked", reason="-"),
+            _media_drop_fields(at_value=None),
+            _media_drop_fields(at_timescale=0),
+            _media_drop_fields(scale_percent=0),
+            _media_drop_fields(window_width=None),
+        ):
+            assert not observer._observe_media_drop_lifecycle(**forged)
+        assert runtime.active_log_path.read_bytes() == before
+
+        # A sensitive path-shaped asset identity is filtered by the one
+        # redactor even in the Debug profile.
+        assert observer._observe_media_drop_lifecycle(
+            **_media_drop_fields(
+                code="media_drop_placement_blocked",
+                reason="target_collision",
+                asset_id=r"C:\Users\alice\private\evil.mp4",
+            )
+        )
+        assert r"C:\Users\alice" not in runtime.active_log_path.read_text(
+            encoding="ascii"
+        )
+        assert r"C:\Users\alice" not in terminal.projections[-1].decode("ascii")
+    finally:
+        runtime.close()
+
+
+def test_media_drop_lifecycle_late_result_is_debug_only(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        assert observer._observe_media_drop_lifecycle(
+            **_media_drop_fields(code="media_drop_admission_pending")
+        )
+        before = runtime.active_log_path.read_bytes()
+        assert observer._observe_media_drop_lifecycle(
+            **_media_drop_fields(
+                code="media_drop_admission_late",
+                late_discarded=True,
+            )
+        )
+        assert runtime.active_log_path.read_bytes() == before
+        late_debug = terminal.projections[-1].decode("ascii")
+        assert "late_discarded=true" in late_debug
+        assert "lifecycle=discarded" in late_debug
+        # The late row is Debug-only: it never becomes the current View summary.
+        assert "media_drop_admission_pending" in runtime._product_snapshot().errors[0]
+    finally:
+        runtime.close()

@@ -401,10 +401,11 @@ class _MediaAssetCard(QWidget):
 
     selection_requested = Signal(str)
     activation_requested = Signal(str)
+    press_started = Signal(str)
     drag_started = Signal(str)
     drag_moved = Signal(object)
     drag_released = Signal(object)
-    drag_cancelled = Signal()
+    drag_cancelled = Signal(str)
 
     def __init__(self, content: _MediaCardContent, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -605,6 +606,7 @@ class _MediaAssetCard(QWidget):
             super().mousePressEvent(event)
             return
         self.selection_requested.emit(self.asset_id)
+        self.press_started.emit(self.asset_id)
         self._press_position = event.position().toPoint()
         self._pressed = True
         self._dragging = False
@@ -636,7 +638,7 @@ class _MediaAssetCard(QWidget):
             super().mouseReleaseEvent(event)
             return
         if event.button() != Qt.MouseButton.LeftButton:
-            self.drag_cancelled.emit()
+            self.drag_cancelled.emit("superseded")
             return
         self.drag_released.emit(event.globalPosition())
         event.accept()
@@ -661,10 +663,11 @@ class _MediaMasonryView(QAbstractScrollArea):
     selection_intended = Signal(str)
     asset_activated = Signal(str)
     remove_requested = Signal(str)
+    card_pressed = Signal(str)
     drag_started = Signal(str)
     drag_moved = Signal(object)
     drag_released = Signal(object)
-    drag_cancelled = Signal()
+    drag_cancelled = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -717,6 +720,7 @@ class _MediaMasonryView(QAbstractScrollArea):
                 card = _MediaAssetCard(content, self.viewport())
                 card.selection_requested.connect(self._on_selection_requested)
                 card.activation_requested.connect(self.asset_activated.emit)
+                card.press_started.connect(self.card_pressed.emit)
                 card.drag_started.connect(self._on_card_drag_started)
                 card.drag_moved.connect(self._on_card_drag_moved)
                 card.drag_released.connect(self._on_card_drag_released)
@@ -728,7 +732,7 @@ class _MediaMasonryView(QAbstractScrollArea):
             self._drag_asset_id is not None
             and self._drag_asset_id not in incoming
         ):
-            self._cancel_active_drag()
+            self._cancel_active_drag("asset_removed")
         self._selected_asset_id = (
             selected_asset_id if selected_asset_id in incoming else None
         )
@@ -924,7 +928,7 @@ class _MediaMasonryView(QAbstractScrollArea):
     def keyPressEvent(self, event: object) -> None:
         key = event.key()
         if key == int(Qt.Key.Key_Escape) and self._drag_asset_id is not None:
-            self._cancel_active_drag()
+            self._cancel_active_drag("escape")
             event.accept()
             return
         if key in (
@@ -1018,18 +1022,18 @@ class _MediaMasonryView(QAbstractScrollArea):
         self._drag_asset_id = None
         self.drag_released.emit(position)
 
-    def _on_card_drag_cancelled(self) -> None:
+    def _on_card_drag_cancelled(self, reason: str) -> None:
         if self._drag_asset_id is None:
             return
         self._drag_asset_id = None
-        self.drag_cancelled.emit()
+        self.drag_cancelled.emit(reason)
 
-    def _cancel_active_drag(self) -> None:
+    def _cancel_active_drag(self, reason: str) -> None:
         card = self._cards.get(self._drag_asset_id or "")
         if card is not None:
             card.abort_drag()
         self._drag_asset_id = None
-        self.drag_cancelled.emit()
+        self.drag_cancelled.emit(reason)
 
 
 __all__: list[str] = []

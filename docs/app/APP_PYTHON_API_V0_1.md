@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的189个唯一名称；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的190个唯一名称；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -61,7 +61,7 @@ Owner module：`movix.app.workspace`。
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
-| `movix.app.target_patch` | `MediaDragIdentity`, `MediaDropEvaluation`, `MediaDropPlan`, `PatchComponent`, `SourceAvailability`, `SourceComponent`, `SourcePatch`, `TargetPatchBlocker`, `TargetPatchBlockerCode`, `TargetPatchEvaluation`, `TargetPatchSession`, `TargetTrackView`, `TrackTargetState`, `media_drag_identity`, `resolve_media_drop_plan` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28、§28.10，`tests/app/test_target_patch.py`、`tests/app/test_media_drop_plan.py`，`tests/ui/test_qt_source_patch_track_target_semantic.py`、`tests/ui/test_qt_media_panel_drop_semantic.py` |
+| `movix.app.target_patch` | `MediaDragIdentity`, `MediaDropEvaluation`, `MediaDropNewTrack`, `MediaDropPlan`, `PatchComponent`, `SourceAvailability`, `SourceComponent`, `SourcePatch`, `TargetPatchBlocker`, `TargetPatchBlockerCode`, `TargetPatchEvaluation`, `TargetPatchSession`, `TargetTrackView`, `TrackTargetState`, `media_drag_identity`, `resolve_media_drop_plan` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28、§28.10，`tests/app/test_target_patch.py`、`tests/app/test_media_drop_plan.py`，`tests/ui/test_qt_source_patch_track_target_semantic.py`、`tests/ui/test_qt_media_panel_drop_semantic.py` |
 
 每个目标/补丁状态对象都是当前标签的 session-only 值，不进入 Project JSON、history、dirty 或 revision，也不建立第二 Project command bus。`TargetPatchSession` 由每个 Workspace 标签的 Source runtime 唯一拥有。
 
@@ -85,7 +85,7 @@ Owner module：`movix.app.workspace`。
 | --- | --- | --- |
 | `movix.app.preview_preflight` | `PreviewProgramPreflightResult`, `evaluate_preview_program_preflight` | [Program Consumer Preflight / Adapters](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py` |
 
-能力族标题中的历史计数与上述表格曾有意保持为各批次当时的基线，不逐行重算；当前公开名称总数以代码 `movix.app.__all__`（当前 189 项）与 `docs/PYTHON_PACKAGE_API_MAPS.md` 为准。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
+能力族标题中的历史计数与上述表格曾有意保持为各批次当时的基线，不逐行重算；当前公开名称总数以代码 `movix.app.__all__`（当前 190 项）与 `docs/PYTHON_PACKAGE_API_MAPS.md` 为准。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
 
 ## 3. 公开边界说明
 

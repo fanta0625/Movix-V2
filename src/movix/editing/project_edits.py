@@ -1291,6 +1291,29 @@ def _new_transaction_id() -> EntityId:
     return f"transaction-{uuid4().hex}"
 
 
+def _add_track_placement_prefix(
+    operations: tuple[ProjectEditOperation, ...],
+) -> tuple[AddTrackEdit, ...] | None:
+    """Return the leading ``AddTrackEdit`` ops of one composite placement.
+
+    ``TE-REQ-052A`` empty-Timeline direct placement must create the required
+    Tracks and place the Clips in one transaction. The generic request rule
+    keeps Track structure edits alone, so this narrows the accepted composite
+    to ``AddTrackEdit*`` followed by exactly one ``PlaceClipsEdit``; the builder
+    then emits both a Track-structure change and a graph change in one entry.
+    Anything else stays rejected.
+    """
+
+    if len(operations) < 2:
+        return None
+    prefix = operations[:-1]
+    if any(not isinstance(operation, AddTrackEdit) for operation in prefix):
+        return None
+    if not isinstance(operations[-1], PlaceClipsEdit):
+        return None
+    return prefix
+
+
 def _build_project_mutation_transaction(
     *,
     candidate: _TargetProject,
@@ -1299,15 +1322,28 @@ def _build_project_mutation_transaction(
     request: ProjectEditRequest,
     transaction_id: EntityId,
 ) -> ProjectMutationTransaction:
-    if any(
-        isinstance(operation, (ReorderTrackEdit, AddTrackEdit, RemoveTrackEdit))
-        for operation in request.operations
-    ) and len(request.operations) != 1:
+    add_track_placement = _add_track_placement_prefix(request.operations)
+    if (
+        any(
+            isinstance(operation, (ReorderTrackEdit, AddTrackEdit, RemoveTrackEdit))
+            for operation in request.operations
+        )
+        and add_track_placement is None
+        and len(request.operations) != 1
+    ):
         raise ValueError(
             "Track operations must be the only operation in a ProjectEditRequest"
         )
 
     working = clone_target_project(candidate)
+    track_structure_candidate: _TargetProject | None = None
+    if add_track_placement is not None:
+        # The new Tracks must exist (and stay empty) for the Track-structure
+        # change that Undo replays; the placement then only contributes clips
+        # and links to the graph change.
+        track_structure_candidate = clone_target_project(candidate)
+        for operation in add_track_placement:
+            _apply_graph_operation(track_structure_candidate, operation)
     family_order: list[str] = []
 
     for operation in request.operations:
@@ -1396,7 +1432,9 @@ def _build_project_mutation_transaction(
                 family_order.append("graph")
             _apply_graph_operation(working, operation)
 
-    if isinstance(request.operations[0], ReorderTrackEdit):
+    if track_structure_candidate is not None:
+        graph_change = _graph_change(track_structure_candidate, working)
+    elif isinstance(request.operations[0], ReorderTrackEdit):
         graph_change = _track_order_change(candidate, working)
     elif isinstance(request.operations[0], (AddTrackEdit, RemoveTrackEdit)):
         graph_change = _track_structure_change(candidate, working)
@@ -1435,13 +1473,29 @@ def _build_project_mutation_transaction(
         "settings": settings_change,
         "markers": markers_change,
     }
-    changes = ProjectChangeSet(
-        tuple(
+    if track_structure_candidate is not None:
+        structure_change = _track_structure_change(
+            candidate, track_structure_candidate
+        )
+        ordered_changes = [
             change
-            for family in family_order
+            for change in (structure_change, graph_change)
+            if change is not None
+        ]
+        ordered_changes.extend(
+            change
+            for family in ("assets", "settings", "markers")
             if (change := changes_by_family[family]) is not None
         )
-    )
+        changes = ProjectChangeSet(tuple(ordered_changes))
+    else:
+        changes = ProjectChangeSet(
+            tuple(
+                change
+                for family in family_order
+                if (change := changes_by_family[family]) is not None
+            )
+        )
     return ProjectMutationTransaction(
         session_id=session_id,
         project_id=candidate.id,

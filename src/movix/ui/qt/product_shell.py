@@ -62,7 +62,6 @@ from movix.app import (
     MediaImportConfirmation,
     MediaDragIdentity,
     MediaDropEvaluation,
-    media_drag_identity,
     MediaRelinkConfirmation,
     MediaRemoveAssetConfirmation,
     MediaReplaceConfirmation,
@@ -425,6 +424,20 @@ class _TabRuntime:
 
 
 @dataclass(slots=True)
+class _MediaDropGestureState:
+    """Bounded, per-tab correlation for one Media Panel drag gesture."""
+
+    gesture_id: str
+    asset_id: str
+    armed: bool = False
+    valid_emitted: bool = False
+    blocked_emitted: bool = False
+    track_id: str | None = None
+    at: Time | None = None
+    ended: bool = False
+
+
+@dataclass(slots=True)
 class _LifecycleFlow:
     flow_id: str
     invocation: WorkspaceCommandInvocation
@@ -458,6 +471,9 @@ class WorkspaceWindow(QMainWindow):
             self._command_router,
         )
         self._tabs_by_id: dict[str, _TabRuntime] = {}
+        self._media_drop_states: dict[str, _MediaDropGestureState] = {}
+        self._media_drop_gestures: dict[str, str] = {}
+        self._media_drop_serial = 0
         self._semantic_theme_owner: _QtSemanticThemeOwner | None = None
         self._syncing_tabs = False
         self._exit_transaction_active = False
@@ -1753,9 +1769,9 @@ class WorkspaceWindow(QMainWindow):
                     self._pending_append_tokens.pop(tab_id, None)
                     self._pending_insert_tokens.pop(tab_id, None)
                     self._pending_overwrite_tokens.pop(tab_id, None)
-                    self._pending_drop_tokens.pop(tab_id, None)
+                    self._clear_pending_drop(tab_id)
                     if runtime.timeline.media_drag_active:
-                        runtime.timeline.cancel_media_drag()
+                        runtime.timeline.cancel_media_drag("tab_close")
                         self._set_timeline_escape_shortcut_enabled(True)
                     self._timeline_drag_owner.retire(
                         tab_id=runtime.tab_id,
@@ -2105,6 +2121,12 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         media_view = media_panel_runtime.panel.asset_view
+        media_view.card_pressed.connect(
+            lambda asset_id, owned_runtime=runtime: self._on_media_card_pressed(
+                owned_runtime,
+                asset_id,
+            )
+        )
         media_view.drag_started.connect(
             lambda asset_id, owned_runtime=runtime: self._begin_media_drag(
                 owned_runtime,
@@ -2124,7 +2146,26 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         media_view.drag_cancelled.connect(
-            lambda owned_runtime=runtime: self._cancel_media_drag(owned_runtime)
+            lambda reason, owned_runtime=runtime: self._cancel_media_drag(
+                owned_runtime,
+                reason,
+            )
+        )
+        timeline.media_drag_cancelled.connect(
+            lambda reason, owned_runtime=runtime: (
+                self._on_timeline_media_drag_cancelled(
+                    owned_runtime,
+                    reason,
+                )
+            )
+        )
+        timeline.media_drop_release_resolved.connect(
+            lambda placement, owned_runtime=runtime: (
+                self._on_media_drop_release(
+                    owned_runtime,
+                    placement,
+                )
+            )
         )
         timeline.media_drag_finished.connect(
             lambda owned_runtime=runtime: self._restore_media_drag_escape_shortcut(
@@ -4214,6 +4255,90 @@ class WorkspaceWindow(QMainWindow):
             source_runtime.refresh_project(session.observe().project)
         return result
 
+    def _media_drop_window_facts(self) -> tuple[int | None, int | None, int | None]:
+        """Best-effort logical window size and device-pixel-ratio percent."""
+
+        try:
+            window = self.window()
+            size = window.size()
+            ratio = window.devicePixelRatioF()
+        except RuntimeError:
+            return None, None, None
+        return (
+            int(size.width()),
+            int(size.height()),
+            int(round(ratio * 100)),
+        )
+
+    def _mint_media_drop_gesture(self, runtime: _TabRuntime, asset_id: str) -> str:
+        self._media_drop_serial += 1
+        gesture_id = f"drop-{self._media_drop_serial:06d}"
+        self._media_drop_states[runtime.tab_id] = _MediaDropGestureState(
+            gesture_id=gesture_id,
+            asset_id=asset_id,
+        )
+        return gesture_id
+
+    def _end_media_drop_gesture(self, runtime: _TabRuntime) -> None:
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is not None:
+            state.ended = True
+
+    def _media_drop_observe(
+        self,
+        runtime: _TabRuntime,
+        code: str,
+        *,
+        reason: str = "-",
+        asset_id: str | None = None,
+        track_id: str | None = None,
+        at: Time | None = None,
+        late_discarded: bool = False,
+    ) -> None:
+        """Forward one bounded drop stage to the single Diagnostics observer.
+
+        This is a pure read-only projection: without a Diagnostics runtime it
+        returns immediately, and any observer failure is swallowed so a
+        diagnostic can never change the drag, the Project or history.
+        """
+
+        observer = self._diagnostics_observer
+        if observer is None:
+            return
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is None:
+            if asset_id is None:
+                return
+            self._mint_media_drop_gesture(runtime, asset_id)
+            state = self._media_drop_states.get(runtime.tab_id)
+        if state is None:
+            return
+        if asset_id is None:
+            asset_id = state.asset_id
+        observe = getattr(observer, "_observe_media_drop_lifecycle", None)
+        if not callable(observe):
+            return
+        width, height, scale = self._media_drop_window_facts()
+        try:
+            observe(
+                source="media_drop",
+                category="media_drop_lifecycle",
+                origin="timeline_media_drop",
+                gesture_id=state.gesture_id,
+                asset_id=asset_id,
+                code=code,
+                reason=reason,
+                late_discarded=late_discarded,
+                track_id=track_id,
+                at_value=None if at is None else int(at.value),
+                at_timescale=None if at is None else int(at.timescale),
+                window_width=width,
+                window_height=height,
+                scale_percent=scale,
+            )
+        except BaseException:
+            return
+
     def _media_panel_drag_context(
         self,
         runtime: _TabRuntime,
@@ -4231,19 +4356,37 @@ class WorkspaceWindow(QMainWindow):
         )
         if tab is None or tab.session_id != runtime.session_id:
             return None
-        try:
-            session = self._workspace.get_project_session(
-                tab_id=runtime.tab_id,
-                session_id=runtime.session_id,
-            )
-            project = session.observe().project
-        except (RuntimeError, ValueError):
+        source_runtime = runtime.source_runtime
+        if source_runtime is None:
             return None
-        return media_drag_identity(
-            project,
-            asset_id,
-            tab_id=runtime.tab_id,
+        return source_runtime.build_media_drag_identity(asset_id, runtime.tab_id)
+
+    def _on_media_card_pressed(self, runtime: _TabRuntime, asset_id: str) -> None:
+        """Start one drop-gesture correlation at the real card press."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        self._clear_pending_drop(runtime.tab_id)
+        self._media_drop_states.pop(runtime.tab_id, None)
+        self._mint_media_drop_gesture(runtime, asset_id)
+        self._media_drop_observe(runtime, "media_drop_pressed", asset_id=asset_id)
+
+    def _on_timeline_media_drag_cancelled(self, runtime: _TabRuntime, reason: str) -> None:
+        """Record one Timeline-side cancel with its structured reason."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is None or state.ended:
+            return
+        self._media_drop_observe(
+            runtime,
+            "media_drop_cancelled",
+            reason=reason,
+            track_id=state.track_id,
+            at=state.at,
         )
+        self._end_media_drop_gesture(runtime)
 
     def _begin_media_drag(
         self,
@@ -4254,15 +4397,50 @@ class WorkspaceWindow(QMainWindow):
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is None or state.asset_id != asset_id:
+            # A drag can start without an observed press only if a caller
+            # bypassed the card; still keep one correlation per gesture.
+            self._media_drop_states.pop(runtime.tab_id, None)
+            self._mint_media_drop_gesture(runtime, asset_id)
+            self._media_drop_observe(runtime, "media_drop_pressed", asset_id=asset_id)
         context = self._media_panel_drag_context(runtime, asset_id)
         if context is None:
+            self._media_drop_observe(
+                runtime,
+                "media_drop_arm_rejected",
+                reason="identity_unavailable",
+                asset_id=asset_id,
+            )
+            self._end_media_drop_gesture(runtime)
             return
         if runtime.timeline.begin_media_drag(context):
+            armed_state = self._media_drop_states.get(runtime.tab_id)
+            if armed_state is not None:
+                armed_state.armed = True
+            self._media_drop_observe(
+                runtime,
+                "media_drop_threshold_crossed",
+                asset_id=asset_id,
+            )
             runtime.source_runtime.cancel_drop_admission()
-            self._pending_drop_tokens.pop(runtime.tab_id, None)
+            self._clear_pending_drop(runtime.tab_id)
             # The titlebar owns a window Escape shortcut; during the external
             # Media drag the Timeline/list must receive Escape to cancel.
             self._set_timeline_escape_shortcut_enabled(False)
+            return
+        reason = (
+            "no_render_envelope"
+            if runtime.timeline._accepted_render_envelope is None
+            else "tab_mismatch"
+        )
+        self._media_drop_observe(
+            runtime,
+            "media_drop_arm_rejected",
+            reason=reason,
+            asset_id=asset_id,
+        )
+        self._end_media_drop_gesture(runtime)
 
     def _restore_media_drag_escape_shortcut(self, runtime: _TabRuntime) -> None:
         if (
@@ -4278,21 +4456,120 @@ class WorkspaceWindow(QMainWindow):
             return
         point = position if isinstance(position, QPointF) else QPointF(position)
         runtime.timeline.update_media_drag_global(point)
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is None or not state.armed or state.ended:
+            return
+        placement = runtime.timeline.media_drop_placement()
+        if placement is None:
+            return
+        state.track_id = placement.track_id
+        state.at = placement.at
+        # Record only the first valid and the first blocked placement of one
+        # gesture; pointer moves never become their own observation.
+        if placement.valid:
+            if state.valid_emitted:
+                return
+            state.valid_emitted = True
+            self._media_drop_observe(
+                runtime,
+                "media_drop_placement_valid",
+                reason="new_tracks" if placement.empty_timeline else "-",
+                track_id=placement.track_id,
+                at=placement.at,
+            )
+            return
+        if state.blocked_emitted or placement.blocker_code is None:
+            return
+        state.blocked_emitted = True
+        self._media_drop_observe(
+            runtime,
+            "media_drop_placement_blocked",
+            reason=placement.blocker_code.value,
+            track_id=placement.track_id,
+            at=placement.at,
+        )
 
     def _release_media_drag(self, runtime: _TabRuntime, position: object) -> None:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         point = position if isinstance(position, QPointF) else QPointF(position)
+        # The adapter resolves the exact release placement and signals it from
+        # both pointer paths before the synchronous admission request.
         runtime.timeline.release_media_drag_global(point)
         self._restore_media_drag_escape_shortcut(runtime)
 
-    def _cancel_media_drag(self, runtime: _TabRuntime) -> None:
+    def _on_media_drop_release(self, runtime: _TabRuntime, placement: object) -> None:
+        """Record the exact release fact resolved by the Timeline owner."""
+
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
-        runtime.timeline.cancel_media_drag()
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is None or not state.armed or state.ended:
+            return
+        if placement is not None and placement.valid:
+            state.track_id = placement.track_id
+            state.at = placement.at
+            self._media_drop_observe(
+                runtime,
+                "media_drop_released",
+                reason="new_tracks" if placement.empty_timeline else "-",
+                track_id=placement.track_id,
+                at=placement.at,
+            )
+            return
+        if placement is not None and placement.blocker_code is not None:
+            state.track_id = placement.track_id
+            state.at = placement.at
+            self._media_drop_observe(
+                runtime,
+                "media_drop_release_blocked",
+                reason=placement.blocker_code.value,
+                track_id=placement.track_id,
+                at=placement.at,
+            )
+            self._end_media_drop_gesture(runtime)
+            return
+        self._media_drop_observe(
+            runtime,
+            "media_drop_cancelled",
+            reason="release_outside",
+            track_id=state.track_id,
+            at=state.at,
+        )
+        self._end_media_drop_gesture(runtime)
+
+    def _cancel_media_drag(
+        self,
+        runtime: _TabRuntime,
+        reason: str = "superseded",
+    ) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        runtime.timeline.cancel_media_drag(reason)
         runtime.source_runtime.cancel_drop_admission()
         self._pending_drop_tokens.pop(runtime.tab_id, None)
         self._restore_media_drag_escape_shortcut(runtime)
+
+    def _clear_pending_drop(self, tab_id: str) -> None:
+        self._pending_drop_tokens.pop(tab_id, None)
+        self._media_drop_gestures.pop(tab_id, None)
+
+    def _on_media_drop_admission_late(self, runtime: _TabRuntime) -> None:
+        """Record one admission result that arrived after its gesture ended."""
+
+        state = self._media_drop_states.get(runtime.tab_id)
+        gesture_id = self._media_drop_gestures.pop(runtime.tab_id, None)
+        if state is None or gesture_id is None or state.gesture_id != gesture_id:
+            return
+        self._media_drop_observe(
+            runtime,
+            "media_drop_admission_late",
+            reason="-",
+            late_discarded=True,
+            track_id=state.track_id,
+            at=state.at,
+        )
+        self._end_media_drop_gesture(runtime)
 
     def _show_media_drop_rejection(
         self,
@@ -4333,7 +4610,9 @@ class WorkspaceWindow(QMainWindow):
 
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return None
-        if not isinstance(asset_id, str) or not isinstance(target_track_id, str):
+        if not isinstance(asset_id, str):
+            return None
+        if target_track_id is not None and not isinstance(target_track_id, str):
             return None
         if not isinstance(at, Time) or at < Time.zero():
             return None
@@ -4353,8 +4632,27 @@ class WorkspaceWindow(QMainWindow):
         self._pending_drop_tokens.pop(runtime.tab_id, None)
         token = source_runtime.begin_drop_admission(asset_id, target_track_id, at)
         if token is None:
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason="admission_failed",
+                asset_id=asset_id,
+                track_id=target_track_id,
+                at=at,
+            )
+            self._end_media_drop_gesture(runtime)
             return None
         self._pending_drop_tokens[runtime.tab_id] = token
+        state = self._media_drop_states.get(runtime.tab_id)
+        if state is not None:
+            self._media_drop_gestures[runtime.tab_id] = state.gesture_id
+        self._media_drop_observe(
+            runtime,
+            "media_drop_admission_pending",
+            asset_id=asset_id,
+            track_id=target_track_id,
+            at=at,
+        )
         return None
 
     def _resume_media_drop(
@@ -4369,11 +4667,19 @@ class WorkspaceWindow(QMainWindow):
             return None
         expected = self._pending_drop_tokens.get(runtime.tab_id)
         if expected is None or expected != token:
+            self._on_media_drop_admission_late(runtime)
             return None
-        self._pending_drop_tokens.pop(runtime.tab_id, None)
+        self._clear_pending_drop(runtime.tab_id)
 
         source_runtime = runtime.source_runtime
         if source_runtime is None or self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason="admission_failed",
+                asset_id=token.asset_id,
+            )
+            self._end_media_drop_gesture(runtime)
             return None
 
         tab = next(
@@ -4391,6 +4697,13 @@ class WorkspaceWindow(QMainWindow):
             or tab.runtime_generation != token.runtime_generation
             or tab.project_revision != token.project_revision
         ):
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason="stale_revision",
+                asset_id=token.asset_id,
+            )
+            self._end_media_drop_gesture(runtime)
             return None
         try:
             session = self._workspace.get_project_session(
@@ -4399,13 +4712,34 @@ class WorkspaceWindow(QMainWindow):
             )
             context = session._observe_source_context()
         except (RuntimeError, ValueError):
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason="stale_revision",
+                asset_id=token.asset_id,
+            )
+            self._end_media_drop_gesture(runtime)
             return None
         if (
             context.source_context_id != token.source_context_id
             or context.source_context_revision != token.source_context_revision
         ):
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason="stale_revision",
+                asset_id=token.asset_id,
+            )
+            self._end_media_drop_gesture(runtime)
             return None
         if not isinstance(evaluation, MediaDropEvaluation):
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason="admission_failed",
+                asset_id=token.asset_id,
+            )
+            self._end_media_drop_gesture(runtime)
             return None
 
         plan = evaluation.plan
@@ -4417,6 +4751,15 @@ class WorkspaceWindow(QMainWindow):
                     TargetPatchBlockerCode.SOURCE_NOT_READY
                 )
             )
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason=blocker.code.value,
+                asset_id=token.asset_id,
+                track_id=blocker.track_id,
+                at=token.at,
+            )
+            self._end_media_drop_gesture(runtime)
             source_runtime.show_blocker_hint(blocker)
             self.statusBar().showMessage(
                 runtime.source_panel.blocker_message(blocker),
@@ -4426,9 +4769,29 @@ class WorkspaceWindow(QMainWindow):
         if plan.at != token.at or (
             plan.video_track_id is None and plan.audio_track_id is None
         ):
+            self._media_drop_observe(
+                runtime,
+                "media_drop_admission_failed",
+                reason="stale_revision",
+                asset_id=token.asset_id,
+            )
+            self._end_media_drop_gesture(runtime)
             return None
 
         payload = place_payload_from_drop_plan(plan)
+
+        primary_track_id = (
+            plan.video_track_id
+            if plan.video_track_id is not None
+            else plan.audio_track_id
+        )
+        self._media_drop_observe(
+            runtime,
+            "media_drop_admission_accepted",
+            asset_id=token.asset_id,
+            track_id=primary_track_id,
+            at=plan.at,
+        )
 
         self._publish_qt_interaction()
         target = self._target_for_tab(tab)
@@ -4444,6 +4807,24 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         self._accept_command_result(result)
+        if result.status is CommandResultStatus.EXECUTED:
+            self._media_drop_observe(
+                runtime,
+                "media_drop_committed",
+                asset_id=token.asset_id,
+                track_id=primary_track_id,
+                at=plan.at,
+            )
+        else:
+            self._media_drop_observe(
+                runtime,
+                "media_drop_dispatch_failed",
+                reason="dispatch_failed",
+                asset_id=token.asset_id,
+                track_id=primary_track_id,
+                at=plan.at,
+            )
+        self._end_media_drop_gesture(runtime)
         if (
             result.status is CommandResultStatus.EXECUTED
             and result.project_edit_result is not None

@@ -176,6 +176,10 @@ _SNAP_THRESHOLD_LOGICAL_PIXELS: Final[Fraction] = Fraction(8, 1)
 _SNAP_INVERT_MODIFIER: Final[Qt.KeyboardModifier] = (
     Qt.KeyboardModifier.AltModifier
 )
+# Placeholder lane height for the empty-Timeline drop ghost; the Track the editor
+# actually creates uses the existing Track Add default, not this presentation
+# value.
+_EMPTY_TIMELINE_LANE_HEIGHT: Final[Fraction] = Fraction(64, 1)
 # Hold this modifier to promote a Clip edge drag into a ripple trim, or a
 # shared-seam drag into a roll trim.  Together with Shift it promotes a Clip
 # body drag into a slip (Ctrl) or slide (Ctrl+Shift).  It never changes the
@@ -276,13 +280,17 @@ class _MediaDropPlacement:
     """One exact, normalized drop placement resolved from a pointer position."""
 
     asset_id: str
-    track_id: str
+    track_id: str | None
     track_kind: str
     at: Time
     track_y: Fraction
     track_height: Fraction
     valid: bool
     blocker_code: TargetPatchBlockerCode | None
+    # ``TE-REQ-052A`` empty-Timeline exception: the drop landed on the canvas of
+    # a Project with no Tracks, so the app plan will create the required Tracks
+    # in the same transaction instead of targeting an existing Track.
+    empty_timeline: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,6 +466,8 @@ class _TimelineQuickAdapter(QWidget):
     media_drop_requested = Signal(object, object, object)
     media_drop_rejected = Signal(object)
     media_drag_finished = Signal()
+    media_drag_cancelled = Signal(str)
+    media_drop_release_resolved = Signal(object)
     blade_enabled_changed = Signal(bool)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
@@ -1264,6 +1274,16 @@ class _TimelineQuickAdapter(QWidget):
             return None
         return dict(self._media_drop_visual)
 
+    def media_drop_placement(self) -> object | None:
+        """Return the last resolved immutable placement, if any.
+
+        Read-only: it exists so the app-side Diagnostics observer can record
+        the exact destination without re-resolving geometry or holding a
+        second placement owner.
+        """
+
+        return self._media_drop_placement
+
     def begin_media_drag(self, context: MediaDragIdentity) -> bool:
         """Arm one Media Panel drag for this exact tab and live envelope."""
 
@@ -1336,7 +1356,12 @@ class _TimelineQuickAdapter(QWidget):
     ) -> bool:
         """Commit exactly one drop for this drag and invalidate its context."""
 
-        self._cancel_media_drag()
+        # Both pointer paths (the Media card's held pointer and the embedded
+        # Qt Quick native window) funnel through here, so the app-side
+        # Diagnostics observer sees one release fact with its exact placement.
+        self.media_drop_release_resolved.emit(placement)
+        if self._end_media_drag_session():
+            self.media_drag_finished.emit()
         if placement is None:
             return False
         if not placement.valid:
@@ -1355,21 +1380,28 @@ class _TimelineQuickAdapter(QWidget):
         )
         return True
 
-    def cancel_media_drag(self) -> None:
+    def cancel_media_drag(self, reason: str = "superseded") -> None:
         """Cancel the drag session, its ghost and its context."""
 
-        self._cancel_media_drag()
+        self._cancel_media_drag(reason)
 
-    def _cancel_media_drag(self) -> None:
-        if self._media_drag_context is None and self._media_drop_visual is None:
+    def _cancel_media_drag(self, reason: str = "superseded") -> None:
+        if not self._end_media_drag_session():
             return
+        self.media_drag_finished.emit()
+        self.media_drag_cancelled.emit(reason)
+
+    def _end_media_drag_session(self) -> bool:
+        """Clear the armed context, ghost and cursor; report whether it was armed."""
+
+        if self._media_drag_context is None and self._media_drop_visual is None:
+            return False
         was_active = self._media_drag_context is not None
         self._media_drag_context = None
         self._media_drop_placement = None
         self._publish_media_drop_visual(None)
         self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
-        if was_active:
-            self.media_drag_finished.emit()
+        return was_active
 
     def _global_to_quick_window(self, global_position: QPointF) -> QPointF | None:
         quick_view = self._quick_view
@@ -1428,6 +1460,14 @@ class _TimelineQuickAdapter(QWidget):
             and Fraction(0) <= window_y <= size.height()
         ):
             return None
+        if not envelope.snapshot.tracks and context.timeline_empty:
+            return self._resolve_empty_timeline_placement(
+                context,
+                envelope,
+                projection,
+                window_x,
+                window_y,
+            )
         track_id = self._target_track_at(window_position, envelope)
         if track_id is None:
             return None
@@ -1462,6 +1502,55 @@ class _TimelineQuickAdapter(QWidget):
             track_height=track.geometry.height,
             valid=valid,
             blocker_code=blocker,
+        )
+
+    def _resolve_empty_timeline_placement(
+        self,
+        context: MediaDragIdentity,
+        envelope: _TimelineRenderEnvelope,
+        projection: object,
+        window_x: Fraction,
+        window_y: Fraction,
+    ) -> _MediaDropPlacement | None:
+        """Resolve a drop on the canvas of a Project with no Tracks.
+
+        ``TE-REQ-052A`` empty-Timeline exception and ``TE-SC-031``: the accept
+        region is the real Timeline editing canvas below the ruler, so the time
+        ruler, toolbar and other panels never create a Track. The lane kind and
+        placeholder geometry only describe the ghost; the app resolver still
+        owns which components participate and which Tracks are created. This
+        never fires once any Track exists.
+        """
+
+        ruler_bottom = envelope.snapshot.ruler.geometry.height
+        if window_y < ruler_bottom:
+            return None
+        # The lane kind only names the ghost placeholder; the app plan still
+        # decides which Tracks are created. Without a participating component
+        # the ghost is still shown as invalid with its structured blocker.
+        if context.video_enabled:
+            lane_kind = "video"
+        elif context.audio_enabled:
+            lane_kind = "audio"
+        elif context.has_video:
+            lane_kind = "video"
+        else:
+            lane_kind = "audio"
+        content_x = self._marker_content_x_for_window_x(window_x, envelope)
+        at = projection._time_for_content_x(content_x)
+        # The app projection is the single range/participation rule; the ghost
+        # is only honest when that projection could actually be placed.
+        blocker = context.drop_blocker
+        return _MediaDropPlacement(
+            asset_id=context.asset_id,
+            track_id=None,
+            track_kind=lane_kind,
+            at=at,
+            track_y=ruler_bottom,
+            track_height=_EMPTY_TIMELINE_LANE_HEIGHT,
+            valid=blocker is None,
+            blocker_code=blocker,
+            empty_timeline=True,
         )
 
     def _media_drop_legality(
@@ -1520,7 +1609,11 @@ class _TimelineQuickAdapter(QWidget):
             "width": width,
             "height": float(placement.track_height),
             "valid": placement.valid,
-            "label": context.label,
+            "label": (
+                _empty_timeline_ghost_label(context)
+                if placement.empty_timeline
+                else context.label
+            ),
             "timeLabel": _format_time_label(placement.at),
         }
 
@@ -5098,7 +5191,7 @@ class _TimelineQuickAdapter(QWidget):
             ):
                 # A deactivated window can no longer track the held pointer; drop
                 # the ghost, capture and pending placement instead of committing.
-                self._cancel_media_drag()
+                self._cancel_media_drag("window_deactivate")
         elif event_type is QEvent.Type.Leave:
             self._last_pointer_window_x = None
             if self._media_drag_context is not None:
@@ -5224,7 +5317,7 @@ class _TimelineQuickAdapter(QWidget):
             event.key() == Qt.Key.Key_Escape
             and self._media_drag_context is not None
         ):
-            self._cancel_media_drag()
+            self._cancel_media_drag("escape")
             return True
         if (
             event.key() == Qt.Key.Key_Escape
@@ -6044,7 +6137,7 @@ class _TimelineQuickAdapter(QWidget):
         self._reset_scrollbars()
         self._cancel_pointer_interaction(publish_overlay=False)
         self._cancel_blade_gesture()
-        self._cancel_media_drag()
+        self._cancel_media_drag("renderer_revoked")
         self._snap_inverted = False
         self._accepted_render_envelope = None
         self._active_move_bounds = None
@@ -6340,6 +6433,19 @@ def _empty_qml_projection() -> dict[str, object]:
             "visibleScene": empty_geometry.copy(),
         },
     }
+
+
+def _empty_timeline_ghost_label(context: MediaDragIdentity) -> str:
+    """Ghost label naming the components and Tracks an empty drop will create."""
+
+    names: list[str] = []
+    if context.video_enabled:
+        names.append("V1")
+    if context.audio_enabled:
+        names.append("A1")
+    if not names:
+        return context.label
+    return f"{context.label}  {'+'.join(names)}"
 
 
 def _as_qpointf(value: object) -> QPointF:

@@ -687,7 +687,7 @@ Timeline UI intent到`MoveClipEdit`等公共operation的纯值翻译属于app `T
 | `SetTrackSyncLockEdit` | exact Timeline、Track与expected version | 一个`TimelineGraphChange` | 只改变该Track的`sync_locked`持久布尔；不回放或伪造Insert/ripple位移；同一值为NO_OP |
 | `ReplaceProgramSettingsEdit` | exact Sequence、current settings、graph合法性 | 一个`ProgramSettingsChange` | 相同完整settings为NO_OP；TimelineEditor/Core从candidate ProgramSettings rate直接验证graph alignment/conform，不读取或同步Timeline rate投影 |
 
-一个`ProjectEditRequest.operations`通常可以同时含graph与settings operation，但含`ReorderTrackEdit`时必须且只能含这一项。façade只捕获一次base Project，按closed family声明的依赖顺序在同一未发布candidate执行，完成后构造一个内部change set、一个entry和一次commit。公开tuple顺序表达用户事务的领域意图，不等于canonical entry排序；如果edit-rate与graph conform需要特殊依赖，owner-internal builder必须先闭合依赖或typed拒绝，不能让app/Qt猜顺序。Media和accepted AI未来各自提供窄intent builder，最终仍只向同一内部commit port交付closed changes；不得公开raw transaction作为绕过领域owner的万能入口。
+一个`ProjectEditRequest.operations`通常可以同时含graph与settings operation，但含`ReorderTrackEdit`时必须且只能含这一项。`TE-REQ-052A`空Timeline直接放置是受限例外：请求可同时包含一个或多个`AddTrackEdit`（必须在前）与恰好一个`PlaceClipsEdit`，builder先按`TimelineTrackStructureChange`在同一candidate创建空轨、再按`TimelineGraphChange`放入Clip与`AVClipLink`，仍只产生一个entry、一次commit；Undo按 `ProjectChangeSet.application_order`的反序先删除内容再删除新轨，Redo恢复相同Track identity/顺序与Clip身份。其余Track结构operation仍不能被组合。façade只捕获一次base Project，按closed family声明的依赖顺序在同一未发布candidate执行，完成后构造一个内部change set、一个entry和一次commit。公开tuple顺序表达用户事务的领域意图，不等于canonical entry排序；如果edit-rate与graph conform需要特殊依赖，owner-internal builder必须先闭合依赖或typed拒绝，不能让app/Qt猜顺序。Media和accepted AI未来各自提供窄intent builder，最终仍只向同一内部commit port交付closed changes；不得公开raw transaction作为绕过领域owner的万能入口。
 
 ### 5.4 Track Lock / Sync Lock 第一代行为边界
 

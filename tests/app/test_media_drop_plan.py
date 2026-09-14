@@ -16,6 +16,7 @@ from movix.app import (
     CommandId,
     CommandResultStatus,
     MediaDragIdentity,
+    MediaDropNewTrack,
     OpenWorkspaceProjectRequest,
     PatchComponent,
     PlaceCommandPayload,
@@ -534,3 +535,506 @@ def test_coordinator_place_is_frame_aligned_and_undoable() -> None:
     )
     assert committed.status.value == "committed"
     assert len(session.observe().project.timeline.get_track("track-v1").items) == 1
+
+
+# --- TE-REQ-052A empty-Timeline direct placement -----------------------------
+
+
+def _empty_timeline_project(name: str = "Empty Timeline Drop") -> Project:
+    project = Project.create(
+        name=name,
+        sequence_name="Main",
+        timeline_name="Timeline",
+        program_settings=ProgramSettings(
+            edit_rate=FrameRate(30, 1),
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        ),
+    )
+    project.add_asset(
+        asset_id="asset-1",
+        name="Media Asset",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/media/app.mov",
+        ),
+        streams=(
+            VideoStream(
+                id="video-0",
+                duration=Time.seconds(10),
+                frame_rate=FrameRate(30, 1),
+                presentation_offset=Time.seconds(0),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream(
+                id="audio-0",
+                duration=Time.seconds(10),
+                presentation_offset=Time.seconds(0),
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 1),
+            ),
+        ),
+        confirmed_stream_ids=("video-0", "audio-0"),
+    )
+    return project
+
+
+def test_empty_timeline_plan_creates_the_required_tracks() -> None:
+    session = TargetPatchSession()
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=session,
+        tracks=(),
+        target_track_id=None,
+        at=Time.seconds(2),
+    )
+    assert evaluation.is_ready and evaluation.plan is not None
+    plan = evaluation.plan
+    assert [track.kind for track in plan.new_tracks] == [
+        TrackKind.VIDEO,
+        TrackKind.AUDIO,
+    ]
+    assert [track.name for track in plan.new_tracks] == ["V1", "A1"]
+    assert plan.video_track_id == plan.new_tracks[0].track_id
+    assert plan.audio_track_id == plan.new_tracks[1].track_id
+    assert plan.video_stream_id == "video-0"
+    assert plan.audio_stream_id == "audio-0"
+
+
+def test_empty_timeline_video_only_creates_only_a_video_track() -> None:
+    session = TargetPatchSession()
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=(
+                SourceComponent(PatchComponent.VIDEO, ("video-0",), None, True),
+            ),
+            common_range=_AV_RANGE,
+            stream_ranges=(("video-0", _AV_RANGE),),
+        ),
+        session=session,
+        tracks=(),
+        target_track_id=None,
+        at=Time.seconds(1),
+    )
+    assert evaluation.is_ready and evaluation.plan is not None
+    plan = evaluation.plan
+    assert [track.kind for track in plan.new_tracks] == [TrackKind.VIDEO]
+    assert plan.audio_track_id is None
+    assert plan.audio_stream_id is None
+
+
+def test_empty_timeline_audio_only_creates_only_an_audio_track() -> None:
+    session = TargetPatchSession()
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=(
+                SourceComponent(PatchComponent.AUDIO, ("audio-0",), None, True),
+            ),
+            common_range=_AV_RANGE,
+            stream_ranges=(("audio-0", _AV_RANGE),),
+        ),
+        session=session,
+        tracks=(),
+        target_track_id=None,
+        at=Time.seconds(1),
+    )
+    assert evaluation.is_ready and evaluation.plan is not None
+    plan = evaluation.plan
+    assert [track.kind for track in plan.new_tracks] == [TrackKind.AUDIO]
+    assert plan.video_track_id is None
+    assert plan.video_stream_id is None
+
+
+def test_empty_timeline_never_ignores_an_explicitly_disabled_component() -> None:
+    session = TargetPatchSession()
+    session.enable_patch("asset-1", PatchComponent.VIDEO)
+    session.disable_patch("asset-1", PatchComponent.AUDIO)
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=session,
+        tracks=(),
+        target_track_id=None,
+        at=Time.seconds(1),
+    )
+    assert evaluation.is_ready and evaluation.plan is not None
+    assert [track.kind for track in evaluation.plan.new_tracks] == [
+        TrackKind.VIDEO
+    ]
+
+
+def test_empty_timeline_target_is_rejected_once_tracks_exist() -> None:
+    session = TargetPatchSession()
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=session,
+        tracks=_tracks(),
+        target_track_id=None,
+        at=Time.seconds(1),
+    )
+    assert not evaluation.is_ready
+    assert evaluation.has_blocker(TargetPatchBlockerCode.TARGET_NOT_FOUND)
+
+
+def test_empty_timeline_requires_a_provable_source_range() -> None:
+    session = TargetPatchSession()
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(components=_AV_COMPONENTS),
+        session=session,
+        tracks=(),
+        target_track_id=None,
+        at=Time.seconds(1),
+    )
+    assert not evaluation.is_ready
+    assert evaluation.has_blocker(TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE)
+
+
+def test_media_drag_identity_reflects_patch_participation() -> None:
+    project = _make_project()
+    session = TargetPatchSession()
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=session,
+    )
+    assert identity is not None
+    assert identity.video_enabled is True and identity.audio_enabled is True
+
+    session.enable_patch("asset-1", PatchComponent.VIDEO)
+    session.disable_patch("asset-1", PatchComponent.AUDIO)
+    changed = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=session,
+    )
+    assert changed is not None
+    assert changed.video_enabled is True and changed.audio_enabled is False
+
+
+def test_coordinator_empty_timeline_place_is_one_undoable_transaction() -> None:
+    project = _empty_timeline_project()
+    _, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    plan = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=TargetPatchSession(),
+        tracks=(),
+        target_track_id=None,
+        at=Time.seconds(2),
+    ).plan
+    assert plan is not None
+
+    result = coordinator.place(
+        asset_id=plan.asset_id,
+        source_range=plan.source_range,
+        at=plan.at,
+        video_track_id=plan.video_track_id,
+        video_stream_id=plan.video_stream_id,
+        audio_track_id=plan.audio_track_id,
+        audio_stream_id=plan.audio_stream_id,
+        new_tracks=plan.new_tracks,
+    )
+    assert result.status.value == "committed"
+    state = session.observe()
+    assert state.editing.history.entry_count == 1
+    timeline = state.project.timeline
+    assert [track.name for track in timeline.tracks] == ["V1", "A1"]
+    video_clip = timeline.tracks[0].items[0]
+    assert video_clip.timeline_range.start == Time.seconds(2)
+    assert timeline.find_av_clip_link_for_clip(video_clip.id) is not None
+    clip_ids = {item.id for track in timeline.tracks for item in track.items}
+
+    session.editing.undo(expected=session.observe().editing.version)
+    assert tuple(session.observe().project.timeline.tracks) == ()
+    assert session.observe().editing.history.entry_count == 1
+
+    session.editing.redo(expected=session.observe().editing.version)
+    restored = session.observe().project.timeline
+    assert [track.name for track in restored.tracks] == ["V1", "A1"]
+    assert {item.id for track in restored.tracks for item in track.items} == clip_ids
+    assert restored.find_av_clip_link_for_clip(next(iter(clip_ids))) is not None
+
+
+def test_new_tracks_are_rejected_when_the_timeline_already_has_tracks() -> None:
+    project = _make_project()
+    _, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    before = session.observe()
+    before_track_ids = tuple(
+        track.id for track in before.project.timeline.tracks
+    )
+
+    result = coordinator.place(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        at=Time.seconds(2),
+        video_track_id="track-new",
+        video_stream_id="video-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="track-new", kind=TrackKind.VIDEO, name="V9"),
+        ),
+    )
+
+    assert result.status.value == "rejected"
+    assert result.error is not None
+    assert result.error.code.value == "invalid_request"
+    after = session.observe()
+    assert after.editing.history.entry_count == 0
+    assert after.editing.version == before.editing.version
+    assert after.state.is_dirty == before.state.is_dirty
+    assert tuple(
+        track.id for track in after.project.timeline.tracks
+    ) == before_track_ids
+    assert len(after.project.timeline.get_track("track-v1").items) == 0
+
+
+def test_media_drag_identity_uses_the_app_effective_range_and_participation() -> None:
+    project = _make_project()
+    session = TargetPatchSession()
+    session.enable_patch("asset-1", PatchComponent.VIDEO)
+    session.disable_patch("asset-1", PatchComponent.AUDIO)
+    explicit = TimeRange(Time.seconds(2), Time.seconds(3))
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=session,
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            source_range=explicit,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+    )
+    assert identity is not None
+    assert identity.audio_enabled is False
+    assert identity.video_enabled is True
+    assert identity.effective_range == explicit
+    assert identity.duration == explicit.duration
+    assert identity.drop_blocker is None
+
+
+def test_media_drag_identity_reports_an_unprovable_range() -> None:
+    project = _make_project()
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(components=_AV_COMPONENTS),
+    )
+    assert identity is not None
+    assert identity.effective_range is None
+    assert identity.duration is None
+    assert identity.drop_blocker is TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+
+
+def test_router_place_command_rejects_new_tracks_on_a_non_empty_timeline(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    project = _make_project("Router Empty Exception")
+    import os
+
+    context = ProjectDocumentContext(
+        (
+            MediaPathFlavor.WINDOWS
+            if os.name == "nt"
+            else MediaPathFlavor.POSIX
+        ),
+        str((tmp_path / "router-empty.movix").resolve()).replace("\\", "/"),
+    )
+    (tmp_path / "router-empty.movix").write_bytes(
+        target_project_to_v04_bytes(project, target_context=context)
+    )
+    before = router.snapshot()
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            "open-router-empty",
+            CommandId.DOCUMENT_OPEN,
+            before.workspace_revision,
+        )
+    )
+    assert initial.status is CommandResultStatus.DIALOG_REQUIRED
+    router.continue_pending(
+        continuation=initial.continuation,
+        payload=OpenWorkspaceProjectRequest(
+            (tmp_path / "router-empty.movix").resolve(),
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    assert target is not None
+
+    payload = PlaceCommandPayload(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        at=Time.seconds(3),
+        video_track_id="track-new",
+        video_stream_id="video-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="track-new", kind=TrackKind.VIDEO, name="V9"),
+        ),
+    )
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"place-empty-{uuid4().hex}",
+            CommandId.EDIT_PLACE,
+            snapshot.workspace_revision,
+            target=target,
+            payload=payload,
+        )
+    )
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.owner_error is not None
+    assert result.owner_error.code == "invalid_request"
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    state = session.observe()
+    assert state.editing.history.entry_count == 0
+    assert "track-new" not in [
+        track.id for track in state.project.timeline.tracks
+    ]
+    assert len(state.project.timeline.get_track("track-v1").items) == 0
+
+
+def _subtitle_only_project() -> Project:
+    project = _empty_timeline_project("Subtitle Only Drop")
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="sub-1")
+    return project
+
+
+def test_media_drag_identity_reads_timeline_empty_from_the_complete_tracks() -> None:
+    empty = media_drag_identity(
+        _empty_timeline_project(),
+        "asset-1",
+        tab_id="tab-1",
+    )
+    assert empty is not None and empty.timeline_empty is True
+
+    subtitle = media_drag_identity(
+        _subtitle_only_project(),
+        "asset-1",
+        tab_id="tab-1",
+    )
+    assert subtitle is not None and subtitle.timeline_empty is False
+
+
+def test_new_tracks_are_rejected_when_only_a_subtitle_track_exists() -> None:
+    project = _subtitle_only_project()
+    _, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    before = session.observe()
+    before_track_ids = tuple(track.id for track in before.project.timeline.tracks)
+
+    result = coordinator.place(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        at=Time.seconds(2),
+        video_track_id="track-new",
+        video_stream_id="video-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="track-new", kind=TrackKind.VIDEO, name="V1"),
+        ),
+    )
+
+    assert result.status.value == "rejected"
+    assert result.error is not None
+    assert result.error.code.value == "invalid_request"
+    after = session.observe()
+    assert after.editing.history.entry_count == 0
+    assert after.editing.version == before.editing.version
+    assert after.state.is_dirty == before.state.is_dirty
+    assert tuple(track.id for track in after.project.timeline.tracks) == before_track_ids
+    assert after.project.timeline.get_track("sub-1").items == ()
+
+
+def test_router_place_command_rejects_new_tracks_with_only_a_subtitle_track(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    project = _subtitle_only_project()
+    import os
+
+    context = ProjectDocumentContext(
+        (
+            MediaPathFlavor.WINDOWS
+            if os.name == "nt"
+            else MediaPathFlavor.POSIX
+        ),
+        str((tmp_path / "router-subtitle.movix").resolve()).replace("\\", "/"),
+    )
+    (tmp_path / "router-subtitle.movix").write_bytes(
+        target_project_to_v04_bytes(project, target_context=context)
+    )
+    before = router.snapshot()
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            "open-router-subtitle",
+            CommandId.DOCUMENT_OPEN,
+            before.workspace_revision,
+        )
+    )
+    assert initial.status is CommandResultStatus.DIALOG_REQUIRED
+    router.continue_pending(
+        continuation=initial.continuation,
+        payload=OpenWorkspaceProjectRequest(
+            (tmp_path / "router-subtitle.movix").resolve(),
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+    snapshot = router.snapshot()
+    target = snapshot.current_target
+    assert target is not None
+
+    payload = PlaceCommandPayload(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        at=Time.seconds(3),
+        video_track_id="track-new",
+        video_stream_id="video-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="track-new", kind=TrackKind.VIDEO, name="V1"),
+        ),
+    )
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"place-subtitle-{uuid4().hex}",
+            CommandId.EDIT_PLACE,
+            snapshot.workspace_revision,
+            target=target,
+            payload=payload,
+        )
+    )
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.owner_error is not None
+    assert result.owner_error.code == "invalid_request"
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    state = session.observe()
+    assert state.editing.history.entry_count == 0
+    assert [track.id for track in state.project.timeline.tracks] == ["sub-1"]
+    assert state.project.timeline.get_track("sub-1").items == ()

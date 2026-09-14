@@ -616,6 +616,98 @@ def _is_fatal_projection(projection: bytes) -> bool:
     )
 
 
+def _is_media_drop_at(value: bytes) -> bool:
+    if value == b"-":
+        return True
+    left, separator, right = value.partition(b"/")
+    if separator != b"/":
+        return False
+    return (
+        _is_nonnegative_decimal(left)
+        and _is_positive_decimal(right)
+    )
+
+
+def _is_media_drop_window(value: bytes) -> bool:
+    if value == b"-":
+        return True
+    left, separator, right = value.partition(b"x")
+    if separator != b"x":
+        return False
+    return _is_nonnegative_decimal(left) and _is_nonnegative_decimal(right)
+
+
+def _is_media_drop_projection(projection: bytes) -> bool:
+    """Accept only the closed, runtime-filtered Media drop lifecycle family."""
+
+    if (
+        type(projection) is not bytes
+        or len(projection) > 8192
+        or not projection.endswith(b"\n")
+        or b"\r" in projection
+    ):
+        return False
+    lines = projection[:-1].split(b"\n")
+    if not 1 <= len(lines) <= 40 or any(
+        not line or any(byte < 32 or byte > 126 for byte in line)
+        for line in lines
+    ):
+        return False
+    header = lines[0].split(b" ")
+    if not header or header[0] != b"media-drop":
+        return False
+    fields: dict[bytes, bytes] = {}
+    order: list[bytes] = []
+    for field in header[1:]:
+        key, separator, value = field.partition(b"=")
+        if not key or not separator or not value or key in fields:
+            return False
+        fields[key] = value
+        order.append(key)
+    if (
+        set(fields) != _MEDIA_DROP_REQUIRED_FIELDS
+        or tuple(order) != _MEDIA_DROP_HEADER_ORDER
+    ):
+        return False
+    if (
+        fields[b"source"] != b"media_drop"
+        or fields[b"category"] != b"media_drop_lifecycle"
+        or fields[b"origin"] != b"timeline_media_drop"
+        or fields[b"late_discarded"] not in {b"true", b"false"}
+    ):
+        return False
+    if not _is_positive_decimal(fields[b"ordinal"]):
+        return False
+    if not _is_entry_identity(fields[b"run"], allow_sentinel=False):
+        return False
+    if not _is_entry_identity(fields[b"time"], allow_sentinel=False):
+        return False
+    if not _is_entry_identity(fields[b"gesture"], allow_sentinel=False):
+        return False
+    for key in (b"asset", b"track"):
+        if not _is_entry_identity(fields[key], allow_sentinel=True):
+            return False
+    row = _MEDIA_DROP_ROWS.get(fields[b"code"])
+    if row is None or row != (fields[b"phase"], fields[b"lifecycle"]):
+        return False
+    if fields[b"reason"] not in _MEDIA_DROP_REASONS_BY_CODE[fields[b"code"]]:
+        return False
+    if not _is_media_drop_at(fields[b"at"]):
+        return False
+    if not _is_media_drop_window(fields[b"window"]):
+        return False
+    if fields[b"scale"] != b"-" and not _is_positive_decimal(fields[b"scale"]):
+        return False
+    discarded = fields[b"late_discarded"] == b"true"
+    if discarded != (fields[b"code"] == b"media_drop_admission_late"):
+        return False
+    for line in lines[1:]:
+        if not line.startswith(b"truncated=") or not line.partition(b"=")[2]:
+            return False
+    return True
+
+
+
 def _is_media_projection(projection: bytes) -> bool:
     if not projection.endswith(b"\n") or b"\r" in projection:
         return False
@@ -1405,6 +1497,114 @@ _TIMELINE_RENDERER_FAILURE_CODES = {
     b"scenegraph",
     b"frame_lifecycle",
     b"projection_apply",
+}
+
+# Closed code -> (phase, reason, lifecycle) matrix.  The Application Entry only
+# proves the runtime-filtered bytes; it never inspects a UI or media object.
+
+_MEDIA_DROP_REQUIRED_FIELDS = {
+    b"run",
+    b"ordinal",
+    b"time",
+    b"source",
+    b"category",
+    b"phase",
+    b"lifecycle",
+    b"late_discarded",
+    b"origin",
+    b"gesture",
+    b"asset",
+    b"code",
+    b"reason",
+    b"track",
+    b"at",
+    b"window",
+    b"scale",
+}
+_MEDIA_DROP_HEADER_ORDER = (
+    b"run",
+    b"ordinal",
+    b"time",
+    b"source",
+    b"category",
+    b"phase",
+    b"lifecycle",
+    b"late_discarded",
+    b"origin",
+    b"gesture",
+    b"asset",
+    b"code",
+    b"reason",
+    b"track",
+    b"at",
+    b"window",
+    b"scale",
+)
+# One closed stage-transition matrix for the bounded Media drop lifecycle.
+_MEDIA_DROP_ROWS = {
+    b"media_drop_pressed": (b"press", b"started"),
+    b"media_drop_threshold_crossed": (b"threshold", b"armed"),
+    b"media_drop_arm_rejected": (b"threshold", b"rejected"),
+    b"media_drop_placement_valid": (b"placement", b"ready"),
+    b"media_drop_placement_blocked": (b"placement", b"blocked"),
+    b"media_drop_released": (b"release", b"released"),
+    b"media_drop_release_blocked": (b"release", b"blocked"),
+    b"media_drop_admission_pending": (b"admission", b"pending"),
+    b"media_drop_admission_accepted": (b"admission", b"accepted"),
+    b"media_drop_admission_failed": (b"admission", b"failed"),
+    b"media_drop_admission_late": (b"admission", b"discarded"),
+    b"media_drop_committed": (b"dispatch", b"committed"),
+    b"media_drop_dispatch_failed": (b"dispatch", b"failed"),
+    b"media_drop_cancelled": (b"cancel", b"cancelled"),
+}
+_MEDIA_DROP_BLOCKER_REASONS = frozenset(
+    {
+        b"stale_revision",
+        b"source_not_ready",
+        b"component_unavailable",
+        b"stream_ambiguous",
+        b"source_range_unavailable",
+        b"patch_disabled",
+        b"patch_target_missing",
+        b"no_compatible_target",
+        b"target_not_found",
+        b"target_locked",
+        b"target_collision",
+        b"drop_target_incompatible",
+    }
+)
+_MEDIA_DROP_REASONS_BY_CODE = {
+    b"media_drop_pressed": frozenset({b"-"}),
+    b"media_drop_threshold_crossed": frozenset({b"-"}),
+    b"media_drop_arm_rejected": frozenset(
+        {b"no_render_envelope", b"tab_mismatch", b"identity_unavailable"}
+    ),
+    b"media_drop_placement_valid": frozenset({b"-", b"new_tracks"}),
+    b"media_drop_placement_blocked": _MEDIA_DROP_BLOCKER_REASONS,
+    b"media_drop_released": frozenset({b"-", b"new_tracks"}),
+    b"media_drop_release_blocked": _MEDIA_DROP_BLOCKER_REASONS
+    | frozenset({b"release_outside"}),
+    b"media_drop_admission_pending": frozenset({b"-"}),
+    b"media_drop_admission_accepted": frozenset({b"-"}),
+    b"media_drop_admission_failed": _MEDIA_DROP_BLOCKER_REASONS
+    | frozenset({b"admission_failed"}),
+    b"media_drop_admission_late": frozenset({b"-"}),
+    b"media_drop_committed": frozenset({b"-"}),
+    b"media_drop_dispatch_failed": _MEDIA_DROP_BLOCKER_REASONS
+    | frozenset({b"dispatch_failed"}),
+    b"media_drop_cancelled": frozenset(
+        {
+            b"escape",
+            b"window_deactivate",
+            b"tab_switch",
+            b"tab_close",
+            b"asset_removed",
+            b"superseded",
+            b"renderer_revoked",
+            b"release_outside",
+            b"project_changed",
+        }
+    ),
 }
 
 _PREVIEW_PLAYBACK_TYPED_REQUIRED_FIELDS = {
@@ -3165,6 +3365,7 @@ def _is_debug_projection(projection: bytes) -> bool:
         _is_lifecycle_projection(projection)
         or _is_fatal_projection(projection)
         or _is_media_projection(projection)
+        or _is_media_drop_projection(projection)
         or _is_preview_projection(projection)
         or _is_export_projection(projection)
         or _is_export_backend_projection(projection)

@@ -496,7 +496,7 @@ def test_escape_cancels_an_active_drag_without_leaking_it() -> None:
     host, view = _view((_content("asset-0"),), width=420)
     cancelled: list[int] = []
     released: list[object] = []
-    view.drag_cancelled.connect(lambda: cancelled.append(1))
+    view.drag_cancelled.connect(lambda _reason: cancelled.append(1))
     view.drag_released.connect(released.append)
     try:
         card = view.card("asset-0")

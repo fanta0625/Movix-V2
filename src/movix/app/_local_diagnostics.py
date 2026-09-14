@@ -69,6 +69,81 @@ _MEDIA_LOG_EXTRA_FIELDS = frozenset(
         "media_source_context_revision",
     }
 )
+_MEDIA_DROP_SOURCE = "media_drop"
+_MEDIA_DROP_CATEGORY = "media_drop_lifecycle"
+_MEDIA_DROP_ORIGIN = "timeline_media_drop"
+# One bounded stage transition per admitted Media Panel -> Timeline drop fact.
+# Every code fixes its phase and lifecycle; request and pointer rates never
+# enter the family, so one gesture produces a fixed, small number of rows.
+_MEDIA_DROP_ROWS: dict[str, tuple[str, str]] = {
+    "media_drop_pressed": ("press", "started"),
+    "media_drop_threshold_crossed": ("threshold", "armed"),
+    "media_drop_arm_rejected": ("threshold", "rejected"),
+    "media_drop_placement_valid": ("placement", "ready"),
+    "media_drop_placement_blocked": ("placement", "blocked"),
+    "media_drop_released": ("release", "released"),
+    "media_drop_release_blocked": ("release", "blocked"),
+    "media_drop_admission_pending": ("admission", "pending"),
+    "media_drop_admission_accepted": ("admission", "accepted"),
+    "media_drop_admission_failed": ("admission", "failed"),
+    "media_drop_admission_late": ("admission", "discarded"),
+    "media_drop_committed": ("dispatch", "committed"),
+    "media_drop_dispatch_failed": ("dispatch", "failed"),
+    "media_drop_cancelled": ("cancel", "cancelled"),
+}
+# The structured blocker vocabulary is owned by movix.app.target_patch; the
+# family mirrors it so a drop failure is never a generic free-text reason.
+_MEDIA_DROP_BLOCKER_REASONS = frozenset(
+    {
+        "stale_revision",
+        "source_not_ready",
+        "component_unavailable",
+        "stream_ambiguous",
+        "source_range_unavailable",
+        "patch_disabled",
+        "patch_target_missing",
+        "no_compatible_target",
+        "target_not_found",
+        "target_locked",
+        "target_collision",
+        "drop_target_incompatible",
+    }
+)
+_MEDIA_DROP_ARM_REASONS = frozenset(
+    {"no_render_envelope", "tab_mismatch", "identity_unavailable"}
+)
+_MEDIA_DROP_CANCEL_REASONS = frozenset(
+    {
+        "escape",
+        "window_deactivate",
+        "tab_switch",
+        "tab_close",
+        "asset_removed",
+        "superseded",
+        "renderer_revoked",
+        "release_outside",
+        "project_changed",
+    }
+)
+_MEDIA_DROP_REASONS_BY_CODE: dict[str, frozenset[str]] = {
+    "media_drop_pressed": frozenset({"-"}),
+    "media_drop_threshold_crossed": frozenset({"-"}),
+    "media_drop_arm_rejected": _MEDIA_DROP_ARM_REASONS,
+    "media_drop_placement_valid": frozenset({"-", "new_tracks"}),
+    "media_drop_placement_blocked": _MEDIA_DROP_BLOCKER_REASONS,
+    "media_drop_released": frozenset({"-", "new_tracks"}),
+    "media_drop_release_blocked": _MEDIA_DROP_BLOCKER_REASONS
+    | frozenset({"release_outside"}),
+    "media_drop_admission_pending": frozenset({"-"}),
+    "media_drop_admission_accepted": frozenset({"-"}),
+    "media_drop_admission_failed": _MEDIA_DROP_BLOCKER_REASONS
+    | frozenset({"admission_failed"}),
+    "media_drop_admission_late": frozenset({"-"}),
+    "media_drop_committed": frozenset({"-"}),
+    "media_drop_dispatch_failed": _MEDIA_DROP_BLOCKER_REASONS
+    | frozenset({"dispatch_failed"}),
+    "media_drop_cancelled": _MEDIA_DROP_CANCEL_REASONS,
+}
 _WORKSPACE_SOURCE = "workspace"
 _WORKSPACE_CATEGORY = "workspace_projection_degraded"
 _WORKSPACE_CODE = "program_settings_projection_refresh_failed"
@@ -572,6 +647,40 @@ class _MediaLogRecordInput:
 
 
 @dataclass(frozen=True, slots=True)
+class _MediaDropDiagnosticContext:
+    """Validated Media Panel -> Timeline drop stage correlation.
+
+    The family is a bounded lifecycle trace: it carries one opaque gesture
+    correlation, the frozen Asset identity, the target track, the exact edit
+    frame time and the window/scale the pointer was resolved in.  It never
+    carries the pointer rate, a Project object, a media path or free text.
+    """
+
+    category: str
+    phase: str
+    lifecycle: str
+    reason: str
+    late_discarded: bool
+    origin: str
+    gesture_id: str
+    asset_id: str | None
+    code: str
+    track_id: str | None
+    at_value: int | None
+    at_timescale: int | None
+    window_width: int | None
+    window_height: int | None
+    scale_percent: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class _MediaDropObservationInput:
+    """Validated drop lifecycle input before canonical projection."""
+
+    context: _MediaDropDiagnosticContext
+
+
+@dataclass(frozen=True, slots=True)
 class _WorkspaceDiagnosticContext:
     """Validated Workspace correlation for the one admitted event."""
 
@@ -889,6 +998,7 @@ class _CanonicalObservation:
     theme_context: _QtThemeDiagnosticContext | None = None
     timeline_context: _TimelineRendererDiagnosticContext | None = None
     playback_context: _PreviewPlaybackDiagnosticContext | None = None
+    media_drop_context: _MediaDropDiagnosticContext | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1830,6 +1940,28 @@ class LocalDiagnosticsRuntime:
             self._dispatch_canonical_observation(observation)
             return True
 
+    def _record_media_drop_lifecycle(
+        self,
+        record_input: _MediaDropObservationInput,
+    ) -> bool:
+        """Consume one validated Media Panel -> Timeline drop stage row."""
+
+        with self._lock:
+            if (
+                type(record_input) is not _MediaDropObservationInput
+                or self._closed
+            ):
+                return False
+            self._event_ordinal += 1
+            observation = _canonical_media_drop_observation(
+                run_id=self._run_id,
+                ordinal=self._event_ordinal,
+                timestamp=_utc_now().isoformat(timespec="milliseconds"),
+                record_input=record_input,
+            )
+            self._dispatch_canonical_observation(observation)
+            return True
+
     def _dispatch_canonical_observation(self, observation: _CanonicalObservation) -> None:
         """Validate once, then independently project the active runtime sinks."""
 
@@ -2605,6 +2737,46 @@ class _WorkspaceDiagnosticsObserver:
         if record_input is None:
             return False
         return self._runtime._record_timeline_renderer_observation(record_input)
+
+    def _observe_media_drop_lifecycle(
+        self,
+        *,
+        source: str,
+        category: str,
+        origin: str,
+        gesture_id: str,
+        asset_id: str | None,
+        code: str,
+        reason: str = "-",
+        late_discarded: bool = False,
+        track_id: str | None = None,
+        at_value: int | None = None,
+        at_timescale: int | None = None,
+        window_width: int | None = None,
+        window_height: int | None = None,
+        scale_percent: int | None = None,
+    ) -> bool:
+        """Validate and admit one bounded Media drop stage transition."""
+
+        record_input = _validate_media_drop_input(
+            source=source,
+            category=category,
+            origin=origin,
+            gesture_id=gesture_id,
+            asset_id=asset_id,
+            code=code,
+            reason=reason,
+            late_discarded=late_discarded,
+            track_id=track_id,
+            at_value=at_value,
+            at_timescale=at_timescale,
+            window_width=window_width,
+            window_height=window_height,
+            scale_percent=scale_percent,
+        )
+        if record_input is None:
+            return False
+        return self._runtime._record_media_drop_lifecycle(record_input)
 
     def _observe_preview_playback_failure(
         self,
@@ -3535,6 +3707,118 @@ def _validate_timeline_renderer_input(
             generation=generation,
             lifecycle=lifecycle,
             failure_code=failure_code,
+        )
+    )
+
+
+def _validate_media_drop_input(
+    *,
+    source: str,
+    category: str,
+    origin: str,
+    gesture_id: str,
+    asset_id: str | None,
+    code: str,
+    reason: str,
+    late_discarded: bool,
+    track_id: str | None,
+    at_value: int | None,
+    at_timescale: int | None,
+    window_width: int | None,
+    window_height: int | None,
+    scale_percent: int | None,
+) -> _MediaDropObservationInput | None:
+    """Validate one closed Media drop stage row before any projection."""
+
+    if (
+        type(source) is not str
+        or source != _MEDIA_DROP_SOURCE
+        or type(category) is not str
+        or category != _MEDIA_DROP_CATEGORY
+        or type(origin) is not str
+        or origin != _MEDIA_DROP_ORIGIN
+        or type(code) is not str
+        or type(reason) is not str
+        or type(late_discarded) is not bool
+    ):
+        return None
+    row = _MEDIA_DROP_ROWS.get(code)
+    if row is None:
+        return None
+    if reason not in _MEDIA_DROP_REASONS_BY_CODE.get(code, frozenset()):
+        return None
+    if not _is_workspace_identity(gesture_id) or gesture_id == "-":
+        return None
+    if asset_id is not None and (
+        not _is_workspace_identity(asset_id) or asset_id == "-"
+    ):
+        return None
+    if track_id is not None and (
+        not _is_workspace_identity(track_id) or track_id == "-"
+    ):
+        return None
+    if (at_value is None) != (at_timescale is None):
+        return None
+    if at_value is not None and (
+        isinstance(at_value, bool)
+        or not isinstance(at_value, int)
+        or isinstance(at_timescale, bool)
+        or not isinstance(at_timescale, int)
+        or at_value < 0
+        or at_timescale <= 0
+    ):
+        return None
+    if (window_width is None) != (window_height is None):
+        return None
+    if window_width is not None and (
+        isinstance(window_width, bool)
+        or isinstance(window_height, bool)
+        or not isinstance(window_width, int)
+        or not isinstance(window_height, int)
+        or window_width < 0
+        or window_height < 0
+    ):
+        return None
+    if scale_percent is not None and (
+        isinstance(scale_percent, bool)
+        or not isinstance(scale_percent, int)
+        or scale_percent <= 0
+    ):
+        return None
+    phase, lifecycle = row
+    for value in (source, category, origin, gesture_id, code, reason, phase, lifecycle):
+        try:
+            _require_sink_safe_value(value)
+        except (TypeError, ValueError):
+            return None
+    for optional in (asset_id, track_id):
+        if optional is None:
+            continue
+        try:
+            _require_sink_safe_value(optional)
+        except (TypeError, ValueError):
+            return None
+    if late_discarded and code != "media_drop_admission_late":
+        return None
+    if code == "media_drop_admission_late" and not late_discarded:
+        return None
+    return _MediaDropObservationInput(
+        context=_MediaDropDiagnosticContext(
+            category=category,
+            phase=phase,
+            lifecycle=lifecycle,
+            reason=reason,
+            late_discarded=late_discarded,
+            origin=origin,
+            gesture_id=gesture_id,
+            asset_id=asset_id,
+            code=code,
+            track_id=track_id,
+            at_value=at_value,
+            at_timescale=at_timescale,
+            window_width=window_width,
+            window_height=window_height,
+            scale_percent=scale_percent,
         )
     )
 
@@ -4902,6 +5186,63 @@ def _canonical_timeline_renderer_observation(
     )
 
 
+def _canonical_media_drop_observation(
+    *,
+    run_id: str,
+    ordinal: int,
+    timestamp: str,
+    record_input: _MediaDropObservationInput,
+) -> _CanonicalObservation:
+    if type(record_input) is not _MediaDropObservationInput:
+        raise TypeError("Media drop input must be private and validated")
+
+    source_context = record_input.context
+    truncations: list[str] = []
+
+    def filtered_identity(value: str, field_name: str) -> str:
+        filtered, was_truncated = _filtered_value_with_status(value)
+        if was_truncated:
+            truncations.append(field_name)
+        return filtered
+
+    asset_id: str | None = None
+    if source_context.asset_id is not None:
+        asset_id = filtered_identity(source_context.asset_id, "asset_id")
+    track_id: str | None = None
+    if source_context.track_id is not None:
+        track_id = filtered_identity(source_context.track_id, "track_id")
+    context = _MediaDropDiagnosticContext(
+        category=source_context.category,
+        phase=source_context.phase,
+        lifecycle=source_context.lifecycle,
+        reason=source_context.reason,
+        late_discarded=source_context.late_discarded,
+        origin=source_context.origin,
+        gesture_id=filtered_identity(source_context.gesture_id, "gesture_id"),
+        asset_id=asset_id,
+        code=source_context.code,
+        track_id=track_id,
+        at_value=source_context.at_value,
+        at_timescale=source_context.at_timescale,
+        window_width=source_context.window_width,
+        window_height=source_context.window_height,
+        scale_percent=source_context.scale_percent,
+    )
+    return _CanonicalObservation(
+        run_id=_filtered_value(run_id),
+        ordinal=ordinal,
+        timestamp=_filtered_value(timestamp),
+        source=_MEDIA_DROP_SOURCE,
+        event=None,
+        category=context.category,
+        exception_type=None,
+        exception_chain=(),
+        traceback_frames=(),
+        truncations=tuple(dict.fromkeys(truncations)),
+        media_drop_context=context,
+    )
+
+
 def _canonical_preview_playback_observation(
     *,
     run_id: str,
@@ -5133,11 +5474,19 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
         "application",
         "qt",
         "media",
+        _MEDIA_DROP_SOURCE,
         _WORKSPACE_SOURCE,
         _PREVIEW_SOURCE,
         _EXPORT_SOURCE,
     }:
         raise ValueError("diagnostics observation metadata is invalid")
+    if (
+        observation.source != _MEDIA_DROP_SOURCE
+        and observation.media_drop_context is not None
+    ):
+        raise ValueError(
+            "media drop diagnostics fields require the media_drop source"
+        )
     if observation.source == "application":
         if observation.event not in {event.value for event in _LifecycleEvent}:
             raise ValueError("lifecycle diagnostics observation is invalid")
@@ -5237,6 +5586,27 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
         ):
             raise ValueError("media diagnostics observation is invalid")
         _validate_media_context(observation.media_context)
+    elif observation.source == _MEDIA_DROP_SOURCE:
+        context = observation.media_drop_context
+        if (
+            observation.event is not None
+            or context is None
+            or observation.category != _MEDIA_DROP_CATEGORY
+            or observation.category != context.category
+            or observation.media_context is not None
+            or observation.workspace_context is not None
+            or observation.preview_context is not None
+            or observation.export_context is not None
+            or observation.export_backend_context is not None
+            or observation.theme_context is not None
+            or observation.timeline_context is not None
+            or observation.playback_context is not None
+            or observation.exception_type is not None
+            or observation.exception_chain
+            or observation.traceback_frames
+        ):
+            raise ValueError("media drop diagnostics observation is invalid")
+        _validate_media_drop_context(context)
     elif observation.source == _PREVIEW_SOURCE:
         context = observation.preview_context
         playback_context = observation.playback_context
@@ -5421,6 +5791,11 @@ def _project_canonical_observation(
         return _project_lifecycle_observation(observation)
     if observation.source == "media":
         return _project_media_observation(observation, alias or _default_media_alias)
+    if observation.source == _MEDIA_DROP_SOURCE:
+        return _project_media_drop_observation(
+            observation,
+            alias or _default_media_alias,
+        )
     if observation.source == _PREVIEW_SOURCE:
         if observation.playback_context is not None:
             return _project_preview_playback_observation(
@@ -5543,6 +5918,61 @@ def _validate_media_context(context: _MediaDiagnosticContext) -> None:
         value is not None for value in scope_values
     ):
         raise ValueError("media diagnostics scope is incomplete")
+
+
+def _validate_media_drop_context(
+    context: _MediaDropDiagnosticContext,
+) -> None:
+    if type(context) is not _MediaDropDiagnosticContext:
+        raise ValueError("media drop diagnostics context is invalid")
+    if (
+        context.category != _MEDIA_DROP_CATEGORY
+        or context.origin != _MEDIA_DROP_ORIGIN
+        or type(context.late_discarded) is not bool
+    ):
+        raise ValueError("media drop diagnostics metadata is invalid")
+    row = _MEDIA_DROP_ROWS.get(context.code)
+    if row is None or row != (context.phase, context.lifecycle):
+        raise ValueError("media drop diagnostics matrix is invalid")
+    if context.reason not in _MEDIA_DROP_REASONS_BY_CODE.get(
+        context.code,
+        frozenset(),
+    ):
+        raise ValueError("media drop diagnostics reason is invalid")
+    for value in (
+        context.category,
+        context.phase,
+        context.lifecycle,
+        context.reason,
+        context.origin,
+        context.code,
+    ):
+        _require_sink_safe_value(value)
+    if not _is_workspace_identity(context.gesture_id) or context.gesture_id == "-":
+        raise ValueError("media drop diagnostics gesture is invalid")
+    for optional in (context.asset_id, context.track_id):
+        if optional is not None and (
+            not _is_workspace_identity(optional) or optional == "-"
+        ):
+            raise ValueError("media drop diagnostics identity is invalid")
+    if (context.at_value is None) != (context.at_timescale is None):
+        raise ValueError("media drop diagnostics time is invalid")
+    if context.at_value is not None and (
+        context.at_value < 0 or context.at_timescale <= 0
+    ):
+        raise ValueError("media drop diagnostics time is invalid")
+    if (context.window_width is None) != (context.window_height is None):
+        raise ValueError("media drop diagnostics window is invalid")
+    if context.window_width is not None and (
+        context.window_width < 0 or context.window_height < 0
+    ):
+        raise ValueError("media drop diagnostics window is invalid")
+    if context.scale_percent is not None and context.scale_percent <= 0:
+        raise ValueError("media drop diagnostics scale is invalid")
+    if context.late_discarded and context.code != "media_drop_admission_late":
+        raise ValueError("media drop diagnostics discarded row is invalid")
+    if context.code == "media_drop_admission_late" and not context.late_discarded:
+        raise ValueError("media drop diagnostics discarded row is invalid")
 
 
 def _validate_preview_context(context: _PreviewAdmissionDiagnosticContext) -> None:
@@ -7367,6 +7797,90 @@ def _format_workspace_debug_projection(observation: _CanonicalObservation) -> by
         )
     for truncation in observation.truncations:
         lines.append(f"truncated={truncation}")
+    return _encode_profile(lines)
+
+
+def _project_media_drop_observation(
+    observation: _CanonicalObservation,
+    alias,
+) -> _DiagnosticsProfiles:
+    context = observation.media_drop_context
+    if context is None:
+        raise ValueError("media drop diagnostics observation has no context")
+    if context.late_discarded:
+        return _DiagnosticsProfiles(
+            file=b"",
+            view=None,
+            copy=None,
+            debug=_format_media_drop_debug_projection(observation),
+        )
+    file_lines = [_format_media_drop_header(observation, alias)]
+    file_lines.extend(
+        f"truncated={truncation}" for truncation in observation.truncations
+    )
+    summary = (
+        f"Media drop diagnostics: code={context.code}; "
+        f"phase={context.phase}; lifecycle={context.lifecycle}; "
+        f"reason={context.reason}; "
+        f"late_discarded={str(context.late_discarded).lower()}; "
+        f"gesture={alias('gesture', context.gesture_id)}"
+    )
+    return _DiagnosticsProfiles(
+        file=_encode_profile(file_lines),
+        view=_DiagnosticsMediaViewProjection(summary=_safe_product_value(summary)),
+        copy=None,
+        debug=_format_media_drop_debug_projection(observation),
+    )
+
+
+def _media_drop_at_text(context: _MediaDropDiagnosticContext) -> str:
+    if context.at_value is None:
+        return "-"
+    return f"{context.at_value}/{context.at_timescale}"
+
+
+def _media_drop_window_text(context: _MediaDropDiagnosticContext) -> str:
+    if context.window_width is None:
+        return "-"
+    return f"{context.window_width}x{context.window_height}"
+
+
+def _media_drop_scale_text(context: _MediaDropDiagnosticContext) -> str:
+    if context.scale_percent is None:
+        return "-"
+    return str(context.scale_percent)
+
+
+def _format_media_drop_header(
+    observation: _CanonicalObservation,
+    alias,
+) -> str:
+    context = observation.media_drop_context
+    if context is None:
+        raise ValueError("media drop diagnostics observation has no context")
+    asset = "-" if context.asset_id is None else alias("asset", context.asset_id)
+    track = "-" if context.track_id is None else alias("track", context.track_id)
+    return (
+        f"media-drop run={observation.run_id} ordinal={observation.ordinal} "
+        f"time={observation.timestamp} source={_MEDIA_DROP_SOURCE} "
+        f"category={context.category} phase={context.phase} "
+        f"lifecycle={context.lifecycle} "
+        f"late_discarded={str(context.late_discarded).lower()} "
+        f"origin={context.origin} gesture={alias('gesture', context.gesture_id)} "
+        f"asset={asset} code={context.code} reason={context.reason} "
+        f"track={track} at={_media_drop_at_text(context)} "
+        f"window={_media_drop_window_text(context)} "
+        f"scale={_media_drop_scale_text(context)}"
+    )
+
+
+def _format_media_drop_debug_projection(
+    observation: _CanonicalObservation,
+) -> bytes:
+    lines = [_format_media_drop_header(observation, _full_media_value)]
+    lines.extend(
+        f"truncated={truncation}" for truncation in observation.truncations
+    )
     return _encode_profile(lines)
 
 
