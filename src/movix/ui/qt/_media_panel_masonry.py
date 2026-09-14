@@ -660,6 +660,7 @@ class _MediaMasonryView(QAbstractScrollArea):
 
     selection_intended = Signal(str)
     asset_activated = Signal(str)
+    remove_requested = Signal(str)
     drag_started = Signal(str)
     drag_moved = Signal(object)
     drag_released = Signal(object)
@@ -931,6 +932,14 @@ class _MediaMasonryView(QAbstractScrollArea):
             int(Qt.Key.Key_Backspace),
         ):
             # Media focus must never fall through to Timeline Clip deletion.
+            # The key only requests the same Media Asset removal entry (never
+            # in the middle of a pointer drag), which still runs the reference
+            # check and single Project transaction.
+            if (
+                self._drag_asset_id is None
+                and self._selected_asset_id is not None
+            ):
+                self.remove_requested.emit(self._selected_asset_id)
             event.accept()
             return
         if key in (int(Qt.Key.Key_Return), int(Qt.Key.Key_Enter)):

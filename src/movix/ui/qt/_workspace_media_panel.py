@@ -180,6 +180,7 @@ class _WorkspaceMediaPanel(QWidget):
     relink_requested = Signal(str)
     replace_requested = Signal(str)
     reselect_streams_requested = Signal(str)
+    remove_requested = Signal(str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -273,10 +274,32 @@ class _WorkspaceMediaPanel(QWidget):
         )
         self._reselect_button.setEnabled(False)
         self._reselect_button.clicked.connect(self._emit_reselect_streams)
+        self._remove_button = QToolButton(self._toolbar)
+        self._remove_button.setObjectName("movix-media-panel-remove")
+        self._remove_button.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon)
+        )
+        self._remove_button.setText(self.tr("Remove from Project…"))
+        self._remove_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._remove_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._remove_button.setToolTip(
+            self.tr("Remove the selected Asset from the Project")
+        )
+        self._remove_button.setStatusTip(
+            self.tr("Remove the selected Asset from the Project")
+        )
+        self._remove_button.setAccessibleName(
+            self.tr("Remove the selected Asset from the Project")
+        )
+        self._remove_button.setEnabled(False)
+        self._remove_button.clicked.connect(self._emit_remove)
         self._asset_action_buttons = (
             self._relink_button,
             self._replace_button,
             self._reselect_button,
+            self._remove_button,
             self._recheck_button,
         )
         for button in self._asset_action_buttons:
@@ -325,6 +348,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._asset_view = _MediaMasonryView(self)
         self._asset_view.selection_intended.connect(self._selection_changed)
         self._asset_view.asset_activated.connect(self.asset_activated.emit)
+        self._asset_view.remove_requested.connect(self.remove_requested.emit)
         self._details = QLabel(self)
         self._details.setObjectName("movix-media-asset-details")
         self._details.setWordWrap(True)
@@ -393,6 +417,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._relink_button.setEnabled(False)
         self._replace_button.setEnabled(False)
         self._reselect_button.setEnabled(False)
+        self._remove_button.setEnabled(False)
         self._recheck_button.setEnabled(False)
 
     def _selection_changed(self, asset_id: str) -> None:
@@ -436,6 +461,7 @@ class _WorkspaceMediaPanel(QWidget):
             self._relink_button.setEnabled(False)
             self._replace_button.setEnabled(False)
             self._reselect_button.setEnabled(False)
+            self._remove_button.setEnabled(False)
             self._recheck_button.setEnabled(False)
             return
         detail = "\n".join(
@@ -464,6 +490,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._reselect_button.setEnabled(
             projection.status_token != "checking"
         )
+        # Removal depends on the persistent reference set, not on any media
+        # observation, so it stays reachable while a check is running.
+        self._remove_button.setEnabled(True)
 
     def _emit_recheck(self) -> None:
         projection = self._selected_projection()
@@ -484,6 +513,11 @@ class _WorkspaceMediaPanel(QWidget):
         projection = self._selected_projection()
         if projection is not None and projection.status_token != "checking":
             self.reselect_streams_requested.emit(projection.asset_id)
+
+    def _emit_remove(self) -> None:
+        projection = self._selected_projection()
+        if projection is not None:
+            self.remove_requested.emit(projection.asset_id)
 
 
 class _WorkspaceMediaPanelRuntime(QWidget):

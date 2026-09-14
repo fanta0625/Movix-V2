@@ -7,9 +7,15 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+    VideoStream,
 )
 
-from tests.core.support import expect_core_error, item_state, make_scenario
+from tests.core.support import (
+    expect_core_error,
+    item_state,
+    local_media_target,
+    make_scenario,
+)
 
 
 class TimelineIdentityContractTests(TestCase):
@@ -34,6 +40,30 @@ class TimelineIdentityContractTests(TestCase):
         )
         with expect_core_error(self, ErrorCode.ENTITY_IN_USE):
             scenario.project.remove_asset(scenario.asset.id)
+
+    def test_unreferenced_asset_removal_preserves_remaining_order(self) -> None:
+        scenario = make_scenario()
+        for asset_id in ("asset-2", "asset-3"):
+            scenario.project.add_asset(
+                asset_id=asset_id,
+                name=f"Camera {asset_id}",
+                semantic_media_target=local_media_target(
+                    f"media/{asset_id}.mp4"
+                ),
+                streams=(
+                    VideoStream(
+                        id=f"{asset_id}-video",
+                        duration=Time.seconds(5),
+                        frame_rate=None,
+                    ),
+                ),
+            )
+        removed = scenario.project.remove_asset("asset-2")
+        self.assertEqual(removed.id, "asset-2")
+        self.assertEqual(
+            [asset.id for asset in scenario.project.assets],
+            ["asset-1", "asset-3"],
+        )
 
 
 class TimelineInsertionContractTests(TestCase):

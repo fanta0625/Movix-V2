@@ -113,6 +113,7 @@ COMMAND_PUBLIC_API = (
     "ExportStartCommandPayload",
     "MediaImportConfirmation",
     "MediaRelinkConfirmation",
+    "MediaRemoveAssetConfirmation",
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
     "AddTrackCommandPayload",
@@ -1393,7 +1394,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 184
+    assert len(app.__all__) == len(set(app.__all__)) == 189
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1574,13 +1575,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 54
+    assert len(definitions) == len(registry) == len(CommandId) == 55
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 54
+    assert len({item.command_id for item in definitions}) == 55
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 50
+        == 51
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -3093,7 +3094,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 54
+    assert len(empty.states) == 55
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -3109,7 +3110,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 46
+    assert len(tab.states) == 47
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)

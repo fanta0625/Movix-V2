@@ -64,6 +64,7 @@ from movix.app import (
     MediaDropEvaluation,
     media_drag_identity,
     MediaRelinkConfirmation,
+    MediaRemoveAssetConfirmation,
     MediaReplaceConfirmation,
     MediaStreamReselectConfirmation,
     MoveMarkerCommandPayload,
@@ -110,6 +111,7 @@ from movix.app.playback_exclusion import (
     PlaybackExclusionArbiter,
     PlaybackTargetKind,
 )
+from movix.app.media_removal import evaluate_media_asset_removal
 from movix.core import (
     AudioStream,
     FrameRate,
@@ -154,6 +156,7 @@ from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
 from ._workspace_media_relink import MediaRelinkReviewDialog
+from ._workspace_media_removal import MediaAssetRemovalDialog
 from ._workspace_media_replace import MediaReplaceReviewDialog
 from ._workspace_media_reselect import MediaStreamReselectReviewDialog
 from ._workspace_preview import _WorkspacePreviewRuntime
@@ -1218,6 +1221,157 @@ class WorkspaceWindow(QMainWindow):
                 )
         return result
 
+    def _remove_media_asset(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> WorkspaceCommandResult | None:
+        """Run the formal Media Asset removal review for the exact current tab.
+
+        The review only removes an unreferenced Asset from the Project; it
+        never touches the media file on disk. A referenced Asset is rejected
+        with the exact referencing Clips and can be located in the Timeline.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        initial = self._command_router.snapshot()
+        target = initial.current_target
+        if target is None or not self._runtime_matches_target(runtime, target):
+            self.statusBar().showMessage(
+                self.tr("The Media Asset removal target is no longer current."),
+                5_000,
+            )
+            return None
+        target_snapshot = self._command_router.snapshot_for(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+            runtime_id=target.runtime_id,
+            runtime_generation=target.runtime_generation,
+        )
+        if target_snapshot is None:
+            return None
+        removal_state = target_snapshot.state_for(CommandId.MEDIA_REMOVE_ASSET)
+        if not removal_state.enabled:
+            self.statusBar().showMessage(
+                self.tr("The Project is not ready for Media Asset removal."),
+                5_000,
+            )
+            return None
+        session_owner = self._workspace.get_project_session(
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+        )
+        session = session_owner.observe()
+        project = session.project
+        asset = next(
+            (value for value in project.assets if value.id == asset_id),
+            None,
+        )
+        if asset is None:
+            self.statusBar().showMessage(
+                self.tr("The selected media Asset is no longer available."),
+                5_000,
+            )
+            return None
+        # The impact shown before confirmation always comes from the complete
+        # current Project, never from the visible Timeline or a cached row.
+        check = evaluate_media_asset_removal(project, asset_id=asset_id)
+
+        confirmation: MediaRemoveAssetConfirmation | None = None
+        locate_clip_ids: tuple[str, ...] = ()
+        self._command_router.update_application_interaction(modal_active=True)
+        self._project_actions(self._command_router.snapshot())
+        try:
+            dialog = MediaAssetRemovalDialog(
+                check=check,
+                asset=asset,
+                parent=self,
+            )
+            try:
+                if dialog.exec() == QDialog.DialogCode.Accepted:
+                    confirmation = dialog.confirmation
+                elif dialog.locate_requested:
+                    locate_clip_ids = dialog.locate_clip_ids
+            finally:
+                dialog.deleteLater()
+        finally:
+            self._command_router.update_application_interaction(modal_active=False)
+            self._project_actions(self._command_router.snapshot())
+            self._publish_qt_interaction()
+
+        if locate_clip_ids:
+            self._locate_timeline_clips(runtime, locate_clip_ids)
+            return None
+        if confirmation is None:
+            return None
+        current = self._command_router.snapshot()
+        current_target = current.current_target
+        if (
+            current.workspace_revision != initial.workspace_revision
+            or current_target is None
+            or not _same_import_target_revision(target, current_target)
+        ):
+            self.statusBar().showMessage(
+                self.tr(
+                    "The Media Asset removal review is stale and was discarded."
+                ),
+                5_000,
+            )
+            return None
+        invocation = WorkspaceCommandInvocation(
+            f"media-remove-asset-invocation-{uuid4().hex}",
+            CommandId.MEDIA_REMOVE_ASSET,
+            initial.workspace_revision,
+            target=current_target,
+            payload=confirmation,
+        )
+        result = self._command_router.dispatch(invocation)
+        accepted = self._accept_command_result(result)
+        edit_result = result.project_edit_result
+        if accepted and edit_result is not None:
+            if getattr(edit_result.status, "value", None) == "committed":
+                self.statusBar().showMessage(
+                    self.tr(
+                        "Removed the Asset from the Project. The media file on "
+                        "disk was not changed."
+                    ),
+                    8_000,
+                )
+            elif getattr(edit_result.status, "value", None) == "rejected":
+                self.statusBar().showMessage(
+                    self.tr(
+                        "The Asset is still referenced and was not removed."
+                    ),
+                    8_000,
+                )
+        return result
+
+    def _locate_timeline_clips(
+        self,
+        runtime: _TabRuntime,
+        clip_ids: tuple[str, ...],
+    ) -> None:
+        """Select referencing Clips and fit them through the Timeline owner."""
+
+        if not clip_ids:
+            return
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or tab.session_id != runtime.session_id:
+            return
+        runtime.timeline._focus_input()
+        self._publish_timeline_selection(runtime, tuple(clip_ids))
+        self._dispatch_timeline_viewport_command(
+            CommandId.VIEW_TIMELINE_FIT_SELECTION
+        )
+
     def save_current(self) -> WorkspaceLifecycleResult | None:
         tab = self._current_tab()
         if tab is None:
@@ -1940,6 +2094,12 @@ class WorkspaceWindow(QMainWindow):
         )
         media_panel_runtime.panel.reselect_streams_requested.connect(
             lambda asset_id, owned_runtime=runtime: self._reselect_media_streams(
+                owned_runtime,
+                asset_id,
+            )
+        )
+        media_panel_runtime.panel.remove_requested.connect(
+            lambda asset_id, owned_runtime=runtime: self._remove_media_asset(
                 owned_runtime,
                 asset_id,
             )

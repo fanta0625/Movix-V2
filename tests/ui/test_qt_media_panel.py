@@ -197,6 +197,9 @@ def test_asset_rows_details_and_recheck_are_runtime_only(
     panel.reselect_streams_requested.connect(reselect_intents.append)
     reselect_button.click()
     assert reselect_intents == ["asset-camera"]
+    remove_intents: list[str] = []
+    monkeypatch.setattr(window, "_remove_media_asset", lambda *_args: None)
+    panel.remove_requested.connect(remove_intents.append)
     details = panel.findChild(QLabel, "movix-media-asset-details")
     assert details is not None
     assert projection.full_path in details.text()
@@ -214,6 +217,9 @@ def test_asset_rows_details_and_recheck_are_runtime_only(
     QTest.keyClick(panel.asset_view, Qt.Key.Key_Delete)
     assert media_runtime.selected_asset_id == "asset-camera"
     assert panel.asset_view.asset_ids() == ("asset-camera",)
+    # Media focus `Delete` never reaches Timeline Clip deletion; it only
+    # requests the formal Media Asset removal entry.
+    assert remove_intents == ["asset-camera"]
     before_calls = len(calls)
     panel.findChild(QToolButton, "movix-media-panel-recheck").click()
     _wait_until(

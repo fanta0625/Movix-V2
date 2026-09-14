@@ -550,6 +550,65 @@ def test_catalogue_constructor_failure_also_fails_open(
         owner.close()
 
 
+def test_zh_cn_media_asset_removal_strings_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel", "Remove from Project…"
+        ) == "从项目移除…"
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel",
+            "Remove the selected Asset from the Project",
+        ) == "从项目移除所选素材"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog", "Remove from Project"
+        ) == "从项目移除"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog", "File location"
+        ) == "文件位置"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog", "References"
+        ) == "引用情况"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog",
+            "Only the Project registration is removed. The media file on disk "
+            "is not deleted, moved, or modified.",
+        ) == "只移除项目中的素材登记；磁盘上的媒体文件不会被删除、移动或修改。"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog", "Show in Timeline"
+        ) == "在时间线中显示"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog",
+            "Removal was refused: {count} Clip(s) still reference this Asset. "
+            "Remove those Clips from the Timeline first.",
+        ) == "已拒绝移除：仍有 {count} 个 Clip 引用该素材。请先从时间线删除这些 Clip。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "Removed the Asset from the Project. The media file on disk was "
+            "not changed.",
+        ) == "已从项目移除该素材。磁盘上的媒体文件未被修改。"
+    finally:
+        owner.close()
+
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog", "Remove from Project"
+        ) == "Remove from Project"
+        assert QCoreApplication.translate(
+            "MediaAssetRemovalDialog", "References"
+        ) == "References"
+        assert QCoreApplication.translate(
+            "_WorkspaceMediaPanel", "Remove from Project…"
+        ) == "Remove from Project…"
+    finally:
+        fallback.close()
+
+
 def test_close_removes_installed_catalogue_and_restores_source_text(
     qt_application: object,
 ) -> None:

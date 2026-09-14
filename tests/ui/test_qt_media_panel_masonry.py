@@ -1049,6 +1049,10 @@ def test_media_panel_keeps_project_and_timeline_state_untouched_by_layout(
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
+        # Media focus `Delete` only requests the formal removal entry; the
+        # modal review is stubbed so this layout test keeps asserting that the
+        # key never mutates the Project or reaches Timeline deletion.
+        monkeypatch.setattr(window, "_remove_media_asset", lambda *_args: None)
         QTest.keyClick(panel.asset_view, Qt.Key.Key_Down)
         QTest.keyClick(panel.asset_view, Qt.Key.Key_Delete)
         _app().processEvents()

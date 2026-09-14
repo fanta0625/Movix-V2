@@ -30,6 +30,7 @@ from movix.editing import (
     ProjectEditVersion,
     ProjectMutationOrigin,
     RelinkMediaAssetEdit,
+    RemoveMediaAssetEdit,
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
@@ -43,6 +44,10 @@ from .playback import PlaybackError, PlaybackStatus
 from .media_relink import (
     MediaRelinkCheck,
     evaluate_media_relink_candidate,
+)
+from .media_removal import (
+    MediaAssetRemovalCheck,
+    evaluate_media_asset_removal,
 )
 from .media_replace import (
     MediaReplaceCheck,
@@ -182,6 +187,7 @@ class CommandId(str, Enum):
     MEDIA_RELINK = "media.relink"
     MEDIA_REPLACE = "media.replace"
     MEDIA_RESELECT_STREAMS = "media.reselect_streams"
+    MEDIA_REMOVE_ASSET = "media.remove_asset"
     APPLICATION_EXIT = "application.exit"
     EDIT_UNDO = "edit.undo"
     EDIT_REDO = "edit.redo"
@@ -1065,6 +1071,23 @@ class MediaStreamReselectConfirmation:
 
 
 @dataclass(frozen=True, slots=True)
+class MediaRemoveAssetConfirmation:
+    """Immutable confirmation that a user confirmed one Asset removal.
+
+    The reference projection shown to the user is re-evaluated against the
+    current Project when the command is dispatched, so the confirmation only
+    carries the exact Asset identity and one single-use transaction identity.
+    """
+
+    asset_id: EntityId
+    transaction_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.asset_id, "asset_id")
+        _identity(self.transaction_id, "transaction_id")
+
+
+@dataclass(frozen=True, slots=True)
 class CommandDialogCancelledPayload:
     dialog_id: EntityId
     dialog_kind: CommandDialogKind
@@ -1617,6 +1640,20 @@ _COMMAND_DEFINITIONS = (
         "edit",
         "project_edit",
     ),
+    _definition(
+        CommandId.MEDIA_REMOVE_ASSET,
+        _C,
+        None,
+        _CAPTURE,
+        (MediaRemoveAssetConfirmation,),
+        _NO_RESUME,
+        "editing.remove_media_asset",
+        (_T, _P),
+        _PRODUCT,
+        "media_remove_asset",
+        "edit",
+        "project_edit",
+    ),
     _definition(CommandId.APPLICATION_EXIT, _G, None, _FORBIDDEN, (ExitWorkspaceRequest,), (ContinueWorkspaceLifecycleRequest,), "workspace.exit_workspace", (_W,), _PRODUCT, "workspace", "exit", "lifecycle_effect"),
     _definition(CommandId.EDIT_UNDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.undo", (_T, _P), _PRODUCT, "history_undo", "edit", "project_edit"),
     _definition(CommandId.EDIT_REDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.redo", (_T, _P), _PRODUCT, "history_redo", "edit", "project_edit"),
@@ -1954,7 +1991,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 54
+    or len(_COMMAND_REGISTRY) != 55
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -3650,6 +3687,46 @@ class WorkspaceCommandRouter:
                     ),
                     name="Reselect Media Streams",
                     impact_summary=check.impact_summary,
+                    origin=ProjectMutationOrigin.MEDIA,
+                    transaction_id=payload.transaction_id,
+                )
+            )
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.MEDIA_REMOVE_ASSET:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Media Asset removal requires an exact target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, MediaRemoveAssetConfirmation):
+                raise AssertionError(
+                    "Media Asset removal payload gate accepted an invalid value"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            # The reference check shown before confirmation is never trusted:
+            # the complete current Project is re-evaluated at dispatch, and the
+            # Core owner re-validates the same invariant inside the transaction.
+            check = evaluate_media_asset_removal(
+                b_projection.session.project,
+                asset_id=payload.asset_id,
+            )
+            if not check.accepted:
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=_media_removal_rejection_details(check),
+                )
+            result = session.editing.execute(
+                ProjectEditRequest(
+                    expected=b_projection.session.editing.version,
+                    operations=(RemoveMediaAssetEdit(check.asset_id),),
+                    name="Remove Media Asset",
+                    impact_summary=(check.asset_id,),
                     origin=ProjectMutationOrigin.MEDIA,
                     transaction_id=payload.transaction_id,
                 )
@@ -6157,6 +6234,26 @@ def _nearest_frame_count(frame_position: Fraction) -> int:
     return quotient + (1 if remainder * 2 >= frame_position.denominator else 0)
 
 
+def _media_removal_rejection_details(
+    check: MediaAssetRemovalCheck,
+) -> tuple[tuple[str, str], ...]:
+    """Carry stable reference reasons plus the exact referencing Clips."""
+
+    details: list[tuple[str, str]] = [
+        ("reason_code", code.value) for code in check.reason_codes
+    ]
+    if check.references:
+        details.append(
+            (
+                "referencing_clip_ids",
+                ",".join(
+                    reference.clip_id for reference in check.references
+                ),
+            )
+        )
+    return tuple(details)
+
+
 __all__ = [
     "CommandId",
     "CommandReasonCode",
@@ -6174,6 +6271,7 @@ __all__ = [
     "ExportStartCommandPayload",
     "MediaImportConfirmation",
     "MediaRelinkConfirmation",
+    "MediaRemoveAssetConfirmation",
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
     "AddTrackCommandPayload",

@@ -3079,6 +3079,41 @@ class MediaPanelDriver(QtSemanticDriver):
         )
         self._click_widget(button, description="Media Panel Recheck button")
 
+    def click_remove_from_project(self) -> None:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.find_child(
+            QToolButton,
+            "movix-media-panel-remove",
+            semantic="Media Panel Remove from Project button",
+        )
+        self._click_widget(
+            button,
+            description="Media Panel Remove from Project button",
+        )
+
+    def remove_action_enabled(self) -> bool:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.find_child(
+            QToolButton,
+            "movix-media-panel-remove",
+            semantic="Media Panel Remove from Project button",
+        )
+        return bool(button.isEnabled())
+
+    def press_delete_on_selection(self) -> None:
+        """Send Delete to the focused Asset view, not the Timeline."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        grid = self._asset_grid()
+        grid.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.process_events()
+        QTest.keyClick(grid, Qt.Key.Key_Delete)
+        self.process_events()
+
     def double_click_asset(self, asset_id: str) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

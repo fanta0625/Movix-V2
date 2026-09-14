@@ -331,6 +331,27 @@ class ImportMediaAssetsEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class RemoveMediaAssetEdit:
+    """Remove one unreferenced Asset from the Project collection.
+
+    The Core owner still enforces the reference invariant: any Asset that a
+    ``MediaClip`` references is rejected with ``ENTITY_IN_USE`` instead of
+    cascading into Clip, link, Track or Sequence mutations. The edit only
+    changes the ordered Asset collection, so undo restores the exact Asset
+    value and its original position.
+    """
+
+    asset_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "asset_id",
+            _require_entity_id(self.asset_id, field_name="asset_id"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class RelinkMediaAssetEdit:
     """Change one Asset's semantic location while preserving its identity."""
 
@@ -1165,6 +1186,7 @@ ProjectEditOperation: TypeAlias = (
     | UnlinkAVClipsEdit
     | ReplaceProgramSettingsEdit
     | ImportMediaAssetsEdit
+    | RemoveMediaAssetEdit
     | RelinkMediaAssetEdit
     | ReplaceMediaAssetEdit
     | ReselectMediaStreamsEdit
@@ -1204,6 +1226,7 @@ _OPERATION_TYPES = (
     UnlinkAVClipsEdit,
     ReplaceProgramSettingsEdit,
     ImportMediaAssetsEdit,
+    RemoveMediaAssetEdit,
     RelinkMediaAssetEdit,
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
@@ -1296,6 +1319,12 @@ def _build_project_mutation_transaction(
             if "assets" not in family_order:
                 family_order.append("assets")
             working._replace_assets((*working.assets, *operation.assets))
+        elif isinstance(operation, RemoveMediaAssetEdit):
+            if "assets" not in family_order:
+                family_order.append("assets")
+            # The Core owner re-checks every persistent reference and rejects a
+            # referenced Asset instead of cascading into Clips or links.
+            working.remove_asset(operation.asset_id)
         elif isinstance(operation, RelinkMediaAssetEdit):
             if "assets" not in family_order:
                 family_order.append("assets")

@@ -2080,7 +2080,9 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
 - Media 焦点下 `Delete`/`Backspace` 在面板内被消费，不落到 Timeline Clip 删除。
 - 键盘使用列表顺序（`Up`/`Left` 上一项、`Down`/`Right` 下一项、`Home`/`End` 首尾、
   `PageUp`/`PageDown` 近似一屏、`Enter`/`Return` 激活）；选中卡片同时以选中高亮与
-  可见焦点环表达，不只用颜色。
+  可见焦点环表达，不只用颜色。Media 焦点下 `Delete`/`Backspace` 只请求正式
+  “Remove from Project”入口并走同一确认、引用检查与单一 Project 事务，绝不落到
+  Timeline Clip 删除。
 
 #### 20.19.3 拖放、工具栏与窄面板不变量
 
@@ -2091,7 +2093,7 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
   跨 QWidget/Qt Quick 原生窗口边界的 move/release 交接不变。
 - 卡片主体与缩略图区域都是合法拖动起点；卡片内没有会误触发拖动的内联按钮。
 - Media Panel 工具栏分两行：第一行为 Import 与面板汇总状态，第二行为 Relink / Replace /
-  Reselect / Recheck。面板宽度小于阈值时第二行切换为图标按钮，宽度足够时恢复文字标签；
+  Reselect / Remove from Project / Recheck。面板宽度小于阈值时第二行切换为图标按钮，宽度足够时恢复文字标签；
   任何宽度下按钮完整可见、不截断，汇总状态以省略号收尾而不是裁切字形。
 - 竖直滚动条按需显示，横向滚动条始终关闭；内容宽度始终不超过视图宽度。
 - 代表缩略图请求的显示规格从 `72x48` 行缩略图提升为有界的 `256x256` 请求上限（见
@@ -2116,5 +2118,9 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
 既有回归；离屏截图只用于布局目视检查，不作为桌面证据。
 
 正式 Windows 物理鼠标、hover、真实焦点、DPI 与窗口验收按
-`test/人工smoke/2026-09-14-media-panel-masonry.md` 标记为 `DEFERRED`。本节不宣称完整 Media Product、
-搜索/bins/排序/Asset 删除/批量放置/hover 播放/filmstrip/waveform/proxy、无障碍、性能或发布完成。
+`test/人工smoke/2026-09-14-media-panel-masonry.md` 标记为 `DEFERRED`。Asset 移除已按
+[Media Requirements](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) §13.1 / `OPEN-015` 接入：
+未引用 Asset 的正式入口、引用影响确认、已引用结构化拒绝与 Timeline 定位、单一 Project history 事务与
+Undo/Redo，以及移除后的 Media selection / Source Monitor 清理由 `tests/app/test_media_remove_asset_product.py`、
+`tests/editing/test_remove_media_asset_edit.py` 与 `tests/ui/test_qt_media_panel_removal_semantic.py` 覆盖。
+本节不宣称完整 Media Product、搜索/bins/排序/批量清理/hover 播放/filmstrip/waveform/proxy、无障碍、性能或发布完成。

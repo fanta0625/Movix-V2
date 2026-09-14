@@ -177,4 +177,4 @@ def test_native_names_are_public_after_atomic_cutover() -> None:
     assert editing.SlideClipEdit is SlideClipEdit
     assert "UnlinkAVClipsEdit" in editing.__all__
     assert editing.UnlinkAVClipsEdit is UnlinkAVClipsEdit
-    assert len(editing.__all__) == len(set(editing.__all__)) == 47
+    assert len(editing.__all__) == len(set(editing.__all__)) == 48

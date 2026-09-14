@@ -68,7 +68,7 @@
 | 当前无 changed/offline 长期 observation owner | Open 不访问媒体，offline 不阻止合法 Project 加载 | `MediaObservationOwner`已提供持续但不制造dirty的状态观察、复查和stale隔离；更完整的Media恢复动作仍待后续产品阶段 |
 | 当前Expected Media链路仍非完整Media产品边界 | v0.4-only Open、Preview与Export仍是基础产品路线；正式 Media Import 已由 Editor 当前标签入口完成 probe/review/confirmed streams/baseline/ProjectSession transaction，并保留全部受支持 Stream；当前Media Panel已接入只读observation、Recheck、Strict Relink、Strict Replace与Strict Stream Reselect；完整Media Panel仍未实现 | reset按`OPEN-051-R`/`OPEN-053-R`收口；不得由这些已交付入口宣称完整Media Panel Product场景完成 |
 | Strict Relink Project mutation API | `RelinkMediaAssetEdit`只替换同一Asset的local semantic target；候选经唯一MediaObservationOwner fresh evidence、纯strict检查、二次新鲜度确认和唯一Router/ProjectSession事务提交 | 保持baseline、Stream/Asset identity、binding、Clip范围、placement和A/V link；不兼容、stale、取消与失败全量无副作用 |
-| Core 有低层 `Project.remove_asset()`，仅允许移除未被 Clip 引用的 Asset | Core primitive 有契约测试 | 当前没有产品 Asset 移除入口、历史/dirty 接线、引用解释或批量流程，因此仍不能声称已具备产品级 Asset 删除 |
+| Core 有低层 `Project.remove_asset()`，仅允许移除未被 Clip 引用的 Asset | Core primitive 有契约测试 | 正式 Media Panel 已提供“从工程移除”入口：确认前显示完整引用情况与“不删除磁盘文件”说明；成功经唯一 Router/ProjectSession 原子提交一个 history entry，Undo/Redo 与 Save/Reopen 保持；已引用时结构化拒绝并可在 Timeline 定位引用；批量清理仍不在范围内，因此仍不声称完整 Asset 管理完成 |
 | 当前没有 bins、搜索、用户 metadata override、proxy/cache 或多机位资产模型 | Project JSON 只保存现有 Asset/Stream/URI/binding/metadata；代表缩略图是不可持久化、可重建的当前 Media Panel 派生投影 | P1/P2 产品范围已经锁定，但仍需后续 Contract、保存格式与领域评审，不能塞入 UI 私有状态 |
 | 当前 Export source revision 是轻量 observation | 比较 file identity、size、mtime 与 selected stream signature，不包含完整内容哈希 | 能发现一部分变化但可能漏掉刻意原地改写；R1b 不虚构强内容身份 |
 | v0.12 Plan 描述单工程、轻量 Media Panel、全批次原子愿望和阶段顺序 | 可解释历史包络与尚未完成的技术基础 | 当前 Product 已是多标签 AI-first 专业 NLE；旧 Plan 不锁定 R1b 决策，也不授权恢复 v0.12 composition 顺序 |
@@ -417,8 +417,10 @@ Recheck 在 Relink 前后都只产生 observation，不能接受媒体、建立 
 Media Panel observation：空状态复用 Import action、Asset 列表/详情、选择、选中项 Recheck、Strict Relink、changed
 状态的 Strict Replace 和既有 Asset 的独立 Strict Stream Reselect。Relink/Replace/Reselect 提供候选选择、异步严格
 检查、兼容/影响摘要、取消与二次新鲜度确认；Replace 明确显示内容替换，Reselect 明确显示当前/候选 Stream、confirmed
-selection及受影响 Stream/Clip/Preview/Export，并经唯一 Router/ProjectSession 提交。它不提供
-Accept Current Media、Source Monitor、Add to Sequence、Asset 删除、搜索、筛选、排序、Timeline filmstrip/waveform、
+selection及受影响 Stream/Clip/Preview/Export，并经唯一 Router/ProjectSession 提交。Media Panel 还提供单个
+未引用 Asset 的正式“从工程移除”入口：确认前显示完整引用情况与不删除磁盘文件说明，已引用时结构化拒绝并可定位
+Timeline 引用，成功经同一 Router/ProjectSession 原子提交。它不提供
+Accept Current Media、Source Monitor、Add to Sequence、行内 Asset 编辑、搜索、筛选、排序、Timeline filmstrip/waveform、
 proxy 或磁盘 cache；代表缩略图使用 `movix.media` 的可重建内存 artifact/cache，本批删除的轻量UI不构成这些未实现能力的实现。
 
 ### 10.1 Asset 摘要
@@ -516,7 +518,7 @@ Media thumbnail 不能冒充 Source Monitor 当前帧；Timeline filmstrip 也�
 - 未交付前不显示可点击但永远失败的删除功能。
 - Import review 移除候选不等于 Asset 移除。
 
-级联删除、替换后删除或批量清理不属于首次P1锁定范围；当前Core primitive也不等于产品能力已经交付。
+级联删除、替换后删除、批量清理、bins/搜索/排序与 metadata override 不属于首次P1锁定范围；本次交付的入口只处理单个选中且未被引用的 Asset，Core primitive、editing `RemoveMediaAssetEdit`、唯一 Router 与 Qt 确认/拒绝反馈已按本条接线。
 
 ### 13.2 P1 bins、搜索、筛选、排序与 metadata — `OPEN-028`
 

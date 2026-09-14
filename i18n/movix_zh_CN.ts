@@ -359,6 +359,11 @@ No visible video; canonical silence</source>
 </context>
 <context>
     <name>WorkspaceWindow</name>
+    <message><source>The Media Asset removal target is no longer current.</source><translation>素材移除目标已不再是当前标签。</translation></message>
+    <message><source>The Project is not ready for Media Asset removal.</source><translation>项目尚未就绪，无法移除素材。</translation></message>
+    <message><source>The Media Asset removal review is stale and was discarded.</source><translation>素材移除复查已过期，已丢弃。</translation></message>
+    <message><source>Removed the Asset from the Project. The media file on disk was not changed.</source><translation>已从项目移除该素材。磁盘上的媒体文件未被修改。</translation></message>
+    <message><source>The Asset is still referenced and was not removed.</source><translation>该素材仍被引用，未执行移除。</translation></message>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="525"/>
         <source>New Project Program Settings</source>
@@ -1508,6 +1513,8 @@ No visible video; canonical silence</source>
 </context>
 <context>
     <name>_WorkspaceMediaPanel</name>
+    <message><source>Remove from Project…</source><translation>从项目移除…</translation></message>
+    <message><source>Remove the selected Asset from the Project</source><translation>从项目移除所选素材</translation></message>
     <message>
         <location filename="../src/movix/ui/qt/_workspace_media_panel.py" line="223"/>
         <source>Recheck selected media</source>
@@ -1739,6 +1746,21 @@ No visible video; canonical silence</source>
     <message><source>a required format stream ID does not match</source><translation>必要的格式流 ID 不匹配</translation></message>
     <message><source>an existing Clip source range is not legal for the candidate</source><translation>现有 Clip 源范围对候选文件不合法</translation></message>
     <message><source>an existing A/V link no longer maps to one presentation range</source><translation>现有 A/V 链接不再映射到同一呈现范围</translation></message>
+ </context>
+ <context>
+    <name>MediaAssetRemovalDialog</name>
+    <message><source>Remove from Project</source><translation>从项目移除</translation></message>
+    <message><source>Remove this Asset from the Project?</source><translation>要从项目移除该素材吗？</translation></message>
+    <message><source>Asset</source><translation>素材</translation></message>
+    <message><source>File location</source><translation>文件位置</translation></message>
+    <message><source>References</source><translation>引用情况</translation></message>
+    <message><source>Only the Project registration is removed. The media file on disk is not deleted, moved, or modified.</source><translation>只移除项目中的素材登记；磁盘上的媒体文件不会被删除、移动或修改。</translation></message>
+    <message><source>Show in Timeline</source><translation>在时间线中显示</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
+    <message><source>This Asset is no longer part of the Project.</source><translation>该素材已不属于当前项目。</translation></message>
+    <message><source>Not referenced by any Clip, Track, link, or Sequence.</source><translation>未被任何 Clip、轨道、链接或序列引用。</translation></message>
+    <message><source>Removal was refused: {count} Clip(s) still reference this Asset. Remove those Clips from the Timeline first.</source><translation>已拒绝移除：仍有 {count} 个 Clip 引用该素材。请先从时间线删除这些 Clip。</translation></message>
+    <message><source>{track} (clip {clip}) at {time}</source><translation>{track}（Clip {clip}）位于 {time}</translation></message>
  </context>
  <context>
     <name>SourceMonitorPanel</name>

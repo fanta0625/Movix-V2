@@ -45,6 +45,12 @@ from .media_relink import (
     MediaRelinkReasonCode,
     evaluate_media_relink_candidate,
 )
+from .media_removal import (
+    MediaAssetRemovalCheck,
+    MediaAssetRemovalReasonCode,
+    MediaAssetRemovalReference,
+    evaluate_media_asset_removal,
+)
 from .media_replace import (
     MediaReplaceCheck,
     MediaReplaceReasonCode,
@@ -194,6 +200,7 @@ from .workspace_commands import (
     ReorderTrackCommandPayload,
     MediaImportConfirmation,
     MediaRelinkConfirmation,
+    MediaRemoveAssetConfirmation,
     MediaReplaceConfirmation,
     MediaStreamReselectConfirmation,
     SelectionSummary,
@@ -279,8 +286,12 @@ __all__ = [
     "ExportSlotStatus",
     "ExportCommandObservation",
     "ExportStartCommandPayload",
+    "MediaAssetRemovalCheck",
+    "MediaAssetRemovalReasonCode",
+    "MediaAssetRemovalReference",
     "MediaImportConfirmation",
     "MediaRelinkConfirmation",
+    "MediaRemoveAssetConfirmation",
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
     "FakeAudioDecoder",
@@ -396,6 +407,7 @@ __all__ = [
     "evaluate_media_stream_reselect_candidate",
     "resolve_preview_audio_at",
     "evaluate_preview_program_preflight",
+    "evaluate_media_asset_removal",
     "evaluate_media_relink_candidate",
     "evaluate_media_replace_candidate",
 ]

@@ -582,8 +582,55 @@ class _WorkspaceSourceRuntime(QObject):
                 (asset for asset in project.assets if asset.id == self._current_asset.id),
                 None,
             )
-            if fresh is not None:
-                self._current_asset = fresh
+            if fresh is None:
+                # The active Asset was removed (or an Import was undone). The
+                # Source Monitor must not keep editing a ghost Asset, so drop
+                # the whole session-only source context for this tab.
+                self._clear_missing_source()
+                return
+            self._current_asset = fresh
+        self.refresh_target_patch()
+
+    def _clear_missing_source(self) -> None:
+        """Unload a Source whose Asset no longer exists in the Project."""
+
+        removed_id = (
+            None if self._current_asset is None else self._current_asset.id
+        )
+        self.cancel_append_admission()
+        self.cancel_insert_admission()
+        self.cancel_overwrite_admission()
+        self.cancel_drop_admission()
+        if self._observation_subscription is not None:
+            try:
+                self._observation_owner.mark_batch_stale(
+                    self._observation_subscription
+                )
+                self._observation_owner.cancel_batch(
+                    self._observation_subscription
+                )
+            except Exception:
+                pass
+            self._observation_subscription = None
+        self._current_observation = None
+        self._current_observation_failure = None
+        self._current_observation_checking = False
+        self._cancel_all_decode_tasks()
+        if self._coordinator is not None:
+            try:
+                self._coordinator.close()
+            except Exception:
+                pass
+            self._coordinator = None
+        self._adapter.unload_source()
+        if removed_id is not None:
+            self._range_session.invalidate_for_asset(
+                removed_id,
+                reason="asset_removed",
+            )
+            self._target_patch.clear_asset(removed_id)
+        self._current_asset = None
+        self._current_stream = None
         self.refresh_target_patch()
 
     def refresh_target_patch(self) -> None:
