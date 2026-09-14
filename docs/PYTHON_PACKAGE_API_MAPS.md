@@ -17,12 +17,12 @@
 | --- | ---: | --- |
 | `movix.core` | 60 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 37 | §4 |
+| `movix.editing` | 47 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
 | `movix.media` | 70 | §7 |
 | `movix.export` | 91 | §8 |
-| `movix.app` | 177 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 184 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 12 | §10.1 |
 | `movix.ui.viewmodel` | 6 | §10.2 |
 | `movix.ui.qt` | 18 | §10.3 |
@@ -60,13 +60,13 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（40）
+## 4. `movix.editing`（47）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project edit operations / `movix.editing.project_edits` | `AddSequenceMarkerEdit`, `AddTrackEdit`, `AppendClipsEdit`, `DeleteClipEdit`, `DeleteSequenceMarkerEdit`, `ImportMediaAssetsEdit`, `InsertClipsEdit`, `MoveClipEdit`, `MoveClipsEdit`, `MoveSequenceMarkerEdit`, `OverwriteClipsEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RecolorSequenceMarkerEdit`, `RelinkMediaAssetEdit`, `RemoveTrackEdit`, `RenameSequenceMarkerEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `RippleTrimClipEndEdit`, `RippleTrimClipStartEdit`, `RollTrimEdit`, `SetClipMuteEdit`, `SetTrackLockEdit`, `SetTrackMuteEdit`, `SetTrackSoloEdit`, `SetTrackSyncLockEdit`, `SlideClipEdit`, `SlipClipEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit`, `UnlinkAVClipsEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py`、`tests/editing/test_sequence_marker_edits.py`、`tests/editing/test_append_clips_edit.py`、`tests/editing/test_insert_clips_edit.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/editing/test_unlink_av_clips_edit.py`、`tests/app/test_timeline_cross_track_move.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_timeline_unlink.py`、`tests/app/test_audio_mute_solo.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
+| Project edit operations / `movix.editing.project_edits` | `AddSequenceMarkerEdit`, `AddTrackEdit`, `AppendClipsEdit`, `DeleteClipEdit`, `DeleteSequenceMarkerEdit`, `ImportMediaAssetsEdit`, `InsertClipsEdit`, `MoveClipEdit`, `MoveClipsEdit`, `MoveSequenceMarkerEdit`, `OverwriteClipsEdit`, `PlaceClipsEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RecolorSequenceMarkerEdit`, `RelinkMediaAssetEdit`, `RemoveTrackEdit`, `RenameSequenceMarkerEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `RippleTrimClipEndEdit`, `RippleTrimClipStartEdit`, `RollTrimEdit`, `SetClipMuteEdit`, `SetTrackLockEdit`, `SetTrackMuteEdit`, `SetTrackSoloEdit`, `SetTrackSyncLockEdit`, `SlideClipEdit`, `SlipClipEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit`, `UnlinkAVClipsEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_native_project_editing_foundation.py`、`tests/editing/test_sequence_marker_edits.py`、`tests/editing/test_append_clips_edit.py`、`tests/editing/test_insert_clips_edit.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/editing/test_place_clips_edit.py`、`tests/editing/test_unlink_av_clips_edit.py`、`tests/app/test_timeline_cross_track_move.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_timeline_unlink.py`、`tests/app/test_audio_mute_solo.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_foundation.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_project_history_engine.py` |
@@ -137,11 +137,11 @@
 | source revision / `movix.export.revision` | `SourceRevisionComparison`, `SourceRevisionObserver`, `compare_source_revisions`, `source_revision_signature` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，`tests/export/test_source_revision.py` |
 | validation / `movix.export.validation` | `AudioBlockDescriptor`, `SourceColorAssumption`, `SourceColorDecision`, `SourceColorFieldState`, `SourceColorObservation`, `VideoFrameDescriptor`, `validate_audio_block_partition`, `validate_source_color` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_encoding_contract.py` |
 
-## 9. `movix.app`（177）
+## 9. `movix.app`（184）
 
-[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部177个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
+[App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出全部184个当前名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
 
-当前177项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、per-tab source patch / track target session state、preview/playback、media observation planning、strict Media Relink/Replace/Stream Reselect admission、Expected Media baseline projection与Preview preflight adapter。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由；Media Import、Media Relink、Media Replace与Media Stream Reselect确认值通过同一Router进入ProjectSession；per-tab source patch / track target为session-only状态，不进入Project/history/dirty/revision，也不建立第二Project command bus。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning、Relink、Replace与Stream Reselect evaluator只在`movix.app`根入口公开并保持纯计算职责。
+当前184项属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、per-tab source patch / track target session state、preview/playback、media observation planning、strict Media Relink/Replace/Stream Reselect admission、Expected Media baseline projection、direct-manipulation Media Panel drop planning与Preview preflight adapter。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由；Media Import、Media Relink、Media Replace、Media Stream Reselect与direct-manipulation Add确认值通过同一Router进入ProjectSession；per-tab source patch / track target为session-only状态，不进入Project/history/dirty/revision，也不建立第二Project command bus。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning、Relink、Replace、Stream Reselect evaluator与drop plan resolver只在`movix.app`根入口公开并保持纯计算职责。
 
 ## 10. UI公共入口
 

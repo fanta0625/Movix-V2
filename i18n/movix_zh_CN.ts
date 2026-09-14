@@ -1828,5 +1828,9 @@ No visible video; canonical silence</source>
     <message><source>Choose an existing compatible target track</source><translation>请选择现有的兼容目标轨道</translation></message>
     <message><source>The patched target track is locked</source><translation>补丁目标轨道已被锁定</translation></message>
     <message><source>Unlock the target track or choose another target</source><translation>请解锁目标轨道或选择其他目标</translation></message>
+    <message><source>The dropped asset has no component for this track type</source><translation>所拖入素材没有此轨道类型对应的分量</translation></message>
+    <message><source>Drop the asset on a compatible video or audio track</source><translation>请将素材拖到兼容的视频或音频轨道</translation></message>
+    <message><source>The placement would overlap existing content</source><translation>放置会与既有内容重叠</translation></message>
+    <message><source>Drop the asset on a blank part of the track</source><translation>请将素材拖到轨道的空白区域</translation></message>
  </context>
 </TS>

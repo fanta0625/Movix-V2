@@ -14,6 +14,7 @@ try:
         QCoreApplication,
         QEvent,
         QEventLoop,
+        QPointF,
         QT_TRANSLATE_NOOP,
         QTimer,
         Qt,
@@ -59,6 +60,9 @@ from movix.app import (
     ExportStartCommandPayload,
     FocusScope,
     MediaImportConfirmation,
+    MediaDragIdentity,
+    MediaDropEvaluation,
+    media_drag_identity,
     MediaRelinkConfirmation,
     MediaReplaceConfirmation,
     MediaStreamReselectConfirmation,
@@ -141,6 +145,7 @@ from .export_panel import ExportPanel
 from .preview_panel import ReferencePreviewPanel
 from .source_monitor_panel import SourceMonitorPanel
 from ._workspace_source import (
+    DropAdmissionToken,
     InsertAdmissionToken,
     OverwriteAdmissionToken,
     _WorkspaceSourceRuntime,
@@ -162,6 +167,7 @@ from ._workspace_program_settings import (
 from ._workspace_layout import _WorkspaceLayout
 from movix.app.workspace_commands import (
     CommandReasonCode,
+    place_payload_from_drop_plan,
     _WorkspaceDiagnosticCorrelation,
     _clip_mute_audio_targets,
     _workspace_caught_error_text,
@@ -521,6 +527,7 @@ class WorkspaceWindow(QMainWindow):
         self._pending_append_tokens: dict[str, object] = {}
         self._pending_insert_tokens: dict[str, object] = {}
         self._pending_overwrite_tokens: dict[str, object] = {}
+        self._pending_drop_tokens: dict[str, object] = {}
         self._build_actions()
         self._welcome_page = _WelcomePage(
             self._actions["new"],
@@ -1592,6 +1599,10 @@ class WorkspaceWindow(QMainWindow):
                     self._pending_append_tokens.pop(tab_id, None)
                     self._pending_insert_tokens.pop(tab_id, None)
                     self._pending_overwrite_tokens.pop(tab_id, None)
+                    self._pending_drop_tokens.pop(tab_id, None)
+                    if runtime.timeline.media_drag_active:
+                        runtime.timeline.cancel_media_drag()
+                        self._set_timeline_escape_shortcut_enabled(True)
                     self._timeline_drag_owner.retire(
                         tab_id=runtime.tab_id,
                         session_id=runtime.session_id,
@@ -1931,6 +1942,56 @@ class WorkspaceWindow(QMainWindow):
             lambda asset_id, owned_runtime=runtime: self._reselect_media_streams(
                 owned_runtime,
                 asset_id,
+            )
+        )
+        media_list = media_panel_runtime.panel.asset_list
+        media_list.drag_started.connect(
+            lambda asset_id, owned_runtime=runtime: self._begin_media_drag(
+                owned_runtime,
+                asset_id,
+            )
+        )
+        media_list.drag_moved.connect(
+            lambda position, owned_runtime=runtime: self._update_media_drag(
+                owned_runtime,
+                position,
+            )
+        )
+        media_list.drag_released.connect(
+            lambda position, owned_runtime=runtime: self._release_media_drag(
+                owned_runtime,
+                position,
+            )
+        )
+        media_list.drag_cancelled.connect(
+            lambda owned_runtime=runtime: self._cancel_media_drag(owned_runtime)
+        )
+        timeline.media_drag_finished.connect(
+            lambda owned_runtime=runtime: self._restore_media_drag_escape_shortcut(
+                owned_runtime
+            )
+        )
+        timeline.media_drop_rejected.connect(
+            lambda blocker, owned_runtime=runtime: self._show_media_drop_rejection(
+                owned_runtime,
+                blocker,
+            )
+        )
+        timeline.media_drop_requested.connect(
+            lambda asset_id, track_id, at, owned_runtime=runtime: (
+                self._dispatch_media_drop(
+                    owned_runtime,
+                    asset_id,
+                    track_id,
+                    at,
+                )
+            )
+        )
+        source_runtime.drop_admission.connect(
+            lambda token, evaluation, owned_runtime=runtime: self._resume_media_drop(
+                owned_runtime,
+                token,
+                evaluation,
             )
         )
         source_panel.append_requested.connect(
@@ -3967,6 +4028,266 @@ class WorkspaceWindow(QMainWindow):
                 tab_id=runtime.tab_id,
                 session_id=runtime.session_id,
             )
+            edit_res = result.project_edit_result
+            next_undo = edit_res.observation.history.next_undo
+            new_clip_ids = (
+                next_undo.impact_summary if next_undo is not None else ()
+            )
+            if new_clip_ids:
+                primary_clip_id = new_clip_ids[0]
+                runtime.timeline._set_selected_clip_id(primary_clip_id)
+                self._command_router.update_interaction(
+                    target=target,
+                    selected_clip_ids=new_clip_ids,
+                    primary_clip_id=primary_clip_id,
+                    focus_scope=FocusScope.TIMELINE,
+                )
+                self._publish_timeline_render(runtime, tab)
+                proj = session.observe().project
+                primary_clip = proj.timeline.get_item(primary_clip_id)
+                if primary_clip is not None:
+                    runtime.timeline.ensure_time_range_visible(
+                        primary_clip.timeline_range
+                    )
+
+            runtime.timeline._focus_input()
+            source_runtime.refresh_project(session.observe().project)
+        return result
+
+    def _media_panel_drag_context(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> MediaDragIdentity | None:
+        """Build the app-owned, session-only drag identity for one Asset."""
+
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or tab.session_id != runtime.session_id:
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+            project = session.observe().project
+        except (RuntimeError, ValueError):
+            return None
+        return media_drag_identity(
+            project,
+            asset_id,
+            tab_id=runtime.tab_id,
+        )
+
+    def _begin_media_drag(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> None:
+        """Arm one Media Panel drag on this tab's live Timeline only."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        context = self._media_panel_drag_context(runtime, asset_id)
+        if context is None:
+            return
+        if runtime.timeline.begin_media_drag(context):
+            runtime.source_runtime.cancel_drop_admission()
+            self._pending_drop_tokens.pop(runtime.tab_id, None)
+            # The titlebar owns a window Escape shortcut; during the external
+            # Media drag the Timeline/list must receive Escape to cancel.
+            self._set_timeline_escape_shortcut_enabled(False)
+
+    def _restore_media_drag_escape_shortcut(self, runtime: _TabRuntime) -> None:
+        if (
+            runtime.timeline.has_active_drag
+            or runtime.timeline.has_active_marker_drag
+            or runtime.timeline.has_active_blade
+        ):
+            return
+        self._set_timeline_escape_shortcut_enabled(True)
+
+    def _update_media_drag(self, runtime: _TabRuntime, position: object) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        point = position if isinstance(position, QPointF) else QPointF(position)
+        runtime.timeline.update_media_drag_global(point)
+
+    def _release_media_drag(self, runtime: _TabRuntime, position: object) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        point = position if isinstance(position, QPointF) else QPointF(position)
+        runtime.timeline.release_media_drag_global(point)
+        self._restore_media_drag_escape_shortcut(runtime)
+
+    def _cancel_media_drag(self, runtime: _TabRuntime) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        runtime.timeline.cancel_media_drag()
+        runtime.source_runtime.cancel_drop_admission()
+        self._pending_drop_tokens.pop(runtime.tab_id, None)
+        self._restore_media_drag_escape_shortcut(runtime)
+
+    def _show_media_drop_rejection(
+        self,
+        runtime: _TabRuntime,
+        blocker: object,
+    ) -> None:
+        """Show the structured reason and recovery for a rejected drop release.
+
+        ``TE-REQ-051``/``TE-SC-022`` and Workspace Lifecycle §28.10 require a
+        rejected direct-manipulation Add to explain the blocking object and its
+        recovery. The blocker vocabulary and its text stay in the single
+        ``movix.app.target_patch`` owner; this only forwards it to the existing
+        Source Monitor patch hint and status bar, exactly like the app-resolved
+        drop blockers.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if not isinstance(blocker, TargetPatchBlocker):
+            return
+        source_runtime = runtime.source_runtime
+        if source_runtime is None:
+            return
+        source_runtime.show_blocker_hint(blocker)
+        self.statusBar().showMessage(
+            runtime.source_panel.blocker_message(blocker),
+            8_000,
+        )
+
+    def _dispatch_media_drop(
+        self,
+        runtime: _TabRuntime,
+        asset_id: object,
+        target_track_id: object,
+        at: object,
+    ) -> WorkspaceCommandResult | None:
+        """Start one async fresh-admission placement for a released drop."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        if not isinstance(asset_id, str) or not isinstance(target_track_id, str):
+            return None
+        if not isinstance(at, Time) or at < Time.zero():
+            return None
+        source_runtime = runtime.source_runtime
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+        # A new request supersedes any earlier in-flight drop admission.
+        source_runtime.cancel_drop_admission()
+        self._pending_drop_tokens.pop(runtime.tab_id, None)
+        token = source_runtime.begin_drop_admission(asset_id, target_track_id, at)
+        if token is None:
+            return None
+        self._pending_drop_tokens[runtime.tab_id] = token
+        return None
+
+    def _resume_media_drop(
+        self,
+        runtime: _TabRuntime,
+        token: object,
+        evaluation: object,
+    ) -> WorkspaceCommandResult | None:
+        """Resume one Media Panel drop after owner-issued fresh evidence returns."""
+
+        if not isinstance(token, DropAdmissionToken):
+            return None
+        expected = self._pending_drop_tokens.get(runtime.tab_id)
+        if expected is None or expected != token:
+            return None
+        self._pending_drop_tokens.pop(runtime.tab_id, None)
+
+        source_runtime = runtime.source_runtime
+        if source_runtime is None or self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if (
+            tab is None
+            or tab.session_id != token.session_id
+            or tab.runtime_id != token.runtime_id
+            or tab.runtime_generation != token.runtime_generation
+            or tab.project_revision != token.project_revision
+        ):
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+            context = session._observe_source_context()
+        except (RuntimeError, ValueError):
+            return None
+        if (
+            context.source_context_id != token.source_context_id
+            or context.source_context_revision != token.source_context_revision
+        ):
+            return None
+        if not isinstance(evaluation, MediaDropEvaluation):
+            return None
+
+        plan = evaluation.plan
+        if plan is None or plan.asset_id != token.asset_id:
+            blocker = (
+                evaluation.blockers[0]
+                if evaluation.blockers
+                else TargetPatchBlocker.build(
+                    TargetPatchBlockerCode.SOURCE_NOT_READY
+                )
+            )
+            source_runtime.show_blocker_hint(blocker)
+            self.statusBar().showMessage(
+                runtime.source_panel.blocker_message(blocker),
+                8_000,
+            )
+            return None
+        if plan.at != token.at or (
+            plan.video_track_id is None and plan.audio_track_id is None
+        ):
+            return None
+
+        payload = place_payload_from_drop_plan(plan)
+
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"place-command-{uuid4().hex}",
+                CommandId.EDIT_PLACE,
+                snapshot.workspace_revision,
+                target=target,
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        if (
+            result.status is CommandResultStatus.EXECUTED
+            and result.project_edit_result is not None
+        ):
             edit_res = result.project_edit_result
             next_undo = edit_res.observation.history.next_undo
             new_clip_ids = (

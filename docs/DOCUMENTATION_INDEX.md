@@ -143,3 +143,5 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [Google Python Style Guide snapshot](references/google-python-style-guide/SOURCE.md) | Python前向风格基线；项目领域约束与既有API优先，不自动引入lint/formatter |
 
 `docs/`按 `product/`、`architecture/`、`adr/`、`core/`、`program/`、`editing/`、`formats/`、`media/`、`export/`、`app/` 与 `references/`组织。仅当历史材料妨碍导航时考虑归档，不为单个功能机械拆分文档。
+
+Media Panel 拖放验收：[基础放置](../test/人工smoke/2026-09-13-media-panel-drop.md)、[原生窗口边界与失败反馈](../test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md)。

@@ -665,10 +665,13 @@ class SourceMonitorPanel(QWidget):
 
     def show_blocker(self, blocker: Any) -> None:
         """Display a structured blocker in the patch hint label."""
-        message, recovery = self._translate_patch_blocker(blocker)
-        text = f"{message} — {recovery}" if recovery else message
-        self._patch_hint_label.setText(text)
+        self._patch_hint_label.setText(self.blocker_message(blocker))
         self._patch_hint_label.setVisible(True)
+
+    def blocker_message(self, blocker: Any) -> str:
+        """Return the localized message and recovery for one structured blocker."""
+        message, recovery = self._translate_patch_blocker(blocker)
+        return f"{message} — {recovery}" if recovery else message
 
     def _translate_patch_blocker(self, blocker: Any) -> tuple[str, str]:
         """Map a structured blocker to localized, non-color feedback (TE-REQ-019)."""
@@ -712,6 +715,14 @@ class SourceMonitorPanel(QWidget):
             "target_locked": (
                 self.tr("The patched target track is locked"),
                 self.tr("Unlock the target track or choose another target"),
+            ),
+            "target_collision": (
+                self.tr("The placement would overlap existing content"),
+                self.tr("Drop the asset on a blank part of the track"),
+            ),
+            "drop_target_incompatible": (
+                self.tr("The dropped asset has no component for this track type"),
+                self.tr("Drop the asset on a compatible video or audio track"),
             ),
         }
         return translations.get(blocker.code, (blocker.message, blocker.recovery))

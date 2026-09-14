@@ -245,6 +245,7 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 ### 8.2 Append、Insert 与 Overwrite
 
 - `TE-REQ-052`：Append 把已 patch 的源分量放到当前 Sequence 节目内容结束时间；尾部 marker 或位于节目 EOS 之后的 playhead 不改变 Append 起点。多条目标轨共同使用同一节目起点。目标轨未准备、锁定、发生 collision 或 source range 非法时整体拒绝。
+- `TE-REQ-052A`：Add 由用户在正式 Media Panel 拖动当前工程已提交 Asset 到可见 Timeline 轨道发起，鼠标落点唯一决定精确帧时间与直接放置分量的目标轨。内容放入该轨合法空白区间；不移动、不覆盖既有 Clip，也不把落点静默改为节目 EOS 或 Program playhead（那是 Append）。该 Asset 的显式 source patch 决定参与分量与各自 stream；伴随分量目标复用唯一 target 解析规则，不按第一轨或 ordinal 猜测，目标不唯一时引导用户在 Source Monitor patch 区域明确选择。source range 与选流按 `TE-REQ-046`/`TE-REQ-047` 消费被拖 Asset。任一参与轨 collision、locked、缺轨/不兼容、范围或 stream 无法证明时整体拒绝且不留下半 pair/半事务；成功时一次原子提交、一个 history entry 并造成 dirty。拖动期间只显示与最终 placement 一致的目标轨/时间/合法反馈，不写 Project/history、不创建临时真实 Clip 或 Track；Esc、拖出、切标签、关闭标签、换源或 renderer 失效可取消且零副作用；跨标签拖放始终拒绝。
 - `TE-REQ-053`：依据已锁定的 `OPEN-031` 方案 B，Insert 在明确 record time 放入 source range；patched 目标轨从 record time 起的后续内容及启用 sync lock 的相关轨道参与同量时间位移，关闭 sync lock 的非 patched 轨道不被暗中移动。所有位移保持精确时间与 linked A/V 语义；任一参与轨道 locked、collision 或无法保持原子关系时整体拒绝。
 - `TE-REQ-054`：Overwrite 在明确 record time 替换 patched 目标轨上与插入范围相交的节目内容，不移动插入范围之后的内容；被覆盖 Clip 的分割/删除结果必须可预见，locked 参与者导致整体拒绝。
 - `TE-REQ-055`：Insert/Overwrite 的 record time 默认可来自 Program playhead，也可以来自后续明确的 record In/Out；Source range 与 Program playhead 始终分离。Source/record 三点、四点未纳入已锁定的 P0 方案 B；将来若引入，仍依赖 `OPEN-030` 的 Monitoring 结论与独立后续要求。
@@ -497,6 +498,7 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-028` P1高级link/group/copy | 重新关联、通用link与group候选、同工程同Sequence copy/paste/duplicate、跨Sequence与跨标签paste | P0默认pair的解除关联已可用；P1的重新关联/通用link只在完整兼容性规则满足时提交。复制明确Clip selection及linked companion；paste使用合法target/playhead，paste/duplicate结果获得新identity且各为一个原子可撤销事务；marker/track/group/effect/跨Sequence不自动复制；跨标签始终拒绝 | `TL-008`、`OPEN-025`、`OPEN-055`、`TE-REQ-087`–`TE-REQ-088` |
 | `TE-SC-029` P2 nesting与multicam | 使用P1多Sequence -> 建nested/compound候选 -> Media准备多机位 -> Program切角与精修 | P2边界按`OPEN-044`保持可审计nesting；Media只准备角度，Timeline/Program拥有切点/精修/历史/输出；未交付前无伪入口 | `SEQ-002`、`MC-001`、`OPEN-044`、`OPEN-046`、`TE-REQ-089` |
 | `TE-SC-030` 单Sequence保存重开 | New选择30/1节目设置 -> 多轨编辑/marker -> Save重开 -> Timeline/Program/Export | 唯一Sequence内容、轨道、marker和设置恢复且三处一致；selection/playhead/scroll/zoom/history/cache不伪装持久 | `SEQ-003`、`SET-003`、`OPEN-039`、`TE-REQ-001`–`TE-REQ-004` |
+| `TE-SC-031` Media Panel 拖放放置 | 新建工程 → 正式 Import → 正式建轨 → 从 Media Panel 拖到指定轨道、非零时间 → 再拖一次制造 collision/locked/缺伴随目标 → Undo/Redo、Save/Reopen | 正式 Media Panel 指针按下并跨控件落到 Timeline，ghost 与最终结果使用同一精确目标轨/时间；linked A/V 单卡语义与 Video primary；合法空白区间 Add 不移动/不覆盖既有内容，落点不静默改为 EOS/playhead；collision、locked、缺轨/不兼容、范围/stream 不可证明、changed/missing 与 stale 整体拒绝或取消且零副作用；一次 history entry、Undo/Redo、Save/Reopen；pending 期间 GUI 响应，取消与迟到 delivery 不污染 observation/pending/selection/playhead/Project；跨标签拒绝与多标签隔离 | `MED-006`、`TL-001`、`TE-REQ-021A`、`TE-REQ-046`–`TE-REQ-052A`、`OPEN-025`、`OPEN-031` |
 
 ## 19. 当前来源冲突与产品缺口
 

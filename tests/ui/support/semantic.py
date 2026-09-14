@@ -242,6 +242,135 @@ class WorkspaceDriver(QtSemanticDriver):
             raise AssertionError("current project page has no Media Panel")
         return MediaPanelDriver(panel, application=self.application)
 
+    def drag_media_asset_to_timeline(
+        self,
+        asset_id: str,
+        global_point: Any,
+    ) -> None:
+        """Press a Media Panel Asset and drop it on a Timeline lane.
+
+        A real Windows drag crosses the Widgets/Qt Quick boundary: the press
+        and the threshold move go to the top-level window that owns the
+        implicit mouse grab, then the pointer is over the Timeline's embedded
+        Qt Quick native child window and that window receives the crossing move
+        and the release. Driving every event at the Media list viewport would
+        pass even when that handoff is broken, so this path is the real user
+        gesture.
+        """
+
+        self.drag_media_asset_over_timeline(asset_id, global_point)
+        self.release_media_drag_at(global_point)
+
+    def drag_media_asset_over_timeline(
+        self,
+        asset_id: str,
+        global_point: Any,
+    ) -> None:
+        """Hold a Media Panel drag with the pointer over the Timeline window."""
+
+        from PySide6.QtCore import QEvent, QPoint, Qt
+        from PySide6.QtWidgets import QApplication
+
+        timeline = self.timeline()
+        if timeline.root._quick_view is None:
+            raise AssertionError("Timeline has no embedded Qt Quick window")
+        start = self.media_panel().row_global_center(asset_id)
+        threshold = QPoint(
+            start.x() + int(QApplication.startDragDistance()) + 8,
+            start.y(),
+        )
+        self._send_window_mouse(
+            self.root,
+            QEvent.Type.MouseButtonPress,
+            start,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+        self.process_events()
+        self._send_window_mouse(
+            self.root,
+            QEvent.Type.MouseMove,
+            threshold,
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+        )
+        self.process_events()
+        self._send_quick_mouse(
+            timeline.root._quick_view,
+            QEvent.Type.MouseMove,
+            global_point,
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+        )
+        self.process_events()
+
+    def release_media_drag_at(self, global_point: Any) -> None:
+        """Release a Media Panel drag held over the Timeline native window."""
+
+        from PySide6.QtCore import QEvent, Qt
+
+        timeline = self.timeline()
+        if timeline.root._quick_view is None:
+            raise AssertionError("Timeline has no embedded Qt Quick window")
+        self._send_quick_mouse(
+            timeline.root._quick_view,
+            QEvent.Type.MouseButtonRelease,
+            global_point,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+        )
+        self.process_events()
+
+    def _send_window_mouse(
+        self,
+        window: Any,
+        kind: Any,
+        global_point: Any,
+        button: Any,
+        buttons: Any,
+    ) -> None:
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        origin = window.windowHandle().mapToGlobal(QPoint(0, 0))
+        local = QPoint(global_point.x(), global_point.y()) - origin
+        event = QMouseEvent(
+            kind,
+            QPointF(local),
+            QPointF(local),
+            QPointF(global_point),
+            button,
+            buttons,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(window.windowHandle(), event)
+
+    def _send_quick_mouse(
+        self,
+        quick: Any,
+        kind: Any,
+        global_point: Any,
+        button: Any,
+        buttons: Any,
+    ) -> None:
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        origin = quick.mapToGlobal(QPoint(0, 0))
+        local = QPoint(global_point.x(), global_point.y()) - origin
+        event = QMouseEvent(
+            kind,
+            QPointF(local),
+            QPointF(local),
+            QPointF(global_point),
+            button,
+            buttons,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(quick, event)
+
     def source_monitor(self) -> SourceMonitorDriver:
         from PySide6.QtWidgets import QWidget
 
@@ -1269,6 +1398,47 @@ class TimelineDriver(QtSemanticDriver):
         if error is not None:
             raise error
 
+    def click_zoom_in(self) -> None:
+        """Zoom in through the real Timeline toolbar button."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(
+            QToolButton,
+            "timeline-zoom-in-button",
+        )
+        if button is None:
+            raise AssertionError("Timeline has no Zoom In button")
+        self._click_widget(button, description="Timeline Zoom In button")
+
+    def click_zoom_out(self) -> None:
+        """Zoom out through the real Timeline toolbar button."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(
+            QToolButton,
+            "timeline-zoom-out-button",
+        )
+        if button is None:
+            raise AssertionError("Timeline has no Zoom Out button")
+        self._click_widget(button, description="Timeline Zoom Out button")
+
+    def scroll_horizontal_steps(self, steps: int) -> None:
+        """Scroll the visible horizontal bar by real single-step key presses."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        bar = self.root._horizontal_scrollbar
+        if not bar.isVisible() or not bar.isEnabled():
+            raise AssertionError("Timeline horizontal scrollbar is not active")
+        bar.setFocus(Qt.FocusReason.OtherFocusReason)
+        key = Qt.Key.Key_Right if steps > 0 else Qt.Key.Key_Left
+        for _ in range(abs(steps)):
+            QTest.keyClick(bar, key)
+            self.process_events()
+
     def click_undo(self) -> None:
         from PySide6.QtWidgets import QToolButton
 
@@ -1471,6 +1641,98 @@ class TimelineDriver(QtSemanticDriver):
         exact = Fraction(str(window_x)).limit_denominator(1_000_000)
         content_x = adapter._marker_content_x_for_window_x(exact, envelope)
         return projection._time_for_content_x(content_x)
+
+    def rendered_tracks(self) -> Any:
+        """Return the immutable rendered track projections."""
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return envelope.snapshot.tracks
+
+    def track_kind(self, index: int) -> str:
+        return str(self.rendered_tracks()[index].track_kind)
+
+    def lane_window_point(self, index: int, time: Any) -> Any:
+        """Return the exact quick-window point for one lane and exact time."""
+
+        from fractions import Fraction
+
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render envelope")
+        track = envelope.snapshot.tracks[index]
+        visual = envelope.viewport_visual
+        window_x = (
+            128
+            + visual.framing_inset_x
+            + Fraction(time.to_fraction()) * projection._pixels_per_second * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+        window_y = (
+            track.geometry.y
+            - visual.pixel_scroll_y
+            + track.geometry.height / 2
+        )
+        return QPointF(float(window_x), float(window_y))
+
+    def global_point_for_window_point(self, point: Any) -> Any:
+        """Map one quick-window point to a global screen point."""
+
+        adapter = self.root
+        container = adapter._container
+        if container is None:
+            raise AssertionError("Timeline has no active render container")
+        widgets_point = adapter._quick_window_to_widgets(point)
+        return container.mapToGlobal(widgets_point.toPoint())
+
+    def lane_global_point(self, index: int, time: Any) -> Any:
+        return self.global_point_for_window_point(
+            self.lane_window_point(index, time)
+        )
+
+    def placement_ghost(self) -> dict[str, Any]:
+        """Return the current placement ghost projection, if any."""
+
+        return dict(self.qml_root.property("placementVisual") or {})
+
+    def media_drag_active(self) -> bool:
+        return bool(self.root.media_drag_active)
+
+    def send_media_drag_leave(self) -> None:
+        """Deliver a real Leave event from the embedded Timeline window."""
+
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QApplication
+
+        quick = self.root._quick_view
+        if quick is None:
+            raise AssertionError("Timeline has no embedded Qt Quick window")
+        QApplication.sendEvent(quick, QEvent(QEvent.Type.Leave))
+        self.process_events()
+
+    def cancel_media_drag_with_escape(self) -> None:
+        """Cancel an active drag with a real Escape key at the embedded window."""
+
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtWidgets import QApplication
+
+        quick = self.root._quick_view
+        if quick is None:
+            raise AssertionError("Timeline has no embedded Qt Quick window")
+        event = QKeyEvent(
+            QEvent.Type.KeyPress,
+            Qt.Key.Key_Escape,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(quick, event)
+        self.process_events()
 
     def click_clip_frame(self, clip_id: str, fraction: float = 0.5) -> None:
         """Click one card interior frame with a real pointer press/release."""
@@ -2722,6 +2984,23 @@ class MediaPanelDriver(QtSemanticDriver):
                 return projection
         raise AssertionError(f"Media Panel has no Asset row {asset_id!r}")
 
+    def row_global_center(self, asset_id: str) -> Any:
+        """Return the global screen center of one Asset row's real geometry."""
+
+        asset_list = self._asset_list()
+        viewport = asset_list.viewport()
+        for index, projection in enumerate(self.root.projections):
+            if projection.asset_id != asset_id:
+                continue
+            item = asset_list.item(index)
+            if item is None:
+                break
+            rect = asset_list.visualItemRect(item)
+            if not rect.isValid():
+                break
+            return viewport.mapToGlobal(rect.center())
+        raise AssertionError(f"Media Panel has no draggable row {asset_id!r}")
+
     def _row_summary(self, asset_id: str) -> Any:
         try:
             projection = self.row(asset_id)
@@ -2843,6 +3122,92 @@ class MediaPanelDriver(QtSemanticDriver):
         self.select_asset(asset_id)
         asset_list = self._asset_list()
         QTest.keyClick(asset_list, Qt.Key.Key_Return)
+        self.process_events()
+
+    def drag_asset_to(self, asset_id: str, global_point: Any) -> None:
+        """Drag one Asset row to a global screen point with real pointer events.
+
+        Qt routes every move/release of a held left button to the widget that
+        received the press, so the Media Panel list keeps receiving them after
+        the pointer leaves its rectangle. The list reports the position, and the
+        Timeline resolves the hit; the test only supplies real coordinates.
+        """
+
+        self.drag_asset_over(asset_id, (global_point,))
+        self.release_asset_drag(global_point)
+
+    def drag_asset_over(
+        self,
+        asset_id: str,
+        global_points: Any,
+    ) -> None:
+        """Press, drag across controls and hold the pointer without releasing."""
+
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+
+        asset_list = self._asset_list()
+        viewport = asset_list.viewport()
+        rect = None
+        for index, projection in enumerate(self.root.projections):
+            if projection.asset_id != asset_id:
+                continue
+            item = asset_list.item(index)
+            if item is not None:
+                rect = asset_list.visualItemRect(item)
+            break
+        if rect is None or not rect.isValid():
+            raise AssertionError(f"Media Panel has no draggable row {asset_id!r}")
+
+        def send_move(local: Any) -> None:
+            event = QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(local),
+                QPointF(viewport.mapToGlobal(local)),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            QApplication.sendEvent(viewport, event)
+
+        start = rect.center()
+        QTest.mousePress(
+            viewport,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            start,
+        )
+        self.process_events()
+        send_move(start + QPoint(QApplication.startDragDistance() + 8, 0))
+        self.process_events()
+        for point in global_points:
+            send_move(viewport.mapFromGlobal(point))
+            self.process_events()
+
+    def release_asset_drag(self, global_point: Any) -> None:
+        """Release a drag started by :meth:`drag_asset_over`."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        viewport = self._asset_list().viewport()
+        QTest.mouseRelease(
+            viewport,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            viewport.mapFromGlobal(global_point),
+        )
+        self.process_events()
+
+    def cancel_asset_drag(self) -> None:
+        """Cancel an active Media Panel drag with a real Escape key press."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyClick(self._asset_list(), Qt.Key.Key_Escape)
         self.process_events()
 
 

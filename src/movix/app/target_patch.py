@@ -32,7 +32,16 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable
 
-from movix.core import TimeRange, TrackKind
+from movix.core import (
+    Asset,
+    AudioStream,
+    CoreError,
+    Project,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoStream,
+)
 
 
 def _opaque_id(value: object, name: str) -> str:
@@ -336,6 +345,8 @@ class TargetPatchBlockerCode(str, Enum):
     NO_COMPATIBLE_TARGET = "no_compatible_target"
     TARGET_NOT_FOUND = "target_not_found"
     TARGET_LOCKED = "target_locked"
+    TARGET_COLLISION = "target_collision"
+    DROP_TARGET_INCOMPATIBLE = "drop_target_incompatible"
 
 
 _BLOCKER_MESSAGES: dict[TargetPatchBlockerCode, tuple[str, str]] = {
@@ -378,6 +389,14 @@ _BLOCKER_MESSAGES: dict[TargetPatchBlockerCode, tuple[str, str]] = {
     TargetPatchBlockerCode.TARGET_LOCKED: (
         "The patched target track is locked",
         "Unlock the target track or choose another target",
+    ),
+    TargetPatchBlockerCode.TARGET_COLLISION: (
+        "The placement would overlap existing content",
+        "Drop the asset on a blank part of the track",
+    ),
+    TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE: (
+        "The dropped asset has no component for this track type",
+        "Drop the asset on a compatible video or audio track",
     ),
 }
 
@@ -926,7 +945,323 @@ class TargetPatchSession:
         return self.default_target_for(component, track_views)
 
 
+@dataclass(frozen=True, slots=True)
+class MediaDropPlan:
+    """Resolved direct-manipulation placement for one dragged Asset.
+
+    The user's drop lane fixes the directly placed component's target track; the
+    companion component (if any) is resolved through the single
+    ``TargetPatchSession.default_target_for`` owner, never by ordinal or by
+    guessing the first compatible track.
+    """
+
+    asset_id: str
+    source_range: TimeRange
+    at: Time
+    video_track_id: str | None = None
+    video_stream_id: str | None = None
+    audio_track_id: str | None = None
+    audio_stream_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _opaque_id(self.asset_id, "asset_id")
+        if not isinstance(self.source_range, TimeRange):
+            raise TypeError("source_range must be a TimeRange")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+        if self.at < Time.zero():
+            raise ValueError("at must be non-negative")
+        for name in (
+            "video_track_id",
+            "video_stream_id",
+            "audio_track_id",
+            "audio_stream_id",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                _opaque_id(value, name)
+        if self.video_track_id is None and self.audio_track_id is None:
+            raise ValueError("MediaDropPlan requires a video or audio component")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaDropEvaluation:
+    """Immutable result of resolving one Media Panel drop against the session."""
+
+    asset_id: str
+    plan: MediaDropPlan | None
+    blockers: tuple[TargetPatchBlocker, ...]
+
+    def __post_init__(self) -> None:
+        _opaque_id(self.asset_id, "asset_id")
+        if self.plan is not None and not isinstance(self.plan, MediaDropPlan):
+            raise TypeError("plan must be a MediaDropPlan or None")
+        if not isinstance(self.blockers, tuple):
+            raise TypeError("blockers must be a tuple")
+        if self.plan is not None and self.blockers:
+            raise ValueError("a ready drop plan must not carry blockers")
+
+    @property
+    def is_ready(self) -> bool:
+        return self.plan is not None
+
+    def has_blocker(self, code: TargetPatchBlockerCode) -> bool:
+        return any(item.code is code for item in self.blockers)
+
+
+def resolve_media_drop_plan(
+    *,
+    availability: SourceAvailability,
+    session: TargetPatchSession,
+    tracks: Iterable[TargetTrackView],
+    target_track_id: str,
+    at: Time,
+) -> MediaDropEvaluation:
+    """Resolve one direct-manipulation Media Panel drop into a placement plan.
+
+    ``TE-REQ-021A``/``TE-REQ-046``-``TE-REQ-051`` and ``MA-SC-026``: the source
+    side still owns which confirmed components participate and the single
+    explainable source range; this resolver only decides the target tracks and
+    reports structured, recoverable blockers. A drop that leaves no usable
+    component for the lane, collides, targets a locked or missing track, cannot
+    resolve a unique companion target, or has no provable range is rejected as a
+    whole; nothing is placed, moved, or overwritten.
+    """
+    if not isinstance(availability, SourceAvailability):
+        raise TypeError("availability must be a SourceAvailability")
+    if not isinstance(session, TargetPatchSession):
+        raise TypeError("session must be a TargetPatchSession")
+    _opaque_id(target_track_id, "target_track_id")
+    if not isinstance(at, Time):
+        raise TypeError("at must be a Time")
+    if at < Time.zero():
+        raise ValueError("at must be non-negative")
+
+    track_views = tuple(tracks)
+    track_by_id = {item.track_id: item for item in track_views}
+    asset_id = availability.asset_id
+    blockers: list[TargetPatchBlocker] = []
+
+    def add(code: TargetPatchBlockerCode, component=None, track_id=None) -> None:
+        if any(item.code is code and item.component is component for item in blockers):
+            return
+        blockers.append(
+            TargetPatchBlocker.build(code, component=component, track_id=track_id)
+        )
+
+    participants: list[SourceComponent] = []
+    # Mirror the single source-side participation rule: an explicit patch set
+    # narrows participation to its enabled components; with no explicit patch a
+    # unique unambiguous component pair participates per ``TE-REQ-021A``.
+    explicit_patches = any(
+        session.patch(asset_id, component.component) is not None
+        for component in availability.components
+    )
+    for component in availability.components:
+        patch = session.patch(asset_id, component.component)
+        if explicit_patches and (patch is None or not patch.enabled):
+            continue
+        if component.is_ambiguous:
+            add(TargetPatchBlockerCode.STREAM_AMBIGUOUS, component.component)
+            continue
+        if component.resolved_stream_id is None:
+            add(TargetPatchBlockerCode.COMPONENT_UNAVAILABLE, component.component)
+            continue
+        if not component.ready:
+            add(TargetPatchBlockerCode.SOURCE_NOT_READY, component.component)
+            continue
+        participants.append(component)
+
+    drop_track = track_by_id.get(target_track_id)
+    if drop_track is None:
+        add(TargetPatchBlockerCode.TARGET_NOT_FOUND, track_id=target_track_id)
+    elif drop_track.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
+        add(TargetPatchBlockerCode.NO_COMPATIBLE_TARGET)
+
+    primary: SourceComponent | None = None
+    companion: SourceComponent | None = None
+    if drop_track is not None and drop_track.kind in (
+        TrackKind.VIDEO,
+        TrackKind.AUDIO,
+    ):
+        primary_kind = (
+            PatchComponent.VIDEO
+            if drop_track.kind is TrackKind.VIDEO
+            else PatchComponent.AUDIO
+        )
+        companion_kind = (
+            PatchComponent.AUDIO
+            if primary_kind is PatchComponent.VIDEO
+            else PatchComponent.VIDEO
+        )
+        primary = next(
+            (item for item in participants if item.component is primary_kind),
+            None,
+        )
+        companion = next(
+            (item for item in participants if item.component is companion_kind),
+            None,
+        )
+        if primary is None:
+            add(TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE)
+        elif drop_track.locked:
+            add(
+                TargetPatchBlockerCode.TARGET_LOCKED,
+                primary_kind,
+                track_id=drop_track.track_id,
+            )
+
+    companion_target_id: str | None = None
+    if companion is not None:
+        compatible = tuple(
+            item for item in track_views if item.kind is companion.component.track_kind
+        )
+        if not compatible:
+            add(TargetPatchBlockerCode.NO_COMPATIBLE_TARGET, companion.component)
+        else:
+            companion_target_id = session.default_target_for(
+                companion.component, compatible
+            )
+            if companion_target_id is None:
+                add(TargetPatchBlockerCode.PATCH_TARGET_MISSING, companion.component)
+
+    source_range = availability.effective_range
+    if source_range is None:
+        add(TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE)
+
+    if blockers or primary is None:
+        return MediaDropEvaluation(
+            asset_id=asset_id,
+            plan=None,
+            blockers=tuple(blockers),
+        )
+
+    video_track_id = None
+    video_stream_id = None
+    audio_track_id = None
+    audio_stream_id = None
+    if drop_track is not None and primary.component is PatchComponent.VIDEO:
+        video_track_id = drop_track.track_id
+        video_stream_id = primary.resolved_stream_id
+        if companion is not None:
+            audio_track_id = companion_target_id
+            audio_stream_id = companion.resolved_stream_id
+    elif drop_track is not None:
+        audio_track_id = drop_track.track_id
+        audio_stream_id = primary.resolved_stream_id
+        if companion is not None:
+            video_track_id = companion_target_id
+            video_stream_id = companion.resolved_stream_id
+
+    plan = MediaDropPlan(
+        asset_id=asset_id,
+        source_range=source_range,
+        at=at,
+        video_track_id=video_track_id,
+        video_stream_id=video_stream_id,
+        audio_track_id=audio_track_id,
+        audio_stream_id=audio_stream_id,
+    )
+    return MediaDropEvaluation(asset_id=asset_id, plan=plan, blockers=())
+
+
+@dataclass(frozen=True, slots=True)
+class MediaDragIdentity:
+    """App-owned identity of one Asset being dragged from the Media Panel.
+
+    It carries only the facts the Timeline needs to draw an honest ghost (which
+    confirmed component kinds exist and how long the provable source range is);
+    it never decides placement, target track, source range, or A/V pairing.
+    """
+
+    tab_id: str
+    asset_id: str
+    label: str
+    has_video: bool
+    has_audio: bool
+    duration: Time | None
+
+    def __post_init__(self) -> None:
+        for name in ("tab_id", "asset_id", "label"):
+            _opaque_id(getattr(self, name), name)
+        if self.duration is not None and not isinstance(self.duration, Time):
+            raise TypeError("duration must be a Time or None")
+        if not self.has_video and not self.has_audio:
+            raise ValueError(
+                "a Media drag identity needs at least one confirmed component"
+            )
+
+
+def media_drag_identity(
+    project: Project,
+    asset_id: str,
+    *,
+    tab_id: str,
+) -> MediaDragIdentity | None:
+    """Build the drag identity for one committed Asset, or ``None``.
+
+    ``None`` means the Asset does not exist in this Project or has no confirmed
+    component to place; the caller must then not start a drag.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    _opaque_id(asset_id, "asset_id")
+    _opaque_id(tab_id, "tab_id")
+    try:
+        asset = project.get_asset(asset_id)
+    except (KeyError, ValueError, CoreError):
+        return None
+    if not isinstance(asset, Asset):
+        return None
+    confirmed = tuple(
+        stream
+        for stream in asset.streams
+        if stream.id in asset.confirmed_stream_ids
+    )
+    has_video = any(isinstance(stream, VideoStream) for stream in confirmed)
+    has_audio = any(isinstance(stream, AudioStream) for stream in confirmed)
+    if not has_video and not has_audio:
+        return None
+    return MediaDragIdentity(
+        tab_id=tab_id,
+        asset_id=asset.id,
+        label=asset.name,
+        has_video=has_video,
+        has_audio=has_audio,
+        duration=_confirmed_common_duration(confirmed),
+    )
+
+
+def _confirmed_common_duration(
+    streams: tuple[object, ...],
+) -> Time | None:
+    """Return the provable common presentation duration, if any.
+
+    Mirrors ``TE-REQ-047``: only the single common range of the confirmed
+    components is usable; disjoint or unknown ranges never guess a duration.
+    """
+
+    ranges: list[TimeRange] = []
+    for stream in streams:
+        duration = getattr(stream, "duration", None)
+        offset = getattr(stream, "presentation_offset", None)
+        if not isinstance(duration, Time) or not isinstance(offset, Time):
+            continue
+        ranges.append(TimeRange.from_start_end(offset, offset + duration))
+    if not ranges:
+        return None
+    start = max(item.start for item in ranges)
+    end = min(item.end for item in ranges)
+    if end <= start:
+        return None
+    return end - start
+
+
 __all__ = [
+    "MediaDragIdentity",
+    "MediaDropEvaluation",
+    "MediaDropPlan",
     "PatchComponent",
     "SourceAvailability",
     "SourceComponent",
@@ -937,4 +1272,6 @@ __all__ = [
     "TargetPatchSession",
     "TargetTrackView",
     "TrackTargetState",
+    "media_drag_identity",
+    "resolve_media_drop_plan",
 ]

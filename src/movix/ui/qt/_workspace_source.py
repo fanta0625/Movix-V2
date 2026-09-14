@@ -48,13 +48,16 @@ from movix.app.source_range import (
     SourceRangeSession,
 )
 from movix.app.target_patch import (
+    MediaDropEvaluation,
     PatchComponent,
     SourceAvailability,
     SourceComponent,
     TargetPatchBlocker,
+    TargetPatchBlockerCode,
     TargetPatchEvaluation,
     TargetPatchSession,
     TargetTrackView,
+    resolve_media_drop_plan,
 )
 from movix.core import (
     Asset,
@@ -101,6 +104,7 @@ class _SourceObservationSignals(QObject):
     insert_delivery = Signal(object, int)
     insert_admission = Signal(object, object)
     overwrite_delivery = Signal(object, int)
+    drop_delivery = Signal(object, int)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +149,27 @@ class OverwriteAdmissionToken:
     source_context_id: str
     source_context_revision: int
     record_time: Time
+
+
+@dataclass(frozen=True, slots=True)
+class DropAdmissionToken:
+    """Frozen correlation for one direct-manipulation Media Panel drop.
+
+    Unlike Append/Insert/Overwrite, the dragged Asset is the Media Panel
+    selection and may differ from the current Source Monitor Asset, so the
+    token freezes that exact Asset plus the drop lane and normalized time.
+    """
+
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    asset_id: str
+    project_revision: int
+    source_context_id: str
+    source_context_revision: int
+    target_track_id: str
+    at: Time
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,6 +378,7 @@ class _WorkspaceSourceRuntime(QObject):
     append_admission = Signal(object, object)
     insert_admission = Signal(object, object)
     overwrite_admission = Signal(object, object)
+    drop_admission = Signal(object, object)
 
     def __init__(
         self,
@@ -403,6 +429,10 @@ class _WorkspaceSourceRuntime(QObject):
             self._accept_overwrite_delivery,
             Qt.ConnectionType.QueuedConnection,
         )
+        self._signals.drop_delivery.connect(
+            self._accept_drop_delivery,
+            Qt.ConnectionType.QueuedConnection,
+        )
         self._observation_generation = 0
         self._observation_subscription: MediaObservationBatchSubscription | None = None
         self._current_observation: AssetMediaObservation | None = None
@@ -417,6 +447,9 @@ class _WorkspaceSourceRuntime(QObject):
         self._overwrite_admission_token: OverwriteAdmissionToken | None = None
         self._overwrite_admission_generation = 0
         self._overwrite_subscription: MediaObservationBatchSubscription | None = None
+        self._drop_admission_token: DropAdmissionToken | None = None
+        self._drop_admission_generation = 0
+        self._drop_subscription: MediaObservationBatchSubscription | None = None
 
         self._current_asset: Asset | None = None
         self._current_stream: VideoStream | AudioStream | None = None
@@ -487,6 +520,7 @@ class _WorkspaceSourceRuntime(QObject):
         self.cancel_append_admission()
         self.cancel_insert_admission()
         self.cancel_overwrite_admission()
+        self.cancel_drop_admission()
         self._current_asset = asset
         self._current_stream = stream
         self._cancel_all_decode_tasks()
@@ -723,12 +757,18 @@ class _WorkspaceSourceRuntime(QObject):
             )
         return tuple(views)
 
-    def _build_availability(self, asset: Asset) -> SourceAvailability:
+    def _build_availability(
+        self,
+        asset: Asset,
+        *,
+        ready: bool | None = None,
+    ) -> SourceAvailability:
         status = self._evaluate_media_status(asset)
-        ready = status in {
-            SourceMediaStatus.MATCH,
-            SourceMediaStatus.UNVERIFIED,
-        }
+        if ready is None:
+            ready = status in {
+                SourceMediaStatus.MATCH,
+                SourceMediaStatus.UNVERIFIED,
+            }
         confirmed = tuple(
             stream
             for stream in asset.streams
@@ -736,8 +776,14 @@ class _WorkspaceSourceRuntime(QObject):
         )
         videos = tuple(s for s in confirmed if isinstance(s, VideoStream))
         audios = tuple(s for s in confirmed if isinstance(s, AudioStream))
+        is_current_asset = (
+            self._current_asset is not None
+            and self._current_asset.id == asset.id
+        )
         current_id = (
-            self._current_stream.id if self._current_stream is not None else None
+            self._current_stream.id
+            if is_current_asset and self._current_stream is not None
+            else None
         )
 
         components: list[SourceComponent] = []
@@ -809,12 +855,22 @@ class _WorkspaceSourceRuntime(QObject):
                 calc_streams = tuple(s for s in (videos + audios))
 
         active_source_range = None
-        if self._current_stream is not None:
+        if is_current_asset and self._current_stream is not None:
             stored = self._range_session.get_range(asset.id, self._current_stream.id)
             if stored is not None and stored.is_set:
                 active_source_range = stored.time_range
+        if not is_current_asset and active_source_range is None:
+            # A dragged Asset may carry an explicit In/Out range set while it was
+            # the loaded Source; read it per Asset without changing the current
+            # Source behaviour above.
+            for stream in confirmed:
+                stored = self._range_session.get_range(asset.id, stream.id)
+                if stored is not None and stored.is_set:
+                    active_source_range = stored.time_range
+                    break
         if (
-            active_source_range is None
+            is_current_asset
+            and active_source_range is None
             and self._adapter._current_range is not None
             and self._adapter._current_range.is_set
         ):
@@ -830,6 +886,22 @@ class _WorkspaceSourceRuntime(QObject):
 
     def _evaluate_media_status(self, asset: Asset) -> str:
         """Evaluate observation against project expected baseline for asset."""
+        return self._media_status_for(
+            asset,
+            observation=self._current_observation,
+            failure=self._current_observation_failure,
+            checking=self._current_observation_checking,
+        )
+
+    def _media_status_for(
+        self,
+        asset: Asset,
+        *,
+        observation: object,
+        failure: object,
+        checking: bool,
+    ) -> str:
+        """Evaluate one explicit observation against the Asset baseline."""
         # Check stream binding existence
         confirmed = [
             s for s in asset.streams if s.id in asset.confirmed_stream_ids
@@ -850,10 +922,10 @@ class _WorkspaceSourceRuntime(QObject):
 
         token, _, _ = _status_for_asset(
             asset,
-            observation=self._current_observation,
-            failure=self._current_observation_failure,
+            observation=observation,
+            failure=failure,
             cancelled=False,
-            checking=self._current_observation_checking,
+            checking=checking,
         )
         if token == "checking":
             return SourceMediaStatus.EMPTY
@@ -1176,6 +1248,168 @@ class _WorkspaceSourceRuntime(QObject):
         evaluation = self.evaluate_target_patch()
         self.overwrite_admission.emit(token, evaluation)
 
+    def begin_drop_admission(
+        self,
+        asset_id: str,
+        target_track_id: str,
+        at: Time,
+    ) -> DropAdmissionToken | None:
+        """Start the async fresh owner-issued admission probe for one drop.
+
+        The dragged Asset may differ from the current Source Monitor Asset, so
+        the probe never writes the Source Monitor observation; it resolves the
+        drop plan from its own delivery and keeps the GUI thread free.
+        """
+        if self._closed:
+            return None
+        asset = self._project.get_asset(asset_id)
+        if asset is None:
+            return None
+
+        context = self._session._observe_source_context()
+        session_observation = self._session.observe()
+        token = DropAdmissionToken(
+            tab_id=self.tab_id,
+            session_id=self.session_id,
+            runtime_id=self.runtime_id,
+            runtime_generation=self.runtime_generation,
+            asset_id=asset.id,
+            project_revision=(
+                session_observation.editing.version.project_revision
+            ),
+            source_context_id=context.source_context_id,
+            source_context_revision=context.source_context_revision,
+            target_track_id=target_track_id,
+            at=at,
+        )
+        self._drop_admission_token = token
+        self._drop_admission_generation += 1
+        generation = self._drop_admission_generation
+
+        target = asset.semantic_media_target
+        subscribed = False
+        if isinstance(target, LocalSemanticMediaTarget):
+            if local_media_path_from_target(target).is_file():
+                batch_req = self._observation_batch_request(asset, target)
+                try:
+                    subscription = self._observation_owner.subscribe_batch(
+                        batch_req,
+                        lambda delivery, g=generation: (
+                            self._signals.drop_delivery.emit(delivery, g)
+                        ),
+                    )
+                    self._drop_subscription = subscription
+                    subscribed = True
+                except Exception:
+                    subscribed = False
+        if not subscribed:
+            self._resolve_drop_admission()
+        return token
+
+    def cancel_drop_admission(self) -> None:
+        """Invalidate and cancel the pending drop admission for this tab."""
+        if self._drop_admission_token is None and self._drop_subscription is None:
+            return
+        self._drop_admission_generation += 1
+        self._drop_admission_token = None
+        self._cancel_drop_subscription()
+
+    def _cancel_drop_subscription(self) -> None:
+        subscription = self._drop_subscription
+        self._drop_subscription = None
+        if subscription is None:
+            return
+        try:
+            self._observation_owner.mark_batch_stale(subscription)
+            self._observation_owner.cancel_batch(subscription)
+        except Exception:
+            pass
+
+    def drop_admission_is_pending(self) -> bool:
+        return self._drop_admission_token is not None
+
+    def _resolve_drop_admission(
+        self,
+        *,
+        observation: object | None = None,
+        failure: object | None = None,
+    ) -> None:
+        """Resolve the live drop token into one placement evaluation."""
+        token = self._drop_admission_token
+        if token is None:
+            return
+        self._drop_admission_token = None
+        self._cancel_drop_subscription()
+        asset = self._project.get_asset(token.asset_id)
+        if asset is None:
+            self.drop_admission.emit(
+                token,
+                MediaDropEvaluation(
+                    asset_id=token.asset_id,
+                    plan=None,
+                    blockers=(
+                        TargetPatchBlocker.build(
+                            TargetPatchBlockerCode.SOURCE_NOT_READY
+                        ),
+                    ),
+                ),
+            )
+            return
+        status = self._media_status_for(
+            asset,
+            observation=observation,
+            failure=failure,
+            checking=False,
+        )
+        ready = status in {
+            SourceMediaStatus.MATCH,
+            SourceMediaStatus.UNVERIFIED,
+        }
+        availability = self._build_availability(asset, ready=ready)
+        evaluation = resolve_media_drop_plan(
+            availability=availability,
+            session=self._target_patch,
+            tracks=self._target_track_views(),
+            target_track_id=token.target_track_id,
+            at=token.at,
+        )
+        self.drop_admission.emit(token, evaluation)
+
+    def _accept_drop_delivery(self, delivery: object, generation: int) -> None:
+        """Resume one drop admission from its own queued owner delivery."""
+        token = self._drop_admission_token
+        if self._closed or token is None:
+            return
+        if generation != self._drop_admission_generation:
+            return
+        if not isinstance(delivery, MediaObservationBatchDelivery):
+            return
+        if delivery.lifecycle not in (
+            MediaObservationLifecycle.READY,
+            MediaObservationLifecycle.FAILED,
+        ):
+            return
+        if (
+            token.tab_id != self.tab_id
+            or token.session_id != self.session_id
+            or token.runtime_id != self.runtime_id
+            or token.runtime_generation != self.runtime_generation
+        ):
+            return
+        member = next(
+            (
+                item
+                for item in delivery.members
+                if item.request.asset_id == token.asset_id
+            ),
+            None,
+        )
+        observation = None if member is None else member.result
+        failure = None if member is None else member.failure
+        self._resolve_drop_admission(
+            observation=observation,
+            failure=failure,
+        )
 
     def _request_observation(self, asset: Asset) -> bool:
         """Subscribe to owner-issued observation; returns whether I/O started."""
@@ -1559,6 +1793,7 @@ class _WorkspaceSourceRuntime(QObject):
             self.cancel_append_admission()
             self.cancel_insert_admission()
             self.cancel_overwrite_admission()
+            self.cancel_drop_admission()
             self._adapter.handle_tab_switch_away()
 
     def handle_tab_switch_back(self) -> None:
@@ -1585,6 +1820,9 @@ class _WorkspaceSourceRuntime(QObject):
         self._overwrite_admission_generation += 1
         self._overwrite_admission_token = None
         self._cancel_overwrite_subscription()
+        self._drop_admission_generation += 1
+        self._drop_admission_token = None
+        self._cancel_drop_subscription()
         if self._observation_subscription is not None:
             try:
                 self._observation_owner.mark_batch_stale(

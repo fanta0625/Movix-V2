@@ -39,6 +39,11 @@ except ModuleNotFoundError as error:
 from shiboken6 import isValid
 
 from movix.app import CommandId
+from movix.app.target_patch import (
+    MediaDragIdentity,
+    TargetPatchBlocker,
+    TargetPatchBlockerCode,
+)
 from movix.core import Time, TimeRange
 from movix.ui import (
     MoveClipIntent,
@@ -267,6 +272,20 @@ class _PendingBlade:
 
 
 @dataclass(frozen=True, slots=True)
+class _MediaDropPlacement:
+    """One exact, normalized drop placement resolved from a pointer position."""
+
+    asset_id: str
+    track_id: str
+    track_kind: str
+    at: Time
+    track_y: Fraction
+    track_height: Fraction
+    valid: bool
+    blocker_code: TargetPatchBlockerCode | None
+
+
+@dataclass(frozen=True, slots=True)
 class _BladeSplitRequest:
     """One typed razor result with its frozen press correlation."""
 
@@ -436,6 +455,9 @@ class _TimelineQuickAdapter(QWidget):
     slip_intent_created = Signal(object)
     slide_intent_created = Signal(object)
     split_intent_created = Signal(object)
+    media_drop_requested = Signal(object, object, object)
+    media_drop_rejected = Signal(object)
+    media_drag_finished = Signal()
     blade_enabled_changed = Signal(bool)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
@@ -503,6 +525,9 @@ class _TimelineQuickAdapter(QWidget):
         self._selected_clip_id: str | None = None
         self._selected_clip_ids: tuple[str, ...] = ()
         self._left_press_handled = False
+        self._media_drag_context: MediaDragIdentity | None = None
+        self._media_drop_visual: dict[str, object] | None = None
+        self._media_drop_placement: _MediaDropPlacement | None = None
         self._shared_seam_entry: _SharedSeamEntry | None = None
         self._last_hit_window_x: Fraction | None = None
         self._hover_hit: _PointerHit | None = None
@@ -1227,6 +1252,304 @@ class _TimelineQuickAdapter(QWidget):
 
         self._cancel_pending_blade()
         self._cancel_pointer_interaction()
+
+    @property
+    def media_drag_active(self) -> bool:
+        return self._media_drag_context is not None
+
+    def media_drop_preview(self) -> dict[str, object] | None:
+        """Return the current immutable placement ghost, if any."""
+
+        if self._media_drop_visual is None:
+            return None
+        return dict(self._media_drop_visual)
+
+    def begin_media_drag(self, context: MediaDragIdentity) -> bool:
+        """Arm one Media Panel drag for this exact tab and live envelope."""
+
+        if not isinstance(context, MediaDragIdentity):
+            raise TypeError("context must be a MediaDragIdentity")
+        envelope = self._accepted_render_envelope
+        if self._closed or envelope is None or envelope.tab_id != context.tab_id:
+            return False
+        if self._pointer_state is not None or self._left_press_handled:
+            self._cancel_pointer_interaction()
+        self._media_drag_context = context
+        self._media_drop_placement = None
+        self._publish_media_drop_visual(None)
+        self._set_pointer_cursor(Qt.CursorShape.DragCopyCursor)
+        return True
+
+    def update_media_drag_global(self, global_position: QPointF) -> bool:
+        """Publish the exact hover placement for one global pointer position."""
+
+        if self._media_drag_context is None:
+            return False
+        placement = self._resolve_media_drop_placement(global_position)
+        self._media_drop_placement = placement
+        self._publish_media_drop_visual(placement)
+        return placement is not None
+
+    def update_media_drag_window(self, window_position: QPointF) -> bool:
+        """Publish the hover placement for a point in this leaf's coordinates.
+
+        The Media Panel starts the drag, but once the held pointer crosses into
+        the embedded Qt Quick native child window this leaf receives the real
+        moves. Both sources resolve to the same immutable placement, so the
+        ghost and the commit never depend on which widget owns the pointer.
+        """
+
+        if self._media_drag_context is None:
+            return False
+        placement = self._resolve_media_drop_placement_at_window(window_position)
+        self._media_drop_placement = placement
+        self._publish_media_drop_visual(placement)
+        return placement is not None
+
+    def release_media_drag_global(self, global_position: QPointF) -> bool:
+        """Commit the one exact placement and clear the ghost.
+
+        Returns whether a typed drop intent was delivered. An unusable lane,
+        incompatible component, locked target or collision delivers nothing;
+        the owner still makes the final atomic decision.
+        """
+
+        context = self._media_drag_context
+        if context is None:
+            return False
+        placement = self._resolve_media_drop_placement(global_position)
+        return self._commit_media_drag(context, placement)
+
+    def release_media_drag_window(self, window_position: QPointF) -> bool:
+        """Commit the one exact placement from this leaf's own pointer release."""
+
+        context = self._media_drag_context
+        if context is None:
+            return False
+        placement = self._resolve_media_drop_placement_at_window(window_position)
+        return self._commit_media_drag(context, placement)
+
+    def _commit_media_drag(
+        self,
+        context: MediaDragIdentity,
+        placement: _MediaDropPlacement | None,
+    ) -> bool:
+        """Commit exactly one drop for this drag and invalidate its context."""
+
+        self._cancel_media_drag()
+        if placement is None:
+            return False
+        if not placement.valid:
+            if placement.blocker_code is not None:
+                self.media_drop_rejected.emit(
+                    TargetPatchBlocker.build(
+                        placement.blocker_code,
+                        track_id=placement.track_id,
+                    )
+                )
+            return False
+        self.media_drop_requested.emit(
+            context.asset_id,
+            placement.track_id,
+            placement.at,
+        )
+        return True
+
+    def cancel_media_drag(self) -> None:
+        """Cancel the drag session, its ghost and its context."""
+
+        self._cancel_media_drag()
+
+    def _cancel_media_drag(self) -> None:
+        if self._media_drag_context is None and self._media_drop_visual is None:
+            return
+        was_active = self._media_drag_context is not None
+        self._media_drag_context = None
+        self._media_drop_placement = None
+        self._publish_media_drop_visual(None)
+        self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        if was_active:
+            self.media_drag_finished.emit()
+
+    def _global_to_quick_window(self, global_position: QPointF) -> QPointF | None:
+        quick_view = self._quick_view
+        if quick_view is None:
+            return None
+        try:
+            origin = quick_view.mapToGlobal(QPoint(0, 0))
+        except RuntimeError:
+            return None
+        return QPointF(
+            global_position.x() - origin.x(),
+            global_position.y() - origin.y(),
+        )
+
+    def _resolve_media_drop_placement(
+        self,
+        global_position: QPointF,
+    ) -> _MediaDropPlacement | None:
+        if not isinstance(global_position, QPointF):
+            global_position = _as_qpointf(global_position)
+        try:
+            inside = self.rect().contains(
+                self.mapFromGlobal(global_position.toPoint())
+            )
+        except RuntimeError:
+            return None
+        if not inside:
+            return None
+        window = self._global_to_quick_window(global_position)
+        if window is None:
+            return None
+        return self._resolve_media_drop_placement_at_window(window)
+
+    def _resolve_media_drop_placement_at_window(
+        self,
+        window_position: QPointF,
+    ) -> _MediaDropPlacement | None:
+        context = self._media_drag_context
+        envelope = self._accepted_render_envelope
+        projection = self._render_owner.projection
+        if context is None or envelope is None or projection is None:
+            return None
+        if not isinstance(window_position, QPointF):
+            window_position = _as_qpointf(window_position)
+        quick_view = self._quick_view
+        if quick_view is None:
+            return None
+        try:
+            size = quick_view.size()
+        except RuntimeError:
+            return None
+        window_x = _fraction_from_float(window_position.x())
+        window_y = _fraction_from_float(window_position.y())
+        if not (
+            Fraction(0) <= window_x <= size.width()
+            and Fraction(0) <= window_y <= size.height()
+        ):
+            return None
+        track_id = self._target_track_at(window_position, envelope)
+        if track_id is None:
+            return None
+        track = next(
+            (
+                item
+                for item in envelope.snapshot.tracks
+                if self._track_track_id(envelope, item) == track_id
+            ),
+            None,
+        )
+        if track is None:
+            return None
+        content_x = self._marker_content_x_for_window_x(
+            window_x,
+            envelope,
+        )
+        at = projection._time_for_content_x(content_x)
+        valid, blocker = self._media_drop_legality(
+            context,
+            track,
+            envelope,
+            at,
+            projection,
+        )
+        return _MediaDropPlacement(
+            asset_id=context.asset_id,
+            track_id=track_id,
+            track_kind=track.track_kind,
+            at=at,
+            track_y=track.geometry.y,
+            track_height=track.geometry.height,
+            valid=valid,
+            blocker_code=blocker,
+        )
+
+    def _media_drop_legality(
+        self,
+        context: MediaDragIdentity,
+        track: _TimelineRenderTrack,
+        envelope: _TimelineRenderEnvelope,
+        at: Time,
+        projection: object,
+    ) -> tuple[bool, TargetPatchBlockerCode | None]:
+        """Project honest hover legality; the owner still decides the commit."""
+
+        compatible = (
+            context.has_video and track.track_kind == "video"
+        ) or (context.has_audio and track.track_kind == "audio")
+        if not compatible:
+            return False, TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
+        if track.locked:
+            return False, TargetPatchBlockerCode.TARGET_LOCKED
+        pixels_per_second = projection._pixels_per_second
+        start_x = at.to_fraction() * pixels_per_second
+        duration = context.duration
+        end_x = (
+            start_x + 1
+            if duration is None or duration <= Time.zero()
+            else (at + duration).to_fraction() * pixels_per_second
+        )
+        for card in envelope.snapshot.cards:
+            if card.geometry.y != track.geometry.y:
+                continue
+            left = card.geometry.x
+            right = card.geometry.x + card.geometry.width
+            if start_x < right and end_x > left:
+                return False, TargetPatchBlockerCode.TARGET_COLLISION
+        return True, None
+
+    def _media_drop_visual_payload(
+        self,
+        placement: _MediaDropPlacement | None,
+    ) -> dict[str, object] | None:
+        context = self._media_drag_context
+        projection = self._render_owner.projection
+        if placement is None or context is None or projection is None:
+            return None
+        pixels_per_second = projection._pixels_per_second
+        duration = context.duration
+        width = (
+            24.0
+            if duration is None
+            else max(24.0, float(duration.to_fraction()) * pixels_per_second)
+        )
+        return {
+            "active": True,
+            "x": float(placement.at.to_fraction() * pixels_per_second),
+            "y": float(placement.track_y),
+            "width": width,
+            "height": float(placement.track_height),
+            "valid": placement.valid,
+            "label": context.label,
+            "timeLabel": _format_time_label(placement.at),
+        }
+
+    def _publish_media_drop_visual(
+        self,
+        placement: _MediaDropPlacement | None,
+    ) -> None:
+        payload = self._media_drop_visual_payload(placement)
+        self._media_drop_visual = payload
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            root = quick_view.rootObject()
+            if root is not None:
+                root.setProperty(
+                    "placementVisual",
+                    {} if payload is None else dict(payload),
+                )
+        except RuntimeError:
+            return
+
+    def _set_qml_placement_visual(self, root: object) -> None:
+        payload = self._media_drop_visual_payload(self._media_drop_placement)
+        self._media_drop_visual = payload
+        root.setProperty(
+            "placementVisual",
+            {} if payload is None else dict(payload),
+        )
 
     def _begin_blade_press(
         self,
@@ -4709,6 +5032,17 @@ class _TimelineQuickAdapter(QWidget):
             position = self._event_window_position(watched, event)
             if position is None:
                 return super().eventFilter(watched, event)
+            if self._media_drag_context is not None:
+                # The Media Panel owns the drag identity; this leaf owns the
+                # target geometry. Once the held pointer is over this embedded
+                # native window, its own move/release events are the only
+                # reliable cross-control signal, so finish the drop here too.
+                if event_type is QEvent.Type.MouseMove:
+                    self.update_media_drag_window(position)
+                elif event_type is QEvent.Type.MouseButtonRelease:
+                    self.release_media_drag_window(position)
+                event.accept()
+                return True
             if self._qml_owns_pointer_at(position):
                 return super().eventFilter(watched, event)
             if event_type is QEvent.Type.MouseButtonPress:
@@ -4758,8 +5092,20 @@ class _TimelineQuickAdapter(QWidget):
                 self._cancel_blade_gesture()
             if self._pointer_state is not None or self._left_press_handled:
                 self._cancel_pointer_interaction()
+            if (
+                event_type is QEvent.Type.WindowDeactivate
+                and self._media_drag_context is not None
+            ):
+                # A deactivated window can no longer track the held pointer; drop
+                # the ghost, capture and pending placement instead of committing.
+                self._cancel_media_drag()
         elif event_type is QEvent.Type.Leave:
             self._last_pointer_window_x = None
+            if self._media_drag_context is not None:
+                # The pointer left the Timeline surface: hide the ghost but keep
+                # the drag armed so re-entering recomputes a fresh placement.
+                self._media_drop_placement = None
+                self._publish_media_drop_visual(None)
             if self._pointer_state is None:
                 self._hover_hit = None
                 self._clear_shared_seam_state()
@@ -4876,6 +5222,12 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if (
             event.key() == Qt.Key.Key_Escape
+            and self._media_drag_context is not None
+        ):
+            self._cancel_media_drag()
+            return True
+        if (
+            event.key() == Qt.Key.Key_Escape
             and self._cancel_blade_gesture()
         ):
             return True
@@ -4962,6 +5314,7 @@ class _TimelineQuickAdapter(QWidget):
             self._set_qml_snap_visual(root)
             self._set_qml_marker_visual(root)
             self._set_qml_blade_visual(root)
+            self._set_qml_placement_visual(root)
             projection = _qml_projection(envelope)
             root.setProperty("projection", projection)
             self._set_qml_rejection_visual(root)
@@ -5691,6 +6044,7 @@ class _TimelineQuickAdapter(QWidget):
         self._reset_scrollbars()
         self._cancel_pointer_interaction(publish_overlay=False)
         self._cancel_blade_gesture()
+        self._cancel_media_drag()
         self._snap_inverted = False
         self._accepted_render_envelope = None
         self._active_move_bounds = None

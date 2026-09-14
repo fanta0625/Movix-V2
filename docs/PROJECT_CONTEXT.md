@@ -29,6 +29,8 @@ Movix是desktop-first、not desktop-only的AI-first专业非线性视频编辑�
 
 Core是工程内容真相；Qt/PyAV对象不进入Project JSON或editing history，工程时间使用精确Time/FrameRate/TimeRange。完整依赖边由根 `AGENTS.md`拥有。
 
+Media Panel → Timeline Add 已接入唯一 EDIT_PLACE / PlaceClipsEdit 路径，包含跨原生窗口拖动和非法落点原因/恢复反馈；自动回归已通过，SSH 下物理鼠标验收 DEFERRED。见 [拖放验收](../test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md)。
+
 ## 3. 当前验证状态与待验收项
 
 以下是已有记录的摘要，不是本次文档整理重新运行测试或GUI的结果。实际branch、HEAD、dirty/cached diff和提交资格每次从Git核验；阶段状态不代替提交/发布授权。

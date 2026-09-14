@@ -48,6 +48,7 @@ Item {
 
     property var pointerVisual: []
     property var bladeVisual: ({})
+    property var placementVisual: ({})
     property int renderedCardCount: projection.cards.length
     property int renderedTrackCount: projection.tracks.length
     property int renderedTickCount: projection.ticks.length
@@ -931,6 +932,51 @@ Item {
                 )
                 color: root.themeColor("playhead")
                 z: 9000
+            }
+
+            Rectangle {
+                objectName: "timelinePlacementGhost"
+                visible: root.placementVisual.active === true
+                x: (root.placementVisual.active === true
+                    ? root.placementVisual.x
+                    : 0) * root.projection.viewport.scaleX
+                y: (root.placementVisual.active === true
+                    ? root.placementVisual.y
+                    : 0) - root.projection.ruler.geometry.height
+                width: Math.max(
+                    1,
+                    (root.placementVisual.active === true
+                        ? root.placementVisual.width
+                        : 1) * root.projection.viewport.scaleX
+                )
+                height: Math.max(
+                    1,
+                    root.placementVisual.active === true
+                        ? root.placementVisual.height
+                        : 1
+                )
+                radius: 2
+                color: root.placementVisual.valid === true
+                    ? root.themeColor("accent")
+                    : root.themeColor("error")
+                opacity: 0.32
+                border.width: 2
+                border.color: root.placementVisual.valid === true
+                    ? root.themeColor("accent_violet")
+                    : root.themeColor("error")
+                z: 9500
+
+                Text {
+                    objectName: "timelinePlacementGhostLabel"
+                    x: 6
+                    y: 4
+                    width: Math.max(1, parent.width - 12)
+                    text: (root.placementVisual.label || "")
+                        + "  " + (root.placementVisual.timeLabel || "")
+                    color: root.themeColor("text_primary")
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                }
             }
 
             Rectangle {

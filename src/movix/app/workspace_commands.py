@@ -58,6 +58,7 @@ from .project_session import (
     ProjectSessionStatus,
 )
 from .project_storage import ProjectStorageError
+from .target_patch import MediaDropPlan
 from .timeline_editing import TimelineEditCoordinator
 from .workspace import (
     CloseProjectTabRequest,
@@ -205,6 +206,7 @@ class CommandId(str, Enum):
     EDIT_APPEND = "edit.append"
     EDIT_INSERT = "edit.insert"
     EDIT_OVERWRITE = "edit.overwrite"
+    EDIT_PLACE = "edit.place"
     VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"
     VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"
     VIEW_TIMELINE_ZOOM_RESET = "view.timeline_zoom_reset"
@@ -927,6 +929,76 @@ class OverwriteCommandPayload:
         if self.audio_track_id is not None:
             _identity(self.audio_track_id, "audio_track_id")
             _identity(self.audio_stream_id, "audio_stream_id")
+
+
+@dataclass(frozen=True, slots=True)
+class PlaceCommandPayload:
+    """Add one confirmed Asset/Stream range at an explicit Timeline time.
+
+    The position and target track come from one direct-manipulation drop; the
+    placement never moves or overwrites existing content and rejects the whole
+    atomic edit when any participating Track collides or is locked.
+    """
+
+    asset_id: str
+    source_range: TimeRange
+    at: Time
+    video_track_id: str | None = None
+    video_stream_id: str | None = None
+    audio_track_id: str | None = None
+    audio_stream_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _identity(self.asset_id, "asset_id")
+        if not isinstance(self.source_range, TimeRange):
+            raise TypeError("source_range must be a TimeRange")
+        if self.source_range.start < Time.zero():
+            raise ValueError("source_range start must be non-negative")
+        if self.source_range.duration <= Time.zero():
+            raise ValueError("source_range duration must be positive")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+        if self.at < Time.zero():
+            raise ValueError("at must be non-negative")
+
+        has_v = self.video_track_id is not None or self.video_stream_id is not None
+        has_a = self.audio_track_id is not None or self.audio_stream_id is not None
+        if not has_v and not has_a:
+            raise ValueError(
+                "PlaceCommandPayload requires at least one video or audio component"
+            )
+
+        if (self.video_track_id is None) != (self.video_stream_id is None):
+            raise ValueError(
+                "video_track_id and video_stream_id must both be provided or both be None"
+            )
+        if (self.audio_track_id is None) != (self.audio_stream_id is None):
+            raise ValueError(
+                "audio_track_id and audio_stream_id must both be provided or both be None"
+            )
+
+        if self.video_track_id is not None:
+            _identity(self.video_track_id, "video_track_id")
+            _identity(self.video_stream_id, "video_stream_id")
+        if self.audio_track_id is not None:
+            _identity(self.audio_track_id, "audio_track_id")
+            _identity(self.audio_stream_id, "audio_stream_id")
+
+
+def place_payload_from_drop_plan(plan: MediaDropPlan) -> PlaceCommandPayload:
+    """Translate one resolved Media Panel drop plan into the Router payload."""
+
+    if not isinstance(plan, MediaDropPlan):
+        raise TypeError("plan must be a MediaDropPlan")
+    return PlaceCommandPayload(
+        asset_id=plan.asset_id,
+        source_range=plan.source_range,
+        at=plan.at,
+        video_track_id=plan.video_track_id,
+        video_stream_id=plan.video_stream_id,
+        audio_track_id=plan.audio_track_id,
+        audio_stream_id=plan.audio_stream_id,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1791,6 +1863,20 @@ _COMMAND_DEFINITIONS = (
         "project_edit",
     ),
     _definition(
+        CommandId.EDIT_PLACE,
+        _C,
+        None,
+        _LOCAL,
+        (PlaceCommandPayload,),
+        _NO_RESUME,
+        "editing.place",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_place",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
         CommandId.VIEW_TIMELINE_ZOOM_IN,
         _F,
         FocusScope.TIMELINE,
@@ -1868,7 +1954,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 53
+    or len(_COMMAND_REGISTRY) != 54
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -3902,6 +3988,33 @@ class WorkspaceCommandRouter:
                 asset_id=payload.asset_id,
                 source_range=payload.source_range,
                 record_time=payload.record_time,
+                video_track_id=payload.video_track_id,
+                video_stream_id=payload.video_stream_id,
+                audio_track_id=payload.audio_track_id,
+                audio_stream_id=payload.audio_stream_id,
+                expected=expected,
+            )
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_PLACE:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Place command requires an exact target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, PlaceCommandPayload):
+                raise AssertionError(
+                    "Place command payload gate accepted an invalid value"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            coordinator = TimelineEditCoordinator(project_session=session)
+            expected = b_projection.session.editing.version
+            result = coordinator.place(
+                asset_id=payload.asset_id,
+                source_range=payload.source_range,
+                at=payload.at,
                 video_track_id=payload.video_track_id,
                 video_stream_id=payload.video_stream_id,
                 audio_track_id=payload.audio_track_id,
@@ -6067,6 +6180,8 @@ __all__ = [
     "AppendCommandPayload",
     "InsertCommandPayload",
     "OverwriteCommandPayload",
+    "PlaceCommandPayload",
+    "place_payload_from_drop_plan",
     "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",

@@ -10,6 +10,7 @@ try:
     from PySide6.QtCore import (
         QCoreApplication,
         QObject,
+        QPoint,
         QRect,
         QSignalBlocker,
         QSize,
@@ -20,6 +21,7 @@ try:
     from PySide6.QtGui import QAction, QFont, QIcon, QImage, QPainter
     from PySide6.QtWidgets import (
         QAbstractItemView,
+        QApplication,
         QHBoxLayout,
         QLabel,
         QListWidget,
@@ -254,6 +256,85 @@ class _MediaPanelItemDelegate(QStyledItemDelegate):
         return QSize(0, _MEDIA_PANEL_ROW_HEIGHT)
 
 
+class _MediaAssetListWidget(QListWidget):
+    """Asset list that reports one cross-control pointer drag as user intent.
+
+    The list only states which committed Asset the user pressed and where the
+    pointer is; placement, track matching, source range, and A/V pairing stay in
+    the app/Timeline owners. It never starts a ``QDrag`` and never mutates the
+    Project, so the same real press/move/release path is observable in tests.
+    """
+
+    drag_started = Signal(str)
+    drag_moved = Signal(object)
+    drag_released = Signal(object)
+    drag_cancelled = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._pressed_asset_id: str | None = None
+        self._pressed_position: QPoint | None = None
+        self._dragging = False
+
+    def dragging(self) -> bool:
+        return self._dragging
+
+    def mousePressEvent(self, event: object) -> None:
+        super().mousePressEvent(event)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        item = self.itemAt(event.position().toPoint())
+        projection = None if item is None else item.data(_PROJECTION_ROLE)
+        self._pressed_asset_id = (
+            projection.asset_id
+            if isinstance(projection, _MediaPanelAssetProjection)
+            else None
+        )
+        self._pressed_position = event.position().toPoint()
+        self._dragging = False
+
+    def mouseMoveEvent(self, event: object) -> None:
+        super().mouseMoveEvent(event)
+        if not (event.buttons() & Qt.MouseButton.LeftButton):
+            return
+        if self._pressed_asset_id is None or self._pressed_position is None:
+            return
+        if not self._dragging:
+            distance = (event.position().toPoint() - self._pressed_position)
+            if distance.manhattanLength() < QApplication.startDragDistance():
+                return
+            self._dragging = True
+            self.drag_started.emit(self._pressed_asset_id)
+        self.drag_moved.emit(event.globalPosition())
+
+    def mouseReleaseEvent(self, event: object) -> None:
+        dragging = self._dragging
+        asset_id = self._pressed_asset_id
+        super().mouseReleaseEvent(event)
+        self._pressed_asset_id = None
+        self._pressed_position = None
+        self._dragging = False
+        if not dragging or asset_id is None:
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            self.drag_cancelled.emit()
+            return
+        self.drag_released.emit(event.globalPosition())
+
+    def keyPressEvent(self, event: object) -> None:
+        if (
+            self._dragging
+            and event.key() == int(Qt.Key.Key_Escape)
+        ):
+            self._pressed_asset_id = None
+            self._pressed_position = None
+            self._dragging = False
+            self.drag_cancelled.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class _WorkspaceMediaPanel(QWidget):
     """Widget-only view of immutable Media projection rows and emitted intents."""
 
@@ -381,7 +462,7 @@ class _WorkspaceMediaPanel(QWidget):
         empty_layout.addWidget(empty_action, 0, Qt.AlignmentFlag.AlignLeft)
         empty_layout.addStretch(1)
 
-        self._list = QListWidget(self)
+        self._list = _MediaAssetListWidget(self)
         self._list.setObjectName("movix-media-asset-list")
         self._list.setItemDelegate(_MediaPanelItemDelegate(self._list))
         self._list.setUniformItemSizes(True)
@@ -427,7 +508,7 @@ class _WorkspaceMediaPanel(QWidget):
         return self._projections
 
     @property
-    def asset_list(self) -> QListWidget:
+    def asset_list(self) -> _MediaAssetListWidget:
         return self._list
 
     def set_projections(

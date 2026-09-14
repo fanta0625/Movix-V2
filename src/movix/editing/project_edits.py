@@ -788,85 +788,145 @@ class AppendClipsEdit:
     video_conform: ConformPolicy = ConformPolicy.NONE
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "asset_id",
-            _require_entity_id(self.asset_id, field_name="asset_id"),
+        _validate_placement_fields(self, operation_name="AppendClipsEdit")
+
+
+@dataclass(frozen=True, slots=True)
+class PlaceClipsEdit:
+    """Add confirmed media at one explicit, user-chosen Timeline position.
+
+    Direct-manipulation placement (Media Panel drag onto a visible lane) adds
+    content in the legal blank interval at the exact pointer time. It never
+    moves or overwrites existing content; any participating-track collision,
+    lock, or incompatible target rejects the whole atomic placement.
+    """
+
+    asset_id: EntityId
+    source_range: TimeRange
+    at: Time
+    video_track_id: EntityId | None = None
+    video_stream_id: EntityId | None = None
+    audio_track_id: EntityId | None = None
+    audio_stream_id: EntityId | None = None
+    video_clip_id: EntityId | None = None
+    audio_clip_id: EntityId | None = None
+    link_id: EntityId | None = None
+    video_name: str = ""
+    audio_name: str = ""
+    video_conform: ConformPolicy = ConformPolicy.NONE
+
+    def __post_init__(self) -> None:
+        _validate_placement_fields(self, operation_name="PlaceClipsEdit")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+        if self.at < Time.zero():
+            raise ValueError("at must be non-negative")
+
+
+def _validate_placement_fields(
+    operation: AppendClipsEdit | PlaceClipsEdit,
+    *,
+    operation_name: str,
+) -> None:
+    """Validate the shared placement fields of Append and Place edits."""
+
+    object.__setattr__(
+        operation,
+        "asset_id",
+        _require_entity_id(operation.asset_id, field_name="asset_id"),
+    )
+    if not isinstance(operation.source_range, TimeRange):
+        raise TypeError("source_range must be a TimeRange")
+    if operation.source_range.start < Time.zero():
+        raise ValueError("source_range start must be non-negative")
+    if operation.source_range.duration <= Time.zero():
+        raise ValueError("source_range duration must be positive")
+
+    has_video = (
+        operation.video_track_id is not None
+        or operation.video_stream_id is not None
+    )
+    has_audio = (
+        operation.audio_track_id is not None
+        or operation.audio_stream_id is not None
+    )
+    if not has_video and not has_audio:
+        raise ValueError(
+            f"{operation_name} requires at least one video or audio component"
         )
-        if not isinstance(self.source_range, TimeRange):
-            raise TypeError("source_range must be a TimeRange")
-        if self.source_range.start < Time.zero():
-            raise ValueError("source_range start must be non-negative")
-        if self.source_range.duration <= Time.zero():
-            raise ValueError("source_range duration must be positive")
 
-        has_video = self.video_track_id is not None or self.video_stream_id is not None
-        has_audio = self.audio_track_id is not None or self.audio_stream_id is not None
-        if not has_video and not has_audio:
-            raise ValueError(
-                "AppendClipsEdit requires at least one video or audio component"
-            )
+    if (operation.video_track_id is None) != (operation.video_stream_id is None):
+        raise ValueError(
+            "video_track_id and video_stream_id must both be provided or both be None"
+        )
+    if (operation.audio_track_id is None) != (operation.audio_stream_id is None):
+        raise ValueError(
+            "audio_track_id and audio_stream_id must both be provided or both be None"
+        )
 
-        if (self.video_track_id is None) != (self.video_stream_id is None):
-            raise ValueError(
-                "video_track_id and video_stream_id must both be provided or both be None"
-            )
-        if (self.audio_track_id is None) != (self.audio_stream_id is None):
-            raise ValueError(
-                "audio_track_id and audio_stream_id must both be provided or both be None"
-            )
+    if operation.video_track_id is not None:
+        object.__setattr__(
+            operation,
+            "video_track_id",
+            _require_entity_id(
+                operation.video_track_id, field_name="video_track_id"
+            ),
+        )
+        object.__setattr__(
+            operation,
+            "video_stream_id",
+            _require_entity_id(
+                operation.video_stream_id, field_name="video_stream_id"
+            ),
+        )
+    if operation.audio_track_id is not None:
+        object.__setattr__(
+            operation,
+            "audio_track_id",
+            _require_entity_id(
+                operation.audio_track_id, field_name="audio_track_id"
+            ),
+        )
+        object.__setattr__(
+            operation,
+            "audio_stream_id",
+            _require_entity_id(
+                operation.audio_stream_id, field_name="audio_stream_id"
+            ),
+        )
 
-        if self.video_track_id is not None:
-            object.__setattr__(
-                self,
-                "video_track_id",
-                _require_entity_id(self.video_track_id, field_name="video_track_id"),
-            )
-            object.__setattr__(
-                self,
-                "video_stream_id",
-                _require_entity_id(self.video_stream_id, field_name="video_stream_id"),
-            )
-        if self.audio_track_id is not None:
-            object.__setattr__(
-                self,
-                "audio_track_id",
-                _require_entity_id(self.audio_track_id, field_name="audio_track_id"),
-            )
-            object.__setattr__(
-                self,
-                "audio_stream_id",
-                _require_entity_id(self.audio_stream_id, field_name="audio_stream_id"),
-            )
+    if operation.video_clip_id is not None:
+        object.__setattr__(
+            operation,
+            "video_clip_id",
+            _require_entity_id(
+                operation.video_clip_id, field_name="video_clip_id"
+            ),
+        )
+    if operation.audio_clip_id is not None:
+        object.__setattr__(
+            operation,
+            "audio_clip_id",
+            _require_entity_id(
+                operation.audio_clip_id, field_name="audio_clip_id"
+            ),
+        )
+    if operation.video_clip_id is not None and operation.audio_clip_id is not None:
+        if operation.video_clip_id == operation.audio_clip_id:
+            raise ValueError("video_clip_id and audio_clip_id must be distinct")
 
-        if self.video_clip_id is not None:
-            object.__setattr__(
-                self,
-                "video_clip_id",
-                _require_entity_id(self.video_clip_id, field_name="video_clip_id"),
-            )
-        if self.audio_clip_id is not None:
-            object.__setattr__(
-                self,
-                "audio_clip_id",
-                _require_entity_id(self.audio_clip_id, field_name="audio_clip_id"),
-            )
-        if self.video_clip_id is not None and self.audio_clip_id is not None:
-            if self.video_clip_id == self.audio_clip_id:
-                raise ValueError("video_clip_id and audio_clip_id must be distinct")
-
-        if self.link_id is not None:
-            object.__setattr__(
-                self,
-                "link_id",
-                _require_entity_id(self.link_id, field_name="link_id"),
-            )
-        if not isinstance(self.video_name, str):
-            raise TypeError("video_name must be a string")
-        if not isinstance(self.audio_name, str):
-            raise TypeError("audio_name must be a string")
-        if not isinstance(self.video_conform, ConformPolicy):
-            raise TypeError("video_conform must be a ConformPolicy")
+    if operation.link_id is not None:
+        object.__setattr__(
+            operation,
+            "link_id",
+            _require_entity_id(operation.link_id, field_name="link_id"),
+        )
+    if not isinstance(operation.video_name, str):
+        raise TypeError("video_name must be a string")
+    if not isinstance(operation.audio_name, str):
+        raise TypeError("audio_name must be a string")
+    if not isinstance(operation.video_conform, ConformPolicy):
+        raise TypeError("video_conform must be a ConformPolicy")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1118,6 +1178,7 @@ ProjectEditOperation: TypeAlias = (
     | SetTrackMuteEdit
     | SetTrackSoloEdit
     | AppendClipsEdit
+    | PlaceClipsEdit
     | InsertClipsEdit
     | OverwriteClipsEdit
     | AddSequenceMarkerEdit
@@ -1156,6 +1217,7 @@ _OPERATION_TYPES = (
     SetTrackMuteEdit,
     SetTrackSoloEdit,
     AppendClipsEdit,
+    PlaceClipsEdit,
     InsertClipsEdit,
     OverwriteClipsEdit,
     AddSequenceMarkerEdit,
@@ -1469,7 +1531,7 @@ def _apply_graph_operation(
         )
         _apply_move_entries(candidate, timeline, entries)
         return
-    if isinstance(operation, AppendClipsEdit):
+    if isinstance(operation, (AppendClipsEdit, PlaceClipsEdit)):
         target_tracks: list[EntityId] = []
         if operation.video_track_id is not None:
             target_tracks.append(operation.video_track_id)
@@ -1478,11 +1540,17 @@ def _apply_graph_operation(
         _ensure_tracks_unlocked(
             timeline,
             target_tracks,
-            operation="append",
+            operation=(
+                "append" if isinstance(operation, AppendClipsEdit) else "place"
+            ),
         )
 
         editor = candidate.edit_timeline(timeline.id)
-        at = timeline.duration
+        at = (
+            timeline.duration
+            if isinstance(operation, AppendClipsEdit)
+            else operation.at
+        )
         asset = candidate.get_asset(operation.asset_id)
         edit_rate = candidate.sequence.program_settings.edit_rate
 

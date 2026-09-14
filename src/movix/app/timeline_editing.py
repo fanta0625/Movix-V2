@@ -28,6 +28,7 @@ from movix.editing.project_edits import (
     MoveClipsEdit,
     MoveSequenceMarkerEdit,
     OverwriteClipsEdit,
+    PlaceClipsEdit,
     ProjectEditOperation,
     ProjectEditRequest,
     RecolorSequenceMarkerEdit,
@@ -1431,6 +1432,72 @@ class TimelineEditCoordinator:
             asset_id=asset_id,
             source_range=source_range,
             record_time=record_time,
+            video_track_id=video_track_id,
+            video_stream_id=video_stream_id,
+            audio_track_id=audio_track_id,
+            audio_stream_id=audio_stream_id,
+            video_clip_id=resolved_video_id,
+            audio_clip_id=resolved_audio_id,
+            link_id=resolved_link_id,
+            video_name=video_name,
+            audio_name=audio_name,
+            video_conform=video_conform,
+        )
+        return self.execute(
+            operation,
+            name=name,
+            impact_summary=impact_summary,
+            expected=expected,
+        )
+
+    def place(
+        self,
+        *,
+        asset_id: EntityId,
+        source_range: TimeRange,
+        at: Time,
+        video_track_id: EntityId | None = None,
+        video_stream_id: EntityId | None = None,
+        audio_track_id: EntityId | None = None,
+        audio_stream_id: EntityId | None = None,
+        video_clip_id: EntityId | None = None,
+        audio_clip_id: EntityId | None = None,
+        link_id: EntityId | None = None,
+        video_name: str = "",
+        audio_name: str = "",
+        video_conform: ConformPolicy = ConformPolicy.NONE,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        """Add confirmed media at one exact user-chosen position, atomically."""
+        has_video = video_track_id is not None and video_stream_id is not None
+        has_audio = audio_track_id is not None and audio_stream_id is not None
+        if not has_video and not has_audio:
+            raise ValueError("place requires at least one video or audio component")
+
+        resolved_video_id = (
+            str(uuid4()) if has_video and video_clip_id is None else video_clip_id
+        )
+        resolved_audio_id = (
+            str(uuid4()) if has_audio and audio_clip_id is None else audio_clip_id
+        )
+        resolved_link_id = (
+            str(uuid4()) if has_video and has_audio and link_id is None else link_id
+        )
+
+        if has_video and has_audio:
+            name = "Add linked A/V at position"
+            impact_summary = (resolved_video_id, resolved_audio_id)
+        elif has_video:
+            name = "Add video clip at position"
+            impact_summary = (resolved_video_id,)
+        else:
+            name = "Add audio clip at position"
+            impact_summary = (resolved_audio_id,)
+
+        operation = PlaceClipsEdit(
+            asset_id=asset_id,
+            source_range=source_range,
+            at=at,
             video_track_id=video_track_id,
             video_stream_id=video_stream_id,
             audio_track_id=audio_track_id,

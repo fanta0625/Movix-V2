@@ -497,6 +497,7 @@ Media thumbnail 不能冒充 Source Monitor 当前帧；Timeline filmstrip 也�
 - Media selection 表示“用户选中了哪个 Asset”，不等于 Source Monitor 的 source range，也不等于 Program playhead、Timeline selection 或轨道 target。
 - Source Monitor对unverified媒体的观察和source range都不建立baseline。用户已设置source range时，交接携带该明确范围；没有范围时采用全源、要求先设范围或其他政策，由Preview/Timeline详细需求决定，Media不猜。
 - 第一代唯一当前 Sequence 来自当前标签；Media 不允许选择后台标签或跨工程目标。
+- 正式 Media Panel 允许对当前标签已提交 Asset 发起直接拖动到可见 Timeline 轨道（direct-manipulation Add）；Media 只交付被拖 Asset 的拖动身份与指针位置，目标轨、精确时间、参与分量、伴随分量目标、source range 求值、A/V link 与原子事务均由 Timeline/Editing/app owner 决定（见 [Workspace Lifecycle §28.10](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Timeline Requirements `TE-REQ-052A`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)）。Media Panel 不建立第二套配对/范围算法；跨标签拖放被拒绝（`OPEN-025`）。
 - Append、Insert、Overwrite、目标轨、patch、同步锁、共同合法范围和 A/V link 由 Timeline/Editing 详细需求决定。
 - Media UI 只提交 Asset/Stream/source selection intent；不得计算 Timeline end、placement、range intersection、Clip ID 或 A/V link。
 - 成功结果进入同一 Core Project，并作为一个用户可理解、可撤销、可重做的编辑事务进入 Timeline history；Import history 与它分开。
@@ -799,6 +800,7 @@ Media不拥有多机位监看、实时角度切换、切点、精修或节目输
 | `MA-SC-024` 关闭标签后的迟到结果 | A checking/relink checking -> 关闭A -> 结果到达 | A不复活，B不接收结果；必要资源安全释放或结果明确放弃 | `NAV-004`、`DOC-005`、`FB-004` |
 | `MA-SC-025` 跨标签禁止 | 把A的Asset拖向B -> 在B独立导入同一文件 | 跨标签操作明确不支持且两Project不变；B导入形成独立Asset identity | `OPEN-025`、`MED-006` |
 | `MA-SC-026` Add to Sequence交接 | 选择已确认Asset/Stream -> 向当前Sequence发起Add | Timeline决定placement/range/link；成功一个history事务并dirty，失败无Clip/半link/history | `MED-006`、`TL-001`、`TL-009` |
+| `MA-SC-026A` Media Panel direct-manipulation Add | 从正式 Media Panel 把已提交 Asset 拖到可见 Timeline 轨道/时间 -> 松手 -> 再以 collision/locked/跨标签重试 | Media 只交付拖动身份与指针位置；app/Timeline 决定落轨、精确帧时间、参与分量、伴随目标与 source range；合法空白区间一次原子提交，ghost 与结果一致；collision/locked/缺伴随目标/范围不可证明/stale/取消零副作用且无半 pair；跨标签拖放明确拒绝 | `MED-006`、`TE-REQ-021A`、`TE-REQ-052A`、`OPEN-025` |
 | `MA-SC-027` Media选择与Source range | 选择Asset -> Source Monitor设置范围 -> Add | Asset selection本身不改Timeline或source range；明确range随交接进入Timeline规则 | `MED-006`、`PRE-010` |
 | `MA-SC-028` SAVING期间Import | Project进入SAVING -> 检查完成 -> 尝试提交 | 只读结果可见且归属正确；Project commit被阻止/等待；Save使用冻结snapshot | `DOC-003`、`PERF-003` |
 | `MA-SC-029` 关闭期间Import | 未提交review或正在commit -> Close标签 | review可明确放弃且无dirty；commit到真实原子terminal前不谎报关闭，失败不留半Asset | `DOC-005`、`FB-003` |
