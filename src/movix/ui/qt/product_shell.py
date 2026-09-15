@@ -19,7 +19,7 @@ try:
         QTimer,
         Qt,
     )
-    from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
+    from PySide6.QtGui import QAction, QCloseEvent, QCursor, QKeySequence
     from PySide6.QtWidgets import (
         QApplication,
         QDialog,
@@ -154,6 +154,8 @@ from ._workspace_source import (
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
+from ._media_panel_masonry import _MediaCardContent
+from ._media_drag_preview import _MediaDragPreview
 from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_media_removal import MediaAssetRemovalDialog
 from ._workspace_media_replace import MediaReplaceReviewDialog
@@ -474,6 +476,11 @@ class WorkspaceWindow(QMainWindow):
         self._media_drop_states: dict[str, _MediaDropGestureState] = {}
         self._media_drop_gestures: dict[str, str] = {}
         self._media_drop_serial = 0
+        # One input-transparent follow-pointer preview for the whole
+        # Workspace: only one Media drag can be armed at a time, and it must
+        # stay above the embedded Qt Quick native window instead of being a
+        # child overlay.
+        self._media_drag_preview = _MediaDragPreview(self)
         self._semantic_theme_owner: _QtSemanticThemeOwner | None = None
         self._syncing_tabs = False
         self._exit_transaction_active = False
@@ -2168,8 +2175,16 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         timeline.media_drag_finished.connect(
-            lambda owned_runtime=runtime: self._restore_media_drag_escape_shortcut(
+            lambda owned_runtime=runtime: self._finish_media_drag(
                 owned_runtime
+            )
+        )
+        timeline.media_drag_pointer_moved.connect(
+            lambda position, owned_runtime=runtime: (
+                self._move_media_drag_preview(
+                    owned_runtime,
+                    position,
+                )
             )
         )
         timeline.media_drop_rejected.connect(
@@ -4425,6 +4440,10 @@ class WorkspaceWindow(QMainWindow):
             )
             runtime.source_runtime.cancel_drop_admission()
             self._clear_pending_drop(runtime.tab_id)
+            # Show the follow-pointer card only after the drag is armed past the
+            # existing start distance, and freeze the Asset identity now so a
+            # late thumbnail, layout change or scroll cannot swap the material.
+            self._show_media_drag_preview(runtime, asset_id)
             # The titlebar owns a window Escape shortcut; during the external
             # Media drag the Timeline/list must receive Escape to cancel.
             self._set_timeline_escape_shortcut_enabled(False)
@@ -4451,11 +4470,86 @@ class WorkspaceWindow(QMainWindow):
             return
         self._set_timeline_escape_shortcut_enabled(True)
 
+    def _finish_media_drag(self, runtime: _TabRuntime) -> None:
+        """Release the preview on every terminal media-drag transition."""
+
+        self._hide_media_drag_preview()
+        self._restore_media_drag_escape_shortcut(runtime)
+
+    def _show_media_drag_preview(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> None:
+        """Freeze the Asset card content and show the floating card."""
+
+        content = self._media_drag_preview_content(runtime, asset_id)
+        if content is None:
+            self._hide_media_drag_preview()
+            return
+        self._media_drag_preview.begin(content, QCursor.pos())
+
+    def _move_media_drag_preview(
+        self,
+        runtime: _TabRuntime,
+        position: object,
+    ) -> None:
+        """Follow the pointer reported by the embedded Timeline window."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        self._sync_media_drag_preview(runtime, position)
+
+    def _sync_media_drag_preview(
+        self,
+        runtime: _TabRuntime,
+        position: object,
+    ) -> None:
+        """Mutually exclude the pointer card and the Timeline placement ghost.
+
+        Outside the Timeline editing canvas the frozen Media card follows the
+        pointer. Once the adapter resolves a placement (a real lane, or the
+        empty-Timeline canvas) the Clip-shaped placement ghost owns the
+        feedback, so the floating card is hidden without dropping its snapshot.
+        The decision reads only the existing app/adapter placement projection.
+        """
+
+        if self._media_drag_preview.asset_id is None:
+            return
+        if runtime.timeline.media_drop_placement() is None:
+            self._media_drag_preview.show_at(position)
+        else:
+            self._media_drag_preview.hide_preview()
+
+    def _hide_media_drag_preview(self) -> None:
+        self._media_drag_preview.release()
+
+    def _media_drag_preview_content(
+        self,
+        runtime: _TabRuntime,
+        asset_id: str,
+    ) -> _MediaCardContent | None:
+        """Read the existing frozen Media card content for one Asset.
+
+        The thumbnail artifact stays owned by the single media owner and the
+        panel projection; the preview only holds that same object until the
+        drag ends. There is no probe, decode or per-move scaling here.
+        """
+
+        panel_runtime = runtime.media_panel_runtime
+        if panel_runtime is None:
+            return None
+        card = panel_runtime.panel.asset_view.card(asset_id)
+        if card is None:
+            return None
+        return card.content
+
     def _update_media_drag(self, runtime: _TabRuntime, position: object) -> None:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         point = position if isinstance(position, QPointF) else QPointF(position)
         runtime.timeline.update_media_drag_global(point)
+        self._sync_media_drag_preview(runtime, point)
         state = self._media_drop_states.get(runtime.tab_id)
         if state is None or not state.armed or state.ended:
             return
@@ -6681,6 +6775,12 @@ class WorkspaceWindow(QMainWindow):
         if current_runtime is not None:
             current_runtime.viewport_acceptance_open = False
         self._cancel_all_runtime_drags()
+        for drag_runtime in tuple(self._tabs_by_id.values()):
+            if drag_runtime.timeline.media_drag_active:
+                # ``TE-REQ-052A``: switching tabs cancels an armed Media drag
+                # with zero side effects. The follow-pointer preview ends
+                # with the same lifecycle; leaving the Timeline alone does not.
+                drag_runtime.timeline.cancel_media_drag("tab_switch")
         if current_runtime is not None and current_runtime is not runtime:
             current_runtime.timeline._suspend_renderer()
         if state.current_tab_id == runtime.tab_id:

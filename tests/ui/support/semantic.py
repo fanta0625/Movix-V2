@@ -304,6 +304,23 @@ class WorkspaceDriver(QtSemanticDriver):
         )
         self.process_events()
 
+    def move_media_drag_over_timeline(self, global_point: Any) -> None:
+        """Send a held-pointer move into the embedded Timeline native window."""
+
+        from PySide6.QtCore import QEvent, Qt
+
+        timeline = self.timeline()
+        if timeline.root._quick_view is None:
+            raise AssertionError("Timeline has no embedded Qt Quick window")
+        self._send_quick_mouse(
+            timeline.root._quick_view,
+            QEvent.Type.MouseMove,
+            global_point,
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+        )
+        self.process_events()
+
     def release_media_drag_at(self, global_point: Any) -> None:
         """Release a Media Panel drag held over the Timeline native window."""
 
@@ -1737,8 +1754,40 @@ class TimelineDriver(QtSemanticDriver):
 
         return dict(self.qml_root.property("placementVisual") or {})
 
+    def placement_ghost_geometry(self) -> dict[str, Any]:
+        """Observe the single rendered placement ghost QML item."""
+
+        item = self._quick_item("timelinePlacementGhost")
+        return {
+            "x": float(item.x()),
+            "y": float(item.y()),
+            "width": float(item.width()),
+            "height": float(item.height()),
+            "visible": bool(item.isVisible()),
+            "valid": bool(item.property("ghostValid")),
+            "linked": bool(item.property("ghostLinked")),
+            "themeToken": str(item.property("ghostThemeToken") or ""),
+        }
+
+    def placement_ghost_count(self) -> int:
+        """Number of rendered placement ghosts; there is exactly one owner."""
+
+        from PySide6.QtQuick import QQuickItem
+
+        return len(
+            self.qml_root.findChildren(
+                QQuickItem,
+                "timelinePlacementGhost",
+            )
+        )
+
     def media_drag_active(self) -> bool:
         return bool(self.root.media_drag_active)
+
+    def media_drop_placement(self) -> Any:
+        """Return the adapter's last resolved placement, if any."""
+
+        return self.root.media_drop_placement()
 
     def send_media_drag_leave(self) -> None:
         """Deliver a real Leave event from the embedded Timeline window."""
@@ -3190,6 +3239,44 @@ class MediaPanelDriver(QtSemanticDriver):
         self.drag_asset_over(asset_id, (global_point,))
         self.release_asset_drag(global_point)
 
+    def press_asset(self, asset_id: str) -> None:
+        """Press one Asset card with a real left button, without moving."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        card = self.card(asset_id)
+        QTest.mousePress(
+            card,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            card.rect().center(),
+        )
+        self._drag_card = card
+        self.process_events()
+
+    def move_asset_drag(self, global_point: Any) -> None:
+        """Move an already pressed Asset drag to one global screen point."""
+
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        card = self._drag_card
+        if card is None:
+            raise AssertionError("no Media Panel card drag is active")
+        local = card.mapFromGlobal(global_point)
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(local),
+            QPointF(card.mapToGlobal(local)),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(card, event)
+        self.process_events()
+
     def drag_asset_over(
         self,
         asset_id: str,
@@ -3197,38 +3284,45 @@ class MediaPanelDriver(QtSemanticDriver):
     ) -> None:
         """Press, drag across controls and hold the pointer without releasing."""
 
-        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-        from PySide6.QtGui import QMouseEvent
-        from PySide6.QtTest import QTest
+        from PySide6.QtCore import QPoint
         from PySide6.QtWidgets import QApplication
 
         card = self.card(asset_id)
-
-        def send_move(local: Any) -> None:
-            event = QMouseEvent(
-                QEvent.Type.MouseMove,
-                QPointF(local),
-                QPointF(card.mapToGlobal(local)),
-                Qt.MouseButton.NoButton,
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-            )
-            QApplication.sendEvent(card, event)
-
+        self.press_asset(asset_id)
         start = card.rect().center()
-        QTest.mousePress(
-            card,
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-            start,
+        self.move_asset_drag(
+            card.mapToGlobal(
+                start + QPoint(QApplication.startDragDistance() + 8, 0)
+            )
         )
-        self.process_events()
-        send_move(start + QPoint(QApplication.startDragDistance() + 8, 0))
-        self.process_events()
         for point in global_points:
-            send_move(card.mapFromGlobal(point))
-            self.process_events()
-        self._drag_card = card
+            self.move_asset_drag(point)
+
+    def drag_preview(self) -> Any | None:
+        """Return the Workspace follow-pointer drag preview, if any."""
+
+        from PySide6.QtWidgets import QWidget
+
+        top_level = self.root.window()
+        return top_level.findChild(QWidget, "movix-media-drag-preview")
+
+    def drag_preview_visible(self) -> bool:
+        preview = self.drag_preview()
+        return preview is not None and preview.isVisible()
+
+    def drag_preview_asset_id(self) -> str | None:
+        preview = self.drag_preview()
+        return None if preview is None else preview.asset_id
+
+    def drag_preview_name_text(self) -> str:
+        preview = self.drag_preview()
+        return "" if preview is None else preview.name_text
+
+    def drag_preview_global_top_left(self) -> Any:
+        preview = self.drag_preview()
+        if preview is None:
+            raise AssertionError("Media Panel drag preview does not exist")
+        return preview.pos()
 
     def release_asset_drag(self, global_point: Any) -> None:
         """Release a drag started by :meth:`drag_asset_over`."""

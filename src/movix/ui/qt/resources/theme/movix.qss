@@ -127,6 +127,23 @@ QLabel#movix-media-asset-card-name {
     font-weight: 600;
 }
 
+QWidget#movix-media-drag-preview {
+    background: {{elevated_surface}};
+    border: 1px solid {{accent}};
+    border-radius: 4px;
+}
+
+QWidget#movix-media-drag-preview-thumbnail {
+    background: {{thumbnail_placeholder}};
+    border: none;
+    border-radius: 3px;
+}
+
+QLabel#movix-media-drag-preview-name {
+    color: {{text_primary}};
+    font-weight: 600;
+}
+
 QLabel#movix-media-asset-card-meta,
 QLabel#movix-media-asset-card-status {
     color: {{text_secondary}};

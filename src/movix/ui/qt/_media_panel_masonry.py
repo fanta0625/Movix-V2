@@ -276,9 +276,14 @@ class _MediaThumbnailRegion(QWidget):
     display band and is dropped as soon as the card leaves it.
     """
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        object_name: str = _THUMBNAIL_OBJECT_NAME,
+    ) -> None:
         super().__init__(parent)
-        self.setObjectName(_THUMBNAIL_OBJECT_NAME)
+        self.setObjectName(object_name)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,

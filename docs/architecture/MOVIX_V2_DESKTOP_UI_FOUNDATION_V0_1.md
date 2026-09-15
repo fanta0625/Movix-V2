@@ -2091,6 +2091,22 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
 - 继续交付既有 `drag_started`/`drag_moved`/`drag_released`/`drag_cancelled` intent；
   `movix.app` 仍唯一拥有放置计划、目标解析、fresh admission 与 `PlaceClipsEdit` 原子提交，
   跨 QWidget/Qt Quick 原生窗口边界的 move/release 交接不变。
+- 越过 `startDragDistance` 并成功 armed 后，单个 Workspace 级私有 `_MediaDragPreview`
+  （`movix.ui.qt._media_drag_preview`）显示一张跟随指针的只读预览卡片：它复用同一 Media Panel
+  卡片 content 快照（既有代表缩略图 artifact、真实显示宽高比与省略名称；无 artifact 时用既有诚实
+  占位），只回答“正在拖什么”。该卡片是输入穿透、永不获焦点的置顶顶层窗口（`ToolTip` 类型，避免
+  `Tool`/普通 popup 抢占激活导致 `WindowDeactivate`），因而能覆盖嵌入式 `QQuickView` 原生子窗口、
+  可跨普通 Widgets/Program 持续跟随，且不改变鼠标捕获、不拦截 move/release、不造成重复提交。
+  它不表达合法性、目标轨、时间或时长：这些只由 Timeline placement ghost 从既有 app 投影得出，
+  非法落点的既有 blocker/message/recovery 不变。进入 Timeline 编辑画布（真实轨道或空 Timeline
+  画布）后，浮动卡片隐藏，改由同一 placement ghost 以正式卡面主题与视觉规则呈现：与真实 Clip
+  相同的 `video_clip`/`audio_clip` 主题 token、radius、边框与省略标签，linked A/V 复用正式 composite
+  卡语义（`video_clip` 主题 + `LINKED` 标签），宽度来自 app `MediaDragIdentity` 的有效时长并随当前
+  缩放缩放，y/height 贴合目标轨道；非法落点用 error 主题显示禁止状态。移出画布（时间尺、轨头/
+  gutter、其他面板）恢复同一冻结卡片；两者互斥，不同时显示。ghost 的 `linked`、`themeToken`
+  均来自 app 参与分量与已解析落轨，不在 QML 重算领域规则。拖动期间冻结 Asset identity；release、pending、
+  Esc、离开 Timeline（保持 armed）、切/关标签、Asset 移除、renderer revoke 与窗口外松手都在同一次
+  `media_drag_finished`/cancel 中立即释放图片引用与临时 Qt 资源，不在鼠标旁留下残影。
 - 卡片主体与缩略图区域都是合法拖动起点；卡片内没有会误触发拖动的内联按钮。
 - Media Panel 工具栏分两行：第一行为 Import 与面板汇总状态，第二行为 Relink / Replace /
   Reselect / Remove from Project / Recheck。面板宽度小于阈值时第二行切换为图标按钮，宽度足够时恢复文字标签；
@@ -2115,7 +2131,21 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
 图片生命周期：派生显示图按可见带有界、离屏/隐藏/移除/失效释放、重新进入可见带从同一 artifact
 重导且不新增 owner 请求、不保留全尺寸副本、每个 Asset 只共享一条 artifact），
 以及 Media Panel、拖放、Relink/Replace/Reselect、Import、Source→Timeline、主题与 i18n
-既有回归；离屏截图只用于布局目视检查，不作为桌面证据。
+既有回归；跟随指针预览卡片另由 `tests/ui/test_qt_media_drag_preview.py` 组件级覆盖（输入穿透/不获焦/
+置顶/`WA_ShowWithoutActivating`、冻结内容与诚实占位、真实显示宽高比、指针偏移与屏幕边缘夹取、
+隐藏/恢复保持同一冻结快照、release 释放 artifact 与派生显示图）及 `tests/ui/test_qt_media_panel_drop_semantic.py` 真实指针覆盖
+（阈值以下不显示、越过后显示并复用同一 artifact 对象、随指针移动且不遮挡指针、进入画布后让位给单一
+Clip 形 ghost、离开画布恢复同一冻结卡片、release 后立即隐藏且仍只提交一次、Escape 清除、
+缩略图迟到不换素材），以及区域互斥与 Clip 外观：
+`test_drag_region_switches_pointer_card_and_clip_ghost` 验证外部浮动 → 进入画布显示单一 Clip 形
+placement ghost（隐藏浮动卡片）→ 退出恢复同一冻结卡片 → 再次进入 → 松手一次提交；
+`test_drag_region_audio_lane_linked_ghost_uses_composite_theme`、
+`test_drag_region_invalid_lane_hides_pointer_card_and_keeps_blocker`（非法落点 error 禁止态 + 既有
+blocker 零副作用）、`test_drag_region_empty_timeline_reuses_auto_create_ghost`（空 Timeline 自动建轨预览、
+拖动期不建真实 Track、时间尺非落轨区）与 `test_drag_region_zoom_scroll_and_escape_clean_up`
+（缩放/滚动后宽度与 `placementVisual.width * scaleX` 一致、Escape 双反馈清理）；
+ghost 的 `themeToken`/`linked`/`trackKind` 均断言来自 app placement 投影，渲染项唯一
+（`placement_ghost_count() == 1`）。离屏截图只用于布局目视检查，不作为桌面证据。
 
 正式 Windows 物理鼠标、hover、真实焦点、DPI 与窗口验收按
 `test/人工smoke/2026-09-14-media-panel-masonry.md` 标记为 `DEFERRED`。Asset 移除已按

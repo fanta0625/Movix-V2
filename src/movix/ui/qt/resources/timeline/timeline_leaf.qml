@@ -935,46 +935,83 @@ Item {
             }
 
             Rectangle {
+                id: placementGhost
                 objectName: "timelinePlacementGhost"
-                visible: root.placementVisual.active === true
-                x: (root.placementVisual.active === true
+                readonly property bool ghostActive:
+                    root.placementVisual.active === true
+                readonly property bool ghostValid:
+                    root.placementVisual.valid === true
+                readonly property bool ghostLinked:
+                    root.placementVisual.linked === true
+                readonly property string ghostThemeToken:
+                    root.placementVisual.themeToken || ""
+                visible: placementGhost.ghostActive
+                x: (placementGhost.ghostActive === true
                     ? root.placementVisual.x
                     : 0) * root.projection.viewport.scaleX
-                y: (root.placementVisual.active === true
+                y: (placementGhost.ghostActive === true
                     ? root.placementVisual.y
                     : 0) - root.projection.ruler.geometry.height
                 width: Math.max(
                     1,
-                    (root.placementVisual.active === true
+                    (placementGhost.ghostActive === true
                         ? root.placementVisual.width
                         : 1) * root.projection.viewport.scaleX
                 )
                 height: Math.max(
                     1,
-                    root.placementVisual.active === true
+                    placementGhost.ghostActive === true
                         ? root.placementVisual.height
                         : 1
                 )
                 radius: 2
-                color: root.placementVisual.valid === true
-                    ? root.themeColor("accent")
+                clip: true
+                // Same card theme tokens and radius as the committed Clip so
+                // the placement reads as the Clip that will be created. The
+                // token and linked flag are the app placement projection.
+                color: placementGhost.ghostValid
+                    ? root.themeColor(
+                        placementGhost.ghostThemeToken || "video_clip"
+                    )
                     : root.themeColor("error")
-                opacity: 0.32
+                opacity: placementGhost.ghostValid ? 0.78 : 0.5
                 border.width: 2
-                border.color: root.placementVisual.valid === true
+                border.color: placementGhost.ghostValid
                     ? root.themeColor("accent_violet")
                     : root.themeColor("error")
                 z: 9500
 
                 Text {
                     objectName: "timelinePlacementGhostLabel"
-                    x: 6
-                    y: 4
-                    width: Math.max(1, parent.width - 12)
-                    text: (root.placementVisual.label || "")
-                        + "  " + (root.placementVisual.timeLabel || "")
+                    x: 8
+                    y: 5
+                    width: Math.max(1, parent.width - 16)
+                    text: root.localizedProjectionLabel(
+                        root.placementVisual.label || ""
+                    )
                     color: root.themeColor("text_primary")
                     font.pixelSize: 11
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    objectName: "timelinePlacementGhostLinked"
+                    visible: placementGhost.ghostLinked
+                    x: 8
+                    y: 21
+                    text: qsTr("LINKED")
+                    color: root.themeColor("warning")
+                    font.pixelSize: 9
+                }
+
+                Text {
+                    objectName: "timelinePlacementGhostTime"
+                    x: 8
+                    y: placementGhost.ghostLinked ? 34 : 21
+                    width: Math.max(1, parent.width - 16)
+                    text: root.placementVisual.timeLabel || ""
+                    color: root.themeColor("text_secondary")
+                    font.pixelSize: 9
                     elide: Text.ElideRight
                 }
             }

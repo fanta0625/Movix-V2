@@ -139,6 +139,40 @@
 结果：□ 通过  □ 失败  □ 未执行
 证据/备注：____________________________________________________________
 
+### M08 拖动预览区域切换、Clip 外观、DPI 与残影
+
+本用例验证 [Desktop UI Foundation §20.19.3](../../docs/architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) 与 [Workspace Lifecycle §28.10](../../docs/app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 的拖动预览：Timeline 画布外跟随鼠标的缩略图卡片只说明“正在拖什么”；进入编辑画布后卡片隐藏，改由既有 placement ghost 以接近最终 Clip 卡面的外观说明“落在哪、持续多长、是否允许”；两者互斥，不得抢焦点或改变鼠标捕获。
+
+步骤：
+1. 打开含至少一个素材的工程，等待 Media Panel 卡片显示代表缩略图；再准备一个无可用缩略图的素材（audio-only、offline、changed 或 no-representative-stream）。
+2. 在素材卡片上按住左键但保持不动（小于既有 start 距离），确认只发生选择，不出现浮层；继续拖动越过 start 距离，确认鼠标旁出现半透明小卡片（缩略图 + 省略名称），偏向指针一角且不遮挡指针。
+3. 从缩略图区域与名称区域分别起拖各一次，确认两次都显示同一素材的卡片。
+4. 缓慢移过普通 Widgets（Media Panel、Program Monitor、分裂条），观察卡片始终跟随。
+5. 进入嵌入式 Timeline 轨道画布：确认浮动卡片立即消失，目标轨上出现一张贴近该轨道的 Clip 形 ghost（与最终 Clip 相同的轨道色/圆角/边框/省略标签；linked A/V 显示 `LINKED` 与 Video 复合卡配色）。
+6. 左右移动指针跨越不同轨道与时间：ghost 贴合目标轨道，ghost 左边缘对齐落点时间，宽度体现素材有效时长并随当前缩放变化；同一时刻不得同时看到浮动卡片与 ghost。
+7. 把指针移到时间尺、轨头/gutter、Media Panel 或其他面板：确认 ghost 消失、浮动卡片恢复；再移回轨道画布，ghost 重新出现（同一素材，不换名/换图）。
+8. 用工具栏 Zoom In/Out 与横向滚动后重复步骤 5–7，确认 ghost 与浮动卡片都随之正确。
+9. 在合法空白落点松手：确认落卡轨道、起始时间与宽度与刚才 ghost 一致，只产生一次 history；Undo/Redo 后再次核对。
+10. 先在 V1 落一个 Clip，再把同一素材拖到其位置制造 collision；把一个轨道 Lock；再对不兼容轨/缺伴随目标轨道拖动：确认 ghost 显示禁止态（错误色），松手后出现既有结构化 blocker 与恢复提示，Project 不变。
+11. 用零轨道工程拖到 Timeline 画布：确认 ghost 宣告将创建的轨（如 V1/A1），拖动期间不出现真实 Track/Clip，松手后同一事务建轨落卡。
+12. 拖动中按 Esc、切标签、关标签、删除被拖素材，再分别做一次；再拖动一次把指针移到窗口外松手。
+13. 在 100%、150%、200% DPI 与普通窗口/最大化下重复步骤 2、5、7、9，并靠近屏幕右下边缘。
+14. 观察控制台（含 `movix --debug`）是否有 traceback。
+
+预期：
+- 阈值以下不显示浮层且不改变既有选择/双击行为；越过阈值并 armed 后才显示。
+- 浮动卡片显示被拖 Asset 的现有代表缩略图与省略名称，无缩略图时用既有诚实占位，不触发额外 probe/decode，也不因缩略图迟到、布局变化或滚动换成其他素材。
+- 画布外的浮动卡片跨 Widgets 与嵌入式 QQuickView 全程跟随，不被 Timeline 原生子窗口遮住；卡片不抢焦点（Workspace 不失去激活）、不拦截 move/release。
+- 进入编辑画布后浮动卡片隐藏，只保留同一 placement ghost；ghost 的外观复用正式 Clip 卡面主题与视觉规则（轨道色、radius、边框、省略标签，linked A/V 为 `video_clip` + `LINKED` 复合卡），其轨道、时间、宽度、有效范围、参与分量与合法性全部来自既有 app placement 投影；宽度体现有效时长与当前缩放，非法落点为禁止态。
+- 时间尺、轨头/gutter 与其他面板都不是可落轨区域：那里不显示 ghost，而是恢复浮动卡片。
+- 松手后落卡的轨道/位置/宽度/外观与 ghost 一致，只产生一次 history；非法落点保留既有 blocker/message/recovery 且 Project/history/dirty/revision 不变；空 Timeline 拖动期间不创建真实 Track/Clip。
+- 区域切换与浮层显隐不抢焦点、不影响 move/release、不闪烁、无残影、不重复提交。
+- release、pending、Esc、切/关标签、Asset 移除、renderer revoke 与窗口外松手后两种预览都立即消失、无残影、无内存/图片引用残留；仅离开 Timeline 时按既有 armed 生命周期保留跟随卡片，不结束整个素材拖动。
+- 无控制台 traceback。
+
+结果：□ 通过  □ 失败  □ 未执行
+证据/备注：____________________________________________________________
+
 ## 累计记录
 
 | 日期 | 执行者 | 用例 | 结果 | 备注 |

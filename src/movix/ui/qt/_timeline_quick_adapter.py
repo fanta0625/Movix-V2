@@ -468,6 +468,7 @@ class _TimelineQuickAdapter(QWidget):
     media_drag_finished = Signal()
     media_drag_cancelled = Signal(str)
     media_drop_release_resolved = Signal(object)
+    media_drag_pointer_moved = Signal(object)
     blade_enabled_changed = Signal(bool)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
@@ -537,6 +538,7 @@ class _TimelineQuickAdapter(QWidget):
         self._left_press_handled = False
         self._media_drag_context: MediaDragIdentity | None = None
         self._media_drop_visual: dict[str, object] | None = None
+        self._last_media_drag_global: QPointF | None = None
         self._media_drop_placement: _MediaDropPlacement | None = None
         self._shared_seam_entry: _SharedSeamEntry | None = None
         self._last_hit_window_x: Fraction | None = None
@@ -1324,7 +1326,39 @@ class _TimelineQuickAdapter(QWidget):
         placement = self._resolve_media_drop_placement_at_window(window_position)
         self._media_drop_placement = placement
         self._publish_media_drop_visual(placement)
+        self._publish_media_drag_pointer(window_position)
         return placement is not None
+
+    def _publish_media_drag_pointer(self, window_position: QPointF) -> None:
+        """Report the held global pointer while the embedded window owns it.
+
+        Once the Media Panel drag crosses into the embedded Qt Quick native
+        window this leaf receives the real moves, so it is the only place that
+        knows where the pointer is. The follow-pointer preview consumes this
+        fact; placement and commit still come from the same resolver.
+        """
+
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            origin = quick_view.mapToGlobal(QPoint(0, 0))
+        except RuntimeError:
+            return
+        global_position = QPointF(
+            float(origin.x()) + window_position.x(),
+            float(origin.y()) + window_position.y(),
+        )
+        self._last_media_drag_global = global_position
+        self.media_drag_pointer_moved.emit(global_position)
+
+    def _report_media_drag_exit(self) -> None:
+        """Tell the follow-pointer owner the held pointer left the canvas."""
+
+        global_position = self._last_media_drag_global
+        if global_position is None:
+            return
+        self.media_drag_pointer_moved.emit(global_position)
 
     def release_media_drag_global(self, global_position: QPointF) -> bool:
         """Commit the one exact placement and clear the ghost.
@@ -1399,6 +1433,7 @@ class _TimelineQuickAdapter(QWidget):
         was_active = self._media_drag_context is not None
         self._media_drag_context = None
         self._media_drop_placement = None
+        self._last_media_drag_global = None
         self._publish_media_drop_visual(None)
         self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
         return was_active
@@ -1459,6 +1494,10 @@ class _TimelineQuickAdapter(QWidget):
             Fraction(0) <= window_x <= size.width()
             and Fraction(0) <= window_y <= size.height()
         ):
+            return None
+        if window_x < _TIMELINE_GUTTER_WIDTH:
+            # The in-window track header / gutter is not an editing-canvas
+            # drop region; it must never look like a legal lane.
             return None
         if not envelope.snapshot.tracks and context.timeline_empty:
             return self._resolve_empty_timeline_placement(
@@ -1524,6 +1563,8 @@ class _TimelineQuickAdapter(QWidget):
 
         ruler_bottom = envelope.snapshot.ruler.geometry.height
         if window_y < ruler_bottom:
+            return None
+        if window_x < _TIMELINE_GUTTER_WIDTH:
             return None
         # The lane kind only names the ghost placeholder; the app plan still
         # decides which Tracks are created. Without a participating component
@@ -1615,6 +1656,22 @@ class _TimelineQuickAdapter(QWidget):
                 else context.label
             ),
             "timeLabel": _format_time_label(placement.at),
+            # The single placement ghost skins itself with the same card theme
+            # tokens as the committed Clip. Both values are the app projection:
+            # participants come from the frozen ``MediaDragIdentity`` and the
+            # lane kind from the resolved placement, never re-derived in QML.
+            "themeToken": _media_drop_theme_token(
+                placement.track_kind,
+                context.video_enabled and context.audio_enabled,
+            ),
+            "linked": context.video_enabled and context.audio_enabled,
+            "trackKind": placement.track_kind,
+            "emptyTimeline": placement.empty_timeline,
+            "blockerCode": (
+                None
+                if placement.blocker_code is None
+                else placement.blocker_code.value
+            ),
         }
 
     def _publish_media_drop_visual(
@@ -5197,8 +5254,12 @@ class _TimelineQuickAdapter(QWidget):
             if self._media_drag_context is not None:
                 # The pointer left the Timeline surface: hide the ghost but keep
                 # the drag armed so re-entering recomputes a fresh placement.
+                # Outside the canvas the follow-pointer card takes over again;
+                # report the last known global pointer so it can be restored
+                # even when no further move reaches this leaf.
                 self._media_drop_placement = None
                 self._publish_media_drop_visual(None)
+                self._report_media_drag_exit()
             if self._pointer_state is None:
                 self._hover_hit = None
                 self._clear_shared_seam_state()
@@ -6446,6 +6507,19 @@ def _empty_timeline_ghost_label(context: MediaDragIdentity) -> str:
     if not names:
         return context.label
     return f"{context.label}  {'+'.join(names)}"
+
+
+def _media_drop_theme_token(track_kind: str, linked: bool) -> str:
+    """Card theme token for the placement ghost, matching the committed Clip.
+
+    A linked A/V placement commits as one Video-primary composite card, so the
+    ghost uses the same ``video_clip`` token as that card even when the pointer
+    targets the companion Audio lane.
+    """
+
+    if linked:
+        return "video_clip"
+    return "audio_clip" if track_kind == "audio" else "video_clip"
 
 
 def _as_qpointf(value: object) -> QPointF:

@@ -1790,3 +1790,568 @@ def test_empty_timeline_unprovable_range_shows_an_invalid_ghost(
         assert _session(window).observe().editing.history.entry_count == 0
     finally:
         _dispose(window, qt_application)
+
+
+def _preview(widget: Any) -> Any:
+    from PySide6.QtWidgets import QWidget
+
+    return widget.window().findChild(QWidget, "movix-media-drag-preview")
+
+
+def _preview_children(widget: Any) -> tuple[Any, ...]:
+    from PySide6.QtWidgets import QWidget
+
+    return tuple(
+        widget.window().findChildren(QWidget, "movix-media-drag-preview")
+    )
+
+
+def test_drag_preview_appears_past_threshold_and_follows_the_pointer(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Armed feedback, never a pre-threshold side effect."""
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        media.wait_for_thumbnail(asset_id, "ready", timeout_ms=15_000)
+        projection = media.row(asset_id)
+        artifact = projection.thumbnail_artifact
+        assert artifact is not None
+
+        card = media.card(asset_id)
+        start = card.rect().center()
+        below = card.mapToGlobal(
+            start + QPoint(max(0, QApplication.startDragDistance() - 2), 0)
+        )
+        threshold = card.mapToGlobal(
+            start + QPoint(QApplication.startDragDistance() + 8, 0)
+        )
+        moved = card.mapToGlobal(
+            start + QPoint(QApplication.startDragDistance() + 68, 0)
+        )
+
+        # Press plus a sub-threshold move only selects; nothing floats yet.
+        media.press_asset(asset_id)
+        media.move_asset_drag(below)
+        assert timeline.media_drag_active() is False
+        assert media.drag_preview_visible() is False
+        assert len(_preview_children(media.root)) == 1
+
+        # Crossing the existing start distance arms the drag and shows the card.
+        media.move_asset_drag(threshold)
+        assert timeline.media_drag_active() is True
+        assert media.drag_preview_visible() is True
+        preview = _preview(media.root)
+        assert preview is not None
+        assert media.drag_preview_asset_id() == asset_id
+        # It reuses the exact representative artifact object, not a copy.
+        assert preview.content.thumbnail_artifact is artifact
+        rendered_name = " ".join(media.drag_preview_name_text().split())
+        assert " ".join(projection.name.split()).startswith(
+            rendered_name.rstrip("\u2026")
+        )
+        first = media.drag_preview_global_top_left()
+
+        # The card follows the pointer while the button is still held.
+        media.move_asset_drag(moved)
+        second = media.drag_preview_global_top_left()
+        assert second.x() - first.x() == 60
+        assert not preview.frameGeometry().contains(moved)
+
+        media.release_asset_drag(moved)
+        assert timeline.media_drag_active() is False
+        assert media.drag_preview_visible() is False
+        assert preview.content is None
+        assert _session(window).observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_pointer_card_yields_to_clip_ghost_across_quick_window(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """The embedded window owns the Clip ghost; release clears both."""
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        assert timeline.media_drag_active() is True
+        # The editing canvas owns feedback: the pointer card yields to the
+        # single Clip-shaped placement ghost but keeps its frozen snapshot.
+        assert media.drag_preview_visible() is False
+        assert timeline.placement_ghost().get("active") is True
+        preview = _preview(media.root)
+        assert preview is not None
+        assert preview.content is not None
+
+        driver.release_media_drag_at(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="cross-native-window drop committed",
+        )
+        assert timeline.media_drag_active() is False
+        assert media.drag_preview_visible() is False
+        assert preview.content is None
+        assert timeline.placement_ghost() == {}
+        assert _session(window).observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_leaving_timeline_restores_the_preview_and_escape_clears_it(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Leaving the canvas restores the card; ending the drag releases it."""
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        assert media.drag_preview_visible() is False
+        assert timeline.placement_ghost().get("active") is True
+
+        # Leaving the Timeline hides the placement ghost but the Material drag
+        # stays armed, so the follow-pointer card is restored.
+        timeline.send_media_drag_leave()
+        assert timeline.placement_ghost() == {}
+        assert timeline.media_drag_active() is True
+        assert media.drag_preview_visible() is True
+
+        timeline.cancel_media_drag_with_escape()
+        assert timeline.media_drag_active() is False
+        assert media.drag_preview_visible() is False
+        assert timeline.placement_ghost() == {}
+        assert _preview(media.root).content is None
+        assert _session(window).observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drag_preview_freezes_the_asset_when_a_thumbnail_arrives_late(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A panel refresh cannot swap the Asset shown on the floating card."""
+
+    from fractions import Fraction
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    from movix.ui.qt._media_panel_masonry import _MediaCardContent
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        media.wait_for_thumbnail(asset_id, "ready", timeout_ms=15_000)
+        projection = media.row(asset_id)
+        artifact = projection.thumbnail_artifact
+        assert artifact is not None
+
+        card = media.card(asset_id)
+        start = card.rect().center()
+        point = card.mapToGlobal(
+            start + QPoint(QApplication.startDragDistance() + 8, 0)
+        )
+        media.press_asset(asset_id)
+        media.move_asset_drag(point)
+        assert media.drag_preview_visible() is True
+        preview = _preview(media.root)
+        assert preview is not None
+        assert preview.content.asset_id == asset_id
+        assert preview.content.thumbnail_artifact is artifact
+        frozen_name = preview.content.name
+
+        # A late delivery refreshes the panel card for the same identity; the
+        # armed drag must keep its frozen snapshot and never swap material.
+        refreshed = _MediaCardContent(
+            asset_id=asset_id,
+            name=f"{frozen_name} (late)",
+            secondary_text="refreshed",
+            status_token="match",
+            status_text="Match",
+            placeholder_token="video",
+            thumbnail_artifact=None,
+            display_aspect_ratio=Fraction(1, 1),
+            accessible_text="refreshed",
+            tooltip="refreshed",
+        )
+        media.root.asset_view.set_contents(
+            (refreshed,),
+            selected_asset_id=asset_id,
+        )
+        driver.process_events()
+        assert media.drag_preview_visible() is True
+        assert preview.asset_id == asset_id
+        assert preview.content.thumbnail_artifact is artifact
+        assert preview.content.name == frozen_name
+        assert timeline.media_drag_active() is True
+
+        media.release_asset_drag(point)
+        assert media.drag_preview_visible() is False
+        assert preview.content is None
+        assert _session(window).observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drag_region_switches_pointer_card_and_clip_ghost(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Outside the canvas the pointer card follows; on it the ghost wins."""
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        card = media.card(asset_id)
+        start = card.rect().center()
+        outside = card.mapToGlobal(start)
+        threshold = card.mapToGlobal(
+            start + QPoint(QApplication.startDragDistance() + 8, 0)
+        )
+
+        media.press_asset(asset_id)
+        media.move_asset_drag(threshold)
+        assert timeline.media_drag_active() is True
+        assert media.drag_preview_visible() is True
+        assert timeline.placement_ghost() == {}
+        preview = _preview(media.root)
+        assert preview is not None
+        frozen_content = preview.content
+        assert frozen_content is not None
+
+        # Enter the editing canvas: the single Clip-shaped ghost owns feedback
+        # and the pointer card is hidden without dropping its snapshot.
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        driver.move_media_drag_over_timeline(target)
+        assert media.drag_preview_visible() is False
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is True
+        assert ghost.get("themeToken") == "video_clip"
+        assert ghost.get("linked") is True
+        assert ghost.get("trackKind") == "video"
+        assert ghost.get("emptyTimeline") is False
+        assert timeline.placement_ghost_count() == 1
+
+        # The rendered ghost reuses the card theme and reflects duration/zoom.
+        geometry = timeline.placement_ghost_geometry()
+        envelope = timeline.root._input_envelope()
+        scale = envelope.viewport_visual.scale_x
+        ruler_height = float(envelope.snapshot.ruler.geometry.height)
+        assert geometry["visible"] is True
+        assert geometry["valid"] is True
+        assert geometry["linked"] is True
+        assert geometry["themeToken"] == "video_clip"
+        assert geometry["width"] == pytest.approx(
+            float(ghost["width"]) * scale
+        )
+        assert geometry["x"] == pytest.approx(float(ghost["x"]) * scale)
+        assert geometry["y"] == pytest.approx(float(ghost["y"]) - ruler_height)
+        assert geometry["height"] == pytest.approx(float(ghost["height"]))
+
+        # Leaving the canvas restores the exact frozen card, not a new one.
+        media.move_asset_drag(outside)
+        assert media.drag_preview_visible() is True
+        assert preview.content is frozen_content
+        assert timeline.media_drop_placement() is None
+        assert timeline.placement_ghost() == {}
+        assert timeline.placement_ghost_geometry()["visible"] is False
+
+        # Re-entering shows the Clip ghost again, and one release commits once.
+        target = timeline.lane_global_point(0, Time.seconds(3))
+        driver.move_media_drag_over_timeline(target)
+        assert media.drag_preview_visible() is False
+        assert timeline.placement_ghost().get("active") is True
+        driver.release_media_drag_at(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="region-switch drop committed once",
+        )
+        assert _session(window).observe().editing.history.entry_count == 1
+        assert media.drag_preview_visible() is False
+        assert preview.content is None
+        assert timeline.placement_ghost() == {}
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drag_region_audio_lane_linked_ghost_uses_composite_theme(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A linked A/V ghost matches the committed Video-primary composite card."""
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        card = media.card(asset_id)
+        start = card.rect().center()
+
+        media.press_asset(asset_id)
+        media.move_asset_drag(
+            card.mapToGlobal(
+                start + QPoint(QApplication.startDragDistance() + 8, 0)
+            )
+        )
+        target = timeline.lane_global_point(1, Time.seconds(3))
+        driver.move_media_drag_over_timeline(target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert ghost.get("trackKind") == "audio"
+        assert ghost.get("linked") is True
+        assert ghost.get("themeToken") == "video_clip"
+        assert timeline.placement_ghost_geometry()["themeToken"] == "video_clip"
+        assert media.drag_preview_visible() is False
+
+        driver.release_media_drag_at(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="audio-lane linked drop committed",
+        )
+        assert _session(window).observe().editing.history.entry_count == 1
+        envelope = timeline.root._input_envelope()
+        assert len(envelope.snapshot.cards) == 1
+        assert envelope.snapshot.cards[0].companion_role == "audio"
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drag_region_invalid_lane_hides_pointer_card_and_keeps_blocker(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A locked lane shows the forbidden Clip ghost and hides the card."""
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        timeline.toggle_track_lock(0)
+        driver.process_events()
+        history_before = _session(window).observe().editing.history.entry_count
+
+        card = media.card(asset_id)
+        start = card.rect().center()
+        outside = card.mapToGlobal(start)
+        media.press_asset(asset_id)
+        media.move_asset_drag(
+            card.mapToGlobal(
+                start + QPoint(QApplication.startDragDistance() + 8, 0)
+            )
+        )
+        assert media.drag_preview_visible() is True
+
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        driver.move_media_drag_over_timeline(target)
+        assert media.drag_preview_visible() is False
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is False
+        assert ghost.get("blockerCode")
+        geometry = timeline.placement_ghost_geometry()
+        assert geometry["visible"] is True
+        assert geometry["valid"] is False
+
+        # Leaving the canvas restores the pointer card; the rejected release
+        # still uses the existing structured blocker path and mutates nothing.
+        media.move_asset_drag(outside)
+        assert media.drag_preview_visible() is True
+        driver.move_media_drag_over_timeline(target)
+        driver.release_media_drag_at(target)
+        driver.process_events()
+        history_after = _session(window).observe().editing.history.entry_count
+        assert history_after == history_before
+        assert len(_track_items(window, "v1")) == 0
+        assert timeline.placement_ghost() == {}
+        assert media.drag_preview_visible() is False
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drag_region_empty_timeline_reuses_auto_create_ghost(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """The empty-Timeline canvas swaps the card for the Clip ghost."""
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    project_file = _empty_timeline_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        card = media.card(asset_id)
+        start = card.rect().center()
+        outside = card.mapToGlobal(start)
+
+        media.press_asset(asset_id)
+        media.move_asset_drag(
+            card.mapToGlobal(
+                start + QPoint(QApplication.startDragDistance() + 8, 0)
+            )
+        )
+        assert media.drag_preview_visible() is True
+
+        target = timeline.canvas_global_point(Time.seconds(2))
+        driver.move_media_drag_over_timeline(target)
+        assert media.drag_preview_visible() is False
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is True
+        assert ghost.get("emptyTimeline") is True
+        assert ghost.get("themeToken") == "video_clip"
+        assert ghost.get("linked") is True
+        assert "V1" in str(ghost.get("label"))
+        assert "A1" in str(ghost.get("label"))
+        assert timeline.placement_ghost_count() == 1
+        # Still no real Track or Clip while dragging.
+        assert not _session(window).observe().project.timeline.tracks
+        assert _session(window).observe().editing.history.entry_count == 0
+
+        # The time ruler is not a drop region: the pointer card stays.
+        ruler_target = timeline.canvas_global_point(
+            Time.seconds(2),
+            lane_offset=-8,
+        )
+        driver.move_media_drag_over_timeline(ruler_target)
+        assert media.drag_preview_visible() is True
+        assert timeline.placement_ghost() == {}
+
+        # Re-enter the canvas and release: the same transaction creates tracks.
+        driver.move_media_drag_over_timeline(target)
+        driver.release_media_drag_at(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="empty-Timeline region drop committed once",
+        )
+        state = _session(window).observe()
+        assert state.editing.history.entry_count == 1
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "A1",
+        ]
+        assert media.drag_preview_visible() is False
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drag_region_zoom_scroll_and_escape_clean_up(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Zoom/scroll keep the ghost aligned; Escape clears both feedbacks."""
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    project_file = _empty_sequence_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        card = media.card(asset_id)
+        start = card.rect().center()
+        outside = card.mapToGlobal(start)
+
+        scale_before = timeline.root._input_envelope().viewport_visual.scale_x
+        for _ in range(6):
+            timeline.click_zoom_in()
+        if timeline.root._horizontal_scrollbar.isVisible():
+            timeline.scroll_horizontal_steps(5)
+        driver.process_events()
+        scale_after = timeline.root._input_envelope().viewport_visual.scale_x
+        assert scale_after != scale_before
+
+        media.press_asset(asset_id)
+        media.move_asset_drag(
+            card.mapToGlobal(
+                start + QPoint(QApplication.startDragDistance() + 8, 0)
+            )
+        )
+        assert media.drag_preview_visible() is True
+
+        target = timeline.lane_global_point(0, Time.seconds(4))
+        driver.move_media_drag_over_timeline(target)
+        assert media.drag_preview_visible() is False
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True and ghost.get("valid") is True
+        geometry = timeline.placement_ghost_geometry()
+        assert geometry["width"] == pytest.approx(
+            float(ghost["width"]) * scale_after
+        )
+
+        media.move_asset_drag(outside)
+        assert media.drag_preview_visible() is True
+        assert timeline.placement_ghost() == {}
+
+        driver.move_media_drag_over_timeline(target)
+        assert media.drag_preview_visible() is False
+        timeline.cancel_media_drag_with_escape()
+        assert timeline.media_drag_active() is False
+        assert timeline.placement_ghost() == {}
+        assert timeline.placement_ghost_geometry()["visible"] is False
+        assert media.drag_preview_visible() is False
+        assert _preview(media.root).content is None
+        assert _session(window).observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
