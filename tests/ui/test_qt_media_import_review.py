@@ -516,7 +516,6 @@ def test_real_probe_accepts_missing_sample_aspect_ratio() -> None:
 
     assert outcome.status is review_module._ReviewStatus.SUCCESS
     assert outcome.error is None
-    assert outcome.exception is None
     assert outcome.baseline is not None
     video = next(
         stream

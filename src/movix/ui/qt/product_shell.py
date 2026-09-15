@@ -72,7 +72,6 @@ from movix.app import (
     ProjectTabStatus,
     ProjectTabState,
     ProjectSessionErrorCode,
-    RecordRange,
     RecolorMarkerCommandPayload,
     RemoveTrackCommandPayload,
     RenameMarkerCommandPayload,
@@ -802,7 +801,6 @@ class WorkspaceWindow(QMainWindow):
                     tuple(Path(value).resolve() for value in selected_paths),
                     project,
                     self,
-                    diagnostics_observer=self._diagnostics_observer,
                 )
                 try:
                     if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -3978,13 +3976,6 @@ class WorkspaceWindow(QMainWindow):
             source_runtime.refresh_project(session.observe().project)
         return result
 
-    def _record_range_for(self, runtime: _TabRuntime) -> RecordRange:
-        """Read the session-only Program/Timeline record In/Out for one tab."""
-        preview_runtime = runtime.preview_runtime
-        if preview_runtime is None or preview_runtime.is_closed:
-            return RecordRange.unset()
-        return preview_runtime.record_range()
-
     def _dispatch_insert(
         self,
         runtime: _TabRuntime,
@@ -4012,10 +4003,7 @@ class WorkspaceWindow(QMainWindow):
         projection = runtime.render_owner.projection
         record_time = Time.zero() if projection is None else projection._playhead
 
-        token = source_runtime.begin_insert_admission(
-            record_time=record_time,
-            record_range=self._record_range_for(runtime),
-        )
+        token = source_runtime.begin_insert_admission(record_time=record_time)
         if token is None:
             return None
         self._pending_insert_tokens[runtime.tab_id] = token
@@ -4088,28 +4076,8 @@ class WorkspaceWindow(QMainWindow):
             return None
 
         record_time = token.record_time
-        if evaluation.effective_range is None:
-            source_runtime.show_blocker_hint(
-                TargetPatchBlocker.build(
-                    TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
-                )
-            )
-            return None
-        plan = source_runtime.resolve_record_plan(
-            evaluation,
-            record_range=token.record_range,
-            playhead=record_time,
-            edit_rate=(
-                session.observe().project.sequence.program_settings.edit_rate
-            ),
-        )
-        if not plan.is_ready:
-            source_runtime.show_blocker_hint(plan.blocker)
-            return None
-        resolved_record_time = plan.record_time
-        assert resolved_record_time is not None
         payload = source_runtime.build_insert_payload(
-            evaluation, record_time=resolved_record_time
+            evaluation, record_time=record_time
         )
         if payload is None:
             return None
@@ -4189,10 +4157,7 @@ class WorkspaceWindow(QMainWindow):
         projection = runtime.render_owner.projection
         record_time = Time.zero() if projection is None else projection._playhead
 
-        token = source_runtime.begin_overwrite_admission(
-            record_time=record_time,
-            record_range=self._record_range_for(runtime),
-        )
+        token = source_runtime.begin_overwrite_admission(record_time=record_time)
         if token is None:
             return None
         self._pending_overwrite_tokens[runtime.tab_id] = token
@@ -4265,28 +4230,8 @@ class WorkspaceWindow(QMainWindow):
             return None
 
         record_time = token.record_time
-        if evaluation.effective_range is None:
-            source_runtime.show_blocker_hint(
-                TargetPatchBlocker.build(
-                    TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
-                )
-            )
-            return None
-        plan = source_runtime.resolve_record_plan(
-            evaluation,
-            record_range=token.record_range,
-            playhead=record_time,
-            edit_rate=(
-                session.observe().project.sequence.program_settings.edit_rate
-            ),
-        )
-        if not plan.is_ready:
-            source_runtime.show_blocker_hint(plan.blocker)
-            return None
-        resolved_record_time = plan.record_time
-        assert resolved_record_time is not None
         payload = source_runtime.build_overwrite_payload(
-            evaluation, record_time=resolved_record_time
+            evaluation, record_time=record_time
         )
         if payload is None:
             return None
