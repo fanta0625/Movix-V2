@@ -2,7 +2,7 @@
 
 - 状态：`DEFERRED`。自动证据已通过；正式 Windows 物理 console 可见窗口、真实鼠标/DPI/焦点验收尚未执行（当前 SSH 环境）。
 - 范围：`TE-REQ-017`、`TE-REQ-113`、`TE-REQ-114`、`TE-SC-040`–`TE-SC-042`。
-- 自动证据：`tests/editing/test_delete_last_clip_clears_tracks.py`（10：linked A/V、独立 Video/Audio、TextClip、空锁定轨清空、仍有内容时保留、locked 删除拒绝零副作用、Undo/Redo、Save/Reopen、缺失 Clip 拒绝）、`tests/app/test_magnetic_main_track.py`（`main_track_content_end`、`media_drop_time` 空 Timeline=0、顺序追加忽略横向位置、非顺序最近边界、磁性关闭精确、磁性 Delete 全清一次事务）、`tests/ui/test_qt_media_panel_drop_semantic.py`（空 Timeline 首个 Video/linked A/V 与 video-only/audio-only 从 0 秒开始、第二次不误建轨、连续顺序追加 ghost/提交一致、Undo 只撤最后一次）、`tests/ui/test_qt_main_track_magnetic_semantic.py`（真实 Delete 删到最后一个 Clip 后轨道清零、主轨身份消失、Undo 恢复、Redo 再清）。
+- 自动证据：`tests/editing/test_delete_last_clip_clears_tracks.py`（10：linked A/V、独立 Video/Audio、TextClip、空锁定轨清空、仍有内容时保留、locked 删除拒绝零副作用、Undo/Redo、Save/Reopen、缺失 Clip 拒绝）、`tests/app/test_magnetic_main_track.py`（`main_track_content_end`、`media_drop_time` 空 Timeline=0、顺序追加忽略横向位置、非顺序最近边界、磁性关闭精确、磁性 Delete 全清一次事务、副轨目标不使用主轨 EOS）、`tests/ui/test_qt_media_panel_drop_semantic.py`（空 Timeline 首个 Video/linked A/V 与 video-only/audio-only 从 0 秒开始、第二次不误建轨、连续顺序追加 ghost/提交一致、Undo 只撤最后一次、`ensure_time_range_visible` 修正后提交前后 viewport 不回跳、顺序追加上下文不覆盖悬停副轨）、`tests/ui/test_qt_main_track_magnetic_semantic.py`（真实 Delete 删到最后一个 Clip 后轨道清零、主轨身份消失、Undo 恢复、Redo 再清）。
 
 ## 前置
 
@@ -30,6 +30,21 @@
 | S13 | 对已有真实轨道的对照工程执行主轨磁性拖入/Delete/Trim/Move | 仍按既有 `TE-REQ-102`/`TE-REQ-104`/`TE-REQ-105` 规则，不因本增量改变 | 最近边界插入、磁性 Delete 压缩、跨轨 Move 与 ghost 一致 |
 | S14 | 拖动期间按 Esc、拖出画布、切标签、或拖动期间用其他命令改变 revision 后松手 | ghost 立即清除且零副作用；旧意图不提交到另一标签 | 无幽灵卡、无迟到 mutation |
 | S15 | `movix --debug` 重复 S03/S04/S09 | Diagnostics 无 traceback；`media-drop` 阶段行与结构化原因一致 | 控制台无异常 |
+
+## 本次增量：viewport 保持与副轨目标
+
+自动证据：`tests/ui/test_qt_media_panel_drop_semantic.py`（`test_second_sequential_append_preserves_the_horizontal_viewport`、`test_sequential_append_context_does_not_override_a_secondary_track`）、`tests/app/test_magnetic_main_track.py`（`test_media_drop_time_secondary_target_ignores_sequential_append`、`test_media_drop_time_main_target_uses_sequential_end`）。
+
+| # | 步骤 | 预期可见结果 | 检查 |
+| --- | --- | --- | --- |
+| V01 | 完成 S03/S04，先把 Timeline 横向滚动到第一个 Clip 内部（或先 zoom in），再从 Media Panel 拖第二个素材到主轨并松手 | 提交后横向滚动条不回到最左侧；viewport 保持原位置或只做展示新 Clip 所需的最小滚动；zoom 不变 | 新 Clip 可见；无“跳回 0 秒” |
+| V02 | 通过轨头菜单显式创建第二 Video 轨（主轨仍存在），把兼容素材从 Media Panel 拖到该副轨区域 | 出现贴合该副轨 y/height/kind 的真实 Clip ghost；ghost 横向时间是指针精确时间，不是主轨内容 EOS | ghost 只在悬停副轨上；主轨上没有错误 ghost |
+| V03 | 在 V02 基础上松手 | 正式 Clip 落到悬停副轨的精确时间；主轨内容不变；只产生一次 history | Undo/Redo 后副轨 identity 与时间保持 |
+| V04 | 在副轨与主轨之间上下切换悬停后分别松手 | 副轨目标与 ghost 逐值一致；回到主轨时仍按主轨顺序追加（EOS） | 一次原子提交、一次 history |
+| V05 | 用带音视频的素材在副轨拖放（companion 唯一时） | 出现 linked 合成 ghost；companion 落到唯一兼容轨；不在主轨 EOS 强制落点 | companion 不唯一/locked/collision 时显示既有 blocker 且松手零副作用 |
+| V06 | 在 V01/V02 前分别 zoom in/out、横向与纵向滚动、改变窗口尺寸/DPI 后重复拖放 | ghost 与提交落点仍与副轨一致；viewport 不跳左 | 无固定坐标错位 |
+| V07 | 对 V03/V04 执行 Undo、Redo、Save、关闭标签、重开工程 | 副轨 Clip、link 与时间逐值保持；viewport 不出现新的跳转 | 无 schema 报错、无脏残留 |
+| V08 | `movix --debug` 重复 V01–V04 | `media-drop` 阶段行完整；viewport 变化来自合法 viewport proposal | 控制台无 traceback |
 
 ## 证据边界
 

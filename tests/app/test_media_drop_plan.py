@@ -842,7 +842,234 @@ def test_media_drag_identity_reports_an_unprovable_range() -> None:
     assert identity.effective_range is None
     assert identity.duration is None
     assert identity.drop_blocker is TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+    # Without an app-projected Track set the ghost must not guess a lane blocker.
+    assert identity.video_lane_blocker is None
+    assert identity.audio_lane_blocker is None
 
+
+def test_drag_identity_lane_blockers_report_an_unprovable_range() -> None:
+    """An unprovable range blocks every lane even with compatible Tracks."""
+
+    project = _make_project()
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(components=_AV_COMPONENTS),
+        tracks=_tracks(),
+    )
+    assert identity is not None
+    assert identity.video_lane_blocker is TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+    assert identity.audio_lane_blocker is TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+
+
+def test_drag_identity_lane_blockers_allow_only_participating_kinds() -> None:
+    """A video-only drag must preview the video lane and block the audio lane."""
+
+    project = _make_project()
+    session = TargetPatchSession()
+    session.enable_patch("asset-1", PatchComponent.VIDEO)
+    session.disable_patch("asset-1", PatchComponent.AUDIO)
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=session,
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        tracks=_tracks(),
+    )
+    assert identity is not None
+    assert identity.video_enabled is True and identity.audio_enabled is False
+    assert identity.video_lane_blocker is None
+    assert (
+        identity.audio_lane_blocker
+        is TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
+    )
+
+
+def test_drag_identity_lane_blockers_report_an_ambiguous_companion() -> None:
+    """Two companion candidates must block that lane, never guess one."""
+
+    project = _make_project()
+    tracks = (
+        TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 1, False, "A1"),
+        TargetTrackView("track-a2", TrackKind.AUDIO, 2, False, "A2"),
+    )
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        tracks=tracks,
+    )
+    assert identity is not None
+    # Dropping on the video lane cannot resolve the linked audio companion.
+    assert (
+        identity.video_lane_blocker
+        is TargetPatchBlockerCode.PATCH_TARGET_MISSING
+    )
+    # Dropping on an audio lane keeps the unique video companion.
+    assert identity.audio_lane_blocker is None
+
+
+def test_drag_identity_lane_blockers_report_a_missing_companion() -> None:
+    """No companion Track of the needed kind blocks that lane."""
+
+    project = _make_project()
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        tracks=(TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),),
+    )
+    assert identity is not None
+    # A linked drop on the video lane has no audio companion Track at all.
+    assert identity.video_lane_blocker is TargetPatchBlockerCode.NO_COMPATIBLE_TARGET
+    assert identity.video_lane_companion_track_id is None
+    # The video companion is unique, so an audio lane would still be placeable.
+    assert identity.audio_lane_blocker is None
+    assert identity.audio_lane_companion_track_id == "track-v1"
+
+
+def test_drag_identity_projects_the_companion_track_per_lane() -> None:
+    """The ghost receives the exact companion Track the app would place on."""
+
+    project = _make_project()
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        tracks=_tracks(),
+    )
+    assert identity is not None
+    assert identity.video_lane_blocker is None
+    assert identity.video_lane_companion_track_id == "track-a1"
+    assert identity.audio_lane_blocker is None
+    assert identity.audio_lane_companion_track_id == "track-v1"
+
+
+def test_drag_identity_locked_companion_blocks_its_lane() -> None:
+    """A locked companion is never guessed, so that lane is not placeable."""
+
+    project = _make_project()
+    tracks = (
+        TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 1, True, "A1"),
+    )
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        tracks=tracks,
+    )
+    assert identity is not None
+    assert identity.video_lane_blocker is TargetPatchBlockerCode.PATCH_TARGET_MISSING
+    assert identity.video_lane_companion_track_id is None
+
+
+def test_drag_identity_no_tracks_has_no_lane_or_companion_projection() -> None:
+    """Without an app-projected Track set the ghost must not guess a lane."""
+
+    project = _make_project()
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+    )
+    assert identity is not None
+    assert identity.video_lane_blocker is None
+    assert identity.audio_lane_blocker is None
+    assert identity.video_lane_companion_track_id is None
+    assert identity.audio_lane_companion_track_id is None
+
+
+def test_drag_identity_lane_blockers_share_a_participant_blocker() -> None:
+    """An ambiguous component blocks every lane, exactly like the resolver."""
+
+    project = _make_project()
+    ambiguous = (
+        SourceComponent(
+            PatchComponent.VIDEO,
+            ("video-0", "video-1"),
+            None,
+            True,
+        ),
+        SourceComponent(PatchComponent.AUDIO, ("audio-0",), None, True),
+    )
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(
+            components=ambiguous,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        tracks=_tracks(),
+    )
+    assert identity is not None
+    assert identity.video_lane_blocker is TargetPatchBlockerCode.STREAM_AMBIGUOUS
+    assert identity.audio_lane_blocker is TargetPatchBlockerCode.STREAM_AMBIGUOUS
+
+
+def test_resolver_places_a_secondary_video_lane_with_unique_companion() -> None:
+    """The vertical target lane owns the direct component on a second Track."""
+
+    tracks = (
+        TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
+        TargetTrackView("track-v2", TrackKind.VIDEO, 1, False, "V2"),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 2, False, "A1"),
+    )
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=TargetPatchSession(),
+        tracks=tracks,
+        target_track_id="track-v2",
+        at=Time.seconds(2),
+    )
+    assert evaluation.is_ready and evaluation.plan is not None
+    assert evaluation.plan.video_track_id == "track-v2"
+    assert evaluation.plan.audio_track_id == "track-a1"
 
 def test_router_place_command_rejects_new_tracks_on_a_non_empty_timeline(
     tmp_path: Path,

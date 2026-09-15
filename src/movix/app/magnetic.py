@@ -150,6 +150,7 @@ def media_drop_time(
     at: Time,
     magnetic: bool,
     sequential_append: bool,
+    target_track_id: EntityId | None = None,
 ) -> Time:
     """Resolve one Media Panel direct-Add time (``TE-REQ-113``).
 
@@ -157,11 +158,20 @@ def media_drop_time(
     drop consume, so a promise and its result can never diverge:
 
     * an empty Timeline always starts at exact ``Time.zero()``;
-    * in the auto-created main-Track sequential-append context (magnetic on)
-      the material is appended at the main Track content EOS rather than at
-      the pointer's horizontal position, so no trailing gap is created;
+    * the auto-created main-Track sequential-append context (magnetic on) only
+      applies when the resolved lane really is that main Track; a drop on any
+      other existing Video/Audio lane keeps its exact pointer placement and is
+      never silently pulled onto the main content EOS;
+    * on the main Track in that context the material is appended at the main
+      Track content end rather than at the pointer's horizontal position, so no
+      trailing gap is created;
     * elsewhere the existing ``TE-REQ-102`` nearest-boundary rule applies,
       and with magnetic off the exact pointer time is kept.
+
+    ``target_track_id`` is the app-resolved lane the drop would commit to
+    (``None`` for the empty-Timeline auto-create path, which has no Track yet).
+    Passing it keeps target selection and time selection in one owner instead
+    of duplicating the main-Track check in Qt.
     """
 
     if not isinstance(timeline, Timeline):
@@ -170,6 +180,8 @@ def media_drop_time(
         raise ValueError("at must be a non-negative Time")
     if not timeline.tracks:
         return Time.zero()
+    if target_track_id is not None and target_track_id != main_track_id:
+        return at
     if not magnetic or main_track_id is None:
         return at
     if sequential_append:

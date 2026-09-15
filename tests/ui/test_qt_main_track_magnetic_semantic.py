@@ -596,6 +596,61 @@ def test_semantic_magnetic_media_drop_inserts_at_boundary(
         _dispose(window, qt_application)
 
 
+def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A companion item straddling the insert boundary is not displaced.
+
+    ``TE-REQ-102``: a magnetic insert only pushes participating items that
+    start at or after the snapped boundary ``p``. A linked companion item
+    crossing ``p`` cannot be displaced, so the ghost must report the real
+    collision instead of promising an insert the commit would reject.
+    """
+
+    from movix.ui.qt import WorkspaceWindow
+
+    # A1 holds [6, 9); a 7s main-track drop snaps to boundary 7, so the linked
+    # audio companion cannot land at [7, 7+D) without colliding.
+    project_file = _make_project_file(tmp_path, straddling_audio=True)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        media = workspace.media_panel()
+        asset_id = media.root.projections[0].asset_id
+
+        point = timeline.lane_global_point(0, _seconds(7))
+        media.drag_asset_over(asset_id, (point,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is False
+        assert ghost.get("blockerCode") == "target_collision"
+
+        workspace.release_media_drag_at(point)
+        workspace.process_events()
+        assert set(_starts(window, "track-v1")) == {
+            "clip-a",
+            "clip-b",
+            "clip-c",
+        }
+        assert _starts(window, "track-a1") == {
+            "straddling-audio": _seconds(6)
+        }
+        assert _session(window).observe().editing.history.entry_count == 0
+
+        # The same companion item starts at 6, so an insert at the earlier
+        # boundary 3 will displace it and the ghost may promise the drop.
+        earlier = timeline.lane_global_point(0, _seconds(4))
+        media.drag_asset_over(asset_id, (earlier,))
+        assert timeline.placement_ghost().get("valid") is True
+        media.cancel_asset_drag()
+        workspace.process_events()
+        assert _session(window).observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
+
+
 def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
     qt_application: object,
     tmp_path: Path,

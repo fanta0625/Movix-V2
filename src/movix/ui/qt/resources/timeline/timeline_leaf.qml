@@ -1021,6 +1021,19 @@ Item {
                 }
 
                 Text {
+                    objectName: "timelinePlacementGhostNewTrack"
+                    // The empty canvas has no real lane under the pointer, so
+                    // the preview must say the confirmed drop will create the
+                    // default Track(s) instead of looking like an existing one.
+                    visible: root.placementVisual.emptyTimeline === true
+                    x: 8
+                    y: placementGhost.ghostLinked ? 47 : 34
+                    text: qsTr("New track")
+                    color: root.themeColor("accent_violet")
+                    font.pixelSize: 9
+                }
+
+                Text {
                     objectName: "timelinePlacementGhostTime"
                     x: 8
                     y: placementGhost.ghostLinked ? 34 : 21

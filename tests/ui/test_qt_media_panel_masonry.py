@@ -404,6 +404,35 @@ def test_refresh_reuses_one_card_per_asset_identity() -> None:
         host.deleteLater()
 
 
+def test_cards_added_to_a_live_view_stay_visible_and_reachable() -> None:
+    """A later Asset must not be created hidden under a visible view.
+
+    The second import happens while the view already shows the first card, so
+    the new child widget must be shown explicitly; otherwise it never paints.
+    """
+
+    contents = tuple(_content(f"asset-{index}") for index in range(2))
+    host, view = _view(contents[:1], width=196, height=200)
+    try:
+        first = view.card("asset-0")
+        assert first is not None
+        assert first.isVisible() and not first.isHidden()
+
+        view.set_contents(contents, selected_asset_id=None)
+        _app().processEvents()
+
+        second = view.card("asset-1")
+        assert second is not None
+        assert second.isVisible() and not second.isHidden()
+        bar = view.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        _app().processEvents()
+        assert view.viewport().rect().intersects(second.geometry())
+        assert second.isVisible() and not second.isHidden()
+    finally:
+        host.deleteLater()
+
+
 def test_removed_assets_release_their_card_widget() -> None:
     from PySide6.QtWidgets import QWidget
 
@@ -1102,11 +1131,18 @@ def test_derived_display_images_are_bounded_by_the_visible_band() -> None:
             asset_id: view.card(asset_id)._thumbnail
             for asset_id in view.asset_ids()
         }
-        # One shared artifact per Asset identity; nothing is derived up front.
+        # One shared artifact per Asset identity. Only the visible display band
+        # may hold a derived image, so far fewer than every card is resident.
         for content in contents:
             region = regions[content.asset_id]
             assert region._artifact is content.thumbnail_artifact
-            assert region._scaled is None
+        assert len(
+            [
+                asset_id
+                for asset_id, region in regions.items()
+                if region._scaled is not None
+            ]
+        ) < len(contents)
         for asset_id in view.asset_ids():
             view.card(asset_id).grab()
         holders = [
@@ -1119,11 +1155,23 @@ def test_derived_display_images_are_bounded_by_the_visible_band() -> None:
         bar.setValue(bar.maximum())
         _app().processEvents()
         view.card("asset-11").grab()
-        assert [
+        holders = [
             asset_id
             for asset_id, region in regions.items()
             if region._scaled is not None
-        ] == ["asset-11"]
+        ]
+        # Only the cards inside the visible display band keep a derived image;
+        # the band is a small fixed multiples of the viewport, not the Asset
+        # count.
+        band = view._display_band(bar.value(), view.viewport().size())
+        expected = [
+            asset_id
+            for asset_id in view.asset_ids()
+            if view._placements[asset_id].intersects(band)
+        ]
+        assert set(holders) <= set(expected)
+        assert "asset-11" in holders
+        assert len(holders) < len(contents)
     finally:
         host.deleteLater()
 
@@ -1180,7 +1228,6 @@ def test_region_keeps_no_full_size_copy_of_the_artifact() -> None:
     try:
         region = view.card("asset-big")._thumbnail
         assert not hasattr(region, "_image")
-        assert region._scaled is None
         view.card("asset-big").grab()
         assert region._scaled is not None
         size, image = region._scaled

@@ -73,6 +73,11 @@ def wait_for(
                 f"Timed out waiting for {description} after {timeout_ms} ms; "
                 f"last observed: {last_observed!r}"
             )
+        # PySide keeps the GIL across ``processEvents``, so a tight loop can
+        # starve the background media-observation owner long enough that its
+        # queued delivery never lands. Yield briefly before the bounded retry;
+        # the predicate still owns the final wait condition.
+        time.sleep(0.001)
 
 
 class QtSemanticDriver:
@@ -320,6 +325,32 @@ class WorkspaceDriver(QtSemanticDriver):
             Qt.MouseButton.LeftButton,
         )
         self.process_events()
+
+    def drag_media_asset_across_timeline(
+        self,
+        asset_id: str,
+        global_points: Any,
+        *,
+        release_at: Any | None = None,
+    ) -> None:
+        """Press a Media Asset, hover every Timeline point, then release.
+
+        A real Windows drag keeps the held pointer over the Timeline's embedded
+        Qt Quick native window, so each move is a genuine vertical target-track
+        change. The production adapter resolves the lane under each point; the
+        driver only supplies real held-pointer coordinates and never edits
+        Project/session state.
+        """
+
+        points = tuple(global_points)
+        if not points:
+            raise ValueError("global_points must contain at least one point")
+        self.drag_media_asset_over_timeline(asset_id, points[0])
+        for point in points[1:]:
+            self.move_media_drag_over_timeline(point)
+        self.release_media_drag_at(
+            points[-1] if release_at is None else release_at
+        )
 
     def release_media_drag_at(self, global_point: Any) -> None:
         """Release a Media Panel drag held over the Timeline native window."""
@@ -1524,6 +1555,51 @@ class TimelineDriver(QtSemanticDriver):
             QTest.keyClick(bar, key)
             self.process_events()
 
+    def scroll_horizontal_page(self, steps: int) -> None:
+        """Scroll the Timeline by real page clicks on the horizontal scrollbar.
+
+        ``steps > 0`` clicks the forward page trough; ``steps < 0`` clicks the
+        backward trough. The click is a genuine mouse gesture on the existing
+        Qt scrollbar, so the adapter's own value/action path resolves the new
+        offset exactly like a user drag of the trough.
+        """
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+
+        bar = self.root._horizontal_scrollbar
+        if not bar.isVisible() or not bar.isEnabled():
+            raise AssertionError("Timeline horizontal scrollbar is not active")
+        option = QStyleOptionSlider()
+        bar.initStyleOption(option)
+        if steps > 0:
+            subcontrol = QStyle.SubControl.SC_ScrollBarAddPage
+        elif steps < 0:
+            subcontrol = QStyle.SubControl.SC_ScrollBarSubPage
+        else:
+            return
+        rect = bar.style().subControlRect(
+            QStyle.ComplexControl.CC_ScrollBar,
+            option,
+            subcontrol,
+            bar,
+        )
+        if not rect.isValid() or rect.width() <= 0 or rect.height() <= 0:
+            raise AssertionError("Timeline scrollbar page sub-control is hidden")
+        for _ in range(abs(steps)):
+            QTest.mousePress(
+                bar,
+                Qt.MouseButton.LeftButton,
+                pos=rect.center(),
+            )
+            QTest.mouseRelease(
+                bar,
+                Qt.MouseButton.LeftButton,
+                pos=rect.center(),
+            )
+            self.process_events()
+
     def click_undo(self) -> None:
         from PySide6.QtWidgets import QToolButton
 
@@ -1849,6 +1925,12 @@ class TimelineDriver(QtSemanticDriver):
             )
         )
 
+    def placement_ghost_new_track_hint_visible(self) -> bool:
+        """Whether the ghost says the drop will create the default Track(s)."""
+
+        item = self._quick_item("timelinePlacementGhostNewTrack")
+        return bool(item.isVisible())
+
     def media_drag_active(self) -> bool:
         return bool(self.root.media_drag_active)
 
@@ -2039,6 +2121,37 @@ class TimelineDriver(QtSemanticDriver):
         if projection is None:
             raise AssertionError("Timeline has no render projection")
         return str(projection._resolve_visual_key(clip_id))
+
+    def rendered_card_geometry(self, visual_key: str) -> dict[str, Any]:
+        """Observe the real rendered QML card item for one visual key."""
+
+        from PySide6.QtCore import QObject
+
+        repeater = self.qml_root.findChild(QObject, "timelineCards")
+        if repeater is None:
+            raise AssertionError("Timeline has no rendered card repeater")
+        count = repeater.property("count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise AssertionError("Timeline card count is not an integer")
+        item = None
+        for index in range(count):
+            candidate = self._repeater_item(repeater, index)
+            if candidate is None:
+                continue
+            if str(candidate.objectName()) == f"timelineCard-{visual_key}":
+                item = candidate
+                break
+        if item is None:
+            raise AssertionError(
+                f"Timeline has no rendered card for {visual_key!r}"
+            )
+        return {
+            "x": float(item.x()),
+            "y": float(item.y()),
+            "width": float(item.width()),
+            "height": float(item.height()),
+            "visible": bool(item.isVisible()),
+        }
 
     def open_product_edit_menu(self) -> None:
         """Open the real Product > Edit submenu with real pointer input."""

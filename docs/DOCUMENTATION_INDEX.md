@@ -151,3 +151,4 @@ Media Panel 瀑布流验收：[自适应布局与图片生命周期](../test/人
 | [2026-09-15 Workspace Program Preview 与 Settings 面板边界](../test/人工smoke/2026-09-15-workspace-preview-panel-bounds.md) | Settings/Export 切换、最大化/还原、splitter 与布局偏好恢复下 Program Preview 不被遮挡/裁切、fit/居中与 transport 可见的正式 Windows 物理 console 验收 |
 
 Media Asset 移除验收：[未引用素材移除、引用拒绝与恢复](../test/人工smoke/2026-09-23-media-panel-asset-removal.md)。
+| [2026-09-26 删除后清空轨道与空 Timeline 主轨顺序追加](../test/人工smoke/2026-09-26-clear-tracks-sequential-append.md) | 空 Timeline 首个素材从 0 秒、后续顺序追加到主轨 EOS、显式副轨放置与“删除最后一个 Clip 后清空全部轨道/主轨身份”的正式 Windows 物理 console 验收 |

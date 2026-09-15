@@ -959,6 +959,7 @@ class _WorkspaceSourceRuntime(QObject):
             tab_id=tab_id,
             patch=self._target_patch,
             availability=availability,
+            tracks=self._target_track_views(),
         )
 
     def _evaluate_media_status(self, asset: Asset) -> str:

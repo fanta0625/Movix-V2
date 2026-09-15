@@ -193,6 +193,34 @@ def test_media_drop_time_sequential_append_ignores_pointer_position() -> None:
         ) == _seconds(9)
 
 
+def test_media_drop_time_secondary_target_ignores_sequential_append() -> None:
+    timeline = _make_project().timeline
+    # ``TE-REQ-114``: the session-only sequential-append context only ever
+    # applies to the main Track. A drop resolved onto a real non-main lane keeps
+    # the exact pointer time instead of being pulled onto the main content EOS.
+    for pointer_time in (_seconds(1), _seconds(4), _seconds(30)):
+        assert media_drop_time(
+            timeline=timeline,
+            main_track_id="track-v1",
+            target_track_id="track-v2",
+            at=pointer_time,
+            magnetic=True,
+            sequential_append=True,
+        ) == pointer_time
+
+
+def test_media_drop_time_main_target_uses_sequential_end() -> None:
+    timeline = _make_project().timeline
+    assert media_drop_time(
+        timeline=timeline,
+        main_track_id="track-v1",
+        target_track_id="track-v1",
+        at=_seconds(4),
+        magnetic=True,
+        sequential_append=True,
+    ) == _seconds(9)
+
+
 def test_media_drop_time_non_sequential_uses_nearest_boundary() -> None:
     timeline = _make_project().timeline
     assert media_drop_time(

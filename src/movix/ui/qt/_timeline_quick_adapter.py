@@ -754,11 +754,13 @@ class _TimelineQuickAdapter(QWidget):
     def set_media_drop_time(self, callback: object | None) -> None:
         """Install the single app-owned Media Panel drop-time resolver.
 
-        ``callback(raw_time) -> Time`` resolves the exact placement time for a
-        direct Add, including the empty-Timeline start and the auto main-Track
-        sequential append (``TE-REQ-113``). The adapter never re-derives main
-        content EOS, durations or gaps itself; the same callable decides the
-        ghost and the committed placement.
+        ``callback(raw_time, target_track_id) -> Time`` resolves the exact
+        placement time for a direct Add, including the empty-Timeline start, the
+        auto main-Track sequential append and the exact pointer time on any
+        other lane (``TE-REQ-113``). The adapter passes the lane it resolved
+        from the view hit and never re-derives main content EOS, durations,
+        gaps or which lane may use them; the same callable decides the ghost and
+        the committed placement.
         """
 
         if callback is not None and not callable(callback):
@@ -1579,15 +1581,15 @@ class _TimelineQuickAdapter(QWidget):
             envelope,
         )
         at = projection._time_for_content_x(content_x)
-        if (
-            self._magnetic_enabled
-            and track.is_main_track
-            and callable(self._media_drop_time)
-        ):
-            at = self._media_drop_time(at)
+        if callable(self._media_drop_time):
+            # The app owns the single direct-Add time rule; the adapter only
+            # supplies the lane it resolved from the view hit so the app can
+            # keep a non-main lane at its exact pointer time.
+            at = self._media_drop_time(at, track_id)
         valid, blocker = self._media_drop_legality(
             context,
             track,
+            track_id,
             envelope,
             at,
             projection,
@@ -1610,9 +1612,9 @@ class _TimelineQuickAdapter(QWidget):
         projection: object,
         window_x: Fraction,
         window_y: Fraction,
+        window_height: int,
     ) -> _MediaDropPlacement | None:
         """Resolve a drop on the canvas of a Project with no Tracks.
-        window_height: int,
 
         ``TE-REQ-052A`` empty-Timeline exception and ``TE-SC-031``: the accept
         region is the real Timeline editing canvas below the ruler, so the time
@@ -1620,6 +1622,11 @@ class _TimelineQuickAdapter(QWidget):
         placeholder geometry only describe the ghost; the app resolver still
         owns which components participate and which Tracks are created. This
         never fires once any Track exists.
+
+        With no real lane to snap to, the preview follows the pointer's own y
+        inside the editing canvas instead of sitting on the top edge. That y is
+        presentation only: the commit still creates the default Tracks the app
+        plan resolves, and no pixel or pointer coordinate reaches the Project.
         """
 
         ruler_bottom = envelope.snapshot.ruler.geometry.height
@@ -1640,6 +1647,10 @@ class _TimelineQuickAdapter(QWidget):
             lane_kind = "audio"
         content_x = self._marker_content_x_for_window_x(window_x, envelope)
         at = projection._time_for_content_x(content_x)
+        if callable(self._media_drop_time):
+            # The app rule fixes an empty-Timeline drop at exact ``0`` and
+            # owns every other placement time; the ghost must show it too.
+            at = self._media_drop_time(at, None)
         # The app projection is the single range/participation rule; the ghost
         # is only honest when that projection could actually be placed.
         blocker = context.drop_blocker
@@ -1647,10 +1658,6 @@ class _TimelineQuickAdapter(QWidget):
             asset_id=context.asset_id,
             track_id=None,
             track_kind=lane_kind,
-        if callable(self._media_drop_time):
-            # The app rule fixes an empty-Timeline drop at exact ``0`` and
-            # owns every other placement time; the ghost must show it too.
-            at = self._media_drop_time(at)
             at=at,
             track_y=self._free_empty_timeline_scene_y(
                 envelope,
@@ -1664,13 +1671,6 @@ class _TimelineQuickAdapter(QWidget):
             empty_timeline=True,
         )
 
-    def _media_drop_legality(
-        self,
-        context: MediaDragIdentity,
-        track: _TimelineRenderTrack,
-        envelope: _TimelineRenderEnvelope,
-        at: Time,
-        projection: object,
     @staticmethod
     def _free_empty_timeline_scene_y(
         envelope: _TimelineRenderEnvelope,
@@ -1694,20 +1694,35 @@ class _TimelineQuickAdapter(QWidget):
         lowest = max(ruler_bottom, canvas_bottom - lane_height)
         return min(max(scene_y, ruler_bottom), lowest)
 
+    def _media_drop_legality(
+        self,
+        context: MediaDragIdentity,
+        track: _TimelineRenderTrack,
+        track_id: str,
+        envelope: _TimelineRenderEnvelope,
+        at: Time,
+        projection: object,
     ) -> tuple[bool, TargetPatchBlockerCode | None]:
         """Project honest hover legality; the owner still decides the commit."""
 
-        compatible = (
-            context.has_video and track.track_kind == "video"
-        ) or (context.has_audio and track.track_kind == "audio")
-        if not compatible:
+        if track.track_kind not in ("video", "audio"):
             return False, TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
+        # The app projected which lane kinds this drag can place on and the
+        # exact companion Track it would use; a vertical target switch must
+        # never promise a lane or a pair the drop resolver would reject
+        # (disabled participation, unprovable range, unresolved linked
+        # companion).
+        if track.track_kind == "video":
+            lane_blocker = context.video_lane_blocker
+            companion_track_id = context.video_lane_companion_track_id
+        else:
+            lane_blocker = context.audio_lane_blocker
+            companion_track_id = context.audio_lane_companion_track_id
+        if lane_blocker is not None:
+            return False, lane_blocker
         if track.locked:
             return False, TargetPatchBlockerCode.TARGET_LOCKED
-        if self._magnetic_enabled and track.is_main_track:
-            # TE-REQ-102: a magnetic main-Track drop inserts at the snapped
-            # boundary and pushes existing content, so overlap is legal here.
-            return True, None
+
         pixels_per_second = projection._pixels_per_second
         start_x = at.to_fraction() * pixels_per_second
         duration = context.duration
@@ -1716,14 +1731,59 @@ class _TimelineQuickAdapter(QWidget):
             if duration is None or duration <= Time.zero()
             else (at + duration).to_fraction() * pixels_per_second
         )
-        for card in envelope.snapshot.cards:
-            if card.geometry.y != track.geometry.y:
-                continue
-            left = card.geometry.x
-            right = card.geometry.x + card.geometry.width
-            if start_x < right and end_x > left:
-                return False, TargetPatchBlockerCode.TARGET_COLLISION
+        # TE-REQ-102: a magnetic main-Track drop inserts at the snapped
+        # boundary and pushes every participating item that starts at or after
+        # it, so those overlaps are legal; a straddling item still collides.
+        magnetic_insert = self._magnetic_enabled and track.is_main_track
+        if self._track_clips_collide(
+            projection,
+            envelope,
+            track_id,
+            start_x,
+            end_x,
+            magnetic_insert=magnetic_insert,
+        ):
+            return False, TargetPatchBlockerCode.TARGET_COLLISION
+        if companion_track_id is not None and self._track_clips_collide(
+            projection,
+            envelope,
+            companion_track_id,
+            start_x,
+            end_x,
+            magnetic_insert=magnetic_insert,
+        ):
+            return False, TargetPatchBlockerCode.TARGET_COLLISION
         return True, None
+
+    @staticmethod
+    def _track_clips_collide(
+        projection: object,
+        envelope: _TimelineRenderEnvelope,
+        track_id: str,
+        start_x: Fraction,
+        end_x: Fraction,
+        *,
+        magnetic_insert: bool,
+    ) -> bool:
+        """Whether the planned range overlaps an existing Clip on one Track.
+
+        Resolves each member's real owning Track through the projection's
+        private member map, so a linked audio companion that renders as part
+        of a video card still reports its real Track collision.
+        ``magnetic_insert`` skips items that the magnetic insert will displace
+        (they start at or after the snapped boundary).
+        """
+
+        for clip in envelope.snapshot.clips:
+            if projection._member_track_id(clip.visual_key) != track_id:
+                continue
+            left = clip.geometry.x
+            right = clip.geometry.x + clip.geometry.width
+            if start_x < right and end_x > left:
+                if magnetic_insert and left >= start_x:
+                    continue
+                return True
+        return False
 
     def _media_drop_visual_payload(
         self,
@@ -4912,23 +4972,44 @@ class _TimelineQuickAdapter(QWidget):
         )
 
     def ensure_time_range_visible(self, time_range: TimeRange) -> bool:
-        """Scroll minimally so that time_range is visible, preserving zoom."""
+        """Scroll minimally so that time_range is visible, preserving zoom.
+
+        The Timeline viewport offset/anchor is expressed in the Projection's
+        content scene units (``Time * pixels_per_second``), while the horizontal
+        zoom ``horizontal_scale`` only maps those units to device pixels. The
+        visible scene width is therefore the device body width divided by the
+        zoom, not the raw widget width. Mixing the two made a post-commit
+        refresh compare an already-correct offset against the wrong units and
+        scroll the Timeline back toward the sequence start.
+        """
+
         envelope = self._input_envelope()
         layout = self._scrollbar_layout
-        if envelope is None or layout is None:
+        projection = self._render_owner.projection
+        if envelope is None or layout is None or projection is None:
             return False
 
         scale = envelope.viewport.horizontal_scale
-        start_x = Fraction(time_range.start.to_fraction() * scale)
-        end_x = Fraction(time_range.end.to_fraction() * scale)
-        inner_w = Fraction(layout.inner_width)
+        pixels_per_second = Fraction(projection._pixels_per_second)
+        framing_inset = self._viewport_framing_inset(envelope)
+        visible_scene_width = max(
+            Fraction(0),
+            (
+                Fraction(layout.inner_width)
+                - _TIMELINE_GUTTER_WIDTH
+                - 2 * framing_inset
+            )
+            / scale,
+        )
+        start_x = Fraction(time_range.start.to_fraction()) * pixels_per_second
+        end_x = Fraction(time_range.end.to_fraction()) * pixels_per_second
         cur_offset_x = envelope.viewport.offset_x
         max_offset = layout.horizontal_max_offset
 
         new_offset_x = cur_offset_x
-        if end_x > cur_offset_x + inner_w:
-            if (end_x - start_x) <= inner_w:
-                new_offset_x = end_x - inner_w
+        if end_x > cur_offset_x + visible_scene_width:
+            if (end_x - start_x) <= visible_scene_width:
+                new_offset_x = end_x - visible_scene_width
             else:
                 new_offset_x = start_x
         elif start_x < cur_offset_x:
@@ -4938,7 +5019,6 @@ class _TimelineQuickAdapter(QWidget):
         if new_offset_x == cur_offset_x:
             return True
 
-        framing_inset = self._viewport_framing_inset(envelope)
         payload = self._viewport_payload_from_qt(
             offset=(new_offset_x, envelope.viewport.offset_y),
             logical_viewport_size=(

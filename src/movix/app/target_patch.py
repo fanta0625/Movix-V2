@@ -1343,6 +1343,18 @@ class MediaDragIdentity:
     # range; ``drop_blocker`` reports why no honest placement can be shown.
     effective_range: TimeRange | None = None
     drop_blocker: TargetPatchBlockerCode | None = None
+    # Structured reason a drop on an existing lane of that kind could not be
+    # placed, or ``None`` when that lane kind is placeable. ``None`` for both
+    # means the app has not projected the current Track set yet. The multi-Track
+    # ghost consumes these per-lane blockers so switching the vertical target
+    # can never preview a result the app would reject (``TE-REQ-046``).
+    video_lane_blocker: TargetPatchBlockerCode | None = None
+    audio_lane_blocker: TargetPatchBlockerCode | None = None
+    # The exact companion Track the app would resolve for each direct lane,
+    # or ``None`` when no companion participates on that lane. The ghost uses
+    # it to preview a companion collision without re-deriving target rules.
+    video_lane_companion_track_id: str | None = None
+    audio_lane_companion_track_id: str | None = None
     # Whether the complete ``project.timeline.tracks`` is empty; the empty-canvas
     # ghost only accepts a drop when the app proves this, never from a filtered
     # visible Video/Audio track set.
@@ -1357,10 +1369,17 @@ class MediaDragIdentity:
             self.effective_range, TimeRange
         ):
             raise TypeError("effective_range must be a TimeRange or None")
-        if self.drop_blocker is not None and not isinstance(
-            self.drop_blocker, TargetPatchBlockerCode
+        for name in ("drop_blocker", "video_lane_blocker", "audio_lane_blocker"):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, TargetPatchBlockerCode):
+                raise TypeError(f"{name} must be a TargetPatchBlockerCode or None")
+        for name in (
+            "video_lane_companion_track_id",
+            "audio_lane_companion_track_id",
         ):
-            raise TypeError("drop_blocker must be a TargetPatchBlockerCode or None")
+            value = getattr(self, name)
+            if value is not None:
+                _opaque_id(value, name)
         if not isinstance(self.timeline_empty, bool):
             raise TypeError("timeline_empty must be a bool")
         if not self.has_video and not self.has_audio:
@@ -1392,6 +1411,86 @@ def _patch_component_enabled(
     return current is not None and current.enabled
 
 
+def _drop_lane_projection(
+    *,
+    participants: tuple[SourceComponent, ...],
+    participant_blockers: tuple[TargetPatchBlocker, ...],
+    effective_range: TimeRange | None,
+    session: TargetPatchSession,
+    track_views: tuple[TargetTrackView, ...],
+) -> tuple[
+    tuple[TargetPatchBlockerCode | None, str | None],
+    tuple[TargetPatchBlockerCode | None, str | None],
+]:
+    """Per-lane blocker and companion target shared by ghost and resolver.
+
+    ``resolve_media_drop_plan`` rejects a drop for reasons that depend on the
+    lane kind: which component is directly placed, whether the linked companion
+    has a unique target, whether every participant is provable and whether the
+    effective range exists. The multi-Track ghost consumes the same decision so
+    a vertical target switch can never preview a placement the app would
+    reject, and it also receives the exact companion Track the app would use so
+    it can preview a companion collision. Locked and collision stay per-Track
+    and are resolved by the caller against the hovered and companion Tracks.
+
+    Returns ``((video_lane_blocker, video_companion_track_id),
+    (audio_lane_blocker, audio_companion_track_id))``. A ``None`` blocker means
+    that lane kind is placeable under the projected participation and Track
+    set; a ``None`` companion id means no companion participates on that lane.
+    """
+
+    if participant_blockers:
+        shared = participant_blockers[0].code
+        return (shared, None), (shared, None)
+    participating = {item.component for item in participants}
+    resolved: dict[
+        PatchComponent, tuple[TargetPatchBlockerCode | None, str | None]
+    ] = {}
+    for component in (PatchComponent.VIDEO, PatchComponent.AUDIO):
+        if component not in participating:
+            # The directly placed component for this lane does not participate.
+            resolved[component] = (
+                TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE,
+                None,
+            )
+            continue
+        companion = (
+            PatchComponent.AUDIO
+            if component is PatchComponent.VIDEO
+            else PatchComponent.VIDEO
+        )
+        companion_track_id: str | None = None
+        if companion in participating:
+            compatible = tuple(
+                item
+                for item in track_views
+                if item.kind is companion.track_kind
+            )
+            if not compatible:
+                resolved[component] = (
+                    TargetPatchBlockerCode.NO_COMPATIBLE_TARGET,
+                    None,
+                )
+                continue
+            companion_track_id = session.default_target_for(
+                companion, compatible
+            )
+            if companion_track_id is None:
+                resolved[component] = (
+                    TargetPatchBlockerCode.PATCH_TARGET_MISSING,
+                    None,
+                )
+                continue
+        if effective_range is None:
+            resolved[component] = (
+                TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE,
+                None,
+            )
+            continue
+        resolved[component] = (None, companion_track_id)
+    return resolved[PatchComponent.VIDEO], resolved[PatchComponent.AUDIO]
+
+
 def media_drag_identity(
     project: Project,
     asset_id: str,
@@ -1399,6 +1498,7 @@ def media_drag_identity(
     tab_id: str,
     patch: TargetPatchSession | None = None,
     availability: SourceAvailability | None = None,
+    tracks: Iterable[TargetTrackView] | None = None,
 ) -> MediaDragIdentity | None:
     """Build the drag identity for one committed Asset, or ``None``.
 
@@ -1406,7 +1506,9 @@ def media_drag_identity(
     component to place; the caller must then not start a drag. When
     ``availability`` is supplied it is the single app-owned projection of
     participation and effective range, so the ghost width, the promised
-    components and the committed placement all come from one rule.
+    components and the committed placement all come from one rule. ``tracks``
+    is the same Timeline-local target projection the drop resolver consumes; it
+    lets the identity carry the per-lane blocker for the multi-Track ghost.
     """
 
     if not isinstance(project, Project):
@@ -1415,6 +1517,8 @@ def media_drag_identity(
         raise TypeError("patch must be a TargetPatchSession or None")
     if availability is not None and not isinstance(availability, SourceAvailability):
         raise TypeError("availability must be a SourceAvailability or None")
+    if tracks is not None and not isinstance(tracks, Iterable):
+        raise TypeError("tracks must be an iterable of TargetTrackView or None")
     _opaque_id(asset_id, "asset_id")
     _opaque_id(tab_id, "tab_id")
     try:
@@ -1449,6 +1553,20 @@ def media_drag_identity(
                 else None
             )
         )
+        track_views = None if tracks is None else tuple(tracks)
+        if track_views is None:
+            video_lane = (None, None)
+            audio_lane = (None, None)
+        else:
+            video_lane, audio_lane = _drop_lane_projection(
+                participants=participants,
+                participant_blockers=participant_blockers,
+                effective_range=effective_range,
+                session=session,
+                track_views=track_views,
+            )
+        video_lane_blocker, video_companion_track_id = video_lane
+        audio_lane_blocker, audio_companion_track_id = audio_lane
         return MediaDragIdentity(
             tab_id=tab_id,
             asset_id=asset.id,
@@ -1464,6 +1582,10 @@ def media_drag_identity(
             ),
             effective_range=effective_range,
             drop_blocker=drop_blocker,
+            video_lane_blocker=video_lane_blocker,
+            audio_lane_blocker=audio_lane_blocker,
+            video_lane_companion_track_id=video_companion_track_id,
+            audio_lane_companion_track_id=audio_companion_track_id,
             timeline_empty=not project.timeline.tracks,
         )
 

@@ -173,6 +173,42 @@
 结果：□ 通过  □ 失败  □ 未执行
 证据/备注：____________________________________________________________
 
+### M09 多轨纵向目标切换（Video / Audio 轨间上下移动）
+
+本用例验证 `TE-REQ-052A`/`TE-SC-031` 的纵向落轨与 ghost/提交一致：横向位置只表示精确 Time，纵向位置表示目标轨；ghost 在所有兼容 Video/Audio 轨之间随鼠标移动。
+
+准备：从正式入口 `movix --debug` 启动（或 `movix PATH_TO_PROJECT`），用 New 新建工程或打开一个既有工程，再经正式 Media Panel `Import` 导入 `tests/fixtures/media/av_sync_preview.mp4`；为对照准备一份只保留 Video stream 的同一 Asset（video-only）与一份只保留 Audio stream 的同一 Asset（audio-only）。另把工程 Track 改为两条 Video 轨（V1、V2）与两条 Audio 轨（A1、A2），清空全部 items 与 `av_clip_links`；再准备一个零轨道工程。记录控制台（`--debug`）输出，尤其 `media-drop` 阶段行与结构化取消/拒绝原因。
+
+步骤：
+1. 用 video-only Asset 从 Media Panel 拖入，先在 V1 中部悬停，再缓慢上移/下移到 V2，观察 ghost。
+2. 在 V2 的明确时间松手，检查落卡轨道与起始时间；随后 Undo/Redo、Save/Reopen 复核。
+3. 再用 linked A/V Asset 从 V1 悬停后下移到 A1，观察 companion；在 A1 松手。
+4. 再用 linked A/V Asset 从 A1 悬停后上移到 V1，观察 companion；在 V1 松手。
+5. 用 audio-only Asset 在 A1 与 A2 之间上下切换，观察 ghost 的轨道/y/时间标签；在 A2 的明确时间松手，确认只落在 A2，Video 轨显示不兼容禁止态。
+6. 在源监视器关闭 Video patch，把带音频的 Asset 分别悬停 V1 与 A1。
+7. 建立两条 Audio 轨（A1、A2）后，把 linked A/V 悬停 V1 与 A1；再建立两条 Video 轨，悬停 V1（companion 唯一时合法）与 A1（companion 不唯一）。
+8. 用轨头锁定 V2，把 video-only Asset 悬停 V2 与 V1；再只保留一条 Audio 轨并锁定它，把 linked A/V 悬停 V1（companion 被锁）。
+9. 在 A1 保留一个既有 linked pair，另建空 V2；把 linked A/V 悬停 V2：V2 本身为空，但 companion A1 在落点碰撞，ghost 必须显示禁止态，松手零副作用。
+10. 空 Timeline 回归：打开零轨道工程，把 linked A/V 与 video-only/audio-only 分别拖到画布非零时间，观察 ghost 宣告将创建的轨；松手后确认同一事务建轨落卡，Undo 一次同时撤销新轨与新内容；已有任一轨道后不再在空白处补轨。
+11. 主轨磁性回归：把工程设为主视频轨 V1 并放置 A/B/C，磁性开启；在与主轨边界相交的 companion Audio 轨上放一个跨越吸附边界的项，在主轨边界落点悬停观察 `target_collision` 并松手确认零副作用；把该项移到边界之后（起点不早于吸附边界）重试，确认 ghost 合法且该项随插入整体右移；关闭磁性后同一落点确认按精确时间放置、不位移。
+12. 对上述各次悬停按 Esc 取消；另做一次在 V2 松手，然后 Undo/Redo、Save/Reopen。
+
+预期：
+- 纵向移动时 ghost 的轨道、y/height 与色调随目标轨变化，横向时间保持不变；同一时刻只有一张 placement ghost，拖动期间不出现真实 Track/Clip、history 不增加。
+- video-only 只能落在 Video 轨，Audio 轨显示 `drop_target_incompatible`；audio-only 反之，且只在悬停的 Audio 轨（A1/A2）之间切换，提交轨道与 ghost 逐值一致。
+- linked A/V 在 Video 轨与 Audio 轨都可落：落在哪条轨，该轨分量即 primary，另一分量为 companion；companion 复用唯一 `TargetPatchSession` 目标规则，不按 ordinal 猜测，也不产生半个 pair。
+- 关闭 Video patch 后，Video 轨显示不兼容禁止态，Audio 轨合法且 ghost 不再宣告 LINKED。
+- companion 不唯一（两条 Audio 轨 / 两条 Video 轨）时该 lane 显示 `patch_target_missing`，松手零副作用，不自动改投其他轨；companion 轨被锁时同样显示 `patch_target_missing`。
+- 锁定 V2 悬停显示 `target_locked`，V1 仍合法；松手到 V2 不产生任何新内容。
+- 直接目标轨为空但 companion 轨在落点已有内容（含既有 linked pair 的隐藏 audio 成员）时，ghost 显示 `target_collision`，松手零副作用。
+- 空 Timeline 拖动期间不创建真实 Track/Clip，ghost 宣告的轨与松手后实际创建的轨一致；已有轨道时不自动补轨。
+- 主轨磁性开启时只豁免确实会按插入规则被推动的内容：companion 项起点不早于吸附边界时 ghost 合法且被整体右移，跨越吸附边界时 ghost 显示 `target_collision` 且松手零副作用；磁性关闭时按精确时间放置、不位移。
+- 松手按当前目标轨一次原子落卡，起始时间与 ghost 一致，恰一个 history entry；Undo/Redo 与 Save/Reopen 保留目标轨与 linked pair。
+- `movix --debug` 控制台的 `media-drop` 阶段行与结构化原因一致，全程不出现 traceback。
+
+结果：□ 通过  □ 失败  □ 未执行
+证据/备注：____________________________________________________________
+
 ## 累计记录
 
 | 日期 | 执行者 | 用例 | 结果 | 备注 |

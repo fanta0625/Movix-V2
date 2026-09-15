@@ -731,6 +731,12 @@ class _MediaMasonryView(QAbstractScrollArea):
                 card.drag_released.connect(self._on_card_drag_released)
                 card.drag_cancelled.connect(self._on_card_drag_cancelled)
                 self._cards[content.asset_id] = card
+                # A child widget created under an already-visible parent stays
+                # hidden until it is explicitly shown. Without this, the first
+                # Asset card became visible only because the empty page handed
+                # the list page its first show; every later import created a
+                # card that never painted, so the Asset looked missing.
+                card.show()
             card.apply_content(content)
         self._order = tuple(content.asset_id for content in contents)
         if (
