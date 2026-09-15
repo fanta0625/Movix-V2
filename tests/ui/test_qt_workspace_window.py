@@ -697,6 +697,184 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     _dispose_window(window, app)
 
 
+def _assert_monitor_regions_stay_inside_their_pane(window, runtime) -> None:
+    """Every visible monitor region stays inside the Program pane."""
+
+    from PySide6.QtCore import QPoint
+
+    layout = runtime.workspace_layout
+    preview = runtime.preview_panel
+    pane = layout.program_panel
+    dock = layout.secondary_dock
+    pane_origin = pane.mapTo(window, QPoint(0, 0))
+    pane_right = pane_origin.x() + pane.width()
+    dock_origin = dock.mapTo(window, QPoint(0, 0))
+    visible_cell = (
+        layout._program_container
+        if layout._program_container.isVisible()
+        else layout._source_container
+    )
+    cell_origin = visible_cell.mapTo(window, QPoint(0, 0))
+    cell_right = cell_origin.x() + visible_cell.width()
+    assert cell_origin.x() >= pane_origin.x()
+    assert cell_right <= pane_right
+    assert pane_right <= dock_origin.x()
+    if layout._program_container.isVisible():
+        preview_origin = preview.mapTo(window, QPoint(0, 0))
+        preview_right = preview_origin.x() + preview.width()
+        assert preview_origin.x() >= cell_origin.x()
+        assert preview_right <= cell_right
+        assert preview.width() >= layout._PROGRAM_MINIMUM_WIDTH
+        transport = preview._transport
+        transport_origin = transport.mapTo(window, QPoint(0, 0))
+        assert transport_origin.x() >= pane_origin.x()
+        assert transport_origin.x() + transport.width() <= pane_right
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    ((1_024, 680), (1_600, 900), (1_920, 1_080), (2_560, 1_440)),
+)
+def test_program_preview_stays_inside_its_pane_across_dock_states(
+    tmp_path: Path,
+    width: int,
+    height: int,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(width, height)
+    _new_named_project(
+        window,
+        tmp_path / f"monitor-bounds-{width}.movix",
+        "Bounds",
+    )
+    window.show()
+    _spin_qt_events(60)
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    sizes = layout.upper_splitter.sizes()
+
+    _assert_monitor_regions_stay_inside_their_pane(window, runtime)
+    # The monitor row is only materialized while both cells keep their own
+    # minimum width; otherwise the accepted segmented switch is used.
+    if layout._monitors_side_by_side:
+        assert not layout._monitor_segmented_control.isVisible()
+        assert layout.active_monitor_segment() == "both"
+        assert (
+            sizes[layout._PROGRAM_INDEX]
+            >= layout._side_by_side_monitors_width()
+        )
+    else:
+        assert layout._monitor_segmented_control.isVisible()
+        assert layout.active_monitor_segment() in {"program", "source"}
+
+    # Settings <-> Export share the one dock column without covering the
+    # Program pane, and closing Export restores the same Program space.
+    program_pane_width = layout.program_panel.width()
+    assert window._open_export_panel() is not None
+    _spin_qt_events(240)
+    assert layout.panel_stack.currentWidget() is runtime.export_panel
+    _assert_monitor_regions_stay_inside_their_pane(window, runtime)
+    window._actions["export"].trigger()
+    _spin_qt_events(240)
+    assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
+    _assert_monitor_regions_stay_inside_their_pane(window, runtime)
+    assert layout.program_panel.width() >= layout._PROGRAM_MINIMUM_WIDTH
+    assert layout.program_panel.width() == program_pane_width
+    _dispose_window(window, app)
+
+
+def test_media_splitter_pressure_switches_monitors_instead_of_clipping(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(2_560, 1_440)
+    _new_named_project(window, tmp_path / "monitor-pressure.movix", "Pressure")
+    window.show()
+    _spin_qt_events(60)
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    required = layout._side_by_side_monitors_width()
+    assert layout._monitors_side_by_side
+    _assert_monitor_regions_stay_inside_their_pane(window, runtime)
+
+    # Widen Media until the Program pane can no longer host both monitors.
+    media_width = layout.upper_splitter.sizes()[layout._MEDIA_INDEX]
+    dock_width = layout.upper_splitter.sizes()[layout._DOCK_INDEX]
+    ai_width = layout.upper_splitter.sizes()[layout._AI_INDEX]
+    available = layout._available_upper_width()
+    _drag_media_to_width(
+        layout,
+        available - (required - 40) - dock_width - ai_width,
+    )
+    app.processEvents()
+    assert layout.upper_splitter.sizes()[layout._PROGRAM_INDEX] < required
+    assert not layout._monitors_side_by_side
+    assert layout._monitor_segmented_control.isVisible()
+    _assert_monitor_regions_stay_inside_their_pane(window, runtime)
+
+    # Narrowing Media again restores the side-by-side monitor row.
+    _drag_media_to_width(layout, media_width)
+    app.processEvents()
+    assert layout._monitors_side_by_side
+    _assert_monitor_regions_stay_inside_their_pane(window, runtime)
+    _dispose_window(window, app)
+
+
+def test_monitor_layout_changes_never_touch_project_or_history(
+    tmp_path: Path,
+) -> None:
+    app = _app()
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "monitor-immutable.movix", "Immutable")
+    window.show()
+    _spin_qt_events(60)
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    session_owner = window.workspace.get_project_session(
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
+    )
+    initial = session_owner.observe()
+
+    layout.show_source_monitor()
+    app.processEvents()
+    layout.show_program_monitor()
+    app.processEvents()
+    window.resize(2_560, 1_440)
+    app.processEvents()
+    window.resize(1_024, 680)
+    app.processEvents()
+    assert window._open_export_panel() is not None
+    _spin_qt_events(240)
+    window._actions["export"].trigger()
+    _spin_qt_events(240)
+
+    current = session_owner.observe()
+    assert not current.state.is_dirty
+    assert current.state.project_revision == initial.state.project_revision
+    assert current.editing.history == initial.editing.history
+    assert (
+        current.semantic_snapshot.normalized_bytes
+        == initial.semantic_snapshot.normalized_bytes
+    )
+    _dispose_window(window, app)
+
+
 def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
     tmp_path: Path,
 ) -> None:

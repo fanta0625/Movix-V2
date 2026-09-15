@@ -538,6 +538,83 @@ def test_program_monitor_canvas_fit_center_and_aspect_ratio(
     driver.process_events()
 
 
+def test_program_monitor_frame_stays_fitted_inside_pane_across_layout_changes(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """PM-REQ-093/095: resize and monitor switching never crop or stretch."""
+
+    from PySide6.QtCore import QPoint
+
+    project_file = _prepare_preview_project(tmp_path)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+
+    driver = WorkspaceDriver(window, application=qapp)
+    driver.process_events()
+
+    window.open_project(project_file)
+    driver.process_events()
+
+    preview = driver.preview()
+    driver.wait_for(
+        lambda: preview.has_preview_image(),
+        description="Preview video image to render",
+        timeout_ms=10_000,
+    )
+    panel = preview.root
+    label = panel._preview_label
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+
+    for width, height in (
+        (1_024, 680),
+        (1_920, 1_080),
+        (2_560, 1_440),
+        (1_280, 720),
+        (1_920, 1_080),
+    ):
+        window.resize(width, height)
+        for _ in range(12):
+            driver.process_events()
+        pixmap = label.pixmap()
+        contents = label.contentsRect()
+        assert not pixmap.isNull()
+        # The scaled frame stays a full fit of its own label...
+        assert pixmap.width() <= contents.width() + 1
+        assert pixmap.height() <= contents.height() + 1
+        fit = min(
+            contents.width() / pixmap.width(),
+            contents.height() / pixmap.height(),
+        )
+        assert abs(fit - 1.0) <= 0.02
+        assert label.alignment() == Qt.AlignmentFlag.AlignCenter
+        # ...and the label never reaches the Secondary Dock column.
+        pane_right = (
+            layout.program_panel.mapTo(window, QPoint(0, 0)).x()
+            + layout.program_panel.width()
+        )
+        panel_right = panel.mapTo(window, QPoint(0, 0)).x() + panel.width()
+        dock_left = layout.secondary_dock.mapTo(window, QPoint(0, 0)).x()
+        assert panel_right <= pane_right
+        assert panel_right <= dock_left
+
+    # Switching monitors only changes visibility; the Program frame state and
+    # its fitted composition survive the round trip.
+    layout.show_source_monitor()
+    driver.process_events()
+    assert layout.active_monitor_segment() in {"both", "source"}
+    layout.show_program_monitor()
+    driver.process_events()
+    assert layout.active_monitor_segment() in {"both", "program"}
+    assert panel.isVisible()
+    assert panel.has_preview_image
+
+    window.close()
+    driver.process_events()
+
+
 def test_program_monitor_operations_strictly_immutable_for_project_and_history(
     qapp: QApplication, tmp_path: Path
 ) -> None:

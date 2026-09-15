@@ -104,6 +104,7 @@ class _WorkspaceLayout(QObject):
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
     _MEDIA_MINIMUM_WIDTH = 196
+    _SOURCE_MINIMUM_WIDTH = 320
     _PROGRAM_MINIMUM_WIDTH = 480
     _DOCK_MINIMUM_WIDTH = 280
     _DEFAULT_DOCK_WIDTH = 300
@@ -162,6 +163,7 @@ class _WorkspaceLayout(QObject):
         self._source_segment_btn: QToolButton | None = None
         self._program_segment_btn: QToolButton | None = None
         self._active_monitor_segment = "program"
+        self._monitors_side_by_side = False
         self._timeline = timeline
         self._program_settings = program_settings
         self._export = export
@@ -495,6 +497,7 @@ class _WorkspaceLayout(QObject):
             # Source container
             self._source_container = QWidget(self._monitors_holder)
             self._source_container.setObjectName("movix-source-container")
+            self._source_container.setMinimumWidth(self._SOURCE_MINIMUM_WIDTH)
             self.source_title = self._make_panel_title(
                 self.tr("Source Monitor"),
                 "movix-source-monitor-title",
@@ -652,6 +655,9 @@ class _WorkspaceLayout(QObject):
         self.root_splitter.splitterMoved.connect(self._remember_root_ratio)
         self.upper_splitter.splitterMoved.connect(self._remember_dock_width)
         self.upper_splitter.splitterMoved.connect(self._remember_ai_width)
+        self.upper_splitter.splitterMoved.connect(
+            self._on_upper_splitter_moved
+        )
         self._schedule_layout_refresh()
 
     def _make_timeline_tool_button(
@@ -1348,6 +1354,7 @@ class _WorkspaceLayout(QObject):
         self._ai_geometry_pending_dock_restore_width = None
         if commit:
             self._commit_ai_preference()
+        self._refresh_monitor_layout()
 
     def _cancel_ai_geometry_motion(self) -> None:
         if not self._ai_geometry_active:
@@ -1410,6 +1417,7 @@ class _WorkspaceLayout(QObject):
                 self.ai_toggle.setEnabled(False)
                 self._collapse_ai(temporary=True, animate=False)
                 self._expand_dock(temporary=True)
+            self._refresh_monitor_layout()
             return
 
         was_export_visible = self.panel_stack.currentWidget() is self._export
@@ -1422,6 +1430,7 @@ class _WorkspaceLayout(QObject):
             self._ai_was_collapsed_for_export = False
             self._export_open_size_class = None
             self._export_ai_open_size_class = None
+            self._refresh_monitor_layout()
             return
 
         self._restore_export_geometry()
@@ -1436,6 +1445,7 @@ class _WorkspaceLayout(QObject):
         self._export_ai_last_visible_ratio = None
         self._export_ai_width = None
         self._start_dock_motion(self._program_settings)
+        self._refresh_monitor_layout()
 
     def collapse_dock(self) -> None:
         self._ai_expansion_dock_restore_width = None
@@ -1509,14 +1519,14 @@ class _WorkspaceLayout(QObject):
                 self._expand_dock(temporary=True)
             else:
                 self._apply_same_class_layout_state(size_class)
-            self._apply_monitor_layout_state(size_class)
+            self._refresh_monitor_layout()
             self._last_layout_geometry = geometry
             return
         self._size_class = size_class
         self._set_root_default(size_class)
         self._apply_automatic_ai_state(size_class)
         self._apply_dock_layout_state()
-        self._apply_monitor_layout_state(size_class)
+        self._refresh_monitor_layout()
         if self.panel_stack.currentWidget() is self._export:
             self._collapse_ai(temporary=True, animate=False)
             self._expand_dock(temporary=True)
@@ -1528,16 +1538,14 @@ class _WorkspaceLayout(QObject):
 
     def show_source_monitor(self) -> None:
         self._active_monitor_segment = "source"
-        if self._size_class is not _WorkspaceSizeClass.WIDE:
-            self._update_narrow_monitor_visibility()
+        self._refresh_monitor_layout()
 
     def show_program_monitor(self) -> None:
         self._active_monitor_segment = "program"
-        if self._size_class is not _WorkspaceSizeClass.WIDE:
-            self._update_narrow_monitor_visibility()
+        self._refresh_monitor_layout()
 
     def active_monitor_segment(self) -> str:
-        if self._size_class is _WorkspaceSizeClass.WIDE:
+        if self._monitors_side_by_side:
             return "both"
         return self._active_monitor_segment
 
@@ -1547,20 +1555,57 @@ class _WorkspaceLayout(QObject):
     def _on_program_segment_clicked(self) -> None:
         self.show_program_monitor()
 
-    def _apply_monitor_layout_state(self, size_class: _WorkspaceSizeClass) -> None:
+    def _side_by_side_monitors_width(self) -> int:
+        """Return the Program pane width both monitor cells need in one row.
+
+        The two cells share the row with equal stretch, so the Program cell
+        keeps its hard ``_PROGRAM_MINIMUM_WIDTH`` and the Source cell yields
+        down to its own accepted ``_SOURCE_MINIMUM_WIDTH``.
+        """
+
+        return self._PROGRAM_MINIMUM_WIDTH + self._SOURCE_MINIMUM_WIDTH
+
+    def _monitors_fit_side_by_side(self) -> bool:
+        if self._size_class is not _WorkspaceSizeClass.WIDE:
+            return False
+        sizes = self.upper_splitter.sizes()
+        if len(sizes) != self._UPPER_PANE_COUNT:
+            return False
+        return (
+            sizes[self._PROGRAM_INDEX]
+            >= self._side_by_side_monitors_width()
+        )
+
+    def _refresh_monitor_layout(self) -> None:
+        """Project the monitor composition for the real Program pane width.
+
+        Source and Program only share one row while each keeps its own
+        minimum width; otherwise the accepted segmented switch is used so a
+        monitor is never laid out wider than its cell or clipped by the
+        adjacent Secondary Dock.
+        """
+
         if self._source_panel is None:
             return
-        if size_class is _WorkspaceSizeClass.WIDE:
+        self._monitors_side_by_side = self._monitors_fit_side_by_side()
+        if self._monitors_side_by_side:
             if self._monitor_segmented_control is not None:
                 self._monitor_segmented_control.hide()
             if self._source_container is not None:
                 self._source_container.show()
             if self._program_container is not None:
                 self._program_container.show()
-        else:
-            if self._monitor_segmented_control is not None:
-                self._monitor_segmented_control.show()
-            self._update_narrow_monitor_visibility()
+            return
+        if self._monitor_segmented_control is not None:
+            self._monitor_segmented_control.show()
+        self._update_narrow_monitor_visibility()
+
+    def _on_upper_splitter_moved(self, _position: int, _index: int) -> None:
+        """Re-project the monitor composition after any pane resize."""
+
+        if self._ai_geometry_active:
+            return
+        self._refresh_monitor_layout()
 
     def _update_narrow_monitor_visibility(self) -> None:
         if self._source_panel is None:
@@ -2380,6 +2425,8 @@ class _WorkspaceLayout(QObject):
             splitter.setSizes(sizes)
         finally:
             self._setting_sizes -= 1
+        if splitter is self.upper_splitter and not self._ai_geometry_active:
+            self._refresh_monitor_layout()
 
     def _schedule_layout_refresh(self) -> None:
         if not self._splitter_drag_active:
