@@ -1,8 +1,8 @@
 # 人工 smoke：主轨道与首版磁性剪辑
 
 - 状态：`DEFERRED`。自动证据已通过；正式 Windows 物理 console 可见窗口与真实鼠标/声音验收尚未执行。
-- 范围：`TE-REQ-095`–`TE-REQ-112`、`TE-SC-033`–`TE-SC-036`、`OPEN-085`。
-- 自动证据：`tests/app/test_magnetic_main_track.py`（8）、`tests/ui/test_qt_main_track_magnetic_semantic.py`（6）、非 UI 全量 `2632 passed`、受影响 UI 聚焦 run `156 passed` / `286 passed`。
+- 范围：`TE-REQ-095`–`TE-REQ-112`、`TE-SC-033`–`TE-SC-039`、`OPEN-085`。
+- 自动证据：`tests/app/test_magnetic_main_track.py`（8）、`tests/app/test_magnetic_cross_track_move.py`（11，含目标轨 sync-lock 参与与压缩后合法区间）、`tests/ui/test_qt_main_track_magnetic_semantic.py`（14，含跨轨移出/移入、ghost 与提交一致、linked、锁轨拒绝、磁性关闭、Escape、stale 零副作用）、`tests/app`/`tests/core`/`tests/editing` 非 UI 全量、普通跨轨 Move 与 Media Panel 拖放 UI 回归通过。
 
 ## 前置
 
@@ -28,6 +28,12 @@
 | M11 | Undo/Redo、Save、关闭标签重开 | 主轨身份持久；磁性开关恢复默认开启；内容与 Undo 一致 | Save/Reopen 后主轨标识仍在 |
 | M12 | 多标签分别设置不同主轨与磁性状态，切换标签 | 各标签独立；切回保留；旧 ghost/意图不提交到另一标签 | 无跨标签污染 |
 | M13 | `movix --debug` 重复 M01/M05 | Diagnostics 无 traceback；`media_drop_lifecycle` 阶段可见 | 控制台无异常 |
+| M14 | 主轨 `A/B/C`、普通副 Video 轨 V2、`同步锁定` 音频轨 → 把主轨 Clip 拖到 V2 的精确时间并松手（分别以 V2 `同步锁定` 开/关重试） | 主轨与 `同步锁定` 轨下游左移（源压缩）；被拖 Clip 精确落在 V2 指针帧；V2 `同步锁定=True` 时其已有内容按同一精确增量参与压缩一次、`同步锁定=False` 时保持绝对时间；ghost 硬停在压缩后合法区间且与提交一致 | 一次 Undo 恢复全部；无双重位移；碰撞时整体拒绝 |
+| M15 | 把 V2 上的一段 Clip 拖入主轨的 Clip 前半/后半、共享边界与 gap 附近 | 按最近主轨边界插入；主轨起点不早于边界的后续内容与 `同步锁定` 轨整体右移插入跨度；源轨留 gap | ghost 插入位置/宽度与结果逐值一致；关闭磁性后精确放置、不位移 |
+| M16 | 对 linked pair（Video 在主轨、Audio 在 `同步锁定` 音频轨）分别移出与移入主轨 | pair 不拆散、两成员共享同一精确时间；companion 保持原轨；无关音频内容不被无条件移动 | 卡面仍为单卡；一次 Undo 恢复 |
+| M17 | 把主轨 Clip 移出到一个 `同步锁定=True` 的副 Video 轨（其下游已有内容） | 目标轨已有内容按同一 `sync_locked` 规则参与压缩、只位移一次；被移动 Clip 落点不被二次位移；ghost 与提交使用同一压缩后合法区间；若碰撞则整体拒绝 | 无双重位移、无半提交 |
+| M18 | 锁定源轨/目标轨/参与位移的 `同步锁定` 轨后重试 M14–M17；再对主轨与非主轨混合多选、主轨非连续多选执行 | 整体结构化拒绝，状态栏给出原因；Project/history/dirty/selection/playhead 不变 | 不部分提交 |
+| M19 | 跨轨磁性拖动中按 Esc、拖出画布、切标签、或拖动期间用其他命令改变 revision 后松手 | ghost 立即清除且零副作用；旧意图不提交到另一标签 | 无幽灵卡、无迟到 mutation；一次冲突编辑仍只产生它自己的 history entry |
 
 ## 证据边界
 

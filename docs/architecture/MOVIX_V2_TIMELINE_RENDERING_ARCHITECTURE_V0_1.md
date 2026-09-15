@@ -599,10 +599,13 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
   `is_main_track`，Qt adapter 只把它转成 QML 的 `isMainTrack` 布尔。
 - 轨头 `MAIN` 标识与磁性按钮只消费该投影与 adapter session 布尔 `magneticEnabled`；QML 不读取 Project、
   不判断主轨身份、不持久化状态。
-- 主轨磁性拖入/换序的落点边界由 app `movix.app.magnetic.magnetic_boundary` 唯一计算。adapter 通过
+- 主轨磁性拖入/换序与跨轨磁性 Move 的落点边界由 app `movix.app.magnetic.magnetic_boundary` 唯一计算。adapter 通过
   `set_magnetic_snap(callback)` 调用该 app 回调（不是重新实现），拖入 ghost、拖动期几何与释放后的
   `EDIT_INSERT`/`plan_magnetic_move` 使用同一 app 规则；磁性拖入的 ghost 合法性跳过碰撞检查，因为
-  内容将由既有 `InsertClipsEdit` 位移而非覆盖。
+  内容将由既有 `InsertClipsEdit` 位移而非覆盖。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
+  有效目标为主轨时 ghost 吸附最近主轨边界（换序/移入），移出主轨时目标轨按同一 `sync_locked` 规则参与源压缩、ghost 使用 `magnetic_move_out_bounds` 的同一压缩后合法区间；
+  释放统一经 `plan_magnetic_move` 的 final-state batch 与既有 `MoveClipsEdit` 单事务提交，adapter
+  不重算位移集合、不静默回退普通精确 move。
 - 磁性 Delete/Trim 不在 adapter 生成第二算法：Delete 由 app `_timeline_edit_request` 构造
   `plan_magnetic_delete` 请求，端部 Trim 由 app drag binding 路由到既有 ripple 编辑。
 - 所有边界仍使用精确 `Time`/`FrameRate`/`TimeRange`；cancelled/stale/切标签/renderer failure 清除 ghost 且零副作用。

@@ -188,18 +188,20 @@ def test_magnetic_reorder_moves_c_before_a() -> None:
     assert by_id["clip-b"] == _seconds(5)
 
 
-def test_magnetic_move_rejects_cross_track_and_non_contiguous() -> None:
+def test_magnetic_move_rejects_non_magnetic_and_non_contiguous() -> None:
     project = _make_project()
-    cross_track = plan_magnetic_move(
+    # Both source and target stay off the main Track: this is a plain exact
+    # move and the magnetic planner must refuse to guess it.
+    non_magnetic = plan_magnetic_move(
         timeline=project.timeline,
         main_track_id="track-v1",
-        primary_clip_id="clip-c",
-        selected_clip_ids=("clip-c",),
+        primary_clip_id="overlay-downstream",
+        selected_clip_ids=("overlay-downstream",),
         target_track_id="track-v2",
         at=_seconds(0),
     )
-    assert isinstance(cross_track, MagneticPlanRejection)
-    assert cross_track.code is MagneticPlanCode.MOVE_TARGET_UNSUPPORTED
+    assert isinstance(non_magnetic, MagneticPlanRejection)
+    assert non_magnetic.code is MagneticPlanCode.MOVE_NOT_MAGNETIC
 
     non_contiguous = plan_magnetic_delete(
         timeline=project.timeline,

@@ -436,8 +436,16 @@ class TimelineEditCoordinator:
         selected_clip_ids: tuple[EntityId, ...],
         *,
         expected: ProjectEditVersion,
+        magnetic_main_track_id: EntityId | None = None,
     ) -> _TimelineBatchMovePlan | None:
-        """Freeze the exact selection batch and its legal primary targets."""
+        """Freeze the exact selection batch and its legal primary targets.
+
+        ``magnetic_main_track_id`` (when the per-tab magnetic toggle is on) adds
+        the main video Track as a permissive target even when it has no free
+        gap: a magnetic move into the main Track inserts at the nearest
+        boundary and pushes downstream content, so the exact-move bounds do not
+        apply to that lane.
+        """
 
         observation = self.observe()
         project = observation.project
@@ -515,6 +523,23 @@ class TimelineEditCoordinator:
                     start_max=bounds[1],
                 )
             )
+        if (
+            magnetic_main_track_id is not None
+            and not source_locked
+            and all(
+                target.track_id != magnetic_main_track_id
+                for target in targets
+            )
+        ):
+            main_track = timeline.get_track(magnetic_main_track_id)
+            if main_track.kind is primary_track.kind and not main_track.locked:
+                targets.append(
+                    _TimelineBatchMoveTarget(
+                        track_id=magnetic_main_track_id,
+                        start_min=Time.zero(),
+                        start_max=None,
+                    )
+                )
         if not targets:
             return None
         return _TimelineBatchMovePlan(

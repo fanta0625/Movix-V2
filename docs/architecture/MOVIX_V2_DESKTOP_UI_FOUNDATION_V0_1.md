@@ -2170,11 +2170,11 @@ Undo/Redo，以及移除后的 Media selection / Source Monitor 清理由 `tests
 - 主轨磁性开启时，Media Panel 拖入的 ghost 与提交共享同一 app 规则：适配器只调用 app 注入的
   `magnetic_boundary` 回调（`set_magnetic_snap`），落点吸附最近主轨边界且合法性跳过碰撞（内容将被推动）；
   释放后 `_resume_media_drop` 改派 `EDIT_INSERT`，由既有 `InsertClipsEdit` 原子插入并位移 `sync_locked=True` 轨。
-- 主轨 body Move/换序在拖动期使用 app `magnetic_boundary` 吸附且允许进入被占用槽位，释放经 app
+- 主轨 body Move/换序与跨轨磁性 Move 在拖动期使用 app `magnetic_boundary` 吸附且允许进入被占用槽位（有效目标为主轨时），移出主轨时目标轨按同一 `sync_locked` 规则参与压缩、ghost 使用 `magnetic_move_out_bounds` 的同一压缩后合法区间；释放经 app
   `plan_magnetic_move` 单事务提交；主轨 Delete 经 `plan_magnetic_delete`；主轨端部 Trim 路由到既有
-  `RippleTrimClipEndEdit`/`RippleTrimClipStartEdit`。适配器不重算主轨边界或位移集合。
-- 非主轨、磁性关闭与普通多轨编辑保持既有行为；locked、linked、collision、stale、取消与跨标签仍原子拒绝且零副作用。
+  `RippleTrimClipEndEdit`/`RippleTrimClipStartEdit`。适配器不重算主轨边界或位移集合，也不把跨轨手势静默回退为普通精确 move。
+- 非主轨之间、磁性关闭与普通多轨编辑保持既有行为；locked、linked、collision、stale、取消与跨标签仍原子拒绝且零副作用。
 - 自动证据：`tests/ui/test_qt_main_track_magnetic_semantic.py`（真实轨头菜单/badge、磁性开关、真实 Delete、
-  端部 Trim、body 换序、Media Panel 拖入）与 `tests/app/test_magnetic_main_track.py`；受影响 UI 回归通过。
+  端部 Trim、body 换序、跨轨移入/移出、Media Panel 拖入）与 `tests/app/test_magnetic_main_track.py`；受影响 UI 回归通过。
 - 正式 Windows 物理 console 验收见 [2026-09-15 主轨道与首版磁性剪辑](../../test/人工smoke/2026-09-15-main-track-magnetic.md)，
   当前标记 `DEFERRED`；不以 SSH/offscreen 结果替代。本节不宣称主音频轨、副轨磁性排列或 B-roll/字幕依附模型完成。

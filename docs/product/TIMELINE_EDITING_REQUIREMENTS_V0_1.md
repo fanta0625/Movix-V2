@@ -506,6 +506,9 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-034` 主轨磁性拖入 | 主轨已有 A/B/C 与含 `sync_locked` 开/关的其他轨 → 分别落在 Clip 前半/后半、共享边界、gap、内容EOS之后 → 观察 ghost 与释放结果 → 关闭磁性重复 | 磁性开启时按最近主轨边界插入，参与轨起点不早于 p 的项整体右移 D，既有gap整体随其后内容右移；ghost 的插入位置/宽度与被推动内容与释放结果逐值一致；内容EOS之后落为追加；磁性关闭时精确时间放置、不位移；取消/Esc/切标签/stale零副作用 | `TE-REQ-099`–`TE-REQ-102`、`TE-REQ-107`、`TE-REQ-109`、`TE-REQ-052A`、`OPEN-085` |
 | `TE-SC-035` 主轨Delete/换序/Trim | 删除主轨B → 缩短A → 把C移到A前 → Undo/Redo；对同步锁定开/关的音频与字幕轨逐值检查位移；再对linked pair执行同一操作 | 删除按精确区间压缩参与轨下游；缩短A使下游同步位移；C移前等价于源区间压缩后按目标边界插入，主轨总时长与内容EOS不变；`sync_locked=False`轨保持绝对时间；linked A/V共同参与且音画同步；每次一个history entry、Undo/Redo精确恢复 | `TE-REQ-101`、`TE-REQ-103`–`TE-REQ-105`、`TE-REQ-107`、`OPEN-085` |
 | `TE-SC-036` 磁性拒绝与显式编辑边界 | 对锁定参与轨、非连续/混合轨多选、无法保持link或source/collision的操作执行磁性Delete/换序/Trim；再执行显式Insert、Ctrl+边缘ripple/roll与Overwrite | 任一不合法操作结构化拒绝且Project/history/revision/dirty/selection/playhead零副作用；显式Insert保持既有ripple语义且不因磁性开关改变；Ctrl+边缘显式ripple/roll不再叠加磁性位移；Overwrite不位移、不受磁性影响 | `TE-REQ-106`–`TE-REQ-107`、`TE-REQ-053`–`TE-REQ-054`、`TE-REQ-057`、`OPEN-085` |
+| `TE-SC-037` 跨轨磁性移出主轨 | 主轨 `A[0,3) B[3,7) C[7,9)`，`A1`/`S1` `sync_locked=True`，`V2` 叠加轨含 `X1[7,9)` → 分别把 `V2` 设为 `sync_locked` 开/关后把 A 拖到 V2 的指针精确时间 `t` → 观察 ghost、释放结果、Undo/Redo | 源区间按 `TE-REQ-103` 压缩；目标轨 `sync_locked=True` 时其已有内容按同一精确 delta 参与源压缩一次，`sync_locked=False` 时保持绝对时间；被拖集合从位移中排除、不被二次位移；ghost 与提交共享同一 final-state 合法区间、逐值一致；一次 history、Undo/Redo 精确恢复 | `TE-REQ-101`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-109`、`OPEN-085` |
+| `TE-SC-038` 跨轨磁性移入主轨 | 主轨 `A[0,3) B[3,7) C[7,9)`，`V2` 非主视频轨含 `X1[7,9)`（`sync_locked=False`）→ 把 X1 拖到主轨落点 `t≈3.5s` → 观察 ghost、释放结果、Undo/Redo → 关闭磁性重复 | 磁性开启时 X1 按最近主轨边界 `3` 插入，主轨起点不早于 `3` 的 B/C 与 `sync_locked=True` 轨下游整体右移 2；源轨 V2 不压缩、留 gap；主轨总时长/EOS 增加插入跨度；ghost 插入位置/宽度与结果一致；关闭磁性时按精确时间放置、不位移、碰撞整体拒绝 | `TE-REQ-102`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-109`、`OPEN-085` |
+| `TE-SC-039` 跨轨磁性linked、同步锁与拒绝 | linked pair（Video 在主轨、Audio companion 在 `sync_locked` 轨）分别移出/移入主轨；移出目标轨 `sync_locked=True`；锁定源/目标/参与轨；主轨与非主轨混合多选、非连续多选；拖动期 Escape/切标签/stale | pair 不拆散、两成员共享同一精确时间且 companion 保持原轨；移出时目标轨按 `sync_locked` 参与源压缩、移入时主轨与 `sync_locked=True` 轨按插入规则位移，被移动集合只位移一次、不被二次位移；任一参与轨 locked、目标 collision、混合/非连续多选结构化拒绝且 Project/history/revision/dirty/selection/playhead 零副作用；取消/stale/切标签零副作用；一次操作一个 history | `TE-REQ-049`、`TE-REQ-050`、`TE-REQ-101`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-111`、`OPEN-085` |
 
 ## 19. 当前来源冲突与产品缺口
 
@@ -568,7 +571,11 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 - `TE-REQ-101`（参与轨与位移范围）：一次磁性位移的参与轨 = 被编辑 Clip 自身所在的 Track + 其 linked companion 所在 Track + 所有 `sync_locked=True` 的 Track；`sync_locked=False` 的 Track 保持绝对时间。位移只作用于“起点不早于本次编辑区间端点”的项，因此不得仅因某 Audio 轨含一个 companion 就让该轨无关内容一起移动。linked A/V 成员始终共同参与，不因任一成员所在轨 `sync_locked=False` 而拆分。
 - `TE-REQ-102`（主轨拖入）：磁性开启且落点主轨为主视频轨时，插入边界 p 取主轨候选边界集合（Sequence `0`、每个主轨 item 的 start 与 end）中与帧对齐落点 t 最近者；t 在 Clip 内部时按前半/后半决定其 start/end；t 位于 gap 时取较近的相邻边界；t 不早于主轨内容结束时间时 p = 主轨内容结束时间；空主轨 p = `0`。新内容占 `[p, p+D)`，参与轨上起点不早于 p 的项整体右移 D；既有 gap 作为整体随其后内容右移，不被删除或合并。磁性关闭时不插入、不位移，按 `TE-REQ-052A` 精确时间放置。拖动期 ghost 必须与该插入边界、宽度与被推动内容逐值一致；取消/Esc/拖出/切标签/关闭标签/stale 零副作用。
 - `TE-REQ-103`（主轨 Delete）：磁性开启时，Delete 只接受“selection 完全位于主视频轨（含其 linked companion）且构成单个 Clip 或主轨上连续一段”。删除区间 `R = [s, e)`；删除后参与轨上所有起点不早于 e 的项左移 `(e − s)`，起点早于 s 的项不变；R 之前的既有 gap 保留。selection 含非主轨成员或构成非连续多段时结构化拒绝且零副作用。磁性关闭时按 `TE-REQ-059` 删除并留 gap。
-- `TE-REQ-104`（主轨 Move/换序）：磁性开启时，主轨内单 Clip（含 linked companion）或连续一段的移动等价于“先按 `TE-REQ-103` 压缩源区间，再把目标边界映射到压缩后的时间轴并按 `TE-REQ-102` 插入”。目标边界同样取落点最近的主轨边界。完成后主轨节目总时长与内容结束时间不变（换序不改变总量）。跨轨移出主轨时源区间按删除规则压缩、目标轨按精确 move；跨轨移入主轨时目标边界按插入规则。磁性关闭时按 `TE-REQ-056` 精确 move，无 ripple。
+- `TE-REQ-104`（主轨 Move/换序与跨轨磁性 Move）：磁性开启且存在主视频轨时，Move 的目标轨由 pointer 落轨唯一决定，按源轨与目标轨分为三类；不允许把需要磁性处理的手势静默回退为普通精确 move。
+  - **主轨内换序**（源与目标都是主轨）：主轨内单 Clip（含 linked companion）或连续一段的移动等价于“先按 `TE-REQ-103` 压缩源区间，再把目标边界映射到压缩后的时间轴并按 `TE-REQ-102` 插入”。目标边界同样取落点最近的主轨边界。完成后主轨节目总时长与内容结束时间不变（换序不改变总量）。
+  - **跨轨移出主轨**（源在主轨、目标为其他同类轨）：源区间按 `TE-REQ-103` 压缩；被移动的 Clip 集按 pointer 精确帧时间放到目标轨，pointer primary 换到目标轨，linked companion 与其余参与成员保持各自原轨但共享同一精确时间增量。源压缩的参与轨为源轨、linked companion 轨、`sync_locked=True` 轨与目标轨（当目标轨 `sync_locked=True` 时）；目标轨已有内容按同一 `sync_locked` 规则参与压缩，被移动的 Clip 集从所有位移集合中排除，任一参与项只被位移一次。拖动 ghost 与提交使用同一 final-state 边界（`magnetic_move_out_bounds`），无法合法完成时整体拒绝。
+  - **跨轨移入主轨**（源在非主轨、目标为主轨）：目标边界按 `TE-REQ-102` 取落点最近的主轨边界；被移动的 Clip 集按该边界插入，参与轨上起点不早于该边界的项整体右移插入跨度；源轨不压缩，按其精确 move 留下 gap。
+  - 磁性关闭、或源与目标都在非主轨时，按 `TE-REQ-056` 精确 move，无 ripple。跨轨磁性 Move 的坐标基准、求值顺序、linked companion、selection 边界、Snap 优先级与 gap 保留细则见 21.7。
 - `TE-REQ-105`（主轨 Trim）：磁性开启时，主轨 Clip 的 end 边缘 trim 使参与轨上起点不早于该 Clip 原 end 的项同步位移同一精确增量；start 边缘 trim 采用既有 ripple start 语义。最小时长、source handle、collision 与 locked 边界不变。`Ctrl`+边缘的显式 ripple/roll（`TE-REQ-057`）保持独立，显式高级 trim 不再额外叠加磁性位移。磁性关闭时按 `TE-REQ-057` 精确 trim。
 - `TE-REQ-106`（与显式编辑的关系）：显式 Insert（`TE-REQ-053`）与 Source/Record 三点四点编辑的 ripple 语义不因磁性关闭而改变；Overwrite 不位移、不受磁性影响。一次用户操作只执行一次位移规则，不得把磁性位移与既有 ripple 位移重复执行。
 - `TE-REQ-107`（原子性与拒绝）：每个磁性操作是一个 `ProjectSession` 事务、一个 history entry；任一参与 Clip/Track 的 locked、link 完整性、source handle、collision、越界或 stale 导致整个操作结构化拒绝，Project/history/revision/dirty/selection/playhead 零副作用。linked A/V 任一成员失败即整体失败。不支持的组合（非连续多选、混合轨多选、非主轨成员混入磁性 Delete/换序）明确拒绝，不部分提交。
@@ -591,6 +598,18 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 对照（磁性关闭）：删除 B 得到 `A[0,3) C[7,9)` 与 gap `[3,7)`；把 C 移到 A 前只是精确 move，其它项不动；拖入 D 精确落在落点帧，不位移既有内容且发生 overlap 时整体拒绝。
 
+跨轨示例沿用同一基线，并新增非主视频轨 `V2`（`sync_locked=False`）含 `X1[7,9)`：
+
+| 操作 | 结果 | 说明 |
+| --- | --- | --- |
+| 把 B（`[3,7)`）拖出主轨到 V2，指针精确时间 `t=1s` | `V1 = A[0,3) C[3,5)`；`A1`/`S1` 起点 ≥7 的项左移 4；`V2 = B[1,5) X1[7,9)` | 源区间按 `TE-REQ-103` 压缩，B 精确落在目标轨；`sync_locked=False` 的 X1 保持绝对时间；目标轨内容不因插入右移 |
+| 把 X1（`[7,9)`，V2）拖入主轨，落点 `t≈3.5s` | `V1 = A[0,3) X1[3,5) B[5,9) C[9,11)`；`A1`/`S1` 起点 ≥3 的项右移 2；`V2` 留 gap | 最近主轨边界为 `3`，插入跨度 2；主轨内容 EOS `9→11`；源轨不压缩 |
+| 把 linked pair（Video B 与 Audio companion `Ba`，均在 `[3,7)`）拖出主轨到 V2，`t=10` | `V2 = B[10,14) X1[7,9)`；`A1 = Ba[10,14)` 与其下游 `[3,5)`；`V1 = A[0,3) C[3,5)`；`S1` 下游 `[3,5)` | pair 不拆散，两成员共享同一精确时间，companion 保持原 A1 轨；A1 无关下游只随源压缩位移一次 |
+| 把 A（`[0,3)`）拖出主轨到 `sync_locked=True` 的 V3（含 `Y1[7,9)`），`t=0` | `V1 = B[0,4) C[4,6)`；`V3 = A[0,3) Y1[4,6)`；`A1`/`S1` 下游 `[4,6)` | 目标轨按 `sync_locked` 参与源压缩，Y1 左移 3 一次；被拖集合从位移中排除，A 精确落在压缩后仍合法的 `[0,3)`；ghost 与提交使用同一压缩后边界 |
+| 锁定 `A1` 后把 B 拖出主轨 | 结构化拒绝；Project/history/revision/dirty/selection/playhead 不变 | 任一参与轨 locked 整体失败 |
+| 把 B 拖出主轨到已有内容占据落点的 V2 | 结构化拒绝 | 精确 move 碰撞整体失败，不静默覆盖 |
+| 主轨与非主轨混合多选、或主轨非连续多选后拖出主轨 | 结构化拒绝 | 不支持组合不部分提交 |
+
 ### 21.6 supersede 关系
 
 本节显式 `SUPERSEDE` 以下条款在“存在主视频轨且磁性开启”范围内的默认行为，其余范围继续有效：
@@ -602,3 +621,16 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 - `TE-REQ-060`：不静默层叠/覆盖/挪位的底线继续有效；磁性位移是用户明确编辑产生的可预测位移，不属静默挪位。
 
 `TE-REQ-049`（linked 原子）、`TE-REQ-050`（一个 history entry）、`TE-REQ-051`（失败零副作用）、`TE-REQ-016`/`TE-REQ-020`（Track owner 与 sync lock）、`TE-REQ-053`（Insert 参与轨）继续作为本节的原子性、锁与同步基础。
+
+### 21.7 跨轨磁性 Move 细则
+
+以下规则由 `TE-REQ-104` 与 21.4 的参与轨/原子性条款推导，固定跨轨磁性 Move 的坐标基准、求值顺序与拒绝边界：
+
+- **坐标基准与求值顺序**：一次跨轨磁性 Move 在同一个 final-state batch 内完成。源压缩与目标插入都在**移动前**的 Timeline 坐标上求值：源压缩以源区间 end 为 pivot，把参与轨上起点不早于该 end 的项按精确 delta 位移；目标插入以 `magnetic_boundary` 返回的边界为 pivot，把参与轨上起点不早于该边界的项按插入跨度右移。被移动的 Clip 集显式放置到目标轨/边界，且从所有位移集合中排除，因此任一参与项只被位移一次。
+- **目标轨与 sync-lock**：移出主轨的目标轨按与其它轨相同的 `sync_locked` 规则参与源压缩：目标轨 `sync_locked=True` 时其已有内容按精确 delta 位移一次，`sync_locked=False` 时保持绝对时间。被移动的 Clip 集从所有位移集合中排除，因此任一参与项只被位移一次、不被二次位移。移入主轨的目标是主轨，主轨与全部 `sync_locked=True` 轨按插入规则位移，被移动 Clip 同样排除。app `magnetic_move_out_bounds` 用同一压缩规则计算拖动期合法区间，ghost 与提交共享该 final-state 求值；无法合法完成时整体拒绝。
+- **linked companion**：pointer primary 是换轨的唯一成员。linked companion 与其余参与成员保持各自原轨，按 primary 的同一精确时间增量放置，pair 的 link、source mapping 与共同时间关系不变。companion 轨上的无关内容只在 `sync_locked=True` 时随参与位移移动，不因该轨含一个 companion 就整体移动。
+- **selection 支持与拒绝**：源在主轨（换序/移出）时，selection 的 representatives 必须全部位于主轨并构成单个 Clip 或连续一段；源在非主轨且目标为主轨（移入）时，representatives 必须全部位于 primary 的源轨并连续。任一非连续多选、跨多轨混合多选、或非主轨成员混入主轨磁性操作，均结构化拒绝且不部分提交。源与目标都在非主轨、或磁性关闭时，不进入磁性路径，按 `TE-REQ-056` 精确 move。
+- **locked、collision、source 与最小时长**：任一参与轨（源轨、目标轨、companion 轨或需位移的 `sync_locked=True` 轨）locked 时整体拒绝；目标轨或参与轨的 final-state collision、负时间或无法保持 link 完整性时整体拒绝。Move 不改变被移动 Clip 的 source range 与 duration，因此最小时长与 source handle 边界与 `TE-REQ-056` 一致；越界不产生半事务。
+- **目标边界、Snap 与精确位置优先级**：磁性开启且有效目标为主轨时，app `magnetic_boundary` 是唯一目标边界，优先级高于 Snap；Snap 不得把落点移出最近主轨边界。磁性开启但目标为非主轨（移出）或磁性关闭时，按 pointer 精确帧时间放置，既有 Snap（`TE-REQ-061`–`TE-REQ-065`）行为不变。指针像素与缩放不进入工程时间。
+- **预览与提交一致**：拖动期 ghost 的落点轨与横向位置必须与提交的同一 app 计划一致：目标为主轨时吸附最近主轨边界并允许进入将被推动的槽位；移出主轨时使用目标轨的精确合法区间。adapter 不重算位移集合或第二套边界。取消、Esc、拖出、切标签、关闭标签、stale 或最终校验失败时清除 ghost 且零副作用；一次成功操作只产生一个 `ProjectSession` 事务与一个 history entry。
+- **gap 保留**：源压缩只位移起点不早于源区间 end 的项，源区间之前的既有 gap 保留；目标插入把边界及其后的 gap 作为整体随内容右移，不删除、不合并、不为跨轨操作整理无关历史空隙。

@@ -147,5 +147,6 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 Media Panel 拖放验收：[基础放置](../test/人工smoke/2026-09-13-media-panel-drop.md)、[原生窗口边界与失败反馈](../test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md)。
 
 Media Panel 瀑布流验收：[自适应布局与图片生命周期](../test/人工smoke/2026-09-14-media-panel-masonry.md)。
+| [2026-09-15 主轨道与首版磁性剪辑](../test/人工smoke/2026-09-15-main-track-magnetic.md) | 主轨标识/菜单/磁性开关、磁性拖入/Move/Delete/Trim、锁轨拒绝、Undo/Redo 与 Save/Reopen 的正式 Windows 物理 console 验收 |
 
 Media Asset 移除验收：[未引用素材移除、引用拒绝与恢复](../test/人工smoke/2026-09-23-media-panel-asset-removal.md)。

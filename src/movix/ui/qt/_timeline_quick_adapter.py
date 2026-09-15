@@ -2663,13 +2663,25 @@ class _TimelineQuickAdapter(QWidget):
         self._shared_seam_entry = None
         self._last_hit_window_x = None
 
-    def _primary_is_main_track(self) -> bool:
-        bounds = self._active_move_bounds
+    def _active_target_is_main_track(self) -> bool:
+        """Whether the current move target lane is the main video Track.
+
+        ``TE-REQ-104``: the app magnetic boundary owns the landing only when the
+        effective target is the main Track (a main-Track reorder or a move into
+        the main Track). A move out of the main Track uses the exact target
+        lane bounds instead, so the ghost and the commit share one rule.
+        """
+
         envelope = self._input_envelope()
-        if bounds is None or envelope is None or bounds.primary_track_id is None:
+        if envelope is None:
+            return False
+        track_id = self._last_legal_target_track_id
+        if track_id is None:
+            track_id = self._primary_track_id()
+        if track_id is None:
             return False
         for track in envelope.snapshot.tracks:
-            if self._track_track_id(envelope, track) == bounds.primary_track_id:
+            if self._track_track_id(envelope, track) == track_id:
                 return track.is_main_track
         return False
 
@@ -2691,13 +2703,14 @@ class _TimelineQuickAdapter(QWidget):
             if (
                 self._magnetic_enabled
                 and callable(self._magnetic_snap)
-                and self._primary_is_main_track()
+                and self._active_target_is_main_track()
                 and projection is not None
             ):
-                # TE-REQ-104: a main-Track magnetic reorder may enter the
-                # occupied slots because the app planner pushes neighbours; the
-                # transient geometry snaps to the same app-owned boundary the
-                # commit will use.
+                # TE-REQ-104: a main-Track magnetic reorder or a move into the
+                # main Track may enter the occupied slots because the app
+                # planner pushes neighbours; the transient geometry snaps to the
+                # same app-owned boundary the commit will use. A move out of the
+                # main Track keeps the exact target-lane bounds below.
                 proposed_x = state.base_geometry.x + effective
                 proposed = projection._time_for_content_x(proposed_x)
                 snapped = self._magnetic_snap(proposed)

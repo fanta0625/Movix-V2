@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Lock
 
 from movix.core import EntityId
 from movix.app.magnetic import (
-    MagneticPlanCode,
     MagneticPlanRejection,
+    magnetic_move_out_bounds,
     plan_magnetic_move,
 )
 from movix.editing import (
@@ -23,6 +23,7 @@ from movix.ui.viewmodel import TimelineViewModel
 from .timeline_editing import (
     TimelineEditCoordinator,
     _TimelineBatchMovePlan,
+    _TimelineBatchMoveTarget,
     _TimelineMoveBounds,
     _TimelineRippleTrimBounds,
     _TimelineRollTrimBounds,
@@ -232,18 +233,29 @@ class _WorkspaceTimelineDragBinding:
         self,
         intent: MoveClipIntent,
     ) -> tuple | None | ProjectEditResult:
-        """Route a main-Track reorder through the app magnetic planner.
+        """Route any main-Track move through the single app magnetic planner.
 
-        Returns an operation tuple for one magnetic plan, ``None`` to fall back
-        to the pre-existing exact move, or a rejected result when the selection
-        mixes the main Track with other Tracks and must not be partially
-        committed.
+        Returns an operation tuple for one magnetic plan, ``None`` only when the
+        gesture is genuinely outside magnetic scope (magnetic off, no main
+        Track, or both source and target off the main Track and therefore a
+        plain exact move), or a rejected result when the selection is an
+        unsupported magnetic combination. A gesture that needs magnetic
+        handling is never silently downgraded to a plain exact move.
         """
 
         main_track_id = self._main_video_track_id()
         if main_track_id is None:
             return None
-        if intent.target_track_id not in (None, main_track_id):
+        primary_track_id = self._track_id_for(intent.clip_id)
+        if primary_track_id is None:
+            return None
+        target_track_id = intent.target_track_id
+        if target_track_id is None:
+            target_track_id = primary_track_id
+        if (
+            primary_track_id != main_track_id
+            and target_track_id != main_track_id
+        ):
             return None
         observation = self._coordinator.observe()
         if observation.project is None:
@@ -257,8 +269,6 @@ class _WorkspaceTimelineDragBinding:
             at=intent.new_start,
         )
         if isinstance(plan, MagneticPlanRejection):
-            if plan.code is MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK:
-                return None
             return ProjectEditResult(
                 status=ProjectEditStatus.REJECTED,
                 error=ProjectEditingError.from_details(
@@ -357,7 +367,18 @@ class _WorkspaceTimelineDragOwner:
             correlation.primary_clip_id,
             correlation.selected_clip_ids,
             expected=correlation.editing_version,
+            magnetic_main_track_id=(
+                correlation.main_video_track_id
+                if correlation.magnetic_enabled
+                else None
+            ),
         )
+        if move_plan is not None and correlation.magnetic_enabled:
+            move_plan = _apply_magnetic_move_out_bounds(
+                move_plan,
+                coordinator=coordinator,
+                correlation=correlation,
+            )
         trim_bounds = coordinator._trim_bounds_at(
             correlation.primary_clip_id,
             expected=correlation.editing_version,
@@ -432,6 +453,54 @@ class _WorkspaceTimelineDragOwner:
             coordinator = TimelineEditCoordinator(project_session=session)
             self._coordinators[key] = coordinator
         return coordinator
+
+
+def _apply_magnetic_move_out_bounds(
+    plan: _TimelineBatchMovePlan,
+    *,
+    coordinator: TimelineEditCoordinator,
+    correlation: _TimelineDragCorrelation,
+) -> _TimelineBatchMovePlan:
+    """Give a magnetic move-out target lane its same final-state bounds.
+
+    The target lane participates in the source compaction under the exact
+    ``sync_locked`` rule the commit uses, so the press-time exact-move bounds
+    are replaced with :func:`magnetic_move_out_bounds` for every non-main
+    target. A lane with no legal interval is dropped instead of promising a
+    drop the commit would reject.
+    """
+
+    main_track_id = correlation.main_video_track_id
+    if main_track_id is None or plan.primary_track_id != main_track_id:
+        return plan
+    observation = coordinator.observe()
+    project = observation.project
+    if project is None:
+        return plan
+    targets: list[_TimelineBatchMoveTarget] = []
+    for target in plan.targets:
+        if target.track_id == main_track_id:
+            targets.append(target)
+            continue
+        bounds = magnetic_move_out_bounds(
+            timeline=project.timeline,
+            main_track_id=main_track_id,
+            primary_clip_id=plan.primary_clip_id,
+            selected_clip_ids=correlation.selected_clip_ids,
+            target_track_id=target.track_id,
+        )
+        if bounds is None:
+            continue
+        targets.append(
+            _TimelineBatchMoveTarget(
+                track_id=target.track_id,
+                start_min=bounds[0],
+                start_max=bounds[1],
+            )
+        )
+    if not any(target.track_id == plan.primary_track_id for target in targets):
+        return plan
+    return replace(plan, targets=tuple(targets))
 
 
 __all__: list[str] = []
