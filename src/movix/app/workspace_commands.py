@@ -63,6 +63,7 @@ from .project_session import (
     ProjectSessionStatus,
 )
 from .project_storage import ProjectStorageError
+from .magnetic import MagneticPlanRejection, plan_magnetic_delete
 from .target_patch import MediaDropNewTrack, MediaDropPlan
 from .timeline_editing import TimelineEditCoordinator
 from .workspace import (
@@ -203,6 +204,7 @@ class CommandId(str, Enum):
     EDIT_SET_TRACK_MUTE = "edit.set_track_mute"
     EDIT_SET_TRACK_SOLO = "edit.set_track_solo"
     EDIT_SET_CLIP_MUTE = "edit.set_clip_mute"
+    EDIT_SET_MAIN_TRACK = "edit.set_main_track"
     EDIT_ADD_MARKER = "edit.add_marker"
     EDIT_MOVE_MARKER = "edit.move_marker"
     EDIT_RENAME_MARKER = "edit.rename_marker"
@@ -355,6 +357,7 @@ class CommandInteractionContext:
     selection: SelectionSummary | None
     export_panel_visible: bool
     theme_light_active: bool
+    magnetic_enabled: bool = True
 
     def __post_init__(self) -> None:
         _identity(self.workspace_id, "workspace_id")
@@ -367,6 +370,7 @@ class CommandInteractionContext:
             "timeline_drag_active",
             "export_panel_visible",
             "theme_light_active",
+            "magnetic_enabled",
         )
         target_values = (
             self.tab_id,
@@ -699,6 +703,17 @@ class SetTrackLockCommandPayload:
     def __post_init__(self) -> None:
         _identity(self.track_id, "track_id")
         _strict_bool(self.locked, "locked")
+
+
+@dataclass(frozen=True, slots=True)
+class SetMainVideoTrackCommandPayload:
+    """Set, change or clear the Sequence-owned main video Track identity."""
+
+    track_id: EntityId | None
+
+    def __post_init__(self) -> None:
+        if self.track_id is not None:
+            _identity(self.track_id, "track_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1811,6 +1826,20 @@ _COMMAND_DEFINITIONS = (
         "project_edit",
     ),
     _definition(
+        CommandId.EDIT_SET_MAIN_TRACK,
+        _C,
+        None,
+        _LOCAL,
+        (SetMainVideoTrackCommandPayload,),
+        _NO_RESUME,
+        "editing.set_main_track",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_track",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
         CommandId.EDIT_ADD_MARKER,
         _C,
         None,
@@ -2015,7 +2044,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 55
+    or len(_COMMAND_REGISTRY) != 56
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -2038,6 +2067,8 @@ class _TimelineDragCorrelation:
     editing_version: ProjectEditVersion
     primary_clip_id: EntityId
     selected_clip_ids: tuple[EntityId, ...]
+    magnetic_enabled: bool = False
+    main_video_track_id: EntityId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2225,6 +2256,12 @@ class _WorkspaceCommandProjectionOwner:
                 projection.session.editing.version,
                 projection.interaction.selection.primary_clip_id,
                 projection.interaction.selection.selected_clip_ids,
+                projection.interaction.magnetic_enabled,
+                (
+                    None
+                    if projection.session.project is None
+                    else projection.session.project.sequence.main_video_track_id
+                ),
             )
 
     def execute_timeline_drag(
@@ -2282,6 +2319,7 @@ class _WorkspaceCommandProjectionOwner:
         primary_clip_id: EntityId | None = None,
         playhead: Time | None = None,
         export_panel_visible: bool | None = None,
+        magnetic_enabled: bool | None = None,
     ) -> CommandInteractionContext:
         if not isinstance(target, WorkspaceCommandTarget):
             raise TypeError("target must be a WorkspaceCommandTarget")
@@ -2346,6 +2384,12 @@ class _WorkspaceCommandProjectionOwner:
                 else export_panel_visible
             )
             _strict_bool(next_export, "export_panel_visible")
+            next_magnetic = (
+                old.magnetic_enabled
+                if magnetic_enabled is None
+                else magnetic_enabled
+            )
+            _strict_bool(next_magnetic, "magnetic_enabled")
             runtime_changed = (
                 selection_changed
                 or next_playhead != record.playhead
@@ -2375,6 +2419,7 @@ class _WorkspaceCommandProjectionOwner:
                 selection,
                 next_export,
                 self._theme_light_active,
+                next_magnetic,
             )
             self._interactions[target.tab_id] = _InteractionRecord(
                 context,
@@ -2530,6 +2575,7 @@ class _WorkspaceCommandProjectionOwner:
             selection,
             False,
             self._theme_light_active,
+            True,
         )
         record = _InteractionRecord(context, Time.zero())
         self._interactions[tab.tab_id] = record
@@ -3220,6 +3266,7 @@ class WorkspaceCommandRouter:
         primary_clip_id: EntityId | None = None,
         playhead: Time | None = None,
         export_panel_visible: bool | None = None,
+        magnetic_enabled: bool | None = None,
     ) -> CommandInteractionContext:
         return self._projection.update_interaction(
             target=target,
@@ -3231,6 +3278,7 @@ class WorkspaceCommandRouter:
             primary_clip_id=primary_clip_id,
             playhead=playhead,
             export_panel_visible=export_panel_visible,
+            magnetic_enabled=magnetic_enabled,
         )
 
     def update_application_interaction(
@@ -3821,6 +3869,7 @@ class WorkspaceCommandRouter:
             CommandId.EDIT_REMOVE_TRACK,
             CommandId.EDIT_SET_TRACK_LOCK,
             CommandId.EDIT_SET_TRACK_SYNC_LOCK,
+            CommandId.EDIT_SET_MAIN_TRACK,
             CommandId.EDIT_SET_TRACK_MUTE,
             CommandId.EDIT_SET_TRACK_SOLO,
         }:
@@ -3887,6 +3936,16 @@ class WorkspaceCommandRouter:
                 result = coordinator.set_track_lock(
                     payload.track_id,
                     payload.locked,
+                    expected=expected,
+                )
+            elif invocation.command_id is CommandId.EDIT_SET_MAIN_TRACK:
+                payload = invocation.payload
+                if not isinstance(payload, SetMainVideoTrackCommandPayload):
+                    raise AssertionError(
+                        "Set Main Track payload gate accepted an invalid value"
+                    )
+                result = coordinator.set_main_video_track(
+                    payload.track_id,
                     expected=expected,
                 )
             elif invocation.command_id is CommandId.EDIT_SET_TRACK_MUTE:
@@ -5989,6 +6048,7 @@ def _timeline_edit_request(
     if command_id is CommandId.EDIT_DELETE:
         operations: list[DeleteClipEdit] = []
         seen: set[EntityId] = set()
+        representatives: list[EntityId] = []
         for selected_id in selection.selected_clip_ids:
             try:
                 timeline.get_item(selected_id)
@@ -5999,6 +6059,39 @@ def _timeline_edit_request(
             if representative in seen:
                 continue
             seen.add(representative)
+            representatives.append(representative)
+        magnetic_main_track_id = (
+            project.sequence.main_video_track_id
+            if projection.interaction.magnetic_enabled
+            else None
+        )
+        if magnetic_main_track_id is not None:
+            main_members = 0
+            for representative in representatives:
+                for track in timeline.tracks:
+                    if any(
+                        item.id == representative for item in track.items
+                    ):
+                        if track.id == magnetic_main_track_id:
+                            main_members += 1
+                        break
+            if main_members == len(representatives):
+                plan = plan_magnetic_delete(
+                    timeline=timeline,
+                    main_track_id=magnetic_main_track_id,
+                    selected_clip_ids=selection.selected_clip_ids,
+                )
+                if isinstance(plan, MagneticPlanRejection):
+                    return plan.code.value
+                return ProjectEditRequest(
+                    projection.session.editing.version,
+                    plan,
+                    "Magnetic delete main track selection",
+                    impact_summary=selection.selected_clip_ids,
+                )
+            if main_members > 0:
+                return "magnetic_selection_mixed"
+        for representative in representatives:
             operations.append(DeleteClipEdit(representative))
         return ProjectEditRequest(
             projection.session.editing.version,
@@ -6309,6 +6402,7 @@ __all__ = [
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
     "SetClipMuteCommandPayload",
+    "SetMainVideoTrackCommandPayload",
     "SetTrackLockCommandPayload",
     "SetTrackMuteCommandPayload",
     "SetTrackSoloCommandPayload",

@@ -116,6 +116,7 @@ class Sequence:
     timeline_id: EntityId
     program_settings: ProgramSettings
     markers: tuple[SequenceMarker, ...] = ()
+    main_video_track_id: EntityId | None = None
 
     def __post_init__(self) -> None:
         sequence_id = validate_entity_id(self.id)
@@ -141,6 +142,12 @@ class Sequence:
 
         object.__setattr__(self, "id", sequence_id)
         object.__setattr__(self, "timeline_id", timeline_id)
+        if self.main_video_track_id is not None:
+            object.__setattr__(
+                self,
+                "main_video_track_id",
+                validate_entity_id(self.main_video_track_id),
+            )
         object.__setattr__(
             self,
             "markers",

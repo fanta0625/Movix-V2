@@ -4,7 +4,7 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的190个唯一名称；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的195个唯一名称；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
@@ -35,7 +35,7 @@ Owner module：`movix.app.workspace`。
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
-| `movix.app.workspace_commands` | `AddMarkerCommandPayload`, `AddTrackCommandPayload`, `AppendCommandPayload`, `DeleteMarkerCommandPayload`, `InsertCommandPayload`, `MoveMarkerCommandPayload`, `OverwriteCommandPayload`, `PlaceCommandPayload`, `place_payload_from_drop_plan`, `RecolorMarkerCommandPayload`, `RenameMarkerCommandPayload`, `CommandId`, `CommandReasonCode`, `FocusScope`, `SelectionSummary`, `CommandInteractionContext`, `PreviewCommandObservation`, `ExportCommandObservation`, `CommandState`, `CommandStateSnapshot`, `WorkspaceCommandStateSnapshot`, `CommandResultStatus`, `CommandDialogKind`, `CommandShellEffectKind`, `ExportStartCommandPayload`, `MediaImportConfirmation`, `MediaRelinkConfirmation`, `MediaRemoveAssetConfirmation`, `MediaReplaceConfirmation`, `MediaStreamReselectConfirmation`, `RemoveTrackCommandPayload`, `RenameTrackCommandPayload`, `ReorderTrackCommandPayload`, `SetTrackLockCommandPayload`, `SetTrackMuteCommandPayload`, `SetTrackSoloCommandPayload`, `SetTrackSyncLockCommandPayload`, `SetClipMuteCommandPayload`, `CommandDialogCancelledPayload`, `CommandOwnerError`, `CommandDialogRequest`, `CommandShellEffect`, `WorkspaceCommandPendingKind`, `WorkspaceCommandPending`, `WorkspaceCommandScope`, `WorkspaceCommandTarget`, `WorkspaceCommandInvocation`, `WorkspaceCommandOrigin`, `WorkspaceCommandContinuation`, `WorkspaceCommandResult`, `WorkspaceCommandRejectionCode`, `WorkspaceCommandRejection`, `WorkspaceContinuationRejectionCode`, `WorkspaceContinuationRejection`, `WorkspaceCommandRouter` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §12.1、§13.2、§28.10，`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py`、`tests/app/test_timeline_append.py`、`tests/app/test_media_drop_plan.py`、`tests/app/test_sequence_marker_commands.py`、`tests/app/test_timeline_overwrite.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
+| `movix.app.workspace_commands` | `AddMarkerCommandPayload`, `AddTrackCommandPayload`, `AppendCommandPayload`, `DeleteMarkerCommandPayload`, `InsertCommandPayload`, `MoveMarkerCommandPayload`, `OverwriteCommandPayload`, `PlaceCommandPayload`, `place_payload_from_drop_plan`, `RecolorMarkerCommandPayload`, `RenameMarkerCommandPayload`, `CommandId`, `CommandReasonCode`, `FocusScope`, `SelectionSummary`, `CommandInteractionContext`, `PreviewCommandObservation`, `ExportCommandObservation`, `CommandState`, `CommandStateSnapshot`, `WorkspaceCommandStateSnapshot`, `CommandResultStatus`, `CommandDialogKind`, `CommandShellEffectKind`, `ExportStartCommandPayload`, `MediaImportConfirmation`, `MediaRelinkConfirmation`, `MediaRemoveAssetConfirmation`, `MediaReplaceConfirmation`, `MediaStreamReselectConfirmation`, `RemoveTrackCommandPayload`, `RenameTrackCommandPayload`, `ReorderTrackCommandPayload`, `SetTrackLockCommandPayload`, `SetTrackMuteCommandPayload`, `SetTrackSoloCommandPayload`, `SetTrackSyncLockCommandPayload`, `SetClipMuteCommandPayload`, `SetMainVideoTrackCommandPayload`, `CommandDialogCancelledPayload`, `CommandOwnerError`, `CommandDialogRequest`, `CommandShellEffect`, `WorkspaceCommandPendingKind`, `WorkspaceCommandPending`, `WorkspaceCommandScope`, `WorkspaceCommandTarget`, `WorkspaceCommandInvocation`, `WorkspaceCommandOrigin`, `WorkspaceCommandContinuation`, `WorkspaceCommandResult`, `WorkspaceCommandRejectionCode`, `WorkspaceCommandRejection`, `WorkspaceContinuationRejectionCode`, `WorkspaceContinuationRejection`, `WorkspaceCommandRouter` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §12.1、§13.2、§28.10，`tests/app/test_workspace_commands.py`、`tests/app/test_workspace_native_cutover.py`、`tests/app/test_timeline_append.py`、`tests/app/test_media_drop_plan.py`、`tests/app/test_sequence_marker_commands.py`、`tests/app/test_timeline_overwrite.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
 
 ### 2.4 Project editing coordination（1）
 
@@ -65,6 +65,14 @@ Owner module：`movix.app.workspace`。
 
 每个目标/补丁状态对象都是当前标签的 session-only 值，不进入 Project JSON、history、dirty 或 revision，也不建立第二 Project command bus。`TargetPatchSession` 由每个 Workspace 标签的 Source runtime 唯一拥有。
 
+### 2.9A Per-tab record range / 三点四点计划（6）
+
+| Owner module | 当前公共名称 | 详细 Contract / 测试 |
+| --- | --- | --- |
+| `movix.app.record_range` | `RecordPointPlan`, `RecordRange`, `RecordRangeBlocker`, `RecordRangeBlockerCode`, `RecordRangeSession`, `plan_record_points` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28.11，`tests/app/test_record_range.py`，`tests/ui/test_qt_source_record_inout_semantic.py` |
+
+Record range 与三点/四点计划都是当前标签 session-only 值，不进入 Project JSON、history、dirty 或 revision；`RecordRangeSession` 由每个 Workspace 标签的 Program preview runtime 唯一拥有，`plan_record_points` 保持纯计算职责。
+
 ### 2.10 Child lifecycle ports（2）
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
@@ -85,7 +93,7 @@ Owner module：`movix.app.workspace`。
 | --- | --- | --- |
 | `movix.app.preview_preflight` | `PreviewProgramPreflightResult`, `evaluate_preview_program_preflight` | [Program Consumer Preflight / Adapters](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py` |
 
-能力族标题中的历史计数与上述表格曾有意保持为各批次当时的基线，不逐行重算；当前公开名称总数以代码 `movix.app.__all__`（当前 190 项）与 `docs/PYTHON_PACKAGE_API_MAPS.md` 为准。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
+能力族标题中的历史计数与上述表格曾有意保持为各批次当时的基线，不逐行重算；当前公开名称总数以代码 `movix.app.__all__`（当前 195 项）与 `docs/PYTHON_PACKAGE_API_MAPS.md` 为准。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
 
 ## 3. 公开边界说明
 

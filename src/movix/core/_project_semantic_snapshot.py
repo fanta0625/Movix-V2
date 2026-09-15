@@ -95,6 +95,7 @@ def _project_semantic_document(project: Project) -> dict[str, JSONValue]:
                 _marker_document(marker)
                 for marker in project.sequence.markers
             ],
+            "main_video_track_id": project.sequence.main_video_track_id,
         },
         "timeline": {
             "id": project.timeline.id,

@@ -12,6 +12,7 @@ Item {
     property var rejectionVisual: ({})
     property bool snapEnabled: false
     property bool snapInverted: false
+    property bool magneticEnabled: false
     property var snapFeedback: ({})
     property string markerSelectionId: ""
     property var markerDrag: ({})
@@ -121,6 +122,21 @@ Item {
             { label: qsTr("Add Audio Track"), action: "add_audio_track", enabled: true },
             { label: qsTr("Delete Track"), action: "delete_track", enabled: true }
         ]
+        if (track.trackKind === "video") {
+            if (track.isMainTrack === true) {
+                rows.push({
+                    label: qsTr("Clear Main Track"),
+                    action: "clear_main_track",
+                    enabled: true
+                })
+            } else {
+                rows.push({
+                    label: qsTr("Set as Main Track"),
+                    action: "set_main_track",
+                    enabled: true
+                })
+            }
+        }
         if (track.trackKind === "audio") {
             rows.push({
                 label: track.muted
@@ -1248,6 +1264,83 @@ Item {
                                 verticalAlignment: Text.AlignVCenter
                                 Accessible.name: qsTr("Companion audio track soloed")
                                 Accessible.role: Accessible.StaticText
+                            }
+
+                            Text {
+                                objectName: "timelineTrackMainBadge-"
+                                    + modelData.visualKey
+                                property bool mainTrack:
+                                    trackHeader.modelData.isMainTrack === true
+                                visible: mainTrack
+                                x: 8
+                                y: 25
+                                width: 32
+                                height: 13
+                                text: qsTr("MAIN")
+                                color: root.themeColor("accent_violet")
+                                font.pixelSize: 9
+                                font.bold: true
+                                verticalAlignment: Text.AlignVCenter
+                                Accessible.name: qsTr("Main video track")
+                                Accessible.role: Accessible.StaticText
+                            }
+
+                            Rectangle {
+                                id: trackMagneticButton
+                                objectName: "timelineTrackMagnetic-"
+                                    + trackHeader.modelData.visualKey
+                                visible: trackHeader.modelData.isMainTrack === true
+                                property bool magneticActive: root.magneticEnabled
+                                property string accessibleName:
+                                    magneticActive
+                                    ? qsTr("Disable magnetic main track")
+                                    : qsTr("Enable magnetic main track")
+                                property string tooltipText:
+                                    magneticActive
+                                    ? qsTr("Magnetic main track: On. Edited main-track content re-arranges automatically.")
+                                    : qsTr("Magnetic main track: Off. Main-track edits keep exact times and gaps.")
+                                x: 44
+                                y: 24
+                                width: 20
+                                height: 20
+                                radius: 2
+                                color: trackMagneticMouse.containsMouse
+                                    ? root.themeColor("hover_overlay")
+                                    : "transparent"
+                                border.width: magneticActive ? 0 : 1
+                                border.color: root.themeColor("text_secondary")
+                                Accessible.name: trackMagneticButton.accessibleName
+                                Accessible.role: Accessible.Button
+                                Accessible.checked: magneticActive
+
+                                Text {
+                                    anchors.fill: parent
+                                    text: "\uD83E\uDDF2"
+                                    color: trackMagneticButton.magneticActive
+                                        ? root.themeColor("accent_violet")
+                                        : root.themeColor("text_secondary")
+                                    opacity: trackMagneticButton.magneticActive
+                                        ? 1 : 0.6
+                                    font.pixelSize: 12
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: trackMagneticMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onEntered: root.showTooltip(
+                                        parent,
+                                        parent.tooltipText
+                                    )
+                                    onExited: root.hideTooltip()
+                                    onClicked: root.requestTrackHeaderAction(
+                                        trackHeader.modelData.visualKey,
+                                        "toggle_magnetic"
+                                    )
+                                }
                             }
 
                             Rectangle {

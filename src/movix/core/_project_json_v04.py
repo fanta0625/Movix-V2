@@ -89,6 +89,7 @@ def target_project_to_v04_dict(
                 _marker_document(marker)
                 for marker in project.sequence.markers
             ],
+            "main_video_track_id": project.sequence.main_video_track_id,
         },
         "timeline": {
             "id": project.timeline.id,
@@ -145,7 +146,14 @@ def target_project_from_v04_dict(
         _require_fields(
             sequence_data,
             "sequence",
-            {"id", "name", "timeline_id", "program_settings", "markers"},
+            {
+                "id",
+                "name",
+                "timeline_id",
+                "program_settings",
+                "markers",
+                "main_video_track_id",
+            },
         )
         timeline_data = _closed_mapping(
             _required(root, "timeline", "timeline"), "timeline", None
@@ -238,6 +246,7 @@ def target_project_from_v04_dict(
                 video_clip_id=link.video_clip_id,
                 audio_clip_id=link.audio_clip_id,
             )
+        _parse_main_video_track_into(project, sequence_data)
         project._replace_timeline(
             Timeline(
                 id=project.timeline.id,
@@ -398,6 +407,21 @@ def _parse_asset_into(
         raise
     except CoreError as error:
         raise _format_from_core(error) from error
+
+
+def _parse_main_video_track_into(
+    project: Project, sequence_data: Mapping[str, object]
+) -> None:
+    value = _required(
+        sequence_data,
+        "main_video_track_id",
+        "sequence.main_video_track_id",
+    )
+    if value is None:
+        return
+    project._replace_main_video_track(
+        _string(value, "sequence.main_video_track_id")
+    )
 
 
 def _require_v04_root_fields(data: Mapping[str, object]) -> None:

@@ -1315,6 +1315,38 @@ No visible video; canonical silence</source>
         <translation>删除轨道</translation>
     </message>
     <message>
+        <source>Set as Main Track</source>
+        <translation>设为主轨道</translation>
+    </message>
+    <message>
+        <source>Clear Main Track</source>
+        <translation>取消主轨道</translation>
+    </message>
+    <message>
+        <source>MAIN</source>
+        <translation>主轨</translation>
+    </message>
+    <message>
+        <source>Main video track</source>
+        <translation>主视频轨道</translation>
+    </message>
+    <message>
+        <source>Disable magnetic main track</source>
+        <translation>关闭主轨磁性</translation>
+    </message>
+    <message>
+        <source>Enable magnetic main track</source>
+        <translation>开启主轨磁性</translation>
+    </message>
+    <message>
+        <source>Magnetic main track: On. Edited main-track content re-arranges automatically.</source>
+        <translation>主轨磁性：开启。主轨编辑后自动整理内容。</translation>
+    </message>
+    <message>
+        <source>Magnetic main track: Off. Main-track edits keep exact times and gaps.</source>
+        <translation>主轨磁性：关闭。主轨编辑保持精确时间与空隙。</translation>
+    </message>
+    <message>
         <source>Mute Track</source>
         <translation>静音轨道</translation>
     </message>
@@ -1854,5 +1886,25 @@ No visible video; canonical silence</source>
     <message><source>Drop the asset on a compatible video or audio track</source><translation>请将素材拖到兼容的视频或音频轨道</translation></message>
     <message><source>The placement would overlap existing content</source><translation>放置会与既有内容重叠</translation></message>
     <message><source>Drop the asset on a blank part of the track</source><translation>请将素材拖到轨道的空白区域</translation></message>
+    <message><source>The record range does not align to the Sequence edit rate</source><translation>记录范围未与序列编辑帧率对齐</translation></message>
+    <message><source>Move the record In/Out to a whole frame of the current edit rate</source><translation>请把记录入点/出点调整到当前编辑帧率的整帧上</translation></message>
+    <message><source>The derived record In would be earlier than the Sequence start</source><translation>推导出的记录入点早于序列起点</translation></message>
+    <message><source>Set a later record Out or a shorter source range</source><translation>请设置更靠后的记录出点或更短的源范围</translation></message>
+    <message><source>The source and record ranges have different durations</source><translation>源范围与记录范围时长不同</translation></message>
+    <message><source>Make both ranges the same length or clear one record In/Out</source><translation>请让两个范围等长，或清除一个记录入点/出点</translation></message>
+ </context>
+ <context>
+    <name>ReferencePreviewPanel</name>
+    <message><source>Record In</source><translation>记录入点</translation></message>
+    <message><source>Set the record In point</source><translation>设置记录入点</translation></message>
+    <message><source>Record Out</source><translation>记录出点</translation></message>
+    <message><source>Set the record Out point</source><translation>设置记录出点</translation></message>
+    <message><source>Clear Record</source><translation>清除记录</translation></message>
+    <message><source>Clear Record Range</source><translation>清除记录范围</translation></message>
+    <message><source>Clear the record In/Out range</source><translation>清除记录入点/出点范围</translation></message>
+    <message><source>Record range</source><translation>记录范围</translation></message>
+    <message><source>No record range</source><translation>未设置记录范围</translation></message>
+    <message><source>Record In {0}  Out {1}  Duration {2}</source><translation>记录入点 {0}  出点 {1}  时长 {2}</translation></message>
+    <message><source>Record In {0}  Out {1}</source><translation>记录入点 {0}  出点 {1}</translation></message>
  </context>
 </TS>

@@ -4,11 +4,18 @@ from dataclasses import dataclass
 from threading import Lock
 
 from movix.core import EntityId
+from movix.app.magnetic import (
+    MagneticPlanCode,
+    MagneticPlanRejection,
+    plan_magnetic_move,
+)
 from movix.editing import (
     MoveClipEdit,
     MoveClipsEdit,
     ProjectEditResult,
     ProjectEditStatus,
+    ProjectEditingError,
+    ProjectEditingErrorCode,
 )
 from movix.ui import MoveClipIntent, RippleTrimClipEndIntent, RippleTrimClipStartIntent, RollTrimIntent, SlideClipIntent, SlipClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
@@ -133,13 +140,23 @@ class _WorkspaceTimelineDragBinding:
 
             def execute() -> tuple[ProjectEditResult, TimelineViewModel | None]:
                 if isinstance(intent, MoveClipIntent):
-                    edit = self._coordinator._apply_move_batch_at(
-                        self._selection_move_operation(intent),
-                        expected=self._correlation.editing_version,
-                    )
+                    magnetic = self._magnetic_move_operation(intent)
+                    if isinstance(magnetic, ProjectEditResult):
+                        edit = magnetic
+                    elif magnetic is not None:
+                        edit = self._coordinator.execute(
+                            *magnetic,
+                            name="Magnetic move main track",
+                            expected=self._correlation.editing_version,
+                        )
+                    else:
+                        edit = self._coordinator._apply_move_batch_at(
+                            self._selection_move_operation(intent),
+                            expected=self._correlation.editing_version,
+                        )
                 else:
                     edit = self._coordinator._apply_drag_intent_at(
-                        intent,
+                        self._magnetic_drag_intent(intent),
                         expected=self._correlation.editing_version,
                     )
                 view_model = (
@@ -190,12 +207,88 @@ class _WorkspaceTimelineDragBinding:
             rejection_code=rejection_code,
         )
 
+    def _main_video_track_id(self) -> EntityId | None:
+        correlation = self._correlation
+        if not correlation.magnetic_enabled:
+            return None
+        if correlation.main_video_track_id is None:
+            return None
+        observation = self._coordinator.observe()
+        if observation.project is None:
+            return None
+        return correlation.main_video_track_id
+
+    def _track_id_for(self, clip_id: EntityId) -> EntityId | None:
+        observation = self._coordinator.observe()
+        if observation.project is None:
+            return None
+        for track in observation.project.timeline.tracks:
+            for item in track.items:
+                if item.id == clip_id:
+                    return track.id
+        return None
+
+    def _magnetic_move_operation(
+        self,
+        intent: MoveClipIntent,
+    ) -> tuple | None | ProjectEditResult:
+        """Route a main-Track reorder through the app magnetic planner.
+
+        Returns an operation tuple for one magnetic plan, ``None`` to fall back
+        to the pre-existing exact move, or a rejected result when the selection
+        mixes the main Track with other Tracks and must not be partially
+        committed.
+        """
+
+        main_track_id = self._main_video_track_id()
+        if main_track_id is None:
+            return None
+        if intent.target_track_id not in (None, main_track_id):
+            return None
+        observation = self._coordinator.observe()
+        if observation.project is None:
+            return None
+        plan = plan_magnetic_move(
+            timeline=observation.project.timeline,
+            main_track_id=main_track_id,
+            primary_clip_id=intent.clip_id,
+            selected_clip_ids=self._correlation.selected_clip_ids,
+            target_track_id=intent.target_track_id,
+            at=intent.new_start,
+        )
+        if isinstance(plan, MagneticPlanRejection):
+            if plan.code is MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK:
+                return None
+            return ProjectEditResult(
+                status=ProjectEditStatus.REJECTED,
+                error=ProjectEditingError.from_details(
+                    ProjectEditingErrorCode.TRANSACTION_FAILED,
+                    plan.message,
+                    {"reason": plan.code.value},
+                ),
+            )
+        if not plan:
+            return ProjectEditResult(status=ProjectEditStatus.NO_OP)
+        return plan
+
+    def _magnetic_drag_intent(self, intent: _TimelineDragIntent) -> _TimelineDragIntent:
+        """Route main-Track edge trims to the app ripple rule when magnetic."""
+
+        main_track_id = self._main_video_track_id()
+        if main_track_id is None:
+            return intent
+        if self._track_id_for(intent.clip_id) != main_track_id:
+            return intent
+        if isinstance(intent, TrimClipEndIntent):
+            return RippleTrimClipEndIntent(intent.clip_id, intent.new_end)
+        if isinstance(intent, TrimClipStartIntent):
+            return RippleTrimClipStartIntent(intent.clip_id, intent.new_start)
+        return intent
+
     def _selection_move_operation(
         self,
         intent: MoveClipIntent,
     ) -> MoveClipsEdit:
-        """Expand one frozen gesture into the complete atomic move batch."""
-
         plan = self._move_plan
         delta = intent.new_start - plan.primary_start
         return MoveClipsEdit(

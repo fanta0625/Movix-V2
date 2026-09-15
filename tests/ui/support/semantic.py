@@ -798,6 +798,74 @@ class TimelineDriver(QtSemanticDriver):
             )
         )
 
+    def set_main_track(self, index: int = 0) -> None:
+        self._open_track_menu(index)
+        self._click_track_action("set_main_track")
+        self.process_events()
+
+    def clear_main_track(self, index: int = 0) -> None:
+        self._open_track_menu(index)
+        self._click_track_action("clear_main_track")
+        self.process_events()
+
+    def main_badge_visible(self, index: int) -> bool:
+        return bool(
+            self._with_live_track_control(
+                index,
+                "timelineTrackMainBadge-",
+                "main badge",
+                lambda badge: badge.isVisible(),
+            )
+        )
+
+    def main_badge_text(self, index: int) -> str:
+        return str(
+            self._with_live_track_control(
+                index,
+                "timelineTrackMainBadge-",
+                "main badge",
+                lambda badge: badge.property("text"),
+            )
+        )
+
+    def toggle_magnetic(self, index: int = 0) -> None:
+        def click(button: Any) -> None:
+            self._click_quick_item(
+                button,
+                description=f"track {index} magnetic toggle",
+            )
+
+        self._with_live_track_control(
+            index,
+            "timelineTrackMagnetic-",
+            "magnetic toggle",
+            click,
+        )
+        self.process_events()
+
+    def magnetic_button_visible(self, index: int) -> bool:
+        return bool(
+            self._with_live_track_control(
+                index,
+                "timelineTrackMagnetic-",
+                "magnetic toggle",
+                lambda button: button.isVisible(),
+            )
+        )
+
+    def magnetic_button_active(self, index: int) -> bool:
+        return bool(
+            self._with_live_track_control(
+                index,
+                "timelineTrackMagnetic-",
+                "magnetic toggle",
+                lambda button: button.property("magneticActive"),
+            )
+        )
+
+    def magnetic_enabled(self) -> bool:
+        return bool(self.qml_root.property("magneticEnabled"))
+
     def track_lock_accessible_name(self, index: int) -> str:
         return str(
             self._with_live_track_control(
@@ -3049,6 +3117,46 @@ class PreviewDriver(QtSemanticDriver):
             pos=target,
         )
         self.process_events()
+
+    def click_record_in(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-mark-in"),
+            description="Program Record In button",
+        )
+
+    def click_record_out(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-mark-out"),
+            description="Program Record Out button",
+        )
+
+    def click_clear_record_range(self) -> None:
+        button = self._button("movix-preview-clear-record")
+        if not button.isEnabled():
+            raise AssertionError("Clear Record is disabled")
+        self._click_widget(button, description="Program Clear Record button")
+
+    def record_range_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-preview-record-range")
+        return label.text()
+
+    def record_in_enabled(self) -> bool:
+        return self._button("movix-preview-mark-in").isEnabled()
+
+    def record_out_enabled(self) -> bool:
+        return self._button("movix-preview-mark-out").isEnabled()
+
+    def clear_record_enabled(self) -> bool:
+        return self._button("movix-preview-clear-record").isEnabled()
+
+    def record_range_state(self) -> tuple[Any, Any]:
+        """Read the session record marks from the panel projection."""
+        marks = getattr(self.root, "record_range_marks", None)
+        if marks is None:
+            raise AssertionError("Program monitor exposes no record range marks")
+        return marks()
 
 
 class MediaPanelDriver(QtSemanticDriver):

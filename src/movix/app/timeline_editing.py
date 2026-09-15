@@ -41,6 +41,7 @@ from movix.editing.project_edits import (
     RippleTrimClipStartEdit,
     RollTrimEdit,
     SetClipMuteEdit,
+    SetMainVideoTrackEdit,
     SetTrackLockEdit,
     SetTrackMuteEdit,
     SetTrackSoloEdit,
@@ -312,6 +313,7 @@ class TimelineEditCoordinator:
             track_gap=self._track_gap,
             ruler_height=self._ruler_height,
             tick_interval=self._tick_interval,
+            main_video_track_id=project.sequence.main_video_track_id,
         )
 
     def _trim_bounds_at(
@@ -1105,6 +1107,25 @@ class TimelineEditCoordinator:
             expected=expected,
         )
 
+    def set_main_video_track(
+        self,
+        track_id: EntityId | None,
+        *,
+        expected: ProjectEditVersion | None = None,
+    ) -> ProjectEditResult:
+        if track_id is None:
+            name = "Clear main video track"
+            impact_summary: tuple[str, ...] = ()
+        else:
+            name = "Set main video track"
+            impact_summary = (track_id,)
+        return self.execute(
+            SetMainVideoTrackEdit(track_id=track_id),
+            name=name,
+            impact_summary=impact_summary,
+            expected=expected,
+        )
+
     def set_track_mute(
         self,
         track_id: EntityId,
@@ -1548,6 +1569,21 @@ class TimelineEditCoordinator:
             AddTrackEdit(kind=track.kind, name=track.name, track_id=track.track_id)
             for track in new_tracks
         ]
+        # TE-REQ-097: the empty-Timeline drop auto-designates the created Video
+        # Track as the main video Track inside the same transaction.
+        observed = self.observe()
+        if (
+            observed.project is not None
+            and observed.project.sequence.main_video_track_id is None
+        ):
+            video_track = next(
+                (track for track in new_tracks if track.kind is TrackKind.VIDEO),
+                None,
+            )
+            if video_track is not None:
+                operations.append(
+                    SetMainVideoTrackEdit(track_id=video_track.track_id)
+                )
         operations.append(operation)
         return self.execute(
             *operations,

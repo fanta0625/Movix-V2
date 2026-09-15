@@ -133,6 +133,7 @@ class Sequence:
     timeline_id: EntityId
     program_settings: ProgramSettings
     markers: tuple[SequenceMarker, ...] = ()
+    main_video_track_id: EntityId | None = None
 ```
 
 固定语义：
@@ -143,6 +144,7 @@ class Sequence:
 - name是用户可见标签，不承担identity；改名不得重建Sequence或graph。
 - ProgramSettings属于Sequence aggregate，不属于Project全局或Timeline metadata。
 - `markers`是Sequence拥有的持久单点marker集合；它不进入Timeline graph，因此不延长节目内容、不制造隐含黑场，也不参与Track/Clip/`AVClipLink` graph真相。
+- `main_video_track_id`是Sequence拥有的主视频轨身份（`TE-REQ-095`），可空。非`None`时必须命中同一Timeline中`kind`为Video的Track；引用缺失或非Video时Project验证拒绝。它只表达“哪条轨是主线”，不复制Track、不拥有内容、不改变Track order或item membership。轨道重排/重命名/lock/mute/solo与内容编辑不改变它；删除主轨必须在同一Project mutation内把它置回`None`。Core `TimelineEditor`与`Project`拥有显式设定/取消该身份的唯一 mutation，`movix.app`只解释产品命令，Qt只投影状态。
 
 ### 4.3.1 `SequenceMarker`
 

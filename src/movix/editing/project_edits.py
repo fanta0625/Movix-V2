@@ -36,6 +36,7 @@ from ._project_history import (
     ProjectChangeSet,
     ProjectMutationTransaction,
     SequenceMarkerCollectionChange,
+    SequenceMainTrackChange,
     TimelineGraphChange,
     TimelineGraphParticipantState,
     TimelineTrackOrderChange,
@@ -696,6 +697,37 @@ class DeleteSequenceMarkerEdit:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class SetMainVideoTrackEdit:
+    """Set, change or clear the Sequence-owned main video Track identity.
+
+    ``track_id`` is either an existing ``VIDEO`` Track in the owned Timeline or
+    ``None`` to clear the identity. It never moves, removes or reorders Clips
+    or Tracks; Core re-checks the kind and identity before publishing.
+    """
+
+    track_id: EntityId | None
+
+    def __post_init__(self) -> None:
+        if self.track_id is not None:
+            object.__setattr__(
+                self,
+                "track_id",
+                _require_entity_id(self.track_id, field_name="track_id"),
+            )
+
+
+def _apply_main_track_operation(
+    candidate: _TargetProject,
+    operation: SetMainVideoTrackEdit,
+) -> None:
+    candidate._replace_main_video_track(operation.track_id)
+
+
+def _is_main_track_operation(operation: object) -> bool:
+    return isinstance(operation, SetMainVideoTrackEdit)
+
+
 def _apply_marker_operation(
     candidate: _TargetProject,
     operation: AddSequenceMarkerEdit
@@ -1208,6 +1240,7 @@ ProjectEditOperation: TypeAlias = (
     | RenameSequenceMarkerEdit
     | RecolorSequenceMarkerEdit
     | DeleteSequenceMarkerEdit
+    | SetMainVideoTrackEdit
 )
 
 
@@ -1248,6 +1281,7 @@ _OPERATION_TYPES = (
     RenameSequenceMarkerEdit,
     RecolorSequenceMarkerEdit,
     DeleteSequenceMarkerEdit,
+    SetMainVideoTrackEdit,
 )
 
 
@@ -1307,11 +1341,28 @@ def _add_track_placement_prefix(
     if len(operations) < 2:
         return None
     prefix = operations[:-1]
-    if any(not isinstance(operation, AddTrackEdit) for operation in prefix):
-        return None
     if not isinstance(operations[-1], PlaceClipsEdit):
         return None
-    return prefix
+    add_ops = tuple(
+        operation
+        for operation in prefix
+        if isinstance(operation, AddTrackEdit)
+    )
+    other = tuple(
+        operation
+        for operation in prefix
+        if not isinstance(operation, AddTrackEdit)
+    )
+    if not add_ops:
+        return None
+    # TE-REQ-097: the empty-Timeline placement may also auto-designate the
+    # newly created Video Track as the main video Track in the same entry.
+    if other and not (
+        len(other) == 1
+        and isinstance(other[0], SetMainVideoTrackEdit)
+    ):
+        return None
+    return add_ops
 
 
 def _build_project_mutation_transaction(
@@ -1427,6 +1478,10 @@ def _build_project_mutation_transaction(
             if "markers" not in family_order:
                 family_order.append("markers")
             _apply_marker_operation(working, operation)
+        elif _is_main_track_operation(operation):
+            if "main_track" not in family_order:
+                family_order.append("main_track")
+            _apply_main_track_operation(working, operation)
         else:
             if "graph" not in family_order:
                 family_order.append("graph")
@@ -1467,11 +1522,22 @@ def _build_project_mutation_transaction(
             after=working.sequence.markers,
         )
     )
+    main_track_change = (
+        None
+        if candidate.sequence.main_video_track_id
+        == working.sequence.main_video_track_id
+        else SequenceMainTrackChange(
+            sequence_id=candidate.sequence.id,
+            before=candidate.sequence.main_video_track_id,
+            after=working.sequence.main_video_track_id,
+        )
+    )
     changes_by_family: dict[str, ProjectChange | None] = {
         "assets": assets_change,
         "graph": graph_change,
         "settings": settings_change,
         "markers": markers_change,
+        "main_track": main_track_change,
     }
     if track_structure_candidate is not None:
         structure_change = _track_structure_change(
@@ -1484,15 +1550,23 @@ def _build_project_mutation_transaction(
         ]
         ordered_changes.extend(
             change
-            for family in ("assets", "settings", "markers")
+            for family in ("assets", "settings", "markers", "main_track")
             if (change := changes_by_family[family]) is not None
         )
         changes = ProjectChangeSet(tuple(ordered_changes))
     else:
+        ordered_families = list(family_order)
+        if "main_track" not in ordered_families:
+            if working.sequence.main_video_track_id is None:
+                # Clearing the identity must be applied before a Graph change
+                # removes the Track, so Undo restores the Track first.
+                ordered_families.insert(0, "main_track")
+            else:
+                ordered_families.append("main_track")
         changes = ProjectChangeSet(
             tuple(
                 change
-                for family in family_order
+                for family in ordered_families
                 if (change := changes_by_family[family]) is not None
             )
         )
@@ -1575,6 +1649,10 @@ def _apply_graph_operation(
         candidate.edit_timeline(timeline.id).remove_track(
             operation.track_id,
         )
+        # TE-REQ-098: deleting the main video Track clears the Sequence-owned
+        # main Track identity inside the same Project mutation.
+        if candidate.sequence.main_video_track_id == operation.track_id:
+            candidate._replace_main_video_track(None)
         return
     if isinstance(operation, SetTrackLockEdit):
         candidate.edit_timeline(timeline.id).set_track_lock(

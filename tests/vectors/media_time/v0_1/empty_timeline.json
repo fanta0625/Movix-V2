@@ -25,7 +25,8 @@
           }
         }
       },
-      "markers": []
+      "markers": [],
+      "main_video_track_id": null
     },
     "timeline": {
       "id": "timeline-empty",

@@ -406,6 +406,33 @@ class ProgramSettingsChange:
         return ("program_settings", self.sequence_id)
 
 
+@dataclass(frozen=True, slots=True)
+class SequenceMainTrackChange:
+    """One atomic replacement of the Sequence-owned main video Track identity."""
+
+    sequence_id: EntityId
+    before: EntityId | None
+    after: EntityId | None
+
+    def __post_init__(self) -> None:
+        sequence_id = validate_entity_id(self.sequence_id)
+        before = (
+            None if self.before is None else validate_entity_id(self.before)
+        )
+        after = None if self.after is None else validate_entity_id(self.after)
+        object.__setattr__(self, "sequence_id", sequence_id)
+        object.__setattr__(self, "before", before)
+        object.__setattr__(self, "after", after)
+
+    @property
+    def is_no_op(self) -> bool:
+        return self.before == self.after
+
+    @property
+    def canonical_target(self) -> tuple[str, EntityId]:
+        return ("sequence_main_video_track", self.sequence_id)
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class AssetCollectionChange:
     project_id: EntityId
@@ -448,6 +475,7 @@ ProjectChange: TypeAlias = (
     | TimelineTrackStructureChange
     | ProgramSettingsChange
     | SequenceMarkerCollectionChange
+    | SequenceMainTrackChange
 )
 
 
@@ -523,6 +551,18 @@ def _merge_changes(
             before=previous.before,
             after=current.after,
         )
+    if isinstance(previous, SequenceMainTrackChange) and isinstance(
+        current, SequenceMainTrackChange
+    ):
+        if previous.sequence_id != current.sequence_id:
+            raise ValueError("Main Track changes must keep Sequence identity")
+        if previous.after != current.before:
+            raise ValueError("Consecutive Main Track changes must be continuous")
+        return SequenceMainTrackChange(
+            sequence_id=previous.sequence_id,
+            before=previous.before,
+            after=current.after,
+        )
     raise ValueError("Only changes from the same closed family can be merged")
 
 
@@ -549,6 +589,7 @@ class ProjectChangeSet:
                     ProgramSettingsChange,
                     AssetCollectionChange,
                     SequenceMarkerCollectionChange,
+                    SequenceMainTrackChange,
                 ),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")
@@ -617,10 +658,17 @@ def _validate_change_correlation(
         for change in changes.application_order
         if isinstance(change, SequenceMarkerCollectionChange)
     )
+    main_track_changes = tuple(
+        change
+        for change in changes.application_order
+        if isinstance(change, SequenceMainTrackChange)
+    )
     if any(change.sequence_id != sequence_id for change in settings_changes):
         raise ValueError("Settings changes must match the correlated Sequence")
     if any(change.sequence_id != sequence_id for change in marker_changes):
         raise ValueError("Marker changes must match the correlated Sequence")
+    if any(change.sequence_id != sequence_id for change in main_track_changes):
+        raise ValueError("Main Track changes must match the correlated Sequence")
     if any(change.project_id != project_id for change in asset_changes):
         raise ValueError("Asset changes must match the correlated Project")
 

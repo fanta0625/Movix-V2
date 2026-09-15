@@ -30,6 +30,7 @@ from ._project_history import (
     ProjectHistoryState,
     ProjectMutationTransaction,
     SequenceMarkerCollectionChange,
+    SequenceMainTrackChange,
     TimelineGraphChange,
     TimelineGraphParticipantState,
     TimelineTrackOrderChange,
@@ -403,6 +404,26 @@ def _apply_change(
                 },
             )
         candidate._replace_sequence_markers(target)
+        return candidate
+    if isinstance(change, SequenceMainTrackChange):
+        expected = change.before if forward else change.after
+        target = change.after if forward else change.before
+        if change.sequence_id != candidate.sequence.id:
+            raise _EngineRejection(
+                ProjectEditingErrorCode.TARGET_STALE,
+                "Main Track change does not match the candidate Sequence",
+                {"reason": "sequence_identity_mismatch"},
+            )
+        if candidate.sequence.main_video_track_id != expected:
+            raise _EngineRejection(
+                conflict_code,
+                "Current main video Track does not match the declared state",
+                {
+                    "reason": "sequence_main_video_track_state_mismatch",
+                    "sequence_id": change.sequence_id,
+                },
+            )
+        candidate._replace_main_video_track(target)
         return candidate
     if isinstance(change, TimelineGraphChange):
         expected = change.before if forward else change.after

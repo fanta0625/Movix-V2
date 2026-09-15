@@ -78,6 +78,7 @@ class TimelineViewModel:
     ruler_height: int
     content_width: Fraction
     content_height: Fraction
+    main_video_track_id: EntityId | None = None
 
     @classmethod
     def from_timeline(
@@ -90,6 +91,7 @@ class TimelineViewModel:
         track_gap: int = 4,
         ruler_height: int = 32,
         tick_interval: Time = Time.seconds(1),
+        main_video_track_id: EntityId | None = None,
     ) -> TimelineViewModel:
         if not isinstance(timeline, Timeline):
             raise TypeError("timeline must be a Timeline")
@@ -186,6 +188,7 @@ class TimelineViewModel:
                 track_gap=resolved_track_gap,
                 ruler_height=resolved_ruler_height,
             ),
+            main_video_track_id=main_video_track_id,
         )
 
 

@@ -388,6 +388,21 @@ class Project:
                 )
             asset_ids.add(asset.id)
         self._validate_timeline(self._timeline)
+        self._validate_main_video_track()
+
+    def _validate_main_video_track(self) -> None:
+        main_video_track_id = self._sequence.main_video_track_id
+        if main_video_track_id is None:
+            return
+        track = self._timeline.get_track(main_video_track_id)
+        if track.kind is not TrackKind.VIDEO:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Main video Track must be a VIDEO Track",
+                entity_id=track.id,
+                path=f"sequence.{self._sequence.id}.main_video_track_id",
+                details={"kind": track.kind.value},
+            )
 
     def _replace_timeline(self, timeline: Timeline) -> None:
         if not isinstance(timeline, Timeline):
@@ -414,6 +429,7 @@ class Project:
             timeline_id=self._sequence.timeline_id,
             program_settings=program_settings,
             markers=self._sequence.markers,
+            main_video_track_id=self._sequence.main_video_track_id,
         )
         previous = self._sequence
         self._sequence = replacement
@@ -439,6 +455,38 @@ class Project:
             timeline_id=self._sequence.timeline_id,
             program_settings=self._sequence.program_settings,
             markers=tuple(markers),
+            main_video_track_id=self._sequence.main_video_track_id,
+        )
+        self._sequence = replacement
+
+    def _replace_main_video_track(
+        self, main_video_track_id: EntityId | None
+    ) -> None:
+        """Atomically replace the Sequence-owned main video Track identity.
+
+        The replacement candidate is a complete new ``Sequence`` value. A
+        non-``None`` identity must name an existing ``VIDEO`` Track in the
+        owned Timeline; otherwise the published Project is left exactly as it
+        was and a typed ``CoreError`` is raised.
+        """
+
+        if main_video_track_id is not None:
+            track = self._timeline.get_track(main_video_track_id)
+            if track.kind is not TrackKind.VIDEO:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "Main video Track must be a VIDEO Track",
+                    entity_id=track.id,
+                    path=f"sequence.{self._sequence.id}.main_video_track_id",
+                    details={"kind": track.kind.value},
+                )
+        replacement = Sequence(
+            id=self._sequence.id,
+            name=self._sequence.name,
+            timeline_id=self._sequence.timeline_id,
+            program_settings=self._sequence.program_settings,
+            markers=self._sequence.markers,
+            main_video_track_id=main_video_track_id,
         )
         self._sequence = replacement
 

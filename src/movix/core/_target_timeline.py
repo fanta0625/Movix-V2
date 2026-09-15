@@ -286,6 +286,16 @@ class TimelineEditor(_TimelineEditorAlgorithms):
     def _read_edit_rate(self) -> FrameRate:
         return self._project.sequence.program_settings.edit_rate
 
+    def set_main_video_track(self, track_id: EntityId | None) -> None:
+        """Set, change or clear the Sequence-owned main video Track identity.
+
+        ``track_id`` must name an existing ``VIDEO`` Track in this Timeline or
+        be ``None``. The mutation never moves, removes or reorders Clips or
+        Tracks and re-validates the complete Project before publishing.
+        """
+
+        self._project._replace_main_video_track(track_id)
+
     def _build_replacement_timeline(
         self,
         *,

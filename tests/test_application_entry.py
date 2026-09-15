@@ -849,6 +849,42 @@ _MEDIA_PROJECTION = (
     b"function=callback line=12\n"
 )
 
+_MEDIA_IMPORT_PROJECTION = (
+    b"media-import run=0123456789abcdef0123456789abcdef ordinal=6 "
+    b"time=2026-08-17T00:00:00.000+00:00 source=media_import "
+    b"category=media_import_review phase=probe lifecycle=failed "
+    b"late_discarded=false origin=media_import_review_dialog "
+    b"review=Review-owned item=Item-owned asset=- "
+    b"code=media_decode_failed reason=decode_failed stream=-\n"
+)
+
+_MEDIA_IMPORT_DEBUG_PROJECTION = (
+    b"media-import run=0123456789abcdef0123456789abcdef ordinal=6 "
+    b"time=2026-08-17T00:00:00.000+00:00 source=media_import "
+    b"category=media_import_review phase=probe lifecycle=failed "
+    b"late_discarded=false origin=media_import_review_dialog "
+    b"review=media-import-review-owned item=asset-owned asset=- "
+    b"code=media_open_failed reason=container_open_failed stream=2\n"
+    b"media-import-source file=C:\\Users\\alice\\bad.mp4\n"
+    b"media-import-chain index=1 relation=root exception=MediaError "
+    b"message=Unable to open media file C:\\Users\\alice\\bad.mp4: "
+    b"Invalid data found when processing input\n"
+    b"media-import-chain index=2 relation=cause exception=FFmpegError "
+    b"message=Invalid data found when processing input\n"
+    b"media-import-frame index=1 file=C:\\Users\\alice\\probe.py "
+    b"function=probe_with_pyav line=120\n"
+)
+
+_MEDIA_DROP_PROJECTION = (
+    b"media-drop run=0123456789abcdef0123456789abcdef ordinal=6 "
+    b"time=2026-08-17T00:00:00.000+00:00 source=media_drop "
+    b"category=media_drop_lifecycle phase=placement lifecycle=blocked "
+    b"late_discarded=false origin=timeline_media_drop gesture=Gesture-owned "
+    b"asset=Asset-owned code=media_drop_placement_blocked "
+    b"reason=target_collision track=Track-owned at=50/25 "
+    b"window=1280x720 scale=200\n"
+)
+
 _WORKSPACE_PROJECTION = (
     b"workspace run=0123456789abcdef0123456789abcdef ordinal=4 "
     b"time=2026-08-17T00:00:00.000+00:00 source=workspace "
@@ -1156,6 +1192,141 @@ def test_terminal_capability_accepts_only_runtime_filtered_media_projection() ->
                 b"media-chain index=1 relation=root message=RAW_ARGS",
             )
         )
+
+
+def test_terminal_capability_accepts_filtered_media_import_projection() -> None:
+    module = _entry_module()
+    stdout = _TerminalStream()
+    stderr = _TerminalStream()
+    capability = module._TerminalCapability(stdout, stderr)
+    capability._bind_runtime()
+
+    capability._write_debug_projection(_MEDIA_IMPORT_PROJECTION)
+
+    assert stderr.writes == [_MEDIA_IMPORT_PROJECTION.decode("ascii")]
+    for forged in (
+        _MEDIA_IMPORT_PROJECTION.replace(
+            b"source=media_import",
+            b"source=media",
+        ),
+        _MEDIA_IMPORT_PROJECTION.replace(
+            b"category=media_import_review",
+            b"category=media_worker_execution_failure",
+        ),
+        _MEDIA_IMPORT_PROJECTION.replace(
+            b"reason=decode_failed",
+            b"reason=RAW_REASON",
+        ),
+        _MEDIA_IMPORT_PROJECTION.replace(
+            b"code=media_decode_failed",
+            b"code=media_decode_failed exception=Raw",
+        ),
+        _MEDIA_IMPORT_PROJECTION.replace(
+            b"late_discarded=false",
+            b"late_discarded=maybe",
+        ),
+        _MEDIA_IMPORT_PROJECTION.replace(b" ordinal=6", b" ordinal=0"),
+        _MEDIA_IMPORT_PROJECTION.replace(
+            b"code=media_decode_failed",
+            b"code=media_decode_failed extra=raw",
+        ),
+        _MEDIA_IMPORT_PROJECTION.replace(b"\n", b"\r\n"),
+    ):
+        with pytest.raises(module._BootstrapInvariantError):
+            capability._write_debug_projection(forged)
+
+
+def test_terminal_capability_accepts_filtered_media_drop_projection() -> None:
+    module = _entry_module()
+    stdout = _TerminalStream()
+    stderr = _TerminalStream()
+    capability = module._TerminalCapability(stdout, stderr)
+    capability._bind_runtime()
+
+    capability._write_debug_projection(_MEDIA_DROP_PROJECTION)
+
+    assert stderr.writes == [_MEDIA_DROP_PROJECTION.decode("ascii")]
+    for forged in (
+        _MEDIA_DROP_PROJECTION.replace(b"source=media_drop", b"source=media"),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"category=media_drop_lifecycle",
+            b"category=media_drop_other",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"origin=timeline_media_drop",
+            b"origin=other",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"phase=placement lifecycle=blocked",
+            b"phase=dispatch lifecycle=blocked",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"reason=target_collision",
+            b"reason=RAW_REASON",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"reason=target_collision",
+            b"reason=-",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(b"late_discarded=false", b"late_discarded=maybe"),
+        _MEDIA_DROP_PROJECTION.replace(b" ordinal=6", b" ordinal=0"),
+        _MEDIA_DROP_PROJECTION.replace(b"at=50/25", b"at=50"),
+        _MEDIA_DROP_PROJECTION.replace(b"at=50/25", b"at=50/0"),
+        _MEDIA_DROP_PROJECTION.replace(b"window=1280x720", b"window=1280x"),
+        _MEDIA_DROP_PROJECTION.replace(b"scale=200", b"scale=0"),
+        _MEDIA_DROP_PROJECTION.replace(b"asset=Asset-owned", b"asset=sp ace"),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"code=media_drop_placement_blocked",
+            b"code=media_drop_placement_blocked extra=raw",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(
+            b"asset=Asset-owned",
+            b"extra=raw asset=Asset-owned",
+        ),
+        _MEDIA_DROP_PROJECTION.replace(b"\n", b"\r\n"),
+    ):
+        with pytest.raises(module._BootstrapInvariantError):
+            capability._write_debug_projection(forged)
+
+
+def test_terminal_capability_accepts_media_import_debug_body() -> None:
+    module = _entry_module()
+    stdout = _TerminalStream()
+    stderr = _TerminalStream()
+    capability = module._TerminalCapability(stdout, stderr)
+    capability._bind_runtime()
+
+    capability._write_debug_projection(_MEDIA_IMPORT_DEBUG_PROJECTION)
+
+    assert stderr.writes == [_MEDIA_IMPORT_DEBUG_PROJECTION.decode("ascii")]
+    source_line = b"media-import-source file=C:\\Users\\alice\\bad.mp4\n"
+    source_moved = _MEDIA_IMPORT_DEBUG_PROJECTION.replace(source_line, b"")
+    source_moved = source_moved[:-1] + source_line
+    for forged in (
+        source_moved,
+        _MEDIA_IMPORT_DEBUG_PROJECTION.replace(
+            b"media-import-chain index=2",
+            b"media-import-chain index=3",
+        ),
+        _MEDIA_IMPORT_DEBUG_PROJECTION.replace(
+            b"relation=root exception=MediaError",
+            b"relation=cause exception=MediaError",
+        ),
+        _MEDIA_IMPORT_DEBUG_PROJECTION.replace(
+            b"media-import-frame index=1",
+            b"media-import-frame index=2",
+        ),
+        _MEDIA_IMPORT_DEBUG_PROJECTION.replace(
+            b"media-import-source",
+            b"media-import-raw",
+        ),
+        _MEDIA_IMPORT_DEBUG_PROJECTION.replace(
+            b"reason=container_open_failed stream=2",
+            b"reason=container_open_failed stream=-1",
+        ),
+    ):
+        with pytest.raises(module._BootstrapInvariantError):
+            capability._write_debug_projection(forged)
 
 
 def test_terminal_capability_accepts_only_filtered_workspace_projection() -> None:
@@ -1922,68 +2093,3 @@ def test_timeline_renderer_debug_projection_rejects_open_or_unbounded_fields(
 
     assert not module._is_timeline_renderer_projection(projection)
     assert not module._is_debug_projection(projection)
-
-
-_MEDIA_DROP_PROJECTION = (
-    b"media-drop run=0123456789abcdef0123456789abcdef ordinal=6 "
-    b"time=2026-08-17T00:00:00.000+00:00 source=media_drop "
-    b"category=media_drop_lifecycle phase=placement lifecycle=blocked "
-    b"late_discarded=false origin=timeline_media_drop gesture=Gesture-owned "
-    b"asset=Asset-owned code=media_drop_placement_blocked "
-    b"reason=target_collision track=Track-owned at=50/25 "
-    b"window=1280x720 scale=200\n"
-)
-
-
-
-def test_terminal_capability_accepts_filtered_media_drop_projection() -> None:
-    module = _entry_module()
-    stdout = _TerminalStream()
-    stderr = _TerminalStream()
-    capability = module._TerminalCapability(stdout, stderr)
-    capability._bind_runtime()
-
-    capability._write_debug_projection(_MEDIA_DROP_PROJECTION)
-
-    assert stderr.writes == [_MEDIA_DROP_PROJECTION.decode("ascii")]
-    for forged in (
-        _MEDIA_DROP_PROJECTION.replace(b"source=media_drop", b"source=media"),
-        _MEDIA_DROP_PROJECTION.replace(
-            b"category=media_drop_lifecycle",
-            b"category=media_drop_other",
-        ),
-        _MEDIA_DROP_PROJECTION.replace(
-            b"origin=timeline_media_drop",
-            b"origin=other",
-        ),
-        _MEDIA_DROP_PROJECTION.replace(
-            b"phase=placement lifecycle=blocked",
-            b"phase=dispatch lifecycle=blocked",
-        ),
-        _MEDIA_DROP_PROJECTION.replace(
-            b"reason=target_collision",
-            b"reason=RAW_REASON",
-        ),
-        _MEDIA_DROP_PROJECTION.replace(
-            b"reason=target_collision",
-            b"reason=-",
-        ),
-        _MEDIA_DROP_PROJECTION.replace(b"late_discarded=false", b"late_discarded=maybe"),
-        _MEDIA_DROP_PROJECTION.replace(b" ordinal=6", b" ordinal=0"),
-        _MEDIA_DROP_PROJECTION.replace(b"at=50/25", b"at=50"),
-        _MEDIA_DROP_PROJECTION.replace(b"at=50/25", b"at=50/0"),
-        _MEDIA_DROP_PROJECTION.replace(b"window=1280x720", b"window=1280x"),
-        _MEDIA_DROP_PROJECTION.replace(b"scale=200", b"scale=0"),
-        _MEDIA_DROP_PROJECTION.replace(b"asset=Asset-owned", b"asset=sp ace"),
-        _MEDIA_DROP_PROJECTION.replace(
-            b"code=media_drop_placement_blocked",
-            b"code=media_drop_placement_blocked extra=raw",
-        ),
-        _MEDIA_DROP_PROJECTION.replace(
-            b"asset=Asset-owned",
-            b"extra=raw asset=Asset-owned",
-        ),
-        _MEDIA_DROP_PROJECTION.replace(b"\n", b"\r\n"),
-    ):
-        with pytest.raises(module._BootstrapInvariantError):
-            capability._write_debug_projection(forged)

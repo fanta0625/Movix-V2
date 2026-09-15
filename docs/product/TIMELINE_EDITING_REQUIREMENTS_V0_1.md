@@ -250,7 +250,12 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
   **空 Timeline 例外（本增量）**：仅当当前 Project 的 `timeline.tracks` 为空时，同一 Add 允许在松手时自动创建实际参与分量所需的 Video/Audio Track，并在同一 `ProjectSession` transaction、同一 history entry 中完成建轨与落卡：单一已确认视频+音频创建 Video+Audio 两轨并放入共享范围的 linked A/V pair；Video-only、No Audio 或 Audio-only 只创建实际启用分量所需的轨。接受的放置区域是真实 Timeline 编辑画布，时间尺、轨头、工具栏和其他面板都不接受落卡；轨道命名、identity、顺序与默认 lock/sync lock/mute/solo 复用既有 Track Add 规则，不引入第二套默认值。ghost 的合法性与宽度、承诺的分量与最终提交使用同一 app 有效范围/参与分量投影（显式 Source In/Out 优先于唯一共同范围），范围或分量无法证明时 ghost 不显示合法。空 Timeline 判定必须基于完整 `project.timeline.tracks`（包含非音视频轨，如字幕轨），不得只凭过滤后的可见音视频轨集合为空；app 命令入口与拖动期 ghost 都适用该完整判定，携带 new_tracks 的请求在已有任一 Track 的工程中被结构化拒绝；editing 只保留通用的原子组合能力。只要 `timeline.tracks` 非空，仍按既有目标解析，不在任意空白处自动补轨；`TE-REQ-016` 的显式 Track Add 仍是用户主动新增轨道的通用路径。空 Timeline 建轨不绕过 locked/collision/不兼容/缺伴随目标：这些情形在空 Timeline 下不存在既有目标轨，但 `TE-REQ-021A` 的分量、stream 与范围校验仍整体拒绝并零副作用，且不因空 Timeline 忽略用户明确关闭的音频分量。
 - `TE-REQ-053`：依据已锁定的 `OPEN-031` 方案 B，Insert 在明确 record time 放入 source range；patched 目标轨从 record time 起的后续内容及启用 sync lock 的相关轨道参与同量时间位移，关闭 sync lock 的非 patched 轨道不被暗中移动。所有位移保持精确时间与 linked A/V 语义；任一参与轨道 locked、collision 或无法保持原子关系时整体拒绝。
 - `TE-REQ-054`：Overwrite 在明确 record time 替换 patched 目标轨上与插入范围相交的节目内容，不移动插入范围之后的内容；被覆盖 Clip 的分割/删除结果必须可预见，locked 参与者导致整体拒绝。
-- `TE-REQ-055`：Insert/Overwrite 的 record time 默认可来自 Program playhead，也可以来自后续明确的 record In/Out；Source range 与 Program playhead 始终分离。Source/record 三点、四点未纳入已锁定的 P0 方案 B；将来若引入，仍依赖 `OPEN-030` 的 Monitoring 结论与独立后续要求。
+- `TE-REQ-055`：Insert/Overwrite 的 record time 默认可来自 Program playhead；当用户设置了 explicit record In/Out 时，record time 严格使用该 record range（见 `TE-REQ-090`–`TE-REQ-094`）。Source range 与 Program playhead 始终分离。
+- `TE-REQ-090`：Source In/Out 与 Record In/Out 是两个独立范围：前者是 source presentation range，后者是 Program/Timeline 节目位置 range。Record In/Out 是当前标签的 session-only 状态，不进入 Project JSON、history、dirty 或 Project revision；切换标签保留各自范围，关闭重开丢弃。时间必须使用精确 `Time`/`FrameRate`/`TimeRange`，禁止 float 秒、像素或显示序号。
+- `TE-REQ-091`：三点编辑在 Source In/Out 已确定且恰有一个 Record 点已设置时，按精确 source 时长与当前 Sequence edit rate 帧对齐推导缺失的 Record 点（缺 Record Out = Record In + 源时长；缺 Record In = Record Out − 源时长）。推导值必须非负且帧对齐；越界或非帧对齐时结构化拒绝并保留用户已设范围，不修正、不圆整、不交换。
+- `TE-REQ-092`：四点编辑在 Source In/Out 与 Record In/Out 同时确定时，Insert 与 Overwrite 均要求 source 时长等于 record 时长。两者不等时按结构化错误整体拒绝，不静默改变任一用户范围，也不以速度、变速或 conform 改写用户范围时长（clip 内部最近帧 conform 仍按既有规则）。
+- `TE-REQ-093`：无 Record 点时 Insert/Overwrite 按 `TE-REQ-055` 使用当前 Program playhead；有 Record 点时使用推导或明确的 Record In 作为 record time。Program playhead、marker、Timeline EOS、Timeline viewport 或拖放落点都不得冒充缺失 Record 点。Insert 只在 record time 放置，Overwrite 的替换范围为 `[Record In, Record In + source 时长)`（四点等时长时即 `[Record In, Record Out)`）。
+- `TE-REQ-094`：三点/四点编辑复用既有单一 `ProjectSession` 原子事务与 `TE-REQ-049`–`TE-REQ-051`、`TE-REQ-053`–`TE-REQ-054` 的目标解析、linked A/V 原子性、locked/collision/source/stale 整体拒绝、一次 history entry、selection/focus/playhead/viewport 规则与 Program fresh refresh；不新增第二套 source/record range、Router 或 placement owner。
 
 ### 8.3 Move、基础 trim、blade 与 delete
 
@@ -270,7 +275,7 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 | B 专业基础 | Append/Insert/Overwrite；source patch + target；Insert由patched轨开始并让启用sync lock的相关轨参与；linked A/V；多选move/delete；双向trim；blade；snap到playhead/Clip edge/Sequence start/节目内容结束时间/marker；sequence point marker含名称/颜色 | P0 专业语义较完整；须覆盖多轨原子性、锁与同步矩阵 | 需要统一事务表达，但不预选 owner/API；与 P1 ripple/roll 有自然边界 |
 | C 完整源/录制编辑 | B 加 source/record In/Out 的三点/四点决策、多轨批量blade、可配置snap target、marker详情与更完整工具模式 | 操作最专业，但与 `OPEN-030` Monitoring 深度强耦合，P0 评审和实现面最大 | 提前要求更完整 Monitoring/历史/命令模型 |
 
-**已锁定 B。** P0 权威范围包含专业基础编辑、多选、框选、sync-lock Insert 参与、Sequence start/节目内容结束时间与 marker snapping，以及带名称/颜色的 sequence point marker。A/C 仅保留为历史取舍；C 中 Source/record 三点、四点与完整 Monitoring 深度未被纳入，`OPEN-030` 的 Preview/Monitoring 部分继续待决。
+**已锁定 B。** P0 权威范围包含专业基础编辑、多选、框选、sync-lock Insert 参与、Sequence start/节目内容结束时间与 marker snapping，以及带名称/颜色的 sequence point marker。A/C 仅保留为历史取舍；C 中完整 Monitoring 深度未被纳入，`OPEN-030` 的 Preview/Monitoring 部分继续待决。Source/Record In-Out 与三点/四点编辑由 2026-09-22 增量扩入（`TE-REQ-090`–`TE-REQ-094`），不等于完整 C 方案或多轨批量 blade、可配置 snap target、marker 详情与更完整工具模式。
 
 ## 9. Snapping 与 Marker
 
@@ -426,13 +431,14 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 | --- | --- | --- | --- |
 | `OPEN-007` zoom | 已锁定，方案A | 连续时间密度；pointer、可见playhead、viewport center分级锚定；P0含Fit Sequence与Fit Selection；具体 viewport policy 见§7.2 | Performance 只记录引用 policy revision、fixture 与响应证据 |
 | `OPEN-029` 多轨控制 | 已锁定，方案A | 固定轨类型的专业多轨基础；任意轨道管理、多target、逐源patch、track/sync lock | 复杂Audio路由与规模上限未纳入 |
-| `OPEN-031` 基础编辑深度 | 已锁定，方案B | 专业基础编辑、多选/框选、sync-lock Insert、完整P0 snap target与名称/颜色marker | 三点/四点与完整Monitoring未纳入；`OPEN-030`仍待决 |
+| `OPEN-031` 基础编辑深度 | 已锁定，方案B；后续增量已扩入 source/record 三点四点 | 专业基础编辑、多选/框选、sync-lock Insert、完整P0 snap target与名称/颜色marker；2026-09-22 增量锁定 Source/Record In-Out 与三点/四点编辑（`TE-REQ-090`–`TE-REQ-094`、`PM-REQ-109`–`PM-REQ-111`） | 完整Monitoring仍待决；速度/变速不用于解决四点时长不等 |
 | `OPEN-043` 高级修剪 | 已锁定，方案B | 首次P1交付ripple/roll，slip/slide为后续P1增量 | 交付层次不授权实现；工具契约后续设计 |
 | `OPEN-044` 多Sequence/nesting | 已锁定，方案B | P1可生产多Sequence集合；P2优先可审计nested Sequence | compound关系与数据映射后续设计 |
 | `OPEN-045` 变速 | 已锁定，方案B | 首次P1恒定慢/快、reverse、freeze；ramp/remapping为后续P1 | Audio处理与时间映射架构后续设计 |
 | `OPEN-054` 统一历史 | 已锁定，方案C | P0每标签焦点无关单一线性历史；P1加可视历史面板且顺序不变 | 不选择内部owner、command、transaction、revision或API |
 | `OPEN-055` 同工程复制 | 已锁定，方案A | P1当前工程/当前Sequence Clip copy/paste/duplicate；linked companion共同复制，paste使用合法target/playhead，结果获新identity，每次paste/duplicate原子可撤销 | marker/track/group/effect/跨Sequence首次不纳入；跨标签仍禁止 |
 | `OPEN-056` Sequence尾部 | 已锁定 | 区分节目内容结束时间与Timeline可导航范围；尾部marker不延长节目或阻止缩短内容 | viewport policy 见§7.2；显式In/Out、work area、Export range及性能证据由对应详细需求定义 |
+| `OPEN-085` 主轨道与磁性剪辑 | 已锁定，方案A | 每Sequence至多一条持久视频主轨；每标签session-only磁性开关默认开启；主轨拖入/Delete/换序/Trim按最近边界插入、按精确增量压缩并让参与轨（`sync_locked=True`）同步位移；显式Insert/Overwrite不受影响 | 受影响的隐藏主轨、音频主轨、B-roll/字幕/配音依附模型与副轨磁性排列开关均不在首版；详见§21 |
 | `OPEN-005` Preview seek | 交叉依赖，待决 | R1c只固定seek intent与stale拒绝 | 播放中seek/scrub/失败恢复不由本文锁定 |
 | `OPEN-030` Monitoring | 交叉依赖，待决 | R1c只固定Timeline消费source range与节目位置 | Source/Program控件、逐帧、timecode与transport不由本文锁定 |
 
@@ -501,6 +507,11 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-029` P2 nesting与multicam | 使用P1多Sequence -> 建nested/compound候选 -> Media准备多机位 -> Program切角与精修 | P2边界按`OPEN-044`保持可审计nesting；Media只准备角度，Timeline/Program拥有切点/精修/历史/输出；未交付前无伪入口 | `SEQ-002`、`MC-001`、`OPEN-044`、`OPEN-046`、`TE-REQ-089` |
 | `TE-SC-030` 单Sequence保存重开 | New选择30/1节目设置 -> 多轨编辑/marker -> Save重开 -> Timeline/Program/Export | 唯一Sequence内容、轨道、marker和设置恢复且三处一致；selection/playhead/scroll/zoom/history/cache不伪装持久 | `SEQ-003`、`SET-003`、`OPEN-039`、`TE-REQ-001`–`TE-REQ-004` |
 | `TE-SC-031` Media Panel 拖放放置 | 新建工程 → 正式 Import → 空 Timeline 直接拖到画布非零时间并确认自动建轨落卡（A/V、Video-only、No Audio、Audio-only）→ 正式建轨后在指定轨道拖放 → 再拖一次制造 collision/locked/缺伴随目标/第二次拖放不误建轨 → Undo/Redo、Save/Reopen | 正式 Media Panel 指针按下并跨控件落到 Timeline，ghost 与最终结果使用同一精确目标轨/时间；越过既有 start 距离后跟随指针显示一张只说明被拖 Asset 的预览卡片（代表缩略图与省略名称），它不表达合法性与落点；进入编辑画布后该卡片隐藏、改由同一 placement ghost 以接近最终 Clip 的外观与宽度呈现，移出画布恢复，release、取消或结束时两者立即消失；空 `timeline.tracks` 时同一事务创建实际参与分量所需轨并落卡（linked A/V 单卡语义与 Video primary），已有轨道时不高估不自动补轨；合法空白区间 Add 不移动/不覆盖既有内容，落点不静默改为 EOS/playhead；collision、locked、缺轨/不兼容、范围/stream 不可证明、changed/missing 与 stale 整体拒绝或取消且零副作用；一次 history entry、Undo/Redo、Save/Reopen；pending 期间新增轨道或 revision 变化按冻结 correlation 拒绝旧计划；pending 期间 GUI 响应，取消与迟到 delivery 不污染 observation/pending/selection/playhead/Project；跨标签拒绝与多标签隔离 | `MED-006`、`TL-001`、`TE-REQ-021A`、`TE-REQ-046`–`TE-REQ-052A`、`OPEN-025`、`OPEN-031` |
+| `TE-SC-032` Source/Record In-Out 与三点/四点编辑 | Source 设 In/Out → Program 设 Record In（三点）分别在 gap/边界执行 Insert/Overwrite → 再设 Record Out 制造等时长与不等时长（四点）→ 清除任一范围、非法顺序、多标签切换 → Undo/Redo、Save/Reopen | Source 与 Record 范围独立且均不 dirty；三点按精确源时长推导缺失点并拒绝越界/非帧对齐；四点时长不等结构化拒绝且不静默改变用户范围、不引入变速；无 Record 点时使用 Program playhead 且不用 marker/EOS/拖放落点冒充缺失点；成功后一次 history entry、Undo/Redo、Save/Reopen，selection/focus/playhead/viewport 与 Program fresh refresh 与既有 Insert/Overwrite 一致 | `TL-001`、`TL-010`、`MED-006`、`TE-REQ-046`–`TE-REQ-055`、`TE-REQ-090`–`TE-REQ-094`、`OPEN-031` |
+| `TE-SC-033` 主轨道身份 | 空工程导入视频 → 检查自动主轨 → 轨头`⋮`设为主轨道/取消/更换 → 重排该轨 → Undo/Redo → Save/Reopen | 每Sequence至多一条主视频轨且带明确标识；指定/更换/取消只改变身份，不移动/删除/合并任何Clip或既有gap；轨道重排不改变身份；每次改变一个history事务、dirty、Undo/Redo与Save/Reopen保持；纯音频不建立主视频轨；删除主轨时同一事务清除身份 | `TE-REQ-095`–`TE-REQ-098`、`TE-REQ-108`–`TE-REQ-112`、`OPEN-085` |
+| `TE-SC-034` 主轨磁性拖入 | 主轨已有 A/B/C 与含 `sync_locked` 开/关的其他轨 → 分别落在 Clip 前半/后半、共享边界、gap、内容EOS之后 → 观察 ghost 与释放结果 → 关闭磁性重复 | 磁性开启时按最近主轨边界插入，参与轨起点不早于 p 的项整体右移 D，既有gap整体随其后内容右移；ghost 的插入位置/宽度与被推动内容与释放结果逐值一致；内容EOS之后落为追加；磁性关闭时精确时间放置、不位移；取消/Esc/切标签/stale零副作用 | `TE-REQ-099`–`TE-REQ-102`、`TE-REQ-107`、`TE-REQ-109`、`TE-REQ-052A`、`OPEN-085` |
+| `TE-SC-035` 主轨Delete/换序/Trim | 删除主轨B → 缩短A → 把C移到A前 → Undo/Redo；对同步锁定开/关的音频与字幕轨逐值检查位移；再对linked pair执行同一操作 | 删除按精确区间压缩参与轨下游；缩短A使下游同步位移；C移前等价于源区间压缩后按目标边界插入，主轨总时长与内容EOS不变；`sync_locked=False`轨保持绝对时间；linked A/V共同参与且音画同步；每次一个history entry、Undo/Redo精确恢复 | `TE-REQ-101`、`TE-REQ-103`–`TE-REQ-105`、`TE-REQ-107`、`OPEN-085` |
+| `TE-SC-036` 磁性拒绝与显式编辑边界 | 对锁定参与轨、非连续/混合轨多选、无法保持link或source/collision的操作执行磁性Delete/换序/Trim；再执行显式Insert、Ctrl+边缘ripple/roll与Overwrite | 任一不合法操作结构化拒绝且Project/history/revision/dirty/selection/playhead零副作用；显式Insert保持既有ripple语义且不因磁性开关改变；Ctrl+边缘显式ripple/roll不再叠加磁性位移；Overwrite不位移、不受磁性影响 | `TE-REQ-106`–`TE-REQ-107`、`TE-REQ-053`–`TE-REQ-054`、`TE-REQ-057`、`OPEN-085` |
 
 ## 19. 当前来源冲突与产品缺口
 
@@ -531,3 +542,69 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 - `008E`、`008E1`与`REPAIR-IMPL-DESKTOP-EXPORT-DOCK-RETURN-008E2`均为`VERIFIED`局部检查点；当前固定Dark正式`movix`人工复验已由用户确认通过，本登记不新增截图路径、测试重复次数或Light证据。008E2只收口既有Export标题返回控件的icon-only呈现与`EXPORT_OPEN_PANEL` QAction/Router复用；返回Program Settings不取消active Export，Export期间AI处于临时rail且AI toggle为disabled，返回后恢复现有可操作规则。`008F`、`008FR1`、`008FR2`、`008G`与`008G3`均为`VERIFIED`，整屏复审、累计自动门与当前累计正式Windows GUI门已完成；当前没有新的Desktop UI实现门。无障碍和真实filmstrip/waveform/decoder/cache继续为`DEFERRED`。
 - `PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`已接受linked编辑关系与节目音频贡献分离的产品结果；当前实现、公共API、Preview/Export consumer与source-independent decoder已完成对应原子cutover并通过自动门，正式入口人工验证已由用户确认通过；真实mixer、Timeline unlink产品入口及完整Preview/Export Product仍为`DEFERRED`。
 - Workspace architecture、composition、E2b2d2c3f1 与所有代码实施继续暂停；E、v0.12.2 与 v0.12 仍未完成，尚未进入 v0.12.3。本次累计收口只登记已有实现和正式入口验证，不改变这些未来Product边界。
+
+## 21. 主轨道与首版磁性剪辑 — `OPEN-085`
+
+### 21.1 状态与范围
+
+用户在战略确认中锁定方案 A：第一代提供一个明确的视频主轨道身份与可关闭的磁性剪辑行为，让导入视频后容易顺序组织成故事线，同时保留其他轨道的自由编辑能力。本节新增 `TE-REQ-095`–`TE-REQ-112` 与 `TE-SC-033`–`TE-SC-036`，并在 21.6 显式 supersede 受影响条款。
+
+**首版范围**：主视频轨身份；每标签磁性开关；主轨拖入/Delete/换序/Trim 的磁性整理；主轨标识与开关呈现。**明确非目标**：主音频轨；B-roll/字幕/配音的依附、连接或 group 模型；副轨独立磁性排列开关；跨标签拖放；多选非连续磁性批量操作；把 Insert 的单一增量规则套用到所有操作；用磁性识别素材“属于哪个主轨 Clip”。
+
+| 选项 | 行为 | 差异 | 架构影响 |
+| --- | --- | --- | --- |
+| A（已锁定） | 每Sequence至多一条持久视频主轨；每标签session-only磁性开关默认开启；主轨拖入/Delete/换序/Trim按最近边界插入与精确增量压缩，参与轨由既有`sync_locked`决定 | 故事线连续、可预测、可关闭；复用既有ripple/sync-lock与linked原子语义 | 需要一个持久Sequence身份字段与一个session开关；不新增依附模型 |
+| B | 主轨仅作视觉标识，所有轨道行为不变 | 零风险但无非线性整理收益 | 无 |
+| C | 自动按内容推断主轨与依附关系 | 不可预测、难以审计 | 需要第二套推断owner，违反不建议 |
+
+### 21.2 主轨道身份
+
+- `TE-REQ-095`：每个 Sequence 至多一条主视频轨。主轨道身份是 Sequence 的持久意图，唯一 owner 为 `movix.core` 的 `Sequence.main_video_track_id`（可空）。它必须引用同一 Sequence/Timeline 中存在的 Video Track；引用缺失或非 Video 时整个 Project/document 以 typed 错误拒绝。轨道重排、重命名、锁定或内容编辑不改变身份。没有主轨道是合法状态（纯音频工程、尚未导入视频）。
+- `TE-REQ-096`：指定、更换、取消主轨道只改变该身份；不移动、不删除、不重排任何 Clip/Track，也不补齐任何既有 gap。每次显式改变是一个可理解的 Project mutation，进入统一历史、造成 dirty、支持 Undo/Redo 与 Save/Reopen。重复指定同一条轨或对无主轨执行取消是 no-op。
+- `TE-REQ-097`：空 Timeline 首次通过正式 Media Panel 拖入视频（`TE-REQ-052A`）时，同一事务内创建的 Video Track 成为主轨道；纯音频拖入不建立主视频轨。若已存在主轨道，拖入不改变它。打开工程、恢复工程、切换标签或渲染投影都不指定主轨道。
+- `TE-REQ-098`：删除主轨道必须在同一 mutation 内清除身份；删除被持久引用的轨道仍按 `TE-REQ-016` 拒绝；删除空轨道与其身份清除是同一个 history entry。字幕轨、音频轨不能成为主轨道。
+
+### 21.3 磁性开关与会话状态
+
+- `TE-REQ-099`：磁性开关是每标签 session-only 状态，默认开启；不进入 Project JSON、history、dirty 或 revision。切标签保留，关闭重开恢复默认。它与 Snap（`TE-REQ-061`）是两个独立控制：Snap 对齐边缘，磁性整理编辑后的内容；两者状态、名称与行为不混用。
+- `TE-REQ-100`：磁性只在存在主视频轨且开关开启时对主视频轨内容编辑生效。普通副轨、字幕轨与音频轨不因磁性开关改变已有行为；它们是否参与时间位移继续由各自 `sync_locked`（`TE-REQ-020`、`TE-REQ-053`）决定。副轨首版不新增独立磁性排列开关。
+
+### 21.4 精确规则
+
+- `TE-REQ-101`（参与轨与位移范围）：一次磁性位移的参与轨 = 被编辑 Clip 自身所在的 Track + 其 linked companion 所在 Track + 所有 `sync_locked=True` 的 Track；`sync_locked=False` 的 Track 保持绝对时间。位移只作用于“起点不早于本次编辑区间端点”的项，因此不得仅因某 Audio 轨含一个 companion 就让该轨无关内容一起移动。linked A/V 成员始终共同参与，不因任一成员所在轨 `sync_locked=False` 而拆分。
+- `TE-REQ-102`（主轨拖入）：磁性开启且落点主轨为主视频轨时，插入边界 p 取主轨候选边界集合（Sequence `0`、每个主轨 item 的 start 与 end）中与帧对齐落点 t 最近者；t 在 Clip 内部时按前半/后半决定其 start/end；t 位于 gap 时取较近的相邻边界；t 不早于主轨内容结束时间时 p = 主轨内容结束时间；空主轨 p = `0`。新内容占 `[p, p+D)`，参与轨上起点不早于 p 的项整体右移 D；既有 gap 作为整体随其后内容右移，不被删除或合并。磁性关闭时不插入、不位移，按 `TE-REQ-052A` 精确时间放置。拖动期 ghost 必须与该插入边界、宽度与被推动内容逐值一致；取消/Esc/拖出/切标签/关闭标签/stale 零副作用。
+- `TE-REQ-103`（主轨 Delete）：磁性开启时，Delete 只接受“selection 完全位于主视频轨（含其 linked companion）且构成单个 Clip 或主轨上连续一段”。删除区间 `R = [s, e)`；删除后参与轨上所有起点不早于 e 的项左移 `(e − s)`，起点早于 s 的项不变；R 之前的既有 gap 保留。selection 含非主轨成员或构成非连续多段时结构化拒绝且零副作用。磁性关闭时按 `TE-REQ-059` 删除并留 gap。
+- `TE-REQ-104`（主轨 Move/换序）：磁性开启时，主轨内单 Clip（含 linked companion）或连续一段的移动等价于“先按 `TE-REQ-103` 压缩源区间，再把目标边界映射到压缩后的时间轴并按 `TE-REQ-102` 插入”。目标边界同样取落点最近的主轨边界。完成后主轨节目总时长与内容结束时间不变（换序不改变总量）。跨轨移出主轨时源区间按删除规则压缩、目标轨按精确 move；跨轨移入主轨时目标边界按插入规则。磁性关闭时按 `TE-REQ-056` 精确 move，无 ripple。
+- `TE-REQ-105`（主轨 Trim）：磁性开启时，主轨 Clip 的 end 边缘 trim 使参与轨上起点不早于该 Clip 原 end 的项同步位移同一精确增量；start 边缘 trim 采用既有 ripple start 语义。最小时长、source handle、collision 与 locked 边界不变。`Ctrl`+边缘的显式 ripple/roll（`TE-REQ-057`）保持独立，显式高级 trim 不再额外叠加磁性位移。磁性关闭时按 `TE-REQ-057` 精确 trim。
+- `TE-REQ-106`（与显式编辑的关系）：显式 Insert（`TE-REQ-053`）与 Source/Record 三点四点编辑的 ripple 语义不因磁性关闭而改变；Overwrite 不位移、不受磁性影响。一次用户操作只执行一次位移规则，不得把磁性位移与既有 ripple 位移重复执行。
+- `TE-REQ-107`（原子性与拒绝）：每个磁性操作是一个 `ProjectSession` 事务、一个 history entry；任一参与 Clip/Track 的 locked、link 完整性、source handle、collision、越界或 stale 导致整个操作结构化拒绝，Project/history/revision/dirty/selection/playhead 零副作用。linked A/V 任一成员失败即整体失败。不支持的组合（非连续多选、混合轨多选、非主轨成员混入磁性 Delete/换序）明确拒绝，不部分提交。
+- `TE-REQ-108`（呈现与入口）：主轨道轨头必须有明确“主轨”标识；磁性开关位于主轨轨头区域、开启时高亮、hover 说明用途，且不与名称、`⋮` 菜单、lock/mute/solo 等控件重叠。`⋮` 菜单提供“设为主轨道”与“取消主轨道”。这些反馈只消费 owner 投影，不拥有第二套磁性算法或 Project。
+- `TE-REQ-109`（禁止隐式修改）：打开/保存/重开工程、指定/更换/取消主轨道、开关磁性、滚动/缩放/选择/hover、显示预览与 ghost 都不移动、不删除、不合并既有内容或 gap。只有用户明确提交的编辑才改变内容。
+- `TE-REQ-110`（音频）：独立音频工程与纯音频 Project 不因本能力自动获得主轨道；主音频轨不作（`FRONTIER`）。linked 音画保持原子。
+- `TE-REQ-111`（标签与 stale）：命令只作用发起标签；切换标签后旧 ghost、旧 intent 或迟到结果不得提交给另一标签。
+- `TE-REQ-112`（时间）：所有边界使用 `Time`/`FrameRate`/`TimeRange` 精确表达，禁止 float 秒与像素参与工程时间。
+
+### 21.5 前后示例
+
+基线（磁性开启）：主视频轨 `V1` = `A[0,3) B[3,7) C[7,9)`；`A1`（音频）与 `S1`（字幕）`sync_locked=True`；`X1`（叠加）`sync_locked=False`。
+
+| 操作 | V1 结果 | A1/S1 | X1 | 说明 |
+| --- | --- | --- | --- | --- |
+| 删除 B（`[3,7)`，D=4） | `A[0,3) C[3,5)` | 起点 ≥7 的项左移 4 | 不变 | C 顶到 A 之后；内容 EOS 5 |
+| 缩短 A（end 3→2，δ=−1） | `A[0,2) B[2,6) C[6,8)` | 起点 ≥3 的项左移 1 | 不变 | A 之后的全部内容同步前移 |
+| 把 C 移到 A 前 | `C[0,2) A[2,5) B[5,9)` | 起点 ≥7 的项左移 2（C 槽位压缩），随后起点 ≥0 的项右移 2（在 `0` 插入） | 不变 | 主轨总时长与内容 EOS 仍为 9 |
+| 在 A/B 间拖入 D（1s，落点≈3） | `A[0,3) D[3,4) B[4,8) C[8,10)` | 起点 ≥3 的项右移 1 | 不变 | ghost 显示插入点 3、宽度 1s 与右移后的 B/C |
+
+对照（磁性关闭）：删除 B 得到 `A[0,3) C[7,9)` 与 gap `[3,7)`；把 C 移到 A 前只是精确 move，其它项不动；拖入 D 精确落在落点帧，不位移既有内容且发生 overlap 时整体拒绝。
+
+### 21.6 supersede 关系
+
+本节显式 `SUPERSEDE` 以下条款在“存在主视频轨且磁性开启”范围内的默认行为，其余范围继续有效：
+
+- `TE-REQ-052A`：主轨磁性拖入按 `TE-REQ-102` 在边界插入并右移既有内容，取代“不移动既有 Clip”；落点不得静默改为 EOS/playhead 的部分继续有效。
+- `TE-REQ-056`：主轨磁性 move/换序按 `TE-REQ-104` 压缩与插入，取代“不自动 ripple”；非主轨与磁性关闭时继续有效。
+- `TE-REQ-057`：主轨磁性 end trim 按 `TE-REQ-105` 同步位移下游，取代“不暗中 ripple/roll”；显式 `Ctrl`+边缘路径保持独立。
+- `TE-REQ-059`：主轨磁性 Delete 按 `TE-REQ-103` 压缩下游，取代“留下 gap、不自动 ripple”；非主轨与磁性关闭时继续有效。
+- `TE-REQ-060`：不静默层叠/覆盖/挪位的底线继续有效；磁性位移是用户明确编辑产生的可预测位移，不属静默挪位。
+
+`TE-REQ-049`（linked 原子）、`TE-REQ-050`（一个 history entry）、`TE-REQ-051`（失败零副作用）、`TE-REQ-016`/`TE-REQ-020`（Track owner 与 sync lock）、`TE-REQ-053`（Insert 参与轨）继续作为本节的原子性、锁与同步基础。

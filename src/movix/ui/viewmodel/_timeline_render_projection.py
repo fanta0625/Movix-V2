@@ -142,6 +142,7 @@ class _TimelineRenderTrack:
     muted: bool = False
     soloed: bool = False
     audio_solo_filtered: bool = False
+    is_main_track: bool = False
     companion_audio_muted: bool = False
     companion_audio_soloed: bool = False
     companion_audio_solo_filtered: bool = False
@@ -1297,6 +1298,7 @@ class _TimelineRenderProjection:
                     can_move_down=move_down_ordinal is not None,
                     locked=track.locked,
                     sync_locked=track.sync_locked,
+                    is_main_track=(track.id == view_model.main_video_track_id),
                     companion_audio_tracks=companion_tuple,
                     has_companion_audio=bool(companion_tuple),
                     companion_audio_label=(

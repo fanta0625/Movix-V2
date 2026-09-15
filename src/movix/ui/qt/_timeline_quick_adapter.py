@@ -246,6 +246,9 @@ class _TrackHeaderAction(str, Enum):
     TOGGLE_SOLO = "toggle_solo"
     TOGGLE_AUDIO_MUTE = "toggle_audio_mute"
     TOGGLE_AUDIO_SOLO = "toggle_audio_solo"
+    SET_MAIN_TRACK = "set_main_track"
+    CLEAR_MAIN_TRACK = "clear_main_track"
+    TOGGLE_MAGNETIC = "toggle_magnetic"
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,6 +484,7 @@ class _TimelineQuickAdapter(QWidget):
     viewport_proposal = Signal(object)
     viewport_feedback = Signal(str)
     snap_enabled_changed = Signal(bool)
+    magnetic_enabled_changed = Signal(bool)
     _renderer_observation_bridge = Signal(int, str, str, str, str)
     _renderer_teardown_bridge = Signal(int)
 
@@ -570,6 +574,8 @@ class _TimelineQuickAdapter(QWidget):
         self._rejection_visual: dict[str, str] | None = None
         self._snap_enabled = False
         self._snap_inverted = False
+        self._magnetic_enabled = True
+        self._magnetic_snap: object | None = None
         self._snap_feedback: _TimelineSnapProposal | None = None
         self._resume_viewport_sync_pending = False
         self._initial_framing_pending = True
@@ -719,6 +725,32 @@ class _TimelineQuickAdapter(QWidget):
         self._publish_snap_visual()
 
     @property
+    def magnetic_enabled(self) -> bool:
+        return self._magnetic_enabled
+
+    def set_magnetic_enabled(self, enabled: bool) -> None:
+        """Set this tab's non-persistent main-Track magnetic preference."""
+
+        if type(enabled) is not bool:
+            raise TypeError("enabled must be a bool")
+        if self._magnetic_enabled == enabled:
+            return
+        self._magnetic_enabled = enabled
+        self.magnetic_enabled_changed.emit(enabled)
+        self._publish_snap_visual()
+
+    def set_magnetic_snap(self, callback: object | None) -> None:
+        """Install the app-owned main-Track boundary resolver for the ghost.
+
+        ``callback(raw_time) -> Time`` is the single app magnetic rule; the
+        adapter never re-derives main-Track boundaries itself.
+        """
+
+        if callback is not None and not callable(callback):
+            raise TypeError("callback must be callable or None")
+        self._magnetic_snap = callback
+
+    @property
     def _applied_viewport_visual(self) -> _TimelineViewportVisual | None:
         envelope = self._accepted_render_envelope
         return None if envelope is None else envelope.viewport_visual
@@ -834,6 +866,9 @@ class _TimelineQuickAdapter(QWidget):
             _TrackHeaderAction.TOGGLE_SOLO: None,
             _TrackHeaderAction.TOGGLE_AUDIO_MUTE: None,
             _TrackHeaderAction.TOGGLE_AUDIO_SOLO: None,
+            _TrackHeaderAction.SET_MAIN_TRACK: None,
+            _TrackHeaderAction.CLEAR_MAIN_TRACK: None,
+            _TrackHeaderAction.TOGGLE_MAGNETIC: None,
         }[action]
         if action in (_TrackHeaderAction.MOVE_UP, _TrackHeaderAction.MOVE_DOWN) and target_ordinal is None:
             return
@@ -949,6 +984,9 @@ class _TimelineQuickAdapter(QWidget):
                     _TrackHeaderAction.TOGGLE_SYNC_LOCK,
                     _TrackHeaderAction.TOGGLE_MUTE,
                     _TrackHeaderAction.TOGGLE_SOLO,
+                    _TrackHeaderAction.SET_MAIN_TRACK,
+                    _TrackHeaderAction.CLEAR_MAIN_TRACK,
+                    _TrackHeaderAction.TOGGLE_MAGNETIC,
                 )
                 or intent.target_ordinal
                 == {
@@ -1525,6 +1563,12 @@ class _TimelineQuickAdapter(QWidget):
             envelope,
         )
         at = projection._time_for_content_x(content_x)
+        if (
+            self._magnetic_enabled
+            and track.is_main_track
+            and callable(self._magnetic_snap)
+        ):
+            at = self._magnetic_snap(at)
         valid, blocker = self._media_drop_legality(
             context,
             track,
@@ -1611,6 +1655,10 @@ class _TimelineQuickAdapter(QWidget):
             return False, TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
         if track.locked:
             return False, TargetPatchBlockerCode.TARGET_LOCKED
+        if self._magnetic_enabled and track.is_main_track:
+            # TE-REQ-102: a magnetic main-Track drop inserts at the snapped
+            # boundary and pushes existing content, so overlap is legal here.
+            return True, None
         pixels_per_second = projection._pixels_per_second
         start_x = at.to_fraction() * pixels_per_second
         duration = context.duration
@@ -2615,6 +2663,16 @@ class _TimelineQuickAdapter(QWidget):
         self._shared_seam_entry = None
         self._last_hit_window_x = None
 
+    def _primary_is_main_track(self) -> bool:
+        bounds = self._active_move_bounds
+        envelope = self._input_envelope()
+        if bounds is None or envelope is None or bounds.primary_track_id is None:
+            return False
+        for track in envelope.snapshot.tracks:
+            if self._track_track_id(envelope, track) == bounds.primary_track_id:
+                return track.is_main_track
+        return False
+
     def _effective_drag_delta(
         self,
         state: _PointerState,
@@ -2629,6 +2687,23 @@ class _TimelineQuickAdapter(QWidget):
         )
         if state.mode is _PointerMode.MOVE:
             effective = max(delta, -state.base_geometry.x)
+            current_start = state.base_geometry.x / pixels_per_second
+            if (
+                self._magnetic_enabled
+                and callable(self._magnetic_snap)
+                and self._primary_is_main_track()
+                and projection is not None
+            ):
+                # TE-REQ-104: a main-Track magnetic reorder may enter the
+                # occupied slots because the app planner pushes neighbours; the
+                # transient geometry snaps to the same app-owned boundary the
+                # commit will use.
+                proposed_x = state.base_geometry.x + effective
+                proposed = projection._time_for_content_x(proposed_x)
+                snapped = self._magnetic_snap(proposed)
+                return (
+                    snapped.to_fraction() - current_start
+                ) * pixels_per_second
             bounds = self._active_move_bounds
             if bounds is None:
                 return effective
@@ -2639,7 +2714,6 @@ class _TimelineQuickAdapter(QWidget):
                 target = bounds.target_for(bounds.primary_track_id or "")
             if target is None:
                 return effective
-            current_start = state.base_geometry.x / pixels_per_second
             lower = target.start_min.to_fraction()
             upper = (
                 None
@@ -2950,6 +3024,7 @@ class _TimelineQuickAdapter(QWidget):
         proposal = self._snap_feedback
         root.setProperty("snapEnabled", self._snap_enabled)
         root.setProperty("snapInverted", self._snap_inverted)
+        root.setProperty("magneticEnabled", self._magnetic_enabled)
         root.setProperty(
             "snapFeedback",
             {}
@@ -6895,6 +6970,7 @@ def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
             "muted": track.muted,
             "soloed": track.soloed,
             "audioSoloFiltered": track.audio_solo_filtered,
+            "isMainTrack": track.is_main_track,
             "companionAudioTracks": [
                 _qml_companion_audio_track(cat)
                 for cat in track.companion_audio_tracks

@@ -1,0 +1,330 @@
+"""Focused planning tests for the first main-Track magnetic slice.
+
+These tests pin the ``TE-REQ-095``-``TE-REQ-112`` product examples on the pure
+app planner: nearest-boundary insertion, magnetic delete compaction, and
+magnetic reorder. Sync-lock participation is asserted by exact time values.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+
+from movix.app.magnetic import (
+    MagneticPlanCode,
+    MagneticPlanRejection,
+    magnetic_boundary,
+    plan_magnetic_delete,
+    plan_magnetic_move,
+)
+from movix.core import (
+    AudioStream,
+    ContainerStreamBinding,
+    FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    ProgramCanvas,
+    ProgramSettings,
+    Project,
+    StreamKind,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoStream,
+)
+from movix.editing import DeleteClipEdit, MoveClipEdit, MoveClipsEdit
+
+
+RATE = FrameRate(30, 1)
+
+
+def _seconds(value: int) -> Time:
+    return Time.frames(value * 30, RATE)
+
+
+def _make_project() -> Project:
+    project = Project.create(
+        name="Magnetic",
+        sequence_name="Main",
+        timeline_name="Timeline",
+        program_settings=ProgramSettings(
+            edit_rate=RATE,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        ),
+    )
+    project.add_asset(
+        asset_id="asset-1",
+        name="Media",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/media/magnetic.mov",
+        ),
+        streams=(
+            VideoStream(
+                id="video-0",
+                duration=_seconds(60),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream(
+                id="audio-0",
+                duration=_seconds(60),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
+    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
+    editor.set_track_sync_lock("track-v2", False)
+
+    for clip_id, start, duration in (
+        ("clip-a", 0, 3),
+        ("clip-b", 3, 4),
+        ("clip-c", 7, 2),
+    ):
+        editor.insert_media_clip(
+            track_id="track-v1",
+            asset_id="asset-1",
+            stream_id="video-0",
+            at=_seconds(start),
+            source_range=TimeRange(_seconds(0), _seconds(duration)),
+            clip_id=clip_id,
+        )
+    # Independent downstream Audio and Subtitle content follows sync lock.
+    for clip_id, track_id in (
+        ("audio-downstream", "track-a1"),
+        ("subtitle-downstream", "track-s1"),
+    ):
+        editor.insert_text_clip(
+            track_id=track_id,
+            text=clip_id,
+            timeline_range=TimeRange(_seconds(7), _seconds(2)),
+            clip_id=clip_id,
+        ) if track_id == "track-s1" else editor.insert_media_clip(
+            track_id=track_id,
+            asset_id="asset-1",
+            stream_id="audio-0",
+            at=_seconds(7),
+            source_range=TimeRange(_seconds(0), _seconds(2)),
+            clip_id=clip_id,
+        )
+    # Non-sync-locked overlay keeps absolute time.
+    editor.insert_media_clip(
+        track_id="track-v2",
+        asset_id="asset-1",
+        stream_id="video-0",
+        at=_seconds(7),
+        source_range=TimeRange(_seconds(0), _seconds(2)),
+        clip_id="overlay-downstream",
+    )
+    return project
+
+
+def _starts(timeline, track_id: str) -> dict[str, Time]:
+    return {
+        item.id: item.timeline_range.start
+        for item in timeline.get_track(track_id).items
+    }
+
+
+def test_magnetic_boundary_follows_half_rule_and_neighbours() -> None:
+    timeline = _make_project().timeline
+    inside_first_half = magnetic_boundary(
+        timeline=timeline, main_track_id="track-v1", at=_seconds(1)
+    )
+    inside_second_half = magnetic_boundary(
+        timeline=timeline, main_track_id="track-v1", at=_seconds(2)
+    )
+    after_content = magnetic_boundary(
+        timeline=timeline, main_track_id="track-v1", at=_seconds(20)
+    )
+    assert inside_first_half == _seconds(0)
+    assert inside_second_half == _seconds(3)
+    assert after_content == _seconds(9)
+
+
+def test_magnetic_delete_compacts_main_and_sync_locked_tracks() -> None:
+    project = _make_project()
+    plan = plan_magnetic_delete(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        selected_clip_ids=("clip-b",),
+    )
+    assert not isinstance(plan, MagneticPlanRejection)
+    assert any(
+        isinstance(operation, DeleteClipEdit)
+        and operation.clip_id == "clip-b"
+        for operation in plan
+    )
+    move = next(
+        operation for operation in plan if isinstance(operation, MoveClipsEdit)
+    )
+    by_id = {entry.clip_id: entry.new_start for entry in move.moves}
+    assert by_id["clip-c"] == _seconds(3)
+    assert by_id["audio-downstream"] == _seconds(3)
+    assert by_id["subtitle-downstream"] == _seconds(3)
+    assert "overlay-downstream" not in by_id
+
+
+def test_magnetic_reorder_moves_c_before_a() -> None:
+    project = _make_project()
+    plan = plan_magnetic_move(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        primary_clip_id="clip-c",
+        selected_clip_ids=("clip-c",),
+        target_track_id="track-v1",
+        at=_seconds(0),
+    )
+    assert not isinstance(plan, MagneticPlanRejection)
+    move = next(
+        operation for operation in plan if isinstance(operation, MoveClipsEdit)
+    )
+    by_id = {entry.clip_id: entry.new_start for entry in move.moves}
+    assert by_id["clip-c"] == _seconds(0)
+    assert by_id["clip-a"] == _seconds(2)
+    assert by_id["clip-b"] == _seconds(5)
+
+
+def test_magnetic_move_rejects_cross_track_and_non_contiguous() -> None:
+    project = _make_project()
+    cross_track = plan_magnetic_move(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        primary_clip_id="clip-c",
+        selected_clip_ids=("clip-c",),
+        target_track_id="track-v2",
+        at=_seconds(0),
+    )
+    assert isinstance(cross_track, MagneticPlanRejection)
+    assert cross_track.code is MagneticPlanCode.MOVE_TARGET_UNSUPPORTED
+
+    non_contiguous = plan_magnetic_delete(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        selected_clip_ids=("clip-a", "clip-c"),
+    )
+    assert isinstance(non_contiguous, MagneticPlanRejection)
+    assert non_contiguous.code is MagneticPlanCode.SELECTION_NOT_CONTIGUOUS
+
+
+def test_magnetic_delete_rejects_foreign_track_member() -> None:
+    project = _make_project()
+    rejection = plan_magnetic_delete(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        selected_clip_ids=("overlay-downstream",),
+    )
+    assert isinstance(rejection, MagneticPlanRejection)
+    assert rejection.code is MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+
+
+def test_move_entry_uses_exact_timeline_time() -> None:
+    project = _make_project()
+    plan = plan_magnetic_move(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        primary_clip_id="clip-c",
+        selected_clip_ids=("clip-c",),
+        target_track_id=None,
+        at=_seconds(1),
+    )
+    assert not isinstance(plan, MagneticPlanRejection)
+    move = next(
+        operation for operation in plan if isinstance(operation, MoveClipsEdit)
+    )
+    assert all(isinstance(entry, MoveClipEdit) for entry in move.moves)
+    by_id = {entry.clip_id: entry.new_start for entry in move.moves}
+    assert by_id["clip-c"] == _seconds(0)
+    assert by_id["clip-a"] == _seconds(2)
+    assert by_id["clip-b"] == _seconds(5)
+    assert by_id["audio-downstream"] == _seconds(9)
+
+
+def test_magnetic_delete_commits_once_and_undoes() -> None:
+    from movix.app import TimelineEditCoordinator
+    from movix.editing import ProjectEditStatus
+    from tests.app.test_track_add_remove import stage_session
+
+    project = _make_project()
+    plan = plan_magnetic_delete(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        selected_clip_ids=("clip-b",),
+    )
+    assert not isinstance(plan, MagneticPlanRejection)
+    _request, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    result = coordinator.execute(*plan, name="Magnetic delete")
+    assert result.status is ProjectEditStatus.COMMITTED
+
+    after = coordinator.observe().project
+    assert _starts(after.timeline, "track-v1")["clip-c"] == _seconds(3)
+    assert _starts(after.timeline, "track-a1")["audio-downstream"] == _seconds(3)
+    assert _starts(after.timeline, "track-s1")["subtitle-downstream"] == _seconds(3)
+    assert (
+        _starts(after.timeline, "track-v2")["overlay-downstream"] == _seconds(7)
+    )
+
+    undo = session.editing.undo(expected=session.editing.observe().version)
+    assert undo.status is ProjectEditStatus.COMMITTED
+    restored = coordinator.observe().project
+    assert _starts(restored.timeline, "track-v1")["clip-b"] == _seconds(3)
+    assert _starts(restored.timeline, "track-v1")["clip-c"] == _seconds(7)
+    assert (
+        _starts(restored.timeline, "track-a1")["audio-downstream"] == _seconds(7)
+    )
+
+
+def test_empty_timeline_drop_designates_main_track_in_one_transaction() -> None:
+    from movix.app import MediaDropNewTrack, TimelineEditCoordinator
+    from movix.editing import ProjectEditStatus
+    from tests.app.test_track_add_remove import stage_session
+
+    project = Project.create(
+        name="Empty",
+        sequence_name="Main",
+        timeline_name="Timeline",
+        program_settings=ProgramSettings(
+            edit_rate=RATE,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        ),
+    )
+    project.add_asset(
+        asset_id="asset-1",
+        name="Media",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/media/magnetic.mov",
+        ),
+        streams=(
+            VideoStream(
+                id="video-0",
+                duration=_seconds(60),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+        ),
+    )
+    _request, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    result = coordinator.place(
+        asset_id="asset-1",
+        source_range=TimeRange(_seconds(0), _seconds(3)),
+        at=Time.zero(),
+        video_track_id="new-v1",
+        video_stream_id="video-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="new-v1", kind=TrackKind.VIDEO, name="V1"),
+        ),
+    )
+    assert result.status is ProjectEditStatus.COMMITTED
+    after = coordinator.observe().project
+    assert after.sequence.main_video_track_id == "new-v1"
+
+    undo = session.editing.undo(expected=session.editing.observe().version)
+    assert undo.status is ProjectEditStatus.COMMITTED
+    restored = coordinator.observe().project
+    assert restored.sequence.main_video_track_id is None
+    assert restored.timeline.tracks == ()

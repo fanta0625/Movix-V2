@@ -159,7 +159,9 @@ def test_sequence_preserves_exact_identity_name_graph_and_settings() -> None:
         "timeline_id",
         "program_settings",
         "markers",
+        "main_video_track_id",
     )
+    assert sequence.main_video_track_id is None
     assert sequence.markers == ()
     assert not hasattr(sequence, "__dict__")
     with pytest.raises(FrozenInstanceError):

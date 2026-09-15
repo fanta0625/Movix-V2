@@ -87,6 +87,14 @@ from .project_session import (
     ProjectSessionState,
     ProjectSessionStatus,
 )
+from .record_range import (
+    RecordPointPlan,
+    RecordRange,
+    RecordRangeBlocker,
+    RecordRangeBlockerCode,
+    RecordRangeSession,
+    plan_record_points,
+)
 from .project_storage import (
     ProjectDurability,
     ProjectPublicationMethod,
@@ -176,6 +184,7 @@ from .workspace_commands import (
     RecolorMarkerCommandPayload,
     RenameMarkerCommandPayload,
     SetClipMuteCommandPayload,
+    SetMainVideoTrackCommandPayload,
     SetTrackLockCommandPayload,
     SetTrackMuteCommandPayload,
     SetTrackSoloCommandPayload,
@@ -238,6 +247,7 @@ __all__ = [
     "RecolorMarkerCommandPayload",
     "RenameMarkerCommandPayload",
     "SetClipMuteCommandPayload",
+    "SetMainVideoTrackCommandPayload",
     "SetTrackLockCommandPayload",
     "SetTrackMuteCommandPayload",
     "SetTrackSoloCommandPayload",
@@ -412,4 +422,10 @@ __all__ = [
     "evaluate_media_asset_removal",
     "evaluate_media_relink_candidate",
     "evaluate_media_replace_candidate",
+    "RecordPointPlan",
+    "RecordRange",
+    "RecordRangeBlocker",
+    "RecordRangeBlockerCode",
+    "RecordRangeSession",
+    "plan_record_points",
 ]

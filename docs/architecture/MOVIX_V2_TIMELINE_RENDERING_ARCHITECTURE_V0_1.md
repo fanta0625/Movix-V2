@@ -589,3 +589,22 @@ The JSON also records `cold_p50/warm_p50/resize_p50/resize_p95` as `17.80745/17.
 ### 10.3 当前边界与下一门
 
 PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Preview、全 QML 主壳和生产入口均未因该 spike 或 `009B` 设计接受而改变；全 QML 主壳与 Preview 的 Qt Quick 迁移保持 `DEFERRED`。该历史证据不修改 Product 需求，也不宣称当时已有 Qt Quick consumer-ready 或 Timeline Product 完成。当时 QGraphics 实现的正式`movix` GUI验收已由用户确认通过；`009B` 只允许后续规划 consumer-ready 任务，尚未发布实现任务。当前 C4已由006D完成唯一 Qt Quick production route的单 renderer 原子切换和旧路线清理；全量 Product、真实 media performance、C5与发布仍按各自 owner 延期。
+
+## 11. 主轨道与磁性剪辑投影（`OPEN-085`）
+
+主轨道与首版磁性剪辑不新增 renderer、第二投影 owner 或 Qt 侧领域算法：
+
+- `TimelineViewModel.main_video_track_id` 由 `movix.app.TimelineEditCoordinator.build_view_model()` 从
+  `Sequence.main_video_track_id` 传入；`_TimelineRenderProjection` 在 immutable `_TimelineRenderTrack` 上投影
+  `is_main_track`，Qt adapter 只把它转成 QML 的 `isMainTrack` 布尔。
+- 轨头 `MAIN` 标识与磁性按钮只消费该投影与 adapter session 布尔 `magneticEnabled`；QML 不读取 Project、
+  不判断主轨身份、不持久化状态。
+- 主轨磁性拖入/换序的落点边界由 app `movix.app.magnetic.magnetic_boundary` 唯一计算。adapter 通过
+  `set_magnetic_snap(callback)` 调用该 app 回调（不是重新实现），拖入 ghost、拖动期几何与释放后的
+  `EDIT_INSERT`/`plan_magnetic_move` 使用同一 app 规则；磁性拖入的 ghost 合法性跳过碰撞检查，因为
+  内容将由既有 `InsertClipsEdit` 位移而非覆盖。
+- 磁性 Delete/Trim 不在 adapter 生成第二算法：Delete 由 app `_timeline_edit_request` 构造
+  `plan_magnetic_delete` 请求，端部 Trim 由 app drag binding 路由到既有 ripple 编辑。
+- 所有边界仍使用精确 `Time`/`FrameRate`/`TimeRange`；cancelled/stale/切标签/renderer failure 清除 ghost 且零副作用。
+- 自动证据见 `tests/ui/test_qt_main_track_magnetic_semantic.py` 与 `tests/app/test_magnetic_main_track.py`；
+  正式 Windows 物理 GUI 验收 `DEFERRED`。

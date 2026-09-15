@@ -72,6 +72,7 @@ from movix.app import (
     ProjectTabStatus,
     ProjectTabState,
     ProjectSessionErrorCode,
+    RecordRange,
     RecolorMarkerCommandPayload,
     RemoveTrackCommandPayload,
     RenameMarkerCommandPayload,
@@ -79,6 +80,7 @@ from movix.app import (
     ReorderTrackCommandPayload,
     SelectionSummary,
     SetClipMuteCommandPayload,
+    SetMainVideoTrackCommandPayload,
     SetTrackLockCommandPayload,
     SetTrackMuteCommandPayload,
     SetTrackSoloCommandPayload,
@@ -111,6 +113,7 @@ from movix.app.playback_exclusion import (
     PlaybackTargetKind,
 )
 from movix.app.media_removal import evaluate_media_asset_removal
+from movix.app.magnetic import magnetic_boundary
 from movix.core import (
     AudioStream,
     FrameRate,
@@ -171,6 +174,7 @@ from ._workspace_program_settings import (
 from ._workspace_layout import _WorkspaceLayout
 from movix.app.workspace_commands import (
     CommandReasonCode,
+    InsertCommandPayload,
     place_payload_from_drop_plan,
     _WorkspaceDiagnosticCorrelation,
     _clip_mute_audio_targets,
@@ -798,6 +802,7 @@ class WorkspaceWindow(QMainWindow):
                     tuple(Path(value).resolve() for value in selected_paths),
                     project,
                     self,
+                    diagnostics_observer=self._diagnostics_observer,
                 )
                 try:
                     if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -2357,6 +2362,11 @@ class WorkspaceWindow(QMainWindow):
                 intent,
             )
         )
+        timeline.set_magnetic_snap(
+            lambda raw, owned=runtime: self._magnetic_drop_time(
+                owned, None, raw
+            )
+        )
         timeline.selection_changed.connect(
             lambda clip_id, owned=runtime: self._publish_timeline_selection(
                 owned, clip_id
@@ -3224,12 +3234,18 @@ class WorkspaceWindow(QMainWindow):
         snapshot = self._command_router.snapshot()
         target = snapshot.current_target
         if target is not None:
+            runtime = self._tabs_by_id.get(target.tab_id)
             try:
                 self._command_router.update_interaction(
                     target=target,
                     focus_scope=focus_scope,
                     modal_active=modal_active,
                     ime_composing=ime_composing,
+                    magnetic_enabled=(
+                        None
+                        if runtime is None
+                        else runtime.timeline.magnetic_enabled
+                    ),
                 )
             except ValueError:
                 pass
@@ -3962,6 +3978,13 @@ class WorkspaceWindow(QMainWindow):
             source_runtime.refresh_project(session.observe().project)
         return result
 
+    def _record_range_for(self, runtime: _TabRuntime) -> RecordRange:
+        """Read the session-only Program/Timeline record In/Out for one tab."""
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None or preview_runtime.is_closed:
+            return RecordRange.unset()
+        return preview_runtime.record_range()
+
     def _dispatch_insert(
         self,
         runtime: _TabRuntime,
@@ -3989,7 +4012,10 @@ class WorkspaceWindow(QMainWindow):
         projection = runtime.render_owner.projection
         record_time = Time.zero() if projection is None else projection._playhead
 
-        token = source_runtime.begin_insert_admission(record_time=record_time)
+        token = source_runtime.begin_insert_admission(
+            record_time=record_time,
+            record_range=self._record_range_for(runtime),
+        )
         if token is None:
             return None
         self._pending_insert_tokens[runtime.tab_id] = token
@@ -4062,8 +4088,28 @@ class WorkspaceWindow(QMainWindow):
             return None
 
         record_time = token.record_time
+        if evaluation.effective_range is None:
+            source_runtime.show_blocker_hint(
+                TargetPatchBlocker.build(
+                    TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+                )
+            )
+            return None
+        plan = source_runtime.resolve_record_plan(
+            evaluation,
+            record_range=token.record_range,
+            playhead=record_time,
+            edit_rate=(
+                session.observe().project.sequence.program_settings.edit_rate
+            ),
+        )
+        if not plan.is_ready:
+            source_runtime.show_blocker_hint(plan.blocker)
+            return None
+        resolved_record_time = plan.record_time
+        assert resolved_record_time is not None
         payload = source_runtime.build_insert_payload(
-            evaluation, record_time=record_time
+            evaluation, record_time=resolved_record_time
         )
         if payload is None:
             return None
@@ -4143,7 +4189,10 @@ class WorkspaceWindow(QMainWindow):
         projection = runtime.render_owner.projection
         record_time = Time.zero() if projection is None else projection._playhead
 
-        token = source_runtime.begin_overwrite_admission(record_time=record_time)
+        token = source_runtime.begin_overwrite_admission(
+            record_time=record_time,
+            record_range=self._record_range_for(runtime),
+        )
         if token is None:
             return None
         self._pending_overwrite_tokens[runtime.tab_id] = token
@@ -4216,8 +4265,28 @@ class WorkspaceWindow(QMainWindow):
             return None
 
         record_time = token.record_time
+        if evaluation.effective_range is None:
+            source_runtime.show_blocker_hint(
+                TargetPatchBlocker.build(
+                    TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+                )
+            )
+            return None
+        plan = source_runtime.resolve_record_plan(
+            evaluation,
+            record_range=token.record_range,
+            playhead=record_time,
+            edit_rate=(
+                session.observe().project.sequence.program_settings.edit_rate
+            ),
+        )
+        if not plan.is_ready:
+            source_runtime.show_blocker_hint(plan.blocker)
+            return None
+        resolved_record_time = plan.record_time
+        assert resolved_record_time is not None
         payload = source_runtime.build_overwrite_payload(
-            evaluation, record_time=record_time
+            evaluation, record_time=resolved_record_time
         )
         if payload is None:
             return None
@@ -4693,6 +4762,48 @@ class WorkspaceWindow(QMainWindow):
             8_000,
         )
 
+    def _magnetic_drop_time(
+        self,
+        runtime: _TabRuntime,
+        target_track_id: str | None,
+        raw: Time,
+    ) -> Time:
+        """Resolve the app-owned magnetic main-Track insertion boundary.
+
+        ``target_track_id=None`` means the caller already resolved that the
+        lane is the main video Track (the QML placement ghost path). Otherwise
+        the raw drop time only magnetizes when the target really is the main
+        video Track and the tab's session toggle is on.
+        """
+
+        if not isinstance(raw, Time):
+            return raw
+        if not runtime.timeline.magnetic_enabled:
+            return raw
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+        except (RuntimeError, ValueError):
+            return raw
+        project = session.observe().project
+        if project is None:
+            return raw
+        main_track_id = project.sequence.main_video_track_id
+        if main_track_id is None:
+            return raw
+        if target_track_id is not None and target_track_id != main_track_id:
+            return raw
+        try:
+            return magnetic_boundary(
+                timeline=project.timeline,
+                main_track_id=main_track_id,
+                at=raw,
+            )
+        except (ValueError, TypeError):
+            return raw
+
     def _dispatch_media_drop(
         self,
         runtime: _TabRuntime,
@@ -4710,6 +4821,7 @@ class WorkspaceWindow(QMainWindow):
             return None
         if not isinstance(at, Time) or at < Time.zero():
             return None
+        at = self._magnetic_drop_time(runtime, target_track_id, at)
         source_runtime = runtime.source_runtime
         tab = next(
             (
@@ -4872,7 +4984,27 @@ class WorkspaceWindow(QMainWindow):
             self._end_media_drop_gesture(runtime)
             return None
 
-        payload = place_payload_from_drop_plan(plan)
+        magnetic_main = (
+            runtime.timeline.magnetic_enabled
+            and not plan.new_tracks
+            and plan.video_track_id is not None
+            and plan.video_track_id
+            == session.observe().project.sequence.main_video_track_id
+        )
+        if magnetic_main:
+            drop_command_id = CommandId.EDIT_INSERT
+            payload: object = InsertCommandPayload(
+                asset_id=plan.asset_id,
+                source_range=plan.source_range,
+                record_time=plan.at,
+                video_track_id=plan.video_track_id,
+                video_stream_id=plan.video_stream_id,
+                audio_track_id=plan.audio_track_id,
+                audio_stream_id=plan.audio_stream_id,
+            )
+        else:
+            drop_command_id = CommandId.EDIT_PLACE
+            payload = place_payload_from_drop_plan(plan)
 
         primary_track_id = (
             plan.video_track_id
@@ -4894,7 +5026,7 @@ class WorkspaceWindow(QMainWindow):
         result = self._command_router.dispatch(
             WorkspaceCommandInvocation(
                 f"place-command-{uuid4().hex}",
-                CommandId.EDIT_PLACE,
+                drop_command_id,
                 snapshot.workspace_revision,
                 target=target,
                 payload=payload,
@@ -4967,6 +5099,18 @@ class WorkspaceWindow(QMainWindow):
             _TrackHeaderAction.MOVE_DOWN,
         ):
             command_id = CommandId.EDIT_REORDER_TRACK
+        elif intent.action in (
+            _TrackHeaderAction.SET_MAIN_TRACK,
+            _TrackHeaderAction.CLEAR_MAIN_TRACK,
+        ):
+            command_id = CommandId.EDIT_SET_MAIN_TRACK
+        elif intent.action is _TrackHeaderAction.TOGGLE_MAGNETIC:
+            # Session-only main-Track magnetic toggle; never a Project edit.
+            runtime.timeline.set_magnetic_enabled(
+                not runtime.timeline.magnetic_enabled
+            )
+            self._publish_qt_interaction()
+            return None
         elif intent.action in (
             _TrackHeaderAction.ADD_VIDEO_TRACK,
             _TrackHeaderAction.ADD_AUDIO_TRACK,
@@ -5058,6 +5202,10 @@ class WorkspaceWindow(QMainWindow):
             payload = AddTrackCommandPayload(kind=TrackKind.AUDIO)
         elif intent.action is _TrackHeaderAction.DELETE_TRACK:
             payload = RemoveTrackCommandPayload(track_id=intent.track_id)
+        elif intent.action is _TrackHeaderAction.SET_MAIN_TRACK:
+            payload = SetMainVideoTrackCommandPayload(intent.track_id)
+        elif intent.action is _TrackHeaderAction.CLEAR_MAIN_TRACK:
+            payload = SetMainVideoTrackCommandPayload(None)
         elif intent.action in (
             _TrackHeaderAction.TOGGLE_LOCK,
             _TrackHeaderAction.TOGGLE_AUDIO_LOCK,

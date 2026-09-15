@@ -2154,3 +2154,27 @@ ghost 的 `themeToken`/`linked`/`trackKind` 均断言来自 app placement 投影
 Undo/Redo，以及移除后的 Media selection / Source Monitor 清理由 `tests/app/test_media_remove_asset_product.py`、
 `tests/editing/test_remove_media_asset_edit.py` 与 `tests/ui/test_qt_media_panel_removal_semantic.py` 覆盖。
 本节不宣称完整 Media Product、搜索/bins/排序/批量清理/hover 播放/filmstrip/waveform/proxy、无障碍、性能或发布完成。
+
+### 20.20 `IMPL-TIMELINE-MAIN-TRACK-MAGNETIC-UI-001`（自动回归通过，正式 GUI = `DEFERRED`）
+
+主轨道与首版磁性剪辑的 Qt 呈现与手势接入 `TE-REQ-095`–`TE-REQ-112` / `OPEN-085`：
+
+- 主视频轨轨头新增 `MAIN` 标识（`timelineTrackMainBadge-<visualKey>`，i18n source `MAIN`）与磁性开关按钮
+  （`timelineTrackMagnetic-<visualKey>`，i18n source `Enable/Disable magnetic main track` 与两段 hover 说明）。
+  按钮只在主轨显示，默认高亮，位于轨头左上区域，不与名称、`⋮` 菜单、Sync Lock / Lock 控件重叠。
+- 轨头 `⋮` 菜单对 Video 轨提供 `Set as Main Track` / `Clear Main Track`（`TE-REQ-108`），分别经唯一
+  `WorkspaceCommandRouter` 的 `EDIT_SET_MAIN_TRACK` 与 `SetMainVideoTrackCommandPayload` 提交；取消对无主轨为 no-op。
+- 磁性开关是每标签 session-only 状态：`_TimelineQuickAdapter.set_magnetic_enabled()` → `magnetic_enabled_changed`
+  → `WorkspaceCommandRouter.update_interaction(magnetic_enabled=...)`；不进入 Project/history/dirty/revision，
+  切标签保留、关闭重开恢复默认开启。
+- 主轨磁性开启时，Media Panel 拖入的 ghost 与提交共享同一 app 规则：适配器只调用 app 注入的
+  `magnetic_boundary` 回调（`set_magnetic_snap`），落点吸附最近主轨边界且合法性跳过碰撞（内容将被推动）；
+  释放后 `_resume_media_drop` 改派 `EDIT_INSERT`，由既有 `InsertClipsEdit` 原子插入并位移 `sync_locked=True` 轨。
+- 主轨 body Move/换序在拖动期使用 app `magnetic_boundary` 吸附且允许进入被占用槽位，释放经 app
+  `plan_magnetic_move` 单事务提交；主轨 Delete 经 `plan_magnetic_delete`；主轨端部 Trim 路由到既有
+  `RippleTrimClipEndEdit`/`RippleTrimClipStartEdit`。适配器不重算主轨边界或位移集合。
+- 非主轨、磁性关闭与普通多轨编辑保持既有行为；locked、linked、collision、stale、取消与跨标签仍原子拒绝且零副作用。
+- 自动证据：`tests/ui/test_qt_main_track_magnetic_semantic.py`（真实轨头菜单/badge、磁性开关、真实 Delete、
+  端部 Trim、body 换序、Media Panel 拖入）与 `tests/app/test_magnetic_main_track.py`；受影响 UI 回归通过。
+- 正式 Windows 物理 console 验收见 [2026-09-15 主轨道与首版磁性剪辑](../../test/人工smoke/2026-09-15-main-track-magnetic.md)，
+  当前标记 `DEFERRED`；不以 SSH/offscreen 结果替代。本节不宣称主音频轨、副轨磁性排列或 B-roll/字幕依附模型完成。
