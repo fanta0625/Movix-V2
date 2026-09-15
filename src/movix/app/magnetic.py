@@ -119,6 +119,71 @@ def magnetic_boundary(
     )
 
 
+def main_track_content_end(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId,
+) -> Time:
+    """Return the main video Track's current content EOS.
+
+    ``TE-REQ-113`` sequential append: in the auto-created main-Track story
+    line the next Media Panel material is added immediately after the last
+    main-Track item. An empty main Track has content end ``0``.
+    """
+
+    if not isinstance(timeline, Timeline):
+        raise TypeError("timeline must be a Timeline")
+    track = timeline.get_track(main_track_id)
+    if track.kind is not TrackKind.VIDEO:
+        raise ValueError("main_track_id must reference a video track")
+    end = Time.zero()
+    for item in track.items:
+        if item.timeline_range.end > end:
+            end = item.timeline_range.end
+    return end
+
+
+def media_drop_time(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId | None,
+    at: Time,
+    magnetic: bool,
+    sequential_append: bool,
+) -> Time:
+    """Resolve one Media Panel direct-Add time (``TE-REQ-113``).
+
+    This is the single app rule both the placement ghost and the committed
+    drop consume, so a promise and its result can never diverge:
+
+    * an empty Timeline always starts at exact ``Time.zero()``;
+    * in the auto-created main-Track sequential-append context (magnetic on)
+      the material is appended at the main Track content EOS rather than at
+      the pointer's horizontal position, so no trailing gap is created;
+    * elsewhere the existing ``TE-REQ-102`` nearest-boundary rule applies,
+      and with magnetic off the exact pointer time is kept.
+    """
+
+    if not isinstance(timeline, Timeline):
+        raise TypeError("timeline must be a Timeline")
+    if not isinstance(at, Time) or at < Time.zero():
+        raise ValueError("at must be a non-negative Time")
+    if not timeline.tracks:
+        return Time.zero()
+    if not magnetic or main_track_id is None:
+        return at
+    if sequential_append:
+        return main_track_content_end(
+            timeline=timeline,
+            main_track_id=main_track_id,
+        )
+    return magnetic_boundary(
+        timeline=timeline,
+        main_track_id=main_track_id,
+        at=at,
+    )
+
+
 def plan_magnetic_delete(
     *,
     timeline: Timeline,

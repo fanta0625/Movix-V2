@@ -9,10 +9,14 @@ from __future__ import annotations
 
 from fractions import Fraction
 
+import pytest
+
 from movix.app.magnetic import (
     MagneticPlanCode,
     MagneticPlanRejection,
+    main_track_content_end,
     magnetic_boundary,
+    media_drop_time,
     plan_magnetic_delete,
     plan_magnetic_move,
 )
@@ -143,6 +147,72 @@ def test_magnetic_boundary_follows_half_rule_and_neighbours() -> None:
     assert inside_first_half == _seconds(0)
     assert inside_second_half == _seconds(3)
     assert after_content == _seconds(9)
+
+
+def test_main_track_content_end_is_the_last_item_end() -> None:
+    timeline = _make_project().timeline
+    assert main_track_content_end(
+        timeline=timeline, main_track_id="track-v1"
+    ) == _seconds(9)
+    with pytest.raises(ValueError):
+        main_track_content_end(timeline=timeline, main_track_id="track-a1")
+
+
+def test_media_drop_time_empty_timeline_is_exact_zero() -> None:
+    from movix.core import Project
+
+    project = Project.create(
+        name="Empty",
+        sequence_name="Main",
+        timeline_name="Timeline",
+        program_settings=ProgramSettings(
+            edit_rate=RATE,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        ),
+    )
+    assert media_drop_time(
+        timeline=project.timeline,
+        main_track_id=None,
+        at=_seconds(7),
+        magnetic=True,
+        sequential_append=False,
+    ) == Time.zero()
+
+
+def test_media_drop_time_sequential_append_ignores_pointer_position() -> None:
+    timeline = _make_project().timeline
+    # In the auto main-Track sequential-append context the pointer time is
+    # irrelevant: every drop lands immediately at the main content EOS.
+    for pointer_time in (_seconds(1), _seconds(4), _seconds(30)):
+        assert media_drop_time(
+            timeline=timeline,
+            main_track_id="track-v1",
+            at=pointer_time,
+            magnetic=True,
+            sequential_append=True,
+        ) == _seconds(9)
+
+
+def test_media_drop_time_non_sequential_uses_nearest_boundary() -> None:
+    timeline = _make_project().timeline
+    assert media_drop_time(
+        timeline=timeline,
+        main_track_id="track-v1",
+        at=_seconds(4),
+        magnetic=True,
+        sequential_append=False,
+    ) == _seconds(3)
+
+
+def test_media_drop_time_magnetic_off_keeps_exact_pointer_time() -> None:
+    timeline = _make_project().timeline
+    assert media_drop_time(
+        timeline=timeline,
+        main_track_id="track-v1",
+        at=_seconds(4),
+        magnetic=False,
+        sequential_append=True,
+    ) == _seconds(4)
 
 
 def test_magnetic_delete_compacts_main_and_sync_locked_tracks() -> None:
@@ -330,3 +400,75 @@ def test_empty_timeline_drop_designates_main_track_in_one_transaction() -> None:
     restored = coordinator.observe().project
     assert restored.sequence.main_video_track_id is None
     assert restored.timeline.tracks == ()
+
+
+def test_magnetic_delete_of_all_main_clips_clears_tracks_in_one_transaction() -> None:
+    from movix.app import TimelineEditCoordinator
+    from movix.editing import ProjectEditStatus
+    from tests.app.test_track_add_remove import stage_session
+
+    project = Project.create(
+        name="Magnetic cleanup",
+        sequence_name="Main",
+        timeline_name="Timeline",
+        program_settings=ProgramSettings(
+            edit_rate=RATE,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        ),
+    )
+    project.add_asset(
+        asset_id="asset-1",
+        name="Media",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/media/magnetic.mov",
+        ),
+        streams=(
+            VideoStream(
+                id="video-0",
+                duration=_seconds(60),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    for clip_id, start in (("clip-a", 0), ("clip-b", 3)):
+        editor.insert_media_clip(
+            track_id="track-v1",
+            asset_id="asset-1",
+            stream_id="video-0",
+            at=_seconds(start),
+            source_range=TimeRange(_seconds(0), _seconds(3)),
+            clip_id=clip_id,
+        )
+    editor.set_main_video_track("track-v1")
+
+    plan = plan_magnetic_delete(
+        timeline=project.timeline,
+        main_track_id="track-v1",
+        selected_clip_ids=("clip-a", "clip-b"),
+    )
+    assert not isinstance(plan, MagneticPlanRejection)
+    _request, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    result = coordinator.execute(*plan, name="Magnetic delete")
+    assert result.status is ProjectEditStatus.COMMITTED
+
+    after = coordinator.observe().project
+    assert after.timeline.tracks == ()
+    assert after.sequence.main_video_track_id is None
+    assert result.observation.history.entry_count == 1
+
+    undo = session.editing.undo(expected=session.editing.observe().version)
+    assert undo.status is ProjectEditStatus.COMMITTED
+    restored = coordinator.observe().project
+    assert [track.id for track in restored.timeline.tracks] == [
+        "track-v1",
+        "track-a1",
+    ]
+    assert restored.sequence.main_video_track_id == "track-v1"
+    assert [
+        item.id for item in restored.timeline.get_track("track-v1").items
+    ] == ["clip-a", "clip-b"]

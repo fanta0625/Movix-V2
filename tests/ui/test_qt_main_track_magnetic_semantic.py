@@ -64,6 +64,8 @@ def _make_project_file(
     main_track: bool = True,
     linked: bool = False,
     extra_video_track: bool = False,
+    straddling_audio: bool = False,
+    overlay: bool = True,
     filename: str = "magnetic.movix.json",
 ) -> Path:
     fixture = _FIXTURES / "av_sync_preview_project.movix.json"
@@ -124,14 +126,26 @@ def _make_project_file(
             source_range=TimeRange(_seconds(0), _seconds(duration)),
             clip_id=clip_id,
         )
-    editor.insert_media_clip(
-        track_id="track-v2",
-        asset_id="sync-asset",
-        stream_id="video-stream-0",
-        at=_seconds(7),
-        source_range=TimeRange(_seconds(0), _seconds(2)),
-        clip_id="overlay-downstream",
-    )
+    if overlay:
+        editor.insert_media_clip(
+            track_id="track-v2",
+            asset_id="sync-asset",
+            stream_id="video-stream-0",
+            at=_seconds(7),
+            source_range=TimeRange(_seconds(0), _seconds(2)),
+            clip_id="overlay-downstream",
+        )
+    if straddling_audio:
+        # A companion-track item crossing the magnetic boundary cannot be
+        # displaced by the insert, so the drop must report its collision.
+        editor.insert_media_clip(
+            track_id="track-a1",
+            asset_id="sync-asset",
+            stream_id="audio-stream-1",
+            at=_seconds(6),
+            source_range=TimeRange(_seconds(0), _seconds(3)),
+            clip_id="straddling-audio",
+        )
     if main_track:
         editor.set_main_video_track("track-v1")
     path = tmp_path / filename
@@ -385,6 +399,84 @@ def test_semantic_magnetic_delete_compacts_main_and_sync_locked(
             observe=lambda: _starts(window, "track-v1"),
         )
         assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_delete_last_clip_clears_all_tracks_and_main_identity(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-017``/``TE-SC-040``: deleting the last Clip clears the Tracks.
+
+    While any Clip remains, the Tracks with content and unrelated empty Tracks
+    stay; the delete that leaves no Clip at all removes every Track and the
+    main video Track identity in one history entry. Undo restores them and
+    Redo clears again.
+    """
+
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path, overlay=False)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+        assert timeline.track_count() == 3
+
+        for clip_id in ("clip-a", "clip-b"):
+            timeline.select_clip(clip_id)
+            timeline.press_delete_key()
+            workspace.wait_for(
+                lambda c=clip_id: c not in _starts(window, "track-v1"),
+                description=f"magnetic delete removes {clip_id}",
+                observe=lambda: _starts(window, "track-v1"),
+            )
+        # A Clip remains, so every Track is kept.
+        assert len(_starts(window, "track-v1")) == 1
+        assert timeline.track_count() == 3
+        assert (
+            session.observe().project.sequence.main_video_track_id == "track-v1"
+        )
+
+        timeline.select_clip("clip-c")
+        timeline.press_delete_key()
+        workspace.wait_for(
+            lambda: timeline.track_count() == 0,
+            description="deleting the last Clip clears every Track",
+            observe=timeline.track_count,
+        )
+        state = session.observe()
+        assert state.project.timeline.tracks == ()
+        assert state.project.sequence.main_video_track_id is None
+        assert len(timeline.rendered_card_keys()) == 0
+        # One history entry for the single delete that cleared the Tracks.
+        assert state.editing.history.next_undo is not None
+
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: timeline.track_count() == 3,
+            description="undo restores the cleared Tracks",
+            observe=timeline.track_count,
+        )
+        restored = session.observe().project
+        assert [track.id for track in restored.timeline.tracks] == [
+            "track-v1",
+            "track-v2",
+            "track-a1",
+        ]
+        assert restored.sequence.main_video_track_id == "track-v1"
+        assert list(_starts(window, "track-v1")) == ["clip-c"]
+
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: timeline.track_count() == 0,
+            description="redo clears the Tracks again",
+            observe=timeline.track_count,
+        )
+        assert session.observe().project.timeline.tracks == ()
+        assert session.observe().project.sequence.main_video_track_id is None
     finally:
         _dispose(window, qt_application)
 

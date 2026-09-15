@@ -576,6 +576,7 @@ class _TimelineQuickAdapter(QWidget):
         self._snap_inverted = False
         self._magnetic_enabled = True
         self._magnetic_snap: object | None = None
+        self._media_drop_time: object | None = None
         self._snap_feedback: _TimelineSnapProposal | None = None
         self._resume_viewport_sync_pending = False
         self._initial_framing_pending = True
@@ -749,6 +750,20 @@ class _TimelineQuickAdapter(QWidget):
         if callback is not None and not callable(callback):
             raise TypeError("callback must be callable or None")
         self._magnetic_snap = callback
+
+    def set_media_drop_time(self, callback: object | None) -> None:
+        """Install the single app-owned Media Panel drop-time resolver.
+
+        ``callback(raw_time) -> Time`` resolves the exact placement time for a
+        direct Add, including the empty-Timeline start and the auto main-Track
+        sequential append (``TE-REQ-113``). The adapter never re-derives main
+        content EOS, durations or gaps itself; the same callable decides the
+        ghost and the committed placement.
+        """
+
+        if callback is not None and not callable(callback):
+            raise TypeError("callback must be callable or None")
+        self._media_drop_time = callback
 
     @property
     def _applied_viewport_visual(self) -> _TimelineViewportVisual | None:
@@ -1544,6 +1559,7 @@ class _TimelineQuickAdapter(QWidget):
                 projection,
                 window_x,
                 window_y,
+                size.height(),
             )
         track_id = self._target_track_at(window_position, envelope)
         if track_id is None:
@@ -1566,9 +1582,9 @@ class _TimelineQuickAdapter(QWidget):
         if (
             self._magnetic_enabled
             and track.is_main_track
-            and callable(self._magnetic_snap)
+            and callable(self._media_drop_time)
         ):
-            at = self._magnetic_snap(at)
+            at = self._media_drop_time(at)
         valid, blocker = self._media_drop_legality(
             context,
             track,
@@ -1596,6 +1612,7 @@ class _TimelineQuickAdapter(QWidget):
         window_y: Fraction,
     ) -> _MediaDropPlacement | None:
         """Resolve a drop on the canvas of a Project with no Tracks.
+        window_height: int,
 
         ``TE-REQ-052A`` empty-Timeline exception and ``TE-SC-031``: the accept
         region is the real Timeline editing canvas below the ruler, so the time
@@ -1630,8 +1647,17 @@ class _TimelineQuickAdapter(QWidget):
             asset_id=context.asset_id,
             track_id=None,
             track_kind=lane_kind,
+        if callable(self._media_drop_time):
+            # The app rule fixes an empty-Timeline drop at exact ``0`` and
+            # owns every other placement time; the ghost must show it too.
+            at = self._media_drop_time(at)
             at=at,
-            track_y=ruler_bottom,
+            track_y=self._free_empty_timeline_scene_y(
+                envelope,
+                window_y,
+                window_height,
+                _EMPTY_TIMELINE_LANE_HEIGHT,
+            ),
             track_height=_EMPTY_TIMELINE_LANE_HEIGHT,
             valid=blocker is None,
             blocker_code=blocker,
@@ -1645,6 +1671,29 @@ class _TimelineQuickAdapter(QWidget):
         envelope: _TimelineRenderEnvelope,
         at: Time,
         projection: object,
+    @staticmethod
+    def _free_empty_timeline_scene_y(
+        envelope: _TimelineRenderEnvelope,
+        window_y: Fraction,
+        window_height: int,
+        lane_height: Fraction,
+    ) -> Fraction:
+        """Free pointer-following scene y for the empty-Timeline ghost.
+
+        The value is in the same scene coordinates as a real Track's
+        ``geometry.y`` (the QML ghost subtracts the ruler height), so the same
+        ghost item renders both regions. It is clamped to the visible editing
+        canvas: never above the ruler and never below the canvas bottom, so the
+        preview never floats over the ruler or outside the Timeline.
+        """
+
+        ruler_bottom = envelope.snapshot.ruler.geometry.height
+        scroll_y = envelope.viewport_visual.pixel_scroll_y
+        scene_y = window_y + scroll_y
+        canvas_bottom = scroll_y + Fraction(max(0, window_height))
+        lowest = max(ruler_bottom, canvas_bottom - lane_height)
+        return min(max(scene_y, ruler_bottom), lowest)
+
     ) -> tuple[bool, TargetPatchBlockerCode | None]:
         """Project honest hover legality; the owner still decides the commit."""
 

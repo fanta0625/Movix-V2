@@ -232,11 +232,16 @@ def test_subtitle_only_timeline_never_offers_an_auto_create_ghost(
         _dispose(window, qt_application)
 
 
-def test_drop_on_empty_timeline_creates_tracks_and_places_at_non_zero_time(
+def test_drop_on_empty_timeline_creates_tracks_and_places_at_zero(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """``TE-REQ-052A``: an empty Timeline drop creates the Tracks atomically."""
+    """``TE-REQ-052A``/``TE-REQ-113``: an empty Timeline drop starts at ``0``.
+
+    The first Media Panel Video (or linked A/V) material in an empty Timeline
+    always starts at exact ``Time.zero()`` regardless of the pointer's
+    horizontal position, and creates the Tracks atomically.
+    """
 
     project_file = _empty_timeline_project(tmp_path)
     window = WorkspaceWindow()
@@ -254,7 +259,7 @@ def test_drop_on_empty_timeline_creates_tracks_and_places_at_non_zero_time(
         assert ghost.get("active") is True
         assert ghost.get("valid") is True
         projection = timeline.root._render_owner.projection
-        assert int(ghost["x"]) == 3 * projection._pixels_per_second
+        assert int(ghost["x"]) == 0
         # The ghost promises the created Tracks; nothing is mutated yet.
         assert "V1" in str(ghost.get("label"))
         assert "A1" in str(ghost.get("label"))
@@ -279,8 +284,8 @@ def test_drop_on_empty_timeline_creates_tracks_and_places_at_non_zero_time(
         video_items = tuple(tracks[0].items)
         audio_items = tuple(tracks[1].items)
         assert len(video_items) == 1 and len(audio_items) == 1
-        assert video_items[0].timeline_range.start == Time.seconds(3)
-        assert audio_items[0].timeline_range.start == Time.seconds(3)
+        assert video_items[0].timeline_range.start == Time.zero()
+        assert audio_items[0].timeline_range.start == Time.zero()
         assert (
             state.project.timeline.find_av_clip_link_for_clip(video_items[0].id)
             is not None
@@ -324,7 +329,7 @@ def test_drop_on_empty_timeline_creates_tracks_and_places_at_non_zero_time(
         assert [track.name for track in reopened.timeline.tracks] == ["V1", "A1"]
         reopened_video = tuple(reopened.timeline.tracks[0].items)
         assert len(reopened_video) == 1
-        assert reopened_video[0].timeline_range.start == Time.seconds(3)
+        assert reopened_video[0].timeline_range.start == Time.zero()
         assert (
             reopened.timeline.find_av_clip_link_for_clip(reopened_video[0].id)
             is not None
@@ -1509,7 +1514,7 @@ def test_drop_on_empty_timeline_creates_only_the_video_track_for_a_video_asset(
         tracks = _session(window).observe().project.timeline.tracks
         assert [track.kind for track in tracks] == [TrackKind.VIDEO]
         assert len(tracks[0].items) == 1
-        assert tracks[0].items[0].timeline_range.start == Time.seconds(1)
+        assert tracks[0].items[0].timeline_range.start == Time.zero()
     finally:
         _dispose(window, qt_application)
 
@@ -1545,7 +1550,7 @@ def test_drop_on_empty_timeline_creates_only_the_audio_track_for_an_audio_asset(
         )
         tracks = _session(window).observe().project.timeline.tracks
         assert [track.kind for track in tracks] == [TrackKind.AUDIO]
-        assert tracks[0].items[0].timeline_range.start == Time.seconds(4)
+        assert tracks[0].items[0].timeline_range.start == Time.zero()
     finally:
         _dispose(window, qt_application)
 
@@ -1599,9 +1604,12 @@ def test_second_drop_reuses_existing_tracks_without_creating_more(
         )
         tracks = _session(window).observe().project.timeline.tracks
         assert [track.name for track in tracks] == ["V1"]
-        first_end = tracks[0].items[0].timeline_range.end
+        first_clip = tracks[0].items[0]
+        assert first_clip.timeline_range.start == Time.zero()
+        first_end = first_clip.timeline_range.end
 
-        # The second drop targets the now-visible Track, never auto-creates again.
+        # The second drop targets the now-visible Track, never auto-creates
+        # again, and appends at the main content EOS (``TE-REQ-113``).
         second_time = first_end + Time.seconds(1)
         second = timeline.lane_global_point(0, second_time)
         media.drag_asset_over(asset_id, (second,))
@@ -1779,6 +1787,104 @@ def test_empty_timeline_unprovable_range_shows_an_invalid_ghost(
         )
 
         target = timeline.canvas_global_point(Time.seconds(2))
+        starts = sorted(
+            item.timeline_range.start for item in tracks[0].items
+        )
+        assert starts[0] == Time.zero()
+        assert starts[1] == first_end
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_empty_timeline_sequential_drops_append_at_main_content_end(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-113``: later drops append at the main content EOS.
+
+    Once the first empty-Timeline drop has auto-created and designated the
+    main video Track, the pointer's horizontal position no longer creates a
+    gap: every following Media Panel drop lands immediately after the main
+    Track's last Clip, and its linked companion shares that program range.
+    """
+
+    project_file = _empty_timeline_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+
+        first = timeline.canvas_global_point(Time.seconds(1))
+        media.drag_asset_to(asset_id, first)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="first empty-Timeline drop committed",
+        )
+        session = _session(window)
+        tracks = session.observe().project.timeline.tracks
+        assert [track.name for track in tracks] == ["V1", "A1"]
+        duration = tracks[0].items[0].timeline_range.duration
+        first_end = tracks[0].items[0].timeline_range.end
+        projection = timeline.root._render_owner.projection
+
+        # Second drop: pointer inside the first Clip, still appends at EOS.
+        second = timeline.lane_global_point(0, Time.seconds(1))
+        media.drag_asset_over(asset_id, (second,))
+        second_ghost = timeline.placement_ghost()
+        assert second_ghost.get("valid") is True, second_ghost
+        assert int(second_ghost["x"]) == int(
+            first_end.to_fraction() * projection._pixels_per_second
+        )
+        media.release_asset_drag(second)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 2,
+            description="second sequential drop committed",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 2
+        tracks = state.project.timeline.tracks
+        assert [track.name for track in tracks] == ["V1", "A1"]
+        assert len(tracks[0].items) == 2 and len(tracks[1].items) == 2
+        starts = sorted(item.timeline_range.start for item in tracks[0].items)
+        assert starts == [Time.zero(), first_end]
+        audio_starts = sorted(item.timeline_range.start for item in tracks[1].items)
+        assert audio_starts == [Time.zero(), first_end]
+        second_end = first_end + duration
+
+        # Third drop from a different (inside-Clip) pointer position appends
+        # again at the new content EOS.
+        third = timeline.lane_global_point(0, Time.seconds(1))
+        media.drag_asset_over(asset_id, (third,))
+        third_ghost = timeline.placement_ghost()
+        assert third_ghost.get("valid") is True, third_ghost
+        assert int(third_ghost["x"]) == int(
+            second_end.to_fraction() * projection._pixels_per_second
+        )
+        media.release_asset_drag(third)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 3,
+            description="third sequential drop committed",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 3
+        tracks = state.project.timeline.tracks
+        assert [track.name for track in tracks] == ["V1", "A1"]
+        starts = sorted(item.timeline_range.start for item in tracks[0].items)
+        assert starts == [Time.zero(), first_end, second_end]
+
+        # One Undo removes only the last appended Clip.
+        timeline.click_undo()
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 2,
+            description="undo removes the last appended Clip",
+        )
+        assert len(session.observe().project.timeline.tracks) == 2
         media.drag_asset_over(asset_id, (target,))
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True

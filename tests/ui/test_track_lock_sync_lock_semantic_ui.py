@@ -318,9 +318,9 @@ def test_semantic_track_lock_blocks_clip_delete_and_locked_track_removal(
         timeline.select_clip("clip-v1")
         timeline.press_delete_key()
         workspace.wait_for(
-            lambda: _track(session, "track-v1").items == (),
-            description="clip to be deleted from the unlocked track",
-            observe=lambda: _track(session, "track-v1").items,
+            lambda: session.observe().project.timeline.tracks == (),
+            description="last clip deleted and its empty track cleared",
+            observe=lambda: session.observe().project.timeline.tracks,
         )
         assert session.observe().editing.history.entry_count == entry_count + 2
     finally:
@@ -483,11 +483,10 @@ def test_semantic_linked_audio_companion_lock_controls_and_tooltips(
         timeline.select_clip("clip-v1")
         timeline.press_delete_key()
         workspace.wait_for(
-            lambda: len(_track(session, "track-v1").items) == 0,
-            description="clip-v1 to be deleted after audio companion unlocked",
-            observe=lambda: len(_track(session, "track-v1").items),
+            lambda: session.observe().project.timeline.tracks == (),
+            description="linked pair deleted and empty tracks cleared",
+            observe=lambda: session.observe().project.timeline.tracks,
         )
-        assert len(_track(session, "track-a1").items) == 0
         assert session.observe().editing.history.entry_count == 3
         assert session.observe().editing.history.cursor == 3
 
@@ -733,9 +732,9 @@ def test_semantic_topology_one_multi_companion_audio_tracks(
         timeline.select_clip("clip-v2")
         timeline.press_delete_key()
         workspace.wait_for(
-            lambda: len(_track(session, "track-v1").items) == 0,
-            description="clip-v2 to be deleted after A2 unlocked",
-            observe=lambda: len(_track(session, "track-v1").items),
+            lambda: session.observe().project.timeline.tracks == (),
+            description="last clip deleted after A2 unlocked",
+            observe=lambda: session.observe().project.timeline.tracks,
         )
     finally:
         _dispose(window, qt_application)

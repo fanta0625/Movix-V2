@@ -1487,8 +1487,28 @@ def _build_project_mutation_transaction(
                 family_order.append("graph")
             _apply_graph_operation(working, operation)
 
+    # ``TE-REQ-017`` empty-Project cleanup: a confirmed Clip delete that leaves
+    # the Project with no Clip at all clears every now-empty Track and the main
+    # video Track identity in the same transaction. This is not a second delete
+    # owner: it extends the one transaction this delete already builds, and it
+    # never runs while any Clip remains or for non-delete requests.
+    clear_tracks_candidate: _TargetProject | None = None
+    if (
+        track_structure_candidate is None
+        and candidate.timeline.tracks
+        and _request_deletes_clips(request.operations)
+        and not _timeline_has_clips(working.timeline)
+    ):
+        clear_tracks_candidate = clone_target_project(working)
+        working._replace_main_video_track(None)
+        clear_editor = working.edit_timeline(working.timeline.id)
+        for clear_track in tuple(working.timeline.tracks):
+            clear_editor.remove_track(clear_track.id)
+
     if track_structure_candidate is not None:
         graph_change = _graph_change(track_structure_candidate, working)
+    elif clear_tracks_candidate is not None:
+        graph_change = _graph_change(candidate, clear_tracks_candidate)
     elif isinstance(request.operations[0], ReorderTrackEdit):
         graph_change = _track_order_change(candidate, working)
     elif isinstance(request.operations[0], (AddTrackEdit, RemoveTrackEdit)):
@@ -1554,6 +1574,24 @@ def _build_project_mutation_transaction(
             if (change := changes_by_family[family]) is not None
         )
         changes = ProjectChangeSet(tuple(ordered_changes))
+    elif clear_tracks_candidate is not None:
+        # Application order is graph -> main_track -> structure: forward the
+        # Clips leave first so every Track is empty before it is removed, and
+        # Undo restores the Tracks and their identity before the Clips.
+        structure_change = _track_structure_change(
+            clear_tracks_candidate, working
+        )
+        changes = ProjectChangeSet(
+            tuple(
+                change
+                for change in (
+                    graph_change,
+                    main_track_change,
+                    structure_change,
+                )
+                if change is not None
+            )
+        )
     else:
         ordered_families = list(family_order)
         if "main_track" not in ordered_families:
@@ -2392,6 +2430,22 @@ def _ensure_tracks_unlocked(
                     "track_id": track.id,
                 },
             )
+
+
+def _request_deletes_clips(
+    operations: tuple[ProjectEditOperation, ...],
+) -> bool:
+    """Whether one request removes at least one Clip."""
+
+    return any(
+        isinstance(operation, DeleteClipEdit) for operation in operations
+    )
+
+
+def _timeline_has_clips(timeline: _TargetTimeline) -> bool:
+    """Whether any Track still holds an item (Clip, Text Clip or other)."""
+
+    return any(track.items for track in timeline.tracks)
 
 
 def _graph_change(

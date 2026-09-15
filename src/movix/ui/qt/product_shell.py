@@ -112,7 +112,7 @@ from movix.app.playback_exclusion import (
     PlaybackTargetKind,
 )
 from movix.app.media_removal import evaluate_media_asset_removal
-from movix.app.magnetic import magnetic_boundary
+from movix.app.magnetic import magnetic_boundary, media_drop_time
 from movix.core import (
     AudioStream,
     FrameRate,
@@ -427,6 +427,12 @@ class _TabRuntime:
     drag_binding: _WorkspaceTimelineDragBinding | None = None
     viewport_acceptance_open: bool = False
 
+    # ``TE-REQ-113`` per-tab session-only sequential-append context: the id of
+    # the main video Track an empty-Timeline Media Panel drop created. While it
+    # still matches the Sequence main video Track, Media Panel drops append at
+    # the main Track content EOS. It is never persisted and never a Project,
+    # history, dirty or revision change.
+    sequential_append_main_track_id: str | None = None
 
 @dataclass(slots=True)
 class _MediaDropGestureState:
@@ -2361,7 +2367,12 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         timeline.set_magnetic_snap(
-            lambda raw, owned=runtime: self._magnetic_drop_time(
+            lambda raw, owned=runtime: self._magnetic_boundary_time(
+                owned, None, raw
+            )
+        )
+        timeline.set_media_drop_time(
+            lambda raw, owned=runtime: self._media_drop_time(
                 owned, None, raw
             )
         )
@@ -4707,7 +4718,22 @@ class WorkspaceWindow(QMainWindow):
             8_000,
         )
 
-    def _magnetic_drop_time(
+    def _session_project(
+        self,
+        runtime: _TabRuntime,
+    ) -> object | None:
+        """Return the current tab's committed Project, or ``None`` when stale."""
+
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            )
+        except (RuntimeError, ValueError):
+            return None
+        return session.observe().project
+
+    def _magnetic_boundary_time(
         self,
         runtime: _TabRuntime,
         target_track_id: str | None,
@@ -4716,9 +4742,10 @@ class WorkspaceWindow(QMainWindow):
         """Resolve the app-owned magnetic main-Track insertion boundary.
 
         ``target_track_id=None`` means the caller already resolved that the
-        lane is the main video Track (the QML placement ghost path). Otherwise
-        the raw drop time only magnetizes when the target really is the main
-        video Track and the tab's session toggle is on.
+        lane is the main video Track. Otherwise the raw time only magnetizes
+        when the target really is the main video Track and the tab's session
+        toggle is on. This is the ``TE-REQ-102`` nearest-boundary rule used by
+        main-Track Move gestures; Media Panel drops use ``_media_drop_time``.
         """
 
         if not isinstance(raw, Time):
@@ -4766,7 +4793,7 @@ class WorkspaceWindow(QMainWindow):
             return None
         if not isinstance(at, Time) or at < Time.zero():
             return None
-        at = self._magnetic_drop_time(runtime, target_track_id, at)
+        at = self._media_drop_time(runtime, target_track_id, at)
         source_runtime = runtime.source_runtime
         tab = next(
             (
@@ -4838,6 +4865,47 @@ class WorkspaceWindow(QMainWindow):
                 item
                 for item in self._workspace.observe().tabs
                 if item.tab_id == runtime.tab_id
+    def _media_drop_time(
+        self,
+        runtime: _TabRuntime,
+        target_track_id: str | None,
+        raw: Time,
+    ) -> Time:
+        """Resolve the single app-owned Media Panel direct-Add time.
+
+        ``TE-REQ-113``: an empty Timeline starts at exact ``0``; once the
+        empty-Timeline drop has auto-created and designated the main video
+        Track, the next drops in that tab's sequential-append context snap to
+        the main Track content EOS instead of the pointer's horizontal
+        position. Any other lane, an existing main Track designated by the
+        user, or magnetic off keeps the existing ``TE-REQ-102`` rule. The
+        computation lives in :func:`movix.app.magnetic.media_drop_time`, and
+        the placement ghost and the committed drop both call this method.
+        """
+
+        if not isinstance(raw, Time):
+            return raw
+        project = self._session_project(runtime)
+        if project is None:
+            return raw
+        main_track_id = project.sequence.main_video_track_id
+        if target_track_id is not None and target_track_id != main_track_id:
+            return raw
+        sequential_append = (
+            main_track_id is not None
+            and runtime.sequential_append_main_track_id == main_track_id
+        )
+        try:
+            return media_drop_time(
+                timeline=project.timeline,
+                main_track_id=main_track_id,
+                at=raw,
+                magnetic=runtime.timeline.magnetic_enabled,
+                sequential_append=sequential_append,
+            )
+        except (ValueError, TypeError):
+            return raw
+
             ),
             None,
         )
@@ -5089,6 +5157,11 @@ class WorkspaceWindow(QMainWindow):
         tab = self._track_header_tab(runtime)
         if tab is None:
             return None
+            if plan.new_tracks and plan.video_track_id is not None:
+                # ``TE-REQ-113``: the empty-Timeline drop just auto-created and
+                # designated the main video Track, so this tab now has the
+                # sequential-append context for that main Track.
+                runtime.sequential_append_main_track_id = plan.video_track_id
         target = self._target_for_tab(tab)
         target_snapshot = self._command_router.snapshot_for(
             tab_id=target.tab_id,

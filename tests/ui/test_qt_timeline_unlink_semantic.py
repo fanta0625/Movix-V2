@@ -440,8 +440,9 @@ def test_semantic_unlink_undo_then_edit_acts_on_the_composite_card(
         after = session.observe()
         timeline_after = after.project.timeline
         assert timeline_after.av_clip_links == ()
-        assert timeline_after.get_track("v1").items == ()
-        assert timeline_after.get_track("a1").items == ()
+        # ``TE-REQ-017``: deleting the last Clips also clears the now-empty
+        # Tracks in the same transaction.
+        assert timeline_after.tracks == ()
         assert (
             after.editing.history.cursor
             == before.editing.history.cursor + 1
