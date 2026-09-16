@@ -180,7 +180,7 @@ def test_formal_workspace_import_action_submits_review_confirmation(
     )
 
     class _FakeReviewDialog:
-        def __init__(self, paths, project, parent) -> None:
+        def __init__(self, paths, project, parent, **kwargs) -> None:
             assert tuple(paths) == (media_path.resolve(),)
             assert project.assets == ()
             self.confirmation = confirmation
@@ -210,6 +210,231 @@ def test_formal_workspace_import_action_submits_review_confirmation(
         assert project is not None
         assert tuple(asset.id for asset in project.assets) == ("entry-asset",)
         assert "Imported 1 media file" in window.statusBar().currentMessage()
+    finally:
+        _dispose_window(window)
+
+
+def _run_auto_confirmed_import(
+    window,
+    monkeypatch: pytest.MonkeyPatch,
+    media_path: Path,
+) -> object | None:
+    """Run the real Import path, auto-confirming the real review dialog."""
+
+    class _AutoConfirmDialog(MediaImportReviewDialog):
+        def exec(self):
+            def drive() -> None:
+                if any(
+                    item.status.value == "checking"
+                    for item in self._items
+                ):
+                    QTimer.singleShot(20, drive)
+                    return
+
+                def confirm_summary() -> None:
+                    assert self._summary_dialog is not None
+                    self._summary_dialog._confirm_button.click()
+
+                QTimer.singleShot(0, confirm_summary)
+                self._commit.click()
+
+            QTimer.singleShot(0, drive)
+            return super().exec()
+
+    monkeypatch.setattr(
+        product_shell,
+        "MediaImportReviewDialog",
+        _AutoConfirmDialog,
+    )
+    monkeypatch.setattr(
+        product_shell.QFileDialog,
+        "getOpenFileNames",
+        staticmethod(lambda *args, **kwargs: ([str(media_path)], "")),
+    )
+    return window._import_media()
+
+
+def test_consecutive_formal_imports_keep_every_asset_card_visible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Importing A then B from a new project must show both real cards.
+
+    The second Asset is created while the Media Panel already shows the first,
+    so a card that is never shown would stay hidden and the Asset would look
+    missing even though the Project transaction committed.
+    """
+
+    from PySide6.QtWidgets import QWidget
+
+    from tests.media.support import make_probe
+
+    probe = make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: probe,
+    )
+    alpha = tmp_path / "alpha.mp4"
+    beta = tmp_path / "beta.mp4"
+    alpha.write_bytes(b"alpha-media")
+    beta.write_bytes(b"beta-media")
+    lock = tmp_path / "consecutive.movix"
+
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_440, 900)
+    window.show()
+    window.workspace.new_project(
+        NewWorkspaceProjectRequest(
+            "Consecutive Import Project",
+            "Program",
+            "Timeline",
+            lock.resolve(),
+            False,
+            ProgramSettings(
+                FrameRate(30, 1),
+                ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+            ),
+            window.workspace.observe().workspace_revision,
+        )
+    )
+    window._sync_from_workspace()
+    _app().processEvents()
+
+    def panel() -> object:
+        page = window._tabs.currentWidget()
+        widget = page.findChild(QWidget, "movix-media-panel")
+        assert widget is not None
+        return widget
+
+    def project() -> object:
+        target = window.workspace.observe().tabs[0]
+        return window.workspace.get_project_session(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+        ).observe().project
+
+    try:
+        for index, media_path in ((0, alpha), (1, beta)):
+            result = _run_auto_confirmed_import(
+                window,
+                monkeypatch,
+                media_path,
+            )
+            assert result is not None
+            assert result.status is CommandResultStatus.EXECUTED
+            _app().processEvents()
+
+            assets = tuple(asset.id for asset in project().assets)
+            assert len(assets) == index + 1
+            panel_view = panel()
+            assert tuple(
+                projection.asset_id
+                for projection in panel_view.projections
+            ) == assets
+            for asset_id in assets:
+                card = panel_view.asset_view.card(asset_id)
+                assert card is not None
+                assert card.isVisible()
+                assert not card.isHidden()
+
+        panel_view = panel()
+        bar = panel_view.asset_view.verticalScrollBar()
+        if bar.maximum() > 0:
+            bar.setValue(bar.maximum())
+            _app().processEvents()
+        assert panel_view.asset_view.viewport().rect().intersects(
+            panel_view.asset_view.card(assets[-1]).geometry()
+        )
+        assert not panel_view.asset_view.card(assets[-1]).isHidden()
+    finally:
+        _dispose_window(window)
+
+
+def test_workspace_reports_the_real_import_commit_outcome(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The review dialog must not claim a commit it cannot observe.
+
+    The dialog reports that the user confirmed the review; only the Workspace
+    reports the committed/discarded outcome after the Router has run.
+    """
+
+    from tests.media.support import make_probe
+
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: make_probe(
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN
+        ),
+    )
+    alpha = tmp_path / "alpha.mp4"
+    alpha.write_bytes(b"alpha-media")
+    beta = tmp_path / "beta.mp4"
+    beta.write_bytes(b"beta-media")
+
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_440, 900)
+    window.workspace.new_project(
+        NewWorkspaceProjectRequest(
+            "Import Outcome Project",
+            "Program",
+            "Timeline",
+            (tmp_path / "outcome.movix").resolve(),
+            False,
+            ProgramSettings(
+                FrameRate(30, 1),
+                ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+            ),
+            window.workspace.observe().workspace_revision,
+        )
+    )
+    window._sync_from_workspace()
+    _app().processEvents()
+    recorder = _RecordingDiagnosticsObserver()
+    window._diagnostics_observer = recorder
+    try:
+        result = _run_auto_confirmed_import(window, monkeypatch, alpha)
+        assert result is not None
+        assert result.status is CommandResultStatus.EXECUTED
+        review = [
+            call
+            for call in recorder.calls
+            if call["code"] == "media_import_review_confirmed"
+        ]
+        assert len(review) == 1
+        assert review[0]["origin"] == "media_import_review_dialog"
+        committed = [
+            call
+            for call in recorder.calls
+            if call["code"] == "media_import_committed"
+        ]
+        assert len(committed) == 1
+        assert committed[0]["origin"] == "workspace_media_import"
+
+        # A captured review that the Workspace discards never claims a commit.
+        recorder.calls.clear()
+        monkeypatch.setattr(
+            product_shell,
+            "_same_import_target_revision",
+            lambda first, second: False,
+        )
+        discarded = _run_auto_confirmed_import(window, monkeypatch, beta)
+        assert discarded is None
+        assert any(
+            call["code"] == "media_import_discarded"
+            for call in recorder.calls
+        )
+        assert not any(
+            call["code"] == "media_import_committed"
+            for call in recorder.calls
+        )
     finally:
         _dispose_window(window)
 
@@ -508,6 +733,408 @@ def test_review_rechecks_changed_file_and_waits_for_cancellation(
         cancelled.close()
 
 
+class _RecordingDiagnosticsObserver:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def _observe_media_import_review(self, **fields: object) -> bool:
+        self.calls.append(fields)
+        return True
+
+
+def _show_observed_dialog(
+    path: Path,
+    observer: _RecordingDiagnosticsObserver,
+) -> MediaImportReviewDialog:
+    dialog = MediaImportReviewDialog(
+        (path,),
+        _project(),
+        diagnostics_observer=observer,
+    )
+    dialog.show()
+    return dialog
+
+
+@pytest.mark.parametrize(
+    ("code", "expected_text"),
+    (
+        ("media_open_failed", "could not be opened"),
+        ("media_decode_failed", "decoding failed"),
+        ("media_has_no_supported_streams", "No supported"),
+        ("unsupported_display_transform", "display transform is unsupported"),
+        ("media_dependency_missing", "Media support is unavailable"),
+        ("media_file_missing", "not found"),
+        ("media_file_unavailable", "unavailable"),
+        ("media_access_denied", "cannot be read"),
+    ),
+)
+def test_review_reports_typed_failure_code_consistent_with_ui_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+    expected_text: str,
+) -> None:
+    path = tmp_path / f"{code}.mp4"
+    path.write_bytes(b"media")
+
+    def failing_probe(*args, **kwargs):
+        raise MediaError(
+            code,
+            r"raw backend detail at C:\Users\alice\private\secret.mp4",
+            container_stream_index=2,
+            details=(("reason", "stable"),),
+        )
+
+    monkeypatch.setattr(review_module, "probe_local_media", failing_probe)
+    observer = _RecordingDiagnosticsObserver()
+    dialog = _show_observed_dialog(path, observer)
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        item = dialog._items[0]
+        assert item.error is not None and item.error.code == code
+        calls = [call for call in observer.calls if call["code"] == code]
+        assert len(calls) == 1
+        call = calls[0]
+        assert call["source"] == "media_import"
+        assert call["category"] == "media_import_review"
+        assert call["origin"] == "media_import_review_dialog"
+        assert call["review_id"] == dialog._review_id
+        assert call["item_id"] == item.asset_id
+        assert call["late_discarded"] is False
+        assert expected_text in dialog._item_summary(item)
+        assert "raw backend detail" not in dialog._item_summary(item)
+    finally:
+        dialog.close()
+
+
+def test_review_reports_success_and_confirmation_completion_events(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "success.mp4"
+    path.write_bytes(b"media")
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: make_probe(
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN
+        ),
+    )
+    observer = _RecordingDiagnosticsObserver()
+    dialog = _show_observed_dialog(path, observer)
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        assert dialog._items[0].status.value == "success"
+        assert any(
+            call["code"] == "media_probe_succeeded"
+            and call["late_discarded"] is False
+            for call in observer.calls
+        )
+        _confirm_review(dialog)
+        _wait_until(lambda: not dialog.isVisible())
+        assert dialog.confirmation is not None
+        confirmed = [
+            call
+            for call in observer.calls
+            if call["code"] == "media_import_review_confirmed"
+        ]
+        assert len(confirmed) == 1
+        assert confirmed[0]["review_id"] == dialog._review_id
+        assert confirmed[0]["item_id"] == dialog._items[0].asset_id
+    finally:
+        dialog.close()
+
+
+def test_review_cancel_reports_cancelled_observation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = Event()
+
+    def blocking_probe(*args, **kwargs):
+        started.set()
+        cancel_event = kwargs["cancel_event"]
+        while not cancel_event.is_set():
+            cancel_event.wait(0.01)
+        return make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+
+    monkeypatch.setattr(review_module, "probe_local_media", blocking_probe)
+    path = tmp_path / "cancelled.mp4"
+    path.write_bytes(b"media")
+    observer = _RecordingDiagnosticsObserver()
+    dialog = _show_observed_dialog(path, observer)
+    try:
+        _wait_until(started.is_set)
+        dialog.reject()
+        _wait_until(lambda: not dialog.isVisible())
+        assert dialog.confirmation is None
+        assert any(
+            call["code"] == "media_probe_cancelled"
+            and call["late_discarded"] is False
+            for call in observer.calls
+        )
+    finally:
+        dialog.close()
+
+
+def test_media_import_diagnostic_codes_cover_every_ui_failure_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "ui-text.mp4"
+    path.write_bytes(b"media")
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: make_probe(
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN
+        ),
+    )
+    dialog = _show_dialog(path)
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        fallback = "Media checking failed; retry or choose another file"
+        success_only = {
+            "media_probe_succeeded",
+            "media_probe_cancelled",
+            "media_import_review_confirmed",
+            "media_import_committed",
+            "media_import_discarded",
+        }
+        checked = review_module._MEDIA_IMPORT_DIAGNOSTIC_CODES - success_only
+        assert checked
+        for code in sorted(checked):
+            text = dialog._error_text(review_module._ReviewError(code))
+            assert text and text != fallback, code
+    finally:
+        dialog.close()
+
+
+def test_review_reports_baseline_changed_duplicate_with_asset_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "baseline-changed.mp4"
+    path.write_bytes(b"original")
+    probe = make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+    existing = _review_asset(path, baseline=_baseline(path, probe))
+    path.write_bytes(b"changed")
+    monkeypatch.setattr(review_module, "probe_local_media", lambda *args, **kwargs: probe)
+    observer = _RecordingDiagnosticsObserver()
+    dialog = MediaImportReviewDialog(
+        (path,),
+        _project_with_asset(existing),
+        diagnostics_observer=observer,
+    )
+    dialog.show()
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        item = dialog._items[0]
+        assert item.status.value == "changed"
+        assert item.error is not None
+        assert item.error.code == "media_duplicate_changed"
+        calls = [
+            call
+            for call in observer.calls
+            if call["code"] == "media_duplicate_changed"
+        ]
+        assert len(calls) == 1
+        assert calls[0]["asset_id"] == existing.id
+        assert calls[0]["item_id"] == item.asset_id
+        assert "differs from the existing Asset" in dialog._error_text(item.error)
+    finally:
+        dialog.close()
+
+
+def test_review_forwards_typed_outcome_to_real_diagnostics_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.app._local_diagnostics as diagnostics_module
+
+    local_app_data = tmp_path / "local-app-data"
+    monkeypatch.setattr(
+        diagnostics_module,
+        "_resolve_local_app_data_root",
+        lambda: local_app_data,
+    )
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections: list[bytes] = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = diagnostics_module.create_local_diagnostics_runtime(
+        _terminal_capability=terminal
+    )
+    path = tmp_path / "real-failure.mp4"
+    path.write_bytes(b"media")
+
+    def failing_probe(*args, **kwargs):
+        raise MediaError(
+            "media_decode_failed",
+            r"raw backend detail at C:\Users\alice\private\secret.mp4",
+        )
+
+    monkeypatch.setattr(review_module, "probe_local_media", failing_probe)
+    dialog = MediaImportReviewDialog(
+        (path,),
+        _project(),
+        diagnostics_observer=runtime._workspace_observer(),
+    )
+    dialog.show()
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        debug = terminal.projections[-1].decode("ascii")
+        assert "source=media_import" in debug
+        assert "category=media_import_review" in debug
+        assert "code=media_decode_failed" in debug
+        assert "phase=probe" in debug
+        assert "reason=decode_failed" in debug
+        assert f"media-import-source file={path}" in debug
+        assert (
+            "media-import-chain index=1 relation=root exception=MediaError"
+            in debug
+        )
+        assert "raw backend detail" in debug
+        assert r"C:\Users\alice" in debug
+        assert "media-import-frame index=1" in debug
+        assert "test_qt_media_import_review.py" in debug
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        assert "media-import-source" not in file_text
+        assert "media-import-frame" not in file_text
+        assert "raw backend detail" not in file_text
+        assert r"C:\Users\alice" not in file_text
+    finally:
+        dialog.close()
+        runtime.close()
+
+
+def test_review_retired_late_probe_forwards_late_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from concurrent.futures import Future
+
+    path = tmp_path / "late.mp4"
+    path.write_bytes(b"media")
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: make_probe(
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN
+        ),
+    )
+    observer = _RecordingDiagnosticsObserver()
+    dialog = _show_observed_dialog(path, observer)
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        item = dialog._items[0]
+        item.retired = True
+        future: Future = Future()
+        future.set_result(
+            review_module._ProbeOutcome(
+                review_module._ReviewStatus.FAILED,
+                error=review_module._ReviewError("media_probe_failed"),
+            )
+        )
+        dialog._observe_retired_probe(item, future)
+        late = [call for call in observer.calls if call["late_discarded"]]
+        assert len(late) == 1
+        assert late[0]["code"] == "media_probe_failed"
+        assert late[0]["item_id"] == item.asset_id
+    finally:
+        dialog.close()
+
+
+def test_media_import_code_sets_match_runtime_and_entry() -> None:
+    import movix.app._local_diagnostics as diagnostics_module
+    import movix.application_entry as entry_module
+
+    ui_codes = set(review_module._MEDIA_IMPORT_DIAGNOSTIC_CODES)
+    runtime_rows = diagnostics_module._MEDIA_IMPORT_ROWS
+    entry_rows = entry_module._MEDIA_IMPORT_ROWS
+    assert ui_codes == set(runtime_rows)
+    assert set(runtime_rows) == {key.decode("ascii") for key in entry_rows}
+    for code, row in runtime_rows.items():
+        assert entry_rows[code.encode("ascii")] == tuple(
+            part.encode("ascii") for part in row
+        )
+
+
+@pytest.mark.parametrize("kind", ("corrupt", "missing"))
+def test_real_probe_failure_stack_stays_debug_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    pytest.importorskip("av")
+    import movix.app._local_diagnostics as diagnostics_module
+
+    monkeypatch.setattr(
+        diagnostics_module,
+        "_resolve_local_app_data_root",
+        lambda: tmp_path / "local-app-data",
+    )
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections: list[bytes] = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    if kind == "corrupt":
+        path = tmp_path / "corrupt.mp4"
+        path.write_bytes(b"\x00\x01\x02not a real mp4 container" * 16)
+    else:
+        path = tmp_path / "missing.mp4"
+
+    outcome = review_module._probe_path(path, Event())
+    assert outcome.status is review_module._ReviewStatus.FAILED
+    assert outcome.error is not None
+    assert outcome.exception is not None
+
+    terminal = _Terminal()
+    runtime = diagnostics_module.create_local_diagnostics_runtime(
+        _terminal_capability=terminal
+    )
+    observer = runtime._workspace_observer()
+    try:
+        assert observer._observe_media_import_review(
+            source="media_import",
+            category="media_import_review",
+            origin="media_import_review_dialog",
+            review_id="media-import-review-real",
+            item_id="asset-real",
+            asset_id=None,
+            code=outcome.error.code,
+            media_path=str(path),
+            container_stream_index=outcome.error.container_stream_index,
+            exception=outcome.exception,
+        )
+        debug = terminal.projections[-1].decode("ascii")
+        assert f"media-import-source file={path}" in debug
+        assert "media-import-chain index=1 relation=root exception=" in debug
+        assert "media-import-frame index=1" in debug
+        assert "media-import-frame index=2" in debug
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        assert str(path) not in file_text
+        assert "media-import-frame" not in file_text
+        assert "media-import-chain" not in file_text
+    finally:
+        runtime.close()
+
+
 def test_real_probe_accepts_missing_sample_aspect_ratio() -> None:
     pytest.importorskip("av")
     path = MEDIA_ROOT / "video_missing_sar.mp4"
@@ -516,6 +1143,7 @@ def test_real_probe_accepts_missing_sample_aspect_ratio() -> None:
 
     assert outcome.status is review_module._ReviewStatus.SUCCESS
     assert outcome.error is None
+    assert outcome.exception is None
     assert outcome.baseline is not None
     video = next(
         stream

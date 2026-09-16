@@ -616,6 +616,149 @@ def _is_fatal_projection(projection: bytes) -> bool:
     )
 
 
+def _is_media_import_projection(projection: bytes) -> bool:
+    """Accept only the closed, runtime-filtered Media Import Review family."""
+
+    if (
+        type(projection) is not bytes
+        or len(projection) > 8192
+        or not projection.endswith(b"\n")
+        or b"\r" in projection
+    ):
+        return False
+    lines = projection[:-1].split(b"\n")
+    if not 1 <= len(lines) <= 40 or any(
+        not line or any(byte < 32 or byte > 126 for byte in line)
+        for line in lines
+    ):
+        return False
+    header = lines[0].split(b" ")
+    if not header or header[0] != b"media-import":
+        return False
+    fields: dict[bytes, bytes] = {}
+    order: list[bytes] = []
+    for field in header[1:]:
+        key, separator, value = field.partition(b"=")
+        if not key or not separator or not value or key in fields:
+            return False
+        fields[key] = value
+        order.append(key)
+    if (
+        set(fields) != _MEDIA_IMPORT_REQUIRED_FIELDS
+        or tuple(order) != _MEDIA_IMPORT_HEADER_ORDER
+    ):
+        return False
+    if (
+        fields[b"source"] != b"media_import"
+        or fields[b"category"] != b"media_import_review"
+        or fields[b"origin"]
+        not in {b"media_import_review_dialog", b"workspace_media_import"}
+        or fields[b"late_discarded"] not in {b"true", b"false"}
+    ):
+        return False
+    if not _is_positive_decimal(fields[b"ordinal"]):
+        return False
+    if not _is_entry_identity(fields[b"run"], allow_sentinel=False):
+        return False
+    if not _is_entry_identity(fields[b"time"], allow_sentinel=False):
+        return False
+    for key in (b"review", b"item"):
+        if not _is_entry_identity(fields[key], allow_sentinel=False):
+            return False
+    if not _is_entry_identity(fields[b"asset"], allow_sentinel=True):
+        return False
+    if fields[b"stream"] != b"-" and not _is_nonnegative_decimal(
+        fields[b"stream"]
+    ):
+        return False
+    row = _MEDIA_IMPORT_ROWS.get(fields[b"code"])
+    if row is None or row != (
+        fields[b"phase"],
+        fields[b"reason"],
+        fields[b"lifecycle"],
+    ):
+        return False
+    return _is_media_import_body(lines[1:])
+
+
+def _is_media_import_body(lines: list[bytes]) -> bool:
+    """Accept only the ordered Debug body of the media import family."""
+
+    stage = 0
+    chain_index = 0
+    frame_index = 0
+    seen_truncation: set[bytes] = set()
+    for line in lines:
+        if line.startswith(b"truncated="):
+            reason = line.partition(b"=")[2]
+            if not reason or reason in seen_truncation:
+                return False
+            seen_truncation.add(reason)
+            stage = 3
+            continue
+        if line.startswith(b"media-import-source "):
+            if stage != 0:
+                return False
+            if not line[len(b"media-import-source ") :].startswith(b"file="):
+                return False
+            if not line.partition(b"file=")[2]:
+                return False
+            stage = 1
+            continue
+        if line.startswith(b"media-import-chain "):
+            if stage == 3 or chain_index >= 12:
+                return False
+            rest = line[len(b"media-import-chain ") :]
+            index, separator, rest = rest.partition(b" relation=")
+            if separator != b" relation=" or not index.startswith(b"index="):
+                return False
+            if not _is_positive_decimal(index[len(b"index=") :]):
+                return False
+            relation, separator, rest = rest.partition(b" exception=")
+            if separator != b" exception=" or relation not in {
+                b"root",
+                b"cause",
+                b"context",
+            }:
+                return False
+            exception, separator, message = rest.partition(b" message=")
+            if separator != b" message=" or not exception or not message:
+                return False
+            if chain_index == 0 and relation != b"root":
+                return False
+            chain_index += 1
+            if int(index[len(b"index=") :]) != chain_index:
+                return False
+            stage = 2
+            continue
+        if line.startswith(b"media-import-frame "):
+            if stage == 3 or frame_index >= 12:
+                return False
+            rest = line[len(b"media-import-frame ") :]
+            index, separator, rest = rest.partition(b" file=")
+            if separator != b" file=" or not index.startswith(b"index="):
+                return False
+            if not _is_positive_decimal(index[len(b"index=") :]):
+                return False
+            filename, separator, rest = rest.rpartition(b" function=")
+            if separator != b" function=" or not filename:
+                return False
+            function, separator, line_number = rest.rpartition(b" line=")
+            if (
+                separator != b" line="
+                or not function
+                or not line_number.isdigit()
+            ):
+                return False
+            frame_index += 1
+            if int(index[len(b"index=") :]) != frame_index:
+                return False
+            stage = 2
+            continue
+        return False
+    return True
+
+
 def _is_media_drop_at(value: bytes) -> bool:
     if value == b"-":
         return True
@@ -705,7 +848,6 @@ def _is_media_drop_projection(projection: bytes) -> bool:
         if not line.startswith(b"truncated=") or not line.partition(b"=")[2]:
             return False
     return True
-
 
 
 def _is_media_projection(projection: bytes) -> bool:
@@ -1499,8 +1641,109 @@ _TIMELINE_RENDERER_FAILURE_CODES = {
     b"projection_apply",
 }
 
+_MEDIA_IMPORT_REQUIRED_FIELDS = {
+    b"run",
+    b"ordinal",
+    b"time",
+    b"source",
+    b"category",
+    b"phase",
+    b"lifecycle",
+    b"late_discarded",
+    b"origin",
+    b"review",
+    b"item",
+    b"asset",
+    b"code",
+    b"reason",
+    b"stream",
+}
+_MEDIA_IMPORT_HEADER_ORDER = (
+    b"run",
+    b"ordinal",
+    b"time",
+    b"source",
+    b"category",
+    b"phase",
+    b"lifecycle",
+    b"late_discarded",
+    b"origin",
+    b"review",
+    b"item",
+    b"asset",
+    b"code",
+    b"reason",
+    b"stream",
+)
 # Closed code -> (phase, reason, lifecycle) matrix.  The Application Entry only
 # proves the runtime-filtered bytes; it never inspects a UI or media object.
+_MEDIA_IMPORT_ROWS = {
+    b"selected_path_is_not_file": (b"stat", b"file_not_regular", b"failed"),
+    b"media_file_missing": (b"stat", b"file_missing", b"failed"),
+    b"media_not_file": (b"stat", b"file_not_regular", b"failed"),
+    b"media_access_denied": (b"stat", b"access_denied", b"failed"),
+    b"media_file_unavailable": (b"stat", b"file_unavailable", b"failed"),
+    b"media_dependency_missing": (b"probe", b"dependency_missing", b"failed"),
+    b"media_open_failed": (b"probe", b"container_open_failed", b"failed"),
+    b"media_has_no_supported_streams": (
+        b"probe",
+        b"no_supported_streams",
+        b"failed",
+    ),
+    b"media_timing_unavailable": (b"probe", b"timing_unavailable", b"failed"),
+    b"unsupported_display_transform": (
+        b"probe",
+        b"display_transform_unsupported",
+        b"failed",
+    ),
+    b"media_decode_failed": (b"probe", b"decode_failed", b"failed"),
+    b"media_probe_failed": (b"probe", b"probe_failed", b"failed"),
+    b"media_probe_succeeded": (b"probe", b"probe_succeeded", b"ready"),
+    b"media_probe_cancelled": (b"probe", b"probe_cancelled", b"cancelled"),
+    b"media_baseline_failed": (b"baseline", b"baseline_failed", b"failed"),
+    b"file_changed_while_checking": (
+        b"baseline",
+        b"source_changed_during_probe",
+        b"stale",
+    ),
+    b"file_changed_since_review": (
+        b"classify",
+        b"source_changed_after_review",
+        b"stale",
+    ),
+    b"media_duplicate_match": (b"classify", b"duplicate_match", b"ready"),
+    b"media_duplicate_unverified": (
+        b"classify",
+        b"duplicate_unverified",
+        b"failed",
+    ),
+    b"media_duplicate_changed": (b"classify", b"duplicate_changed", b"failed"),
+    b"media_duplicate_ambiguous": (
+        b"classify",
+        b"duplicate_ambiguous",
+        b"failed",
+    ),
+    b"media_import_candidate_failed": (
+        b"commit",
+        b"candidate_invalid",
+        b"failed",
+    ),
+    b"media_import_review_confirmed": (
+        b"commit",
+        b"import_confirmed",
+        b"ready",
+    ),
+    b"media_import_committed": (
+        b"commit",
+        b"import_committed",
+        b"committed",
+    ),
+    b"media_import_discarded": (
+        b"commit",
+        b"import_discarded",
+        b"stale",
+    ),
+}
 
 _MEDIA_DROP_REQUIRED_FIELDS = {
     b"run",
@@ -3365,6 +3608,7 @@ def _is_debug_projection(projection: bytes) -> bool:
         _is_lifecycle_projection(projection)
         or _is_fatal_projection(projection)
         or _is_media_projection(projection)
+        or _is_media_import_projection(projection)
         or _is_media_drop_projection(projection)
         or _is_preview_projection(projection)
         or _is_export_projection(projection)

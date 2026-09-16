@@ -807,6 +807,7 @@ class WorkspaceWindow(QMainWindow):
                     tuple(Path(value).resolve() for value in selected_paths),
                     project,
                     self,
+                    diagnostics_observer=self._diagnostics_observer,
                 )
                 try:
                     if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -838,6 +839,10 @@ class WorkspaceWindow(QMainWindow):
             or current_target is None
             or not _same_import_target_revision(target, current_target)
         ):
+            self._observe_media_import_outcome(
+                confirmation,
+                code="media_import_discarded",
+            )
             self.statusBar().showMessage(
                 self.tr("The Media Import review is stale and was discarded."),
                 5_000,
@@ -859,6 +864,10 @@ class WorkspaceWindow(QMainWindow):
             and getattr(edit_result.status, "value", None) == "committed"
         ):
             imported_count = len(confirmation.assets)
+            self._observe_media_import_outcome(
+                confirmation,
+                code="media_import_committed",
+            )
             if reused_asset_ids:
                 message = self.tr(
                     "Imported {imported} media file(s); reused {reused} "
@@ -873,6 +882,39 @@ class WorkspaceWindow(QMainWindow):
                 ).format(imported=imported_count)
             self.statusBar().showMessage(message, 8_000)
         return result
+
+    def _observe_media_import_outcome(
+        self,
+        confirmation: MediaImportConfirmation,
+        *,
+        code: str,
+    ) -> None:
+        """Report the commit/discard outcome the review dialog cannot observe.
+
+        The dialog reports that the user confirmed the review; only the
+        Workspace knows whether the Router transaction actually committed or
+        the confirmation was discarded as stale. This is a pure observation:
+        it never changes the Project, history or the command result.
+        """
+
+        observe = getattr(
+            self._diagnostics_observer,
+            "_observe_media_import_review",
+            None,
+        )
+        if not callable(observe):
+            return
+        for asset in confirmation.assets:
+            observe(
+                source="media_import",
+                category="media_import_review",
+                origin="workspace_media_import",
+                review_id=confirmation.transaction_id,
+                item_id=asset.id,
+                asset_id=asset.id,
+                code=code,
+                late_discarded=False,
+            )
 
     def _relink_media(
         self,

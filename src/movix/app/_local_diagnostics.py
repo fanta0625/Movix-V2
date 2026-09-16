@@ -69,6 +69,78 @@ _MEDIA_LOG_EXTRA_FIELDS = frozenset(
         "media_source_context_revision",
     }
 )
+_MEDIA_IMPORT_SOURCE = "media_import"
+_MEDIA_IMPORT_CATEGORY = "media_import_review"
+_MEDIA_IMPORT_ORIGIN = "media_import_review_dialog"
+# Review events come from the dialog; the commit/discard outcome is only known
+# after the Workspace Router has run, so that origin is the Workspace Import
+# path itself rather than the dialog that cannot observe the transaction.
+_MEDIA_IMPORT_ORIGINS = frozenset(
+    {_MEDIA_IMPORT_ORIGIN, "workspace_media_import"}
+)
+_MEDIA_IMPORT_PHASES = frozenset(
+    {"stat", "probe", "baseline", "classify", "commit"}
+)
+_MEDIA_IMPORT_LIFECYCLES = frozenset(
+    {"failed", "ready", "cancelled", "stale", "committed"}
+)
+# The one closed code matrix for the Media Import Review family.  Every
+# admitted code fixes its phase, safe reason and lifecycle together so a
+# source can never cross those rows.
+_MEDIA_IMPORT_ROWS: dict[str, tuple[str, str, str]] = {
+    "selected_path_is_not_file": ("stat", "file_not_regular", "failed"),
+    "media_file_missing": ("stat", "file_missing", "failed"),
+    "media_not_file": ("stat", "file_not_regular", "failed"),
+    "media_access_denied": ("stat", "access_denied", "failed"),
+    "media_file_unavailable": ("stat", "file_unavailable", "failed"),
+    "media_dependency_missing": ("probe", "dependency_missing", "failed"),
+    "media_open_failed": ("probe", "container_open_failed", "failed"),
+    "media_has_no_supported_streams": (
+        "probe",
+        "no_supported_streams",
+        "failed",
+    ),
+    "media_timing_unavailable": ("probe", "timing_unavailable", "failed"),
+    "unsupported_display_transform": (
+        "probe",
+        "display_transform_unsupported",
+        "failed",
+    ),
+    "media_decode_failed": ("probe", "decode_failed", "failed"),
+    "media_probe_failed": ("probe", "probe_failed", "failed"),
+    "media_probe_succeeded": ("probe", "probe_succeeded", "ready"),
+    "media_probe_cancelled": ("probe", "probe_cancelled", "cancelled"),
+    "media_baseline_failed": ("baseline", "baseline_failed", "failed"),
+    "file_changed_while_checking": (
+        "baseline",
+        "source_changed_during_probe",
+        "stale",
+    ),
+    "file_changed_since_review": (
+        "classify",
+        "source_changed_after_review",
+        "stale",
+    ),
+    "media_duplicate_match": ("classify", "duplicate_match", "ready"),
+    "media_duplicate_unverified": (
+        "classify",
+        "duplicate_unverified",
+        "failed",
+    ),
+    "media_duplicate_changed": ("classify", "duplicate_changed", "failed"),
+    "media_duplicate_ambiguous": (
+        "classify",
+        "duplicate_ambiguous",
+        "failed",
+    ),
+    "media_import_candidate_failed": ("commit", "candidate_invalid", "failed"),
+    # The review dialog can only report that the user confirmed the review and
+    # asked for the import; it never observes the Project transaction. Claiming
+    # ``committed`` here made a discarded or failed import look successful.
+    "media_import_review_confirmed": ("commit", "import_confirmed", "ready"),
+    "media_import_committed": ("commit", "import_committed", "committed"),
+    "media_import_discarded": ("commit", "import_discarded", "stale"),
+}
 _MEDIA_DROP_SOURCE = "media_drop"
 _MEDIA_DROP_CATEGORY = "media_drop_lifecycle"
 _MEDIA_DROP_ORIGIN = "timeline_media_drop"
@@ -647,6 +719,32 @@ class _MediaLogRecordInput:
 
 
 @dataclass(frozen=True, slots=True)
+class _MediaImportDiagnosticContext:
+    """Validated Media Import Review correlation with matrix-fixed rows."""
+
+    category: str
+    phase: str
+    lifecycle: str
+    reason: str
+    late_discarded: bool
+    origin: str
+    review_id: str
+    item_id: str
+    asset_id: str | None
+    code: str
+    media_path: str | None = None
+    container_stream_index: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _MediaImportReviewInput:
+    """Validated Media Import Review input before canonical projection."""
+
+    context: _MediaImportDiagnosticContext
+    exception: BaseException | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _MediaDropDiagnosticContext:
     """Validated Media Panel -> Timeline drop stage correlation.
 
@@ -963,6 +1061,7 @@ class _CanonicalExceptionNode:
 
     relation: str
     exception_type: str
+    message: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -998,6 +1097,7 @@ class _CanonicalObservation:
     theme_context: _QtThemeDiagnosticContext | None = None
     timeline_context: _TimelineRendererDiagnosticContext | None = None
     playback_context: _PreviewPlaybackDiagnosticContext | None = None
+    media_import_context: _MediaImportDiagnosticContext | None = None
     media_drop_context: _MediaDropDiagnosticContext | None = None
 
 
@@ -1940,6 +2040,28 @@ class LocalDiagnosticsRuntime:
             self._dispatch_canonical_observation(observation)
             return True
 
+    def _record_media_import_review(
+        self,
+        record_input: _MediaImportReviewInput,
+    ) -> bool:
+        """Consume one validated Media Import Review observation."""
+
+        with self._lock:
+            if (
+                type(record_input) is not _MediaImportReviewInput
+                or self._closed
+            ):
+                return False
+            self._event_ordinal += 1
+            observation = _canonical_media_import_observation(
+                run_id=self._run_id,
+                ordinal=self._event_ordinal,
+                timestamp=_utc_now().isoformat(timespec="milliseconds"),
+                record_input=record_input,
+            )
+            self._dispatch_canonical_observation(observation)
+            return True
+
     def _record_media_drop_lifecycle(
         self,
         record_input: _MediaDropObservationInput,
@@ -2737,6 +2859,40 @@ class _WorkspaceDiagnosticsObserver:
         if record_input is None:
             return False
         return self._runtime._record_timeline_renderer_observation(record_input)
+
+    def _observe_media_import_review(
+        self,
+        *,
+        source: str,
+        category: str,
+        origin: str,
+        review_id: str,
+        item_id: str,
+        asset_id: str | None,
+        code: str,
+        late_discarded: bool = False,
+        media_path: str | None = None,
+        container_stream_index: int | None = None,
+        exception: BaseException | None = None,
+    ) -> bool:
+        """Validate and admit one Media Import Review outcome."""
+
+        record_input = _validate_media_import_input(
+            source=source,
+            category=category,
+            origin=origin,
+            review_id=review_id,
+            item_id=item_id,
+            asset_id=asset_id,
+            code=code,
+            late_discarded=late_discarded,
+            media_path=media_path,
+            container_stream_index=container_stream_index,
+            exception=exception,
+        )
+        if record_input is None:
+            return False
+        return self._runtime._record_media_import_review(record_input)
 
     def _observe_media_drop_lifecycle(
         self,
@@ -3708,6 +3864,100 @@ def _validate_timeline_renderer_input(
             lifecycle=lifecycle,
             failure_code=failure_code,
         )
+    )
+
+
+def _validate_media_import_input(
+    *,
+    source: str,
+    category: str,
+    origin: str,
+    review_id: str,
+    item_id: str,
+    asset_id: str | None,
+    code: str,
+    late_discarded: bool,
+    media_path: str | None = None,
+    container_stream_index: int | None = None,
+    exception: BaseException | None = None,
+) -> _MediaImportReviewInput | None:
+    """Validate one closed Media Import Review row before any projection."""
+
+    if (
+        type(source) is not str
+        or source != _MEDIA_IMPORT_SOURCE
+        or type(category) is not str
+        or category != _MEDIA_IMPORT_CATEGORY
+        or type(origin) is not str
+        or origin not in _MEDIA_IMPORT_ORIGINS
+        or type(code) is not str
+        or type(late_discarded) is not bool
+    ):
+        return None
+    row = _MEDIA_IMPORT_ROWS.get(code)
+    if row is None:
+        return None
+    if not _is_workspace_identity(review_id) or review_id == "-":
+        return None
+    if not _is_workspace_identity(item_id) or item_id == "-":
+        return None
+    if asset_id is not None and (
+        not _is_workspace_identity(asset_id) or asset_id == "-"
+    ):
+        return None
+    if media_path is not None and (
+        not isinstance(media_path, str) or not media_path
+    ):
+        return None
+    if container_stream_index is not None and (
+        isinstance(container_stream_index, bool)
+        or not isinstance(container_stream_index, int)
+        or container_stream_index < 0
+    ):
+        return None
+    if exception is not None and not isinstance(exception, BaseException):
+        return None
+    phase, reason, lifecycle = row
+    if (
+        phase not in _MEDIA_IMPORT_PHASES
+        or lifecycle not in _MEDIA_IMPORT_LIFECYCLES
+    ):
+        return None
+    for value in (
+        source,
+        category,
+        origin,
+        review_id,
+        item_id,
+        code,
+        phase,
+        reason,
+    ):
+        try:
+            _require_sink_safe_value(value)
+        except (TypeError, ValueError):
+            return None
+    if asset_id is not None:
+        try:
+            _require_sink_safe_value(asset_id)
+        except (TypeError, ValueError):
+            return None
+    return _MediaImportReviewInput(
+        context=_MediaImportDiagnosticContext(
+            category=category,
+            phase=phase,
+            lifecycle=lifecycle,
+            reason=reason,
+            late_discarded=late_discarded,
+            origin=origin,
+            review_id=review_id,
+            item_id=item_id,
+            asset_id=asset_id,
+            code=code,
+            media_path=media_path,
+            container_stream_index=container_stream_index,
+        ),
+        exception=exception,
     )
 
 
@@ -5186,6 +5436,91 @@ def _canonical_timeline_renderer_observation(
     )
 
 
+def _canonical_media_import_observation(
+    *,
+    run_id: str,
+    ordinal: int,
+    timestamp: str,
+    record_input: _MediaImportReviewInput,
+) -> _CanonicalObservation:
+    if type(record_input) is not _MediaImportReviewInput:
+        raise TypeError(
+            "Media Import Review input must be private and validated"
+        )
+
+    source_context = record_input.context
+    truncations: list[str] = []
+
+    def filtered_identity(value: str, field_name: str) -> str:
+        filtered, was_truncated = _filtered_value_with_status(value)
+        if was_truncated:
+            truncations.append(field_name)
+        return filtered
+
+    asset_id: str | None = None
+    if source_context.asset_id is not None:
+        asset_id = filtered_identity(source_context.asset_id, "asset_id")
+    media_path: str | None = None
+    if source_context.media_path is not None:
+        media_path, path_truncated = _filtered_value_with_status(
+            source_context.media_path,
+            redact_paths=False,
+        )
+        if path_truncated:
+            truncations.append("media_path")
+    context = _MediaImportDiagnosticContext(
+        category=source_context.category,
+        phase=source_context.phase,
+        lifecycle=source_context.lifecycle,
+        reason=source_context.reason,
+        late_discarded=source_context.late_discarded,
+        origin=source_context.origin,
+        review_id=filtered_identity(source_context.review_id, "review_id"),
+        item_id=filtered_identity(source_context.item_id, "source_context_id"),
+        asset_id=asset_id,
+        code=source_context.code,
+        media_path=media_path,
+        container_stream_index=source_context.container_stream_index,
+    )
+    exception = record_input.exception
+    exception_type: str | None = None
+    exception_chain: tuple[_CanonicalExceptionNode, ...] = ()
+    traceback_frames: tuple[_CanonicalTracebackFrame, ...] = ()
+    if exception is not None:
+        exception_type, was_truncated = _filtered_value_with_status(
+            type(exception).__name__
+        )
+        if was_truncated:
+            truncations.append("exception_type")
+        fatal_input = _FatalExceptionInput(
+            exception_type=type(exception),
+            traceback=exception.__traceback__,
+            exception=exception,
+        )
+        exception_chain = _canonical_exception_chain(
+            fatal_input,
+            truncations,
+            include_message=True,
+        )
+        traceback_frames = _canonical_traceback_frames(
+            exception.__traceback__,
+            truncations,
+        )
+    return _CanonicalObservation(
+        run_id=_filtered_value(run_id),
+        ordinal=ordinal,
+        timestamp=_filtered_value(timestamp),
+        source=_MEDIA_IMPORT_SOURCE,
+        event=None,
+        category=context.category,
+        exception_type=exception_type,
+        exception_chain=exception_chain,
+        traceback_frames=traceback_frames,
+        truncations=tuple(dict.fromkeys(truncations)),
+        media_import_context=context,
+    )
+
+
 def _canonical_media_drop_observation(
     *,
     run_id: str,
@@ -5399,6 +5734,8 @@ def _canonical_fatal_observation(
 def _canonical_exception_chain(
     fatal_input: _FatalExceptionInput,
     truncations: list[str],
+    *,
+    include_message: bool = False,
 ) -> tuple[_CanonicalExceptionNode, ...]:
     exception = fatal_input.exception
     if exception is None:
@@ -5416,7 +5753,15 @@ def _canonical_exception_chain(
         exception_type, was_truncated = _filtered_value_with_status(type(current).__name__)
         if was_truncated:
             truncations.append("exception_type")
-        nodes.append(_CanonicalExceptionNode(relation, exception_type))
+        message: str | None = None
+        if include_message:
+            message, message_truncated = _filtered_value_with_status(
+                _exception_message(current),
+                redact_paths=False,
+            )
+            if message_truncated:
+                truncations.append("exception_message")
+        nodes.append(_CanonicalExceptionNode(relation, exception_type, message))
         if current.__cause__ is not None:
             current = current.__cause__
             relation = "cause"
@@ -5428,6 +5773,16 @@ def _canonical_exception_chain(
     if current is not None and id(current) in seen:
         truncations.append("exception_chain_cycle")
     return tuple(nodes)
+
+
+def _exception_message(exception: BaseException) -> str:
+    """Return one exception's message text without touching repr/args/notes."""
+
+    try:
+        message = str(exception)
+    except Exception:
+        return type(exception).__name__
+    return message if message else type(exception).__name__
 
 
 def _canonical_traceback_frames(
@@ -5474,12 +5829,20 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
         "application",
         "qt",
         "media",
+        _MEDIA_IMPORT_SOURCE,
         _MEDIA_DROP_SOURCE,
         _WORKSPACE_SOURCE,
         _PREVIEW_SOURCE,
         _EXPORT_SOURCE,
     }:
         raise ValueError("diagnostics observation metadata is invalid")
+    if (
+        observation.source != _MEDIA_IMPORT_SOURCE
+        and observation.media_import_context is not None
+    ):
+        raise ValueError(
+            "media import diagnostics fields require the media_import source"
+        )
     if (
         observation.source != _MEDIA_DROP_SOURCE
         and observation.media_drop_context is not None
@@ -5586,6 +5949,33 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
         ):
             raise ValueError("media diagnostics observation is invalid")
         _validate_media_context(observation.media_context)
+    elif observation.source == _MEDIA_IMPORT_SOURCE:
+        context = observation.media_import_context
+        if (
+            observation.event is not None
+            or context is None
+            or observation.category != _MEDIA_IMPORT_CATEGORY
+            or observation.category != context.category
+            or observation.media_context is not None
+            or observation.workspace_context is not None
+            or observation.preview_context is not None
+            or observation.export_context is not None
+            or observation.export_backend_context is not None
+            or observation.theme_context is not None
+            or observation.timeline_context is not None
+            or observation.playback_context is not None
+        ):
+            raise ValueError("media import diagnostics observation is invalid")
+        _validate_media_import_context(context)
+        if observation.exception_type is None:
+            if observation.exception_chain or observation.traceback_frames:
+                raise ValueError(
+                    "media import typed observation has exception fields"
+                )
+        elif not observation.exception_chain:
+            raise ValueError(
+                "media import caught observation is missing exception fields"
+            )
     elif observation.source == _MEDIA_DROP_SOURCE:
         context = observation.media_drop_context
         if (
@@ -5601,6 +5991,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
             or observation.theme_context is not None
             or observation.timeline_context is not None
             or observation.playback_context is not None
+            or observation.media_import_context is not None
             or observation.exception_type is not None
             or observation.exception_chain
             or observation.traceback_frames
@@ -5738,6 +6129,8 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
         if type(node) is not _CanonicalExceptionNode or node.relation not in {"root", "cause", "context"}:
             raise ValueError("exception chain node is invalid")
         _require_sink_safe_value(node.exception_type)
+        if node.message is not None:
+            _require_sink_safe_value(node.message)
     for frame in observation.traceback_frames:
         if type(frame) is not _CanonicalTracebackFrame or type(frame.line) is not int or frame.line < 0:
             raise ValueError("traceback frame is invalid")
@@ -5747,6 +6140,7 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
         "exception_type",
         "exception_chain",
         "exception_chain_cycle",
+        "exception_message",
         "traceback_frames",
         "traceback_filename",
         "traceback_function",
@@ -5760,6 +6154,9 @@ def _validate_canonical_observation(observation: _CanonicalObservation) -> None:
         "runtime_id",
         "project_id",
         "source_context_id",
+        "review_id",
+        "asset_id",
+        "media_path",
         "request_id",
         "job_id",
         "lease_id",
@@ -5791,6 +6188,11 @@ def _project_canonical_observation(
         return _project_lifecycle_observation(observation)
     if observation.source == "media":
         return _project_media_observation(observation, alias or _default_media_alias)
+    if observation.source == _MEDIA_IMPORT_SOURCE:
+        return _project_media_import_observation(
+            observation,
+            alias or _default_media_alias,
+        )
     if observation.source == _MEDIA_DROP_SOURCE:
         return _project_media_drop_observation(
             observation,
@@ -5973,6 +6375,56 @@ def _validate_media_drop_context(
         raise ValueError("media drop diagnostics discarded row is invalid")
     if context.code == "media_drop_admission_late" and not context.late_discarded:
         raise ValueError("media drop diagnostics discarded row is invalid")
+
+
+def _validate_media_import_context(
+    context: _MediaImportDiagnosticContext,
+) -> None:
+    if type(context) is not _MediaImportDiagnosticContext:
+        raise ValueError("media import diagnostics context is invalid")
+    if (
+        context.category != _MEDIA_IMPORT_CATEGORY
+        or context.origin not in _MEDIA_IMPORT_ORIGINS
+        or type(context.late_discarded) is not bool
+    ):
+        raise ValueError("media import diagnostics metadata is invalid")
+    row = _MEDIA_IMPORT_ROWS.get(context.code)
+    if row is None or row != (context.phase, context.reason, context.lifecycle):
+        raise ValueError("media import diagnostics matrix is invalid")
+    if context.phase not in _MEDIA_IMPORT_PHASES:
+        raise ValueError("media import diagnostics phase is invalid")
+    if context.lifecycle not in _MEDIA_IMPORT_LIFECYCLES:
+        raise ValueError("media import diagnostics lifecycle is invalid")
+    for value in (
+        context.category,
+        context.phase,
+        context.reason,
+        context.origin,
+    ):
+        _require_sink_safe_value(value)
+    if (
+        not _is_workspace_identity(context.review_id)
+        or context.review_id == "-"
+        or not _is_workspace_identity(context.item_id)
+        or context.item_id == "-"
+    ):
+        raise ValueError("media import diagnostics identity is invalid")
+    if context.asset_id is not None and (
+        not _is_workspace_identity(context.asset_id) or context.asset_id == "-"
+    ):
+        raise ValueError("media import diagnostics asset identity is invalid")
+    if not _is_workspace_identity(context.code):
+        raise ValueError("media import diagnostics code is invalid")
+    if context.media_path is not None:
+        if type(context.media_path) is not str or not context.media_path:
+            raise ValueError("media import diagnostics path is invalid")
+        _require_sink_safe_value(context.media_path)
+    if context.container_stream_index is not None and (
+        isinstance(context.container_stream_index, bool)
+        or type(context.container_stream_index) is not int
+        or context.container_stream_index < 0
+    ):
+        raise ValueError("media import diagnostics stream index is invalid")
 
 
 def _validate_preview_context(context: _PreviewAdmissionDiagnosticContext) -> None:
@@ -7797,6 +8249,98 @@ def _format_workspace_debug_projection(observation: _CanonicalObservation) -> by
         )
     for truncation in observation.truncations:
         lines.append(f"truncated={truncation}")
+    return _encode_profile(lines)
+
+
+def _project_media_import_observation(
+    observation: _CanonicalObservation,
+    alias,
+) -> _DiagnosticsProfiles:
+    context = observation.media_import_context
+    if context is None:
+        raise ValueError("media import diagnostics observation has no context")
+    if context.late_discarded:
+        return _DiagnosticsProfiles(
+            file=b"",
+            view=None,
+            copy=None,
+            debug=_format_media_import_debug_projection(observation),
+        )
+    file_lines = [_format_media_import_header(observation, alias)]
+    file_lines.extend(
+        f"truncated={truncation}" for truncation in observation.truncations
+    )
+    summary = (
+        f"Media import diagnostics: code={context.code}; "
+        f"phase={context.phase}; "
+        f"lifecycle={context.lifecycle}; reason={context.reason}; "
+        f"late_discarded={str(context.late_discarded).lower()}; "
+        f"review={alias('review', context.review_id)}"
+    )
+    return _DiagnosticsProfiles(
+        file=_encode_profile(file_lines),
+        view=_DiagnosticsMediaViewProjection(
+            summary=_safe_product_value(summary)
+        ),
+        copy=None,
+        debug=_format_media_import_debug_projection(observation),
+    )
+
+
+def _format_media_import_header(
+    observation: _CanonicalObservation,
+    alias,
+) -> str:
+    context = observation.media_import_context
+    if context is None:
+        raise ValueError("media import diagnostics observation has no context")
+    asset = (
+        "-"
+        if context.asset_id is None
+        else alias("asset", context.asset_id)
+    )
+    stream = (
+        "-"
+        if context.container_stream_index is None
+        else str(context.container_stream_index)
+    )
+    return (
+        f"media-import run={observation.run_id} ordinal={observation.ordinal} "
+        f"time={observation.timestamp} source={_MEDIA_IMPORT_SOURCE} "
+        f"category={context.category} phase={context.phase} "
+        f"lifecycle={context.lifecycle} "
+        f"late_discarded={str(context.late_discarded).lower()} "
+        f"origin={context.origin} review={alias('review', context.review_id)} "
+        f"item={alias('item', context.item_id)} asset={asset} "
+        f"code={context.code} reason={context.reason} stream={stream}"
+    )
+
+
+def _format_media_import_debug_projection(
+    observation: _CanonicalObservation,
+) -> bytes:
+    context = observation.media_import_context
+    if context is None:
+        raise ValueError("media import diagnostics observation has no context")
+    lines = [
+        _format_media_import_header(observation, _full_media_value)
+    ]
+    if context.media_path is not None:
+        lines.append(f"media-import-source file={context.media_path}")
+    for index, node in enumerate(observation.exception_chain, start=1):
+        message = "-" if node.message is None else node.message
+        lines.append(
+            f"media-import-chain index={index} relation={node.relation} "
+            f"exception={node.exception_type} message={message}"
+        )
+    for index, frame in enumerate(observation.traceback_frames, start=1):
+        lines.append(
+            f"media-import-frame index={index} file={frame.filename} "
+            f"function={frame.function} line={frame.line}"
+        )
+    lines.extend(
+        f"truncated={truncation}" for truncation in observation.truncations
+    )
     return _encode_profile(lines)
 
 

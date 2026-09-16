@@ -66,6 +66,7 @@ class _ProbeOutcome:
     probe: MediaProbe | None = None
     baseline: ExpectedMediaBaseline | None = None
     error: _ReviewError | None = None
+    exception: BaseException | None = None
 
 
 @dataclass(slots=True)
@@ -170,6 +171,8 @@ class MediaImportReviewDialog(QDialog):
         paths: Sequence[Path],
         project: Project,
         parent=None,
+        *,
+        diagnostics_observer: object | None = None,
     ) -> None:
         super().__init__(parent)
         if not isinstance(project, Project):
@@ -179,6 +182,8 @@ class MediaImportReviewDialog(QDialog):
             raise ValueError("paths must be non-empty")
         if len(normalized_paths) != len(set(normalized_paths)):
             raise ValueError("paths must not contain duplicates")
+        self._diagnostics_observer = diagnostics_observer
+        self._review_id = f"media-import-review-{uuid4().hex}"
         self._source_project = deepcopy(project)
         self._items = [
             _ReviewItem(path, f"asset-{uuid4().hex}", Event())
@@ -295,6 +300,7 @@ class MediaImportReviewDialog(QDialog):
                 pending = True
                 continue
             if item.retired:
+                self._observe_retired_probe(item, future)
                 item.future = None
                 continue
             if item.status is not _ReviewStatus.CHECKING:
@@ -305,11 +311,13 @@ class MediaImportReviewDialog(QDialog):
                 outcome = _ProbeOutcome(
                     _ReviewStatus.FAILED,
                     error=_review_error(error),
+                    exception=error,
                 )
-            except Exception:  # pragma: no cover - executor boundary
+            except Exception as error:  # pragma: no cover - executor boundary
                 outcome = _ProbeOutcome(
                     _ReviewStatus.FAILED,
                     error=_ReviewError("media_probe_failed"),
+                    exception=error,
                 )
             item.status = outcome.status
             item.probe = outcome.probe
@@ -320,6 +328,7 @@ class MediaImportReviewDialog(QDialog):
                     outcome.probe
                 )
                 self._classify_existing_asset(item)
+            self._observe_probe_outcome(item, outcome)
             item.future = None
             self._rebuild_tree()
 
@@ -333,6 +342,89 @@ class MediaImportReviewDialog(QDialog):
                 super().reject()
                 return
             self._rebuild_tree()
+
+    def _observe_probe_outcome(
+        self,
+        item: _ReviewItem,
+        outcome: _ProbeOutcome,
+        *,
+        late_discarded: bool = False,
+    ) -> None:
+        """Forward one outcome to the existing Diagnostics observer only."""
+
+        observe = getattr(
+            self._diagnostics_observer,
+            "_observe_media_import_review",
+            None,
+        )
+        if not callable(observe):
+            return
+        code = _diagnostic_code(item, outcome)
+        if code is None:
+            return
+        observe(
+            source="media_import",
+            category="media_import_review",
+            origin="media_import_review_dialog",
+            review_id=self._review_id,
+            item_id=item.asset_id,
+            asset_id=item.existing_asset_id,
+            code=code,
+            late_discarded=late_discarded,
+            media_path=str(item.path),
+            container_stream_index=_stream_index(item, outcome),
+            exception=outcome.exception,
+        )
+
+    def _observe_retired_probe(
+        self,
+        item: _ReviewItem,
+        future: Future[_ProbeOutcome],
+    ) -> None:
+        """Record one late result without reviving the retired review item."""
+
+        try:
+            outcome = future.result()
+        except MediaError as error:
+            outcome = _ProbeOutcome(
+                _ReviewStatus.FAILED,
+                error=_review_error(error),
+                exception=error,
+            )
+        except Exception as error:
+            outcome = _ProbeOutcome(
+                _ReviewStatus.FAILED,
+                error=_ReviewError("media_probe_failed"),
+                exception=error,
+            )
+        self._observe_probe_outcome(item, outcome, late_discarded=True)
+
+    def _observe_confirmed_review(self, items: Sequence[_ReviewItem]) -> None:
+        """Record one completion event per confirmed review item."""
+
+        observe = getattr(
+            self._diagnostics_observer,
+            "_observe_media_import_review",
+            None,
+        )
+        if not callable(observe):
+            return
+        for item in items:
+            observe(
+                source="media_import",
+                category="media_import_review",
+                origin="media_import_review_dialog",
+                review_id=self._review_id,
+                item_id=item.asset_id,
+                asset_id=(
+                    item.existing_asset_id
+                    if item.existing_asset_id is not None
+                    and not item.explicit_new_asset
+                    else item.asset_id
+                ),
+                code="media_import_review_confirmed",
+                late_discarded=False,
+            )
 
     def _finish_executor(self) -> None:
         if self._finished_cleanup:
@@ -544,6 +636,7 @@ class MediaImportReviewDialog(QDialog):
             else None
         )
         self._finish_executor()
+        self._observe_confirmed_review(self._items)
         super().accept()
 
     def _review_paths_are_fresh(self) -> bool:
@@ -950,20 +1043,23 @@ class MediaImportReviewDialog(QDialog):
 def _probe_path(path: Path, cancel_event: Event) -> _ProbeOutcome:
     try:
         before = path.stat()
-    except FileNotFoundError:
+    except FileNotFoundError as error:
         return _ProbeOutcome(
             _ReviewStatus.FAILED,
             error=_ReviewError("media_file_missing"),
+            exception=error,
         )
-    except PermissionError:
+    except PermissionError as error:
         return _ProbeOutcome(
             _ReviewStatus.FAILED,
             error=_ReviewError("media_access_denied"),
+            exception=error,
         )
-    except OSError:
+    except OSError as error:
         return _ProbeOutcome(
             _ReviewStatus.FAILED,
             error=_ReviewError("media_file_unavailable"),
+            exception=error,
         )
     if not S_ISREG(before.st_mode):
         return _ProbeOutcome(
@@ -985,13 +1081,15 @@ def _probe_path(path: Path, cancel_event: Event) -> _ProbeOutcome:
         return _ProbeOutcome(
             _ReviewStatus.FAILED,
             error=_review_error(error),
+            exception=error,
         )
-    except Exception:
+    except Exception as error:
         if cancel_event.is_set():
             return _ProbeOutcome(_ReviewStatus.CANCELLED)
         return _ProbeOutcome(
             _ReviewStatus.FAILED,
             error=_ReviewError("media_probe_failed"),
+            exception=error,
         )
     if _stat_changed(before, after):
         return _ProbeOutcome(
@@ -1010,11 +1108,13 @@ def _probe_path(path: Path, cancel_event: Event) -> _ProbeOutcome:
         return _ProbeOutcome(
             _ReviewStatus.FAILED,
             error=_review_error(error),
+            exception=error,
         )
-    except Exception:
+    except Exception as error:
         return _ProbeOutcome(
             _ReviewStatus.FAILED,
             error=_ReviewError("media_baseline_failed"),
+            exception=error,
         )
     return _ProbeOutcome(
         _ReviewStatus.SUCCESS,
@@ -1029,6 +1129,86 @@ def _review_error(error: MediaError) -> _ReviewError:
         container_stream_index=error.container_stream_index,
         details=error.details,
     )
+
+
+# The one closed set admitted by the Media Import Review Diagnostics family.
+_MEDIA_IMPORT_DIAGNOSTIC_CODES = frozenset(
+    {
+        "selected_path_is_not_file",
+        "media_file_missing",
+        "media_not_file",
+        "media_access_denied",
+        "media_file_unavailable",
+        "media_dependency_missing",
+        "media_open_failed",
+        "media_has_no_supported_streams",
+        "media_timing_unavailable",
+        "unsupported_display_transform",
+        "media_decode_failed",
+        "media_probe_failed",
+        "media_probe_succeeded",
+        "media_probe_cancelled",
+        "media_baseline_failed",
+        "file_changed_while_checking",
+        "file_changed_since_review",
+        "media_duplicate_match",
+        "media_duplicate_unverified",
+        "media_duplicate_changed",
+        "media_duplicate_ambiguous",
+        "media_import_candidate_failed",
+        "media_import_review_confirmed",
+        "media_import_committed",
+        "media_import_discarded",
+    }
+)
+
+
+def _diagnostic_code(
+    item: _ReviewItem,
+    outcome: _ProbeOutcome,
+) -> str | None:
+    """Map one reviewed item to the closed Diagnostics code set."""
+
+    if (
+        outcome.error is not None
+        and outcome.error.code in _MEDIA_IMPORT_DIAGNOSTIC_CODES
+    ):
+        return outcome.error.code
+    if outcome.status is _ReviewStatus.CANCELLED:
+        return "media_probe_cancelled"
+    if outcome.status is _ReviewStatus.SUCCESS:
+        if (
+            item.error is not None
+            and item.error.code in _MEDIA_IMPORT_DIAGNOSTIC_CODES
+        ):
+            return item.error.code
+        return "media_probe_succeeded"
+    if (
+        item.error is not None
+        and item.error.code in _MEDIA_IMPORT_DIAGNOSTIC_CODES
+    ):
+        return item.error.code
+    if outcome.status is _ReviewStatus.FAILED:
+        return "media_probe_failed"
+    if outcome.status is _ReviewStatus.STALE:
+        return "file_changed_while_checking"
+    if outcome.status is _ReviewStatus.WARNING:
+        return "media_duplicate_unverified"
+    return None
+
+
+def _stream_index(
+    item: _ReviewItem,
+    outcome: _ProbeOutcome,
+) -> int | None:
+    """Resolve the reviewed container stream index without inventing one."""
+
+    if item.error is not None and item.error.container_stream_index is not None:
+        return item.error.container_stream_index
+    index = getattr(outcome.exception, "container_stream_index", None)
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        return None
+    return index
 
 
 def _stream_id(stream: object) -> str:

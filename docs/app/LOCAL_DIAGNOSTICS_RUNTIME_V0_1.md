@@ -23,6 +23,8 @@
 - `REVIEW-DESIGN-LOCAL-DIAGNOSTICS-COMMAND-SURFACE-001E5 = Accepted`。正式接受001E4与001E4R形成的完整Diagnostics命令、菜单、隐私、handoff和Dialog生命周期设计；001E4、001E4R及001E4R2继续作为历史DECIDED记录。该接受仅针对设计，不代表源码实现、Diagnostics Product完成、公共API、提交或发布。
 - Windows packaged diagnostics path 调查与修订登记：`INVESTIGATE-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4 = DECIDED` 保留为历史形成记录；`REVIEW-DESIGN-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F4R = Accepted` 只接受 Windows provider 的 package-aware path resolution 修正，不改变本节之前的 Product、Qt、Copy、保留、Debug、Linux 或公共面边界。
 - Windows packaged diagnostics path 实施复审：`REVIEW-IMPL-WINDOWS-PACKAGED-DIAGNOSTICS-PATH-001F5 = Accepted` 已登记 §23.5 的精确 provider 子集；`001F4` 继续保留 `DECIDED`，`001F4R` 继续保留 `Accepted` 设计状态，不扩大为完整 Diagnostics Product 或 Windows 支持矩阵。
+- Media Import Review 诊断：`REVIEW-DESIGN-AND-IMPL-LOCAL-DIAGNOSTICS-MEDIA-IMPORT-REVIEW-001G4 = Accepted`（§41）在同批 `REOPEN` 并 `SUPERSEDE` Media Import 子集，接入唯一 runtime 的 `media_import_review` family、四 profile 与 `media-import` strict Entry grammar；正式 Windows `movix --debug` 导入失败人工验收为 `DEFERRED`。
+- Media Import Debug 完整栈：`REVIEW-DESIGN-AND-IMPL-LOCAL-DIAGNOSTICS-MEDIA-IMPORT-DEBUG-STACK-001G5 = Accepted`（§42）`REOPEN`/`SUPERSEDE` 该 family 的 Debug message 限制，使 Debug terminal 在既有 runtime 下输出完整异常类型/message、cause chain、traceback frame 与完整媒体路径，File/View/Copy 保持脱敏；正式 Windows 人工验收为 `DEFERRED`。
 
 直接 Product 锚点：
 
@@ -1539,6 +1541,109 @@ movix --debug PATH_TO_PROJECT
 006C 正式 Normal与Debug evidence保持`VERIFIED`：Normal run=`5ecb63214413409aa574ecd36682577e`，Debug run=`e2c7ae7e997e4e70bf442b61eb7254c6`。两次 run 均为`embedding=qquickview_window_container`、`backend=direct3d11`、`device_state=null`，生命周期为`initialization`、`scenegraph`、`after_synchronizing`、`after_frame_end`、`release`，无`typed_failure`。File/Debug技术元数据一致、`run_id`不同；`826dab3f...`不属于最终配对。
 
 `direct3d11`与`device_state=null`只是本次技术观察，不是硬件承诺、性能 SLA或正确性保证。R档、`OPEN-012-R`、固定阈值及30-run/三轮 campaign已撤销，不构成当前门。本`VERIFIED`只表示 Qt Quick Timeline 单 renderer 原子切换、当前约定 GUI范围、006B清理和生产 RHI evidence闭合；不扩大为 C5、完整 Timeline/Product、完整 Diagnostics、真实 media performance或发布完成。`RDI-REQ-080–090`与`RDI-SC-043–047`的设计状态仍为`DECIDED`，不因本证据变为完整 Diagnostics Product或新的兼容承诺。
+
+## 41. `REVIEW-DESIGN-AND-IMPL-LOCAL-DIAGNOSTICS-MEDIA-IMPORT-REVIEW-001G4` Accepted（2026-09-13）
+
+本节只闭合 Media Import Review（正式 Media Panel → Import Media 的 Strict review 对话框）typed 失败/成功在唯一 Diagnostics runtime 中的观察。触发证据是正式 `movix --debug` 导入 `474992de886e1fa58fc15a3e3449f373.mp4` 时，UI 显示“媒体检查失败；请重试该文件”，但 Debug terminal 与 File log 只有 `runtime_started` 与 timeline renderer 事件，无法区分损坏文件、不支持的编码、PyAV/依赖缺失、文件不存在/无权限、baseline changed/offline 与迟到结果。本节不改变 Media 准入、Project、history、dirty、revision、Asset/Stream/binding identity 或既有 owner 边界；Diagnostics 只旁观 `MediaImportReviewDialog` 已经归一的 typed outcome。
+
+### 41.1 REOPEN / SUPERSEDE 与唯一 owner
+
+`REOPEN REVIEW-DESIGN-LOCAL-DIAGNOSTICS-VERBOSITY-POLICY-001E2` 及 §25.2、§28.1 中“普通成功不建立 observation”的 Media Import 子集，并 `SUPERSEDE` 为：本 family 可记录 probe 成功、review 确认与 Workspace 事务最终 outcome，以便与失败/取消/迟到结果关联。该例外严格限于 `media_import_review`；Workspace、Preview、Export、Media（worker/delivery/continuation）、Qt Theme 及其他 family 的普通成功仍不得建立 observation，也不授权通用 trace、逐帧记录或新的 verbosity policy。
+
+唯一 consumer 是既有 `LocalDiagnosticsRuntime` / `_WorkspaceDiagnosticsObserver`、canonical observation、redaction、file writer 与 Debug terminal writer。family 有两个按职责分离的 source：`MediaImportReviewDialog` 只投递它真正能观察的 review/probe 结果，而 `WorkspaceWindow._import_media` 的 Workspace Import 路径投递 review 对话框无法观察的 commit/discard outcome（`media_import_committed`/`media_import_discarded`）；`origin` 因此只接受 `media_import_review_dialog` 与 `workspace_media_import` 两个 allowlist 值。composition 仍只把同一个 application-global observer 传给该对话框与 shell；不存在第二 runtime、writer、redactor、observer、file fallback 或 root/stderr 输出。UI 只通过既有 `getattr(observer, "_observe_media_import_review", None)` 可调用边界投递纯标量，不直接写文件、终端或 View。
+
+### 41.2 封闭 canonical input
+
+固定 `source=media_import`、`category=media_import_review`、`origin ∈ {media_import_review_dialog, workspace_media_import}`，字段恰为：
+
+```text
+run ordinal time source category phase lifecycle late_discarded origin
+review item asset code reason
+```
+
+`run`、`ordinal`、`time` 由唯一 runtime 签发。`review` 是每次 review 对话框的 opaque id，`item` 是每个 review item 的 opaque 源上下文 id，`asset` 是已匹配的既有 Core Asset id 或 `-`；三者在 File/View/Copy 中经既有 HMAC alias，在 Debug 中保留 runtime 过滤后的完整值。`late_discarded` 是布尔值。`code` 只接受下表闭集，且必须同时等于该行的 `phase`/`reason`/`lifecycle`，不得跨行拼接；未知 code、非布尔 `late_discarded`、空/带空格/sentinel identity、非 ASCII 或控制字符一律在 private intake 整体拒绝并且不产生任何 sink 输出。
+
+| phase | code 闭集 | reason | lifecycle |
+| --- | --- | --- | --- |
+| `stat` | `selected_path_is_not_file`、`media_not_file` | `file_not_regular` | `failed` |
+| `stat` | `media_file_missing` | `file_missing` | `failed` |
+| `stat` | `media_access_denied` | `access_denied` | `failed` |
+| `stat` | `media_file_unavailable` | `file_unavailable` | `failed` |
+| `probe` | `media_dependency_missing` | `dependency_missing` | `failed` |
+| `probe` | `media_open_failed` | `container_open_failed` | `failed` |
+| `probe` | `media_has_no_supported_streams` | `no_supported_streams` | `failed` |
+| `probe` | `media_timing_unavailable` | `timing_unavailable` | `failed` |
+| `probe` | `unsupported_display_transform` | `display_transform_unsupported` | `failed` |
+| `probe` | `media_decode_failed` | `decode_failed` | `failed` |
+| `probe` | `media_probe_failed` | `probe_failed` | `failed` |
+| `probe` | `media_probe_succeeded` | `probe_succeeded` | `ready` |
+| `probe` | `media_probe_cancelled` | `probe_cancelled` | `cancelled` |
+| `baseline` | `media_baseline_failed` | `baseline_failed` | `failed` |
+| `baseline` | `file_changed_while_checking` | `source_changed_during_probe` | `stale` |
+| `classify` | `file_changed_since_review` | `source_changed_after_review` | `stale` |
+| `classify` | `media_duplicate_match` | `duplicate_match` | `ready` |
+| `classify` | `media_duplicate_unverified` | `duplicate_unverified` | `failed` |
+| `classify` | `media_duplicate_changed` | `duplicate_changed` | `failed` |
+| `classify` | `media_duplicate_ambiguous` | `duplicate_ambiguous` | `failed` |
+| `commit` | `media_import_candidate_failed` | `candidate_invalid` | `failed` |
+| `commit` | `media_import_review_confirmed` | `import_confirmed` | `ready` |
+| `commit` | `media_import_committed` | `import_committed` | `committed` |
+| `commit` | `media_import_discarded` | `import_discarded` | `stale` |
+
+`media_import_review_confirmed` 只表示用户已确认 review 并请求导入，此时 Project transaction 尚未执行；`media_import_committed` 只在唯一 `WorkspaceCommandRouter` 的 import command 返回 `EXECUTED` 且 edit result 为 `committed` 时由 Workspace Import 路径投递；stale/被丢弃的 confirmation 投递 `media_import_discarded`。review 对话框无法观察 transaction，因此不得投递任何 `committed` 行。
+
+UI 已有的闭集 error code 与文案不变；本节只新增同一 outcome 的结构化观察。`media_file_missing`/`media_file_unavailable`（offline）、`media_access_denied`、`media_open_failed`/`media_decode_failed`（损坏或不支持编码）、`media_dependency_missing`（PyAV/依赖缺失）、`media_has_no_supported_streams`/`unsupported_display_transform`、`media_duplicate_changed`/`file_changed_*`/`media_baseline_failed`（baseline changed）与 `media_probe_succeeded` 分别得到可关联的 typed 诊断。
+
+### 41.3 四 profile、迟到与隐私
+
+| profile | 本 family 允许结果 |
+| --- | --- |
+| File | 一条最小 ASCII header，含固定 family metadata、aliased `review`/`item`/`asset`、`code`、`phase`、`lifecycle`、`late_discarded` 与 `reason`；显式 `truncated=` |
+| Debug | 同一已验证 header 的完整技术 metadata，`review`/`item`/`asset` 保留 runtime 过滤后的完整值；不增加异常链、frame、路径、provider/OS 文本或媒体字节 |
+| View | 一条产品安全 summary（`code`、`phase`、`lifecycle`、`reason`、aliased `review`）；不新增 UI 文案 owner |
+| Details / Copy | 不建立 family 专属 payload；继续消费既有 product-redacted snapshot，Details 的 001F7 路径能力不改 |
+
+`late_discarded=true`（review item 已 retired 后到达的 worker 结果）只产生一次 Debug-only observation，File/View/Copy 为空，不复活已移除的 item、不重投、不改变 review 结果或 Project。取消（`media_probe_cancelled`）与 stale 结果是非成功 typed outcome，按上表进入 File/Debug。所有 profile 均禁止完整本机路径、媒体内容、异常消息/`repr`/`args`/`notes`、secret/token/credential 与完整 Project/JSON；identity 只经既有单一 redaction pipeline。
+
+### 41.4 Application Entry 与真实 consumer 删除条件
+
+Debug terminal 继续只消费 runtime 已过滤的独立 Debug projection。`movix.application_entry` 新增一个封闭的 `media-import` strict grammar：header 必须以独立 token `media-import` 开始，恰好一次包含上表固定字段，`code`/`phase`/`reason`/`lifecycle` 必须匹配同一封闭矩阵，`ordinal` 为正十进制，`run`/`time`/`review`/`item` 为非 sentinel printable ASCII，`asset` 允许 `-`，body 只允许非空 `truncated=` 行；非 ASCII/控制字符/CR/缺末尾 LF/未知或重复字段/超限 bytes 整体拒绝。入口仍拒绝其他未授权 future family，本身不是 observer、redactor 或业务 owner。
+
+本节实施同批删除了 Media Import Review 只把 `MediaError` 折叠为 UI `_ReviewError`、不投递任何结构化观察的旧行为；无 observer 时保持静默且无 root、`lastResort` 或 stderr fallback。`MediaImportReviewDialog` 公共形状只新增一个 keyword-only、默认 `None` 的私有 observer 参数，不进入 package `__all__` 或 API Map。
+
+### 41.5 验证、不变量与边界
+
+聚焦证据覆盖：全部 25 个封闭 code 的 canonical/File/Debug 投影与 Application Entry 接受、未知 code/identity/布尔注入的整体拒绝、路径形状 identity 的 redaction、`late_discarded` 的 Debug-only 行为、Dialog 对损坏/不支持编码/依赖缺失/文件缺失或无权限/baseline changed 的 code 一致性、probe 成功与 review 确认事件、取消事件、commit/discard outcome 只在 Workspace 事务结果后投递且 stale 路径绝不声称 `committed`，以及“每个失败 code 都有非泛化 UI 文案”。本节不改变 Project、history、dirty、revision、Media 准入、Asset/Stream/binding identity 或既有 cancel/stale/closed/worker 语义；不新增公共 API、第二 writer/observer/redactor、root handler、fallback、持久化或遥测。正式 Windows 物理 console 的 `movix --debug` 导入失败验收记录在 `test/人工smoke/2026-09-13-media-import-debug-diagnostics.md`，当前为 `DEFERRED`，不以 offscreen 结果替代。
+
+## 42. `REVIEW-DESIGN-AND-IMPL-LOCAL-DIAGNOSTICS-MEDIA-IMPORT-DEBUG-STACK-001G5` Accepted（2026-09-13）
+
+本节 `REOPEN` §6.2、§25.1 与 §41 中“Debug 不得输出 raw exception message”以及“Media Import Debug 只输出过滤后 identity”的子集，并 `SUPERSEDE` 为：`media_import_review` family 的 Debug terminal profile 可以在同一既有 runtime/observer/redaction/writer 下输出完整开发诊断栈。触发证据是正式 `movix --debug` 导入损坏或不可读文件时只有 `code=media_probe_failed reason=probe_failed`，缺少异常类型、message、traceback 与完整媒体路径，无法定位真实开发问题。本节不改变媒体准入结果、Project schema、editing owner、UI 用户文案、file/View/Copy 脱敏，也不新增第二 runtime、writer、redactor、observer 或持久化。
+
+### 42.1 允许的 Debug 字段与来源
+
+Debug header 在既有字段后新增 `stream=<container_stream_index|->`；`review`/`item`/`asset` 继续使用 runtime 过滤后的完整值。header 之后的 Debug body 只允许以下结构，且顺序固定：
+
+| body 行 | 语义 | 来源与过滤 |
+| --- | --- | --- |
+| `media-import-source file=<path>` | 本次 review 的真实本地媒体路径 | UI 传入的 `Path`；经 `_redact_event(redact_paths=False)`，即只做 secret/token 行内过滤，不做路径降阶 |
+| `media-import-chain index=N relation=root\|cause\|context exception=<Type> message=<text>` | 完整 cause/context 异常链 | 仅本 family 的 Debug profile 使用 `_canonical_exception_chain(include_message=True)`；`message` 来自 `str(exception)`，经同一 secret 行内过滤与长度上限；不读取 `repr`/`args`/`notes`/locals/source line |
+| `media-import-frame index=N file=<path> function=<name> line=N` | 过滤后的 traceback frame metadata | 既有 `_canonical_traceback_frames`；Debug 允许完整安全本机 file path |
+| `truncated=<reason>` | 显式截断标记 | 既有 bounded policy |
+
+UI 的 `_probe_path` 不再把 `MediaError` 折叠为只含 code 的 `_ReviewError`：它把原始异常实例作为 transient input 交给既有 `_WorkspaceDiagnosticsObserver._observe_media_import_review(..., exception=...)`；`MediaError` 的 `__cause__`/`__context__`（例如 PyAV/FFmpeg 原始错误）、`message`（含 `{error}`）和 `container_stream_index` 因此完整保留。通用 `except Exception` 分支同样传递真实异常，而不是只合成 `media_probe_failed`。
+
+### 42.2 普通模式与仍然禁止的字段
+
+- File、View、Copy、Details 继续只消费 aliased/脱敏投影：不含完整路径、exception type、message、chain 或 traceback frame；`code`/`phase`/`lifecycle`/`reason`/`stream` 是稳定的非路径字段。
+- 所有 profile 继续禁止且本节不放松：secret/token/credential/certificate（Debug 也经同一 `_redact_event(redact_paths=False)` 行内过滤）、媒体字节、完整 Project/JSON、AI 原文、`repr`/`args`/`notes`、frame locals 与 source line。
+- `late_discarded=true` 仍只产生 Debug-only 投影；取消、重试、切标签、关闭标签与迟到 delivery 不改 Project/history/dirty/revision/selection。
+- 该 Debug 深度只属于 `media_import_review`；Workspace、Preview、Export、Media（worker/delivery/continuation）、Qt Theme、fatal 与其他 family 的 Debug 隐私矩阵不变。
+
+### 42.3 Application Entry 与验证
+
+`movix.application_entry` 的 `media-import` strict grammar 同步新增 `stream`、`media-import-source file=`、`media-import-chain index/relation/exception/message`、`media-import-frame index/file/function/line`，并保持封闭、顺序受限、index 连续、relation 闭集与整体拒绝；入口仍不是 observer、redactor 或业务 owner。
+
+聚焦证据覆盖：完整 Debug body 的 canonical/File/View/Debug 投影与 Entry 接受；损坏文件、不存在路径、unsupported codec、PyAV/FFmpeg cause chain 的 type/message/traceback 断言；File/View/Copy 不含完整路径、message 或 traceback；普通模式无完整诊断；UI 文案、typed code 与 Debug 事件一致；late_discarded Debug-only；伪造/损坏 body 的整体拒绝。正式 Windows 物理 console 的 `movix --debug` 验收记录在 `test/人工smoke/2026-09-13-media-import-debug-diagnostics.md`，当前为 `DEFERRED`。
 
 ## 43. `IMPL-DIAGNOSTICS-MEDIA-DROP-LIFECYCLE-001`（有界拖放诊断，2026-09-14）
 

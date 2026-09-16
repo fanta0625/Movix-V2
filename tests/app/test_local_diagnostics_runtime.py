@@ -2808,6 +2808,226 @@ def test_timeline_renderer_runtime_family_stops_at_192_rows(
         runtime.close()
 
 
+def _media_import_fields(**overrides: object) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "source": "media_import",
+        "category": "media_import_review",
+        "origin": "media_import_review_dialog",
+        "review_id": "media-import-review-owned",
+        "item_id": "asset-owned",
+        "asset_id": None,
+        "code": "media_decode_failed",
+        "late_discarded": False,
+    }
+    fields.update(overrides)
+    return fields
+
+
+def test_media_import_review_family_projects_closed_rows_and_rejects_forgery(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    entry_module = importlib.import_module("movix.application_entry")
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        assert observer._observe_media_import_review(**_media_import_fields())
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        debug_text = terminal.projections[-1].decode("ascii")
+        for token in (
+            "category=media_import_review",
+            "phase=probe",
+            "lifecycle=failed",
+            "code=media_decode_failed",
+            "reason=decode_failed",
+        ):
+            assert token in file_text
+            assert token in debug_text
+        assert "review=" in file_text and "item=" in file_text
+        assert "media-import-review-owned" not in file_text
+        assert "asset-owned" not in file_text
+        assert "media-import-review-owned" in debug_text
+        assert "asset-owned" in debug_text
+        assert entry_module._is_debug_projection(terminal.projections[-1])
+
+        # Every closed row keeps its matrix-fixed phase, reason and lifecycle.
+        for code in sorted(module._MEDIA_IMPORT_ROWS):
+            assert observer._observe_media_import_review(
+                **_media_import_fields(code=code)
+            )
+        assert entry_module._is_debug_projection(terminal.projections[-1])
+
+        before = runtime.active_log_path.read_bytes()
+        for forged in (
+            _media_import_fields(code="forged_code"),
+            _media_import_fields(source="media"),
+            _media_import_fields(category="media_import_other"),
+            _media_import_fields(origin="other_dialog"),
+            _media_import_fields(review_id=""),
+            _media_import_fields(item_id="-"),
+            _media_import_fields(item_id="sp ace"),
+            _media_import_fields(asset_id="bad asset"),
+            _media_import_fields(late_discarded="false"),
+        ):
+            assert not observer._observe_media_import_review(**forged)
+        assert runtime.active_log_path.read_bytes() == before
+
+        # A sensitive path-shaped identity is filtered by the one redactor.
+        assert observer._observe_media_import_review(
+            **_media_import_fields(item_id=r"C:\Users\alice\private\evil.mp4")
+        )
+        assert r"C:\Users\alice" not in runtime.active_log_path.read_text(
+            encoding="ascii"
+        )
+        assert r"C:\Users\alice" not in terminal.projections[-1].decode("ascii")
+    finally:
+        runtime.close()
+
+
+def test_media_import_review_late_discarded_is_debug_only(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+    try:
+        before = runtime.active_log_path.read_bytes()
+        assert observer._observe_media_import_review(
+            **_media_import_fields(late_discarded=True)
+        )
+        assert runtime.active_log_path.read_bytes() == before
+        debug_text = terminal.projections[-1].decode("ascii")
+        assert "late_discarded=true" in debug_text
+        assert runtime._product_snapshot().errors[0] == (
+            "No current error recorded."
+        )
+    finally:
+        runtime.close()
+
+
+def test_media_import_review_debug_stack_keeps_path_and_cause_debug_only(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    entry_module = importlib.import_module("movix.application_entry")
+    from movix.media import MediaError
+
+    class _Terminal:
+        def __init__(self) -> None:
+            self.projections: list[bytes] = []
+
+        def _bind_runtime(self) -> None:
+            return None
+
+        def _write_debug_projection(self, projection: bytes) -> None:
+            self.projections.append(projection)
+
+    terminal = _Terminal()
+    runtime = module.create_local_diagnostics_runtime(_terminal_capability=terminal)
+    observer = runtime._workspace_observer()
+
+    def _build() -> None:
+        try:
+            raise FileNotFoundError(2, "No such file or directory")
+        except FileNotFoundError as cause:
+            raise MediaError(
+                "media_open_failed",
+                r"Unable to open media file C:\Users\alice\private\bad.mp4: "
+                "Invalid data found when processing input",
+                container_stream_index=2,
+            ) from cause
+
+    caught: MediaError | None = None
+    try:
+        _build()
+    except MediaError as error:
+        caught = error
+    assert caught is not None
+    try:
+        assert observer._observe_media_import_review(
+            **_media_import_fields(
+                code="media_open_failed",
+                media_path=r"C:\Users\alice\private\bad.mp4",
+                container_stream_index=2,
+                exception=caught,
+            )
+        )
+        debug_text = terminal.projections[-1].decode("ascii")
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        assert (
+            "media-import-source file=" + r"C:\Users\alice\private\bad.mp4"
+            in debug_text
+        )
+        assert "stream=2" in debug_text
+        assert (
+            "media-import-chain index=1 relation=root exception=MediaError"
+            in debug_text
+        )
+        assert (
+            "media-import-chain index=2 relation=cause "
+            "exception=FileNotFoundError" in debug_text
+        )
+        assert "Invalid data found when processing input" in debug_text
+        assert "No such file or directory" in debug_text
+        assert "media-import-frame index=1" in debug_text
+        assert entry_module._is_debug_projection(terminal.projections[-1])
+
+        assert "media-import-source" not in file_text
+        assert "media-import-frame" not in file_text
+        assert "media-import-chain" not in file_text
+        assert "Invalid data found" not in file_text
+        assert "No such file or directory" not in file_text
+        assert r"C:\Users\alice" not in file_text
+        summary = runtime._product_snapshot().errors[0]
+        assert r"C:\Users\alice" not in summary
+        assert "Invalid data found" not in summary
+
+        # A late result keeps the same full debug stack but stays Debug-only.
+        before = runtime.active_log_path.read_bytes()
+        assert observer._observe_media_import_review(
+            **_media_import_fields(
+                code="media_open_failed",
+                media_path=r"C:\Users\alice\private\bad.mp4",
+                container_stream_index=2,
+                exception=caught,
+                late_discarded=True,
+            )
+        )
+        assert runtime.active_log_path.read_bytes() == before
+        late_debug = terminal.projections[-1].decode("ascii")
+        assert "late_discarded=true" in late_debug
+        assert "media-import-chain index=1" in late_debug
+    finally:
+        runtime.close()
+
+
 def _media_drop_fields(**overrides: object) -> dict[str, object]:
     fields: dict[str, object] = {
         "source": "media_drop",
