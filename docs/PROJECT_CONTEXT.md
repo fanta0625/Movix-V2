@@ -68,7 +68,7 @@ Core是工程内容真相；Qt/PyAV对象不进入Project JSON或editing history
 
 ## 4. 后续产品缺口
 
-当前优先增量：Media Panel 拖到已有轨道之外的空白编辑画布，显示新副轨 Clip 预览并在松手时原子建轨落卡的闭环已完成（[Timeline Requirements §22](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#22-media-panel-拖入空白区域创建副轨) `TE-REQ-115`–`TE-REQ-119`、`TE-SC-043`–`TE-SC-045`；owner、最终gate与自动验证见 [Workspace Lifecycle §28.13](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)）。自动回归覆盖 app 计划/最终gate、editing 原子事务、真实 Qt 语义拖动与旧路径回归；正式物理 Windows `movix --debug` 三场景人工验收仍 `DEFERRED`。下一步具体边界为主音频轨、副轨独立磁性排列开关与字幕轨正式 Track Add 入口。
+Media Panel 拖到已有轨道之外的空白编辑画布，显示新副轨 Clip 预览并在松手时原子建轨落卡的闭环已完成（[Timeline Requirements §22](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#22-media-panel-拖入空白区域创建副轨) `TE-REQ-115`–`TE-REQ-119`、`TE-SC-043`–`TE-SC-045`；owner、最终gate与自动验证见 [Workspace Lifecycle §28.13](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)）。自动回归覆盖 app 计划/最终gate、editing 原子事务、真实 Qt 语义拖动与旧路径回归；正式物理 Windows `movix --debug` 三场景人工验收仍 `DEFERRED`。轨道方向仍缺主音频轨、副轨独立磁性排列开关与字幕轨正式 Track Add 入口；当前下一步见本节末的filmstrip需求与实施契约边界。
 
 | 能力方向 | 尚未完成 / 下一具体边界 | Product入口 |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ Core是工程内容真相；Qt/PyAV对象不进入Project JSON或editing history
 
 `006N`无障碍延期保持有效，只有用户在UI范围固定后明确重开才恢复该范围，不删除既有普通快捷键或文本/IME安全。旧R档、固定响应阈值及C4 performance campaign已按`006A`撤销，不作为当前门；真实消费者后的性能观察仍需按Product执行。
 
-下一步由用户选择具体能力，按根规则直接推进已有边界内的工作；仅在真实产品结果、owner或长期契约尚未确定时使用战略流程。非`zh_CN`人工项需要相应真实Windows环境，不能据此暂停独立功能开发，也不能关闭双locale或发布门。
+下一步先收口共享媒体取样与Timeline filmstrip的实施契约：产品需求已在[Media §11.5](product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md#115-共享媒体取样与证据复用)、[Timeline §12.1](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#121-连续影片带与渐进取样)及[AI §12.6](product/AI_EDITING_REQUIREMENTS_V0_1.md#126-视频剪辑-agent-与检索证据)明确样本来源/精确时间、GOP解码优化与内容取样分离、迟到接受隔离，以及未来垂直agent/RAG的消费边界；filmstrip、共享取样扩展与AI检索尚未实现，缓存持久化范围、采样规格及调度/API仍待设计，未选择具体agent框架或向量数据库。非`zh_CN`人工项需要相应真实Windows环境，不能据此暂停独立功能开发，也不能关闭双locale或发布门。
 
 ## 5. 历史与阅读入口
 

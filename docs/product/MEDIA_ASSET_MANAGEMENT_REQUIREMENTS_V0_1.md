@@ -500,6 +500,25 @@ Media thumbnail 不能冒充 Source Monitor 当前帧；Timeline filmstrip 也�
 
 `OPEN-008` 已锁定方案B：Media使用稳定、确定、revision-aware的Asset代表图；Timeline filmstrip必须随可见范围、zoom和trim变化按Clip source mapping重新采样。Media代表图不能冒充Source Monitor当前帧，Timeline也不能长期复用单张Asset代表图掩盖source mapping变化。代表图v1的显示规格、采样和重建内存cache见 Expected Media Baseline §19.6；Timeline密度和重采样算法仍待后续Contract/实现验证，这些参数尚未实现不表示`OPEN-008`仍处于待决状态。
 
+### 11.5 共享媒体取样与证据复用
+
+Media代表图、Timeline filmstrip与未来AI上下文应复用一致的媒体身份、准确取样和失效语义，同时保留各自的选帧目的。此处固定产品要求，不新增Project字段、公共API或分析入口；具体解码、调度和缓存契约由后续Architecture/Contract确定。filmstrip是下一真实消费者，AI需求见[AI Editing §12.6](AI_EDITING_REQUIREMENTS_V0_1.md#126-视频剪辑-agent-与检索证据)。
+
+- 每个可消费样本必须能追溯到明确Asset、已确认Stream/binding、当前媒体revision、请求的source presentation time或范围、实际取得的帧时刻及生成规格。无法证明来源或时刻的图片不能标为准确媒体证据；图片序号、文件名与像素位置不能代替这些信息。
+- 共享的是取得和验证样本的能力，选帧规则仍按用途分别解释：代表图用于稳定识别Asset，filmstrip由Clip mapping与可见范围决定，AI上下文由任务及授权范围决定。某用途已有图片不代表其他用途的范围、精度或授权已经满足。
+- 编码关键帧、随机访问点与GOP用于解码定位和复用，不能直接标为镜头边界、内容代表帧或精彩片段。允许合并邻近取样、复用解码工作或有效图片，但选中的画面仍须满足原时间请求；不得为命中缓存把请求移到附近编码关键帧，也不得把开放GOP假定为可独立解码单元。
+- 样本可复用性与消费者接受权分别校验。媒体身份、revision、时间及生成条件等价时可以复用有效样本；每次交付仍须验证当前标签、用途、scope及generation。旧请求被撤销后，其迟到结果不能获得新请求的接受权；底层复用不能跨越媒体准入或AI发送授权。
+- 取样、取消、缓存清理、失败与重建不改变Project/history/dirty。不可立即停止的解码应先撤销接受权，不能谎称计算已停止。队列、解码工作与消费方持有的派生图片均须有界，资源压力及恢复遵循[Performance §8](PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md#8-响应性资源竞争与多标签)。
+- 本阶段不因未来AI用途自动执行全素材镜头检测、转写、OCR或embedding，不建立通用分析数据库。共享能力须由真实媒体消费者驱动；AI工具协议、短片段生成和语义索引在对应工作流交付时再接入，遵循`OPEN-078`。
+
+验收场景（需求已定义，未代表实现或验收完成）：
+
+| 场景 | 操作 | 通过条件 |
+| --- | --- | --- |
+| `MA-SC-051` 同源不同用途取样 | 同一已确认Stream用于代表图和多个不同source范围的Clip，含VFR、非零offset与display transform | 代表图保持其既有政策；各Clip图片可追溯到各自准确取样时刻；复用不造成错Stream、错范围、错方向或伪造帧号 |
+| `MA-SC-052` 编码结构与取样分离 | 使用长GOP及可支持的开放GOP素材，请求关键帧之间的多个时刻 | 返回按PTS与取样政策确定的画面和实际时刻，不能统一替换为GOP起始画面；批量与独立取样语义一致；解码失败诚实报告 |
+| `MA-SC-053` 复用与接受隔离 | 取样期间改变媒体revision、切换/关闭标签或取消；再请求仍合法的同源样本 | 旧结果不能覆盖新消费者；合法复用须重新通过当前接受校验；无Project/history/dirty变化，也无隐式网络发送 |
+
 ## 12. Add to Sequence / Timeline 交接
 
 - 只能从当前前台标签中已提交且当前状态允许消费的 Asset/Stream 发起；无baseline的Asset保持unverified标签，但fresh完整observation、严格binding、stream事实与Add policy均满足时可以Add，不能要求已删除的Accept事务。

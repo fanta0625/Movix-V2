@@ -345,6 +345,23 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 - `TE-REQ-085`：filmstrip、waveform及其cache是本地、可清理、可重建状态，不进入 Project、history 或 dirty；结果缺失、stale或缓存失败时显示诚实占位，不阻止结构编辑，也不拆散仍有效的linked组合视觉。
 - `TE-REQ-086`：filmstrip与waveform的采样密度、跨 Clip/标签复用、分辨率、DPR、降级、内存/磁盘预算和性能阈值留给后续 UI/Architecture 与 Performance 需求；R1c 只固定可观察正确性、映射归属、组合呈现和 stale 边界。
 
+### 12.1 连续影片带与渐进取样
+
+以下条款细化`TE-REQ-079`–`TE-REQ-086`，共享取样与编码关键帧边界见[Media §11.5](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md#115-共享媒体取样与证据复用)。本节不改变既有媒体owner或Qt单一render-envelope边界，不表示filmstrip已实现。
+
+- `TE-REQ-120`：可见Video Clip应按自身source mapping显示连续采样画面，空间不足时减少样本并保留名称、选中态与编辑命中面；被上层视频遮挡的Clip仍展示自己的素材，不使用Program合成画面代替。linked A/V继续使用同一composite card，不因影片带增加第二Audio卡。
+- `TE-REQ-121`：打开工程、滚动与缩放时，卡片结构、选择与合法编辑不等待影片带完整生成。可见区域逐步补齐真实图片；已有图片只有在新时间映射与生成条件仍可证明有效时才可继续使用，否则显示诚实占位。滚动不应改变同一Clip在相同zoom下既定取样位置；不得以生成整个素材的影片带作为显示当前区域的前提。
+- `TE-REQ-122`：Move可在source mapping不变时复用样本，但须在新节目位置正确排列；Trim、Slip、Split等已交付编辑后按新范围重新接受样本，不能把旧请求结果贴到错误Clip或split side。源offset、conform及display transform必须参与正确映射；未来speed/time mapping接入时沿用该要求，本条不新增变速能力。
+- `TE-REQ-123`：快速滚动、缩放、切标签、关闭、媒体变更及Preview/Export竞争期间，派生工作有界，等待/失败/降级可辨，迟到结果不回跳覆盖当前画面；取消和清缓存不阻塞已合法的结构编辑。具体采样密度、尺寸/DPR、批量策略、内存或磁盘缓存范围及预算仍由`TE-REQ-086`所指设计确定，不在此锁定线程数、数据库、provider或固定性能阈值。
+
+验收场景（正式GUI仍须经`movix`入口验证）：
+
+| 场景 | 操作 | 通过条件 |
+| --- | --- | --- |
+| `TE-SC-046` 每Clip影片带 | 使用可辨认内容/时刻的素材建立重叠多Video轨、linked卡及同源不同offset的Clip；滚动、缩放 | 每张卡展示自身范围的真实画面，图片与卡片时间对齐；遮挡不改变取样来源，linked保持单卡；代表图不重复冒充影片带 |
+| `TE-SC-047` 编辑与迟到结果 | 延迟取样完成，同时执行Move、Trim、Slip、Split、Delete、Undo/Redo及切/关标签 | 编辑不等待派生图；新映射正确，旧结果无接受权；缓存复用不增加编辑history、不改变selection/playhead，也不复活删除对象 |
+| `TE-SC-048` 冷加载与资源压力 | 冷打开长素材工程，快速滚动/缩放，运行Preview或Export，清理派生缓存后返回原范围 | 结构先可操作、图片渐进出现；可重建工作及图片驻留有界；状态真实、恢复后重新取得fresh画面；无错图或Project内容变化 |
+
 ## 13. Track target、source patch、lock 与 sync lock 决策 — `OPEN-029`
 
 ### 13.1 已锁定产品行为

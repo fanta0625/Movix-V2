@@ -354,6 +354,28 @@ mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START`。
 | --- | --- |
 | `AIE-REQ-198` | Desktop 可长期保留右侧 Movix AI reserved shell；shell 本体不可交互，唯一允许的 UI 控制是 private 折叠控制，只显示静态身份和诚实不可用说明；不得出现 AI command、输入、发送、消息、任务、provider、网络或 Project 状态。受限五段 brand ramp 当前由 Welcome New/Open、Chrome 16px mark、`CommandId.EDIT_APPLY_PROGRAM_SETTINGS` 与 `CommandId.EXPORT_START` 消费；两个主操作的 QSS 接线已由 007CR 接受，且不扩散为 generic gradient。WIDE shell 展开约 `280–320px`，MEDIUM/COMPACT 保留 `36px` rail。布局偏好以 v2 为唯一 reader/writer；v1、未知版本、损坏值或非法 ratio 直接使用当前尺寸档默认值，不迁移、不回写、不使用 fallback。未来真实 AI workflow 原位替换 reserved body，并删除 reserved-only 路线。` |
 
+### 12.6 视频剪辑 Agent 与检索证据
+
+Movix的AI-first专业NLE路线包含视频剪辑垂直agent：围绕明确编辑目标，在授权范围内查询工程、检索素材、按需取得证据、形成并校验可编辑候选，交由用户审阅后应用。RAG是为任务补充相关上下文的能力，不等同于向量数据库，也不要求多agent。以下要求延续`OPEN-061`的受控编辑族和`OPEN-067`的渐进上下文，不改变Accept/Reject/Partial Accept、单一Project真相或既有任务生命周期。
+
+| 详细要求 | 产品行为 |
+| --- | --- |
+| `AIE-REQ-199` | Agent应能在已授权scope与已交付工具能力内按需补查工程和媒体证据，再形成首稿或局部修改候选；证据不足、工具不支持或任务失败时须说明未完成部分，不能用文本计划冒充已执行剪辑。正式工程只在用户接受后经既有合法编辑事务改变；未接受工作不影响Program/Save/Export。 |
+| `AIE-REQ-200` | 接入素材检索时，每个命中必须能定位到明确Asset/Stream、媒体revision和source时间点/范围，展示匹配依据及覆盖限制；如关联当前Timeline，另按当前Clip mapping定位节目时间。同源多个Clip不能混为一个工程对象，相似度分数不能证明身份、准确切点或授权。 |
+| `AIE-REQ-201` | 检索和上下文应按任务选择已交付证据：元数据/工程结构与有界画面用于概览，已交付的转写/语音区间用于语言内容，动作或声画关系需要时按§12.3补取连续画面、音频或短片段。完整原媒体上传不是默认前提；稀疏帧、GOP/I-frame列表或模型已接收视频均不能声称完整覆盖。粗略命中形成精确编辑候选前必须执行`AIE-REQ-186`–`AIE-REQ-188`补证与校验。 |
+| `AIE-REQ-202` | 接入转写、OCR、镜头检测或embedding等派生索引时，须保留来源范围、媒体revision及分析模型/算法与生成条件的版本依据；索引可清理重建，不进入Project/history/dirty。媒体变化后旧命中不能作为当前证据；无有效命中或分析失败时诚实报告，不以相似旧结果替代。 |
+| `AIE-REQ-203` | Agent上下文必须区分当前工程事实、派生媒体索引、用户偏好与本次任务状态。工程事实从当前Project取得，检索内容及媒体内的文字不产生工具权限；相似素材或缓存命中不继承另一标签/任务的接受或发送授权。长期用户记忆、跨工程检索和跨重启任务恢复须另行明确范围与生命周期，不由RAG或框架能力自动开启。 |
+| `AIE-REQ-204` | AI准确取样沿用[Media §11.5](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md#115-共享媒体取样与证据复用)的身份、时间与失效规则。复用filmstrip/代表图样本前须重新证明本任务范围、清晰度与时间要求以及授权均满足；UI图片存在不等于AI已看过或允许发送。未来AI工具只能消费已有明确owner的查询/取样/校验/编辑能力，不建立平行工程、时间或媒体真相。 |
+
+本阶段以真实filmstrip消费者推动共享取样要求落地，尚不交付AI运行时、检索入口或语义分析。后续AI首个闭环仍为`E2E-007`硬切首稿与`E2E-011`局部修改；上述条款在相应能力接入时验收，不把§12.4的转写、OCR、embedding或镜头检测升级为filmstrip或P0的前置条件。具体模型/provider、agent框架、工具协议、向量数据库、检索排序、长期记忆与磁盘缓存设计仍待对应Architecture/Contract决定；不为未交付消费者提前公开占位API。
+
+| 场景 | 操作 | 通过条件 |
+| --- | --- | --- |
+| `AIE-SC-042` 检索到剪辑候选 | 在授权素材中请求包含某主题或画面的硬切首稿；检索候选范围并按需补取证据，审阅后接受 | 命中可追溯、取样覆盖可见；准确切点经补证校验；接受前Project不变，接受后一次事务形成可继续编辑结果，Undo/Redo/Save-Reopen正确；未交付分析不得冒充已运行 |
+| `AIE-SC-043` 索引过期与重建 | 对已索引素材执行Replace或Stream重选，再检索；清理索引后重试 | 旧revision命中不能证明新媒体；重新准入和分析后才能消费；清理/失败不改工程，不丢用户原媒体 |
+| `AIE-SC-044` 复用不继承授权 | 本地已有filmstrip图片；AI仅获metadata授权，随后请求图片或音频；用户拒绝扩大范围 | 仍按§12.2–§12.3展示新增类别和范围并取得授权；拒绝后无新增发送，既有本地filmstrip继续可用，任务说明受限结果 |
+| `AIE-SC-045` 工程事实与任务记忆 | 候选生成后手动修改工程或切标签，再要求agent继续；关闭并重启 | 当前Project与scope重新校验，旧候选按既有stale规则拒绝；另一标签无接受权，重启不恢复未接受任务；聊天、索引或框架checkpoint不能覆盖当前工程 |
+
 ## 13. 解释与透明度
 
 | 详细要求 | 产品行为 |
@@ -636,12 +658,13 @@ R0 已锁定“隔离候选 + Accept All/Reject/Partial Accept”：未接受候
 
 ## 20. 数量、评审状态与阶段影响
 
-- 本文包含连续唯一的 `AIE-REQ-001`–`AIE-REQ-198`，共 198 项详细要求。
-- 本文包含连续唯一的 `AIE-SC-001`–`AIE-SC-041`，共 41 项产品验收场景。
+- 当前详细要求包括 `AIE-REQ-001`–`AIE-REQ-204`；§12.6补充视频剪辑agent、检索证据与共享取样的可观察要求。
+- 当前验收场景包括 `AIE-SC-001`–`AIE-SC-045`；需求登记不代表AI、RAG或filmstrip实现完成。
 - 本文不再包含临时决策候选；原七项临时选择已依次稳定登记为 `OPEN-061`–`OPEN-067`。
 - `OPEN-001`、`OPEN-002`、`OPEN-003`、`OPEN-004`、`OPEN-016`、`OPEN-042` 与 `OPEN-061`–`OPEN-067` 共 13 项 AI 产品决定已锁定。
 - `AIE-REQ-198` 与 `AIE-SC-041` 不新增 R0 Requirement，也不改变 R0 Requirement 或 OPEN 决定数量。
-- `REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted` 只接受 `AIE-SC-041` 的 gradient 子集；198 项要求与 41 项场景的数量保持不变，完整场景仍等待 reserved shell、v2 codec 与 Windows GUI 门。
+- 以下为历史审核记录，其数量、阶段和授权只描述形成时的范围；当前能力与下一步以[Context](../PROJECT_CONTEXT.md)为准。
+- `REVIEW-IMPL-DESKTOP-GRADIENT-PRIMARY-ACTIONS-007CR = Accepted` 只接受 `AIE-SC-041` 的 gradient 子集；当时198项要求与41项场景的数量保持不变，完整场景当时仍等待 reserved shell、v2 codec 与 Windows GUI 门。
 - R0 当前共有 67 项稳定决策，其中 54 项已锁定、13 项待决；Requirement 行级统计为 `LOCKED / OPEN / DEFERRED = 114 / 2 / 6`。
 - R0、R1a、R1b、R1c、R1d 已审核状态保持；R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。
 - 本文不改变任何公开行为、数据格式、模块边界、Architecture、ADR、Contract、Project JSON、Simple Plan、Plan、Python、测试、example、`__init__.py` 或 API Map。
