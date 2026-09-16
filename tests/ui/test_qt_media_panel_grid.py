@@ -1,4 +1,4 @@
-"""Focused tests for the adaptive masonry Media Panel card layout."""
+"""Focused tests for the uniform-grid Media Panel card layout."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def _content(
     status_text: str = "Match",
     placeholder_token: str = "video",
 ):
-    from movix.ui.qt._media_panel_masonry import _MediaCardContent
+    from movix.ui.qt._media_panel_grid import _MediaCardContent
 
     resolved_name = name if name is not None else f"Asset {asset_id}"
     return _MediaCardContent(
@@ -67,15 +67,15 @@ def _content(
 
 
 def _view(contents, *, width: int, height: int = 420, selected=None):
-    """Build one materialized masonry view at an exact logical size."""
+    """Build one materialized grid view at an exact logical size."""
 
     from PySide6.QtWidgets import QWidget
-    from movix.ui.qt._media_panel_masonry import _MediaMasonryView
+    from movix.ui.qt._media_panel_grid import _MediaGridView
 
     host = QWidget()
-    host.setObjectName("masonry-test-host")
+    host.setObjectName("media-grid-test-host")
     host.resize(width, height)
-    view = _MediaMasonryView(host)
+    view = _MediaGridView(host)
     view.setGeometry(0, 0, width, height)
     host.show()
     view.set_contents(tuple(contents), selected_asset_id=selected)
@@ -150,14 +150,16 @@ def _thumbnail_artifact(
     )
 
 
-def test_columns_follow_available_width_with_equal_card_widths() -> None:
+def test_columns_follow_available_width_with_equal_card_sizes() -> None:
     contents = tuple(_content(f"asset-{index}") for index in range(9))
     observed: list[tuple[int, int]] = []
     for width in (196, 300, 480, 700, 900):
         host, view = _view(contents, width=width)
         try:
             widths = {rect.width() for rect in view._placements.values()}
+            heights = {rect.height() for rect in view._placements.values()}
             assert len(widths) == 1, "every column must have the same width"
+            assert len(heights) == 1, "every row must have the same height"
             columns = len(
                 {rect.x() for rect in view._placements.values()}
             )
@@ -200,7 +202,7 @@ def test_cards_never_overlap_at_any_panel_width(aspect: Fraction | None) -> None
             host.deleteLater()
 
 
-def test_masonry_placement_is_deterministic_and_keeps_source_order() -> None:
+def test_grid_places_cards_row_major_and_keeps_source_order() -> None:
     contents = tuple(
         _content(
             f"asset-{index}",
@@ -217,45 +219,56 @@ def test_masonry_placement_is_deterministic_and_keeps_source_order() -> None:
             content.asset_id for content in contents
         )
         assert dict(view._placements) == first
-        ordered = sorted(
-            first.values(),
-            key=lambda rect: (rect.y(), rect.x()),
-        )
-        assert [rect.y() for rect in ordered] == sorted(
-            rect.y() for rect in ordered
-        )
+        columns = view._columns
+        assert columns > 1
+        rows = sorted({rect.y() for rect in first.values()})
+        column_origins = sorted({rect.x() for rect in first.values()})
+        assert len(rows) == 2, "six cards in three columns must fill two rows"
+        for index, content in enumerate(contents):
+            rect = first[content.asset_id]
+            expected_row, expected_column = divmod(index, columns)
+            assert rect.y() == rows[expected_row]
+            assert rect.x() == column_origins[expected_column]
+        # Aspect ratios no longer change any card size, so the reading order
+        # stays exactly the Project.assets order.
+        assert len({rect.height() for rect in first.values()}) == 1
     finally:
         host.deleteLater()
 
 
-def test_card_height_follows_the_real_display_aspect_ratio() -> None:
+def test_all_cards_share_one_size_at_any_aspect_ratio() -> None:
     host, view = _view(
         (
             _content("landscape", aspect=Fraction(16, 9)),
             _content("portrait", aspect=Fraction(9, 16)),
             _content("square", aspect=Fraction(1, 1)),
+            _content("panorama", aspect=Fraction(8, 1)),
+            _content("audio", aspect=None),
         ),
         width=196,
     )
     try:
-        landscape = view.card("landscape")
-        portrait = view.card("portrait")
-        square = view.card("square")
-        assert landscape is not None and portrait is not None and square is not None
-        landscape_region = landscape._thumbnail.height()
-        portrait_region = portrait._thumbnail.height()
-        square_region = square._thumbnail.height()
-        assert landscape_region < square_region < portrait_region
-        assert _placement(view, "portrait").height() > _placement(
-            view,
-            "landscape",
-        ).height()
+        sizes = {
+            (rect.width(), rect.height())
+            for rect in view._placements.values()
+        }
+        assert len(sizes) == 1
+        expected = next(iter(sizes))
+        regions = {
+            asset_id: view.card(asset_id)._thumbnail.height()
+            for asset_id in view.asset_ids()
+        }
+        assert len(set(regions.values())) == 1
+        inner = expected[0] - 16
+        assert next(iter(regions.values())) == round(inner * 9 / 16)
     finally:
         host.deleteLater()
 
 
-def test_extreme_aspect_ratios_are_bounded_instead_of_stretched() -> None:
-    from movix.ui.qt._media_panel_masonry import (
+def test_preview_thumbnail_helper_still_bounds_extreme_aspect_ratios() -> None:
+    """The follow-pointer preview keeps the real shape; grid cards do not."""
+
+    from movix.ui.qt._media_panel_grid import (
         _THUMBNAIL_MAX_HEIGHT_FACTOR,
         _THUMBNAIL_MIN_HEIGHT,
         _thumbnail_region_height,
@@ -269,17 +282,23 @@ def test_extreme_aspect_ratios_are_bounded_instead_of_stretched() -> None:
     assert _thumbnail_region_height(width, None) == round(width * 9 / 16)
 
 
-def test_thumbnail_region_never_derives_aspect_from_artifact_pixels() -> None:
+def test_grid_thumbnail_region_is_16_to_9_regardless_of_the_source() -> None:
     artifact = _thumbnail_artifact(width_pixels=64, height_pixels=64)
-    content = _content("asset-artifact", aspect=Fraction(9, 16), artifact=artifact)
-    host, view = _view((content,), width=196)
+    contents = (
+        _content("asset-portrait", aspect=Fraction(9, 16), artifact=artifact),
+        _content("asset-landscape", aspect=Fraction(16, 9)),
+        _content("asset-unknown", aspect=None),
+    )
+    host, view = _view(contents, width=196)
     try:
-        card = view.card("asset-artifact")
-        assert card is not None
-        region = card._thumbnail.height()
-        inner = max(1, _placement(view, "asset-artifact").width() - 16)
-        assert region == round(inner * 16 / 9)
-        assert region != round(inner * 1.0)
+        heights = []
+        for asset_id in view.asset_ids():
+            card = view.card(asset_id)
+            assert card is not None
+            inner = max(1, _placement(view, asset_id).width() - 16)
+            assert card._thumbnail.height() == round(inner * 9 / 16)
+            heights.append(card._thumbnail.height())
+        assert len(set(heights)) == 1
     finally:
         host.deleteLater()
 
@@ -294,13 +313,30 @@ def test_long_names_elide_to_two_lines_and_keep_the_full_text() -> None:
         displayed = label.text()
         assert displayed.count("\n") <= 1
         assert displayed != name
-        assert card.toolTip() == "/media/long-name.mov"
+        assert "/media/long-name.mov" in card.toolTip()
         assert card.accessibleName().startswith(name)
         lines = [line for line in displayed.split("\n") if line]
         assert label.fontMetrics().horizontalAdvance(lines[-1]) > 0
         assert 1 <= len(lines) <= 2
         if len(lines) == 2:
             assert lines[-1].endswith("…")
+        # The name region is always two lines tall, so a short name produces
+        # exactly the same card height as the two-line long name.
+        short_host, short_view = _view(
+            (_content("short-name", name="Clip"),),
+            width=196,
+        )
+        try:
+            short_card = short_view.card("short-name")
+            assert short_card is not None
+            assert short_card.height() == card.height()
+            short_label = short_card.findChild(
+                type(short_card._name),
+                "movix-media-asset-card-name",
+            )
+            assert short_label.height() == label.height()
+        finally:
+            short_host.deleteLater()
     finally:
         host.deleteLater()
 
@@ -594,25 +630,74 @@ def test_click_below_the_start_threshold_only_selects() -> None:
         host.deleteLater()
 
 
-def test_keyboard_navigation_moves_selection_and_activates() -> None:
+def test_keyboard_navigation_follows_the_grid() -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    contents = tuple(_content(f"asset-{index}") for index in range(4))
+    contents = tuple(_content(f"asset-{index}") for index in range(6))
     host, view = _view(contents, width=520, selected="asset-0")
     activated: list[str] = []
     view.asset_activated.connect(activated.append)
     try:
+        assert view._columns == 3
         view.setFocus()
-        QTest.keyClick(view, Qt.Key.Key_Down)
+        QTest.keyClick(view, Qt.Key.Key_Right)
         _app().processEvents()
         assert view.selected_asset_id == "asset-1"
+        QTest.keyClick(view, Qt.Key.Key_Right)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-2"
+        # Right at the end of a row stays inside that row.
+        QTest.keyClick(view, Qt.Key.Key_Right)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-2"
+        QTest.keyClick(view, Qt.Key.Key_Down)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-5"
+        QTest.keyClick(view, Qt.Key.Key_Up)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-2"
+        QTest.keyClick(view, Qt.Key.Key_Left)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-1"
+        # Left at the start of a row stays inside that row.
+        QTest.keyClick(view, Qt.Key.Key_Home)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-0"
+        QTest.keyClick(view, Qt.Key.Key_Left)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-0"
         QTest.keyClick(view, Qt.Key.Key_End)
         _app().processEvents()
-        assert view.selected_asset_id == "asset-3"
+        assert view.selected_asset_id == "asset-5"
+        QTest.keyClick(view, Qt.Key.Key_Down)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-5"
         QTest.keyClick(view, Qt.Key.Key_Return)
         _app().processEvents()
-        assert activated == ["asset-3"]
+        assert activated == ["asset-5"]
+    finally:
+        host.deleteLater()
+
+
+def test_page_keys_move_about_one_screen_and_clamp_to_the_ends() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    contents = tuple(_content(f"asset-{index}") for index in range(24))
+    host, view = _view(contents, width=520, height=220, selected="asset-0")
+    try:
+        view.setFocus()
+        QTest.keyClick(view, Qt.Key.Key_PageDown)
+        _app().processEvents()
+        assert view.selected_asset_id not in (None, "asset-0")
+        QTest.keyClick(view, Qt.Key.Key_PageUp)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-0"
+        QTest.keyClick(view, Qt.Key.Key_End)
+        QTest.keyClick(view, Qt.Key.Key_PageDown)
+        _app().processEvents()
+        assert view.selected_asset_id == "asset-23"
     finally:
         host.deleteLater()
 
@@ -819,7 +904,7 @@ def _open_media_panel(tmp_path: Path, assets, *, monkeypatch=None):
 
         monkeypatch.setattr(observation_owner, "observe_media_target", observe)
 
-    source = _asset_project(tmp_path / "masonry.movix", assets=assets)
+    source = _asset_project(tmp_path / "grid.movix", assets=assets)
     window = WorkspaceWindow()
     window.resize(1_600, 900)
     window.show()
@@ -829,7 +914,7 @@ def _open_media_panel(tmp_path: Path, assets, *, monkeypatch=None):
     return window, runtime.media_panel_runtime
 
 
-def test_portrait_landscape_and_square_assets_get_distinct_card_heights(
+def test_portrait_landscape_and_square_assets_get_one_uniform_card_size(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -884,20 +969,27 @@ def test_portrait_landscape_and_square_assets_get_distinct_card_heights(
         portrait = view.card("asset-portrait")
         square = view.card("asset-square")
         assert landscape is not None and portrait is not None and square is not None
+        # The three assets keep their own display aspect for the thumbnail
+        # request and the pointer preview, but every grid card is identical.
         assert (
             landscape._thumbnail.height()
-            < square._thumbnail.height()
-            < portrait._thumbnail.height()
+            == square._thumbnail.height()
+            == portrait._thumbnail.height()
         )
-        assert portrait.height() > landscape.height()
-        assert len({rect.width() for rect in view._placements.values()}) == 1
+        assert landscape.height() == portrait.height() == square.height()
+        assert len(
+            {rect.width() for rect in view._placements.values()}
+        ) == 1
+        assert len(
+            {rect.height() for rect in view._placements.values()}
+        ) == 1
     finally:
         window.hide()
         window.deleteLater()
         _app().processEvents()
 
 
-def test_long_asset_name_stays_viewable_in_details_and_tooltip(
+def test_long_asset_name_is_viewable_on_the_card_and_in_the_tooltip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -926,9 +1018,9 @@ def test_long_asset_name_stays_viewable_in_details_and_tooltip(
         assert card is not None
         assert long_name in card.toolTip()
         assert card.accessibleName().startswith(long_name)
-        details = panel.findChild(QLabel, "movix-media-asset-details")
-        assert details is not None
-        assert long_name in details.text()
+        # The persistent detail area is gone; the tooltip is the detail
+        # surface.
+        assert panel.findChild(QLabel, "movix-media-asset-details") is None
         name_label = card.findChild(
             QLabel,
             "movix-media-asset-card-name",
@@ -1388,8 +1480,8 @@ def _real_media_assets(directory: Path, count: int):
         Path(__file__).parents[1] / "fixtures" / "media" / "video_only.mp4"
     ).resolve()
     project = make_empty_project(
-        name="Masonry lifecycle",
-        project_id="masonry-lifecycle",
+        name="Grid lifecycle",
+        project_id="grid-lifecycle",
     )
     assets = []
     for index in range(count):
@@ -1411,7 +1503,7 @@ def _real_media_assets(directory: Path, count: int):
                 confirmed_stream_ids=("video-stream-0",),
             )
         )
-    source = directory / "masonry-lifecycle.movix"
+    source = directory / "grid-lifecycle.movix"
     project.save_json(source)
     return source, project, assets
 
@@ -1472,6 +1564,354 @@ def test_view_band_never_requests_thumbnails_the_owner_already_served(
         view.card(assets[0].id).grab()
         assert view.card(assets[0].id)._thumbnail._scaled is not None
         assert calls["count"] == served
+    finally:
+        window.hide()
+        window.deleteLater()
+        _app().processEvents()
+
+
+def _hover(card) -> None:
+    """Move the real pointer over one card and let Qt raise its tooltip."""
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    QTest.mouseMove(card, card.rect().topLeft() + QPoint(2, 2))
+    QTest.mouseMove(card, card.rect().center())
+    _app().processEvents()
+
+
+def _visible_tooltip_text() -> str:
+    """Text of a tooltip that is really on screen, or an empty string.
+
+    ``QToolTip.text()`` keeps returning the last label's text long after that
+    label was hidden, so the visible top-level ``QTipLabel`` is the honest
+    oracle for "a tooltip is covering the panel right now".
+    """
+
+    from PySide6.QtWidgets import QApplication, QToolTip
+
+    visible = any(
+        widget.metaObject().className() == "QTipLabel" and widget.isVisible()
+        for widget in QApplication.topLevelWidgets()
+    )
+    return QToolTip.text() if visible else ""
+
+
+def _wait_for_tooltip_text(
+    expected: str,
+    *,
+    timeout_seconds: float = 3.0,
+) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    observed = _visible_tooltip_text()
+    while observed != expected:
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"visible tooltip text {observed!r} never became {expected!r}"
+            )
+        _app().processEvents()
+        time.sleep(0.005)
+        observed = _visible_tooltip_text()
+    _app().processEvents()
+
+
+def test_status_and_thumbnail_delivery_never_move_a_card() -> None:
+    contents = tuple(_content(f"asset-{index}") for index in range(5))
+    host, view = _view(contents, width=420, height=240)
+    try:
+        before = dict(view._placements)
+        refreshed = tuple(
+            replace(
+                content,
+                name=content.name + " extra words" * 6,
+                status_token="decode_failure",
+                status_text="Decode failure - Thumbnail decode failed",
+                placeholder_token="decode_failure",
+                thumbnail_artifact=(
+                    _thumbnail_artifact(
+                        width_pixels=32,
+                        height_pixels=18,
+                        asset_id=content.asset_id,
+                    )
+                    if content.asset_id == "asset-1"
+                    else None
+                ),
+            )
+            for content in contents
+        )
+        view.set_contents(refreshed, selected_asset_id="asset-1")
+        _app().processEvents()
+        assert dict(view._placements) == before
+        assert view.selected_asset_id == "asset-1"
+        assert view.card("asset-1").height() == view.card("asset-0").height()
+    finally:
+        host.deleteLater()
+
+
+def test_hover_shows_the_asset_detail_and_dragging_suppresses_it() -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    host, view = _view((_content("asset-0"),), width=420)
+    started: list[str] = []
+    released: list[object] = []
+    view.drag_started.connect(started.append)
+    view.drag_released.connect(released.append)
+    try:
+        card = view.card("asset-0")
+        assert card is not None
+        tooltip = card.toolTip()
+        assert tooltip
+        _hover(card)
+        _wait_for_tooltip_text(tooltip)
+        QTest.mousePress(
+            card,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            card.rect().center(),
+        )
+        QTest.mouseMove(
+            card,
+            card.rect().center()
+            + QPoint(QApplication.startDragDistance() + 8, 0),
+        )
+        _app().processEvents()
+        assert started == ["asset-0"]
+        # Every visible sub-region loses its tooltip for the whole drag, so no
+        # native tip can pop over the follow-pointer card or the Clip ghost.
+        assert card.toolTip() == ""
+        assert card._thumbnail.toolTip() == ""
+        assert card._status.toolTip() == ""
+        _wait_for_tooltip_text("")
+        QTest.mouseRelease(
+            card,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            card.rect().center(),
+        )
+        _app().processEvents()
+        assert len(released) == 1
+        assert card.toolTip() == tooltip
+        assert card._thumbnail.toolTip() == tooltip
+    finally:
+        host.deleteLater()
+
+
+def test_scroll_removal_and_hide_clear_a_visible_tooltip() -> None:
+    contents = tuple(_content(f"asset-{index}") for index in range(12))
+    host, view = _view(contents, width=196, height=200)
+    try:
+        card = view.card("asset-0")
+        assert card is not None
+        tooltip = card.toolTip()
+        _hover(card)
+        _wait_for_tooltip_text(tooltip)
+        bar = view.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        _app().processEvents()
+        _wait_for_tooltip_text("")
+        bar.setValue(0)
+        _app().processEvents()
+        _hover(view.card("asset-0"))
+        _wait_for_tooltip_text(tooltip)
+        # Removing the hovered Asset must not leave its tip behind.
+        view.set_contents(
+            tuple(
+                content
+                for content in contents
+                if content.asset_id != "asset-0"
+            ),
+            selected_asset_id=None,
+        )
+        _app().processEvents()
+        _wait_for_tooltip_text("")
+        remaining = view.card("asset-1")
+        assert remaining is not None
+        _hover(remaining)
+        _wait_for_tooltip_text(remaining.toolTip())
+        # Hiding the view is the tab-switch/close boundary.
+        view.hide()
+        _app().processEvents()
+        _wait_for_tooltip_text("")
+    finally:
+        host.deleteLater()
+
+
+def test_persistent_details_area_is_gone_and_the_tooltip_is_the_detail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QLabel
+
+    media = tmp_path / "detail.mov"
+    media.write_bytes(b"media")
+    asset = _media_asset(
+        "asset-detail",
+        media,
+        baseline=_baseline_with_video(coded_width=1_920, coded_height=1_080),
+    )
+    window, media_runtime = _open_media_panel(
+        tmp_path,
+        (asset,),
+        monkeypatch=monkeypatch,
+    )
+    try:
+        panel = media_runtime.panel
+        _wait_until(lambda: panel.projections[0].status_token == "match")
+        # The Media Panel keeps no persistent Asset detail area any more; the
+        # card hover tooltip is the detail surface and the grid owns the space.
+        assert panel.findChild(QLabel, "movix-media-asset-details") is None
+        projection = panel.projections[0]
+        card = panel.asset_view.card("asset-detail")
+        assert card is not None
+        tooltip = card.toolTip()
+        for value in (
+            projection.name,
+            projection.full_path,
+            projection.stream_summary,
+            projection.stream_identity_summary,
+            projection.duration_summary,
+            projection.status_text,
+            projection.recovery_text,
+        ):
+            assert value in tooltip
+        accessible = card.accessibleName()
+        assert projection.full_path in accessible
+        assert projection.recovery_text in accessible
+        # The card itself still shows the identity and the status icon.
+        status = card.findChild(QLabel, "movix-media-asset-card-status")
+        assert status is not None
+        assert status.text()
+        assert projection.status_text in status.text()
+        icon = card.findChild(QLabel, "movix-media-asset-card-status-icon")
+        assert icon is not None and not icon.pixmap().isNull()
+    finally:
+        window.hide()
+        window.deleteLater()
+        _app().processEvents()
+
+
+def test_tooltip_escapes_user_names_and_paths_instead_of_markup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "<b>a & b</b>"
+    media = tmp_path / "a & b (take 2).mov"
+    media.write_bytes(b"media")
+    asset = _media_asset(
+        "asset-escape",
+        media,
+        baseline=_baseline_with_video(coded_width=1_920, coded_height=1_080),
+        name=name,
+    )
+    window, media_runtime = _open_media_panel(
+        tmp_path,
+        (asset,),
+        monkeypatch=monkeypatch,
+    )
+    try:
+        panel = media_runtime.panel
+        _wait_until(lambda: panel.projections[0].status_token == "match")
+        card = panel.asset_view.card("asset-escape")
+        assert card is not None
+        tooltip = card.toolTip()
+        assert "&lt;b&gt;a &amp; b&lt;/b&gt;" in tooltip
+        assert "a &amp; b (take 2).mov" in tooltip
+        # Only the one intentional bold tag survives; the user value never
+        # becomes markup.
+        assert tooltip.count("<b>") == 1
+        assert "<b>a & b</b>" not in tooltip
+        # Accessible text stays plain, so it keeps the raw user value.
+        assert name in card.accessibleName()
+        assert (
+            str(media.resolve()).replace("\\", "/")
+            in card.accessibleName()
+        )
+    finally:
+        window.hide()
+        window.deleteLater()
+        _app().processEvents()
+
+
+def test_semantic_driver_hover_scroll_and_resize_keep_the_grid_stable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.ui.support.semantic import WorkspaceDriver
+
+    assets = []
+    for index in range(6):
+        media = tmp_path / f"semantic-{index}.mov"
+        media.write_bytes(b"media")
+        assets.append(
+            _media_asset(
+                f"asset-{index}",
+                media,
+                baseline=_baseline_with_video(
+                    coded_width=1_920,
+                    coded_height=1_080,
+                ),
+                name=f"Semantic {index}",
+            )
+        )
+    window, media_runtime = _open_media_panel(
+        tmp_path,
+        tuple(assets),
+        monkeypatch=monkeypatch,
+    )
+    try:
+        panel = media_runtime.panel
+        _wait_until(
+            lambda: panel.projections
+            and all(
+                projection.status_token == "match"
+                for projection in panel.projections
+            )
+        )
+        driver = WorkspaceDriver(window, application=_app())
+        driver.process_events()
+        media_driver = driver.media_panel()
+        media_driver.select_asset("asset-2")
+        media_driver.hover_asset("asset-2")
+        projection = media_driver.row("asset-2")
+        tooltip = media_driver.asset_tooltip("asset-2")
+        for value in (
+            projection.full_path,
+            projection.name,
+            projection.stream_identity_summary,
+            projection.duration_summary,
+            projection.status_text,
+            projection.recovery_text,
+        ):
+            assert value in tooltip
+        accessible = media_driver.asset_accessible_name("asset-2")
+        assert projection.full_path in accessible
+        assert projection.recovery_text in accessible
+        # One uniform card size, still inside the panel width.
+        rects = media_driver.asset_card_rects()
+        assert len(
+            {(rect.width(), rect.height()) for rect in rects.values()}
+        ) == 1
+        viewport_width = panel.asset_view.viewport().width()
+        assert all(
+            rect.x() + rect.width() <= viewport_width
+            for rect in rects.values()
+        )
+        media_driver.scroll_asset_grid_to_bottom()
+        last = panel.asset_view.card("asset-5")
+        assert last is not None and last.isVisible()
+        assert panel.asset_view.viewport().rect().intersects(last.geometry())
+        assert media_runtime.selected_asset_id == "asset-2"
+        window.resize(260, 700)
+        _app().processEvents()
+        assert media_runtime.selected_asset_id == "asset-2"
+        assert media_driver.asset_grid_columns() >= 1
+        resized = media_driver.asset_card_rects()
+        assert len(
+            {(rect.width(), rect.height()) for rect in resized.values()}
+        ) == 1
     finally:
         window.hide()
         window.deleteLater()

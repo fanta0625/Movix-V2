@@ -104,7 +104,7 @@ ViewModel与Qt投影见对应Architecture和测试，不进入Project真相。�
 | 文档 | 设计范围 |
 | --- | --- |
 | [MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md](architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) | Accepted：Workspace/per-tab session、runtime与composition |
-| [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | Accepted：Theme/layout与Workspace；§20.19 Media Panel 瀑布流卡片布局 |
+| [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | Accepted：Theme/layout与Workspace；§20.19 Media Panel 卡片网格与悬停详情 |
 | [MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) | Accepted：Widgets壳、Qt Quick Timeline、immutable projection、输入/viewport与资源边界 |
 | [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | Accepted：Window Chrome、Windows native state与Qt投影 |
 | [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | Accepted：Welcome、Recent与Compact Menu设计 |
@@ -146,7 +146,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 
 Media Panel 拖放验收：[基础放置](../test/人工smoke/2026-09-13-media-panel-drop.md)、[原生窗口边界与失败反馈](../test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md)。
 
-Media Panel 瀑布流验收：[自适应布局与图片生命周期](../test/人工smoke/2026-09-14-media-panel-masonry.md)。
+Media Panel 网格验收：[统一卡片与悬停详情](../test/人工smoke/2026-09-14-media-panel-grid.md)。
 | [2026-09-15 主轨道与首版磁性剪辑](../test/人工smoke/2026-09-15-main-track-magnetic.md) | 主轨标识/菜单/磁性开关、磁性拖入/Move/Delete/Trim、锁轨拒绝、Undo/Redo 与 Save/Reopen 的正式 Windows 物理 console 验收 |
 | [2026-09-15 Workspace Program Preview 与 Settings 面板边界](../test/人工smoke/2026-09-15-workspace-preview-panel-bounds.md) | Settings/Export 切换、最大化/还原、splitter 与布局偏好恢复下 Program Preview 不被遮挡/裁切、fit/居中与 transport 可见的正式 Windows 物理 console 验收 |
 

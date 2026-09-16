@@ -435,17 +435,24 @@ proxy 或磁盘 cache；代表缩略图使用 `movix.media` 的可重建内存 a
 - 当前后台任务徽标与真实阶段；
 - 局部错误和可用恢复动作。
 
-长中英文名称必须可辨识；完整路径默认不铺满列表，用户显式查看详情时可以看到脱敏或完整定位信息。
+长中英文名称必须可辨识；完整路径默认不铺满卡片，鼠标悬停卡片时可以看到脱敏或完整定位信息。
+
+素材卡片以统一网格展示：同一视图中所有卡片等宽等高，按 `Project.assets` 顺序从左到右、从上到下排列；
+缩略图区域统一为 16:9，画面按真实显示变换居中留边，不拉伸、不裁切；名称占固定最多两行区域，因此
+状态文案、占位和缩略图迟到都不能改变卡片尺寸。卡片悬停提示是 Asset 详情的唯一呈现位置：最小内容为
+完整名称、完整路径、时长、已确认 Stream、当前状态与必要恢复说明；面板不再保留常驻详情区，其空间
+归还素材网格。卡片本身仍保留缩略图、名称与必要的异常/离线状态标识，恢复动作仍走既有面板入口。
+本段显式替代此前“卡片高度随素材显示宽高比变化 + 常驻详情区”的旧要求，两者不得并列执行。
 
 ### 10.2 选择、焦点与键盘
 
-- 第一代最低支持单选，用于详情、Source Monitor 交接和 Add to Sequence；多选用于批量复查、状态查看和未来 P1 组织动作。
+- 第一代最低支持单选，用于选中项动作（Recheck/Relink/Replace/Reselect/Remove）、Source Monitor 交接和 Add to Sequence；多选用于批量复查、状态查看和未来 P1 组织动作。
 - 多选不自动把多个 Asset 加入 Timeline，也不隐式创建批量编辑。
 - Media selection 只属于当前标签，并与 Timeline Clip selection、Source Monitor range 和 Program playhead 分离；点击 Asset 不修改 Project、Clip 或 playhead。跨 Panel 的可见 selection 是否互斥，留给 Workspace/Timeline 焦点规则决定。
 - Media focus 下 `Delete` 不得删除 Timeline Clip。
 - 首次P1交付Asset移除后，Media focus下的Remove/Delete只对未被任何Clip/Sequence或其他持久对象引用的Asset发起影响检查与确认；已引用时拒绝并定位引用，绝不级联删除Clip。该P1能力尚未实现前不得显示误导性可用入口。
 - Import review 中移除待提交文件与 Project Asset removal 是两个动作，必须使用不同上下文和反馈。
-- 焦点指示、offline/warning/selection 不只依赖颜色；关键路径应能用键盘定位、查看详情、确认或取消。
+- 焦点指示、offline/warning/selection 不只依赖颜色；关键路径应能用键盘定位、通过卡片悬停提示或无障碍名称查看详情、确认或取消。
 
 ### 10.3 任务徽标与 stale 隔离
 

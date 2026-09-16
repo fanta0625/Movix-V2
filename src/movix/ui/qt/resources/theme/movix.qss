@@ -82,8 +82,7 @@ QWidget#movix-media-panel-empty {
     background: {{panel}};
 }
 
-QLabel#movix-media-panel-empty-title,
-QLabel#movix-media-asset-details {
+QLabel#movix-media-panel-empty-title {
     background: {{panel}};
     color: {{text_secondary}};
     padding: 0 10px;

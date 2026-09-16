@@ -55,6 +55,41 @@ def _dispose(window: object, application: object) -> None:
         application.processEvents()
 
 
+def _settled_timeline_envelope(driver: Any, timeline: Any) -> Any:
+    """Read the Timeline render envelope once it matches the real widget.
+
+    The last accepted envelope can still describe the container height from
+    before the workspace layout settled (the empty Media page hands height back
+    to the Timeline once Assets appear). An offset derived from that stale
+    height would land outside the canvas, so wait for the envelope to agree
+    with the current viewport size instead of racing it.
+    """
+
+    def _current_size() -> tuple[float, float]:
+        viewport_size = getattr(timeline.root, "_viewport_size", None)
+        if viewport_size is not None:
+            width, height = viewport_size()
+            return float(width), float(height)
+        return float(timeline.root.width()), float(timeline.root.height())
+
+    deadline = time.monotonic() + 5.0
+    while True:
+        envelope = timeline.root._input_envelope()
+        if envelope is not None:
+            size = tuple(
+                float(value)
+                for value in envelope.viewport_visual.logical_viewport_size
+            )
+            if size == _current_size():
+                return envelope
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                "Timeline render envelope never settled to the widget size"
+            )
+        driver.process_events()
+        time.sleep(0.005)
+
+
 def _empty_sequence_project(
     tmp_path: Path,
     filename: str = "drop-empty.movix.json",
@@ -463,7 +498,7 @@ def test_empty_timeline_ghost_follows_the_pointer_and_clamps_to_the_canvas(
         media = driver.media_panel()
         timeline = driver.timeline()
         asset_id = media.root.projections[0].asset_id
-        envelope = timeline.root._input_envelope()
+        envelope = _settled_timeline_envelope(driver, timeline)
         ruler_height = float(envelope.snapshot.ruler.geometry.height)
         view_height = float(
             envelope.viewport_visual.logical_viewport_size[1]
@@ -2592,7 +2627,7 @@ def test_drag_preview_freezes_the_asset_when_a_thumbnail_arrives_late(
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication
 
-    from movix.ui.qt._media_panel_masonry import _MediaCardContent
+    from movix.ui.qt._media_panel_grid import _MediaCardContent
 
     project_file = _empty_sequence_project(tmp_path)
     window = WorkspaceWindow()

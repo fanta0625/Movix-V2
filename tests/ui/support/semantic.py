@@ -3337,6 +3337,42 @@ class MediaPanelDriver(QtSemanticDriver):
             raise AssertionError(f"Media Panel Asset card {asset_id!r} has no geometry")
         return card.mapToGlobal(rect.center())
 
+    def hover_asset(self, asset_id: str) -> None:
+        """Hover one Asset card with the real pointer."""
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        card = self.card(asset_id)
+        QTest.mouseMove(card, card.rect().topLeft() + QPoint(2, 2))
+        QTest.mouseMove(card, card.rect().center())
+        self.process_events()
+
+    def asset_tooltip(self, asset_id: str) -> str:
+        """The hover detail a card presents for one Asset."""
+
+        return self.card(asset_id).toolTip()
+
+    def asset_accessible_name(self, asset_id: str) -> str:
+        """The non-hover accessible detail of one Asset card."""
+
+        return self.card(asset_id).accessibleName()
+
+    def asset_card_rects(self) -> dict[str, Any]:
+        """Grid geometry of every visible Asset card, keyed by Asset id."""
+
+        return dict(self._asset_grid()._placements)
+
+    def asset_grid_columns(self) -> int:
+        """Resolved column count of the current uniform card grid."""
+
+        return int(self._asset_grid()._columns)
+
+    def scroll_asset_grid_to_bottom(self) -> None:
+        bar = self._asset_grid().verticalScrollBar()
+        bar.setValue(bar.maximum())
+        self.process_events()
+
     def _row_summary(self, asset_id: str) -> Any:
         try:
             projection = self.row(asset_id)

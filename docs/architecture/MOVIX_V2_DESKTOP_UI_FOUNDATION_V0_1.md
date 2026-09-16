@@ -2043,46 +2043,58 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
 `zh_CN` 真实 Windows 系统 locale 的正式 GUI 验收仍为 `DEFERRED`，因此不宣称双 locale 门完成。上述独立
 门的其他范围边界不会因本节登记而改变。
 
-### 20.19 `IMPL-MEDIA-PANEL-MASONRY-001 = 自动回归通过，正式 GUI = DEFERRED`
+### 20.19 Media Panel 卡片网格与悬停详情（`IMPL-MEDIA-PANEL-GRID-001` = 自动回归通过，正式 GUI = `DEFERRED`）
 
 本节是当前 Media Panel 卡片式素材展示的唯一规则来源。它把既有按标签只读 observation、唯一
 `RepresentativeThumbnailOwner`、`_WorkspaceCommandRouter` 与 Media Panel → Timeline 拖放语义
-放入新的适配式瀑布流容器，不新增 Product scenario、owner、Project schema、公共 API、持久化字段或
-第二条媒体/selection/drag 路线。直接 Product 锚点仍是
+放入统一网格容器，并把 Asset 详情从常驻详情区移到卡片悬停提示；不新增 Product scenario、owner、
+Project schema、公共 API、持久化字段或第二条媒体/selection/drag 路线。本节整体替换此前
+`IMPL-MEDIA-PANEL-MASONRY-001` 的“最短列瀑布流 + 卡片高度随素材显示宽高比变化 + 常驻详情区”规则：
+旧规则不再有效，不得与新规则并列执行。直接 Product 锚点仍是
 [Media Requirements](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) §10.1（Asset 摘要）、
 §10.2（选择、焦点与键盘）、§11.2（代表缩略图显示转换）与 §12（Add to Timeline 交接），
 以及 Desktop `MED-005` / `OPEN-008`。
 
 #### 20.19.1 布局与几何规则
 
-- 卡片容器是私有 `_MediaMasonryView`（`movix.ui.qt._media_panel_masonry`），每列等宽；列数为
+- 卡片容器是私有 `_MediaGridView`（`movix.ui.qt._media_panel_grid`），每列等宽、每行等高；列数为
   `floor((可用宽度 + 间距) / (最小卡片宽度 + 间距))`，可用宽度取视图宽度减去竖直滚动条预留宽度，
-  不随滚动条临时显隐变化。
-- 卡片按 Core `Project.assets` 顺序以“最短列优先、同高取最左列”确定地放入列中；同一输入的几何结果
-  可重复，缩略图迟到不改变顺序、不重排已有卡片。
-- 卡片高度由代表视频 Stream 的真实显示宽高比决定：`rotation in (0,180)` 时
-  `coded_width / coded_height * pixel_aspect_ratio`，`rotation in (90,270)` 时
-  `coded_height / coded_width / pixel_aspect_ratio`；数值来自当前 fresh observation 的
-  `PhysicalStreamSignature`，与 `_resize_rgb_to_fit` 使用同一公式与同一 Core `display_transform`。
-- 缩略图区域高度夹在合理上下界内；超出时以 `KeepAspectRatio` 居中绘制并留边，不拉伸、不裁切内容。
-  代表图缺失或不适用时使用既有占位 token，占位不冒充成功缩略图。
-- 不依赖 artifact 像素尺寸推断原素材比例；artifact 只影响实际绘制的画面，不影响卡片几何。
-- 每个 Asset identity 对应一个可复用卡片 widget；刷新只更新变化内容，不为每次交付重建全部卡片。
+  不随滚动条临时显隐变化。窄面板退化为单列。
+- 卡片按 Core `Project.assets` 顺序以行优先（从左到右、从上到下）确定地放入网格；同一输入的几何结果
+  可重复，缩略图迟到、状态或摘要变化不改变顺序、不重排，也不改变任何卡片的尺寸与位置。
+- 同一视图内所有卡片宽高一致。卡片高度只由当前卡片宽度、固定区域（16:9 缩略图区、最多两行名称区、
+  单行摘要区、单行状态区）与字体度量决定，与素材显示宽高比、缩略图是否到达、名称长度和状态文案无关。
+- 缩略图区域统一为 16:9，不随素材比例变化；实际画面以代表图 artifact 的真实显示方向（媒体 owner 已
+  应用 Core `display_transform`，含 rotation 与 PAR）用 `KeepAspectRatio` 居中绘制并留边，不拉伸、
+  不裁切。非 16:9 画幅因此在区域内留边，而不是改变卡片几何。代表图缺失或不适用时使用既有占位 token，
+  占位不冒充成功缩略图。
+- 不依赖 artifact 像素尺寸或 observation 显示宽高比推断卡片几何；两者只影响实际绘制的画面。名称区
+  固定为最多两行高度，因此一行名称与两行名称的卡片高度相同。
+- 每个 Asset identity 对应一个可复用卡片 widget；刷新只更新变化内容，不为每次交付重建全部卡片。在已经显示的面板中新建的卡片必须显式显示：Qt 子 widget 在已可见父级下创建后默认保持隐藏，若只靠父级首次 show 传播，后续 Import 的素材卡会一直不绘制而看似导入失败（回归见 `tests/ui/test_qt_media_panel_grid.py::test_cards_added_to_a_live_view_stay_visible_and_reachable` 与 `tests/ui/test_qt_media_import_review.py::test_consecutive_formal_imports_keep_every_asset_card_visible`）。
 - resize 后保持选中 Asset identity 与焦点，并以“原首个可见卡片 + 相对视口偏移”恢复滚动锚点。
 
-#### 20.19.2 卡片内容、焦点与键盘
+#### 20.19.2 卡片内容、悬停提示、焦点与键盘
 
-- 卡片显示可读名称（最多两行，超出以省略号结束，完整名称与路径在 tooltip/无障碍名称中）、
-  路径消歧、时长或诚实未知状态、已确认 Stream 摘要、既有 checking/offline/changed/unbound/
-  binding mismatch/decode failure 等状态与恢复提示；完整详情仍在既有详情区。
+- 卡片显示可读名称（最多两行，超出以省略号结束）、路径消歧、时长或诚实未知状态、已确认 Stream
+  摘要、状态图标与状态文案（含 checking/offline/changed/unbound/binding mismatch/decode failure
+  等）。缩略图、名称与必要的异常/离线状态标识留在卡片上，关键错误不只在提示中。
+- 面板不再保留常驻详情区，其高度全部归还素材网格；Asset 详情的唯一呈现位置是卡片悬停提示。提示
+  走既有 Qt `QWidget` tooltip 路径（平台悬停延迟、丰富文本自动换行），不新增自定义弹窗 owner。最小
+  内容为完整名称、完整路径、时长、已确认 Stream、当前状态与必要恢复说明。
+- 提示中的用户文本（Asset 名称、路径）必须按 HTML 转义后嵌入：名称或路径包含 `&`、`<`、`>`、
+  引号等字符时按字面显示，绝不当作标记解释；长路径借助丰富文本换行，不撑出屏幕。
+- 卡片与其可见子区域共享同一提示，鼠标停在缩略图、名称、摘要或状态上显示的都是当前 Asset 的提示。
+  起拖、滚动、卡片移除、面板隐藏、切换/关闭标签时立即清除已显示的提示，并在拖动期间抑制提示；
+  拖动期间不出现原生提示遮挡跟随指针卡片或 Timeline placement ghost。
+- 完整名称、路径、状态与恢复说明同时通过无障碍名称暴露，不只依赖鼠标 hover。Relink/Replace/
+  Reselect/Remove from Project/Recheck 仍是工具栏入口；提示不承载操作按钮，也不替代这些入口。
 - 选择只属于当前标签，与 Timeline Clip selection、Source Monitor range 和 Program playhead 分离；
   单击不修改 Project、history、dirty 或 revision。
-- Media 焦点下 `Delete`/`Backspace` 在面板内被消费，不落到 Timeline Clip 删除。
-- 键盘使用列表顺序（`Up`/`Left` 上一项、`Down`/`Right` 下一项、`Home`/`End` 首尾、
-  `PageUp`/`PageDown` 近似一屏、`Enter`/`Return` 激活）；选中卡片同时以选中高亮与
-  可见焦点环表达，不只用颜色。Media 焦点下 `Delete`/`Backspace` 只请求正式
-  “Remove from Project”入口并走同一确认、引用检查与单一 Project 事务，绝不落到
-  Timeline Clip 删除。
+- 键盘在网格内移动：`Left`/`Right` 在同一行内移动一项并在行首/行尾停住，`Up`/`Down` 移动一列并在
+  首/末行夹取，`Home`/`End` 首尾，`PageUp`/`PageDown` 约一屏（可见行数 × 列数），
+  `Enter`/`Return` 激活；选中卡片同时以选中高亮与可见焦点环表达，不只用颜色。Media 焦点下
+  `Delete`/`Backspace` 在面板内被消费，只请求正式“Remove from Project”入口并走同一确认、引用检查
+  与单一 Project 事务，绝不落到 Timeline Clip 删除。
 
 #### 20.19.3 拖放、工具栏与窄面板不变量
 
@@ -2123,11 +2135,13 @@ waveform/filmstrip、decoder/cache、无障碍、性能、Linux、打包或发�
 
 #### 20.19.4 自动证据与未完成边界
 
-已登记的自动证据为：`tests/ui/test_qt_media_panel_masonry.py` 新增 36 项聚焦测试（列数/等宽列/
-不重叠/确定性、显示宽高比与旋转、极端比例夹取、artifact 像素不参与几何、长中英文名称省略、
-单列窄面板与无横向滚动、滚动可达性、resize 锚点、选中/焦点投影、卡片复用与移除回收、
-拖动期间缩略图迟到不换素材、Esc 取消、阈值以下只选择、键盘导航与激活、窄面板工具栏不截断、
-竖屏/横屏/方形/audio-only 真实工程路径、迟到交付不重排、布局不修改 Project/history，以及
+已登记的自动证据为：`tests/ui/test_qt_media_panel_grid.py` 聚焦测试（列数与等宽等高卡片/行优先顺序/
+不重叠/确定性、统一 16:9 缩略图区不随素材比例或 artifact 像素变化、长中英文名称两行省略且与短名称
+卡片等高、单列窄面板与无横向滚动、滚动可达性、resize 锚点、选中/焦点投影、卡片复用与移除回收、
+状态与缩略图迟到不改变卡片尺寸或位置、拖动期间缩略图迟到不换素材、Esc 取消、阈值以下只选择、
+网格键盘导航与激活、窄面板工具栏不截断、竖屏/横屏/方形/audio-only 真实工程路径、布局不修改
+Project/history、常驻详情区不存在且悬停提示包含完整名称/路径/时长/Stream/状态/恢复说明并转义
+特殊字符、拖动与滚动/隐藏/移除时清除提示，以及
 图片生命周期：派生显示图按可见带有界、离屏/隐藏/移除/失效释放、重新进入可见带从同一 artifact
 重导且不新增 owner 请求、不保留全尺寸副本、每个 Asset 只共享一条 artifact），
 以及 Media Panel、拖放、Relink/Replace/Reselect、Import、Source→Timeline、主题与 i18n
@@ -2147,8 +2161,8 @@ blocker 零副作用）、`test_drag_region_empty_timeline_reuses_auto_create_gh
 ghost 的 `themeToken`/`linked`/`trackKind` 均断言来自 app placement 投影，渲染项唯一
 （`placement_ghost_count() == 1`）。离屏截图只用于布局目视检查，不作为桌面证据。
 
-正式 Windows 物理鼠标、hover、真实焦点、DPI 与窗口验收按
-`test/人工smoke/2026-09-14-media-panel-masonry.md` 标记为 `DEFERRED`。Asset 移除已按
+正式 Windows 物理鼠标、hover、提示延迟与换行、真实焦点、DPI 与窗口验收按
+`test/人工smoke/2026-09-14-media-panel-grid.md` 标记为 `DEFERRED`。Asset 移除已按
 [Media Requirements](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) §13.1 / `OPEN-015` 接入：
 未引用 Asset 的正式入口、引用影响确认、已引用结构化拒绝与 Timeline 定位、单一 Project history 事务与
 Undo/Redo，以及移除后的 Media selection / Source Monitor 清理由 `tests/app/test_media_remove_asset_product.py`、

@@ -1,11 +1,12 @@
 """Semantic Qt tests for the formal Media Panel Asset removal closure.
 
 Covers the P1 ``OPEN-015`` boundary end-to-end through the real Workspace: a
-masonry card selection opens the formal "Remove from Project" entry, the modal
-review shows the complete-Project reference projection, confirmation commits
-exactly one Project transaction, a referenced Asset is rejected and located in
-the Timeline, and cancellation, keyboard focus, late deliveries, Source Monitor
-cleanup and multi-tab isolation keep every non-target state untouched.
+uniform-grid card selection opens the formal "Remove from Project" entry, the
+modal review shows the complete-Project reference projection, confirmation
+commits exactly one Project transaction, a referenced Asset is rejected and
+located in the Timeline, and cancellation, keyboard focus, late deliveries,
+Source Monitor cleanup and multi-tab isolation keep every non-target state
+untouched.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from movix.core import Time, TimeRange, TrackKind, VideoStream
 from movix.ui.qt import WorkspaceWindow
 
 from tests.ui.support.semantic import WorkspaceDriver
-from tests.ui.test_qt_media_panel_masonry import (
+from tests.ui.test_qt_media_panel_grid import (
     _app,
     _baseline_with_video,
     _media_asset,

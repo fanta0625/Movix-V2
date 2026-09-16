@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from html import escape
 from pathlib import Path
 
 try:
@@ -77,10 +78,10 @@ from movix.media import (
     compare_media_revision_signatures,
 )
 
-from ._media_panel_masonry import (
+from ._media_panel_grid import (
     _ElidedTextLabel,
     _MediaCardContent,
-    _MediaMasonryView,
+    _MediaGridView,
 )
 
 
@@ -92,7 +93,7 @@ _THUMBNAIL_REQUEST_MAX_PIXELS = 256
 def _card_content(
     projection: _MediaPanelAssetProjection,
 ) -> _MediaCardContent:
-    """Map one frozen projection onto masonry card presentation input."""
+    """Map one frozen projection onto grid card presentation input."""
 
     return _MediaCardContent(
         asset_id=projection.asset_id,
@@ -104,8 +105,33 @@ def _card_content(
         thumbnail_artifact=projection.thumbnail_artifact,
         display_aspect_ratio=projection.display_aspect_ratio,
         accessible_text=_accessible_row_text(projection),
-        tooltip=f"{projection.name}\n{projection.full_path}",
+        tooltip=_card_tooltip(projection),
     )
+
+
+def _card_tooltip(projection: _MediaPanelAssetProjection) -> str:
+    """Hover detail for one Asset card.
+
+    The Media Panel has no persistent detail area; this is the only place the
+    complete Asset detail is presented. The value goes through the existing Qt
+    ``QWidget`` tooltip path as rich text so a long path wraps instead of
+    running off screen, while every user-provided value (name, path) is HTML
+    escaped first and can never be interpreted as markup.
+    """
+
+    rows = [
+        f"<b>{escape(projection.name)}</b>",
+        escape(projection.full_path),
+        escape(projection.stream_summary),
+        escape(projection.stream_identity_summary),
+        escape(projection.duration_summary),
+        escape(projection.status_text),
+    ]
+    for value in (projection.recovery_text, projection.thumbnail_text):
+        escaped = escape(value)
+        if escaped and escaped not in rows:
+            rows.append(escaped)
+    return "<p>" + "<br>".join(rows) + "</p>"
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,26 +371,15 @@ class _WorkspaceMediaPanel(QWidget):
         empty_layout.addWidget(empty_action, 0, Qt.AlignmentFlag.AlignLeft)
         empty_layout.addStretch(1)
 
-        self._asset_view = _MediaMasonryView(self)
+        self._asset_view = _MediaGridView(self)
         self._asset_view.selection_intended.connect(self._selection_changed)
         self._asset_view.asset_activated.connect(self.asset_activated.emit)
         self._asset_view.remove_requested.connect(self.remove_requested.emit)
-        self._details = QLabel(self)
-        self._details.setObjectName("movix-media-asset-details")
-        self._details.setWordWrap(True)
-        self._details.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        self._details.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Minimum,
-        )
         self._list_page = QWidget(self)
         list_layout = QVBoxLayout(self._list_page)
         list_layout.setContentsMargins(0, 0, 0, 6)
         list_layout.setSpacing(6)
         list_layout.addWidget(self._asset_view, 1)
-        list_layout.addWidget(self._details)
 
         self._content = QWidget(self)
         content_layout = QVBoxLayout(self._content)
@@ -384,8 +399,8 @@ class _WorkspaceMediaPanel(QWidget):
         return self._projections
 
     @property
-    def asset_view(self) -> _MediaMasonryView:
-        """The masonry Asset view; selection and drag intent live in its owner."""
+    def asset_view(self) -> _MediaGridView:
+        """The Asset grid view; selection and drag intent live in its owner."""
 
         return self._asset_view
 
@@ -406,13 +421,12 @@ class _WorkspaceMediaPanel(QWidget):
         self._list_page.show()
         self._empty_page.hide()
         self._summary.setFullText(_panel_summary_text(projections))
-        self._update_details()
+        self._update_action_states()
 
     def _show_empty(self) -> None:
         self._empty_page.show()
         self._list_page.hide()
         self._asset_view.set_contents((), selected_asset_id=None)
-        self._details.clear()
         self._summary.setFullText(self.tr("No media assets yet."))
         self._relink_button.setEnabled(False)
         self._replace_button.setEnabled(False)
@@ -421,7 +435,7 @@ class _WorkspaceMediaPanel(QWidget):
         self._recheck_button.setEnabled(False)
 
     def _selection_changed(self, asset_id: str) -> None:
-        self._update_details()
+        self._update_action_states()
         self.selection_intended.emit(asset_id)
 
     def resizeEvent(self, event: object) -> None:
@@ -454,30 +468,21 @@ class _WorkspaceMediaPanel(QWidget):
             None,
         )
 
-    def _update_details(self) -> None:
+    def _update_action_states(self) -> None:
+        """Enable exactly the Asset actions the current selection allows.
+
+        The Asset detail itself lives on the card hover tooltip now, so this
+        only mirrors the selection into the toolbar entries.
+        """
+
         projection = self._selected_projection()
         if projection is None:
-            self._details.clear()
             self._relink_button.setEnabled(False)
             self._replace_button.setEnabled(False)
             self._reselect_button.setEnabled(False)
             self._remove_button.setEnabled(False)
             self._recheck_button.setEnabled(False)
             return
-        detail = "\n".join(
-            (
-                projection.name,
-                projection.stream_summary,
-                projection.stream_identity_summary,
-                projection.duration_summary,
-                projection.status_text,
-                projection.thumbnail_text,
-                projection.recovery_text,
-                projection.full_path,
-            )
-        )
-        self._details.setText(detail)
-        self._details.setToolTip(projection.full_path)
         self._recheck_button.setEnabled(
             projection.status_token != "checking"
         )
@@ -1796,13 +1801,17 @@ def _panel_summary_text(
 
 
 def _accessible_row_text(projection: _MediaPanelAssetProjection) -> str:
+    """Accessible name of one card, including everything the tooltip shows."""
+
     return "; ".join(
         (
             projection.name,
+            projection.full_path,
             projection.stream_summary,
             projection.stream_identity_summary,
             projection.duration_summary,
             projection.status_text,
+            projection.recovery_text,
             projection.thumbnail_text,
         )
     )

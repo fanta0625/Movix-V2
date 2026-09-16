@@ -137,7 +137,7 @@ def test_empty_panel_reuses_the_formal_import_action(tmp_path: Path) -> None:
     _dispose(window)
 
 
-def test_asset_rows_details_and_recheck_are_runtime_only(
+def test_asset_card_tooltip_and_recheck_are_runtime_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -183,6 +183,10 @@ def test_asset_rows_details_and_recheck_are_runtime_only(
     tooltip = panel.asset_view.card("asset-camera").toolTip()
     assert projection.full_path in tooltip
     assert projection.name in tooltip
+    assert projection.duration_summary in tooltip
+    assert projection.stream_identity_summary in tooltip
+    assert projection.status_text in tooltip
+    assert projection.recovery_text in tooltip
     reselect_button = panel.findChild(
         QToolButton,
         "movix-media-panel-reselect-streams",
@@ -200,9 +204,12 @@ def test_asset_rows_details_and_recheck_are_runtime_only(
     remove_intents: list[str] = []
     monkeypatch.setattr(window, "_remove_media_asset", lambda *_args: None)
     panel.remove_requested.connect(remove_intents.append)
-    details = panel.findChild(QLabel, "movix-media-asset-details")
-    assert details is not None
-    assert projection.full_path in details.text()
+    # The panel keeps no persistent Asset detail area: the card tooltip is the
+    # detail surface and the grid owns the freed space.
+    assert panel.findChild(QLabel, "movix-media-asset-details") is None
+    assert panel.asset_view.card("asset-camera").accessibleName().startswith(
+        projection.name
+    )
 
     tab = window.workspace.observe().tabs[0]
     before = window.workspace.get_project_session(

@@ -156,7 +156,7 @@ from ._workspace_source import (
 from ._workspace_export import _WorkspaceExportRuntime, _stable_export_message
 from ._workspace_media_import import MediaImportReviewDialog
 from ._workspace_media_panel import _WorkspaceMediaPanelRuntime
-from ._media_panel_masonry import _MediaCardContent
+from ._media_panel_grid import _MediaCardContent
 from ._media_drag_preview import _MediaDragPreview
 from ._workspace_media_relink import MediaRelinkReviewDialog
 from ._workspace_media_removal import MediaAssetRemovalDialog

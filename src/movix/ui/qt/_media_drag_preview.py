@@ -34,7 +34,7 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
-from ._media_panel_masonry import (
+from ._media_panel_grid import (
     _MediaCardContent,
     _MediaThumbnailRegion,
     _elided_lines,

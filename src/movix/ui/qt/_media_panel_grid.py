@@ -1,9 +1,10 @@
-"""Adaptive masonry card presentation for the Workspace Media Panel.
+"""Uniform grid card presentation for the Workspace Media Panel.
 
-The view is a pure presentation consumer: it owns the equal-width column
-layout, one reusable card widget per Asset identity, selection/focus
-presentation and the press/threshold drag intent. It never probes, decodes,
-mutates a Project or invents a second media/selection owner.
+The view is a pure presentation consumer: it owns the equal width/equal height
+card grid, one reusable card widget per Asset identity, selection/focus
+presentation, the hover detail tooltip and the press/threshold drag intent. It
+never probes, decodes, mutates a Project or invents a second media/selection
+owner.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ try:
         QSizePolicy,
         QStyle,
         QStyleOption,
+        QToolTip,
         QVBoxLayout,
         QWidget,
     )
@@ -61,6 +63,7 @@ _THUMBNAIL_MAX_HEIGHT_FACTOR = 2
 _THUMBNAIL_ICON_PIXELS = 28
 _THUMBNAIL_RADIUS = 3
 _DEFAULT_DISPLAY_ASPECT = Fraction(16, 9)
+_GRID_THUMBNAIL_ASPECT = Fraction(16, 9)
 _NAME_MAX_LINES = 2
 _STATUS_ICON_PIXELS = 14
 _SCROLL_SINGLE_STEP = 24
@@ -121,45 +124,76 @@ class _MediaCardContent:
 
 
 @dataclass(frozen=True, slots=True)
-class _MasonryMetrics:
-    """Deterministic equal-width column placement for one viewport width."""
+class _GridMetrics:
+    """Deterministic equal-size row-major placement for one viewport width."""
 
     columns: int
     card_width: int
+    card_height: int
     content_height: int
     origins: tuple[tuple[int, int], ...]
 
 
-def _masonry_metrics(
-    heights: tuple[int, ...],
+def _grid_metrics(
+    count: int,
+    card_height: int,
     available_width: int,
     *,
     min_card_width: int = _MIN_CARD_WIDTH,
     spacing: int = _CARD_SPACING,
     margin: int = _VIEW_MARGIN,
-) -> _MasonryMetrics:
-    """Place cards top-down into the shortest column, leftmost column first."""
+) -> _GridMetrics:
+    """Place ``count`` equal cards left-to-right, top-to-bottom.
+
+    Every card shares one width and one height, so the placement is a plain
+    row-major grid: reading order equals ``Project.assets`` order and a late
+    thumbnail or a status change cannot move any card.
+    """
 
     usable = max(1, available_width - 2 * margin)
     columns = max(1, (usable + spacing) // (min_card_width + spacing))
     card_width = max(1, (usable - spacing * (columns - 1)) // columns)
-    column_heights = [margin] * columns
+    resolved_height = max(1, card_height)
     origins: list[tuple[int, int]] = []
-    for height in heights:
-        column = min(
-            range(columns),
-            key=lambda index: (column_heights[index], index),
+    for index in range(count):
+        row, column = divmod(index, columns)
+        origins.append(
+            (
+                margin + column * (card_width + spacing),
+                margin + row * (resolved_height + spacing),
+            )
         )
-        origins.append((margin + column * (card_width + spacing), column_heights[column]))
-        column_heights[column] += height + spacing
-    if not heights:
-        return _MasonryMetrics(columns, card_width, 0, ())
-    content_height = max(column_heights) - spacing + margin
-    return _MasonryMetrics(columns, card_width, content_height, tuple(origins))
+    if count == 0:
+        return _GridMetrics(columns, card_width, resolved_height, 0, ())
+    rows = (count + columns - 1) // columns
+    content_height = (
+        2 * margin
+        + rows * resolved_height
+        + (rows - 1) * spacing
+    )
+    return _GridMetrics(
+        columns,
+        card_width,
+        resolved_height,
+        content_height,
+        tuple(origins),
+    )
+
+
+def _grid_thumbnail_region_height(width: int) -> int:
+    """Reserve one uniform 16:9 thumbnail region for every grid card."""
+
+    fitted = Fraction(max(1, width), 1) / _GRID_THUMBNAIL_ASPECT
+    return max(1, int(round(fitted)))
 
 
 def _thumbnail_region_height(width: int, aspect_ratio: Fraction | None) -> int:
-    """Reserve a thumbnail region honouring the real display aspect ratio."""
+    """Reserve a thumbnail region honouring the real display aspect ratio.
+
+    The uniform grid uses :func:`_grid_thumbnail_region_height`; this helper is
+    kept for the follow-pointer drag preview, which presents the real shape of
+    the dragged Asset and is not one of the grid cards.
+    """
 
     resolved = aspect_ratio if aspect_ratio and aspect_ratio > 0 else _DEFAULT_DISPLAY_ASPECT
     fitted = Fraction(width, 1) / resolved
@@ -421,6 +455,7 @@ class _MediaAssetCard(QWidget):
         self._content: _MediaCardContent | None = None
         self._selected = False
         self._view_focused = False
+        self._tooltip_suppressed = False
         self.setProperty("mediaSelected", False)
         self.setProperty("mediaViewFocused", False)
         self._adapted_width = -1
@@ -432,6 +467,9 @@ class _MediaAssetCard(QWidget):
         self._name = QLabel(self)
         self._name.setObjectName(_NAME_OBJECT_NAME)
         self._name.setWordWrap(True)
+        self._name.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
         self._name.setSizePolicy(
             QSizePolicy.Policy.Preferred,
             QSizePolicy.Policy.Fixed,
@@ -495,7 +533,6 @@ class _MediaAssetCard(QWidget):
             raise ValueError("Media Panel card identity cannot change")
         self._content = content
         self._adapted_width = -1
-        self.setToolTip(content.tooltip)
         self.setAccessibleName(content.accessible_text)
         self._status_icon.setPixmap(
             _icon_for_status(self, content.status_token).pixmap(
@@ -508,9 +545,42 @@ class _MediaAssetCard(QWidget):
             accessible_text=content.accessible_text,
             tooltip=content.tooltip,
         )
+        self._apply_tooltip()
         needed = self.preferred_height(max(self.width(), _MIN_CARD_WIDTH))
         if self.height() != needed:
             self.setFixedHeight(needed)
+
+    def set_tooltip_suppressed(self, suppressed: bool) -> None:
+        """Hide or restore the hover detail of this card.
+
+        A pointer drag must not leave a native tooltip on screen: it would sit
+        next to the follow-pointer card and over the Timeline placement ghost.
+        Clearing every visible child tooltip also stops the platform from
+        popping a new one while the button stays held.
+        """
+
+        if self._tooltip_suppressed == suppressed:
+            return
+        self._tooltip_suppressed = suppressed
+        self._apply_tooltip()
+
+    def _apply_tooltip(self) -> None:
+        content = self._content
+        if content is None:
+            return
+        text = "" if self._tooltip_suppressed else content.tooltip
+        # Every visible sub-region carries the same Asset tooltip, so hovering
+        # the thumbnail, name, summary or status row all describe this Asset.
+        for widget in (
+            self,
+            self._name,
+            self._meta,
+            self._status,
+            self._status_icon,
+            self._status_row,
+        ):
+            widget.setToolTip(text)
+        self._thumbnail.setToolTip(text)
 
     def preferred_height(self, width: int) -> int:
         """Height of this card at ``width``, adapting its own fixed regions."""
@@ -571,7 +641,9 @@ class _MediaAssetCard(QWidget):
             _NAME_MAX_LINES,
         )
         self._name.setText("\n".join(lines))
-        self._name.setFixedHeight(max(1, len(lines)) * line_height + 2)
+        # The name region is always two lines tall, so a one-line and a
+        # two-line name produce the exact same card height.
+        self._name.setFixedHeight(_NAME_MAX_LINES * line_height + 2)
         self._meta.setText(
             metrics.elidedText(
                 content.secondary_text,
@@ -587,14 +659,11 @@ class _MediaAssetCard(QWidget):
                 max(1, inner - _STATUS_ICON_PIXELS - 4),
             )
         )
-        self._status.setToolTip(f"{content.status_text}\n{content.tooltip}")
         self._status.setFixedHeight(line_height + 2)
         self._status_row.setFixedHeight(
             max(line_height + 2, _STATUS_ICON_PIXELS + 2)
         )
-        self._thumbnail.setFixedHeight(
-            _thumbnail_region_height(inner, content.display_aspect_ratio)
-        )
+        self._thumbnail.setFixedHeight(_grid_thumbnail_region_height(inner))
 
     def resizeEvent(self, event: object) -> None:
         self._adapt_to_width(self.width())
@@ -630,6 +699,7 @@ class _MediaAssetCard(QWidget):
             if offset.manhattanLength() < QApplication.startDragDistance():
                 return
             self._dragging = True
+            QToolTip.hideText()
             self.drag_started.emit(self.asset_id)
         self.drag_moved.emit(event.globalPosition())
         event.accept()
@@ -656,8 +726,8 @@ class _MediaAssetCard(QWidget):
         super().mouseDoubleClickEvent(event)
 
 
-class _MediaMasonryView(QAbstractScrollArea):
-    """Scrolling equal-column masonry view of reusable Asset cards.
+class _MediaGridView(QAbstractScrollArea):
+    """Scrolling uniform grid of reusable Asset cards.
 
     The view reports which committed Asset the user pressed, where the pointer
     is and which Asset the pointer activated. Placement, media admission,
@@ -694,6 +764,8 @@ class _MediaMasonryView(QAbstractScrollArea):
         self._selected_asset_id: str | None = None
         self._placements: dict[str, QRect] = {}
         self._content_height = 0
+        self._card_height = 0
+        self._columns = 1
         self._laid_out_width = -1
         self._recomputing = False
         self._drag_asset_id: str | None = None
@@ -716,6 +788,9 @@ class _MediaMasonryView(QAbstractScrollArea):
         for asset_id in tuple(self._cards):
             if asset_id not in incoming:
                 card = self._cards.pop(asset_id)
+                # A visible native tooltip must not outlive the card it
+                # describes.
+                QToolTip.hideText()
                 card.release_display()
                 card.hide()
                 card.deleteLater()
@@ -774,7 +849,7 @@ class _MediaMasonryView(QAbstractScrollArea):
     def _available_width(self) -> int:
         """Column width source, independent of the transient scrollbar.
 
-        Deriving the masonry width from the live viewport would feed the
+        Deriving the grid width from the live viewport would feed the
         scrollbar back into the column count: showing the bar narrows the
         viewport, the narrower viewport changes the content height, and the two
         can oscillate forever. Reserving the bar extent keeps one stable width.
@@ -790,21 +865,25 @@ class _MediaMasonryView(QAbstractScrollArea):
             if anchor and self._laid_out_width == width
             else None
         )
-        heights = tuple(
-            self._cards[asset_id].preferred_height(self._card_width_for(width))
-            for asset_id in self._order
-        )
-        metrics = _masonry_metrics(heights, width)
+        card_width = self._card_width_for(width)
+        card_height = self._card_height_for(card_width)
+        metrics = _grid_metrics(len(self._order), card_height, width)
+        for asset_id in self._order:
+            card = self._cards[asset_id]
+            if card.height() != metrics.card_height:
+                card.setFixedHeight(metrics.card_height)
         self._placements = {
             asset_id: QRect(
                 metrics.origins[index][0],
                 metrics.origins[index][1],
                 metrics.card_width,
-                heights[index],
+                metrics.card_height,
             )
             for index, asset_id in enumerate(self._order)
         }
         self._content_height = metrics.content_height
+        self._card_height = metrics.card_height
+        self._columns = metrics.columns
         self._laid_out_width = width
         bar = self.verticalScrollBar()
         bar.setPageStep(max(1, self.viewport().height()))
@@ -819,7 +898,22 @@ class _MediaMasonryView(QAbstractScrollArea):
         self._apply_geometry()
 
     def _card_width_for(self, width: int) -> int:
-        return _masonry_metrics((), width).card_width
+        return _grid_metrics(0, 0, width).card_width
+
+    def _card_height_for(self, width: int) -> int:
+        """One card height for every Asset at this width.
+
+        Every fixed region (16:9 thumbnail, two-line name, one-line summary
+        and one-line status) makes each card's natural height identical; the
+        maximum is taken anyway so a late font or style change can never
+        produce two different card heights in one grid.
+        """
+
+        if not self._cards:
+            return 0
+        return max(
+            card.preferred_height(width) for card in self._cards.values()
+        )
 
     def _apply_geometry(self) -> None:
         scroll = self.verticalScrollBar().value()
@@ -858,6 +952,10 @@ class _MediaMasonryView(QAbstractScrollArea):
     def hideEvent(self, event: object) -> None:
         super().hideEvent(event)
         self._hidden = True
+        QToolTip.hideText()
+        # A hidden view cannot be hovered; restoring the card tooltips here
+        # prevents a tab switch during a drag from leaving them suppressed.
+        self._restore_tooltips()
         self._release_display_images()
 
     def showEvent(self, event: object) -> None:
@@ -926,6 +1024,9 @@ class _MediaMasonryView(QAbstractScrollArea):
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         del dx, dy
+        # A tooltip anchored to the previous scroll position would point at the
+        # wrong card once the content moved under the pointer.
+        QToolTip.hideText()
         self._apply_geometry()
 
     def focusInEvent(self, event: object) -> None:
@@ -966,16 +1067,25 @@ class _MediaMasonryView(QAbstractScrollArea):
             super().keyPressEvent(event)
             return
         index = self._selected_index()
-        if key in (int(Qt.Key.Key_Down), int(Qt.Key.Key_Right)):
-            index = min(len(self._order) - 1, index + 1)
-        elif key in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Left)):
-            index = max(0, index - 1)
+        columns = max(1, self._columns)
+        last = len(self._order) - 1
+        if key == int(Qt.Key.Key_Right):
+            # Stay inside the current row instead of wrapping to the next one.
+            if index < last and index % columns != columns - 1:
+                index += 1
+        elif key == int(Qt.Key.Key_Left):
+            if index % columns != 0:
+                index -= 1
+        elif key == int(Qt.Key.Key_Down):
+            index = min(last, index + columns)
+        elif key == int(Qt.Key.Key_Up):
+            index = max(0, index - columns)
         elif key == int(Qt.Key.Key_Home):
             index = 0
         elif key == int(Qt.Key.Key_End):
-            index = len(self._order) - 1
+            index = last
         elif key == int(Qt.Key.Key_PageDown):
-            index = min(len(self._order) - 1, index + self._page_step())
+            index = min(last, index + self._page_step())
         elif key == int(Qt.Key.Key_PageUp):
             index = max(0, index - self._page_step())
         else:
@@ -993,10 +1103,12 @@ class _MediaMasonryView(QAbstractScrollArea):
         return 0
 
     def _page_step(self) -> int:
+        """One visible screen of cards, in rows times columns."""
+
         height = max(1, self.viewport().height())
-        rect = self._placements.get(self._selected_asset_id or "")
-        card_height = max(1, 0 if rect is None else rect.height())
-        return max(1, height // card_height)
+        card_height = max(1, self._card_height)
+        rows = max(1, height // card_height)
+        return max(1, rows * max(1, self._columns))
 
     def card_at(self, position: QPoint) -> _MediaAssetCard | None:
         child = self.viewport().childAt(position)
@@ -1020,6 +1132,9 @@ class _MediaMasonryView(QAbstractScrollArea):
         if asset_id not in self._cards:
             return
         self._drag_asset_id = asset_id
+        for card in self._cards.values():
+            card.set_tooltip_suppressed(True)
+        QToolTip.hideText()
         self.drag_started.emit(asset_id)
 
     def _on_card_drag_moved(self, position: object) -> None:
@@ -1031,12 +1146,14 @@ class _MediaMasonryView(QAbstractScrollArea):
         if self._drag_asset_id is None:
             return
         self._drag_asset_id = None
+        self._restore_tooltips()
         self.drag_released.emit(position)
 
     def _on_card_drag_cancelled(self, reason: str) -> None:
         if self._drag_asset_id is None:
             return
         self._drag_asset_id = None
+        self._restore_tooltips()
         self.drag_cancelled.emit(reason)
 
     def _cancel_active_drag(self, reason: str) -> None:
@@ -1044,7 +1161,12 @@ class _MediaMasonryView(QAbstractScrollArea):
         if card is not None:
             card.abort_drag()
         self._drag_asset_id = None
+        self._restore_tooltips()
         self.drag_cancelled.emit(reason)
+
+    def _restore_tooltips(self) -> None:
+        for card in self._cards.values():
+            card.set_tooltip_suppressed(False)
 
 
 __all__: list[str] = []

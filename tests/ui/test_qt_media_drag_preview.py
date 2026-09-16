@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from tests.ui.test_qt_media_panel_masonry import _thumbnail_artifact
+from tests.ui.test_qt_media_panel_grid import _thumbnail_artifact
 
 
 pytestmark = pytest.mark.skipif(
@@ -41,7 +41,7 @@ def _content(
     artifact: object | None = None,
     placeholder_token: str = "video",
 ):
-    from movix.ui.qt._media_panel_masonry import _MediaCardContent
+    from movix.ui.qt._media_panel_grid import _MediaCardContent
 
     return _MediaCardContent(
         asset_id=asset_id,
