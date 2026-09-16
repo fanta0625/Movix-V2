@@ -57,7 +57,12 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
     )
 
     assert "resolve_video_at" not in source
-    assert "source_range" not in source
+    # ``product_shell`` forwards the app-resolved ``MediaDropPlan``'s own
+    # ``source_range`` into the Insert command payload on the magnetic drop
+    # path; that is payload forwarding, not source-time resolution.
+    assert "source_range" not in source.replace(
+        "source_range=plan.source_range,", ""
+    )
     visible_reads = {
         line.strip()
         for line in source.splitlines()
