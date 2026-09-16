@@ -1321,8 +1321,13 @@ class _WorkspaceLayout(QObject):
             total = sum(sizes)
             if len(sizes) == self._UPPER_PANE_COUNT and total > 0:
                 self._last_visible_ai_width = sizes[self._AI_INDEX]
-                self._ai_ratio = sizes[self._AI_INDEX] / total
                 if self._ai_geometry_record_last_visible:
+                    # Only a user-committed expansion owns the remembered AI
+                    # ratio. An automatic layout pass can observe a transient
+                    # width (for example before the page is shown) and turning
+                    # that into the ratio would resize the shell on the next
+                    # geometry pass.
+                    self._ai_ratio = sizes[self._AI_INDEX] / total
                     self._ai_last_visible_ratio = self._ai_ratio
             if (
                 snapshot is not None

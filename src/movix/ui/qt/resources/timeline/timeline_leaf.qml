@@ -85,7 +85,11 @@ Item {
     property bool trackActionCanMoveUp: false
     property bool trackActionCanMoveDown: false
     property real trackActionMenuY: 0
-    property var activeTrackModel: null
+    // Rows are snapshotted when the menu opens. Re-evaluating them while a
+    // menu action runs would let Qt destroy the clicked delegate during that
+    // delegate's own signal handler (for example while the modal Rename
+    // prompt spins an event loop), which Qt rejects.
+    property var trackActionRows: []
     property real trackActionMenuHeight: 176
     property string markerActionMenuKey: ""
     property real markerActionMenuX: 4
@@ -201,9 +205,11 @@ Item {
         trackActionMenuKey = model.visualKey
         trackActionCanMoveUp = model.canMoveUp
         trackActionCanMoveDown = model.canMoveDown
-        activeTrackModel = model
-        var actions = currentTrackActions(model)
-        trackActionMenuHeight = Math.min(height - 8, actions.length * 29 + 2)
+        trackActionRows = currentTrackActions(model)
+        trackActionMenuHeight = Math.min(
+            height - 8,
+            trackActionRows.length * 29 + 2
+        )
         trackActionMenuY = Math.max(
             4,
             Math.min(height - trackActionMenuHeight - 4, menuY)
@@ -212,7 +218,6 @@ Item {
 
     function closeTrackActionMenu() {
         trackActionMenuKey = ""
-        activeTrackModel = null
     }
 
     function triggerTrackAction(action) {
@@ -1816,7 +1821,7 @@ Item {
             anchors.fill: parent
             anchors.margins: 1
             contentWidth: width
-            contentHeight: root.currentTrackActions(root.activeTrackModel).length * 29
+            contentHeight: root.trackActionRows.length * 29
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
@@ -1826,7 +1831,7 @@ Item {
 
                 Repeater {
                     objectName: "timelineTrackActionRows"
-                    model: root.currentTrackActions(root.activeTrackModel)
+                    model: root.trackActionRows
 
                     delegate: Rectangle {
                         id: actionRow

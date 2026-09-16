@@ -535,6 +535,11 @@ class _WorkspacePreviewRuntime(QObject):
         """Update position during scrub using latest-wins, remaining silent."""
         if self._closed or self._coordinator is None:
             return
+        if not self._is_foreground:
+            # Only the current tab owns user-visible transport. A tab that lost
+            # focus keeps its own Preview session untouched, matching the
+            # discrete seek and scrub-release paths (PM-REQ-008, PM-REQ-021).
+            return
         # Scrub remains paused/silent while updating target
         if self._coordinator.state.requested_playing:
             self._coordinator.pause()

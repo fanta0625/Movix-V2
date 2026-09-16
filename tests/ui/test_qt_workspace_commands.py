@@ -1490,14 +1490,24 @@ def test_product_preview_slider_seek_uses_latest_release_and_exact_current_tab(
     slider.sliderPressed.emit()
     slider.setValue(25)
     slider.sliderMoved.emit(25)
-    preview_a._controller.display_state(preview_a.coordinator.state)
+    first_scrub = preview_a.coordinator.state
+    preview_a._controller.display_state(first_scrub)
     assert slider.value() == 25
     slider.setValue(50)
     slider.sliderMoved.emit(50)
+    second_scrub = preview_a.coordinator.state
     slider.sliderReleased.emit()
 
     paused_sought = preview_a.coordinator.state
-    assert paused_sought.generation == paused_generation + 1
+    # A slider drag is continuous silent scrub: every drag update requests the
+    # latest user position with latest-wins (PM-REQ-026, PM-REQ-028) and the
+    # release commits that latest value as the newest request.
+    assert first_scrub.generation > paused_generation
+    assert first_scrub.position == Time.seconds(1)
+    assert not first_scrub.requested_playing
+    assert second_scrub.generation > first_scrub.generation
+    assert second_scrub.position == Time.seconds(2)
+    assert paused_sought.generation > second_scrub.generation
     assert paused_sought.position == Time.seconds(2)
     assert paused_sought.playback_status is PlaybackStatus.PAUSED
     assert not paused_sought.requested_playing
@@ -1514,14 +1524,20 @@ def test_product_preview_slider_seek_uses_latest_release_and_exact_current_tab(
     slider.sliderPressed.emit()
     slider.setValue(25)
     slider.sliderMoved.emit(25)
-    preview_a._controller.display_state(preview_a.coordinator.state)
+    first_playing_scrub = preview_a.coordinator.state
+    preview_a._controller.display_state(first_playing_scrub)
     assert slider.value() == 25
+    # Scrub owns the position silently while the drag is in progress.
+    assert not first_playing_scrub.requested_playing
+    assert first_playing_scrub.playback_status is PlaybackStatus.PAUSED
     slider.setValue(50)
     slider.sliderMoved.emit(50)
     slider.sliderReleased.emit()
 
     playing_sought = preview_a.coordinator.state
-    assert playing_sought.generation == playing_generation + 1
+    assert first_playing_scrub.generation > playing_generation
+    assert first_playing_scrub.position == Time.seconds(1)
+    assert playing_sought.generation > first_playing_scrub.generation
     assert playing_sought.position == Time.seconds(2)
     assert playing_sought.requested_playing
     assert playing_sought.playback_status is PlaybackStatus.PLAYING

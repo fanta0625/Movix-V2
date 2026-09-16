@@ -580,7 +580,8 @@ def test_workspace_splitter_topology_defaults_and_visibility(
         QWidget, "movix-media-panel-empty"
     ) is not None
     assert layout.program_title.text() == "Program Monitor"
-    assert layout.program_title.parent() is layout.program_panel
+    assert layout.program_title.parent() is layout._program_container
+    assert layout.source_title.parent() is layout._source_container
     assert layout.timeline_title.text() == "Timeline"
     assert layout.timeline_title.parent() is layout.timeline_panel
     assert layout.timeline_tools.size() == QSize(208, 24)
@@ -634,7 +635,16 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     )
     assert "unavailable" in layout.ai_unavailable.text().lower()
     assert layout.ai_toggle.objectName() == "movix-ai-reserved-toggle"
-    program_content = layout.program_panel.layout().itemAt(1).widget()
+    assert layout.program_panel.layout().itemAt(0).widget() is (
+        layout._monitor_segmented_control
+    )
+    assert layout.program_panel.layout().itemAt(1).widget() is (
+        layout._monitors_holder
+    )
+    monitors_layout = layout._monitors_holder.layout()
+    assert monitors_layout.itemAt(0).widget() is layout._source_container
+    assert monitors_layout.itemAt(1).widget() is layout._program_container
+    program_content = layout._program_container.layout().itemAt(1).widget()
     assert program_content is runtime.preview_panel
     assert runtime.preview_panel.objectName() == "movix-program-monitor"
     assert (
@@ -4847,9 +4857,14 @@ def test_workspace_window_composes_one_exact_preview_runtime_per_tab(
     assert result.owner_error is None
 
     generation = preview_b.coordinator.state.generation
+    coordinator_b = preview_b.coordinator
     _dirty_tab(window, tab_b.tab_id, width=1_280)
     _wait_until(lambda: preview_b.coordinator is not None)
-    assert preview_b.coordinator.state.generation == 1
+    # The accepted edit re-evaluates the Program on the fresh Project
+    # (PM-REQ-073) through the same per-tab coordinator instead of composing
+    # a second Preview runtime.
+    assert preview_b.coordinator is coordinator_b
+    assert preview_b.coordinator.state.generation > generation
     assert preview_b.coordinator.program.semantics.header.canvas_intent.canvas.width_pixels == 1_280
 
     saved = window.save_current()
