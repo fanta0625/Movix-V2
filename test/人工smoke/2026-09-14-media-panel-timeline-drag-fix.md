@@ -151,7 +151,7 @@ press → threshold(armed/rejected) → 首次 valid/blocked placement
    ```
 
 2. 新建或打开工程，用正式 `Import Media...` 导入一个真实视频；确认 Timeline 有 V1/A1 轨道。
-3. 从瀑布流卡片按住左键，拖到 V1 约 2.0 秒处，观察 ghost，然后松手。**只操作这一次即可**。
+3. 从素材网格卡片按住左键，拖到 V1 约 2.0 秒处，观察 ghost，然后松手。**只操作这一次即可**。
 4. 结束 movix（正常关闭），把 `movix-debug.log` 交给代理，并在日志中查找以 `media-drop ` 开头的行。判定：
 
    - 只有 `media_drop_pressed`，没有 `media_drop_threshold_crossed`：未达到/未识别拖动阈值（或 press 被其它控件吞掉）。
@@ -179,7 +179,7 @@ press → threshold(armed/rejected) → 首次 valid/blocked placement
 
 状态：实现、聚焦自动回归与真实 `windows` QPA 自动回归已完成；物理 Windows console 可见窗口验收继续 `DEFERRED`，待用户在本机执行下方步骤。
 
-用户目标（本轮明确产品增量）：新建空工程 → 正式 Import 导入素材 → 从 Media Panel 瀑布流卡片拖到空 Timeline（`timeline.tracks` 为空）→ 显示放置预览 → 松手后自动创建所需轨道并落卡。此前 direct-manipulation Add 的“不自动建轨”限制与用户目标不符；本轮将其精确改为“空 Timeline 例外”，已有轨道场景保持原边界，不在任意空白处自动补轨。
+用户目标（本轮明确产品增量）：新建空工程 → 正式 Import 导入素材 → 从 Media Panel 素材网格卡片拖到空 Timeline（`timeline.tracks` 为空）→ 显示放置预览 → 松手后自动创建所需轨道并落卡。此前 direct-manipulation Add 的“不自动建轨”限制与用户目标不符；本轮将其精确改为“空 Timeline 例外”，已有轨道场景保持原边界，不在任意空白处自动补轨。
 
 ### 唯一 owner 与实现范围
 
@@ -215,7 +215,7 @@ press → threshold(armed/rejected) → 首次 valid/blocked placement
    ```
 
 2. 新建一个没有任何轨道的工程（欢迎页新建，不要添加轨道）；用正式 `Import Media...` 导入一个真实含视频与音频的素材。
-3. 从 Media Panel 瀑布流卡片按住左键，拖到空 Timeline 画布约 3.0 秒处并保持不松手。
+3. 从 Media Panel 素材网格卡片按住左键，拖到空 Timeline 画布约 3.0 秒处并保持不松手。
 4. 观察 ghost：应显示素材名称 + 将创建的轨道（`V1+A1`）+ 规范化时间，色调合法；不出现真实 Track/Clip，Undo 计数不增加。
 5. 松手：应自动创建 `V1` 与 `A1`，在 3.0 秒处放入一张 composite linked A/V 卡片；Undo 一次撤销新轨与新内容，Redo 恢复相同轨道与内容；Save/Reopen 后仍保留。
 6. 再拖一次到已占用区域之外：应复用已有 `V1/A1`，不再新建轨道；拖到时间尺上松手：不接受、零副作用。

@@ -104,7 +104,7 @@ ViewModel与Qt投影见对应Architecture和测试，不进入Project真相。�
 | 文档 | 设计范围 |
 | --- | --- |
 | [MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md](architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) | Accepted：Workspace/per-tab session、runtime与composition |
-| [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | Accepted：Theme/layout与Workspace；§20.19 Media Panel 卡片网格与悬停详情 |
+| [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | Accepted：Theme/layout与Workspace；§20.16 Media shell、§20.17 i18n、§20.18 Timeline视觉行为与验收记录、§20.19 Media Panel 卡片网格与悬停详情 |
 | [MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) | Accepted：Widgets壳、Qt Quick Timeline、immutable projection、输入/viewport与资源边界 |
 | [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | Accepted：Window Chrome、Windows native state与Qt投影 |
 | [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | Accepted：Welcome、Recent与Compact Menu设计 |
@@ -134,7 +134,21 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 
 维护规则由根 `AGENTS.md`拥有。已有领域内的普通实现无需修改本索引；只有文档新增/移除、导航位置或职责变化时才更新链接。小任务不新建设计文档，当前状态只更新Context摘要，证据保留一次并链接。历史文档不随新功能滚动更新。
 
-人工验收：[2026-09-13 Program 多音频混音](../test/人工smoke/2026-09-13-program-audio-mixer.md) — Program Preview / Export 多贡献混音、mute/solo、seek/EOS 与 Export 核对的本地 Windows 物理声音验收。
+### 人工测试清单
+
+| 文档 | 用途 |
+| --- | --- |
+| [2026-09-07 人工 smoke](../test/人工smoke/2026-09-07.md) | SSH 工作后的本地 Windows 操作步骤、结果填写与累计延期项 |
+| [2026-09-13 Program 多音频混音](../test/人工smoke/2026-09-13-program-audio-mixer.md) | Program Preview / Export 多贡献混音、mute/solo、seek/EOS 与 Export 核对的本地 Windows 物理声音验收 |
+| [2026-09-13 Media Panel 拖放放置](../test/人工smoke/2026-09-13-media-panel-drop.md) | Media Panel → Timeline 直接拖放放置的正式 Windows 物理 console 验收 |
+| [2026-09-14 Media Panel 拖放真实鼠标修复与有界诊断](../test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md) | 真实鼠标拖放失败的本机真实输入证据边界、`media_drop_lifecycle` 有界诊断与正式复验步骤 |
+| [2026-09-13 Media Import Debug 诊断](../test/人工smoke/2026-09-13-media-import-debug-diagnostics.md) | 正式 `movix --debug` 下 Media Import/Stream Probe typed 失败与完成事件的本地 Windows 物理 console 验收 |
+| [2026-09-14 Media Panel 卡片网格与悬停详情](../test/人工smoke/2026-09-14-media-panel-grid.md) | Media Panel 统一网格卡片、悬停详情提示、窄面板、选择/焦点、拖放回归与 DPI 的正式 Windows 物理 console 验收 |
+| [2026-09-22 Source/Record In-Out 与三点/四点编辑](../test/人工smoke/2026-09-22-source-record-inout.md) | Program Record In/Out/Clear、三点推导、四点结构化拒绝与既有 Insert/Overwrite/拖放回归的正式 Windows 物理 console 验收 |
+| [2026-09-15 主轨道与首版磁性剪辑](../test/人工smoke/2026-09-15-main-track-magnetic.md) | 主轨标识/菜单/磁性开关、磁性拖入/Move/Delete/Trim、锁轨拒绝、Undo/Redo 与 Save/Reopen 的正式 Windows 物理 console 验收 |
+| [2026-09-15 Workspace Program Preview 与 Settings 面板边界](../test/人工smoke/2026-09-15-workspace-preview-panel-bounds.md) | Settings/Export 切换、最大化/还原、splitter 与布局偏好恢复下 Program Preview 不被遮挡/裁切、fit/居中与 transport 可见的正式 Windows 物理 console 验收 |
+| [2026-09-25 连续 Import 可见性、空 Timeline 自由预览与拖放落卡](../test/人工smoke/2026-09-25-media-import-drop-visibility.md) | New → 连续 Import A/B → 空 Timeline 自由预览/落卡 → 多轨切换 → Undo/Redo/Save-Reopen 与 DPI 的正式 Windows 物理 console 验收 |
+| [2026-09-26 删除后清空轨道与空 Timeline 主轨顺序追加](../test/人工smoke/2026-09-26-clear-tracks-sequential-append.md) | 空 Timeline 首个素材从 0 秒、后续顺序追加到主轨 EOS、显式副轨放置与“删除最后一个 Clip 后清空全部轨道/主轨身份”的正式 Windows 物理 console 验收 |
 
 ### 外部参考快照
 
@@ -143,12 +157,3 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [Google Python Style Guide snapshot](references/google-python-style-guide/SOURCE.md) | Python前向风格基线；项目领域约束与既有API优先，不自动引入lint/formatter |
 
 `docs/`按 `product/`、`architecture/`、`adr/`、`core/`、`program/`、`editing/`、`formats/`、`media/`、`export/`、`app/` 与 `references/`组织。仅当历史材料妨碍导航时考虑归档，不为单个功能机械拆分文档。
-
-Media Panel 拖放验收：[基础放置](../test/人工smoke/2026-09-13-media-panel-drop.md)、[原生窗口边界与失败反馈](../test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md)。
-
-Media Panel 网格验收：[统一卡片与悬停详情](../test/人工smoke/2026-09-14-media-panel-grid.md)。
-| [2026-09-15 主轨道与首版磁性剪辑](../test/人工smoke/2026-09-15-main-track-magnetic.md) | 主轨标识/菜单/磁性开关、磁性拖入/Move/Delete/Trim、锁轨拒绝、Undo/Redo 与 Save/Reopen 的正式 Windows 物理 console 验收 |
-| [2026-09-15 Workspace Program Preview 与 Settings 面板边界](../test/人工smoke/2026-09-15-workspace-preview-panel-bounds.md) | Settings/Export 切换、最大化/还原、splitter 与布局偏好恢复下 Program Preview 不被遮挡/裁切、fit/居中与 transport 可见的正式 Windows 物理 console 验收 |
-
-Media Asset 移除验收：[未引用素材移除、引用拒绝与恢复](../test/人工smoke/2026-09-23-media-panel-asset-removal.md)。
-| [2026-09-26 删除后清空轨道与空 Timeline 主轨顺序追加](../test/人工smoke/2026-09-26-clear-tracks-sequential-append.md) | 空 Timeline 首个素材从 0 秒、后续顺序追加到主轨 EOS、显式副轨放置与“删除最后一个 Clip 后清空全部轨道/主轨身份”的正式 Windows 物理 console 验收 |
