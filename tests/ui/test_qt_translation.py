@@ -82,6 +82,14 @@ def test_non_zh_cn_locales_keep_english_source_text(qt_application: object) -> N
             "Zoom In"
         )
         assert QCoreApplication.translate("timeline_leaf", "Blade") == "Blade"
+        assert (
+            QCoreApplication.translate("timeline_leaf", "New video track")
+            == "New video track"
+        )
+        assert (
+            QCoreApplication.translate("timeline_leaf", "New audio track")
+            == "New audio track"
+        )
     finally:
         owner.close()
 
@@ -246,6 +254,14 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
             "时间线"
         )
         assert QCoreApplication.translate("timeline_leaf", "Blade") == "剃刀"
+        assert (
+            QCoreApplication.translate("timeline_leaf", "New video track")
+            == "新建视频轨道"
+        )
+        assert (
+            QCoreApplication.translate("timeline_leaf", "New audio track")
+            == "新建音频轨道"
+        )
 
         engine = QQmlEngine()
         component = QQmlComponent(

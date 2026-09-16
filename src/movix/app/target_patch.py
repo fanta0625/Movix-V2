@@ -485,6 +485,10 @@ class TargetPatchSession:
     def __init__(self) -> None:
         self._targets = TrackTargetState()
         self._patches: dict[tuple[str, PatchComponent], SourcePatch] = {}
+        # A patch target the user declared through the patch UI (as opposed to
+        # one the session resolved by default). The new-Track companion rule
+        # reuses only declared targets (``TE-REQ-118``).
+        self._explicit_targets: set[tuple[str, PatchComponent]] = set()
         self._revision = 0
 
     @property
@@ -540,6 +544,27 @@ class TargetPatchSession:
         target_track_id: str | None = None,
         stream_id: str | None = None,
     ) -> SourcePatch:
+        """Set one source patch; a declared target is the user's choice."""
+
+        return self._set_patch(
+            asset_id,
+            component,
+            enabled=enabled,
+            target_track_id=target_track_id,
+            stream_id=stream_id,
+            explicit_target=enabled and target_track_id is not None,
+        )
+
+    def _set_patch(
+        self,
+        asset_id: str,
+        component: PatchComponent,
+        *,
+        enabled: bool,
+        target_track_id: str | None = None,
+        stream_id: str | None = None,
+        explicit_target: bool | None = None,
+    ) -> SourcePatch:
         _opaque_id(asset_id, "asset_id")
         if not isinstance(component, PatchComponent):
             raise TypeError("component must be a PatchComponent")
@@ -551,10 +576,36 @@ class TargetPatchSession:
             stream_id=stream_id if enabled else None,
         )
         key = (asset_id, component)
-        if self._patches.get(key) != patch:
+        changed = self._patches.get(key) != patch
+        if changed:
             self._patches[key] = patch
+        if not enabled or target_track_id is None:
+            # A disabled or target-less patch can never be an explicit target.
+            if key in self._explicit_targets:
+                self._explicit_targets.discard(key)
+                changed = True
+        elif explicit_target is True and key not in self._explicit_targets:
+            self._explicit_targets.add(key)
+            changed = True
+        if changed:
             self._revision += 1
         return patch
+
+    def patch_target_is_explicit(
+        self, asset_id: str, component: PatchComponent
+    ) -> bool:
+        """Whether the user declared this patch's target through the patch UI.
+
+        The automatic default patch resolution also fills a target, but the
+        new-Track companion rule only reuses a target the user actually picked
+        (``TE-REQ-118``), so a default resolution never silently steers a new
+        linked pair onto an existing Audio Track.
+        """
+
+        _opaque_id(asset_id, "asset_id")
+        if not isinstance(component, PatchComponent):
+            raise TypeError("component must be a PatchComponent")
+        return (asset_id, component) in self._explicit_targets
 
     def set_patch_stream(
         self,
@@ -566,12 +617,14 @@ class TargetPatchSession:
         current = self.patch(asset_id, component)
         enabled = current.enabled if current is not None else True
         target = current.target_track_id if current is not None else None
-        return self.set_patch(
+        return self._set_patch(
             asset_id,
             component,
             enabled=enabled,
             target_track_id=target,
             stream_id=stream_id,
+            # Choosing a stream never changes who chose the target.
+            explicit_target=None,
         )
 
     def set_patch_target(
@@ -584,12 +637,13 @@ class TargetPatchSession:
         current = self.patch(asset_id, component)
         enabled = current.enabled if current is not None else True
         stream = current.stream_id if current is not None else None
-        return self.set_patch(
+        return self._set_patch(
             asset_id,
             component,
             enabled=enabled,
             target_track_id=target_track_id,
             stream_id=stream,
+            explicit_target=target_track_id is not None,
         )
 
     def enable_patch(
@@ -610,12 +664,13 @@ class TargetPatchSession:
             if stream_id is not None
             else (current.stream_id if current is not None else None)
         )
-        return self.set_patch(
+        return self._set_patch(
             asset_id,
             component,
             enabled=True,
             target_track_id=target,
             stream_id=stream,
+            explicit_target=target_track_id is not None,
         )
 
     def disable_patch(
@@ -629,6 +684,9 @@ class TargetPatchSession:
         keys = [key for key in self._patches if key[0] == asset_id]
         for key in keys:
             del self._patches[key]
+        for key in tuple(self._explicit_targets):
+            if key[0] == asset_id:
+                self._explicit_targets.discard(key)
         if keys:
             self._revision += 1
         return len(keys)
@@ -642,6 +700,7 @@ class TargetPatchSession:
         """Reset the whole session (tab close / reopen)."""
         if self._patches or not self._targets.is_empty():
             self._patches.clear()
+            self._explicit_targets.clear()
             self._targets = TrackTargetState()
             self._revision += 1
 
@@ -691,12 +750,14 @@ class TargetPatchSession:
             if not overwrite and key in self._patches:
                 continue
             target = self.default_target_for(item.component, track_views)
-            patch = self.set_patch(
+            patch = self._set_patch(
                 availability.asset_id,
                 item.component,
                 enabled=True,
                 target_track_id=target,
                 stream_id=item.resolved_stream_id,
+                # A resolved default is not a user-declared target.
+                explicit_target=False,
             )
             applied.append(patch)
         return tuple(applied)
@@ -948,18 +1009,23 @@ class TargetPatchSession:
 
 @dataclass(frozen=True, slots=True)
 class MediaDropNewTrack:
-    """One Track an empty-Timeline drop plan will create in the same transaction.
+    """One Track a drop plan will create in the same transaction.
 
-    ``TE-REQ-052A`` empty-Timeline exception: when the current Project has no
-    Tracks, the direct-manipulation Add creates the Tracks required by the
-    participating components together with the Clips. The plan carries the
-    app-allocated identity and the existing Track Add default name so the
-    editor can compose ``AddTrackEdit`` and ``PlaceClipsEdit`` atomically.
+    ``TE-REQ-052A`` empty-Timeline exception and ``TE-REQ-115``/``TE-REQ-118``
+    new-Track canvas: a direct-manipulation Add creates the Tracks the
+    participating components need together with the Clips. The plan carries the
+    app-allocated identity so the editor can compose ``AddTrackEdit`` and
+    ``PlaceClipsEdit`` atomically; an empty ``name`` leaves the existing Track
+    Add default naming rule to the editor, which is the only owner that sees
+    the live Timeline.
     """
 
     track_id: str
     kind: TrackKind
-    name: str
+    # An empty name defers to the existing Track Add default naming rule once
+    # the editor knows the live Timeline; a non-empty value is only used when a
+    # caller already owns that name.
+    name: str = ""
 
     def __post_init__(self) -> None:
         _opaque_id(self.track_id, "track_id")
@@ -967,8 +1033,8 @@ class MediaDropNewTrack:
             raise TypeError("kind must be a TrackKind")
         if self.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
             raise ValueError("kind must be VIDEO or AUDIO")
-        if not isinstance(self.name, str) or not self.name.strip():
-            raise ValueError("name must be a visible non-empty string")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1054,6 +1120,74 @@ class MediaDropEvaluation:
         return any(item.code is code for item in self.blockers)
 
 
+def _new_track_projection(
+    *,
+    participants: tuple[SourceComponent, ...],
+    participant_blockers: tuple[TargetPatchBlocker, ...],
+    effective_range: TimeRange | None,
+    session: TargetPatchSession,
+    asset_id: str,
+    track_views: tuple[TargetTrackView, ...],
+) -> tuple[TargetPatchBlockerCode | None, str | None]:
+    """Project one new-Track drop region for the ghost and the resolver.
+
+    ``TE-REQ-115``--``TE-REQ-118``: the blank editing canvas outside every real
+    lane creates the Tracks the participating components need. The directly
+    placed component is Video when it participates, otherwise Audio; a linked
+    pair reuses an audio patch target the user declared and otherwise gets a
+    new companion Track; a target the session resolved by default never steers
+    the pair. This single projection is consumed by
+    the placement ghost and by ``resolve_media_drop_plan``, so a preview can
+    never promise a Track set the owner would reject.
+
+    Returns ``(blocker, explicit_companion_track_id)``. A ``None`` blocker means
+    the region is placeable under the frozen drag identity; a ``None``
+    companion id means no existing Track is reused.
+    """
+
+    if participant_blockers:
+        return participant_blockers[0].code, None
+    if not participants:
+        return TargetPatchBlockerCode.PATCH_DISABLED, None
+    if effective_range is None:
+        return TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE, None
+    has_video = any(
+        item.component is PatchComponent.VIDEO for item in participants
+    )
+    has_audio = any(
+        item.component is PatchComponent.AUDIO for item in participants
+    )
+    if not has_video or not has_audio:
+        # Video-only and Audio-only each create exactly the Track they need and
+        # never reuse an existing Track of that kind.
+        return None, None
+    if not track_views:
+        # A zero-Track canvas creates both members of the pair; there is no
+        # existing Audio Track an explicit patch could have pointed at.
+        return None, None
+    patch = session.patch(asset_id, PatchComponent.AUDIO)
+    if (
+        patch is None
+        or not patch.enabled
+        or patch.target_track_id is None
+        or not session.patch_target_is_explicit(asset_id, PatchComponent.AUDIO)
+    ):
+        return None, None
+    target = next(
+        (
+            item
+            for item in track_views
+            if item.track_id == patch.target_track_id
+        ),
+        None,
+    )
+    if target is None or target.kind is not TrackKind.AUDIO:
+        return TargetPatchBlockerCode.TARGET_NOT_FOUND, None
+    if target.locked:
+        return TargetPatchBlockerCode.TARGET_LOCKED, None
+    return None, target.track_id
+
+
 def _resolve_drop_participants(
     *,
     availability: SourceAvailability,
@@ -1119,18 +1253,20 @@ def resolve_media_drop_plan(
     resolve a unique companion target, or has no provable range is rejected as a
     whole; nothing is placed, moved, or overwritten.
 
-    ``target_track_id=None`` is the exact ``TE-REQ-052A`` empty-Timeline
-    exception: the current Project has no Tracks, so the plan creates the
-    Tracks required by the participating components (Video, Audio, or both) and
-    the editor commits them with the Clips in the same transaction. It never
-    applies when any Track already exists.
+    ``target_track_id=None`` means there is no existing lane to place on, so
+    the plan creates the Tracks the participating components need
+    (``TE-REQ-052A``/``TE-REQ-115``). The complete Track list decides the two
+    sub-cases: with no Tracks at all this is the empty-Timeline first drop
+    (``TE-REQ-113``); with any existing Track it is the explicit new-Track
+    canvas outside every real lane and the plan takes the exact pointer time
+    (``TE-REQ-117``).
     """
     if not isinstance(availability, SourceAvailability):
         raise TypeError("availability must be a SourceAvailability")
     if not isinstance(session, TargetPatchSession):
         raise TypeError("session must be a TargetPatchSession")
-    empty_timeline = target_track_id is None
-    if not empty_timeline:
+    create_tracks = target_track_id is None
+    if not create_tracks:
         _opaque_id(target_track_id, "target_track_id")
     if not isinstance(at, Time):
         raise TypeError("at must be a Time")
@@ -1173,9 +1309,12 @@ def resolve_media_drop_plan(
     )
 
     drop_track: TargetTrackView | None = None
-    if empty_timeline:
-        if track_views:
-            add(TargetPatchBlockerCode.TARGET_NOT_FOUND)
+    if create_tracks:
+        # ``TE-REQ-052A``/``TE-REQ-115``: there is no existing lane, so the plan
+        # creates the Tracks the participating components need. The complete
+        # Track list decides the two sub-cases: zero Tracks is the first-drop
+        # exception, any existing Track means the user dropped on the blank
+        # new-Track canvas outside every real lane.
         if video_component is None and audio_component is None:
             add(TargetPatchBlockerCode.PATCH_DISABLED)
     else:
@@ -1231,6 +1370,21 @@ def resolve_media_drop_plan(
             )
             if companion_target_id is None:
                 add(TargetPatchBlockerCode.PATCH_TARGET_MISSING, companion.component)
+    elif create_tracks:
+        # The new-Track canvas reuses an enabled Audio patch target when the
+        # user declared one; otherwise the pair gets a new companion Track.
+        new_track_blocker, companion_target_id = _new_track_projection(
+            participants=participants,
+            participant_blockers=participant_blockers,
+            effective_range=availability.effective_range,
+            session=session,
+            asset_id=asset_id,
+            track_views=track_views,
+        )
+        if new_track_blocker is not None and not any(
+            item.code is new_track_blocker for item in blockers
+        ):
+            add(new_track_blocker)
 
     source_range = availability.effective_range
     if source_range is None:
@@ -1243,7 +1397,7 @@ def resolve_media_drop_plan(
             blockers=tuple(blockers),
         )
 
-    if empty_timeline:
+    if create_tracks:
         created: list[MediaDropNewTrack] = []
         video_track_id = None
         video_stream_id = None
@@ -1256,19 +1410,22 @@ def resolve_media_drop_plan(
                 MediaDropNewTrack(
                     track_id=video_track_id,
                     kind=TrackKind.VIDEO,
-                    name="V1",
                 )
             )
         if audio_component is not None:
-            audio_track_id = str(uuid4())
-            audio_stream_id = audio_component.resolved_stream_id
-            created.append(
-                MediaDropNewTrack(
-                    track_id=audio_track_id,
-                    kind=TrackKind.AUDIO,
-                    name="A1",
+            if video_component is not None and companion_target_id is not None:
+                # The declared Audio patch target is reused exactly; only the
+                # Video Track is created for this pair.
+                audio_track_id = companion_target_id
+            else:
+                audio_track_id = str(uuid4())
+                created.append(
+                    MediaDropNewTrack(
+                        track_id=audio_track_id,
+                        kind=TrackKind.AUDIO,
+                    )
                 )
-            )
+            audio_stream_id = audio_component.resolved_stream_id
         plan = MediaDropPlan(
             asset_id=asset_id,
             source_range=source_range,
@@ -1359,6 +1516,13 @@ class MediaDragIdentity:
     # ghost only accepts a drop when the app proves this, never from a filtered
     # visible Video/Audio track set.
     timeline_empty: bool = False
+    # The new-Track canvas projection (``TE-REQ-115``--``TE-REQ-118``): the
+    # structured reason the blank area outside every real lane cannot place this
+    # drag, or ``None`` when it can. ``new_track_companion_track_id`` is the
+    # existing Audio Track an explicit patch reuses for a linked pair, so the
+    # ghost can preview that Track's collision without re-deriving target rules.
+    new_track_blocker: TargetPatchBlockerCode | None = None
+    new_track_companion_track_id: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("tab_id", "asset_id", "label"):
@@ -1369,13 +1533,19 @@ class MediaDragIdentity:
             self.effective_range, TimeRange
         ):
             raise TypeError("effective_range must be a TimeRange or None")
-        for name in ("drop_blocker", "video_lane_blocker", "audio_lane_blocker"):
+        for name in (
+            "drop_blocker",
+            "video_lane_blocker",
+            "audio_lane_blocker",
+            "new_track_blocker",
+        ):
             value = getattr(self, name)
             if value is not None and not isinstance(value, TargetPatchBlockerCode):
                 raise TypeError(f"{name} must be a TargetPatchBlockerCode or None")
         for name in (
             "video_lane_companion_track_id",
             "audio_lane_companion_track_id",
+            "new_track_companion_track_id",
         ):
             value = getattr(self, name)
             if value is not None:
@@ -1557,6 +1727,7 @@ def media_drag_identity(
         if track_views is None:
             video_lane = (None, None)
             audio_lane = (None, None)
+            new_track = (None, None)
         else:
             video_lane, audio_lane = _drop_lane_projection(
                 participants=participants,
@@ -1565,8 +1736,17 @@ def media_drag_identity(
                 session=session,
                 track_views=track_views,
             )
+            new_track = _new_track_projection(
+                participants=participants,
+                participant_blockers=participant_blockers,
+                effective_range=effective_range,
+                session=session,
+                asset_id=asset.id,
+                track_views=track_views,
+            )
         video_lane_blocker, video_companion_track_id = video_lane
         audio_lane_blocker, audio_companion_track_id = audio_lane
+        new_track_blocker, new_track_companion_track_id = new_track
         return MediaDragIdentity(
             tab_id=tab_id,
             asset_id=asset.id,
@@ -1587,6 +1767,8 @@ def media_drag_identity(
             video_lane_companion_track_id=video_companion_track_id,
             audio_lane_companion_track_id=audio_companion_track_id,
             timeline_empty=not project.timeline.tracks,
+            new_track_blocker=new_track_blocker,
+            new_track_companion_track_id=new_track_companion_track_id,
         )
 
     return MediaDragIdentity(

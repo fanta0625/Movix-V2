@@ -2372,8 +2372,8 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         timeline.set_media_drop_time(
-            lambda raw, target_track_id, owned=runtime: self._media_drop_time(
-                owned, target_track_id, raw
+            lambda raw, target_track_id, new_track, owned=runtime: (
+                self._media_drop_time(owned, target_track_id, raw, new_track)
             )
         )
         timeline.selection_changed.connect(
@@ -4592,7 +4592,7 @@ class WorkspaceWindow(QMainWindow):
             self._media_drop_observe(
                 runtime,
                 "media_drop_placement_valid",
-                reason="new_tracks" if placement.empty_timeline else "-",
+                reason="new_tracks" if placement.new_track else "-",
                 track_id=placement.track_id,
                 at=placement.at,
             )
@@ -4631,7 +4631,7 @@ class WorkspaceWindow(QMainWindow):
             self._media_drop_observe(
                 runtime,
                 "media_drop_released",
-                reason="new_tracks" if placement.empty_timeline else "-",
+                reason="new_tracks" if placement.new_track else "-",
                 track_id=placement.track_id,
                 at=placement.at,
             )
@@ -4774,17 +4774,20 @@ class WorkspaceWindow(QMainWindow):
         runtime: _TabRuntime,
         target_track_id: str | None,
         raw: Time,
+        new_track: bool = False,
     ) -> Time:
         """Resolve the single app-owned Media Panel direct-Add time.
 
-        ``TE-REQ-113``: an empty Timeline starts at exact ``0``; once the
-        empty-Timeline drop has auto-created and designated the main video
-        Track, the next drops in that tab's sequential-append context snap to
-        the main Track content EOS instead of the pointer's horizontal
-        position. Any other lane, an existing main Track designated by the
-        user, or magnetic off keeps the existing ``TE-REQ-102`` rule. The
-        computation lives in :func:`movix.app.magnetic.media_drop_time`, and
-        the placement ghost and the committed drop both call this method.
+        ``TE-REQ-113``/``TE-REQ-117``: an empty Timeline starts at exact
+        ``0``; a drop that creates a new Track on a non-empty Timeline keeps
+        the exact pointer time; once the empty-Timeline drop has auto-created
+        and designated the main video Track, the next drops in that tab's
+        sequential-append context snap to the main Track content EOS instead of
+        the pointer's horizontal position. Any other lane, an existing main
+        Track designated by the user, or magnetic off keeps the existing
+        ``TE-REQ-102`` rule. The computation lives in
+        :func:`movix.app.magnetic.media_drop_time`, and the placement ghost and
+        the committed drop both call this method.
         """
 
         if not isinstance(raw, Time):
@@ -4805,6 +4808,7 @@ class WorkspaceWindow(QMainWindow):
                 at=raw,
                 magnetic=runtime.timeline.magnetic_enabled,
                 sequential_append=sequential_append,
+                new_track=new_track,
             )
         except (ValueError, TypeError):
             return raw
@@ -4826,7 +4830,15 @@ class WorkspaceWindow(QMainWindow):
             return None
         if not isinstance(at, Time) or at < Time.zero():
             return None
-        at = self._media_drop_time(runtime, target_track_id, at)
+        # ``target_track_id is None`` means the released placement creates the
+        # Tracks itself (``TE-REQ-115``), which also selects the exact-pointer
+        # time rule instead of the existing main-Track magnetic rules.
+        at = self._media_drop_time(
+            runtime,
+            target_track_id,
+            at,
+            target_track_id is None,
+        )
         source_runtime = runtime.source_runtime
         tab = next(
             (
@@ -5061,10 +5073,19 @@ class WorkspaceWindow(QMainWindow):
             and result.project_edit_result is not None
         ):
             if plan.new_tracks and plan.video_track_id is not None:
-                # ``TE-REQ-113``: the empty-Timeline drop just auto-created and
-                # designated the main video Track, so this tab now has the
-                # sequential-append context for that main Track.
-                runtime.sequential_append_main_track_id = plan.video_track_id
+                # ``TE-REQ-113``: the zero-Track first drop just auto-created
+                # and designated the main video Track, so this tab now has the
+                # sequential-append context for that main Track. A new
+                # secondary Video Track never becomes main (``TE-REQ-117``), so
+                # this context must not change for the new-Track canvas of an
+                # existing Timeline.
+                main_track_id = (
+                    session.observe().project.sequence.main_video_track_id
+                )
+                if main_track_id == plan.video_track_id:
+                    runtime.sequential_append_main_track_id = (
+                        plan.video_track_id
+                    )
             edit_res = result.project_edit_result
             next_undo = edit_res.observation.history.next_undo
             new_clip_ids = (

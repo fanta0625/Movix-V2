@@ -1523,7 +1523,8 @@ class TimelineEditCoordinator:
     ) -> ProjectEditResult:
         """Add confirmed media at one exact user-chosen position, atomically.
 
-        ``new_tracks`` is the ``TE-REQ-052A`` empty-Timeline exception: the same
+        ``new_tracks`` is the direct-Add new-Track exception (``TE-REQ-052A``
+        empty-Timeline first drop and ``TE-REQ-115`` new-Track canvas): the same
         transaction creates those Tracks before placing the Clips, so Undo once
         removes both the new content and the Tracks it required.
         """
@@ -1533,27 +1534,47 @@ class TimelineEditCoordinator:
             raise ValueError("place requires at least one video or audio component")
 
         if new_tracks:
-            # ``TE-REQ-052A`` empty-Timeline exception is an app product rule:
-            # creating Tracks while dropping is only allowed when the current
-            # Timeline has no Video/Audio Track. The editing composite stays
-            # generic; the single app command path enforces the product limit
-            # before any Project mutation.
+            # Creating Tracks while dropping is an app product rule: it is only
+            # legal for the zero-Track first drop and for the explicit new-Track
+            # canvas outside every real lane, where the directly placed
+            # component is the newly created Track itself. The editing
+            # composite stays generic; the single app command path enforces the
+            # product limit before any Project mutation, so an arbitrary
+            # ``new_tracks`` request on an existing lane is still rejected.
             observation = self.observe()
             project = observation.project
-            # The empty-Timeline exception keys off the complete Track list, not
-            # a filtered visible/Video-Audio set: any existing Track (including
-            # a subtitle Track) forbids implicit Track creation.
-            if project is None or project.timeline.tracks:
+            if project is None:
                 return ProjectEditResult(
                     status=ProjectEditStatus.REJECTED,
                     observation=self._editing.observe(),
                     error=ProjectEditingError(
                         ProjectEditingErrorCode.INVALID_REQUEST,
-                        "Empty-Timeline Track creation requires a Timeline "
-                        "with no Tracks",
-                        details={"reason": "timeline_not_empty"},
+                        "Track creation requires a live Project",
+                        details={"reason": "no_project"},
                     ),
                 )
+            if project.timeline.tracks:
+                created_ids = {track.track_id for track in new_tracks}
+                video_created = (
+                    video_track_id is not None
+                    and video_track_id in created_ids
+                )
+                audio_primary = (
+                    video_track_id is None
+                    and audio_track_id is not None
+                    and audio_track_id in created_ids
+                )
+                if not video_created and not audio_primary:
+                    return ProjectEditResult(
+                        status=ProjectEditStatus.REJECTED,
+                        observation=self._editing.observe(),
+                        error=ProjectEditingError(
+                            ProjectEditingErrorCode.INVALID_REQUEST,
+                            "New-Track placement must place its directly "
+                            "dropped component on a created Track",
+                            details={"reason": "new_track_target_not_created"},
+                        ),
+                    )
 
         resolved_video_id = (
             str(uuid4()) if has_video and video_clip_id is None else video_clip_id
@@ -1590,15 +1611,31 @@ class TimelineEditCoordinator:
             audio_name=audio_name,
             video_conform=video_conform,
         )
-        operations: list[ProjectEditOperation] = [
-            AddTrackEdit(kind=track.kind, name=track.name, track_id=track.track_id)
-            for track in new_tracks
-        ]
-        # TE-REQ-097: the empty-Timeline drop auto-designates the created Video
-        # Track as the main video Track inside the same transaction.
+        operations: list[ProjectEditOperation] = []
+        # TE-REQ-097: only the zero-Track first drop auto-designates the created
+        # Video Track as the main video Track; a new secondary Track must never
+        # change main-Track identity (``TE-REQ-117``).
         observed = self.observe()
+        timeline_for_names = (
+            None if observed.project is None else observed.project.timeline
+        )
+        for track in new_tracks:
+            resolved_name = track.name
+            if not resolved_name.strip() and timeline_for_names is not None:
+                resolved_name = _generate_default_track_name(
+                    timeline_for_names,
+                    track.kind,
+                )
+            operations.append(
+                AddTrackEdit(
+                    kind=track.kind,
+                    name=resolved_name,
+                    track_id=track.track_id,
+                )
+            )
         if (
             observed.project is not None
+            and not observed.project.timeline.tracks
             and observed.project.sequence.main_video_track_id is None
         ):
             video_track = next(

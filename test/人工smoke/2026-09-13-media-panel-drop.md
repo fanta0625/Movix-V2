@@ -189,7 +189,7 @@
 7. 建立两条 Audio 轨（A1、A2）后，把 linked A/V 悬停 V1 与 A1；再建立两条 Video 轨，悬停 V1（companion 唯一时合法）与 A1（companion 不唯一）。
 8. 用轨头锁定 V2，把 video-only Asset 悬停 V2 与 V1；再只保留一条 Audio 轨并锁定它，把 linked A/V 悬停 V1（companion 被锁）。
 9. 在 A1 保留一个既有 linked pair，另建空 V2；把 linked A/V 悬停 V2：V2 本身为空，但 companion A1 在落点碰撞，ghost 必须显示禁止态，松手零副作用。
-10. 空 Timeline 回归：打开零轨道工程，把 linked A/V 与 video-only/audio-only 分别拖到画布非零时间，观察 ghost 宣告将创建的轨；松手后确认同一事务建轨落卡，Undo 一次同时撤销新轨与新内容；已有任一轨道后不再在空白处补轨。
+10. 空 Timeline 回归：打开零轨道工程，把 linked A/V 与 video-only/audio-only 分别拖到画布非零时间，观察 ghost 宣告将创建的轨；松手后确认同一事务建轨落卡，Undo 一次同时撤销新轨与新内容；已有任一轨道后的新建副轨行为改由 M10 覆盖（轨道间 gap 仍不建轨）。
 11. 主轨磁性回归：把工程设为主视频轨 V1 并放置 A/B/C，磁性开启；在与主轨边界相交的 companion Audio 轨上放一个跨越吸附边界的项，在主轨边界落点悬停观察 `target_collision` 并松手确认零副作用；把该项移到边界之后（起点不早于吸附边界）重试，确认 ghost 合法且该项随插入整体右移；关闭磁性后同一落点确认按精确时间放置、不位移。
 12. 对上述各次悬停按 Esc 取消；另做一次在 V2 松手，然后 Undo/Redo、Save/Reopen。
 
@@ -201,7 +201,7 @@
 - companion 不唯一（两条 Audio 轨 / 两条 Video 轨）时该 lane 显示 `patch_target_missing`，松手零副作用，不自动改投其他轨；companion 轨被锁时同样显示 `patch_target_missing`。
 - 锁定 V2 悬停显示 `target_locked`，V1 仍合法；松手到 V2 不产生任何新内容。
 - 直接目标轨为空但 companion 轨在落点已有内容（含既有 linked pair 的隐藏 audio 成员）时，ghost 显示 `target_collision`，松手零副作用。
-- 空 Timeline 拖动期间不创建真实 Track/Clip，ghost 宣告的轨与松手后实际创建的轨一致；已有轨道时不自动补轨。
+- 空 Timeline 拖动期间不创建真实 Track/Clip，ghost 宣告的轨与松手后实际创建的轨一致；已有轨道时的轨道外新建区域按 M10 处理。
 - 主轨磁性开启时只豁免确实会按插入规则被推动的内容：companion 项起点不早于吸附边界时 ghost 合法且被整体右移，跨越吸附边界时 ghost 显示 `target_collision` 且松手零副作用；磁性关闭时按精确时间放置、不位移。
 - 松手按当前目标轨一次原子落卡，起始时间与 ghost 一致，恰一个 history entry；Undo/Redo 与 Save/Reopen 保留目标轨与 linked pair。
 - `movix --debug` 控制台的 `media-drop` 阶段行与结构化原因一致，全程不出现 traceback。
@@ -209,8 +209,48 @@
 结果：□ 通过  □ 失败  □ 未执行
 证据/备注：____________________________________________________________
 
-## 累计记录
+### M10 非空 Timeline 拖入新副轨区域（`TE-REQ-115`–`TE-REQ-119`、`TE-SC-043`–`TE-SC-045`）
 
+本用例验证“已有主轨与 Clip 时，把素材拖到轨道集合之外的空白编辑画布，看到 Clip ghost 与新建轨提示，松手原子建副轨落卡”的产品闭环。
+
+准备：从正式入口 `movix --debug` 启动（或 `movix PATH_TO_PROJECT`）。经正式 Media Panel `Import` 导入 `tests/fixtures/media/av_sync_preview.mp4`，并让工程 Timeline 至少有一条 Video 主轨（`⋮` → “设为主轨道”）与内容（可用同一 Asset 先正常拖到主轨形成 Clip）；全部轨道都可见且画布下方有可放置的空白编辑画布。为覆盖组件组合，另准备只保留 Video stream 与只保留 Audio stream 的同一 Asset。若要覆盖显式 companion，先在 Source Monitor 双击激活 Asset、在 patch 区域选定 Audio 目标轨。记录 `--debug` 控制台的 `media-drop` 阶段行。
+
+步骤：
+1. 用 video-only Asset 按住并从 Media Panel 拖到主轨之外的空白编辑画布（横向对准 2 秒处），观察浮动卡片消失、出现 Clip 形 ghost 与“新建视频轨道”提示；`hover` 期间检查 history/轨道/Clip 均不变。
+2. 在同一拖动手势中依次移回主轨、移到已有副轨、回到空白新建区、再移出编辑画布（时间尺/画布外），观察 ghost 区域与轨道/时间规则的切换；最后回到 2 秒处松手。
+3. 检查新建轨的插入位置（video 轨插在最后一个 Video 轨之后）、Track 名称与默认 lock/sync-lock/mute/solo，以及松手后主轨的 identity 与内容完全不变。
+4. 用 linked A/V Asset 拖到空白新建区（无显式 Audio patch 目标）松手，确认同一事务新建 Video 副轨与 Audio companion 轨并保持完整 link；再用 linked A/V 且已在 Source Monitor 显式选定 Audio 目标轨时拖到新建区，确认复用该目标轨；随后把该目标轨锁定（或在落点放一个既有 Clip 造成碰撞）重试，确认 ghost 显示 `target_locked`/`target_collision` 且松手零副作用。
+5. 用 audio-only Asset 拖到空白新建区，确认只新建一条 Audio 轨、Video 轨不受影响。
+6. 在已有副轨内没有 Clip 的 gap（轨道之间的装饰缝隙）悬停，确认不出现新建轨 ghost；把指针停在时间尺、轨头/gutter 与工具栏，确认均不接受落点。
+7. 在 `--debug` 下重复一次第 1 步并同时滚动/缩放画布，确认新轨时间仍精确对应鼠标横向位置、成功滚动只让结果可见且不改变 zoom、不跳回左侧、不移动 playhead。
+8. 对上述各次悬停按 Esc 取消；另做一次在空白新建区松手后 Undo（应一次同时撤销新轨与新 Clip、保留先前轨道）、Redo、Save/Reopen。
+9. 在 100% / 150% / 200% DPI 下重复第 1 步，检查命中区域与 ghost 位置、DPI 是否正确，窗口/焦点可操作；观察控制台是否出现 traceback 或 Qt 警告。
+
+预期：
+- 进入轨道集合之外的空白编辑画布时显示 Clip 形 ghost，并明确提示“新建视频轨道”或“新建音频轨道”；ghost 标实际插入槽位，不承诺指针 y 会持久化；移回已有轨恢复贴轨预览，移出画布恢复素材浮动卡片，一次拖动只有一个落点计划。
+- 新副轨使用鼠标横向对应的精确帧时间，不套用主轨 EOS、最近主轨插入边界或从零规则，不移动既有内容；主轨身份、内容与顺序追加上下文均不变。
+- Video-only/No Audio 只建 Video 轨；Audio-only 只建 Audio 轨；linked A/V 无显式声明 Audio 目标时新建 companion，有显式目标时严格复用并校验（locked/碰撞整体拒绝且不改投主轨）。
+- 已有轨内的 gap、时间尺、轨头/gutter、工具栏、滚动条与窗口外均不建轨。
+- `hover` 不创建真实 Track/Clip、不增 history；Esc、窗口外松手、切/关标签与迟到结果零副作用；pending 期间工程变化（如新增轨）会拒绝旧计划。
+- 松手一次原子提交，恰一个 history entry；Undo 一次撤走本次新内容与新轨并保留先前轨道，Redo 与 Save/Reopen 恢复 exact identity/轨道顺序/link/主轨身份。
+- 成功只做足够让结果可见的滚动，保持 zoom 与 playhead、不跳回左侧。
+- `movix --debug` 控制台的 `media-drop` 阶段行（含 `new_tracks` placement）与结构化原因一致，全程不出现 traceback。
+- release 必须落在与 placement ghost 完全相同的精确帧时间；release 事件经跨 Widgets/Qt Quick 原生窗口 handoff 得到的不同坐标不得把新副轨 Clip 移到 ghost 未展示的 0 秒或任何其它时间。（跨原生窗口 handoff 只是待证触发假设，不是已证平台根因。）
+- release 落点仍必须自己赢：若松手落在已有真实轨上，必须落在该轨而不是误建副轨；若落在不兼容轨/禁止区域/画布外，必须零副作用拒绝或取消，不得因先前显示过新建轨 ghost 就创建副轨。
+
+结果：☑ 失败（待复验）  □ 通过  □ 未执行
+证据/备注：用户正式 Windows 实测：Video-only 拖到非空 Timeline 新建副轨区域时，Clip ghost 左缘显示 2 秒，松手后实际 Clip 起点为 0 秒，违反 `TE-REQ-117`/`TE-SC-043`。此前“精确 2 秒”的人工/自动 PASS 仅覆盖 ghost 与 release 使用同一 release 坐标的实现路径，已撤回；待修复后用正式 `movix --debug` 在同一物理 Windows console 复验下方聚焦步骤。
+
+复验聚焦步骤：
+1. 非空 Timeline（已有主轨与 Clip）中，用 Video-only 素材拖到轨道外空白区域约 2 秒处，确认 ghost 左缘为 2 秒。
+2. 保持不松手略作停顿或让指针发生平台级坐标变化后松手；确认实际 Clip 起点仍为 2 秒、主轨身份与内容不变、恰一个 history entry。
+3. 对 linked A/V 重复步骤 1–2，确认 Video 与 Audio 成员同起 2 秒并保持 link。
+4. 滚动/缩放后重复步骤 1–2，确认 release 不改变 ghost 已展示的帧时间。
+5. 保持不松手将指针移到已有真实轨（如 V2/A1）后直接松手：确认落在该轨（兼容）或结构化拒绝（不兼容），绝不新建副轨。
+6. 保持不松手将指针移到时间尺/画布外后直接松手：确认零副作用取消，不新建副轨。
+7. 检查 `--debug` 日志：`placement` 与 `release` 两行的 `new_tracks` `at` 必须一致。
+
+## 累计记录
 | 日期 | 执行者 | 用例 | 结果 | 备注 |
 | --- | --- | --- | --- | --- |
-|  |  |  |  |  |
+| 2026-09-16 | 用户 | M10 非空 Timeline 新建副轨：Video-only 2 秒 ghost → release | FAIL | 正式 Windows 实测，松手后实际 Clip 起点 0 秒；此前该精确时间场景 PASS 已撤回，待修复后复验 |

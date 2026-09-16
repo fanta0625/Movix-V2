@@ -1893,6 +1893,66 @@ class TimelineDriver(QtSemanticDriver):
             self.canvas_window_point(time, lane_offset=lane_offset)
         )
 
+    def new_track_canvas_window_point(
+        self,
+        time: Any,
+        *,
+        offset: float = 16.0,
+    ) -> Any:
+        """Quick-window point on the new-Track canvas below every real lane.
+
+        ``TE-REQ-115``: the region is the visible editing canvas below the last
+        rendered lane, right of the gutter and below the ruler. This addresses
+        it with the same projection mapping the adapter uses.
+        """
+
+        from fractions import Fraction
+
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render envelope")
+        tracks = envelope.snapshot.tracks
+        if not tracks:
+            raise AssertionError(
+                "new-track canvas needs at least one real Lane"
+            )
+        visual = envelope.viewport_visual
+        stack_bottom = max(
+            track.geometry.y + track.geometry.height for track in tracks
+        )
+        window_x = (
+            128
+            + visual.framing_inset_x
+            + Fraction(time.to_fraction())
+            * projection._pixels_per_second
+            * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+        window_y = float(stack_bottom - visual.pixel_scroll_y) + offset
+        quick_view = adapter._quick_view
+        if quick_view is None:
+            raise AssertionError("Timeline has no embedded Qt Quick window")
+        if window_y >= float(quick_view.size().height()):
+            raise AssertionError(
+                "the new-track canvas is not visible; the test window is too "
+                "short or the Track stack fills it"
+            )
+        return QPointF(float(window_x), window_y)
+
+    def new_track_canvas_global_point(
+        self,
+        time: Any,
+        *,
+        offset: float = 16.0,
+    ) -> Any:
+        return self.global_point_for_window_point(
+            self.new_track_canvas_window_point(time, offset=offset)
+        )
+
     def placement_ghost(self) -> dict[str, Any]:
         """Return the current placement ghost projection, if any."""
 
@@ -1930,6 +1990,12 @@ class TimelineDriver(QtSemanticDriver):
 
         item = self._quick_item("timelinePlacementGhostNewTrack")
         return bool(item.isVisible())
+
+    def placement_ghost_new_track_hint_text(self) -> str:
+        """The localized new-Track hint the ghost currently shows."""
+
+        item = self._quick_item("timelinePlacementGhostNewTrack")
+        return str(item.property("text") or "")
 
     def media_drag_active(self) -> bool:
         return bool(self.root.media_drag_active)

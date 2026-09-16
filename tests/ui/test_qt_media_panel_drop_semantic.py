@@ -3717,3 +3717,1065 @@ def test_audio_only_asset_switches_between_two_audio_tracks(
         assert _session(window).observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
+
+
+# ---------------------------------------------------------------------------
+# TE-REQ-115 -- TE-REQ-119: Media Panel drop on the new-Track canvas
+# ---------------------------------------------------------------------------
+def _main_track_project(
+    tmp_path: Path,
+    *,
+    filename: str = "drop-new-track.movix.json",
+    media: str = "av_sync_preview.mp4",
+    main_track_id: str | None = "v1",
+    add_video_only_asset: bool = False,
+    add_audio_only_asset: bool = False,
+    add_secondary_video_track: bool = False,
+    clear_audio_items: bool = False,
+    lock_audio_track: bool = False,
+) -> Path:
+    """The base fixture keeps its content and gains an explicit main Track.
+
+    ``TE-REQ-115``--``TE-REQ-117``: the new-Track canvas tests need a real
+    non-empty Timeline with existing Clips, an explicit main video Track and an
+    optional single-component Asset to drag.
+    """
+
+    if add_video_only_asset and add_audio_only_asset:
+        raise ValueError("only one single-component Asset can be added")
+    shutil.copy2((_FIXTURES / media).resolve(), tmp_path / media)
+    with open(
+        _FIXTURES / "av_sync_preview_project.movix.json",
+        "r",
+        encoding="utf-8",
+    ) as handle:
+        data = json.load(handle)
+    data["sequence"]["main_video_track_id"] = main_track_id
+    if add_secondary_video_track:
+        data["timeline"]["tracks"].insert(
+            1,
+            {
+                "id": "v2",
+                "name": "V2",
+                "kind": "video",
+                "locked": False,
+                "sync_locked": True,
+                "muted": False,
+                "soloed": False,
+                "metadata": {},
+                "items": [],
+            },
+        )
+    if clear_audio_items:
+        for track in data["timeline"]["tracks"]:
+            if track["kind"] == "audio":
+                track["items"] = []
+        data["timeline"]["av_clip_links"] = []
+    if lock_audio_track:
+        for track in data["timeline"]["tracks"]:
+            if track["kind"] == "audio":
+                track["locked"] = True
+    stripped_kind = (
+        "audio"
+        if add_video_only_asset
+        else "video"
+        if add_audio_only_asset
+        else None
+    )
+    if stripped_kind is not None:
+        kept_kind = "video" if stripped_kind == "audio" else "audio"
+        source = data["assets"][0]
+        extra = json.loads(json.dumps(source))
+        extra["id"] = f"{kept_kind}-only-asset"
+        extra["name"] = (
+            "Video only" if kept_kind == "video" else "Audio only"
+        )
+        extra["streams"] = [
+            stream
+            for stream in extra["streams"]
+            if stream["kind"] != stripped_kind
+        ]
+        extra["confirmed_stream_ids"] = [
+            stream["id"] for stream in extra["streams"]
+        ]
+        data["assets"].append(extra)
+    target = tmp_path / filename
+    with open(target, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    return target
+
+
+def _asset_id_named(media: Any, name: str) -> str:
+    return next(
+        projection.asset_id
+        for projection in media.root.projections
+        if projection.name == name
+    )
+
+
+def _load_asset_and_declare_audio_target(
+    driver: WorkspaceDriver,
+    asset_id: str,
+    track_id: str,
+) -> None:
+    """Load one Asset into the Source Monitor and pick an Audio target."""
+
+    driver.media_panel().double_click_asset(asset_id)
+    driver.process_events()
+    source = driver.source_monitor()
+    driver.wait_for(
+        lambda: source.patch_projection() is not None,
+        description="source patch projection",
+    )
+    driver.wait_for(
+        lambda: track_id in source.patch_target_options("audio"),
+        description="declared audio patch target option",
+    )
+    source.select_patch_target("audio", track_id)
+    driver.process_events()
+    assert source.patch_target_track("audio") == track_id
+    assert source.patch_enabled("audio")
+
+
+def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-SC-043``: an existing main Track plus Video-only material at 2s."""
+
+    project_file = _main_track_project(tmp_path, add_video_only_asset=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+        zoom_before = timeline.viewport_scale()
+        main_before = session.observe().project.sequence.main_video_track_id
+        assert main_before == "v1"
+        assert timeline.visible_track_ids() == ("v1",)
+        video_items_before = _track_items(window, "v1")
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is True
+        assert ghost.get("newTrack") is True
+        assert ghost.get("emptyTimeline") is False
+        assert ghost.get("trackKind") == "video"
+        assert timeline.placement_ghost_new_track_hint_visible() is True
+        assert int(ghost["x"]) == 2 * timeline.pixels_per_second()
+        # The ghost marks the real insertion slot (right after the last Video
+        # Track), never the pointer's y.
+        tracks = timeline.rendered_tracks()
+        assert float(ghost["y"]) == float(
+            tracks[0].geometry.y + tracks[0].geometry.height
+        )
+        assert timeline.placement_ghost_count() == 1
+        # Hovering writes no Project, history, Clip or Track.
+        hovered = session.observe()
+        assert hovered.editing.history.entry_count == 0
+        assert len(hovered.project.timeline.tracks) == 2
+        assert _track_items(window, "v1") == video_items_before
+
+        driver.release_media_drag_at(target)
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="new secondary Video Track committed",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        # The main Track identity and content are untouched.
+        assert state.project.sequence.main_video_track_id == "v1"
+        assert _track_items(window, "v1") == video_items_before
+        created = [
+            track
+            for track in state.project.timeline.tracks
+            if track.id not in ("v1", "a1")
+        ]
+        assert len(created) == 1
+        new_track = created[0]
+        assert new_track.kind is TrackKind.VIDEO
+        assert new_track.name == "V2"
+        assert len(new_track.items) == 1
+        assert new_track.items[0].timeline_range.start == Time.seconds(2)
+        assert timeline.visible_track_ids() == ("v1", new_track.id)
+        assert timeline.root.selected_clip_id == new_track.items[0].id
+        assert timeline.viewport_scale() == zoom_before
+        assert timeline.placement_ghost() == {}
+
+        # One Undo removes the content and the Track it required; Redo restores
+        # the exact identity and order.
+        timeline.click_undo()
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 2,
+            description="undo removes the created Track",
+        )
+        assert _session(window).observe().project.sequence.main_video_track_id == (
+            "v1"
+        )
+        timeline.click_redo()
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="redo restores the created Track",
+        )
+        redone = _session(window).observe().project.timeline
+        assert [track.name for track in redone.tracks] == ["V1", "V2", "A1"]
+        assert redone.get_track(new_track.id).items[0].id == new_track.items[0].id
+
+        # Save/Reopen keeps the Track, its order and the Clip time.
+        window._actions["save"].trigger()
+        driver.process_events()
+        context = ProjectDocumentContext(
+            _flavor(),
+            str(project_file.resolve()).replace("\\", "/"),
+        )
+        reopened = target_project_from_v04_bytes(
+            project_file.read_bytes(),
+            source_context=context,
+        )
+        assert [track.name for track in reopened.timeline.tracks] == [
+            "V1",
+            "V2",
+            "A1",
+        ]
+        assert reopened.sequence.main_video_track_id == "v1"
+        assert (
+            reopened.timeline.get_track(new_track.id).items[0].timeline_range.start
+            == Time.seconds(2)
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_release_keeps_the_published_ghost_time(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-SC-043``/``TE-REQ-117``: release must not move the promised Clip.
+
+    The user previews a Video-only Track-creating drop at 2s, then releases at a
+    point that the platform handoff resolves to a different frame time in the
+    same new-Track canvas. The committed Clip must stay at the exact time the
+    placement ghost published, not at the re-derived release time.
+    """
+
+    project_file = _main_track_project(tmp_path, add_video_only_asset=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+        main_before = session.observe().project.sequence.main_video_track_id
+        video_items_before = _track_items(window, "v1")
+
+        preview = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, preview)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert ghost.get("newTrack") is True
+        assert ghost.get("timeLabel") == "2s"
+        assert timeline.media_drop_placement().at == Time.seconds(2)
+
+        # Release at a different new-Track canvas point (0s) without another
+        # hover: the platform-owned release position must never re-derive a
+        # time the ghost did not show.
+        driver.release_media_drag_at(
+            timeline.new_track_canvas_global_point(Time.zero())
+        )
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="new secondary Video Track committed",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert state.project.sequence.main_video_track_id == main_before
+        assert _track_items(window, "v1") == video_items_before
+        created = [
+            track
+            for track in state.project.timeline.tracks
+            if track.id not in ("v1", "a1")
+        ]
+        assert len(created) == 1
+        assert created[0].items[0].timeline_range.start == Time.seconds(2)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_linked_av_release_keeps_the_published_ghost_time(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-SC-044``: the linked A/V pair shares the published ghost time."""
+
+    project_file = _main_track_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        session = _session(window)
+
+        preview = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, preview)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("newTrack") is True
+        assert ghost.get("linked") is True
+        assert timeline.media_drop_placement().at == Time.seconds(2)
+
+        driver.release_media_drag_at(
+            timeline.new_track_canvas_global_point(Time.zero())
+        )
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 4,
+            description="linked new-Track placement committed",
+        )
+        state = session.observe()
+        timeline_state = state.project.timeline
+        video_track = timeline_state.tracks[1]
+        audio_track = timeline_state.tracks[3]
+        video_clip = video_track.items[0]
+        audio_clip = audio_track.items[0]
+        assert video_clip.timeline_range.start == Time.seconds(2)
+        assert audio_clip.timeline_range.start == Time.seconds(2)
+        link = timeline_state.find_av_clip_link_for_clip(video_clip.id)
+        assert link is not None and link.audio_clip_id == audio_clip.id
+        assert state.project.sequence.main_video_track_id == "v1"
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_scrolled_release_keeps_the_published_ghost_time(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-SC-045``: scroll/zoom does not let the release re-derive the time."""
+
+    project_file = _main_track_project(tmp_path, add_video_only_asset=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+
+        for _ in range(4):
+            timeline.click_zoom_in()
+        if timeline.root._horizontal_scrollbar.isVisible():
+            timeline.scroll_horizontal_page(1)
+        driver.process_events()
+        envelope = timeline.root._accepted_render_envelope
+        visible = envelope.viewport.visible_time_range
+        preview_at = visible.start + Time.seconds(1)
+
+        preview = timeline.new_track_canvas_global_point(preview_at)
+        driver.drag_media_asset_over_timeline(asset_id, preview)
+        shown = timeline.media_drop_placement()
+        assert shown is not None and shown.new_track is True
+        shown_at = shown.at
+        assert shown_at > Time.zero()
+
+        # A different new-Track canvas point maps to a different frame time.
+        driver.release_media_drag_at(
+            timeline.new_track_canvas_global_point(
+                shown_at + Time.seconds(2)
+            )
+        )
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="new secondary Video Track committed while scrolled",
+        )
+        state = session.observe()
+        created = [
+            track
+            for track in state.project.timeline.tracks
+            if track.id not in ("v1", "a1")
+        ]
+        assert len(created) == 1
+        assert created[0].items[0].timeline_range.start == shown_at
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_release_on_existing_lane_never_creates_a_track(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-115``/``TE-REQ-119``: a release on a real lane stays on it.
+
+    The ghost was published over the new-Track canvas, but the release lands on
+    an existing secondary lane without another hover. Reusing the ghost here
+    would create a sub-Track the user never released on; the release target must
+    win.
+    """
+
+    project_file = _main_track_project(
+        tmp_path,
+        add_video_only_asset=True,
+        add_secondary_video_track=True,
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+        before = session.observe()
+        assert [track.name for track in before.project.timeline.tracks] == [
+            "V1",
+            "V2",
+            "A1",
+        ]
+
+        driver.drag_media_asset_over_timeline(
+            asset_id,
+            timeline.new_track_canvas_global_point(Time.seconds(2)),
+        )
+        assert timeline.placement_ghost().get("newTrack") is True
+
+        driver.release_media_drag_at(
+            timeline.lane_global_point(1, Time.seconds(4))
+        )
+        driver.wait_for(
+            lambda: len(_track_items(window, "v2")) == 1,
+            description="release landed on the existing secondary lane",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "V2",
+            "A1",
+        ]
+        assert state.project.sequence.main_video_track_id == "v1"
+        assert state.project.timeline.get_track("v2").items[0].timeline_range.start == (
+            Time.seconds(4)
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_release_on_forbidden_target_is_rejected(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-115``/``TE-REQ-119``: illegal/off-canvas releases never build."""
+
+    project_file = _main_track_project(
+        tmp_path,
+        add_video_only_asset=True,
+        clear_audio_items=True,
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+        before = session.observe()
+        tracks_before = before.project.timeline.tracks
+        assert timeline.visible_track_ids() == ("v1", "a1")
+
+        # New-Track canvas ghost, then release directly on the incompatible
+        # Audio lane: an illegal target must reject with zero side effect.
+        driver.drag_media_asset_over_timeline(
+            asset_id,
+            timeline.new_track_canvas_global_point(Time.seconds(2)),
+        )
+        assert timeline.placement_ghost().get("newTrack") is True
+        driver.release_media_drag_at(
+            timeline.lane_global_point(1, Time.seconds(4))
+        )
+        # Wait for any asynchronous admission the release could have started, so
+        # the zero-side-effect assertion cannot race an in-flight commit.
+        runtime = window._tabs_by_id[
+            window.workspace.observe().tabs[0].tab_id
+        ].source_runtime
+        driver.wait_for(
+            lambda: not runtime.drop_admission_is_pending(),
+            description="incompatible-target release settled",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 0
+        assert state.project.timeline.tracks == tracks_before
+
+        # New-Track canvas ghost, then release on the time ruler: outside the
+        # single new-Track accept region, so it cancels instead of building.
+        from PySide6.QtCore import QPointF
+
+        canvas = timeline.new_track_canvas_window_point(Time.seconds(2))
+        ruler_height = (
+            timeline.root._accepted_render_envelope.snapshot.ruler.geometry.height
+        )
+        ruler_point = timeline.global_point_for_window_point(
+            QPointF(canvas.x(), float(ruler_height) / 2)
+        )
+        driver.drag_media_asset_over_timeline(
+            asset_id,
+            timeline.new_track_canvas_global_point(Time.seconds(2)),
+        )
+        assert timeline.placement_ghost().get("newTrack") is True
+        driver.release_media_drag_at(ruler_point)
+        driver.process_events()
+        after = session.observe()
+        assert after.editing.history.entry_count == 0
+        assert after.project.timeline.tracks == tracks_before
+        assert timeline.media_drag_active() is False
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_linked_av_drop_creates_a_fresh_pair(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-SC-044``: linked A/V without a declared Audio target makes one."""
+
+    project_file = _main_track_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        session = _session(window)
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(3))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert ghost.get("newTrack") is True
+        assert ghost.get("linked") is True
+        assert ghost.get("trackKind") == "video"
+
+        driver.release_media_drag_at(target)
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 4,
+            description="linked new-Track placement committed",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert state.project.sequence.main_video_track_id == "v1"
+        timeline_state = state.project.timeline
+        assert [track.name for track in timeline_state.tracks] == [
+            "V1",
+            "V2",
+            "A1",
+            "A2",
+        ]
+        video_track = timeline_state.tracks[1]
+        audio_track = timeline_state.tracks[3]
+        assert video_track.kind is TrackKind.VIDEO
+        assert audio_track.kind is TrackKind.AUDIO
+        video_clip = video_track.items[0]
+        audio_clip = audio_track.items[0]
+        assert video_clip.timeline_range.start == Time.seconds(3)
+        assert audio_clip.timeline_range.start == Time.seconds(3)
+        link = timeline_state.find_av_clip_link_for_clip(video_clip.id)
+        assert link is not None and link.audio_clip_id == audio_clip.id
+        # The new companion Audio Track renders inside the linked card.
+        assert timeline.visible_track_ids() == ("v1", video_track.id)
+
+        timeline.click_undo()
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 2,
+            description="undo removes the created pair",
+        )
+        timeline.click_redo()
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 4,
+            description="redo restores the created pair",
+        )
+        restored = _session(window).observe().project.timeline
+        assert restored.get_track(video_track.id).items[0].id == video_clip.id
+        assert restored.get_track(audio_track.id).items[0].id == audio_clip.id
+        assert restored.find_av_clip_link_for_clip(video_clip.id) is not None
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_audio_only_drop_creates_an_audio_track(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-118``: Audio-only creates exactly one Audio Track."""
+
+    project_file = _main_track_project(tmp_path, add_audio_only_asset=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Audio only")
+        session = _session(window)
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert ghost.get("newTrack") is True
+        assert ghost.get("trackKind") == "audio"
+        assert ghost.get("linked") is False
+
+        driver.release_media_drag_at(target)
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="new Audio Track committed",
+        )
+        state = session.observe()
+        assert state.project.sequence.main_video_track_id == "v1"
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "A1",
+            "A2",
+        ]
+        created = state.project.timeline.tracks[2]
+        assert created.kind is TrackKind.AUDIO
+        assert created.items[0].timeline_range.start == Time.seconds(2)
+        assert _track_items(window, "v1") != ()
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_reuses_a_declared_audio_companion_target(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-SC-044``: an explicit Audio target is used exactly, not guessed."""
+
+    project_file = _main_track_project(tmp_path, clear_audio_items=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        _load_asset_and_declare_audio_target(driver, asset_id, "a1")
+        session = _session(window)
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert ghost.get("newTrack") is True
+
+        driver.release_media_drag_at(target)
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="declared companion placement committed",
+        )
+        state = session.observe()
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "V2",
+            "A1",
+        ]
+        video_track = state.project.timeline.tracks[1]
+        audio_clip = state.project.timeline.get_track("a1").items[0]
+        assert video_track.items[0].timeline_range.start == Time.seconds(2)
+        assert audio_clip.timeline_range.start == Time.seconds(2)
+        link = state.project.timeline.find_av_clip_link_for_clip(
+            video_track.items[0].id
+        )
+        assert link is not None and link.audio_clip_id == audio_clip.id
+        assert state.project.sequence.main_video_track_id == "v1"
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_declared_audio_companion_collision_is_rejected(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-119``: an explicit companion collision rejects as a whole."""
+
+    project_file = _main_track_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        _load_asset_and_declare_audio_target(driver, asset_id, "a1")
+        session = _session(window)
+        audio_before = _track_items(window, "a1")
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("newTrack") is True
+        assert ghost.get("valid") is not True
+        assert ghost.get("blockerCode") == "target_collision"
+        assert session.observe().editing.history.entry_count == 0
+
+        driver.release_media_drag_at(target)
+        driver.process_events()
+        state = session.observe()
+        assert state.editing.history.entry_count == 0
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "A1",
+        ]
+        assert _track_items(window, "a1") == audio_before
+        assert timeline.media_drag_active() is False
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_locked_declared_audio_companion_is_rejected(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-118``/``TE-REQ-119``: a locked declared companion blocks."""
+
+    project_file = _main_track_project(
+        tmp_path,
+        clear_audio_items=True,
+        lock_audio_track=True,
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        _load_asset_and_declare_audio_target(driver, asset_id, "a1")
+        session = _session(window)
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("newTrack") is True
+        assert ghost.get("valid") is not True
+        assert ghost.get("blockerCode") == "target_locked"
+
+        driver.release_media_drag_at(target)
+        driver.process_events()
+        state = session.observe()
+        assert state.editing.history.entry_count == 0
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "A1",
+        ]
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_region_switching_stays_single_commit(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-SC-045``: main Track -> real lane -> canvas -> outside -> commit."""
+
+    project_file = _main_track_project(
+        tmp_path,
+        add_video_only_asset=True,
+        add_secondary_video_track=True,
+    )
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+        assert timeline.visible_track_ids() == ("v1", "v2")
+
+        main_point = timeline.lane_global_point(0, Time.seconds(4))
+        secondary_point = timeline.lane_global_point(1, Time.seconds(4))
+        canvas_point = timeline.new_track_canvas_global_point(Time.seconds(2))
+        outside_point = timeline.canvas_global_point(
+            Time.seconds(4), lane_offset=-8
+        )
+
+        driver.drag_media_asset_over_timeline(asset_id, main_point)
+        on_main = timeline.placement_ghost()
+        assert on_main.get("newTrack") is not True
+        assert on_main.get("trackKind") == "video"
+
+        driver.move_media_drag_over_timeline(secondary_point)
+        on_secondary = timeline.placement_ghost()
+        assert on_secondary.get("newTrack") is not True
+        assert on_secondary.get("trackKind") == "video"
+        assert on_secondary.get("valid") is True
+
+        driver.move_media_drag_over_timeline(canvas_point)
+        on_canvas = timeline.placement_ghost()
+        assert on_canvas.get("newTrack") is True
+        assert on_canvas.get("trackKind") == "video"
+        assert timeline.placement_ghost_count() == 1
+
+        driver.move_media_drag_over_timeline(outside_point)
+        assert timeline.placement_ghost() == {}
+        assert timeline.media_drag_active() is True
+
+        driver.move_media_drag_over_timeline(canvas_point)
+        assert timeline.placement_ghost().get("newTrack") is True
+        driver.release_media_drag_at(canvas_point)
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 4,
+            description="single commit from the new-Track canvas",
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "V2",
+            "V3",
+            "A1",
+        ]
+        assert state.project.sequence.main_video_track_id == "v1"
+        assert timeline.media_drag_active() is False
+        assert timeline.placement_ghost() == {}
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_hover_and_escape_are_zero_side_effect(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-119``: hover writes nothing and Escape cancels cleanly."""
+
+    project_file = _main_track_project(tmp_path, add_video_only_asset=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+        before = session.observe()
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        assert timeline.placement_ghost().get("newTrack") is True
+        hovered = session.observe()
+        assert hovered.editing.history.entry_count == 0
+        assert hovered.editing.version == before.editing.version
+        assert tuple(track.id for track in hovered.project.timeline.tracks) == (
+            tuple(track.id for track in before.project.timeline.tracks)
+        )
+        assert hovered.state.is_dirty == before.state.is_dirty
+
+        timeline.cancel_media_drag_with_escape()
+        driver.process_events()
+        after = session.observe()
+        assert timeline.media_drag_active() is False
+        assert timeline.placement_ghost() == {}
+        assert after.editing.history.entry_count == 0
+        assert after.editing.version == before.editing.version
+        assert tuple(track.id for track in after.project.timeline.tracks) == (
+            tuple(track.id for track in before.project.timeline.tracks)
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_pending_track_change_rejects_the_stale_plan(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``TE-REQ-119``: a Track added while admission is pending kills the plan."""
+
+    from movix.app import (
+        AddTrackCommandPayload,
+        CommandId as AppCommandId,
+        CommandResultStatus,
+        WorkspaceCommandInvocation,
+    )
+
+    project_file = _main_track_project(tmp_path, add_video_only_asset=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+
+        owner = window.workspace.media_observation_owner
+        original = owner.subscribe_batch
+        held: list[tuple[Any, Any]] = []
+
+        def controlled_subscribe(request, callback):  # noqa: ANN001
+            def delayed(delivery):
+                held.append((callback, delivery))
+
+            return original(request, delayed)
+
+        monkeypatch.setattr(owner, "subscribe_batch", controlled_subscribe)
+
+        target = timeline.new_track_canvas_global_point(Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        assert timeline.placement_ghost().get("newTrack") is True
+        driver.release_media_drag_at(target)
+        driver.process_events()
+        runtime = window._tabs_by_id[
+            window.workspace.observe().tabs[0].tab_id
+        ].source_runtime
+        assert runtime.drop_admission_is_pending() is True
+        driver.wait_for(
+            lambda: bool(held),
+            description="new-Track drop probe delivered while pending",
+        )
+
+        # A real Router Track addition advances the Project revision.
+        snapshot = window._command_router.snapshot()
+        invocation_target = snapshot.current_target
+        assert invocation_target is not None
+        added = window._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                "add-track-while-new-track-pending",
+                AppCommandId.EDIT_ADD_TRACK,
+                snapshot.workspace_revision,
+                target=invocation_target,
+                payload=AddTrackCommandPayload(
+                    kind=TrackKind.VIDEO,
+                    name="V9",
+                ),
+            )
+        )
+        assert added.status is CommandResultStatus.EXECUTED
+
+        # The late fresh delivery must be rejected as stale, not re-targeted.
+        pending = list(held)
+        held.clear()
+        for callback, delivery in pending:
+            callback(delivery)
+        driver.process_events()
+
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        assert state.project.sequence.main_video_track_id == "v1"
+        # Only the real Track Add remains; the stale drop placed no Clip.
+        assert [track.name for track in state.project.timeline.tracks] == [
+            "V1",
+            "V9",
+            "A1",
+        ]
+        assert sum(
+            len(track.items) for track in state.project.timeline.tracks
+        ) == 6
+        assert [
+            track.name
+            for track in state.project.timeline.tracks
+            if track.items == ()
+        ] == ["V9"]
+        assert timeline.media_drag_active() is False
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_band_stays_reachable_when_tracks_fill_the_canvas(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-115``: an insufficient blank area still offers a reachable band.
+
+    With enough Tracks to fill the viewport, the presentation reserves one
+    extra band below the stack while a Media drag is armed, so the explicit
+    new-Track canvas can be reached by scrolling without creating or shrinking
+    any real Track. The band disappears again when the drag ends.
+    """
+
+    tracks = tuple(
+        (f"v{index}", f"V{index}", "video", False) for index in range(1, 17)
+    )
+    project_file = _multi_track_project(tmp_path, tracks, video_only=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        before_layout = timeline.root._scrollbar_layout
+        assert before_layout is not None
+        before_offset = float(before_layout.vertical_max_offset)
+        assert before_offset > 0.0
+
+        start = timeline.lane_global_point(0, Time.seconds(4))
+        driver.drag_media_asset_over_timeline(asset_id, start)
+        during = timeline.root._scrollbar_layout
+        assert during is not None
+        assert float(during.vertical_max_offset) == pytest.approx(
+            before_offset + 64.0,
+            abs=1.0,
+        )
+
+        timeline.cancel_media_drag_with_escape()
+        driver.process_events()
+        after = timeline.root._scrollbar_layout
+        assert after is not None
+        assert float(after.vertical_max_offset) == pytest.approx(
+            before_offset,
+            abs=1.0,
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_new_track_canvas_drop_preserves_the_horizontal_viewport(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-119``: a committed new-Track drop never scrolls back left."""
+
+    project_file = _main_track_project(tmp_path, add_video_only_asset=True)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = _asset_id_named(media, "Video only")
+        session = _session(window)
+
+        for _ in range(6):
+            timeline.click_zoom_in()
+        if timeline.root._horizontal_scrollbar.isVisible():
+            timeline.scroll_horizontal_page(2)
+        driver.process_events()
+        before_envelope = timeline.root._accepted_render_envelope
+        offset_before = before_envelope.viewport.offset_x
+        zoom_before = timeline.viewport_scale()
+        assert offset_before > 0, "precondition: the Timeline must be scrolled right"
+
+        visible = before_envelope.viewport.visible_time_range
+        at = visible.start + Time.seconds(1)
+        target = timeline.new_track_canvas_global_point(at)
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost.get("newTrack") is True
+        assert ghost.get("valid") is True
+        placement = timeline.media_drop_placement()
+        assert placement is not None
+
+        driver.release_media_drag_at(target)
+        driver.wait_for(
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="new-Track drop committed while scrolled right",
+        )
+        driver.process_events()
+        after_envelope = timeline.root._accepted_render_envelope
+        assert after_envelope.viewport.offset_x >= offset_before
+        assert timeline.viewport_scale() == zoom_before
+        assert session.observe().editing.history.entry_count == 1
+        created = [
+            track
+            for track in session.observe().project.timeline.tracks
+            if track.id not in ("v1", "a1")
+        ]
+        assert len(created) == 1
+        # The committed start is exactly the frame time the ghost promised.
+        assert created[0].items[0].timeline_range.start == placement.at
+    finally:
+        _dispose(window, qt_application)

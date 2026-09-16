@@ -961,6 +961,14 @@ Item {
                     root.placementVisual.linked === true
                 readonly property string ghostThemeToken:
                     root.placementVisual.themeToken || ""
+                readonly property bool ghostNewTrack:
+                    root.placementVisual.newTrack === true
+                readonly property string ghostNewTrackLabel:
+                    root.placementVisual.emptyTimeline === true
+                    ? qsTr("New track")
+                    : (root.placementVisual.trackKind === "audio"
+                        ? qsTr("New audio track")
+                        : qsTr("New video track"))
                 visible: placementGhost.ghostActive
                 x: (placementGhost.ghostActive === true
                     ? root.placementVisual.x
@@ -1022,13 +1030,13 @@ Item {
 
                 Text {
                     objectName: "timelinePlacementGhostNewTrack"
-                    // The empty canvas has no real lane under the pointer, so
-                    // the preview must say the confirmed drop will create the
-                    // default Track(s) instead of looking like an existing one.
-                    visible: root.placementVisual.emptyTimeline === true
+                    // A Track-creating drop has no real lane under the pointer,
+                    // so the preview must say which Track the confirmed drop
+                    // will create instead of looking like an existing one.
+                    visible: placementGhost.ghostNewTrack
                     x: 8
                     y: placementGhost.ghostLinked ? 47 : 34
-                    text: qsTr("New track")
+                    text: placementGhost.ghostNewTrackLabel
                     color: root.themeColor("accent_violet")
                     font.pixelSize: 9
                 }

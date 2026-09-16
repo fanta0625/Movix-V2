@@ -294,6 +294,11 @@ class _MediaDropPlacement:
     # a Project with no Tracks, so the app plan will create the required Tracks
     # in the same transaction instead of targeting an existing Track.
     empty_timeline: bool = False
+    # ``TE-REQ-115``: the drop landed on the explicit new-Track canvas outside
+    # every real lane, so the app plan creates the Tracks the participating
+    # components need at the exact pointer time. Always true for the
+    # empty-Timeline canvas too; the commit path keys off ``track_id is None``.
+    new_track: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -754,10 +759,11 @@ class _TimelineQuickAdapter(QWidget):
     def set_media_drop_time(self, callback: object | None) -> None:
         """Install the single app-owned Media Panel drop-time resolver.
 
-        ``callback(raw_time, target_track_id) -> Time`` resolves the exact
-        placement time for a direct Add, including the empty-Timeline start, the
-        auto main-Track sequential append and the exact pointer time on any
-        other lane (``TE-REQ-113``). The adapter passes the lane it resolved
+        ``callback(raw_time, target_track_id, new_track) -> Time`` resolves the
+        exact placement time for a direct Add, including the empty-Timeline
+        start, the auto main-Track sequential append, the exact pointer time on
+        any other lane and the exact pointer time of a Track-creating drop
+        (``TE-REQ-113``/``TE-REQ-117``). The adapter passes the lane it resolved
         from the view hit and never re-derives main content EOS, durations,
         gaps or which lane may use them; the same callable decides the ghost and
         the committed placement.
@@ -1355,6 +1361,8 @@ class _TimelineQuickAdapter(QWidget):
         self._media_drop_placement = None
         self._publish_media_drop_visual(None)
         self._set_pointer_cursor(Qt.CursorShape.DragCopyCursor)
+        # Reveal the reachable new-Track band for the duration of the drag.
+        self._sync_scrollbars(envelope)
         return True
 
     def update_media_drag_global(self, global_position: QPointF) -> bool:
@@ -1426,7 +1434,9 @@ class _TimelineQuickAdapter(QWidget):
         context = self._media_drag_context
         if context is None:
             return False
-        placement = self._resolve_media_drop_placement(global_position)
+        placement = self._media_drop_release_placement(
+            self._resolve_media_drop_placement(global_position)
+        )
         return self._commit_media_drag(context, placement)
 
     def release_media_drag_window(self, window_position: QPointF) -> bool:
@@ -1435,8 +1445,43 @@ class _TimelineQuickAdapter(QWidget):
         context = self._media_drag_context
         if context is None:
             return False
-        placement = self._resolve_media_drop_placement_at_window(window_position)
+        placement = self._media_drop_release_placement(
+            self._resolve_media_drop_placement_at_window(window_position)
+        )
         return self._commit_media_drag(context, placement)
+
+    def _media_drop_release_placement(
+        self,
+        fresh: _MediaDropPlacement | None,
+    ) -> _MediaDropPlacement | None:
+        """Keep one Track-creating release at the exact time its ghost promised.
+
+        ``TE-REQ-117``/``TE-REQ-119``: a Track-creating drop resolves the frame
+        time from the pointer position, and the pointer-move path already
+        published that exact immutable ``_MediaDropPlacement`` as the ghost.
+        The release event can carry a different position for the same canvas
+        region (the cross-widget/native-window handoff is owned by the platform),
+        so re-deriving the time here would place the Clip somewhere the preview
+        never showed. The published Track-creating ghost is reused only while the
+        release still resolves the same valid Track-creating target: the release
+        keeps owning its own result for an existing lane, for a forbidden or
+        blocked target and for a release that leaves the canvas, so a release
+        that lands on a real Track never creates a sub-Track by accident.
+        """
+
+        if fresh is None:
+            return None
+        shown = self._media_drop_placement
+        if (
+            shown is not None
+            and shown.new_track
+            and shown.valid
+            and fresh.new_track
+            and fresh.valid
+            and shown.track_kind == fresh.track_kind
+        ):
+            return shown
+        return fresh
 
     def _commit_media_drag(
         self,
@@ -1491,6 +1536,10 @@ class _TimelineQuickAdapter(QWidget):
         self._last_media_drag_global = None
         self._publish_media_drop_visual(None)
         self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        envelope = self._accepted_render_envelope
+        if envelope is not None:
+            # Release the drag-time new-Track band again.
+            self._sync_scrollbars(envelope)
         return was_active
 
     def _global_to_quick_window(self, global_position: QPointF) -> QPointF | None:
@@ -1565,7 +1614,17 @@ class _TimelineQuickAdapter(QWidget):
             )
         track_id = self._target_track_at(window_position, envelope)
         if track_id is None:
-            return None
+            # Not over a real lane: the blank editing canvas below the whole
+            # Track stack is the explicit new-Track region (``TE-REQ-115``).
+            # Inter-Track decorative gaps are above the last lane and stay
+            # unroutable.
+            return self._resolve_new_track_placement(
+                context,
+                envelope,
+                projection,
+                window_x,
+                window_y,
+            )
         track = next(
             (
                 item
@@ -1585,7 +1644,7 @@ class _TimelineQuickAdapter(QWidget):
             # The app owns the single direct-Add time rule; the adapter only
             # supplies the lane it resolved from the view hit so the app can
             # keep a non-main lane at its exact pointer time.
-            at = self._media_drop_time(at, track_id)
+            at = self._media_drop_time(at, track_id, False)
         valid, blocker = self._media_drop_legality(
             context,
             track,
@@ -1603,6 +1662,111 @@ class _TimelineQuickAdapter(QWidget):
             track_height=track.geometry.height,
             valid=valid,
             blocker_code=blocker,
+        )
+
+    def _resolve_new_track_placement(
+        self,
+        context: MediaDragIdentity,
+        envelope: _TimelineRenderEnvelope,
+        projection: object,
+        window_x: Fraction,
+        window_y: Fraction,
+    ) -> _MediaDropPlacement | None:
+        """Resolve a drop on the new-Track canvas of a non-empty Timeline.
+
+        ``TE-REQ-115``--``TE-REQ-117``: the region is the visible editing canvas
+        below the last real lane, right of the gutter and below the ruler.
+        Inter-Track gaps stay unroutable because they sit above that bottom
+        edge. The ghost is drawn at the position the new Track will actually
+        occupy (appended after the whole stack by the existing Track Add
+        order), never at the pointer's y, so no pixel y is promised. The lane
+        kind, blocker and reused companion Track all come from the app
+        ``MediaDragIdentity`` projection; this resolver only maps the pointer.
+        """
+
+        tracks = envelope.snapshot.tracks
+        if not tracks:
+            return None
+        ruler_bottom = envelope.snapshot.ruler.geometry.height
+        if window_y < ruler_bottom:
+            return None
+        scroll_y = envelope.viewport_visual.pixel_scroll_y
+        last = tracks[-1]
+        stack_bottom = last.geometry.y + last.geometry.height
+        if window_y + scroll_y < stack_bottom:
+            return None
+        track_gap = Fraction(0)
+        if len(tracks) >= 2:
+            previous = tracks[-2]
+            track_gap = last.geometry.y - (
+                previous.geometry.y + previous.geometry.height
+            )
+        lane_kind = _new_track_lane_kind(context)
+        ghost_track_y, ghost_height = _new_track_slot_geometry(
+            tracks,
+            lane_kind,
+            track_gap,
+        )
+        content_x = self._marker_content_x_for_window_x(window_x, envelope)
+        at = projection._time_for_content_x(content_x)
+        if callable(self._media_drop_time):
+            # The app rule keeps a new-Track drop at its exact frame time; the
+            # ghost must show the same value the commit will use.
+            at = self._media_drop_time(at, None, True)
+        valid = context.new_track_blocker is None
+        blocker = context.new_track_blocker
+        if valid and self._new_track_companion_collides(
+            context,
+            envelope,
+            projection,
+            at,
+        ):
+            valid, blocker = False, TargetPatchBlockerCode.TARGET_COLLISION
+        return _MediaDropPlacement(
+            asset_id=context.asset_id,
+            track_id=None,
+            track_kind=lane_kind,
+            at=at,
+            track_y=ghost_track_y,
+            track_height=ghost_height,
+            valid=valid,
+            blocker_code=blocker,
+            empty_timeline=context.timeline_empty,
+            new_track=True,
+        )
+
+    def _new_track_companion_collides(
+        self,
+        context: MediaDragIdentity,
+        envelope: _TimelineRenderEnvelope,
+        projection: object,
+        at: Time,
+    ) -> bool:
+        """Whether the reused explicit Audio companion Track would collide.
+
+        The created Track is empty by construction, but a linked pair may reuse
+        an existing explicit Audio patch target, so the ghost must preview that
+        Track's collision exactly as the committed placement sees it.
+        """
+
+        companion_track_id = context.new_track_companion_track_id
+        if companion_track_id is None:
+            return False
+        pixels_per_second = projection._pixels_per_second
+        start_x = at.to_fraction() * pixels_per_second
+        duration = context.duration
+        end_x = (
+            start_x + 1
+            if duration is None or duration <= Time.zero()
+            else (at + duration).to_fraction() * pixels_per_second
+        )
+        return self._track_clips_collide(
+            projection,
+            envelope,
+            companion_track_id,
+            start_x,
+            end_x,
+            magnetic_insert=False,
         )
 
     def _resolve_empty_timeline_placement(
@@ -1637,20 +1801,13 @@ class _TimelineQuickAdapter(QWidget):
         # The lane kind only names the ghost placeholder; the app plan still
         # decides which Tracks are created. Without a participating component
         # the ghost is still shown as invalid with its structured blocker.
-        if context.video_enabled:
-            lane_kind = "video"
-        elif context.audio_enabled:
-            lane_kind = "audio"
-        elif context.has_video:
-            lane_kind = "video"
-        else:
-            lane_kind = "audio"
+        lane_kind = _new_track_lane_kind(context)
         content_x = self._marker_content_x_for_window_x(window_x, envelope)
         at = projection._time_for_content_x(content_x)
         if callable(self._media_drop_time):
             # The app rule fixes an empty-Timeline drop at exact ``0`` and
             # owns every other placement time; the ghost must show it too.
-            at = self._media_drop_time(at, None)
+            at = self._media_drop_time(at, None, True)
         # The app projection is the single range/participation rule; the ghost
         # is only honest when that projection could actually be placed.
         blocker = context.drop_blocker
@@ -1669,6 +1826,7 @@ class _TimelineQuickAdapter(QWidget):
             valid=blocker is None,
             blocker_code=blocker,
             empty_timeline=True,
+            new_track=True,
         )
 
     @staticmethod
@@ -1824,6 +1982,7 @@ class _TimelineQuickAdapter(QWidget):
             "linked": context.video_enabled and context.audio_enabled,
             "trackKind": placement.track_kind,
             "emptyTimeline": placement.empty_timeline,
+            "newTrack": placement.new_track,
             "blockerCode": (
                 None
                 if placement.blocker_code is None
@@ -3981,6 +4140,17 @@ class _TimelineQuickAdapter(QWidget):
             raise ValueError("Timeline scrollbar framing inset is negative")
         horizontal_extent, vertical_extent = self._scrollbar_gutter()
         outer_width, outer_height = self._outer_size()
+        # ``TE-REQ-115``: while a Media drag is armed on a non-empty
+        # Timeline the presentation reserves one extra reachable band below the
+        # last Track, so the explicit new-Track canvas stays reachable even when
+        # the Track stack fills the viewport. The band is presentation only: it
+        # is never a real Track and never enters Project/schema/history.
+        band = (
+            _EMPTY_TIMELINE_LANE_HEIGHT
+            if self._media_drag_context is not None and envelope.snapshot.tracks
+            else Fraction(0)
+        )
+        content_height = projection.snapshot.content_height + band
         horizontal_visible = False
         vertical_visible = False
         for _ in range(4):
@@ -4004,7 +4174,7 @@ class _TimelineQuickAdapter(QWidget):
             )
             vertical_overflow = (
                 inner_height <= 0
-                or projection.snapshot.content_height > inner_height
+                or content_height > inner_height
             )
             next_visible = horizontal_overflow, vertical_overflow
             if next_visible == (horizontal_visible, vertical_visible):
@@ -4030,7 +4200,7 @@ class _TimelineQuickAdapter(QWidget):
         )
         vertical_max_offset = max(
             Fraction(0),
-            Fraction(projection.snapshot.content_height) - inner_height,
+            content_height - inner_height,
         )
         return _TimelineScrollBarLayout(
             inner_width=inner_width,
@@ -6711,6 +6881,59 @@ def _empty_qml_projection() -> dict[str, object]:
             "visibleScene": empty_geometry.copy(),
         },
     }
+
+
+def _new_track_slot_geometry(
+    tracks: tuple[_TimelineRenderTrack, ...],
+    lane_kind: str,
+    track_gap: Fraction,
+) -> tuple[Fraction, Fraction]:
+    """Scene geometry of the slot the created Track will actually occupy.
+
+    ``TE-REQ-116``: the ghost must mark the real insertion position, not the
+    pointer's y. The existing Track Add same-kind default order inserts a Video
+    Track right after the last Video Track and appends an Audio Track at the
+    end, so the preview mirrors that rule against the visible stack.
+    """
+
+    if lane_kind == "video":
+        last_video = next(
+            (
+                track
+                for track in reversed(tracks)
+                if track.track_kind == "video"
+            ),
+            None,
+        )
+        if last_video is not None:
+            return (
+                last_video.geometry.y
+                + last_video.geometry.height
+                + track_gap,
+                last_video.geometry.height,
+            )
+        first = tracks[0]
+        return first.geometry.y, first.geometry.height
+    last = tracks[-1]
+    return (
+        last.geometry.y + last.geometry.height + track_gap,
+        last.geometry.height,
+    )
+
+
+def _new_track_lane_kind(context: MediaDragIdentity) -> str:
+    """Ghost lane kind for a Track-creating drop (``TE-REQ-118``).
+
+    The directly placed component is Video when it participates, otherwise
+    Audio; a component the user explicitly disabled is never resurrected just
+    to name the placeholder.
+    """
+
+    if context.video_enabled:
+        return "video"
+    if context.audio_enabled:
+        return "audio"
+    return "video" if context.has_video else "audio"
 
 
 def _empty_timeline_ghost_label(context: MediaDragIdentity) -> str:

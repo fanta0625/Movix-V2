@@ -245,11 +245,11 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 ### 8.2 Append、Insert 与 Overwrite
 
 - `TE-REQ-052`：Append 把已 patch 的源分量放到当前 Sequence 节目内容结束时间；尾部 marker 或位于节目 EOS 之后的 playhead 不改变 Append 起点。多条目标轨共同使用同一节目起点。目标轨未准备、锁定、发生 collision 或 source range 非法时整体拒绝。
-- `TE-REQ-052A`：Add 由用户在正式 Media Panel 拖动当前工程已提交 Asset 到可见 Timeline 轨道发起，鼠标落点唯一决定精确帧时间与直接放置分量的目标轨。内容放入该轨合法空白区间；不移动、不覆盖既有 Clip，也不把落点静默改为节目 EOS 或 Program playhead（那是 Append）。该 Asset 的显式 source patch 决定参与分量与各自 stream；伴随分量目标复用唯一 target 解析规则，不按第一轨或 ordinal 猜测，目标不唯一时引导用户在 Source Monitor patch 区域明确选择。source range 与选流按 `TE-REQ-046`/`TE-REQ-047` 消费被拖 Asset。任一参与轨 collision、locked、缺轨/不兼容、范围或 stream 无法证明时整体拒绝且不留下半 pair/半事务；成功时一次原子提交、一个 history entry 并造成 dirty。拖动期间只显示与最终 placement 一致的目标轨/时间/合法反馈，不写 Project/history、不创建临时真实 Clip 或 Track；拖动期可另有一张跟随指针的只读预览卡片，只说明“正在拖什么”（代表缩略图与省略后的名称），不表达合法性、目标轨、时间或时长，这些仍由 placement ghost 唯一表达，进入 Timeline 编辑画布后该卡片隐藏并由同一 placement ghost 以接近最终 Clip 卡面的外观呈现（轨道、时间、宽度、参与分量与合法性仍全部来自既有 app placement 投影），移出画布后恢复；取消或结束时该卡片与 ghost 立即移除；Esc、拖出、切标签、关闭标签、换源或 renderer 失效可取消且零副作用；跨标签拖放始终拒绝。真正零轨（完整 `timeline.tracks` 为空）时拖动期 ghost 在编辑画布内纵向随鼠标自由移动并按画布上下界夹取，不固定于画布顶部；该纵向位置仅为拖动期展示，不表示也不创建真实轨道、不进入 Project/schema/history，松手后仍由 app 计划按默认所需轨道落卡且纵向预览位置不作为新轨道坐标。ghost 必须明确表达“将在新建默认轨道放置”，不得让用户以为指针处已存在一条真实轨道。横向精确 release 时间、时长、参与分量与合法性仍与 app 计划逐值一致，时间尺、轨头/gutter、工具栏与画布外仍非合法落区；已有轨道（含仅字幕轨等完整 tracks 非空）时仍按鼠标悬停的兼容真实轨道贴轨预览与放置，不强制回第一轨、不改变现有多轨/主轨磁性规则。
+- `TE-REQ-052A`：Add 由用户在正式 Media Panel 拖动当前工程已提交 Asset 到可见 Timeline 轨道发起，鼠标落点唯一决定精确帧时间与直接放置分量的目标轨。内容放入该轨合法空白区间；不移动、不覆盖既有 Clip，也不把落点静默改为节目 EOS 或 Program playhead（那是 Append）。该 Asset 的显式 source patch 决定参与分量与各自 stream；伴随分量目标复用唯一 target 解析规则，不按第一轨或 ordinal 猜测，目标不唯一时引导用户在 Source Monitor patch 区域明确选择。source range 与选流按 `TE-REQ-046`/`TE-REQ-047` 消费被拖 Asset。任一参与轨 collision、locked、缺轨/不兼容、范围或 stream 无法证明时整体拒绝且不留下半 pair/半事务；成功时一次原子提交、一个 history entry 并造成 dirty。拖动期间只显示与最终 placement 一致的目标轨/时间/合法反馈，不写 Project/history、不创建临时真实 Clip 或 Track；拖动期可另有一张跟随指针的只读预览卡片，只说明“正在拖什么”（代表缩略图与省略后的名称），不表达合法性、目标轨、时间或时长，这些仍由 placement ghost 唯一表达，进入 Timeline 编辑画布后该卡片隐藏并由同一 placement ghost 以接近最终 Clip 卡面的外观呈现（轨道、时间、宽度、参与分量与合法性仍全部来自既有 app placement 投影），移出画布后恢复；取消或结束时该卡片与 ghost 立即移除；Esc、拖出、切标签、关闭标签、换源或 renderer 失效可取消且零副作用；跨标签拖放始终拒绝。真正零轨（完整 `timeline.tracks` 为空）时拖动期 ghost 在编辑画布内纵向随鼠标自由移动并按画布上下界夹取，不固定于画布顶部；该纵向位置仅为拖动期展示，不表示也不创建真实轨道、不进入 Project/schema/history，松手后仍由 app 计划按默认所需轨道落卡且纵向预览位置不作为新轨道坐标。ghost 必须明确表达“将在新建默认轨道放置”，不得让用户以为指针处已存在一条真实轨道。横向精确 release 时间、时长、参与分量与合法性仍与 app 计划逐值一致，时间尺、轨头/gutter、工具栏与画布外仍非合法落区；已有轨道（含仅字幕轨等完整 tracks 非空）时仍按鼠标悬停的兼容真实轨道贴轨预览与放置，不强制回第一轨、不改变现有多轨/主轨磁性规则；轨道集合之外的可见空白画布按 §22 的新建副轨区域处理，仍不把轨内 gap 当作建轨请求。
 - `TE-REQ-113`（空 Timeline 的主轨顺序放置）：当完整 `timeline.tracks` 为空时，Media Panel 首次拖入的 Video 分量必须从精确 `Time.zero()` 开始，并在同一事务内创建默认 Video 主轨（linked A/V 按现有规则同时创建所需 Audio companion 轨）。后续 Media Panel 拖入的素材若目标仍是该主轨的顺序追加上下文，必须自动吸附到主轨当前节目内容 EOS，紧邻前一 Clip 放置，不使用鼠标横向位置制造 gap；linked companion 使用相同节目时间范围。该规则只适用于 Media Panel direct Add，不改变 Source Insert、Overwrite、显式目标轨放置或 Timeline 内已有 Clip Move。
-- `TE-REQ-114`（副轨范围）：已有副轨的纵向目标拖放与跨轨 Clip Move 已支持，Video-only、Audio-only、linked A/V 按兼容轨、source patch、companion 唯一性、lock、collision 与 sync-lock 规则处理；副轨不会因普通 Media Panel 拖放任意自动创建，用户须通过显式 Track Add 创建额外 Video/Audio/字幕轨。副轨独立磁性排列开关、B-roll/字幕/配音依附模型与批量自动建轨不属于本增量。
+- `TE-REQ-114`（副轨范围）：已有副轨的纵向目标拖放与跨轨 Clip Move 保持既有规则。Media Panel 拖入已有轨道时按兼容轨、source patch、companion 唯一性、lock、collision 与 sync-lock 规则处理；拖到轨道之外明确的新建区域时，按 §22 的 `TE-REQ-115`–`TE-REQ-119` 预览并原子创建 Video/Audio 副轨（已实现）。显式 Track Add 仍保留；字幕轨正式新增入口、副轨独立磁性排列开关、B-roll/字幕/配音依附模型与批量自动建轨不属于本增量。
 
-  **空 Timeline 例外（本增量）**：仅当当前 Project 的 `timeline.tracks` 为空时，同一 Add 允许在松手时自动创建实际参与分量所需的 Video/Audio Track，并在同一 `ProjectSession` transaction、同一 history entry 中完成建轨与落卡：单一已确认视频+音频创建 Video+Audio 两轨并放入共享范围的 linked A/V pair；Video-only、No Audio 或 Audio-only 只创建实际启用分量所需的轨。接受的放置区域是真实 Timeline 编辑画布，时间尺、轨头、工具栏和其他面板都不接受落卡；轨道命名、identity、顺序与默认 lock/sync lock/mute/solo 复用既有 Track Add 规则，不引入第二套默认值。ghost 的合法性与宽度、承诺的分量与最终提交使用同一 app 有效范围/参与分量投影（显式 Source In/Out 优先于唯一共同范围），范围或分量无法证明时 ghost 不显示合法。空 Timeline 判定必须基于完整 `project.timeline.tracks`（包含非音视频轨，如字幕轨），不得只凭过滤后的可见音视频轨集合为空；app 命令入口与拖动期 ghost 都适用该完整判定，携带 new_tracks 的请求在已有任一 Track 的工程中被结构化拒绝；editing 只保留通用的原子组合能力。只要 `timeline.tracks` 非空，仍按既有目标解析，不在任意空白处自动补轨；`TE-REQ-016` 的显式 Track Add 仍是用户主动新增轨道的通用路径。空 Timeline 建轨不绕过 locked/collision/不兼容/缺伴随目标：这些情形在空 Timeline 下不存在既有目标轨，但 `TE-REQ-021A` 的分量、stream 与范围校验仍整体拒绝并零副作用，且不因空 Timeline 忽略用户明确关闭的音频分量。
+  **空 Timeline 例外（本增量）**：仅当当前 Project 的 `timeline.tracks` 为空时，同一 Add 允许在松手时自动创建实际参与分量所需的 Video/Audio Track，并在同一 `ProjectSession` transaction、同一 history entry 中完成建轨与落卡：单一已确认视频+音频创建 Video+Audio 两轨并放入共享范围的 linked A/V pair；Video-only、No Audio 或 Audio-only 只创建实际启用分量所需的轨。接受的放置区域是真实 Timeline 编辑画布，时间尺、轨头、工具栏和其他面板都不接受落卡；轨道命名、identity、顺序与默认 lock/sync lock/mute/solo 复用既有 Track Add 规则，不引入第二套默认值。ghost 的合法性与宽度、承诺的分量与最终提交使用同一 app 有效范围/参与分量投影（显式 Source In/Out 优先于唯一共同范围），范围或分量无法证明时 ghost 不显示合法。空 Timeline 判定必须基于完整 `project.timeline.tracks`（包含非音视频轨，如字幕轨），不得只凭过滤后的可见音视频轨集合为空；app 命令入口与拖动期 ghost 都适用该完整判定。editing 只保留通用的原子组合能力；app 最终 gate 的完整规则（包括 §22 非空新建区域）见 Workspace Lifecycle §28.13。只要 `timeline.tracks` 非空且落点不在 §22 的新建区域，仍按既有目标解析，不在任意空白处自动补轨；`TE-REQ-016` 的显式 Track Add 仍是用户主动新增轨道的通用路径。空 Timeline 建轨不绕过 locked/collision/不兼容/缺伴随目标：这些情形在空 Timeline 下不存在既有目标轨，但 `TE-REQ-021A` 的分量、stream 与范围校验仍整体拒绝并零副作用，且不因空 Timeline 忽略用户明确关闭的音频分量。
 - `TE-REQ-053`：依据已锁定的 `OPEN-031` 方案 B，Insert 在明确 record time 放入 source range；patched 目标轨从 record time 起的后续内容及启用 sync lock 的相关轨道参与同量时间位移，关闭 sync lock 的非 patched 轨道不被暗中移动。所有位移保持精确时间与 linked A/V 语义；任一参与轨道 locked、collision 或无法保持原子关系时整体拒绝。
 - `TE-REQ-054`：Overwrite 在明确 record time 替换 patched 目标轨上与插入范围相交的节目内容，不移动插入范围之后的内容；被覆盖 Clip 的分割/删除结果必须可预见，locked 参与者导致整体拒绝。
 - `TE-REQ-055`：Insert/Overwrite 的 record time 默认可来自 Program playhead；当用户设置了 explicit record In/Out 时，record time 严格使用该 record range（见 `TE-REQ-090`–`TE-REQ-094`）。Source range 与 Program playhead 始终分离。
@@ -519,7 +519,7 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-039` 跨轨磁性linked、同步锁与拒绝 | linked pair（Video 在主轨、Audio companion 在 `sync_locked` 轨）分别移出/移入主轨；移出目标轨 `sync_locked=True`；锁定源/目标/参与轨；主轨与非主轨混合多选、非连续多选；拖动期 Escape/切标签/stale | pair 不拆散、两成员共享同一精确时间且 companion 保持原轨；移出时目标轨按 `sync_locked` 参与源压缩、移入时主轨与 `sync_locked=True` 轨按插入规则位移，被移动集合只位移一次、不被二次位移；任一参与轨 locked、目标 collision、混合/非连续多选结构化拒绝且 Project/history/revision/dirty/selection/playhead 零副作用；取消/stale/切标签零副作用；一次操作一个 history | `TE-REQ-049`、`TE-REQ-050`、`TE-REQ-101`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-111`、`OPEN-085` |
 | `TE-SC-040` 删除最后 Clip 后清空轨道 | 建立多个 Video/Audio/字幕轨道并放入 linked、独立 Audio 与字幕内容 → 删除全部 Clip（可分多次操作）→ 检查最后一次删除后的 Timeline → Undo/Redo、Save/Reopen | 当 Project 不再包含任何 Clip 时，所有空轨道一次清除，主轨身份同步清除；删除仍有内容的轨道不会被隐式移除；Undo 一次恢复最后事务涉及的 Clip、轨道集合/顺序与主轨身份，Redo 再次清空；整个删除动作不产生半事务 | `TE-REQ-016`、`TE-REQ-017`、`TE-REQ-049`–`TE-REQ-051` |
 | `TE-SC-041` 空 Timeline 主轨顺序放置 | 新建空工程 → 依次从 Media Panel 拖入两个 Video 或 linked A/V 素材 → 观察首个和后续落点 → Undo/Redo、Save/Reopen | 首个 Video 从精确 `0` 秒开始并自动成为主轨；后续素材按主轨当前 EOS 紧邻追加，不使用鼠标横向位置制造 gap；linked companion 与 Video 共享节目范围；每次一次 history，Undo/Redo/Save/Reopen 保持顺序与 identity | `TE-REQ-052A`、`TE-REQ-099`–`TE-REQ-102`、`TE-REQ-109`、`TE-REQ-113` |
-| `TE-SC-042` 副轨显式创建与放置边界 | 通过轨头菜单显式创建第二 Video/Audio/字幕轨 → 从 Media Panel 将兼容素材拖到指定副轨 → 在副轨之间上下切换 → 再次从空 Timeline/主轨上下文拖放 | 已有副轨可作为明确目标，兼容性、companion、locked、collision、sync-lock 与一次原子提交规则保持；普通 Media Panel 拖放不自动创建任意副轨；副轨独立磁性排列开关与依附模型不出现伪入口 | `TE-REQ-016`、`TE-REQ-019`、`TE-REQ-021A`、`TE-REQ-114` |
+| `TE-SC-042` 副轨显式创建与放置边界 | 通过轨头菜单显式创建第二 Video/Audio 轨 → 从 Media Panel 将兼容素材拖到指定副轨 → 在副轨之间上下切换 → 拖到轨道外新建区域 | 已有副轨保持精确目标放置；新建区域按 §22 创建副轨，不把已有轨道内的 gap 当作建轨请求；副轨独立磁性开关、字幕轨新增入口与依附模型不出现伪入口 | `TE-REQ-016`、`TE-REQ-019`、`TE-REQ-021A`、`TE-REQ-114`–`TE-REQ-119` |
 
 ## 19. 当前来源冲突与产品缺口
 
@@ -645,3 +645,34 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 - **目标边界、Snap 与精确位置优先级**：磁性开启且有效目标为主轨时，app `magnetic_boundary` 是唯一目标边界，优先级高于 Snap；Snap 不得把落点移出最近主轨边界。磁性开启但目标为非主轨（移出）或磁性关闭时，按 pointer 精确帧时间放置，既有 Snap（`TE-REQ-061`–`TE-REQ-065`）行为不变。指针像素与缩放不进入工程时间。
 - **预览与提交一致**：拖动期 ghost 的落点轨与横向位置必须与提交的同一 app 计划一致：目标为主轨时吸附最近主轨边界并允许进入将被推动的槽位；移出主轨时使用目标轨的精确合法区间。adapter 不重算位移集合或第二套边界。取消、Esc、拖出、切标签、关闭标签、stale 或最终校验失败时清除 ghost 且零副作用；一次成功操作只产生一个 `ProjectSession` 事务与一个 history entry。
 - **gap 保留**：源压缩只位移起点不早于源区间 end 的项，源区间之前的既有 gap 保留；目标插入把边界及其后的 gap 作为整体随内容右移，不删除、不合并、不为跨轨操作整理无关历史空隙。
+
+## 22. Media Panel 拖入空白区域创建副轨
+
+状态：2026-09-16 用户确认产品目标；2026-09-27 实现与自动验证完成（owner、gate 与验证见 [Workspace Lifecycle §28.13](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)），正式 GUI 验收待执行。此增量面向“已有主轨时，把素材拖到主轨之外的空白画布，看到 Clip 预览，松手直接形成副轨”的工作流；不要求先用菜单创建副轨。
+
+### 22.1 区域、时间与呈现
+
+- `TE-REQ-115`（三类目标）：拖动必须区分已有真实轨道、完整零轨画布、非空 Timeline 的新建副轨区域。已有轨道内即使没有 Clip，也属于已有轨目标，不创建新轨。轨道集合之外、时间尺以下且 gutter 以右的可见空白编辑画布提供明确的新建区域；没有足够空白时，拖动期须提供可达的新建轨道带，不要求先建轨或缩小所有轨道。轨道间装饰缝隙、时间尺、轨头、工具栏、滚动条与窗口外不作为新建目标。
+- `TE-REQ-116`（单一 Clip 预览）：进入新建区域时隐藏画布外的素材浮动卡片，复用同一 placement ghost 显示 Clip 外观、有效时长、参与分量及“新建视频轨道”或“新建音频轨道”提示。指针纵向用于选择新建区域，最终新轨按既有 Track Add 的同类默认顺序插入；ghost 必须标明实际插入位置，不能承诺任意像素 y 将持久化。移回已有轨道恢复贴轨预览，移出编辑画布恢复素材浮动卡片；一次拖动只能有一个落点计划。
+- `TE-REQ-117`（精确副轨时间）：新副轨按鼠标横向位置经既有时间映射得到的非负精确帧时间放置，不套用主轨 EOS、最近主轨插入边界或从零开始规则，不移动既有内容。真正零轨首放继续按 `TE-REQ-113` 从零开始并自动指定主视频轨；已有主轨上的后续放置继续按其既有规则。新建副轨不指定、更换或清除主轨身份，也不改变主轨顺序追加会话状态。
+
+### 22.2 分量与原子性
+
+- `TE-REQ-118`（建轨计划）：Video-only / No Audio 创建一条 Video 轨；Audio-only 创建一条 Audio 轨；linked A/V 默认以 Video 为直接分量，创建新的 Video 轨，音频目标若已有显式 source patch 则严格使用该目标并校验，否则为本次 pair 创建新的 Audio companion 轨，不猜测或覆盖已有 Audio 轨。显式关闭的分量不得重新启用，未确认流、多流歧义与不可证明范围仍整体阻塞。已有真实轨目标继续复用既有 companion 默认解析，不因本增量改变。轨道命名、identity、同类顺序、lock/sync-lock/mute/solo 默认值复用 Track Add；一手势只新建实际所需轨，不创建占位空轨链。
+- `TE-REQ-119`（提交与失败）：hover 不写 Project、不创建真实轨或 Clip、不增 history。release 经 fresh admission、当前标签/session/revision 校验和最终目标校验，由唯一 Router/ProjectSession 在一个事务内完成建轨、Clip 与 link 放置；任一 explicit companion locked/collision、source 不合法或计划过期则整体拒绝并给出既有结构化原因与恢复动作，不改投主轨或其它轨。Esc、离开后在窗口外松手、切/关标签、renderer revoke 与迟到结果均零副作用。Undo 一次撤销本次内容与新轨，保留此前已有轨；Redo 恢复 exact identity/顺序，Save/Reopen 保留轨道、Clip、link 与主轨身份。成功只做足够让结果可见的滚动，不改变 zoom、不跳回零点，不移动 playhead。
+
+### 22.3 Owner、替代范围与实现停止线
+
+`movix.app.target_patch` 继续拥有分量、范围和目标计划；Qt 只报告命中区域与指针，并消费同一计划的 ghost。`movix.editing` 复用受限 AddTrack + Place 原子组合与统一 history，Core 仍是工程真相；不新增第二 drag/placement/transaction owner，不把像素写入 schema。本节的实现与验证记录见 [Workspace Lifecycle §28.13](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#2813-media-panel-拖入新副轨区域accepted2026-09-27)。
+
+本节显式 SUPERSEDE `TE-REQ-052A` 空 Timeline 例外段、`TE-REQ-114` 与旧 `TE-SC-031/042` 中“已有任何轨道时一律不得自动建轨”的限制，仅扩大到上述明确新建副轨区域；其它普通落轨、禁区与原子校验继续有效。Workspace Lifecycle §28.10/§28.12 的仅零轨允许 `new_tracks` 限制已由 §28.13 同批放开：app 最终 gate、共享 placement 计划与契约测试已更新，非空 Timeline 的新建区域只建实际所需轨且把直接放置分量放在新建 Track 上。
+
+### 22.4 验收
+
+| 场景 | 操作与预期 |
+| --- | --- |
+| `TE-SC-043` 新建副轨 | 已有主轨及内容，拖 Video-only 到轨道外空白区域的 2 秒处；显示“新建视频轨道”Clip ghost，hover 零事务；release 只新增一条副轨与 Clip，起点精确 2 秒，主轨身份及内容不变 |
+| `TE-SC-044` linked / Audio-only | linked A/V 无显式音频目标时新增 Video+Audio 与完整 link；有显式音频目标时复用该轨且碰撞/锁定整体拒绝；Audio-only 仅新增 Audio。每次一次 history，Undo/Redo/Save-Reopen 保持完整关系 |
+| `TE-SC-045` 区域切换与拒绝 | 同一手势在主轨、已有副轨、新建带、画布外切换，ghost/时间规则与最终目标一致；已有轨 gap 不误建轨；取消、stale、跨标签、非法范围无副作用；滚动缩放及 100%/150%/200% DPI 下命中正确，不跳左 |
+
+自动验证必须覆盖 app 最终准入、editing 原子事务、真实 Qt 语义拖动及旧路径回归；正式 `movix --debug` 下由用户执行上述三场景并确认 Clip/新轨可见、控制台无 traceback，才关闭对应 GUI 门。SSH/offscreen 通过不能代替该证据。当前自动覆盖见 [Workspace Lifecycle §28.13](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#2813-media-panel-拖入新副轨区域accepted2026-09-27)。
