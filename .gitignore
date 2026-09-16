@@ -2,8 +2,15 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .coverage
+.coverage.*
+/coverage.xml
+/htmlcov/
+/junit.xml
+/test-results/
 .pytest_cache/
 tests/.tmp/
+# Legacy scratch directory; new task artifacts belong in tests/.tmp/.
+/.tmp/
 .venv/
 build/
 dist/
