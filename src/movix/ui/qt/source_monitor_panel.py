@@ -724,6 +724,18 @@ class SourceMonitorPanel(QWidget):
                 self.tr("The dropped asset has no component for this track type"),
                 self.tr("Drop the asset on a compatible video or audio track"),
             ),
+            "record_range_not_aligned": (
+                self.tr("The record range does not align to the Sequence edit rate"),
+                self.tr("Move the record In/Out to a whole frame of the current edit rate"),
+            ),
+            "record_range_out_of_bounds": (
+                self.tr("The derived record In would be earlier than the Sequence start"),
+                self.tr("Set a later record Out or a shorter source range"),
+            ),
+            "record_range_duration_mismatch": (
+                self.tr("The source and record ranges have different durations"),
+                self.tr("Make both ranges the same length or clear one record In/Out"),
+            ),
         }
         return translations.get(blocker.code, (blocker.message, blocker.recovery))
 

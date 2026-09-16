@@ -33,7 +33,7 @@
 
 - 不恢复、修补或完成 E2b2d2c3f1，不把 `QtAVPreviewController`、`AVPreviewCoordinator` 或当前 Qt Panel 直接提升为未来产品组合方案。
 - 不选择 master clock、PCM、watermark、latency、drift、buffer、decode、设备、线程、队列或 stale generation 的内部 owner 与算法。
-- 不设计三点/四点编辑、Sequence In/Out、work area 或 Export range；R1c 已锁定的 P0 只消费 Source range 与 Program record time。
+- 不设计 Sequence In/Out、work area 或 Export range；R1c 已锁定的 P0 只消费 Source range 与 Program record time。Source/Record 三点、四点编辑由 2026-09-22 增量锁定，见 `PM-REQ-109`–`PM-REQ-111` 与 `TE-REQ-090`–`TE-REQ-094`；速度/变速不用于解决四点时长不等。
 - 不决定第一代完整键盘/无障碍范围、性能数值、工程混音、色彩管理或 scopes 算法；分别留给 `OPEN-011`、`OPEN-012`、`OPEN-036`、`OPEN-037`。
 - 不把 Preview 音量、监看速度、loop、fullscreen、overlay 或 Source range 写入 Project、history 或 dirty。
 - 不实现 Preview、Timeline、Media、Audio、Color、Export 或 Workspace。
@@ -62,7 +62,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 | --- | --- | --- |
 | 观察对象 | 当前标签明确选择的 Asset 与已确认 Stream | 当前标签的当前 Sequence |
 | 时间真相 | source presentation time | Sequence program time / Program playhead |
-| 范围 | 可选 Source In/Out；未设置时明确“无范围” | P0 不建立 record In/Out、work area 或 Export range |
+| 范围 | 可选 Source In/Out；未设置时明确“无范围” | 可选 Record In/Out（节目位置 range，会话级）；未设置时明确“无范围”。work area 与 Export range 仍不建立 |
 | transport | Source 自己的 play intent 与稳定位置 | Program 自己的 play intent，与 Timeline playhead一致 |
 | visual | frame、audio-only、边界、offline/unverified/changed/binding/decode错误 | composited frame、gap、EOS、节目结束后、audio-only节目、offline/错误 |
 | audio | 所选 Source 音频 Stream 的监听 | 当前 Sequence 最终节目声音 |
@@ -135,6 +135,9 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-048`：unverified Source可以在持续标识下设置range；该范围不建立baseline。fresh完整observation、严格binding及当前consumer能力满足时，Add、Program Preview与Export不得仅因baseline为空而阻塞。
 - `PM-REQ-049`：Source range是每标签、按精确Asset + Stream组合保存的会话状态；切回相同组合时恢复，不同组合拥有独立range。兼容且expected media baseline不变的Relink保留range；Replace、Stream重选、changed或无法证明兼容时清除并明确提示。range不进入Project/history/dirty，关闭标签或应用后可以丢失，unverified range不建立baseline。
 - `PM-REQ-050`：受控 Add/Insert/Overwrite 交接必须显示所用 Asset、Stream、range、当前 Program record time 与 target/patch 摘要；Monitor 不计算 placement、track collision、A/V link 或历史事务。
+- `PM-REQ-109`：Program Monitor 提供 Set Record In、Set Record Out 与 Clear Record，使用当前 Program playhead 的精确 Sequence time，并持续显示 Record In、Record Out、范围时长与“未设置”状态。Record range 与 Source In/Out 完全独立：设置任一范围不自动 seek、不改变另一范围、也不移动对方 playhead。
+- `PM-REQ-110`：Record range 是每标签会话状态，不进入 Project、history 或 dirty。设置导致相等或反序、非帧对齐或早于 Sequence start 时拒绝该端点变化并保留原范围；Clear 回到无范围且不 seek；切换标签保留各自范围，关闭标签或应用后可以丢失。
+- `PM-REQ-111`：Record range 只作为受控编辑交接的 Program 位置输入（三点/四点，见 `TE-REQ-090`–`TE-REQ-094`）；Program playhead、marker、Timeline EOS、viewport 或拖放落点不得冒充缺失 Record 点。四点时长不等时 Monitor 只传达结构化拒绝，不代为变速或改写用户范围。
 
 ## 8. Timecode 与位置输入
 
@@ -258,7 +261,7 @@ P0必须交付：
 2. Source range、Program playhead、基础精确 timecode；
 3. Program与Source上一帧/下一帧；
 4. Play/Pause/Resume/Toggle/Go to Start/Replay、seek/scrub/Retry的完整P0 transport；
-5. Source到受控 Add/Append/Insert/Overwrite交接，服从`OPEN-031`，不暗中引入三点/四点编辑；
+5. Source到受控 Add/Append/Insert/Overwrite交接，服从`OPEN-031`；三点/四点按 2026-09-22 增量消费明确 source/record range，不由 Monitor 自行计算 placement；
 6. gap、EOS、source end、offline/unverified/changed/binding/decode/device状态；
 7. 编辑、快速seek、媒体变化、多标签与关闭后的stale隔离；
 8. Program Canvas与Export一致，Source显示素材自身transform；
@@ -290,7 +293,7 @@ PRE-009的三项能力分别锁定方案A：Source与Program均提供受控离�
 
 ### 18.4 `OPEN-030`：L-B + O-B
 
-P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用明确Source/Program切换；两个Monitor的选择、位置、range、transport、错误和稳定结果继续保留，切换不混淆焦点、快捷键或transport目标。P0不加入record In/Out或三点/四点编辑。
+P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用明确Source/Program切换；两个Monitor的选择、位置、range、transport、错误和稳定结果继续保留，切换不混淆焦点、快捷键或transport目标。Program Monitor 的 record In/Out 由 2026-09-22 增量提供（session-only，`PM-REQ-109`–`PM-REQ-111`）。
 
 首次P1锁定标准专业深度：Program safe areas，Source/Program monitor zoom与Fit，可解释时提供100% pixel inspection，并提供channel inspection和扩展timecode。Color scopes仍只服从`OPEN-037`，不因`OPEN-030`进入首次P1。
 
@@ -404,7 +407,8 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 | `PM-SC-048` P2 Fullscreen | Program进入退出Fullscreen并改变DPI/窗口；检查Source入口 | Program能力可用且不改变Canvas/position/zoom/Project/Export；Source在后续P2增量交付前无虚假入口 | `PM-REQ-105`、`OPEN-017` |
 | `PM-SC-049` Scopes/Color边界 | 打开经Color决定的scope并切Source/Program/色彩状态 | scope对象与色彩解释准确；Preview只承载投影，不猜Color或写Project | `PM-REQ-104`、`OPEN-037` |
 | `PM-SC-050` P2 multicam边界 | Media准备角度 -> Program多角度监看/切换 -> 保存/Export | 角度同步与切点可审计；Media只准备，Program/Timeline拥有节目结果；未交付前无入口 | `PM-REQ-107` |
-| `PM-SC-051` 无虚假入口 | 检查尚未独立决定或尚未进入对应增量的audio jog/scrub、Source safe areas、record In/Out、Color scope、Source Fullscreen、multicam、HDR/hardware output | 未交付项不显示可点击或永久disabled入口；产品说明不声称已支持 | `PM-REQ-027`、`PM-REQ-100`、`PM-REQ-104`–`PM-REQ-105`、`PM-REQ-107`–`PM-REQ-108` |
+| `PM-SC-051` 无虚假入口 | 检查尚未独立决定或尚未进入对应增量的audio jog/scrub、Source safe areas、Color scope、Source Fullscreen、multicam、HDR/hardware output | 未交付项不显示可点击或永久disabled入口；产品说明不声称已支持。Record In/Out 已进入 2026-09-22 增量，不属于本清单 | `PM-REQ-027`、`PM-REQ-100`、`PM-REQ-104`–`PM-REQ-105`、`PM-REQ-107`–`PM-REQ-108` |
+| `PM-SC-052` Program Record In/Out 与三点四点交接 | Program 在 gap/边界设 Record In（三点）→ 设 Record In/Out 制造等时长与不等时长（四点）→ 分别在 Source 设 In/Out 后执行 Insert/Overwrite → 清除范围、非法顺序、切标签 | Record 与 Source 范围独立可见、session-only、不 dirty；三点按精确源时长推导缺失点并拒绝越界/非帧对齐；四点时长不等结构化拒绝且不改写用户范围、不变速；无 Record 点时使用 Program playhead；成功后一次 history、selection/playhead/viewport 与 Program refresh 与既有 Insert/Overwrite 一致 | `PM-REQ-042`–`PM-REQ-050`、`PM-REQ-109`–`PM-REQ-111`、`TE-REQ-090`–`TE-REQ-094` |
 
 ## 21. 当前来源冲突与产品缺口
 

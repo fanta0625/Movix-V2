@@ -11,7 +11,7 @@ try:
         Qt,
         Signal,
     )
-    from PySide6.QtGui import QFont, QPixmap, QResizeEvent
+    from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QResizeEvent
     from PySide6.QtWidgets import (
         QFrame,
         QGridLayout,
@@ -94,6 +94,72 @@ _PREVIEW_TRANSPORT_BUTTON_SIZE = 28
 _PREVIEW_TRANSPORT_GAP = 2
 _PREVIEW_PLAYHEAD_MINIMUM_WIDTH = 120
 _PREVIEW_TRANSPORT_HEIGHT = 30
+_PREVIEW_RECORD_BAR_HEIGHT = 6
+
+
+class _RecordRangeBar(QWidget):
+    """Session-only visual band for the Program/Timeline record In/Out range.
+
+    This is a projection of the record range session state, never Project
+    truth; it paints the marked range against the current program duration.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-preview-record-bar")
+        self.setAccessibleName(self.tr("Record range"))
+        self.setFixedHeight(_PREVIEW_RECORD_BAR_HEIGHT)
+        self._duration = Time.zero()
+        self._in_time: Time | None = None
+        self._out_time: Time | None = None
+
+    def set_projection(
+        self,
+        *,
+        duration: Time,
+        in_time: Time | None,
+        out_time: Time | None,
+    ) -> None:
+        self._duration = duration
+        self._in_time = in_time
+        self._out_time = out_time
+        self.update()
+
+    def _x_for(self, time: Time) -> int:
+        total = self._duration.to_fraction()
+        if total <= 0:
+            return 0
+        fraction = time.to_fraction() / total
+        if fraction < 0:
+            fraction = Fraction(0)
+        if fraction > 1:
+            fraction = Fraction(1)
+        return int(self.width() * fraction)
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#2b2b2b"))
+        if self._in_time is not None and self._out_time is not None:
+            left = self._x_for(self._in_time)
+            right = self._x_for(self._out_time)
+            painter.fillRect(
+                left,
+                0,
+                max(1, right - left),
+                self.height(),
+                QColor("#3a6ea5"),
+            )
+        for mark in (self._in_time, self._out_time):
+            if mark is not None:
+                painter.fillRect(
+                    self._x_for(mark),
+                    0,
+                    2,
+                    self.height(),
+                    QColor("#e0e0e0"),
+                )
+        painter.end()
+
 
 
 class ReferencePreviewPanel(QWidget):
@@ -108,11 +174,16 @@ class ReferencePreviewPanel(QWidget):
     scrub_started = Signal()
     scrub_updated = Signal(object)
     scrub_released = Signal()
+    record_in_requested = Signal()
+    record_out_requested = Signal()
+    clear_record_range_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._edit_rate: FrameRate | None = None
         self._duration = Time.zero()
+        self._record_in_time: Time | None = None
+        self._record_out_time: Time | None = None
         self._state: PreviewState | None = None
         self._av_state: AVPreviewState | None = None
         self._qt_frame: QtPreviewFrame | None = None
@@ -289,6 +360,54 @@ class ReferencePreviewPanel(QWidget):
         step_layout.addWidget(self._next_frame_button)
         step_layout.addStretch(1)
 
+        self._record_in_button = QPushButton(self.tr("Record In"), self)
+        self._record_in_button.setObjectName("movix-preview-mark-in")
+        self._record_in_button.setAccessibleName(self.tr("Record In"))
+        self._record_in_button.setToolTip(self.tr("Set the record In point"))
+        self._record_out_button = QPushButton(self.tr("Record Out"), self)
+        self._record_out_button.setObjectName("movix-preview-mark-out")
+        self._record_out_button.setAccessibleName(self.tr("Record Out"))
+        self._record_out_button.setToolTip(self.tr("Set the record Out point"))
+        self._clear_record_button = QPushButton(
+            self.tr("Clear Record"), self
+        )
+        self._clear_record_button.setObjectName("movix-preview-clear-record")
+        self._clear_record_button.setAccessibleName(
+            self.tr("Clear Record Range")
+        )
+        self._clear_record_button.setToolTip(
+            self.tr("Clear the record In/Out range")
+        )
+        self._clear_record_button.setEnabled(False)
+        self._record_range_label = QLabel(self.tr("No record range"), self)
+        self._record_range_label.setObjectName("movix-preview-record-range")
+        self._record_range_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._record_range_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._record_bar = _RecordRangeBar(self)
+
+        self._record_bar_row = QWidget(self)
+        self._record_bar_row.setObjectName("movix-preview-record-bar-row")
+        bar_layout = QHBoxLayout(self._record_bar_row)
+        bar_layout.setContentsMargins(0, 0, 0, 0)
+        bar_layout.setSpacing(0)
+        bar_layout.addWidget(self._record_bar, 1)
+
+        self._record_controls = QWidget(self)
+        self._record_controls.setObjectName("movix-preview-record-controls")
+        self._record_controls.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT)
+        record_layout = QHBoxLayout(self._record_controls)
+        record_layout.setContentsMargins(0, 0, 0, 0)
+        record_layout.setSpacing(_PREVIEW_TRANSPORT_GAP)
+        record_layout.addWidget(self._record_in_button)
+        record_layout.addWidget(self._record_out_button)
+        record_layout.addWidget(self._clear_record_button)
+        record_layout.addWidget(self._record_range_label, 1)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
@@ -296,6 +415,8 @@ class ReferencePreviewPanel(QWidget):
         layout.addWidget(self._diagnostics_label, 0)
         layout.addWidget(self._frame_controls, 0)
         layout.addWidget(self._transport, 0)
+        layout.addWidget(self._record_bar_row, 0)
+        layout.addWidget(self._record_controls, 0)
 
         self._prev_frame_button.clicked.connect(
             self.step_prev_requested.emit
@@ -306,6 +427,11 @@ class ReferencePreviewPanel(QWidget):
         self._play_button.clicked.connect(self.play_requested.emit)
         self._pause_button.clicked.connect(self.pause_requested.emit)
         self._retry_button.clicked.connect(self.retry_requested.emit)
+        self._record_in_button.clicked.connect(self.record_in_requested.emit)
+        self._record_out_button.clicked.connect(self.record_out_requested.emit)
+        self._clear_record_button.clicked.connect(
+            self.clear_record_range_requested.emit
+        )
         self._playhead_slider.sliderPressed.connect(self._begin_seek_drag)
         self._playhead_slider.sliderMoved.connect(self._project_seek_target)
         self._playhead_slider.sliderReleased.connect(self._finish_seek_drag)
@@ -369,6 +495,48 @@ class ReferencePreviewPanel(QWidget):
         return self._playhead_slider.isEnabled()
 
     @property
+    def record_in_enabled(self) -> bool:
+        return self._record_in_button.isEnabled()
+
+    @property
+    def record_out_enabled(self) -> bool:
+        return self._record_out_button.isEnabled()
+
+    @property
+    def clear_record_enabled(self) -> bool:
+        return self._clear_record_button.isEnabled()
+
+    def record_range_text(self) -> str:
+        return self._record_range_label.text()
+
+    def record_range_marks(self) -> tuple[Time | None, Time | None]:
+        return self._record_in_time, self._record_out_time
+
+    def set_record_range_projection(
+        self,
+        *,
+        in_time: Time | None,
+        out_time: Time | None,
+    ) -> None:
+        """Project the session-only record In/Out marks (no Project truth)."""
+        for mark in (in_time, out_time):
+            if mark is not None and not isinstance(mark, Time):
+                raise TypeError("record In/Out marks must be Time or None")
+        self._record_in_time = in_time
+        self._record_out_time = out_time
+        self._record_range_label.setText(
+            _format_record_range(in_time, out_time)
+        )
+        self._record_bar.set_projection(
+            duration=self._duration,
+            in_time=in_time,
+            out_time=out_time,
+        )
+        self._clear_record_button.setEnabled(
+            in_time is not None or out_time is not None
+        )
+
+    @property
     def has_preview_image(self) -> bool:
         return (
             (self._qt_frame is not None or self._qt_av_frame is not None)
@@ -396,6 +564,11 @@ class ReferencePreviewPanel(QWidget):
         else:
             playhead = Time.zero() if self._state is None else self._state.playhead
         self._playhead_label.setText(_format_transport_time(playhead, duration))
+        self._record_bar.set_projection(
+            duration=duration,
+            in_time=self._record_in_time,
+            out_time=self._record_out_time,
+        )
 
     def set_preview_state(self, state: PreviewState) -> None:
         if not isinstance(state, PreviewState):
@@ -1081,6 +1254,23 @@ def _format_time(time: Time) -> str:
 
 def _format_transport_time(playhead: Time, duration: Time) -> str:
     return f"{_format_time(playhead)} / {_format_time(duration)}"
+
+
+def _format_record_range(in_time: Time | None, out_time: Time | None) -> str:
+    if in_time is None and out_time is None:
+        return QCoreApplication.translate(
+            _PREVIEW_CONTEXT, "No record range"
+        )
+    in_text = "--:--.--" if in_time is None else _format_time(in_time)
+    out_text = "--:--.--" if out_time is None else _format_time(out_time)
+    if in_time is not None and out_time is not None:
+        duration = out_time - in_time
+        return QCoreApplication.translate(
+            _PREVIEW_CONTEXT, "Record In {0}  Out {1}  Duration {2}"
+        ).format(in_text, out_text, _format_time(duration))
+    return QCoreApplication.translate(
+        _PREVIEW_CONTEXT, "Record In {0}  Out {1}"
+    ).format(in_text, out_text)
 
 
 __all__ = ["ReferencePreviewPanel"]

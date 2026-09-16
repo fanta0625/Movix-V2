@@ -28,6 +28,8 @@ from movix.app import (
     PreviewCommandObservation,
     PreviewProgramPreflightResult,
     ProjectSession,
+    RecordRange,
+    RecordRangeSession,
     VisualStatus,
     evaluate_preview_program_preflight,
 )
@@ -263,6 +265,7 @@ class _WorkspacePreviewRuntime(QObject):
         self._is_foreground = True
         self._edit_rate: FrameRate | None = None
         self._duration: Time = Time.zero()
+        self._record_range_session = RecordRangeSession()
         self._panel.step_next_requested.connect(self.step_next)
         self._panel.step_prev_requested.connect(self.step_previous)
         self._panel.scrub_started.connect(self.start_scrub)
@@ -285,6 +288,9 @@ class _WorkspacePreviewRuntime(QObject):
         panel.pause_requested.connect(self._toggle_requested)
         panel.retry_requested.connect(self._retry_requested)
         panel.seek_requested.connect(self._seek_requested)
+        panel.record_in_requested.connect(self.mark_record_in)
+        panel.record_out_requested.connect(self.mark_record_out)
+        panel.clear_record_range_requested.connect(self.clear_record_range)
         self._subscribe_batch(project, project_revision)
 
     @property
@@ -1133,9 +1139,52 @@ class _WorkspacePreviewRuntime(QObject):
         edit_rate, duration, _has_audio = AVPreviewCoordinator.describe_program(program)
         self._edit_rate = edit_rate
         self._duration = duration
+        self._record_range_session.set_edit_rate(edit_rate)
         self._panel.configure_timeline(
             edit_rate=edit_rate,
             duration=duration,
+        )
+        self._publish_record_range()
+
+    def record_range(self) -> RecordRange:
+        """Exact session-only record In/Out marks for Insert/Overwrite dispatch."""
+        return self._record_range_session.range()
+
+    def mark_record_in(self) -> None:
+        """Set record In at the current Program playhead, rejecting invalid values."""
+        if self._closed:
+            return
+        position = self._current_position()
+        try:
+            self._record_range_session.mark_in(position)
+        except (ValueError, RuntimeError):
+            # Rejection preserves the existing range; no Project side effects.
+            return
+        self._publish_record_range()
+
+    def mark_record_out(self) -> None:
+        """Set record Out at the current Program playhead, rejecting invalid values."""
+        if self._closed:
+            return
+        position = self._current_position()
+        try:
+            self._record_range_session.mark_out(position)
+        except (ValueError, RuntimeError):
+            return
+        self._publish_record_range()
+
+    def clear_record_range(self) -> None:
+        """Clear both record marks without moving the Program playhead."""
+        if self._closed:
+            return
+        self._record_range_session.clear()
+        self._publish_record_range()
+
+    def _publish_record_range(self) -> None:
+        marks = self._record_range_session.range()
+        self._panel.set_record_range_projection(
+            in_time=marks.in_time,
+            out_time=marks.out_time,
         )
 
     def _start_stack(self, program: object) -> None:

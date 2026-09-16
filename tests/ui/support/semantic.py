@@ -3297,6 +3297,46 @@ class PreviewDriver(QtSemanticDriver):
         )
         self.process_events()
 
+    def click_record_in(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-mark-in"),
+            description="Program Record In button",
+        )
+
+    def click_record_out(self) -> None:
+        self._click_widget(
+            self._button("movix-preview-mark-out"),
+            description="Program Record Out button",
+        )
+
+    def click_clear_record_range(self) -> None:
+        button = self._button("movix-preview-clear-record")
+        if not button.isEnabled():
+            raise AssertionError("Clear Record is disabled")
+        self._click_widget(button, description="Program Clear Record button")
+
+    def record_range_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-preview-record-range")
+        return label.text()
+
+    def record_in_enabled(self) -> bool:
+        return self._button("movix-preview-mark-in").isEnabled()
+
+    def record_out_enabled(self) -> bool:
+        return self._button("movix-preview-mark-out").isEnabled()
+
+    def clear_record_enabled(self) -> bool:
+        return self._button("movix-preview-clear-record").isEnabled()
+
+    def record_range_state(self) -> tuple[Any, Any]:
+        """Read the session record marks from the panel projection."""
+        marks = getattr(self.root, "record_range_marks", None)
+        if marks is None:
+            raise AssertionError("Program monitor exposes no record range marks")
+        return marks()
+
 
 class MediaPanelDriver(QtSemanticDriver):
     """Drive Media Panel card intents and inspect its frozen projections."""

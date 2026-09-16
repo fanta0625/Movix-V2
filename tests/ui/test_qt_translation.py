@@ -119,6 +119,21 @@ def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
             context,
             "PLAYBACK FAILURE\nThe preview playback failure is unavailable.",
         ) == "播放失败\n预览播放失败，当前无法提供详细信息。"
+        assert QCoreApplication.translate(context, "Record In") == "记录入点"
+        assert QCoreApplication.translate(context, "Record Out") == "记录出点"
+        assert QCoreApplication.translate(context, "Clear Record") == "清除记录"
+        assert QCoreApplication.translate(context, "Clear Record Range") == "清除记录范围"
+        assert (
+            QCoreApplication.translate(context, "No record range")
+            == "未设置记录范围"
+        )
+        assert QCoreApplication.translate(context, "Record range") == "记录范围"
+        assert (
+            QCoreApplication.translate(
+                context, "Record In {0}  Out {1}  Duration {2}"
+            )
+            == "记录入点 {0}  出点 {1}  时长 {2}"
+        )
     finally:
         owner.close()
 
@@ -128,6 +143,12 @@ def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
             "Play program"
         )
         assert QCoreApplication.translate(context, "Frame") == "Frame"
+        assert QCoreApplication.translate(context, "Record In") == "Record In"
+        assert QCoreApplication.translate(context, "Record Out") == "Record Out"
+        assert (
+            QCoreApplication.translate(context, "No record range")
+            == "No record range"
+        )
     finally:
         fallback_owner.close()
 
@@ -203,6 +224,20 @@ def test_source_patch_and_target_strings_use_zh_catalogue_and_keep_source_fallba
             QCoreApplication.translate(context, "Insert into Timeline")
             == "插入到时间线"
         )
+        assert (
+            QCoreApplication.translate(
+                context,
+                "The record range does not align to the Sequence edit rate",
+            )
+            == "记录范围未与序列编辑帧率对齐"
+        )
+        assert (
+            QCoreApplication.translate(
+                context,
+                "The source and record ranges have different durations",
+            )
+            == "源范围与记录范围时长不同"
+        )
     finally:
         owner.close()
 
@@ -224,6 +259,13 @@ def test_source_patch_and_target_strings_use_zh_catalogue_and_keep_source_fallba
         assert (
             QCoreApplication.translate(context, "Insert into Timeline")
             == "Insert into Timeline"
+        )
+        assert (
+            QCoreApplication.translate(
+                context,
+                "The source and record ranges have different durations",
+            )
+            == "The source and record ranges have different durations"
         )
     finally:
         fallback_owner.close()

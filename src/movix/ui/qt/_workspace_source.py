@@ -39,6 +39,7 @@ from movix.app.playback_exclusion import (
     PlaybackExclusionArbiter,
     PlaybackTargetKind,
 )
+from movix.app.record_range import RecordPointPlan, RecordRange, plan_record_points
 from movix.app.source_playback import (
     SourcePlaybackCoordinator,
     SourcePlaybackState,
@@ -136,6 +137,7 @@ class InsertAdmissionToken:
     source_context_id: str
     source_context_revision: int
     record_time: Time
+    record_range: RecordRange = RecordRange.unset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +153,7 @@ class OverwriteAdmissionToken:
     source_context_id: str
     source_context_revision: int
     record_time: Time
+    record_range: RecordRange = RecordRange.unset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -667,6 +670,29 @@ class _WorkspaceSourceRuntime(QObject):
         if not self._closed and self._panel is not None:
             self._panel.show_blocker(blocker)
 
+    def resolve_record_plan(
+        self,
+        evaluation: TargetPatchEvaluation,
+        *,
+        record_range: RecordRange,
+        playhead: Time,
+        edit_rate: FrameRate,
+    ) -> RecordPointPlan:
+        """Resolve the three/four-point record position for one request.
+
+        The record-range owner and planner live in ``movix.app``; this runtime
+        only forwards the app-issued patch evaluation and the frozen marks.
+        """
+        effective_range = evaluation.effective_range
+        if effective_range is None:
+            raise ValueError("record planning requires an effective source range")
+        return plan_record_points(
+            source_range=effective_range,
+            record_range=record_range,
+            playhead=playhead,
+            edit_rate=edit_rate,
+        )
+
     def build_append_payload(
         self, evaluation: TargetPatchEvaluation
     ) -> AppendCommandPayload | None:
@@ -1151,7 +1177,7 @@ class _WorkspaceSourceRuntime(QObject):
         self.append_admission.emit(token, evaluation)
 
     def begin_insert_admission(
-        self, record_time: Time
+        self, record_time: Time, record_range: RecordRange | None = None
     ) -> InsertAdmissionToken | None:
         """Start the async fresh owner-issued admission probe for one Insert."""
         if self._closed:
@@ -1174,6 +1200,9 @@ class _WorkspaceSourceRuntime(QObject):
             source_context_id=context.source_context_id,
             source_context_revision=context.source_context_revision,
             record_time=record_time,
+            record_range=(
+                record_range if record_range is not None else RecordRange.unset()
+            ),
         )
         self._insert_admission_token = token
         self._insert_admission_generation += 1
@@ -1239,7 +1268,7 @@ class _WorkspaceSourceRuntime(QObject):
         self.insert_admission.emit(token, evaluation)
 
     def begin_overwrite_admission(
-        self, record_time: Time
+        self, record_time: Time, record_range: RecordRange | None = None
     ) -> OverwriteAdmissionToken | None:
         """Start the async fresh owner-issued admission probe for one Overwrite."""
         if self._closed:
@@ -1262,6 +1291,9 @@ class _WorkspaceSourceRuntime(QObject):
             source_context_id=context.source_context_id,
             source_context_revision=context.source_context_revision,
             record_time=record_time,
+            record_range=(
+                record_range if record_range is not None else RecordRange.unset()
+            ),
         )
         self._overwrite_admission_token = token
         self._overwrite_admission_generation += 1
