@@ -149,9 +149,15 @@ fake decoders 支持延迟完成、marker payload/frame、replacement、cooperat
 
 ### 7.1 Open 与 play
 
-- open 后 `position=0`，非空 Timeline 为 PAUSED，并立即请求首个视频 frame 或发布 GAP；不打开音频设备。
-- 空 Timeline 或 position >= duration 为 `ENDED + OUTSIDE`。
-- PAUSED play 设置 `requested_playing=True`。
+- `AVPreviewCoordinator` 构造支持显式 `initial_position: Time = Time.zero()` 参数，供标签首次等待期间定位、失败后重建及刷新恢复统一保留有效目标位置；
+  - 默认值：`Time.zero()`，保持初始从时间 0 开始的既有默认行为；
+  - 合法非零值：若 `0 < initial_position < duration`，coordinator 直接从该位置初始化，首次解码请求直接针对该目标位置，绝不先向时间 0 请求；
+  - 负时间：传入 `initial_position < Time.zero()` 时抛出 `ValueError("initial_position must not be negative")`（类型非 `Time` 时抛出 `TypeError`）；
+  - 非帧对齐：传入的时间值按当前 Sequence edit rate 规整对齐至最近编辑率网格（`_align_to_edit_rate`）；
+  - 达到或超过 EOS：传入 `initial_position >= duration`（或空 Timeline `duration == Time.zero()`）时，位置钳制为 `duration`，状态直接为 `PlaybackStatus.ENDED` 与 `VisualStatus.OUTSIDE`，不调度超出范围的解码工作；
+- open 后在未达 EOS 时为 PAUSED，并立即请求目标位置的视频 frame 或发布 GAP；不打开音频设备；
+- 空 Timeline 或 position >= duration 为 `ENDED + OUTSIDE`；
+- PAUSED play 设置 `requested_playing=True`；
 - audio run 先 reset/建立 epoch、进入 BUFFERING；达到 preroll 且首个 visual frame/gap 已知后才 start device。
 - monotonic run 在首个 visual frame/gap 已知后锚定 clock 并进入 PLAYING。
 - BUFFERING/PLAYING 中重复 play 幂等。

@@ -194,28 +194,35 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 - `TE-REQ-045`：最小/最大缩放与极端时长必须保留可操作的 Clip/边缘和反馈；普通手动范围、步进、Fit 规则、导航增长与边界反馈由本节唯一 Timeline viewport policy 固定。Fit 不设置独立固定倍率范围：有限且底层可表达的范围必须精确Fit；不可表达或无可用 viewport 宽度时必须给出稳定边界反馈并保持全部 viewport/session 与 Project 状态不变。Performance 只引用该 policy 记录响应证据，不拥有 viewport 参数。
 - `OPEN-007` 已锁定方案 A：时间密度连续变化；指针位于 Timeline 时以 pointer time 为锚点，否则依次锚定可见 playhead、viewport center。P0 同时提供 Fit Sequence 与 Fit Selection；Fit Sequence 覆盖当前 Timeline 可导航范围，Fit Selection 覆盖当前可解释选择范围，二者均不改变节目 EOS、Project、history 或 dirty。
 
-### 7.2 唯一 Timeline viewport policy（revision 3）
+### 7.2 唯一 Timeline viewport policy（revision 4）
 
-本节是所有 Timeline viewport 参数的唯一 Product owner；所有 viewport、zoom、scroll 与 navigation tail high-water 状态均为每标签 session-only，不进入 Project 或 history。该 policy revision 为 `3`。
+本节是所有 Timeline viewport 参数的唯一 Product owner；所有 viewport、zoom、scroll 与 navigation tail high-water 状态均为每标签 session-only，不进入 Project 或 history。该 policy revision 为 `4`。
 
 - 双轴生产 surface：Timeline 只使用 adapter 内的一对 Widgets `QScrollBar` 作为水平和垂直 scrollbar，并置于唯一 `QQuickView + QWidget.createWindowContainer()` 路径中。QML 不导入 Controls、不手绘 scrollbar，也不拥有 scrollbar 的范围、位置、可见性或启用状态；bar 的整数位置只是输入/反馈，不是 viewport 真相。
 - 范围与 owner：水平范围来自当前标签的 navigation tail high-water；垂直范围只来自 immutable projection 的 `content_height`。linked Audio companion 继续属于同一张 composite card，不产生第二条轨道或第二个高度 owner。
 - Overflow 与失效：只有对应方向发生 overflow 时，bar 才可见且启用。无 overflow、无 envelope、acceptance revoke、stale、关闭或 renderer failure 时，必须在同一轮隐藏并禁用对应 bar，且不保留任何 gutter。
 - 稳定 gutter：先用真实 Widgets bar 的 gutter 求出稳定的可见 bar 集合，再由该集合计算最终 inner W/H 并生成 viewport proposal；不得先用临时集合发布 proposal。每个 `(acceptance, viewport revision, final inner size, visible bar set)` 组合最多生成一次异步 proposal；组合变化会使旧 proposal 失效，不得因 H/V 互相占用 gutter 发生振荡。
 - 固定标尺与滚动内容：标尺在 inner viewport 顶部纵向固定，横向随时间 offset 滚动；轨道、card 和 tick 位于标尺下方的 body layer，受 body clip 裁剪并随垂直 offset 滚动。
+- 播放头线连续覆盖：播放头指示头（handle）位于标尺层，播放头线（line）从指示头下端连续延伸至可见编辑画布底部；标尺与 body 交界处不出现断口；无论无轨、单轨、多轨垂直滚动或轨道下方存在空白，指针线均连续覆盖整个可见编辑画布高度，不随垂直内容滚走；水平滚动时与同一时间映射对齐；resize、轨道增删、缩放与滚动条显隐后均正确；不延伸到工具栏、轨头或 scrollbar，不拦截 Clip、拉手、菜单与滚动操作；不增加第二个播放头状态 owner。
 - 最终尺寸重算：Fit、resize、zoom 和 navigation tail extension 都必须使用最终 gutter 后的 inner W/H 重新计算；既有两侧各 `32 logical px` 的 framing inset 保持不变，不能被 scrollbar gutter 取代或重复计算。
 - 输入映射：普通 wheel 保持二维 navigation，横向 delta 作用于时间轴、纵向 delta 作用于轨道；只有纵向 delta 时，Shift 将其映射到横向 navigation，原生横向 delta 始终作用于横向 navigation。Ctrl/Meta wheel 与 pinch 只改变连续时间密度并按既有 pointer anchor 计算；thumb drag 使用同一私有映射提交 viewport proposal；track click 使用向点击方向的一次 page-step，不跳到未接受的任意位置。
 - Exact acceptance：bar 的整数位置不是 viewport 真相，必须使用单调且端点精确的私有映射（最小值对应左/上边界，最大值对应各自最大 offset）。bar action 在同一事件处理内以 exact current-tab acceptance 验证成功后才保留新值；失败、stale、revoke 或撤销时立即恢复最后 accepted 值，不建立延迟纠正路线。scrollbar pointer press 先进入 Timeline focus scope，不能产生 `FOCUS_OUTSIDE_SCOPE`；keyboard 与 accessibility 路径继续 `DEFERRED`。
 - 以上 scrollbar、gutter、ruler 与 viewport 状态均不新增公开 API、Project/schema、history、dirty、selection、playhead、第二 renderer、第二 owner、第二 media feed 或 fallback。
 
-- 初始密度：每个新建或重开的标签初始 viewport 时间密度固定为 `1x`；该值及其后续 viewport 状态只属于当前标签 session，关闭标签后不持久化。
-- 基准与普通范围：`1x = 100 logical px/s`；普通时间密度范围为 `0.5x–16x`。`+/-` 是稳定步进，向外每次乘以 `1.2x`、向内每次除以 `1.2x`；普通边界处继续向外操作只给出边界反馈。
-- Route 2：Fit 的时间密度可以位于普通 `0.5x–16x` 范围之外；低于 `0.5x` 时手动 Zoom In、高于 `16x` 时手动 Zoom Out，均按一个 `1.2x` 步进逐次向普通范围回归。继续向外操作只显示边界反馈，不提交会改变 viewport 的 proposal，viewport 保持不变。
+- 默认视野与初始密度：新建或重开标签，在首次有效布局完成后，默认编辑画布可见时间跨度约为 300 秒（约 5 分钟），根据最终可用编辑画布宽度（扣除轨头、scrollbar gutter、两侧 framing inset）计算；不按素材长度自动 Fit（1 分钟素材在默认视野中约占五分之一宽度）；首次布局的暂态尺寸不固化错误倍率，初始化仅在首次有效布局时执行一次；后续导入、编辑、删除、切换标签、异步缩略图交付不重置用户 zoom；用户调整 zoom 后，窗口 resize 不得强制恢复 300 秒；切换标签保留每标签独立 viewport，关闭重开仍按默认规则初始化，不新增持久偏好或 schema。
+- 基准与普通范围：`1x = 100 logical px/s`；为配合默认约 300 秒视野并保持连续放大与缩小可用，普通时间密度范围调整为 `0.01x–16x`（确保默认倍率位于普通范围内部，首次 Zoom In/Out 不跳变且正常 Zoom Out 可用）。`+/-` 是稳定步进，向外每次乘以 `1.2x`、向内每次除以 `1.2x`；普通边界处继续向外操作只给出边界反馈。
+- Route 2：Fit 的时间密度可以位于普通 `0.01x–16x` 范围之外；低于 `0.01x` 时手动 Zoom In、高于 `16x` 时手动 Zoom Out，均按一个 `1.2x` 步进逐次向普通范围回归。继续向外操作只显示边界反馈，不提交会改变 viewport 的 proposal，viewport 保持不变。
 - 连续输入映射：Ctrl/Meta wheel 的每个正/负 `120 angle-delta` 增量分别使时间密度乘以/除以 `1.2x`；pixel wheel 与 native pinch 按实际连续位移施加连续乘法比例，不做阈值量化；普通 wheel 仍只负责导航。
 - Fit：Fit Sequence 与 Fit Selection 对目标有限时间范围进行精确Fit，内容屏幕映射左右各保留 `32 logical px`。Fit 使用实际可用 viewport 宽度减去两侧 framing inset 计算精确倍率，不设置独立固定倍率上限或下限；范围从 `0` 开始时左侧 scroll 语义仍为 `0`，framing 只属于 private viewport/projection visual。空 Sequence 的 Fit Sequence 范围固定为 `[0, 1s]`。无选择执行 Fit Selection 时返回 `NO_SELECTION`，并保持 viewport、zoom、scroll、navigation range/high-water 及其他 session 状态零变化。
 - Fit boundary：当目标范围、计算结果或 viewport 尺寸不能被底层标量和可用宽度有限表达时，必须在 proposal 前检查 Qt/QML 实际消费的 `offset*scale`、范围端点映射、pixel scroll、content extent*scale 与可见几何；任何非有限结果都不提交 proposal，不改变 viewport、high-water、Project、history、dirty、revision、selection 或 playhead，只显示稳定的不可用边界反馈。
-- Navigation range：Fit Sequence 与普通 navigation 的上界至少覆盖 `max(program EOS/content, 当前合法 playhead)`；未来 marker projection 接入后还必须覆盖真实 marker projection 的尾部。当前没有 marker projection consumer，consumer 只能声明前两项实际范围并保持 marker 为 `FRONTIER`。
-- Navigation tail：右侧 navigation tail high-water 按每标签 session-only 维护；单次需要向右扩展时，恰好增加一个当前 viewport 时间宽度与 `10s` 两者较大值，不因超大输入跨越多个扩展步长，超出新边界的请求钳制在该边界。左侧边界固定为 `0`，到达该边界只给出边界反馈。扩展 viewport 或 high-water 不改变 Project、history、dirty、revision、selection 或 playhead。
+- Navigation range 与内容缩短重算：Fit Sequence 与普通 navigation 的基础范围至少覆盖 `max(program EOS/content, 当前合法 playhead)`。一次成功编辑使整个节目结束时间从 `old_end` 缩短为 `new_end` 后（结束时间使用现有唯一节目时间语义，纳入音频、字幕等全部有效内容）：
+  - 若 `playhead > new_end`，移到 `new_end`；若 `playhead <= new_end`，保持原位；删除全部内容时回到时间 0；
+  - 同步撤销由旧内容撑大的尾部导航范围，重新以当前新内容范围计算 high-water，必要时钳制 offset，并使被修正的播放头可见；
+  - 不改变当前 zoom，保留至少一个可见视口所需空间；若播放头原在合法范围内且 offset 仍合法，offset 不无故跳动；
+  - 该规则覆盖 Delete、Trim 缩短等所有导致节目缩短的成功编辑及 Undo/Redo；编辑失败、取消、stale 或 no-op 不触发；
+  - 普通滚动、主动定位、播放或选择不得持续强制把用户拉回 EOS，用户仍可主动导航到节目结束之后；
+  - 明确区分用户主动导航扩展与内容缩短后的范围重算，避免下一次普通 layout 恢复旧 high-water；导航与播放头调整属于既有 session owner，不增加第二次 Project mutation、额外 history entry 或 dirty 变化；播放头修正接通现有 Program Preview 协调路径。
+- Navigation tail：右侧 navigation tail high-water 按每标签 session-only 维护；仅当用户主动向右导航越界时才扩展，单次扩展恰好增加一个当前 viewport 时间宽度与 `10s` 两者较大值，不因超大输入跨越多个扩展步长，超出新边界的请求钳制在该边界。左侧边界固定为 `0`，到达该边界只给出边界反馈。扩展 viewport 或 high-water 不改变 Project、history、dirty、revision、selection 或 playhead。
 - 边界反馈：触达普通 zoom 范围边界、Fit 不可用边界、左侧滚动 `0` 边界或右侧导航扩展边界时，Timeline 显示简短状态反馈；该反馈不产生 Project、history、dirty、revision、selection 或 playhead 变化。
 
 ### 7.3 历史取舍记录
@@ -604,7 +611,7 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
   - **跨轨移出主轨**（源在主轨、目标为其他同类轨）：源区间按 `TE-REQ-103` 压缩；被移动的 Clip 集按 pointer 精确帧时间放到目标轨，pointer primary 换到目标轨，linked companion 与其余参与成员保持各自原轨但共享同一精确时间增量。源压缩的参与轨为源轨、linked companion 轨、`sync_locked=True` 轨与目标轨（当目标轨 `sync_locked=True` 时）；目标轨已有内容按同一 `sync_locked` 规则参与压缩，被移动的 Clip 集从所有位移集合中排除，任一参与项只被位移一次。拖动 ghost 与提交使用同一 final-state 边界（`magnetic_move_out_bounds`），无法合法完成时整体拒绝。
   - **跨轨移入主轨**（源在非主轨、目标为主轨）：目标边界按 `TE-REQ-102` 取落点最近的主轨边界；被移动的 Clip 集按该边界插入，参与轨上起点不早于该边界的项整体右移插入跨度；源轨不压缩，按其精确 move 留下 gap。
   - 磁性关闭、或源与目标都在非主轨时，按 `TE-REQ-056` 精确 move，无 ripple。跨轨磁性 Move 的坐标基准、求值顺序、linked companion、selection 边界、Snap 优先级与 gap 保留细则见 21.7。
-- `TE-REQ-105`（主轨 Trim）：磁性开启时，主轨 Clip 的 end 边缘 trim 使参与轨上起点不早于该 Clip 原 end 的项同步位移同一精确增量；start 边缘 trim 采用既有 ripple start 语义。最小时长、source handle、collision 与 locked 边界不变。`Ctrl`+边缘的显式 ripple/roll（`TE-REQ-057`）保持独立，显式高级 trim 不再额外叠加磁性位移。磁性关闭时按 `TE-REQ-057` 精确 trim。
+- `TE-REQ-105`（主轨 Trim）：磁性开启时，主轨 Clip 的 end 边缘 trim 使参与轨上起点不早于该 Clip 原 end 的项同步位移同一精确增量；start 边缘 trim 采用既有 ripple start 语义：左边缘既能够向右缩短，也能够在 source handle 允许范围内向左恢复，覆盖同一次手势往返以及松手后再次拖动恢复；首个 Clip 位于 Timeline 0 时同样可恢复，不得将有效恢复误当成工程负时间而拒绝。最小时长、source handle、collision 与 locked 边界不变。`Ctrl`+边缘的显式 ripple/roll（`TE-REQ-057`）保持独立，显式高级 trim 不再额外叠加磁性位移。磁性关闭时按 `TE-REQ-057` 精确 trim。
 - `TE-REQ-106`（与显式编辑的关系）：显式 Insert（`TE-REQ-053`）与 Source/Record 三点四点编辑的 ripple 语义不因磁性关闭而改变；Overwrite 不位移、不受磁性影响。一次用户操作只执行一次位移规则，不得把磁性位移与既有 ripple 位移重复执行。
 - `TE-REQ-107`（原子性与拒绝）：每个磁性操作是一个 `ProjectSession` 事务、一个 history entry；任一参与 Clip/Track 的 locked、link 完整性、source handle、collision、越界或 stale 导致整个操作结构化拒绝，Project/history/revision/dirty/selection/playhead 零副作用。linked A/V 任一成员失败即整体失败。不支持的组合（非连续多选、混合轨多选、非主轨成员混入磁性 Delete/换序）明确拒绝，不部分提交。
 - `TE-REQ-108`（呈现与入口）：主轨道轨头必须有明确“主轨”标识；磁性开关位于主轨轨头区域、开启时高亮、hover 说明用途，且不与名称、`⋮` 菜单、lock/mute/solo 等控件重叠。`⋮` 菜单提供“设为主轨道”与“取消主轨道”。这些反馈只消费 owner 投影，不拥有第二套磁性算法或 Project。

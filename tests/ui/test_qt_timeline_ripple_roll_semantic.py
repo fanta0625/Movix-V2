@@ -182,6 +182,13 @@ def _open(window: object, application: object, path: Path):
         description="rendered tracks to appear",
         observe=timeline.visible_track_count,
     )
+    if timeline.root._input_envelope().viewport.horizontal_scale != Fraction(1, 1):
+        timeline.root._propose_horizontal_scale(Fraction(1, 1))
+        workspace.wait_for(
+            lambda: timeline.root._input_envelope().viewport.horizontal_scale == Fraction(1, 1),
+            description="1x horizontal scale",
+            timeout_ms=5_000,
+        )
     return workspace, timeline, _current_session(window)
 
 

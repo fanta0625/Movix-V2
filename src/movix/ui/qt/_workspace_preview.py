@@ -417,7 +417,9 @@ class _WorkspacePreviewRuntime(QObject):
                 video_time=aligned,
             )
             self._panel.set_av_preview_state(self._blocked_state)
-            return self.observe_preview()
+            observation = self.observe_preview()
+            self._observation_callback(observation)
+            return observation
 
         if self._coordinator is not None and self._controller is not None:
             self._controller.display_state(self._coordinator.seek(at))
@@ -513,10 +515,10 @@ class _WorkspacePreviewRuntime(QObject):
         return self._seek(target)
 
     def _current_position(self) -> Time:
-        if self._coordinator is not None:
-            return self._coordinator.state.position
         if self._blocked_state is not None:
             return self._blocked_state.position
+        if self._coordinator is not None:
+            return self._coordinator.state.position
         return Time.zero()
 
     def start_scrub(self) -> None:
@@ -739,7 +741,8 @@ class _WorkspacePreviewRuntime(QObject):
         if not self._is_current_admission(admission):
             return
         self._blocked_state = _blocked_preview_state(
-            ("media_observation_pending", "Waiting for media observation")
+            ("media_observation_pending", "Waiting for media observation"),
+            position=self._current_position(),
         )
         self._panel.set_av_preview_state(self._blocked_state)
         if not self._is_current_admission(admission):
@@ -1075,8 +1078,12 @@ class _WorkspacePreviewRuntime(QObject):
         self._active_admission = None
 
     def _set_blocked(self, code: str, message: str) -> None:
+        current_pos = self._current_position()
         self._release_stack()
-        self._blocked_state = _blocked_preview_state((code, message))
+        self._blocked_state = _blocked_preview_state(
+            (code, message),
+            position=current_pos,
+        )
         self._panel.set_av_preview_state(self._blocked_state)
         self._observation_callback(self.observe_preview())
 
@@ -1111,10 +1118,16 @@ class _WorkspacePreviewRuntime(QObject):
             self._start_stack(program)
             return
 
+        target_position = (
+            self._blocked_state.position
+            if self._blocked_state is not None
+            else self._coordinator.state.position
+        )
         self._blocked_state = None
         self._configure_program(program)
         state = self._coordinator._complete_refresh(
             program,
+            position=target_position,
             requested_playing=(
                 False if not self._is_foreground else None
             ),
@@ -1203,12 +1216,18 @@ class _WorkspacePreviewRuntime(QObject):
                 audio_device = QtAudioDeviceAdapter(self._owner)
             except PlaybackPortFailure as error:
                 startup_audio_error = error
+        target_position = (
+            self._blocked_state.position
+            if self._blocked_state is not None
+            else Time.zero()
+        )
         coordinator = AVPreviewCoordinator(
             program=program,
             clock=MonotonicPlaybackClock(),
             audio_device=audio_device,
             audio_decoder=audio_decoder,
             video_decoder=video_decoder,
+            initial_position=target_position,
         )
         coordinator._set_playback_failure_observer(
             self._observe_preview_playback_failure
@@ -1357,11 +1376,11 @@ class _WorkspacePreviewRuntime(QObject):
 
     @property
     def _state(self) -> AVPreviewState:
+        if self._blocked_state is not None:
+            return self._blocked_state
         if self._coordinator is not None:
             return self._coordinator.state
-        if self._blocked_state is None:
-            raise RuntimeError("Preview runtime has no state")
-        return self._blocked_state
+        raise RuntimeError("Preview runtime has no state")
 
 
 __all__: list[str] = []
@@ -1461,13 +1480,18 @@ def _preflight_error(result: object) -> tuple[str, str]:
     return code, message
 
 
-def _blocked_preview_state(error: tuple[str, str]) -> AVPreviewState:
+def _blocked_preview_state(
+    error: tuple[str, str],
+    *,
+    position: Time | None = None,
+) -> AVPreviewState:
     code, message = error
+    pos = Time.zero() if position is None else position
     return AVPreviewState(
         generation=0,
         device_epoch=0,
-        position=Time.zero(),
-        video_time=Time.zero(),
+        position=pos,
+        video_time=pos,
         requested_playing=False,
         playback_status=PlaybackStatus.ERROR,
         visual_status=VisualStatus.ERROR,

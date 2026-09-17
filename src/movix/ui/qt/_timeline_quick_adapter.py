@@ -168,7 +168,7 @@ _EDGE_LANE_WIDTH: Final[Fraction] = Fraction(14, 1)
 _EDGE_GRIP_WIDTH: Final[Fraction] = Fraction(4, 1)
 _EDGE_GRIP_HEIGHT: Final[Fraction] = Fraction(30, 1)
 _HIT_TIE_EPSILON: Final[Fraction] = Fraction(1, 10_000_000)
-_MIN_HORIZONTAL_SCALE: Final[Fraction] = Fraction(1, 2)
+_MIN_HORIZONTAL_SCALE: Final[Fraction] = Fraction(1, 100)
 _MAX_HORIZONTAL_SCALE: Final[Fraction] = Fraction(16, 1)
 _FIT_PADDING: Final[Fraction] = Fraction(32, 1)
 _TIMELINE_GUTTER_WIDTH: Final[Fraction] = Fraction(
@@ -641,6 +641,7 @@ class _TimelineQuickAdapter(QWidget):
         self._snap_feedback: _TimelineSnapProposal | None = None
         self._resume_viewport_sync_pending = False
         self._initial_framing_pending = True
+        self._default_viewport_initialized = False
         self._last_pointer_window_x: Fraction | None = None
         self._navigation_tail_high_water: Fraction | None = None
         self._pending_navigation_tail_high_water: tuple[
@@ -4312,6 +4313,18 @@ class _TimelineQuickAdapter(QWidget):
             self._viewport_schedule_key = None
         return layout
 
+    def _calculate_default_horizontal_scale(
+        self,
+        usable_width: Fraction,
+        pixels_per_second: int,
+    ) -> Fraction:
+        span_seconds = Fraction(300, 1)
+        raw_scale = usable_width / (Fraction(pixels_per_second) * span_seconds)
+        return min(
+            _MAX_HORIZONTAL_SCALE,
+            max(_MIN_HORIZONTAL_SCALE, raw_scale),
+        )
+
     def _scrollbar_layout_needs_proposal(
         self,
         envelope: _TimelineRenderEnvelope,
@@ -4328,8 +4341,17 @@ class _TimelineQuickAdapter(QWidget):
                 layout.vertical_max_offset,
             ),
         )
+        needs_default_scale = (
+            not self._default_viewport_initialized
+            and (
+                Fraction(layout.inner_width)
+                - _TIMELINE_GUTTER_WIDTH
+                - 2 * self._viewport_framing_inset(envelope)
+            ) > 100
+        )
         return (
-            envelope.viewport.framing_inset_x
+            needs_default_scale
+            or envelope.viewport.framing_inset_x
             != self._viewport_framing_inset(envelope)
             or envelope.viewport.logical_viewport_size != expected_size
             or envelope.viewport.offset != clamped_offset
@@ -4691,6 +4713,11 @@ class _TimelineQuickAdapter(QWidget):
             projection._pixels_per_second
         )
 
+    def reset_navigation_tail_high_water(self) -> None:
+        """Reset the navigation tail high-water when project content shrinks."""
+        self._navigation_tail_high_water = None
+        self._pending_navigation_tail_high_water = None
+
     def _navigation_end_scene_x(self) -> Fraction:
         projection = self._render_owner.projection
         if projection is None:
@@ -4840,7 +4867,21 @@ class _TimelineQuickAdapter(QWidget):
             envelope,
             schedule_proposal=False,
         )
+        scale = None
+        if not self._default_viewport_initialized:
+            usable_width = (
+                Fraction(layout.inner_width)
+                - _TIMELINE_GUTTER_WIDTH
+                - 2 * self._viewport_framing_inset(envelope)
+            )
+            projection = self._render_owner.projection
+            pps = 100 if projection is None else projection._pixels_per_second
+            if usable_width > 100:
+                scale = self._calculate_default_horizontal_scale(usable_width, pps)
+                self._default_viewport_initialized = True
+
         payload = self._viewport_payload_from_qt(
+            horizontal_scale=scale,
             logical_viewport_size=(
                 Fraction(layout.inner_width),
                 Fraction(layout.inner_height),

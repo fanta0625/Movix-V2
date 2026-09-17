@@ -101,11 +101,16 @@ class AVPreviewCoordinator:
         audio_decoder: AudioDecoderPort | None = None,
         video_decoder: VideoDecoderPort | None = None,
         tuning: AVPlaybackTuning = AVPlaybackTuning(),
+        initial_position: Time = Time.zero(),
     ) -> None:
         if not isinstance(clock.now, Time):
             raise TypeError("clock.now must be a Time")
         if not isinstance(tuning, AVPlaybackTuning):
             raise TypeError("tuning must be an AVPlaybackTuning")
+        if not isinstance(initial_position, Time):
+            raise TypeError("initial_position must be a Time")
+        if initial_position < Time.zero():
+            raise ValueError("initial_position must not be negative")
         self._program_projection = _ProgramPreviewProjection(program)
         self._project_id = self._program_projection.project_id
         self._timeline_id = self._program_projection.timeline_id
@@ -136,8 +141,11 @@ class AVPreviewCoordinator:
         self._monotonic_position_anchor = Time.zero()
         self._visual_lag_anchor: Time | None = None
         self._hard_exceeded_since: Time | None = None
+        aligned = _align_to_edit_rate(initial_position, self.edit_rate)
+        if aligned >= self.duration:
+            aligned = self.duration
         self._state = self._new_generation(
-            position=Time.zero(),
+            position=aligned,
             requested_playing=False,
             reset_device=False,
         )
@@ -415,6 +423,7 @@ class AVPreviewCoordinator:
         self,
         program: ProgramEvaluationSuccess,
         *,
+        position: Time | None = None,
         requested_playing: bool | None = None,
     ) -> AVPreviewState:
         """Bind freshly admitted Program and complete refresh with final generation."""
@@ -438,8 +447,9 @@ class AVPreviewCoordinator:
             # Explicit pause / foreground loss during refresh also revokes queued retry
             execute_queued_retry = False
 
+        target_pos = self._state.position if position is None else position
         return self._new_generation(
-            position=self._state.position,
+            position=target_pos,
             requested_playing=requested_playing,
             reset_device=self._device_epoch > 0,
             clear_error=execute_queued_retry,

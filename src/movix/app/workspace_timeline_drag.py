@@ -401,6 +401,19 @@ class _WorkspaceTimelineDragOwner:
         )
         if move_plan is None:
             return None
+        if (
+            correlation.magnetic_enabled
+            and correlation.main_video_track_id is not None
+            and move_plan.primary_track_id == correlation.main_video_track_id
+            and ripple_trim_bounds is not None
+        ):
+            trim_bounds = _TimelineTrimBounds(
+                clip_id=ripple_trim_bounds.clip_id,
+                start_min=ripple_trim_bounds.start_min,
+                start_max=ripple_trim_bounds.start_max,
+                end_min=ripple_trim_bounds.end_min,
+                end_max=ripple_trim_bounds.end_max,
+            )
         return _WorkspaceTimelineDragBinding(
             router=self._router,
             correlation=correlation,

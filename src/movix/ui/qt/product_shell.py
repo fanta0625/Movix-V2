@@ -119,6 +119,7 @@ from movix.core import (
     FrameRate,
     MarkerColor,
     Time,
+    TimeRange,
     TrackKind,
     VideoStream,
 )
@@ -433,6 +434,7 @@ class _TabRuntime:
     # the main Track content EOS. It is never persisted and never a Project,
     # history, dirty or revision change.
     sequential_append_main_track_id: str | None = None
+    last_content_end: Time | None = None
 
 
 @dataclass(slots=True)
@@ -1869,6 +1871,9 @@ class WorkspaceWindow(QMainWindow):
                         runtime_generation=tab.runtime_generation,
                     )
                     project = self._project_for_tab(tab)
+                    old_end = runtime.last_content_end
+                    new_end = project.timeline.duration
+                    runtime.last_content_end = new_end
                     if runtime.media_panel_runtime is not None:
                         runtime.media_panel_runtime.refresh_project(
                             project,
@@ -1889,12 +1894,37 @@ class WorkspaceWindow(QMainWindow):
                             tab.path,
                             tab.project_revision,
                         )
+                    playhead_clamped = False
+                    if old_end is not None and new_end < old_end:
+                        target = self._target_for_tab(tab)
+                        tab_proj = self._command_router._projection.tab_projection(target)
+                        current_playhead = (
+                            Time.zero()
+                            if tab_proj is None
+                            else tab_proj.playhead
+                        )
+                        if current_playhead > new_end:
+                            playhead_clamped = True
+                            if runtime.preview_runtime is not None:
+                                observation = runtime.preview_runtime._seek(new_end)
+                                self._command_router.update_interaction(
+                                    target=target,
+                                    playhead=observation.video_time,
+                                )
+                                self._command_router.publish_preview_observation(observation)
+                        runtime.timeline.reset_navigation_tail_high_water()
                     if self._publish_timeline_render(
                         runtime,
                         tab,
                         view_model=view_model,
                     ):
                         runtime.project_revision = tab.project_revision
+                        if playhead_clamped:
+                            edit_rate = project.sequence.program_settings.edit_rate
+                            one_frame = Time.frames(1, edit_rate)
+                            runtime.timeline.ensure_time_range_visible(
+                                TimeRange(new_end, one_frame)
+                            )
                         if runtime.timeline_resource_runtime is not None:
                             runtime.timeline_resource_runtime.refresh_project(
                                 project,
@@ -2156,6 +2186,7 @@ class WorkspaceWindow(QMainWindow):
             source_panel=source_panel,
             source_runtime=source_runtime,
             playback_arbiter=playback_arbiter,
+            last_content_end=project.timeline.duration,
         )
         media_panel_runtime.panel.asset_activated.connect(
             lambda asset_id, owned_runtime=runtime: self._open_source_monitor(

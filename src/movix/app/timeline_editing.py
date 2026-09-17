@@ -687,22 +687,22 @@ class TimelineEditCoordinator:
         current_end = item.timeline_range.end
         edit_rate = project.sequence.program_settings.edit_rate
         frame_duration = edit_rate.frame_duration
-        start_min = Time.zero()
+        start_min: Time | None = None
         end_max: Time | None = None
         try:
             for track, member, item_index in members:
                 if not isinstance(member, MediaClip):
                     continue
-                start_min = max(
-                    start_min,
-                    current_start - member.source_range.start,
-                )
+                candidate = current_start - member.source_range.start
+                start_min = candidate if start_min is None else max(start_min, candidate)
                 stream = project.get_asset(member.asset_id).get_stream(member.stream_id)
                 if stream.duration is not None:
                     candidate = current_end + (stream.duration - member.source_range.end)
                     end_max = candidate if end_max is None else min(end_max, candidate)
         except CoreError:
             return None
+        if start_min is None:
+            start_min = current_start
         start_min = _ceil_to_frame(start_min, edit_rate)
         end_max = None if end_max is None else _floor_to_frame(end_max, edit_rate)
         # Determine participating shift tracks (sync-locked, non-locked, non-primary)

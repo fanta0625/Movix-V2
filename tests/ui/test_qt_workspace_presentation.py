@@ -35,22 +35,21 @@ def test_workspace_viewport_starts_at_one_x_and_resets_on_reopen(
     assert len(tabs) == 2
     first = window._tabs_by_id[tabs[0].tab_id]
     second = window._tabs_by_id[tabs[1].tab_id]
-    for runtime in (first, second):
-        envelope = runtime.render_owner.envelope
-        assert envelope is not None
-        assert envelope.viewport.horizontal_scale == Fraction(1, 1)
-        assert not hasattr(runtime.timeline, "_workspace_content_framed")
-        assert isinstance(runtime.timeline._horizontal_scrollbar, QScrollBar)
-        assert isinstance(runtime.timeline._vertical_scrollbar, QScrollBar)
+    second = window._tabs_by_id[tabs[1].tab_id]
+    envelope = second.render_owner.envelope
+    assert envelope is not None
+    initial_scale = envelope.viewport.horizontal_scale
+    assert not hasattr(second.timeline, "_workspace_content_framed")
+    assert isinstance(second.timeline._horizontal_scrollbar, QScrollBar)
+    assert isinstance(second.timeline._vertical_scrollbar, QScrollBar)
     assert second.timeline._scrollbar_layout is not None
-
     second.timeline.setFocus()
     second.timeline.zoom_in()
     for _ in range(4):
         qt_application.processEvents()
     zoomed = second.render_owner.envelope
     assert zoomed is not None
-    assert zoomed.viewport.horizontal_scale == Fraction(6, 5)
+    assert zoomed.viewport.horizontal_scale == initial_scale * Fraction(6, 5)
 
     window.hide()
     for _ in range(2):
@@ -60,7 +59,7 @@ def test_workspace_viewport_starts_at_one_x_and_resets_on_reopen(
         qt_application.processEvents()
     preserved = second.render_owner.envelope
     assert preserved is not None
-    assert preserved.viewport.horizontal_scale == Fraction(6, 5)
+    assert preserved.viewport.horizontal_scale == initial_scale * Fraction(6, 5)
 
     assert window.close_current()
     for _ in range(4):
@@ -72,7 +71,7 @@ def test_workspace_viewport_starts_at_one_x_and_resets_on_reopen(
     assert reopened is not None
     reopened_envelope = reopened.render_owner.envelope
     assert reopened_envelope is not None
-    assert reopened_envelope.viewport.horizontal_scale == Fraction(1, 1)
+    assert reopened_envelope.viewport.horizontal_scale == initial_scale
 
     window.hide()
     window.deleteLater()

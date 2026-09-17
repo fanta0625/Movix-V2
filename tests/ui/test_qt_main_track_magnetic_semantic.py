@@ -265,6 +265,14 @@ def _open(
     # Wait for an explicit quiescent render before any gesture, so the first
     # press is never cancelled by a late render generation.
     _wait_for_render_ready(workspace, timeline)
+    if timeline.root._input_envelope().viewport.horizontal_scale != Fraction(1, 1):
+        timeline.root._propose_horizontal_scale(Fraction(1, 1))
+        workspace.wait_for(
+            lambda: timeline.root._input_envelope().viewport.horizontal_scale == Fraction(1, 1),
+            description="1x horizontal scale",
+            timeout_ms=5_000,
+        )
+        _wait_for_render_ready(workspace, timeline)
     return workspace
 
 

@@ -1265,17 +1265,102 @@ def test_seek_uses_nearest_edit_frame_and_negative_seek_is_structured_error() ->
     assert invalid.error.code == "invalid_time"
 
 
-def _linked_harness(*, duration: Time = Time.seconds(4)) -> _Harness:
+def test_initial_position_defaults_to_zero() -> None:
+    harness = _linked_harness()
+    assert harness.coordinator.state.position == Time.zero()
+    assert harness.coordinator.state.playback_status is PlaybackStatus.PAUSED
+
+
+def test_initial_position_requests_target_directly_without_initial_zero() -> None:
+    target = Time.seconds(2)
+    harness = _linked_harness(initial_position=target)
+
+    # State starts directly at the target position
+    assert harness.coordinator.state.position == target
+    assert harness.coordinator.state.video_time == target
+    assert harness.coordinator.state.playback_status is PlaybackStatus.PAUSED
+
+    # The first video decode request must be for target (2s), NEVER 0s!
+    request = harness.video_decoder.pending_request
+    assert request is not None
+    assert request.timeline_time == target
+    assert len(harness.video_decoder.requests) == 1
+    assert harness.video_decoder.requests[0].timeline_time == target
+
+
+def test_initial_position_rejects_negative_and_type_error() -> None:
+    clock = FakePlaybackClock()
+    scenario = make_linked_av_scenario(source_rate=None, video_bound=True, audio_bound=True)
+    program = evaluate_full_program(
+        scenario.project,
+        correlation=ProgramInputCorrelation(
+            "session-preview-test",
+            scenario.project.id,
+            scenario.project.sequence.id,
+            scenario.timeline.id,
+            0,
+            create_project_semantic_snapshot(scenario.project),
+        ),
+    )
+    assert isinstance(program, ProgramEvaluationSuccess)
+
+    with pytest.raises(ValueError, match="initial_position must not be negative"):
+        AVPreviewCoordinator(
+            program=program,
+            clock=clock,
+            initial_position=Time(-1, 1),
+        )
+
+    with pytest.raises(TypeError, match="initial_position must be a Time"):
+        AVPreviewCoordinator(
+            program=program,
+            clock=clock,
+            initial_position=1.5,  # type: ignore[arg-type]
+        )
+
+
+def test_initial_position_aligns_to_edit_rate() -> None:
+    # 25fps sequence: Time(3, 100) (0.03s) aligns to frame 1 (0.04s, Time(1, 25))
+    harness = _linked_harness(initial_position=Time(3, 100))
+    assert harness.coordinator.state.position == Time(1, 25)
+    assert harness.coordinator.state.video_time == Time(1, 25)
+
+
+def test_initial_position_at_or_beyond_eos_is_clamped_and_ended() -> None:
+    # 4s duration: target >= 4s clamps to 4s and enters ENDED + OUTSIDE
+    harness_eos = _linked_harness(duration=Time.seconds(4), initial_position=Time.seconds(4))
+    assert harness_eos.coordinator.state.position == Time.seconds(4)
+    assert harness_eos.coordinator.state.playback_status is PlaybackStatus.ENDED
+    assert harness_eos.coordinator.state.visual_status is VisualStatus.OUTSIDE
+    assert harness_eos.video_decoder.pending_request is None
+
+    harness_beyond = _linked_harness(duration=Time.seconds(4), initial_position=Time.seconds(10))
+    assert harness_beyond.coordinator.state.position == Time.seconds(4)
+    assert harness_beyond.coordinator.state.playback_status is PlaybackStatus.ENDED
+    assert harness_beyond.coordinator.state.visual_status is VisualStatus.OUTSIDE
+    assert harness_beyond.video_decoder.pending_request is None
+
+
+def _linked_harness(
+    *,
+    duration: Time = Time.seconds(4),
+    initial_position: Time = Time.zero(),
+) -> _Harness:
     scenario = make_linked_av_scenario(
         source_rate=None,
         video_bound=True,
         audio_bound=True,
         duration=duration,
     )
-    return _harness(scenario.project, scenario.timeline.id)
+    return _harness(scenario.project, scenario.timeline.id, initial_position=initial_position)
 
 
-def _harness(project, timeline_id: str) -> _Harness:
+def _harness(
+    project,
+    timeline_id: str,
+    *,
+    initial_position: Time = Time.zero(),
+) -> _Harness:
     clock = FakePlaybackClock()
     device = FakeAudioDevice()
     audio_decoder = FakeAudioDecoder()
@@ -1298,6 +1383,7 @@ def _harness(project, timeline_id: str) -> _Harness:
         audio_device=device,
         audio_decoder=audio_decoder,
         video_decoder=video_decoder,
+        initial_position=initial_position,
     )
     return _Harness(
         coordinator=coordinator,

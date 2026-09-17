@@ -151,6 +151,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [2026-09-25 连续 Import 可见性、空 Timeline 自由预览与拖放落卡](../test/人工smoke/2026-09-25-media-import-drop-visibility.md) | New → 连续 Import A/B → 空 Timeline 自由预览/落卡 → 多轨切换 → Undo/Redo/Save-Reopen 与 DPI 的正式 Windows 物理 console 验收 |
 | [2026-09-26 删除后清空轨道与空 Timeline 主轨顺序追加](../test/人工smoke/2026-09-26-clear-tracks-sequential-append.md) | 空 Timeline 首个素材从 0 秒、后续顺序追加到主轨 EOS、显式副轨放置与“删除最后一个 Clip 后清空全部轨道/主轨身份”的正式 Windows 物理 console 验收 |
 | [2026-09-28 Timeline Video Clip filmstrip](../test/人工smoke/2026-09-28-timeline-filmstrip.md) | Timeline 可见 Video/linked Clip 真实连续画面、zoom/scroll 重采样、遮挡/编辑/revision/切标签、缓存驻留与 Preview/Export 竞争的正式 Windows 物理 console 验收 |
+| [2026-09-28 Timeline 编辑与视野体验修复](../test/人工smoke/2026-09-28-timeline-editing-viewport-ux.md) | 主轨左拉手恢复、内容缩短后收缩导航范围/修正播放头、默认约5分钟视野与连续播放头线的正式 Windows 物理 console 验收 |
 
 ### 外部参考快照
 

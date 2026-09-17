@@ -205,6 +205,7 @@ def _dispose(window: object, application: object) -> None:
 
 
 def _open_workspace(qt_application: object, project_path: Path):
+    from fractions import Fraction
     from movix.ui.qt import WorkspaceWindow
     from tests.ui.support import WorkspaceDriver
 
@@ -218,6 +219,13 @@ def _open_workspace(qt_application: object, project_path: Path):
         lambda: timeline.visible_track_count() >= 1,
         description="rendered tracks to appear",
     )
+    if timeline.root._input_envelope().viewport.horizontal_scale != Fraction(1, 1):
+        timeline.root._propose_horizontal_scale(Fraction(1, 1))
+        driver.wait_for(
+            lambda: timeline.root._input_envelope().viewport.horizontal_scale == Fraction(1, 1),
+            description="1x horizontal scale",
+            timeout_ms=5_000,
+        )
     return window, driver, timeline
 
 

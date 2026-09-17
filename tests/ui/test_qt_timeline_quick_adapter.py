@@ -604,7 +604,10 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
     )
     assert body_divider.parent() is body_viewport
     assert playhead_handle.parent() is ruler_layer
-    assert playhead_line.parent() is scene
+    assert playhead_line.parent() is root.findChild(
+        QObject,
+        "timelinePlayheadBodyOverlay",
+    )
 
     assert len(envelope.snapshot.tracks) == 1
     track = envelope.snapshot.tracks[0]
@@ -3722,11 +3725,14 @@ def test_qquickview_leaf_keeps_playhead_geometry_logical_across_zoom_and_fit(
         )
         assert root.property("renderedViewportFramingInsetX") == 32.0
         assert root.property("renderedViewportDpr") == 2.0
-        assert line.x() == pytest.approx(mapped_x)
+        overlay = root.findChild(QObject, "timelinePlayheadBodyOverlay")
+        body_viewport = root.findChild(QObject, "timelineBodyViewport")
+        assert overlay is not None
+        assert body_viewport is not None
+        assert line.parent() is overlay
+        assert overlay.x() + line.x() == pytest.approx(expected_window_x)
         assert line.width() == pytest.approx(2.0)
-        assert line.height() == pytest.approx(
-            float(envelope.snapshot.playhead.line_geometry.height)
-        )
+        assert line.height() == pytest.approx(float(body_viewport.height()))
         assert handle.width() == pytest.approx(12.0)
         assert handle.height() == pytest.approx(12.0)
         assert handle.parent() is ruler_layer
@@ -3737,7 +3743,6 @@ def test_qquickview_leaf_keeps_playhead_geometry_logical_across_zoom_and_fit(
         assert handle.x() + handle.width() <= ruler_layer.width()
         assert scene.x() == pytest.approx(parent_x)
         assert ruler_content.x() == pytest.approx(parent_x)
-        assert scene.x() + line.x() == pytest.approx(expected_window_x)
     finally:
         adapter.close()
         _process_events(qt_application)
@@ -3816,9 +3821,11 @@ def test_qquickview_playhead_handle_stays_complete_at_viewport_edges(
         assert handle.height() == pytest.approx(12.0)
         assert handle.x() >= 0
         assert handle.x() + handle.width() <= ruler_layer.width()
+        overlay = root.findChild(QObject, "timelinePlayheadBodyOverlay")
+        assert overlay is not None
         assert handle.x() + handle.width() / 2 == pytest.approx(expected_x)
-        assert scene.x() + line.x() == pytest.approx(expected_x)
-        assert line.parent() is scene
+        assert overlay.x() + line.x() == pytest.approx(expected_x)
+        assert line.parent() is overlay
     finally:
         adapter.close()
         _process_events(qt_application)
@@ -3977,8 +3984,8 @@ def test_qquickview_adapter_fit_selection_sequence_and_manual_bounds(
         == TIMELINE_GUTTER_WIDTH + 32 + body_width
     )
 
-    assert adapter._resolve_manual_scale(Fraction(1, 4)) == (
-        Fraction(1, 2),
+    assert adapter._resolve_manual_scale(Fraction(1, 200)) == (
+        Fraction(1, 100),
         "Timeline zoom minimum",
     )
     assert adapter._resolve_manual_scale(Fraction(32)) == (
@@ -4112,7 +4119,7 @@ def test_qquickview_adapter_route_two_manual_zoom_returns_inward_and_rejects_out
     assert adapter._set_render_envelope(envelope)
 
     pixels_per_second = Fraction(owner.projection._pixels_per_second)
-    fit_end = Fraction(2000) if outside_side == "low" else Fraction(10)
+    fit_end = Fraction(100_000) if outside_side == "low" else Fraction(10)
     if outside_side == "low":
         adapter._navigation_tail_high_water = fit_end / pixels_per_second
     fit_payload = adapter._fit_payload(start=Fraction(0), end=fit_end)

@@ -783,6 +783,25 @@ Item {
             }
 
             Rectangle {
+                objectName: "timelinePlayheadRulerStem"
+                x: {
+                    var exactX = root.timelineGutterWidth
+                        + root.projection.viewport.framingInsetX
+                        - root.projection.viewport.scrollX
+                        + root.projection.playhead.line.x * root.projection.viewport.scaleX
+                    return exactX
+                }
+                y: root.projection.playhead.handle.height
+                width: Math.max(1, root.projection.playhead.line.width)
+                height: Math.max(
+                    0,
+                    root.projection.ruler.geometry.height - root.projection.playhead.handle.height
+                )
+                color: root.themeColor(root.projection.playhead.themeToken)
+                z: root.projection.playhead.layerZ + 3
+            }
+
+            Rectangle {
                 objectName: "timelineRulerGutterDivider"
                 x: root.timelineGutterWidth
                 y: 0
@@ -1240,16 +1259,6 @@ Item {
                 }
             }
 
-            Rectangle {
-                objectName: "timelinePlayheadLine"
-                x: root.projection.playhead.line.x * root.projection.viewport.scaleX
-                y: root.projection.playhead.line.y
-                    - root.projection.ruler.geometry.height
-                width: Math.max(1, root.projection.playhead.line.width)
-                height: root.projection.playhead.line.height
-                color: root.themeColor(root.projection.playhead.themeToken)
-                z: root.projection.playhead.layerZ
-            }
 
             Rectangle {
                 visible: root.rejectionVisual.visualKey !== undefined
@@ -1296,6 +1305,29 @@ Item {
             }
 
         }
+
+            Item {
+                id: playheadBodyOverlay
+                objectName: "timelinePlayheadBodyOverlay"
+                x: root.timelineGutterWidth
+                y: 0
+                width: Math.max(0, parent.width - root.timelineGutterWidth)
+                height: parent.height
+                clip: true
+                z: 60
+
+                Rectangle {
+                    objectName: "timelinePlayheadLine"
+                    x: root.projection.viewport.framingInsetX
+                        - root.projection.viewport.scrollX
+                        + root.projection.playhead.line.x * root.projection.viewport.scaleX
+                    y: 0
+                    width: Math.max(1, root.projection.playhead.line.width)
+                    height: parent.height
+                    color: root.themeColor(root.projection.playhead.themeToken)
+                    z: root.projection.playhead.layerZ
+                }
+            }
 
             Item {
                 id: trackHeaderViewport
