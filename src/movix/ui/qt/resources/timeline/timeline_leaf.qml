@@ -53,6 +53,7 @@ Item {
     property var cardVisuals: ({})
     property var cardGeometry: ({})
     property var cardFilmstrip: ({})
+    property var cardWaveform: ({})
     property var cardResources: ({})
     property var selectionVisual: []
     // Per-key delegate creation serials; used to prove that unrelated
@@ -77,6 +78,8 @@ Item {
     property string renderedResourceStatusSummary: resourceStatusSummary()
     property string renderedFilmstripSummary: filmstripSummary()
     property int renderedFilmstripSampleCount: filmstripSampleCount()
+    property string renderedWaveformModeSummary: waveformModeSummary()
+    property int renderedWaveformSampleCount: waveformSampleCount()
     property real renderedViewportScale: projection.viewport.scaleX
     property real renderedViewportScrollX: projection.viewport.scrollX
     property real renderedViewportScrollY: projection.viewport.scrollY
@@ -495,6 +498,47 @@ Item {
         return total
     }
 
+    // Private projection diagnostic: the mode shows whether the card draws the
+    // linked single-sided peak or the independent Audio Clip two-sided
+    // envelope, and how many of its visible cells are honestly ready.
+    function waveformModeSummary() {
+        var values = []
+        var keys = root.cardKeys()
+        for (var i = 0; i < keys.length; i++) {
+            var cardKey = keys[i]
+            var samples = root.cardWaveform[cardKey]
+            if (!samples) continue
+            if (samples.sampleCount <= 0) continue
+            var visual = root.cardVisuals[cardKey] || ({})
+            var twoSided = visual.primaryRole === "audio"
+                && visual.linked !== true
+            var ready = 0
+            var pending = 0
+            var failed = 0
+            for (var j = 0; j < samples.sampleCount; j++) {
+                var summary = samples.rowSummary(j)
+                if (summary.indexOf("ready") === 0) ready += 1
+                else if (summary.indexOf("failed") === 0) failed += 1
+                else pending += 1
+            }
+            values.push(
+                cardKey + ":" + (twoSided ? "double" : "single")
+                + ":" + ready + ":" + pending + ":" + failed
+            )
+        }
+        return values.join("|")
+    }
+
+    function waveformSampleCount() {
+        var total = 0
+        var keys = root.cardKeys()
+        for (var i = 0; i < keys.length; i++) {
+            var samples = root.cardWaveform[keys[i]]
+            if (samples) total += samples.sampleCount
+        }
+        return total
+    }
+
     function cardKeys() {
         if (!root.cardsModel) return []
         var total = root.cardsModel.cardCount
@@ -885,6 +929,8 @@ Item {
                     })
                     readonly property var filmstripSamples:
                         root.cardFilmstrip[cardKey] || null
+                    readonly property var waveformSamples:
+                        root.cardWaveform[cardKey] || null
                     readonly property var resourceSamples:
                         root.cardResources[cardKey] || []
                     objectName: "timelineCard-" + cardKey
@@ -980,6 +1026,128 @@ Item {
                                         ? root.themeColor("error")
                                         : root.themeColor("border")
                                 }
+                            }
+                        }
+                    }
+
+                    // Real peaks only: a linked A/V card draws the
+                    // single-sided peak upward from a bottom-quarter baseline
+                    // (filmstrip stays the full-card background), while an
+                    // independent Audio Clip draws the true two-sided min/max
+                    // envelope around the card midline. Both consume the same
+                    // stored min/max, so unlink/Undo never re-decodes media.
+                    // The baseline (linked silence line) sits one pixel inside
+                    // the clipped card so a genuine zero peak stays visible.
+                    Item {
+                        id: waveformLayer
+                        objectName: "timelineWaveformLayer"
+                        anchors.fill: parent
+                        clip: true
+                        visible: card.waveformSamples !== null
+                            && card.waveformSamples.count() > 0
+                        readonly property bool twoSided:
+                            card.visual.primaryRole === "audio"
+                            && card.visual.linked !== true
+                        readonly property real waveRegionY:
+                            twoSided ? 0 : card.height * 0.75
+                        readonly property real waveRegionHeight: twoSided
+                            ? card.height
+                            : Math.max(4, card.height * 0.25 - 3)
+                        // Keep the linked silence baseline inside the 1-2px card
+                        // border overlay (z 50) so a genuine zero peak stays
+                        // visible instead of being clipped or overdrawn.
+                        readonly property real baselineY: twoSided
+                            ? waveRegionY + waveRegionHeight / 2
+                            : Math.min(
+                                card.height - 2,
+                                waveRegionY + waveRegionHeight
+                            )
+
+                        Rectangle {
+                            objectName: "timelineWaveformMidline"
+                            visible: waveformLayer.twoSided
+                            x: 0
+                            y: waveformLayer.baselineY
+                            width: parent.width
+                            height: 1
+                            color: root.themeColor("waveform")
+                            opacity: 0.5
+                        }
+
+                        Rectangle {
+                            objectName: "timelineWaveformBaseline"
+                            visible: !waveformLayer.twoSided
+                            x: 0
+                            y: waveformLayer.baselineY
+                            width: parent.width
+                            height: 1
+                            color: root.themeColor("waveform")
+                            opacity: 0.5
+                        }
+
+                        Repeater {
+                            objectName: "timelineWaveformSamples"
+                            model: card.waveformSamples
+                            delegate: Rectangle {
+                                required property string sampleKey
+                                required property string sampleState
+                                required property real sampleX
+                                required property real sampleWidth
+                                required property real sampleMin
+                                required property real sampleMax
+                                required property int index
+                                objectName: "timelineWaveformSample"
+                                property real peakAmplitude: Math.min(
+                                    1.0,
+                                    Math.max(
+                                        Math.abs(sampleMin),
+                                        Math.abs(sampleMax)
+                                    )
+                                )
+                                property real lowAmplitude: Math.max(
+                                    -1.0, Math.min(1.0, sampleMin)
+                                )
+                                property real highAmplitude: Math.max(
+                                    -1.0, Math.min(1.0, sampleMax)
+                                )
+                                property real peakHeight: Math.max(
+                                    1,
+                                    peakAmplitude
+                                        * waveformLayer.waveRegionHeight
+                                )
+                                property real twoSidedHeight: Math.max(
+                                    1,
+                                    (highAmplitude - lowAmplitude)
+                                        * waveformLayer.waveRegionHeight / 2
+                                )
+                                x: sampleX * card.cardScale
+                                // Ready cells overlap by one pixel so adjacent
+                                // cells read as one continuous filled envelope;
+                                // a non-ready cell is drawn as a short dotted
+                                // marker instead, never as a silent flat line.
+                                width: sampleState === "ready"
+                                    ? Math.max(1, sampleWidth * card.cardScale + 1)
+                                    : Math.max(2, sampleWidth * card.cardScale - 2)
+                                height: sampleState !== "ready"
+                                    ? 2
+                                    : (waveformLayer.twoSided
+                                        ? twoSidedHeight
+                                        : peakHeight)
+                                y: sampleState !== "ready"
+                                    ? waveformLayer.baselineY - 1
+                                    : (waveformLayer.twoSided
+                                        ? waveformLayer.baselineY
+                                            - highAmplitude
+                                            * waveformLayer.waveRegionHeight / 2
+                                        : waveformLayer.baselineY - peakHeight)
+                                color: sampleState === "failed"
+                                    ? root.themeColor("error")
+                                    : (sampleState === "ready"
+                                        ? root.themeColor("waveform")
+                                        : root.themeColor("text_secondary"))
+                                opacity: sampleState === "ready"
+                                    ? (waveformLayer.twoSided ? 0.9 : 0.7)
+                                    : (sampleState === "failed" ? 0.7 : 0.6)
                             }
                         }
                     }

@@ -361,6 +361,8 @@ owner 给出的边界，不复制 Project、collision、source、lock 或时间�
 - `TE-REQ-122`：Move可在source mapping不变时复用样本，但须在新节目位置正确排列；Trim、Slip、Split等已交付编辑后按新范围重新接受样本，不能把旧请求结果贴到错误Clip或split side。源offset、conform及display transform必须参与正确映射；未来speed/time mapping接入时沿用该要求，本条不新增变速能力。
 - `TE-REQ-123`：快速滚动、缩放、切标签、关闭、媒体变更及Preview/Export竞争期间，派生工作有界，等待/失败/降级可辨，迟到结果不回跳覆盖当前画面；取消和清缓存不阻塞已合法的结构编辑。具体采样密度、尺寸/DPR、批量策略、内存或磁盘缓存范围及预算仍由`TE-REQ-086`所指设计确定，不在此锁定线程数、数据库、provider或固定性能阈值。
 
+音频波形（waveform）用户结果：可见的 linked A/V composite card 在影片带之上以下缘约四分之一高度的连续填充峰值包络叠加显示其 linked Audio member；基线靠近波形区域底部、只向上展开，每个时间桶取 `max(|min|, |max|)`，负向瞬态仍可见。独立 Audio Clip 在其卡片可用区域内以水平中线绘制上下双边包络，分别保留真实 `min`/`max`，不强制镜像对称。两种外观消费同一份底层峰值数据，因此 Unlink 后切换为双边、Undo 后恢复单边，仅呈现方式变化不触发重复媒体解码，也不改变 source mapping、内容或声音。首版使用固定振幅比例，不逐 Clip 自动归一化；真实静音显示平线，`pending`/`offline`/`failed` 不得伪装为静音或 ready。波形使用唯一 Theme owner 的语义 `waveform` token，与底部 V/A 状态标签、selection/hover/rejection 边框及拉手共存，不恢复整卡染色遮罩、不遮挡边框、不改变 card/hit surface/编辑几何。取样网格（精确源采样值 + base bucket 聚合极值 + 逐采样覆盖位图）、声道/振幅政策、artifact identity/缓存与失效由[Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)拥有。
+
 验收场景（正式GUI仍须经`movix`入口验证）：
 
 | 场景 | 操作 | 通过条件 |

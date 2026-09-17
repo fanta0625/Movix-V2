@@ -348,6 +348,114 @@ class _TimelineFilmstripSamplesModel(_TimelineKeyedRows, QAbstractListModel):
         )
 
 
+class _TimelineWaveformSamplesModel(_TimelineKeyedRows, QAbstractListModel):
+    """Incremental waveform peak rows for one opaque card.
+
+    Rows are keyed by the projection's stable ``sample_key``. A pending->ready
+    transition, a geometry change or a peak update only touches the affected
+    roles, so the waveform delegate is never destroyed while the cell is still
+    planned.
+    """
+
+    SampleKeyRole = Qt.ItemDataRole.UserRole + 1
+    StateRole = Qt.ItemDataRole.UserRole + 2
+    XRole = Qt.ItemDataRole.UserRole + 3
+    WidthRole = Qt.ItemDataRole.UserRole + 4
+    MinRole = Qt.ItemDataRole.UserRole + 5
+    MaxRole = Qt.ItemDataRole.UserRole + 6
+
+    readyChanged = Signal()
+    contentChanged = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._rows: list[dict[int, object]] = []
+        self._content_serial = 0
+
+    def _row_store(self) -> list[dict[int, object]]:
+        return self._rows
+
+    def _key_role(self) -> int:
+        return self.SampleKeyRole
+
+    def roleNames(self) -> dict[int, bytes]:
+        return {
+            self.SampleKeyRole: b"sampleKey",
+            self.StateRole: b"sampleState",
+            self.XRole: b"sampleX",
+            self.WidthRole: b"sampleWidth",
+            self.MinRole: b"sampleMin",
+            self.MaxRole: b"sampleMax",
+        }
+
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        if parent.isValid():
+            return 0
+        return len(self._rows)
+
+    def data(self, index: QModelIndex, role: int = 0) -> object:
+        if not index.isValid() or not 0 <= index.row() < len(self._rows):
+            return None
+        return self._rows[index.row()].get(role)
+
+    def _has_ready(self) -> bool:
+        return any(row.get(self.StateRole) == "ready" for row in self._rows)
+
+    def _sample_count(self) -> int:
+        return len(self._rows)
+
+    def _content_serial_value(self) -> int:
+        return self._content_serial
+
+    hasReady = Property(bool, _has_ready, notify=readyChanged)
+    sampleCount = Property(int, _sample_count, notify=contentChanged)
+    contentSerial = Property(
+        int, _content_serial_value, notify=contentChanged
+    )
+
+    def set_samples(self, samples: object) -> None:
+        current = [
+            {
+                self.SampleKeyRole: str(sample.get("sampleKey", "")),
+                self.StateRole: str(sample.get("state", "pending")),
+                self.XRole: float(sample.get("x", 0.0)),
+                self.WidthRole: float(sample.get("width", 0.0)),
+                self.MinRole: float(sample.get("minimum", 0.0)),
+                self.MaxRole: float(sample.get("maximum", 0.0)),
+            }
+            for sample in samples
+        ]
+        if current == self._rows:
+            return
+        had_ready = self._has_ready()
+        self._content_serial += 1
+        self.apply_keyed_rows(current)
+        self.contentChanged.emit()
+        if self._has_ready() != had_ready:
+            self.readyChanged.emit()
+
+    @Slot(int, result=str)
+    def sampleKey(self, row: int) -> str:
+        if not 0 <= row < len(self._rows):
+            return ""
+        return str(self._rows[row].get(self.SampleKeyRole, ""))
+
+    @Slot(result=int)
+    def count(self) -> int:
+        return len(self._rows)
+
+    @Slot(int, result=str)
+    def rowSummary(self, row: int) -> str:
+        if not 0 <= row < len(self._rows):
+            return ""
+        entry = self._rows[row]
+        return "{}:{}:{}".format(
+            entry.get(self.StateRole, ""),
+            _format_number(entry.get(self.MinRole)),
+            _format_number(entry.get(self.MaxRole)),
+        )
+
+
 def _format_number(value: object) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))

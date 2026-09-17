@@ -101,6 +101,17 @@ _TIMELINE_FILMSTRIP_SAMPLE_STATES: Final[frozenset[str]] = frozenset(
     {"pending", "ready", "failed"}
 )
 
+# Waveform peaks are sampled on a fixed source-sample grid in ``movix.media``
+# and only re-aggregated to the screen here. One waveform cell is a small fixed
+# number of screen pixels, so the aggregation window (and therefore the
+# visible detail) follows zoom; the sample key stays anchored to the absolute
+# source grid so scroll, move and trim reuse already accepted peaks.
+_WAVEFORM_CELL_SCREEN_PX: Final[int] = 3
+_WAVEFORM_MAX_CELLS_PER_CARD: Final[int] = 1024
+_TIMELINE_WAVEFORM_SAMPLE_STATES: Final[frozenset[str]] = frozenset(
+    {"pending", "ready", "failed"}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _PixelGeometry:
@@ -382,6 +393,129 @@ class _TimelineFilmstripPlan:
     sample_width_pixels: int
     sample_height_pixels: int
     cells: tuple[_TimelineFilmstripCell, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineWaveformSample:
+    """Leaf-safe waveform cell with true per-window min/max and geometry.
+
+    The same stored min/max serves both card appearances: a linked A/V card
+    draws the single-sided peak ``max(|minimum|, |maximum|)`` upward from its
+    baseline, while an independent Audio Clip draws the two-sided envelope
+    between ``minimum`` and ``maximum``. Only the drawing rule differs, so
+    switching appearance (unlink/Undo) never re-decodes media.
+    """
+
+    state: str
+    local_x: Fraction
+    local_width: Fraction
+    minimum: float
+    maximum: float
+    sample_key: str
+
+    def __post_init__(self) -> None:
+        if self.state not in _TIMELINE_WAVEFORM_SAMPLE_STATES:
+            raise ValueError("waveform sample state is not supported")
+        _identity(self.sample_key, "waveform sample key")
+        _fraction_scalar(self.local_x, "waveform sample local_x")
+        _fraction_scalar(self.local_width, "waveform sample local_width")
+        if self.local_x < 0:
+            raise ValueError("waveform sample local_x must not be negative")
+        if self.local_width <= 0:
+            raise ValueError("waveform sample local_width must be positive")
+        minimum = _finite_scalar(self.minimum, "waveform sample minimum")
+        maximum = _finite_scalar(self.maximum, "waveform sample maximum")
+        object.__setattr__(self, "minimum", minimum)
+        object.__setattr__(self, "maximum", maximum)
+        if minimum > maximum:
+            raise ValueError("waveform sample minimum must not exceed maximum")
+        if self.state != "ready" and (minimum != 0.0 or maximum != 0.0):
+            raise ValueError(
+                "non-ready waveform sample must not expose peak values"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineWaveformVisual:
+    """Leaf-safe waveform samples for one opaque card visual key."""
+
+    card_visual_key: str
+    samples: tuple[_TimelineWaveformSample, ...]
+
+    def __post_init__(self) -> None:
+        _identity(self.card_visual_key, "waveform card_visual_key")
+        if not isinstance(self.samples, tuple):
+            raise TypeError("waveform samples must be a tuple")
+        if any(
+            not isinstance(sample, _TimelineWaveformSample)
+            for sample in self.samples
+        ):
+            raise TypeError(
+                "waveform samples must contain _TimelineWaveformSample values"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineWaveformCell:
+    """One planned visible waveform cell: source window, geometry, identity.
+
+    ``sample_key`` is the row identity (owning card + zoom step + absolute
+    source grid index); it is stable across scroll, move and left/right trim
+    and changes with zoom. ``source_start``/``source_end`` are the exact Asset
+    presentation-time window the cell aggregates, and decide whether an
+    already accepted peak can be carried over.
+    """
+
+    local_x: Fraction
+    local_width: Fraction
+    source_start: Time
+    source_end: Time
+    sample_key: str
+
+    def __post_init__(self) -> None:
+        _fraction_scalar(self.local_x, "waveform cell local_x")
+        _fraction_scalar(self.local_width, "waveform cell local_width")
+        if self.local_x < 0:
+            raise ValueError("waveform cell local_x must not be negative")
+        if self.local_width <= 0:
+            raise ValueError("waveform cell local_width must be positive")
+        if not isinstance(self.source_start, Time):
+            raise TypeError("waveform cell source_start must be a Time")
+        if not isinstance(self.source_end, Time):
+            raise TypeError("waveform cell source_end must be a Time")
+        if self.source_start < Time.zero() or self.source_end <= self.source_start:
+            raise ValueError("waveform cell source window must be positive")
+        _identity(self.sample_key, "waveform cell sample_key")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineWaveformSource:
+    """Private per-card audio mapping for viewport-dependent peak sampling."""
+
+    card_visual_key: str
+    audio_clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    linked: bool
+    timeline_start: Time
+    source_start: Time
+    duration: Time
+    card_x: Fraction
+    card_width: Fraction
+    card_y: Fraction
+    card_height: Fraction
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineWaveformPlan:
+    """Private viewport-dependent waveform plan for one card."""
+
+    card_visual_key: str
+    audio_clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    linked: bool
+    cells: tuple[_TimelineWaveformCell, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -767,6 +901,7 @@ class _TimelineRenderSnapshot:
     resource_visuals: tuple[_TimelineResourceVisual, ...]
     markers: tuple[_TimelineRenderMarker, ...] = ()
     filmstrip_visuals: tuple[_TimelineFilmstripVisual, ...] = ()
+    waveform_visuals: tuple[_TimelineWaveformVisual, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.markers, tuple):
@@ -784,6 +919,15 @@ class _TimelineRenderSnapshot:
         ):
             raise TypeError(
                 "filmstrip_visuals must contain _TimelineFilmstripVisual values"
+            )
+        if not isinstance(self.waveform_visuals, tuple):
+            raise TypeError("waveform_visuals must be a tuple")
+        if any(
+            not isinstance(value, _TimelineWaveformVisual)
+            for value in self.waveform_visuals
+        ):
+            raise TypeError(
+                "waveform_visuals must contain _TimelineWaveformVisual values"
             )
         if not isinstance(self.resource_visuals, tuple):
             raise TypeError("resource_visuals must be a tuple")
@@ -992,6 +1136,8 @@ class _TimelineRenderProjection:
         "_track_key_namespace",
         "_track_targets_by_visual_key",
         "_visual_keys_by_clip_id",
+        "_waveform_plans",
+        "_waveform_sources",
     )
 
     def __init__(
@@ -1019,6 +1165,8 @@ class _TimelineRenderProjection:
         self._track_key_namespace = track_key_namespace
         self._filmstrip_sources: dict[str, _TimelineFilmstripSource] = {}
         self._filmstrip_plans: dict[str, _TimelineFilmstripPlan] = {}
+        self._waveform_sources: dict[str, _TimelineWaveformSource] = {}
+        self._waveform_plans: dict[str, _TimelineWaveformPlan] = {}
         self._snapshot = self._build_snapshot(
             view_model,
             clip_key_registry=clip_key_registry,
@@ -1053,6 +1201,8 @@ class _TimelineRenderProjection:
         projection._track_key_namespace = self._track_key_namespace
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = dict(self._filmstrip_plans)
+        projection._waveform_sources = dict(self._waveform_sources)
+        projection._waveform_plans = dict(self._waveform_plans)
         projection._snapshot = replace(
             self._snapshot,
             playhead=_build_playhead_visual(
@@ -1099,6 +1249,8 @@ class _TimelineRenderProjection:
         projection._track_key_namespace = self._track_key_namespace
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = dict(self._filmstrip_plans)
+        projection._waveform_sources = dict(self._waveform_sources)
+        projection._waveform_plans = dict(self._waveform_plans)
         projection._snapshot = replace(
             self._snapshot,
             resource_visuals=resource_visuals,
@@ -1192,6 +1344,12 @@ class _TimelineRenderProjection:
             pixels_per_second=self._pixels_per_second,
             edit_rate=self._edit_rate,
         )
+        projection._waveform_sources = dict(self._waveform_sources)
+        projection._waveform_plans = waveform_plans = _waveform_plans(
+            self._waveform_sources,
+            payload,
+            pixels_per_second=self._pixels_per_second,
+        )
         projection._snapshot = replace(
             self._snapshot,
             ruler=replace(
@@ -1207,6 +1365,11 @@ class _TimelineRenderProjection:
                 self._filmstrip_plans,
                 self._snapshot.filmstrip_visuals,
                 plans,
+            ),
+            waveform_visuals=_carry_over_waveform_visuals(
+                self._waveform_plans,
+                self._snapshot.waveform_visuals,
+                waveform_plans,
             ),
         )
         return projection
@@ -1256,9 +1419,66 @@ class _TimelineRenderProjection:
         projection._track_key_namespace = self._track_key_namespace
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = dict(self._filmstrip_plans)
+        projection._waveform_sources = dict(self._waveform_sources)
+        projection._waveform_plans = dict(self._waveform_plans)
         projection._snapshot = replace(
             self._snapshot,
             filmstrip_visuals=filmstrip_visuals,
+        )
+        return projection
+
+    def _with_waveform_visuals(
+        self,
+        waveform_visuals: tuple[_TimelineWaveformVisual, ...],
+    ) -> _TimelineRenderProjection:
+        if not isinstance(waveform_visuals, tuple):
+            raise TypeError("waveform_visuals must be a tuple")
+        expected = tuple(sorted(self._waveform_plans))
+        actual = tuple(
+            sorted(value.card_visual_key for value in waveform_visuals)
+        )
+        if actual != expected:
+            raise ValueError(
+                "waveform_visuals must cover the current waveform plan"
+            )
+        for value in waveform_visuals:
+            plan = self._waveform_plans[value.card_visual_key]
+            expected_cells = tuple(
+                (cell.local_x, cell.local_width) for cell in plan.cells
+            )
+            actual_cells = tuple(
+                (sample.local_x, sample.local_width)
+                for sample in value.samples
+            )
+            if actual_cells != expected_cells:
+                raise ValueError(
+                    "waveform samples must match the accepted plan geometry"
+                )
+        projection = object.__new__(type(self))
+        projection._pixels_per_second = self._pixels_per_second
+        projection._edit_rate = self._edit_rate
+        projection._duration = self._duration
+        projection._markers = self._markers
+        projection._playhead = self._playhead
+        projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
+        projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._member_track_locked_by_visual_key = dict(
+            self._member_track_locked_by_visual_key
+        )
+        projection._member_track_id_by_visual_key = dict(
+            self._member_track_id_by_visual_key
+        )
+        projection._track_targets_by_visual_key = dict(
+            self._track_targets_by_visual_key
+        )
+        projection._track_key_namespace = self._track_key_namespace
+        projection._filmstrip_sources = dict(self._filmstrip_sources)
+        projection._filmstrip_plans = dict(self._filmstrip_plans)
+        projection._waveform_sources = dict(self._waveform_sources)
+        projection._waveform_plans = dict(self._waveform_plans)
+        projection._snapshot = replace(
+            self._snapshot,
+            waveform_visuals=waveform_visuals,
         )
         return projection
 
@@ -1771,6 +1991,37 @@ class _TimelineRenderProjection:
                 card_height=card.geometry.height,
             )
 
+        for card in cards:
+            audio_visual_key = card.companion_visual_key
+            if audio_visual_key is None:
+                if card.primary_role != "audio":
+                    continue
+                audio_visual_key = card.primary_visual_key
+            clip_id = self._clip_ids_by_visual_key.get(audio_visual_key)
+            if clip_id is None:
+                continue
+            clip_view = clip_view_by_id.get(clip_id)
+            if clip_view is None or clip_view.asset_id is None:
+                continue
+            if clip_view.stream_id is None or clip_view.source_start is None:
+                continue
+            if clip_view.duration <= Time.zero() or card.geometry.width <= 0:
+                continue
+            self._waveform_sources[card.visual_key] = _TimelineWaveformSource(
+                card_visual_key=card.visual_key,
+                audio_clip_id=clip_id,
+                asset_id=clip_view.asset_id,
+                stream_id=clip_view.stream_id,
+                linked=card.companion_visual_key is not None,
+                timeline_start=clip_view.start,
+                source_start=clip_view.source_start,
+                duration=clip_view.duration,
+                card_x=card.geometry.x,
+                card_width=card.geometry.width,
+                card_y=card.geometry.y,
+                card_height=card.geometry.height,
+            )
+
         return _TimelineRenderSnapshot(
             content_width=content_width,
             content_height=content_height,
@@ -1895,6 +2146,7 @@ class _TimelineRenderProjectionOwner:
         )
         projection = projection._with_viewport(self._viewport_payload)
         projection = self._inherit_filmstrip_visuals(projection)
+        projection = self._inherit_waveform_visuals(projection)
         return self._publish(
             projection=projection,
             tab_id=tab_id,
@@ -1937,6 +2189,32 @@ class _TimelineRenderProjectionOwner:
         )
         try:
             return projection._with_filmstrip_visuals(visuals)
+        except ValueError:
+            return projection
+
+    def _inherit_waveform_visuals(
+        self,
+        projection: _TimelineRenderProjection,
+    ) -> _TimelineRenderProjection:
+        """Keep accepted peaks across a plan-preserving republish.
+
+        Reuse is decided per sample identity - the card's audio Clip/Asset/
+        Stream and the exact accepted source window - so an unrelated edit
+        leaves untouched Clips' accepted peaks and delegates intact, while a
+        changed mapping falls back to an honest pending placeholder.
+        """
+
+        previous = self._envelope
+        previous_projection = self._projection
+        if previous is None or previous_projection is None:
+            return projection
+        visuals = _carry_over_waveform_visuals(
+            previous_projection._waveform_plans,
+            previous.snapshot.waveform_visuals,
+            projection._waveform_plans,
+        )
+        try:
+            return projection._with_waveform_visuals(visuals)
         except ValueError:
             return projection
 
@@ -2230,6 +2508,61 @@ class _TimelineRenderProjectionOwner:
             # render generation: that generation freezes pointer/edit
             # correlations (for example the blade press target), so a late
             # sample must not invalidate an in-flight gesture.
+            advance_generation=False,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        )
+
+    def publish_waveform(
+        self,
+        waveform_visuals: tuple[_TimelineWaveformVisual, ...],
+        *,
+        expected_renderer_epoch: int,
+        expected_render_generation: int,
+    ) -> _TimelineRenderEnvelope | None:
+        """Publish accepted waveform peaks through the private gate."""
+
+        if not isinstance(waveform_visuals, tuple):
+            raise TypeError("waveform_visuals must be a tuple")
+        current = self._envelope
+        if current is None or not self._acceptance_matches(
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        ):
+            return None
+        if self._projection is None:
+            return None
+        if waveform_visuals == current.snapshot.waveform_visuals:
+            return current
+        try:
+            projection = self._projection._with_waveform_visuals(
+                waveform_visuals
+            )
+        except ValueError:
+            return None
+        return self._publish(
+            projection=projection,
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            tab_revision=current.tab_revision,
+            session_revision=current.session_revision,
+            project_revision=current.project_revision,
+            runtime_revision=current.runtime_revision,
+            selection_correlation=current.selection_correlation,
+            selected_clip_ids=(),
+            primary_clip_id=None,
+            opaque_selection=current.selection_visual,
+            selection_identity=self._selection_identity,
+            viewport_payload=current.viewport,
+            drag_overlay=current.drag_overlay,
+            # Derived, rebuildable peaks must never advance the render
+            # generation that freezes an in-flight pointer/edit gesture.
             advance_generation=False,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
@@ -2811,6 +3144,15 @@ def _fraction_scalar(value: object, name: str) -> Fraction:
     return Fraction(value)
 
 
+def _finite_scalar(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a number")
+    resolved = float(value)
+    if resolved != resolved or resolved in (float("inf"), float("-inf")):
+        raise ValueError(f"{name} must be finite")
+    return resolved
+
+
 def _scalar_pair(
     value: object,
     name: str,
@@ -3160,6 +3502,202 @@ def _carry_over_filmstrip_visuals(
                 )
         carried.append(
             _TimelineFilmstripVisual(
+                card_visual_key=card_visual_key,
+                samples=tuple(samples),
+            )
+        )
+    return tuple(carried)
+
+
+def _waveform_plans(
+    sources: dict[str, _TimelineWaveformSource],
+    payload: _TimelineViewportPayload,
+    *,
+    pixels_per_second: int,
+) -> dict[str, _TimelineWaveformPlan]:
+    """Plan visible waveform cells for one accepted viewport.
+
+    Cell positions live in source-presentation time anchored to the Asset
+    origin, so scrolling never changes a card's established sampling window at
+    the same zoom and a left trim/slip only drops or adds boundary cells. Each
+    cell covers one zoom-dependent source window; the Qt runtime aggregates
+    the cached base peak buckets inside that window.
+    """
+
+    content_scene_width = (
+        payload.logical_width
+        - Fraction(TIMELINE_GUTTER_WIDTH)
+        - 2 * payload.framing_inset_x
+    ) / payload.horizontal_scale
+    if content_scene_width <= 0:
+        content_scene_width = Fraction(1)
+    visible_start = payload.offset_x
+    visible_end = visible_start + content_scene_width
+    visible_top = payload.offset_y
+    visible_bottom = visible_top + payload.logical_height
+    step_content_x = (
+        Fraction(_WAVEFORM_CELL_SCREEN_PX, 1) / payload.horizontal_scale
+    )
+    step_source = step_content_x / pixels_per_second
+    plans: dict[str, _TimelineWaveformPlan] = {}
+    for card_visual_key in sorted(sources):
+        source = sources[card_visual_key]
+        if source.card_width <= 0 or source.duration <= Time.zero():
+            continue
+        if (
+            source.card_y + source.card_height <= visible_top
+            or source.card_y >= visible_bottom
+        ):
+            # Vertically hidden tracks do not spend peak work.
+            continue
+        source_start = source.source_start.to_fraction()
+        source_end = source_start + source.duration.to_fraction()
+        visible_source_start = source_start + (
+            (visible_start - source.card_x) / pixels_per_second
+        )
+        visible_source_end = source_start + (
+            (visible_end - source.card_x) / pixels_per_second
+        )
+        first_cell = max(
+            _floor_fraction(visible_source_start / step_source),
+            _floor_fraction(source_start / step_source),
+        )
+        last_cell = min(
+            _ceil_fraction(visible_source_end / step_source),
+            _ceil_fraction(source_end / step_source),
+            first_cell + _WAVEFORM_MAX_CELLS_PER_CARD,
+        )
+        cells: list[_TimelineWaveformCell] = []
+        for index in range(first_cell, last_cell):
+            cell_source_start = step_source * index
+            cell_source_end = cell_source_start + step_source
+            if cell_source_end <= source_start or cell_source_start >= source_end:
+                continue
+            clamped_start = max(cell_source_start, source_start)
+            clamped_end = min(cell_source_end, source_end)
+            if clamped_end <= clamped_start:
+                continue
+            local_x = (clamped_start - source_start) * pixels_per_second
+            if local_x < 0:
+                local_x = Fraction(0)
+            if local_x >= source.card_width:
+                break
+            # A boundary cell only covers the intersection of its grid window
+            # with the Clip source range, so its drawn width must match the
+            # clamped source range rather than the full zoom step.
+            local_width = min(
+                (clamped_end - clamped_start) * pixels_per_second,
+                source.card_width - local_x,
+            )
+            if local_width <= 0:
+                continue
+            cell_start_x = source.card_x + local_x
+            if cell_start_x >= visible_end:
+                break
+            if cell_start_x + local_width <= visible_start:
+                continue
+            cells.append(
+                _TimelineWaveformCell(
+                    local_x=local_x,
+                    local_width=local_width,
+                    source_start=Time.seconds(clamped_start),
+                    source_end=Time.seconds(clamped_end),
+                    sample_key=(
+                        f"{card_visual_key}|{step_source}|{index}"
+                    ),
+                )
+            )
+        plans[card_visual_key] = _TimelineWaveformPlan(
+            card_visual_key=card_visual_key,
+            audio_clip_id=source.audio_clip_id,
+            asset_id=source.asset_id,
+            stream_id=source.stream_id,
+            linked=source.linked,
+            cells=tuple(cells),
+        )
+    return plans
+
+
+def _waveform_plan_sample_spec(
+    plan: _TimelineWaveformPlan,
+) -> tuple[str, str, str, bool]:
+    """Identity-bearing card-level waveform spec, without viewport geometry."""
+
+    return (
+        plan.audio_clip_id,
+        plan.asset_id,
+        plan.stream_id,
+        plan.linked,
+    )
+
+
+def _carry_over_waveform_visuals(
+    previous_plans: dict[str, _TimelineWaveformPlan],
+    previous_visuals: tuple[_TimelineWaveformVisual, ...],
+    plans: dict[str, _TimelineWaveformPlan],
+) -> tuple[_TimelineWaveformVisual, ...]:
+    """Keep accepted peaks whose exact source window is still planned.
+
+    A sample survives only while its owning audio Clip/Asset/Stream and its
+    projected source window are unchanged. Scroll, move and left/right trim
+    therefore preserve accepted peaks (and their delegates); zoom, slip, split
+    and media changes honestly fall back to pending rather than drawing a
+    peak that no longer matches the mapping.
+    """
+
+    visuals_by_key = {
+        visual.card_visual_key: visual for visual in previous_visuals
+    }
+    carried: list[_TimelineWaveformVisual] = []
+    for card_visual_key in sorted(plans):
+        plan = plans[card_visual_key]
+        previous_plan = previous_plans.get(card_visual_key)
+        previous_visual = visuals_by_key.get(card_visual_key)
+        previous_samples: dict[str, _TimelineWaveformSample] = {}
+        previous_cells: dict[str, _TimelineWaveformCell] = {}
+        if (
+            previous_plan is not None
+            and previous_visual is not None
+            and _waveform_plan_sample_spec(previous_plan)
+            == _waveform_plan_sample_spec(plan)
+            and len(previous_plan.cells) == len(previous_visual.samples)
+        ):
+            for cell, sample in zip(previous_plan.cells, previous_visual.samples):
+                previous_samples[cell.sample_key] = sample
+                previous_cells[cell.sample_key] = cell
+        samples: list[_TimelineWaveformSample] = []
+        for cell in plan.cells:
+            sample = previous_samples.get(cell.sample_key)
+            previous_cell = previous_cells.get(cell.sample_key)
+            if (
+                sample is not None
+                and previous_cell is not None
+                and previous_cell.source_start == cell.source_start
+                and previous_cell.source_end == cell.source_end
+            ):
+                samples.append(
+                    _TimelineWaveformSample(
+                        state=sample.state,
+                        local_x=cell.local_x,
+                        local_width=cell.local_width,
+                        minimum=sample.minimum,
+                        maximum=sample.maximum,
+                        sample_key=cell.sample_key,
+                    )
+                )
+            else:
+                samples.append(
+                    _TimelineWaveformSample(
+                        state="pending",
+                        local_x=cell.local_x,
+                        local_width=cell.local_width,
+                        minimum=0.0,
+                        maximum=0.0,
+                        sample_key=cell.sample_key,
+                    )
+                )
+        carried.append(
+            _TimelineWaveformVisual(
                 card_visual_key=card_visual_key,
                 samples=tuple(samples),
             )

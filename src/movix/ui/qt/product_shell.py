@@ -2488,6 +2488,7 @@ class WorkspaceWindow(QMainWindow):
             render_view=timeline,
             observation_owner=self._workspace.media_observation_owner,
             filmstrip_owner=self._workspace.timeline_filmstrip_owner,
+            waveform_owner=self._workspace.timeline_waveform_owner,
             parent=page,
         )
         return runtime

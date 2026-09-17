@@ -23,6 +23,7 @@ from movix.media import (
     MediaObservationOwner,
     RepresentativeThumbnailOwner,
     TimelineFilmstripOwner,
+    TimelineWaveformOwner,
 )
 
 from .project_session import (
@@ -1379,6 +1380,7 @@ class Workspace:
         self._media_observation_owner = MediaObservationOwner()
         self._media_thumbnail_owner = RepresentativeThumbnailOwner()
         self._timeline_filmstrip_owner = TimelineFilmstripOwner()
+        self._timeline_waveform_owner = TimelineWaveformOwner()
 
     def observe(self) -> WorkspaceState:
         with self._lock:
@@ -1398,6 +1400,11 @@ class Workspace:
     def timeline_filmstrip_owner(self) -> TimelineFilmstripOwner:
         """Return the Workspace's unique Timeline filmstrip sampling owner."""
         return self._timeline_filmstrip_owner
+
+    @property
+    def timeline_waveform_owner(self) -> TimelineWaveformOwner:
+        """Return the Workspace's unique Timeline waveform peak owner."""
+        return self._timeline_waveform_owner
 
     def get_project_session(
         self, *, tab_id: EntityId, session_id: EntityId
@@ -4258,6 +4265,7 @@ class Workspace:
                     self._media_observation_owner.close()
                     self._media_thumbnail_owner.close()
                     self._timeline_filmstrip_owner.close()
+                    self._timeline_waveform_owner.close()
                     self._revision += 1
                     return WorkspaceLifecycleResult(
                         WorkspaceLifecycleResultStatus.COMMITTED,
@@ -5416,6 +5424,7 @@ class Workspace:
             self._media_observation_owner.close()
             self._media_thumbnail_owner.close()
             self._timeline_filmstrip_owner.close()
+            self._timeline_waveform_owner.close()
             journal.result_status = WorkspaceLifecycleResultStatus.COMMITTED
             journal.pending_kind = None
             journal.operation_phase = None

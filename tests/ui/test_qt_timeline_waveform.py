@@ -1,0 +1,963 @@
+"""Real-media Qt tests for the Timeline waveform leaf."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+import importlib.util
+import os
+from pathlib import Path
+import time
+from types import SimpleNamespace
+
+import pytest
+
+
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("PySide6") is None
+    or importlib.util.find_spec("av") is None,
+    reason="PySide6 and PyAV are required for the Timeline waveform leaf",
+)
+
+
+MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+
+
+def _target(path: Path):
+    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor
+
+    flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    return LocalSemanticMediaTarget(flavor, str(path).replace("\\", "/"))
+
+
+def _import_av(project, asset_id: str, path: Path):
+    from movix.media import (
+        CadenceProbeMode,
+        import_probed_asset,
+        probe_local_media,
+    )
+
+    probe = probe_local_media(path, cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+    target = _target(path)
+    confirmed = tuple(
+        f"{stream.kind.value}-stream-{stream.container_stream_index}"
+        for stream in probe.streams
+    )
+    asset = import_probed_asset(
+        project,
+        probe,
+        asset_id=asset_id,
+        name="Program A/V",
+        semantic_media_target=target,
+        confirmed_stream_ids=confirmed,
+    )
+    return asset, target
+
+
+def _linked_project():
+    from movix.core import FrameRate, Time, TimeRange, TrackKind
+    from tests.core.support import make_empty_project
+
+    project = make_empty_project(
+        name="Waveform leaf",
+        project_id="waveform-leaf",
+        edit_rate=FrameRate(25, 1),
+    )
+    media_path = (MEDIA_ROOT / "av_sync_preview.mp4").resolve()
+    _asset, _target = _import_av(project, "asset-wave", media_path)
+    editor = project.edit_timeline(project.timeline.id)
+    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
+    editor.insert_linked_av_clips(
+        video_track_id=video.id,
+        audio_track_id=audio.id,
+        asset_id="asset-wave",
+        video_stream_id="video-stream-0",
+        audio_stream_id="audio-stream-1",
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(3)),
+        video_clip_id="clip-linked-v",
+        audio_clip_id="clip-linked-a",
+        link_id="link-wave",
+    )
+    return project
+
+
+def _audio_only_project():
+    from movix.core import FrameRate, Time, TimeRange, TrackKind
+    from tests.core.support import make_empty_project
+
+    project = make_empty_project(
+        name="Waveform leaf",
+        project_id="waveform-leaf",
+        edit_rate=FrameRate(25, 1),
+    )
+    media_path = (MEDIA_ROOT / "av_sync_preview.mp4").resolve()
+    _import_av(project, "asset-wave", media_path)
+    editor = project.edit_timeline(project.timeline.id)
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
+    editor.insert_media_clip(
+        clip_id="clip-audio",
+        track_id=audio.id,
+        asset_id="asset-wave",
+        stream_id="audio-stream-1",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(3)),
+    )
+    return project
+
+
+def _session(project):
+    revision = {"value": 0}
+    context = SimpleNamespace(
+        session_id="session-wave",
+        source_context_id="source-wave",
+        source_context_revision=1,
+    )
+
+    def observe():
+        return SimpleNamespace(
+            project=project,
+            state=SimpleNamespace(
+                session_id="session-wave",
+                project_id=project.id,
+                sequence_id=project.sequence.id,
+                project_revision=revision["value"],
+            ),
+        )
+
+    return SimpleNamespace(
+        _observe_source_context=lambda: context,
+        observe=observe,
+        revision=revision,
+    )
+
+
+def _publish_project(owner, adapter, project, *, revision: int = 0):
+    from movix.core import Time, TimeRange
+    from movix.ui.viewmodel import TimelineViewModel
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineViewportPayload,
+    )
+
+    view_model = TimelineViewModel.from_timeline(
+        project.timeline,
+        edit_rate=project.sequence.program_settings.edit_rate,
+        pixels_per_second=500,
+    )
+    envelope = owner.publish_view_model(
+        view_model,
+        tab_id="tab-wave",
+        session_id="session-wave",
+        runtime_id="runtime-wave",
+        runtime_generation=1,
+        tab_revision=0,
+        session_revision=0,
+        project_revision=revision,
+        runtime_revision=revision,
+        selection_correlation=f"selection-wave-{revision}",
+        selected_clip_ids=(),
+        primary_clip_id=None,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert envelope is not None, "view model publication failed"
+    envelope = owner.publish_viewport(
+        _TimelineViewportPayload(
+            horizontal_scale=Fraction(1, 1),
+            offset=(Fraction(0, 1), Fraction(0, 1)),
+            logical_viewport_size=(Fraction(900, 1), Fraction(360, 1)),
+            normalized_dpr=Fraction(1, 1),
+            visible_time_range=TimeRange(Time.zero(), Time.seconds(3)),
+        ),
+        tab_id="tab-wave",
+        session_id="session-wave",
+        runtime_id="runtime-wave",
+        runtime_generation=1,
+        current_tab_id="tab-wave",
+        base_viewport_revision=envelope.viewport_revision,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert envelope is not None
+    assert adapter._set_render_envelope(envelope)
+    return envelope
+
+
+def _rendered_timeline(project):
+    from movix.ui.qt._timeline_quick_adapter import _TimelineQuickAdapter
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineRenderProjectionOwner,
+    )
+    from PySide6.QtWidgets import QApplication
+
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-wave",
+        session_id="session-wave",
+        runtime_id="runtime-wave",
+        runtime_generation=1,
+    )
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(900, 360)
+    adapter.show()
+    _publish_project(owner, adapter, project)
+    application = QApplication.instance()
+    assert application is not None
+    application.processEvents()
+    return owner, adapter
+
+
+def _runtime(project, render_owner, adapter, *, waveform_owner=None, session=None):
+    from movix.media import MediaObservationOwner, TimelineFilmstripOwner
+    from movix.ui.qt._workspace_timeline_resource import (
+        _WorkspaceTimelineResourceRuntime,
+    )
+
+    return _WorkspaceTimelineResourceRuntime(
+        tab_id="tab-wave",
+        session_id="session-wave",
+        runtime_id="runtime-wave",
+        runtime_generation=1,
+        project=project,
+        project_revision=0,
+        session=session or _session(project),
+        render_owner=render_owner,
+        render_view=adapter,
+        observation_owner=MediaObservationOwner(max_workers=2),
+        filmstrip_owner=TimelineFilmstripOwner(),
+        waveform_owner=waveform_owner,
+        parent=adapter,
+    )
+
+
+def _wait(application, predicate, *, timeout=20.0, description="state"):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        application.processEvents()
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {description}")
+        time.sleep(0.005)
+    application.processEvents()
+
+
+def _waveform_summary(adapter):
+    root = adapter._quick_view.rootObject()
+    assert root is not None
+    return (
+        str(root.property("renderedWaveformModeSummary")),
+        int(root.property("renderedWaveformSampleCount")),
+    )
+
+
+def test_real_waveform_reaches_the_qml_leaf(qt_application: object) -> None:
+    project = _audio_only_project()
+    render_owner, adapter = _rendered_timeline(project)
+    runtime = _runtime(project, render_owner, adapter)
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+            description="accepted media evidence",
+        )
+        runtime.on_viewport_changed()
+        _wait(
+            qt_application,
+            lambda: all(
+                sample.state == "ready"
+                for visual in runtime.waveform_visuals
+                for sample in visual.samples
+            )
+            and bool(runtime.waveform_visuals),
+            description="ready waveform cells",
+        )
+        summary, count = _waveform_summary(adapter)
+        assert count > 0
+        # An independent Audio Clip draws the two-sided envelope.
+        assert ":double:" in summary
+        ready = [
+            sample
+            for visual in runtime.waveform_visuals
+            for sample in visual.samples
+            if sample.state == "ready"
+        ]
+        assert ready
+        assert all(sample.minimum <= sample.maximum for sample in ready)
+        # A real signal is not a flat silent line.
+        assert any(
+            sample.maximum - sample.minimum > 0.01 for sample in ready
+        )
+    finally:
+        runtime.close()
+
+
+def test_linked_card_is_single_sided_and_audio_card_two_sided(
+    qt_application: object,
+) -> None:
+    project = _linked_project()
+    render_owner, adapter = _rendered_timeline(project)
+    runtime = _runtime(project, render_owner, adapter)
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        runtime.on_viewport_changed()
+        _wait(
+            qt_application,
+            lambda: any(
+                sample.state == "ready"
+                for visual in runtime.waveform_visuals
+                for sample in visual.samples
+            ),
+        )
+        summary, _count = _waveform_summary(adapter)
+        assert ":single:" in summary
+        assert ":double:" not in summary
+        # The linked composite card keeps its Video role; the waveform is the
+        # linked Audio companion's peaks.
+        linked_plan = next(
+            plan for plan in render_owner.projection._waveform_plans.values()
+            if plan.linked
+        )
+        assert linked_plan.audio_clip_id == "clip-linked-a"
+    finally:
+        runtime.close()
+
+
+def test_unlink_and_undo_reuse_peaks_without_redecoding(
+    qt_application: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from movix.media.timeline_waveform import WaveformPeakDecoder
+
+    calls = {"count": 0}
+    original = WaveformPeakDecoder.decode_chunk
+
+    def counting(self, identity):
+        calls["count"] += 1
+        return original(self, identity)
+
+    monkeypatch.setattr(WaveformPeakDecoder, "decode_chunk", counting)
+    project = _linked_project()
+    render_owner, adapter = _rendered_timeline(project)
+    session = _session(project)
+    runtime = _runtime(project, render_owner, adapter, session=session)
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        runtime.on_viewport_changed()
+        _wait(
+            qt_application,
+            lambda: all(
+                sample.state != "pending"
+                for visual in runtime.waveform_visuals
+                for sample in visual.samples
+            )
+            and bool(runtime.waveform_visuals),
+        )
+        decode_calls = calls["count"]
+        assert decode_calls > 0
+        assert runtime.waveform_artifact_count == 2
+        summary, _count = _waveform_summary(adapter)
+        assert ":single:" in summary
+
+        # Unlink: the audio companion becomes its own two-sided card, but the
+        # underlying peaks are the same source data.
+        editor = project.edit_timeline(project.timeline.id)
+        editor.unlink_av_clips("link-wave")
+        session.revision["value"] = 1
+        _publish_project(render_owner, adapter, project, revision=1)
+        runtime.refresh_project(project, 1)
+        _wait(
+            qt_application,
+            lambda: ":double:" in _waveform_summary(adapter)[0]
+            and "single" not in _waveform_summary(adapter)[0],
+        )
+        unlinked_summary, _ = _waveform_summary(adapter)
+        assert ":double:" in unlinked_summary
+        assert "single" not in unlinked_summary
+        assert calls["count"] == decode_calls
+        assert runtime.waveform_artifact_count == 2
+
+        # Undo: the pair is re-linked and the single-sided view returns from
+        # the same accepted peaks.
+        editor.link_av_clips(
+            video_clip_id="clip-linked-v",
+            audio_clip_id="clip-linked-a",
+            link_id="link-wave-2",
+        )
+        session.revision["value"] = 2
+        _publish_project(render_owner, adapter, project, revision=2)
+        runtime.refresh_project(project, 2)
+        _wait(
+            qt_application,
+            lambda: ":single:" in _waveform_summary(adapter)[0],
+        )
+        assert ":single:" in _waveform_summary(adapter)[0]
+        assert calls["count"] == decode_calls
+    finally:
+        runtime.close()
+
+
+def _missing_audio_project():
+    from movix.core import (
+        AudioStream,
+        FrameRate,
+        Time,
+        TimeRange,
+        TrackKind,
+    )
+    from tests.core.support import make_empty_project
+
+    project = make_empty_project(
+        name="Waveform leaf",
+        project_id="waveform-leaf",
+        edit_rate=FrameRate(25, 1),
+    )
+    target = _target(MEDIA_ROOT / "does-not-exist.mp4")
+    project.add_asset(
+        asset_id="asset-wave",
+        name="Missing",
+        semantic_media_target=target,
+        streams=(
+            AudioStream(
+                id="audio-stream-1",
+                duration=Time.seconds(3),
+                sample_rate=48_000,
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
+    editor.insert_media_clip(
+        clip_id="clip-audio",
+        track_id=audio.id,
+        asset_id="asset-wave",
+        stream_id="audio-stream-1",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(3)),
+    )
+    return project
+
+
+def test_unavailable_media_never_reports_ready_waveform(
+    qt_application: object,
+) -> None:
+    # A missing media file must stay an honest pending/failed placeholder rather
+    # than a flat "silent" line.
+    project = _missing_audio_project()
+    render_owner, adapter = _rendered_timeline(project)
+    runtime = _runtime(project, render_owner, adapter)
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        runtime.on_viewport_changed()
+        for _ in range(50):
+            qt_application.processEvents()
+            time.sleep(0.01)
+        assert all(
+            sample.state != "ready"
+            for visual in runtime.waveform_visuals
+            for sample in visual.samples
+        )
+        assert runtime.waveform_artifact_count == 0
+    finally:
+        runtime.close()
+
+
+def test_selection_change_keeps_waveform_models(
+    qt_application: object,
+) -> None:
+
+    project = _audio_only_project()
+    render_owner, adapter = _rendered_timeline(project)
+    runtime = _runtime(project, render_owner, adapter)
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        runtime.on_viewport_changed()
+        _wait(
+            qt_application,
+            lambda: any(
+                sample.state == "ready"
+                for visual in runtime.waveform_visuals
+                for sample in visual.samples
+            ),
+        )
+        models = dict(adapter._waveform_models)
+        assert models
+        envelope = render_owner.publish_selection(
+            tab_id="tab-wave",
+            session_id="session-wave",
+            runtime_id="runtime-wave",
+            runtime_generation=1,
+            tab_revision=0,
+            session_revision=0,
+            project_revision=0,
+            runtime_revision=1,
+            selection_correlation="selection-wave-select",
+            selected_clip_ids=("clip-audio",),
+            primary_clip_id="clip-audio",
+            expected_renderer_epoch=render_owner.renderer_epoch,
+            expected_render_generation=render_owner.render_generation,
+        )
+        assert envelope is not None
+        adapter._set_render_envelope(envelope)
+        qt_application.processEvents()
+        # Selection must not recreate the per-card waveform sample model.
+        assert adapter._waveform_models == models
+    finally:
+        runtime.close()
+
+
+def _synthetic_visuals(projection, *, minimum, maximum, states=None):
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineWaveformSample,
+        _TimelineWaveformVisual,
+    )
+
+    resolved = states or {}
+    visuals = []
+    for card_key, plan in sorted(projection._waveform_plans.items()):
+        samples = []
+        for index, cell in enumerate(plan.cells):
+            state = resolved.get(index, "ready")
+            if state == "ready":
+                low, high = minimum, maximum
+            else:
+                low = high = 0.0
+            samples.append(
+                _TimelineWaveformSample(
+                    state=state,
+                    local_x=cell.local_x,
+                    local_width=cell.local_width,
+                    minimum=low,
+                    maximum=high,
+                    sample_key=cell.sample_key,
+                )
+            )
+        visuals.append(
+            _TimelineWaveformVisual(
+                card_visual_key=card_key,
+                samples=tuple(samples),
+            )
+        )
+    return tuple(visuals)
+
+
+def _publish_synthetic_waveform(render_owner, adapter, visuals):
+    published = render_owner.publish_waveform(
+        visuals,
+        expected_renderer_epoch=render_owner.renderer_epoch,
+        expected_render_generation=render_owner.render_generation,
+    )
+    assert published is not None, "synthetic waveform publication failed"
+    assert adapter._set_render_envelope(published)
+    return published
+
+
+def _card_and_plan(envelope, projection):
+    card_key = sorted(projection._waveform_plans)[0]
+    card = next(
+        value
+        for value in envelope.snapshot.cards
+        if value.visual_key == card_key
+    )
+    return card, projection._waveform_plans[card_key]
+
+
+def _sample_cell_pixel(
+    qt_application,
+    adapter,
+    envelope,
+    card,
+    cell,
+    y_offset,
+):
+    left, top, _width, _height = adapter._card_window_geometry(card, envelope)
+    scale = envelope.viewport_visual.scale_x
+    x = int(left + (cell.local_x + cell.local_width / 2) * scale)
+    y = int(top + y_offset)
+    image = None
+    for _ in range(80):
+        qt_application.processEvents()
+        image = adapter._quick_view.grabWindow()
+        if image.width() > x >= 0 and image.height() > y >= 0:
+            break
+        time.sleep(0.005)
+    assert image is not None
+    return image.pixelColor(x, y)
+
+
+def _wait_for_pixel(
+    qt_application,
+    adapter,
+    envelope,
+    card,
+    cell,
+    y_offset,
+    predicate,
+    *,
+    description,
+):
+    candidate = None
+    for _ in range(80):
+        candidate = _sample_cell_pixel(
+            qt_application,
+            adapter,
+            envelope,
+            card,
+            cell,
+            y_offset,
+        )
+        if predicate(candidate):
+            return candidate
+        time.sleep(0.005)
+    raise AssertionError(
+        f"{description} not observed; last pixel "
+        f"{candidate.name() if candidate is not None else None}"
+    )
+
+
+def _waveform_like(pixel) -> bool:
+    return pixel.green() > 170 and pixel.green() > pixel.red() + 40
+
+
+def _waveform_line_like(pixel) -> bool:
+    # The single-sided silence/baseline is drawn at a lower opacity over the
+    # Card background, so it is lighter than the background but not as bright
+    # as a full peak fill.
+    return (
+        pixel.green() > 140
+        and pixel.blue() > 140
+        and pixel.green() > pixel.red()
+    )
+
+
+def test_linked_negative_transient_and_silence_baseline_stay_visible(
+    qt_application: object,
+) -> None:
+    project = _linked_project()
+    render_owner, adapter = _rendered_timeline(project)
+    projection = render_owner.projection
+    assert projection is not None
+    envelope = render_owner.envelope
+    assert envelope is not None
+    card, plan = _card_and_plan(envelope, projection)
+    assert plan.linked is True
+    assert plan.cells
+    height = float(card.geometry.height)
+    region = max(4.0, height * 0.25 - 3.0)
+    baseline_offset = 0.75 * height + region
+
+    # A negative-only transient must still draw above the linked baseline.
+    transient = _publish_synthetic_waveform(
+        render_owner,
+        adapter,
+        _synthetic_visuals(projection, minimum=-0.8, maximum=0.0),
+    )
+    card, plan = _card_and_plan(transient, projection)
+    cell = plan.cells[len(plan.cells) // 2]
+    fill = _wait_for_pixel(
+        qt_application,
+        adapter,
+        transient,
+        card,
+        cell,
+        baseline_offset - 4.0,
+        _waveform_like,
+        description="linked negative transient fill",
+    )
+    assert fill.green() > 170 and fill.green() > fill.red() + 40
+
+    # A genuine silence peak must still draw a visible line inside the card,
+    # not on the clipped/border-covered bottom edge.
+    silence = _publish_synthetic_waveform(
+        render_owner,
+        adapter,
+        _synthetic_visuals(projection, minimum=0.0, maximum=0.0),
+    )
+    card, plan = _card_and_plan(silence, projection)
+    cell = plan.cells[len(plan.cells) // 2]
+    line = _wait_for_pixel(
+        qt_application,
+        adapter,
+        silence,
+        card,
+        cell,
+        baseline_offset,
+        _waveform_line_like,
+        description="linked silence baseline",
+    )
+    assert line.green() > 140 and line.green() > line.red()
+
+
+def test_independent_audio_asymmetric_envelope_contrasts_with_background(
+    qt_application: object,
+) -> None:
+    project = _audio_only_project()
+    render_owner, adapter = _rendered_timeline(project)
+    projection = render_owner.projection
+    assert projection is not None
+    envelope = render_owner.envelope
+    assert envelope is not None
+    card, plan = _card_and_plan(envelope, projection)
+    assert plan.linked is False
+    assert plan.cells
+    height = float(card.geometry.height)
+    baseline = height / 2.0
+
+    published = _publish_synthetic_waveform(
+        render_owner,
+        adapter,
+        _synthetic_visuals(projection, minimum=-0.3, maximum=0.6),
+    )
+    card, plan = _card_and_plan(published, projection)
+    cell = plan.cells[len(plan.cells) // 2]
+    upward = _wait_for_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        cell,
+        baseline - 0.2 * height,
+        _waveform_like,
+        description="two-sided upward fill",
+    )
+    downward = _wait_for_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        cell,
+        baseline + 0.1 * height,
+        _waveform_like,
+        description="two-sided downward fill",
+    )
+    background = _sample_cell_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        cell,
+        baseline - 0.4 * height,
+    )
+    assert upward.green() - upward.red() > 60
+    assert downward.green() - downward.red() > 60
+    # The waveform must clearly contrast with its own audio card background.
+    assert (
+        upward.red() + upward.green() + upward.blue()
+        > background.red() + background.green() + background.blue() + 150
+    )
+    # Real min/max are preserved rather than mirrored: the positive extent
+    # (0.6) reaches past a quarter of the card height above the midline, while
+    # the negative extent (0.3) does not reach that far below it.
+    above_deep = _wait_for_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        cell,
+        baseline - 0.25 * height,
+        _waveform_like,
+        description="two-sided positive extent",
+    )
+    below_deep = _sample_cell_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        cell,
+        baseline + 0.25 * height,
+    )
+    assert _waveform_like(above_deep)
+    assert not _waveform_like(below_deep)
+
+
+def test_pending_and_failed_cells_are_visible_but_not_silence(
+    qt_application: object,
+) -> None:
+    project = _audio_only_project()
+    render_owner, adapter = _rendered_timeline(project)
+    projection = render_owner.projection
+    assert projection is not None
+    envelope = render_owner.envelope
+    assert envelope is not None
+    card, plan = _card_and_plan(envelope, projection)
+    assert len(plan.cells) >= 4
+    height = float(card.geometry.height)
+    baseline = height / 2.0
+    middle = len(plan.cells) // 2
+
+    published = _publish_synthetic_waveform(
+        render_owner,
+        adapter,
+        _synthetic_visuals(
+            projection,
+            minimum=0.0,
+            maximum=0.0,
+            states={middle: "pending", middle + 1: "failed"},
+        ),
+    )
+    card, plan = _card_and_plan(published, projection)
+    pending_cell = plan.cells[middle]
+    failed_cell = plan.cells[middle + 1]
+    silence_cell = plan.cells[middle + 2]
+    pending = _sample_cell_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        pending_cell,
+        baseline - 1.0,
+    )
+    failed = _sample_cell_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        failed_cell,
+        baseline - 1.0,
+    )
+    background = _sample_cell_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        silence_cell,
+        baseline - 1.0,
+    )
+    silence = _wait_for_pixel(
+        qt_application,
+        adapter,
+        published,
+        card,
+        silence_cell,
+        baseline,
+        _waveform_like,
+        description="ready silence line",
+    )
+    # Pending is a visible neutral marker, not the flat ready silence line.
+    assert pending.red() + pending.green() + pending.blue() > (
+        background.red() + background.green() + background.blue() + 60
+    )
+    # Failed is clearly the error colour, not silence and not pending.
+    assert failed.red() > failed.green() + 40
+    assert failed.red() > pending.red() + 30
+    # Ready silence stays the waveform colour.
+    assert silence.green() - silence.red() > 60
+
+
+def test_waveform_coexists_with_filmstrip_and_selection_border(
+    qt_application: object,
+) -> None:
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _TimelineFilmstripSample,
+        _TimelineFilmstripVisual,
+    )
+
+    project = _linked_project()
+    render_owner, adapter = _rendered_timeline(project)
+    projection = render_owner.projection
+    assert projection is not None
+    envelope = render_owner.envelope
+    assert envelope is not None
+
+    red = QImage(80, 64, QImage.Format.Format_RGB888)
+    red.fill(QColor(255, 0, 0))
+    token = "wf-filmstrip-red"
+    adapter._set_filmstrip_images({token: red})
+    filmstrip_visuals = tuple(
+        _TimelineFilmstripVisual(
+            card_visual_key=card_key,
+            samples=tuple(
+                _TimelineFilmstripSample(
+                    token=token,
+                    state="ready",
+                    local_x=cell.local_x,
+                    local_width=cell.local_width,
+                    sample_key=cell.sample_key,
+                )
+                for cell in plan.cells
+            ),
+        )
+        for card_key, plan in sorted(projection._filmstrip_plans.items())
+    )
+    filmstrip = render_owner.publish_filmstrip(
+        filmstrip_visuals,
+        expected_renderer_epoch=render_owner.renderer_epoch,
+        expected_render_generation=render_owner.render_generation,
+    )
+    assert filmstrip is not None
+    assert adapter._set_render_envelope(filmstrip)
+
+    published = render_owner.publish_waveform(
+        _synthetic_visuals(projection, minimum=-0.6, maximum=0.0),
+        expected_renderer_epoch=filmstrip.renderer_epoch,
+        expected_render_generation=filmstrip.render_generation,
+    )
+    assert published is not None
+    assert adapter._set_render_envelope(published)
+
+    selected = render_owner.publish_selection(
+        tab_id="tab-wave",
+        session_id="session-wave",
+        runtime_id="runtime-wave",
+        runtime_generation=1,
+        tab_revision=0,
+        session_revision=0,
+        project_revision=0,
+        runtime_revision=1,
+        selection_correlation="selection-wave-border",
+        selected_clip_ids=("clip-linked-v",),
+        primary_clip_id="clip-linked-v",
+        expected_renderer_epoch=published.renderer_epoch,
+        expected_render_generation=published.render_generation,
+    )
+    assert selected is not None
+    assert adapter._set_render_envelope(selected)
+
+    card, plan = _card_and_plan(selected, projection)
+    assert plan.cells
+    cell = plan.cells[len(plan.cells) // 2]
+    height = float(card.geometry.height)
+    left, top, _width, _height = adapter._card_window_geometry(card, selected)
+    scale = selected.viewport_visual.scale_x
+    x = int(left + (cell.local_x + cell.local_width / 2) * scale)
+
+    filmstrip_pixel = None
+    waveform_pixel = None
+    border_pixel = None
+    for _ in range(80):
+        qt_application.processEvents()
+        image = adapter._quick_view.grabWindow()
+        filmstrip_pixel = image.pixelColor(x, int(top + 0.2 * height))
+        waveform_pixel = image.pixelColor(x, int(top + height - 4))
+        border_pixel = image.pixelColor(x, int(top + 1))
+        if (
+            filmstrip_pixel.red() > 180
+            and filmstrip_pixel.green() < 90
+            and border_pixel.red() > 150
+            and border_pixel.blue() > 150
+        ):
+            break
+        time.sleep(0.005)
+    assert filmstrip_pixel is not None
+    # Filmstrip pixels stay visible above the waveform region.
+    assert filmstrip_pixel.red() > 180
+    assert filmstrip_pixel.green() < 90
+    assert filmstrip_pixel.blue() < 90
+    # The waveform is drawn over real frames in the linked bottom quarter: the
+    # red frame pixel picks up the waveform's green/blue instead of staying a
+    # pure red filmstrip pixel.
+    assert waveform_pixel.green() > 100
+    assert waveform_pixel.blue() > 100
+    # The selection border overlay still wins over both layers.
+    assert border_pixel.red() > 150
+    assert border_pixel.blue() > 150

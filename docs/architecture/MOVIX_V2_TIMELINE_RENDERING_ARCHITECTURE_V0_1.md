@@ -201,7 +201,16 @@ Clip→source presentation time 由 Core `resolve_clip_video_sample` 提供；�
 通过既有 `_TimelineRenderProjectionOwner` 的 private acceptance gate 发布 leaf-safe
 `filmstrip_visuals`（opaque token + `pending|ready|failed` + card-local 几何）。完整取样规格、缓存预算、调度/取消/迟到
 规则、失效矩阵与延期项见 [Timeline Filmstrip Sampling](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)。
-真实 waveform、磁盘缓存、AI 上下文、变速与正式性能阈值仍 **DEFERRED**。
+
+**Timeline waveform 当前状态（`TE-REQ-026B`、`TE-REQ-078`、`TE-REQ-085`–`TE-REQ-086`）**：上述预测的 waveform 侧接线也已完成。
+唯一领域 owner 是 `movix.media.timeline_waveform`（共享 `movix.media._frame_sampling` 的 revision/stream-fact 校验、
+`playback_audio.select_bound_pyav_stream` 的严格流选择与 `sample_state` 词汇）；每标签 Qt consumer 仍在同一
+`_WorkspaceTimelineResourceRuntime` 内（依赖同一 `MediaObservationOwner` 证据，不建立第二 observation feed），
+通过既有 `_TimelineRenderProjectionOwner` 的 private acceptance gate 发布 leaf-safe `waveform_visuals`
+（`pending|ready|failed` + card-local 几何 + 真实归一化 `min`/`max`）。linked composite card 用同一份峰值数据画单边下缘包络，
+独立 Audio Clip 画双边中线包络；Unlink/Undo 只改变绘制规则，不重新解码。完整取样网格、逐声道/固定振幅政策、
+缓存预算、调度/取消/迟到规则、失效矩阵与延期项见 [Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)。
+磁盘缓存、AI 上下文、变速与正式性能阈值仍 **DEFERRED**。
 
 ### 5.4 linked A/V single-card projection（006S与006S1，Accepted）
 
@@ -302,6 +311,17 @@ Filmstrip与waveform分别是Video Clip与Audio Clip的per-Clip resource visual�
 card或第二resource feed。任一资源未ready时只显示对应Clip自己的诚实placeholder；
 `pending`、`match`、`unverified`、`changed`、`missing`、`offline`、`unsupported`、`observation_failed`、
 `unbound`与`binding_mismatch`仍按各自leaf边界投影，任何一个都不得被静态或随机波形冒充ready。
+
+波形呈现方式由card当前的linked/独立状态决定，不属于媒体identity：linked composite card继续在卡面下缘约`1/4`
+只向上展开单边峰值 `max(|min|, |max|)`（negative瞬态也必须可见）；独立Audio Clip在可用区域以水平中线绘制双边包络，
+分别保留真实`min`/`max`，不强制镜像对称。两种外观消费同一份逐声道归一化峰值，因此Unlink→双边、Undo→单边
+只改变绘制规则而不重新解码；首版使用固定振幅比例，不逐Clip自动归一化，真实静音为平线，
+`pending`/`offline`/`failed`不得伪装为静音或ready。linked单边基线落在visible裁剪区域内（距卡底至少1–2px，不被边框overlay覆盖），
+真实静音画该基线上的平线；独立Audio双边以中线为基线、按真实`min`/`max`展开；`pending`/`failed`以基线处虚线短标记诚实区分，
+不画成平线。波形颜色使用唯一 Theme owner 的语义 `waveform` token（对 `audio_clip`/`video_clip` 卡背景有清楚对比），
+不新建theme owner、不恢复整卡染色遮罩、不遮挡selection/hover/rejection边框或拉手，也不改变card几何与hit surface。
+完整取样网格、声道/振幅政策、artifact identity/缓存、有界调度与失效矩阵见
+[Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)。
 
 **Filmstrip 层级与状态片修正（`TE-REQ-082`、`TE-REQ-120`、`TE-REQ-121`）**：真实 filmstrip 接线后，per-Clip resource 状态不再以
 跨整卡高的半透明条覆盖画面（该层会把真实像素染成状态色）。当前规则：filmstrip 像素画在 card 背景之上、文字/状态/拉手之下，

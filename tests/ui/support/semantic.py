@@ -1542,6 +1542,12 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError("Timeline has no Zoom Out button")
         self._click_widget(button, description="Timeline Zoom Out button")
 
+    def horizontal_scrollbar_active(self) -> bool:
+        """Return whether the real Timeline horizontal bar can be driven."""
+
+        bar = self.root._horizontal_scrollbar
+        return bool(bar.isVisible() and bar.isEnabled())
+
     def scroll_horizontal_steps(self, steps: int) -> None:
         """Scroll the visible horizontal bar by real single-step key presses."""
 

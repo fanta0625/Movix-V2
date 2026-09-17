@@ -95,6 +95,20 @@ from .timeline_filmstrip import (
     TimelineFilmstripSampleResult,
     TimelineFilmstripSampleSubscription,
 )
+from .timeline_waveform import (
+    TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION,
+    WAVEFORM_BASE_BUCKET_SAMPLES,
+    WAVEFORM_CHUNK_BUCKETS,
+    WAVEFORM_CHUNK_SAMPLES,
+    AudioWaveformSource,
+    TimelineWaveformChunkArtifact,
+    TimelineWaveformChunkDelivery,
+    TimelineWaveformChunkIdentity,
+    TimelineWaveformChunkRequest,
+    TimelineWaveformChunkResult,
+    TimelineWaveformChunkSubscription,
+    TimelineWaveformOwner,
+)
 
 __all__ = [
     "AudioOutputSpec",
@@ -175,4 +189,16 @@ __all__ = [
     "TimelineFilmstripSampleRequest",
     "TimelineFilmstripSampleResult",
     "TimelineFilmstripSampleSubscription",
+    "TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION",
+    "WAVEFORM_BASE_BUCKET_SAMPLES",
+    "WAVEFORM_CHUNK_BUCKETS",
+    "WAVEFORM_CHUNK_SAMPLES",
+    "AudioWaveformSource",
+    "TimelineWaveformChunkArtifact",
+    "TimelineWaveformChunkDelivery",
+    "TimelineWaveformChunkIdentity",
+    "TimelineWaveformChunkRequest",
+    "TimelineWaveformChunkResult",
+    "TimelineWaveformChunkSubscription",
+    "TimelineWaveformOwner",
 ]

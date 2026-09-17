@@ -74,6 +74,8 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjectionOwner,
     _TimelineFilmstripSample,
     _TimelineFilmstripVisual,
+    _TimelineWaveformSample,
+    _TimelineWaveformVisual,
     _TimelineSnapProposal,
     _TimelineSnapTarget,
     _TIMELINE_SNAP_TARGET_PRIORITY,
@@ -89,6 +91,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
 from ._timeline_card_models import (
     _TimelineCardsModel,
     _TimelineFilmstripSamplesModel,
+    _TimelineWaveformSamplesModel,
 )
 
 _QML_PATH: Final[Path] = (
@@ -558,10 +561,14 @@ class _TimelineQuickAdapter(QWidget):
         self._filmstrip_models: dict[
             str, _TimelineFilmstripSamplesModel
         ] = {}
+        self._waveform_models: dict[
+            str, _TimelineWaveformSamplesModel
+        ] = {}
         self._qml_cards_model: object | None = None
         self._qml_card_visuals: dict[str, object] = {}
         self._qml_card_geometry: dict[str, object] = {}
         self._qml_card_filmstrip: dict[str, object] = {}
+        self._qml_card_waveform: dict[str, object] = {}
         self._qml_card_resources: dict[str, object] = {}
         self._qml_selection_visual: list[object] | None = None
 
@@ -6728,6 +6735,7 @@ class _TimelineQuickAdapter(QWidget):
                 root.setProperty("cardVisuals", {})
                 root.setProperty("cardGeometry", {})
                 root.setProperty("cardFilmstrip", {})
+                root.setProperty("cardWaveform", {})
                 root.setProperty("cardResources", {})
                 root.setProperty("selectionVisual", [])
         except Exception:
@@ -6737,11 +6745,16 @@ class _TimelineQuickAdapter(QWidget):
             if isValid(model):
                 model.deleteLater()
         self._filmstrip_models.clear()
+        for model in self._waveform_models.values():
+            if isValid(model):
+                model.deleteLater()
+        self._waveform_models.clear()
         self._qml_core_projection = None
         self._qml_cards_model = None
         self._qml_card_visuals = {}
         self._qml_card_geometry = {}
         self._qml_card_filmstrip = {}
+        self._qml_card_waveform = {}
         self._qml_card_resources = {}
         self._qml_selection_visual = None
 
@@ -6808,11 +6821,17 @@ class _TimelineQuickAdapter(QWidget):
             visual.card_visual_key: visual
             for visual in snapshot.filmstrip_visuals
         }
+        waveform_by_key = {
+            visual.card_visual_key: visual
+            for visual in snapshot.waveform_visuals
+        }
         visuals: dict[str, object] = {}
         geometry: dict[str, object] = {}
         filmstrips: dict[str, object] = {}
+        waveforms: dict[str, object] = {}
         resources: dict[str, object] = {}
         live_models: dict[str, _TimelineFilmstripSamplesModel] = {}
+        live_waveform_models: dict[str, _TimelineWaveformSamplesModel] = {}
         for card in snapshot.cards:
             key = card.visual_key
             visuals[key] = _reuse_equal(
@@ -6834,12 +6853,31 @@ class _TimelineQuickAdapter(QWidget):
             model.set_samples(_qml_card_filmstrip(filmstrip_by_key.get(key)))
             filmstrips[key] = model
             live_models[key] = model
+            waveform_model = self._waveform_models.get(key)
+            if waveform_by_key.get(key) is None:
+                # Cards with no waveform plan (video-only, text) get no model
+                # at all, so an audio-free layout costs nothing here.
+                continue
+            if waveform_model is None:
+                waveform_model = _TimelineWaveformSamplesModel(self)
+                self._waveform_models[key] = waveform_model
+            waveform_model.set_samples(
+                _qml_card_waveform(waveform_by_key.get(key))
+            )
+            waveforms[key] = waveform_model
+            live_waveform_models[key] = waveform_model
         for key in tuple(self._filmstrip_models):
             if key in live_models:
                 continue
             retired = self._filmstrip_models.pop(key)
             if isValid(retired):
                 retired.deleteLater()
+        for key in tuple(self._waveform_models):
+            if key in live_waveform_models:
+                continue
+            retired_waveform = self._waveform_models.pop(key)
+            if isValid(retired_waveform):
+                retired_waveform.deleteLater()
         if visuals != self._qml_card_visuals:
             root.setProperty("cardVisuals", visuals)
             self._qml_card_visuals = visuals
@@ -6849,6 +6887,9 @@ class _TimelineQuickAdapter(QWidget):
         if filmstrips != self._qml_card_filmstrip:
             root.setProperty("cardFilmstrip", filmstrips)
             self._qml_card_filmstrip = filmstrips
+        if waveforms != self._qml_card_waveform:
+            root.setProperty("cardWaveform", waveforms)
+            self._qml_card_waveform = waveforms
         if resources != self._qml_card_resources:
             root.setProperty("cardResources", resources)
             self._qml_card_resources = resources
@@ -7559,6 +7600,14 @@ def _qml_card_filmstrip(
     return [_qml_filmstrip_sample(sample) for sample in filmstrip.samples]
 
 
+def _qml_card_waveform(
+    waveform: _TimelineWaveformVisual | None,
+) -> list[dict[str, object]]:
+    if waveform is None:
+        return []
+    return [_qml_waveform_sample(sample) for sample in waveform.samples]
+
+
 def _qml_geometry(geometry: _PixelGeometry) -> dict[str, float]:
     return {
         "x": float(geometry.x),
@@ -7691,6 +7740,19 @@ def _qml_filmstrip_sample(
     else:
         payload["source"] = ""
     return payload
+
+
+def _qml_waveform_sample(
+    sample: _TimelineWaveformSample,
+) -> dict[str, object]:
+    return {
+        "sampleKey": sample.sample_key,
+        "state": sample.state,
+        "x": float(sample.local_x),
+        "width": float(sample.local_width),
+        "minimum": float(sample.minimum),
+        "maximum": float(sample.maximum),
+    }
 
 
 def _qml_resource_visual(

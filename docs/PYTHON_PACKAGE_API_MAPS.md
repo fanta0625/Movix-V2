@@ -20,7 +20,7 @@
 | `movix.editing` | 48 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
-| `movix.media` | 78 | §7 |
+| `movix.media` | 90 | §7 |
 | `movix.export` | 91 | §8 |
 | `movix.app` | 197 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 12 | §10.1 |
@@ -104,7 +104,7 @@
 
 上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（78）
+## 7. `movix.media`（90）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -120,8 +120,9 @@
 | representative thumbnail artifact/owner / `movix.media.representative_thumbnail` | `REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION`, `RepresentativeThumbnailArtifact`, `RepresentativeThumbnailDelivery`, `RepresentativeThumbnailOwner`, `RepresentativeThumbnailRequest`, `RepresentativeThumbnailResult`, `RepresentativeThumbnailSubscription` | [Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
 | shared media sample state / `movix.media.sample_state` | `MediaSampleLifecycle`, `MediaSampleState` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
 | Timeline filmstrip sampling / `movix.media.timeline_filmstrip` | `TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION`, `TimelineFilmstripOwner`, `TimelineFilmstripSampleArtifact`, `TimelineFilmstripSampleDelivery`, `TimelineFilmstripSampleIdentity`, `TimelineFilmstripSampleRequest`, `TimelineFilmstripSampleResult`, `TimelineFilmstripSampleSubscription` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)，`tests/media/test_timeline_filmstrip.py` |
+| Timeline waveform peak sampling / `movix.media.timeline_waveform` | `TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION`, `WAVEFORM_BASE_BUCKET_SAMPLES`, `WAVEFORM_CHUNK_BUCKETS`, `WAVEFORM_CHUNK_SAMPLES`, `AudioWaveformSource`, `TimelineWaveformChunkArtifact`, `TimelineWaveformChunkDelivery`, `TimelineWaveformChunkIdentity`, `TimelineWaveformChunkRequest`, `TimelineWaveformChunkResult`, `TimelineWaveformChunkSubscription`, `TimelineWaveformOwner` | [Timeline Waveform Sampling](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)，`tests/media/test_timeline_waveform.py` |
 
-上述78项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state与representative thumbnail/Timeline filmstrip artifact owner的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
+上述90项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state与representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
 ## 8. `movix.export`（91）
 

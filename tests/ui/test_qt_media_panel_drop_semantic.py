@@ -3863,8 +3863,9 @@ def _load_asset_and_declare_audio_target(
         description="source patch projection",
     )
     driver.wait_for(
-        lambda: track_id in source.patch_target_options("audio"),
-        description="declared audio patch target option",
+        lambda: track_id in source.patch_target_options("audio")
+        and source.patch_enabled("audio"),
+        description="enabled declared audio patch target",
     )
     source.select_patch_target("audio", track_id)
     driver.process_events()

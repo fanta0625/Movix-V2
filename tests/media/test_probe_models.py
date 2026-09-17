@@ -95,11 +95,23 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "TimelineFilmstripSampleRequest",
         "TimelineFilmstripSampleResult",
         "TimelineFilmstripSampleSubscription",
+        "TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION",
+        "WAVEFORM_BASE_BUCKET_SAMPLES",
+        "WAVEFORM_CHUNK_BUCKETS",
+        "WAVEFORM_CHUNK_SAMPLES",
+        "AudioWaveformSource",
+        "TimelineWaveformChunkArtifact",
+        "TimelineWaveformChunkDelivery",
+        "TimelineWaveformChunkIdentity",
+        "TimelineWaveformChunkRequest",
+        "TimelineWaveformChunkResult",
+        "TimelineWaveformChunkSubscription",
+        "TimelineWaveformOwner",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 78
-    assert len(set(media.__all__)) == 78
+    assert len(media.__all__) == 90
+    assert len(set(media.__all__)) == 90
     for name in expected:
         assert getattr(media, name) is not None
 

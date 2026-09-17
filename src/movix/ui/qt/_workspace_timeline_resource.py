@@ -18,6 +18,7 @@ from movix.app.media_observation_planning import (
     _classify_timeline_media_against_asset,
 )
 from movix.core import (
+    AudioStream,
     CoreError,
     VideoStream,
     Project,
@@ -32,12 +33,22 @@ from movix.media import (
     MediaObservationOwner,
     MediaSampleLifecycle,
     TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION,
+    TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION,
     TimelineFilmstripOwner,
     TimelineFilmstripSampleArtifact,
     TimelineFilmstripSampleDelivery,
     TimelineFilmstripSampleIdentity,
     TimelineFilmstripSampleRequest,
     TimelineFilmstripSampleSubscription,
+    TimelineWaveformChunkArtifact,
+    TimelineWaveformChunkDelivery,
+    TimelineWaveformChunkIdentity,
+    TimelineWaveformChunkRequest,
+    TimelineWaveformChunkSubscription,
+    TimelineWaveformOwner,
+    WAVEFORM_BASE_BUCKET_SAMPLES,
+    WAVEFORM_CHUNK_BUCKETS,
+    WAVEFORM_CHUNK_SAMPLES,
 )
 from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineFilmstripCell,
@@ -46,6 +57,10 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineFilmstripVisual,
     _TimelineRenderEnvelope,
     _TimelineResourceVisual,
+    _TimelineWaveformCell,
+    _TimelineWaveformPlan,
+    _TimelineWaveformSample,
+    _TimelineWaveformVisual,
     _make_timeline_resource_visual,
 )
 
@@ -72,6 +87,8 @@ class _TimelineResourceSignals(QObject):
     delivery = Signal(object)
     filmstrip_delivery = Signal(object)
     filmstrip_capacity = Signal()
+    waveform_delivery = Signal(object)
+    waveform_capacity = Signal()
 
 
 # Bounded recovery for Timeline filmstrip capacity backpressure.
@@ -96,6 +113,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         render_view: object,
         observation_owner: MediaObservationOwner,
         filmstrip_owner: TimelineFilmstripOwner,
+        waveform_owner: TimelineWaveformOwner | None = None,
         parent: object,
     ) -> None:
         super().__init__(parent)
@@ -105,6 +123,15 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             raise TypeError("observation_owner must be a MediaObservationOwner")
         if not isinstance(filmstrip_owner, TimelineFilmstripOwner):
             raise TypeError("filmstrip_owner must be a TimelineFilmstripOwner")
+        if waveform_owner is not None and not isinstance(
+            waveform_owner, TimelineWaveformOwner
+        ):
+            raise TypeError("waveform_owner must be a TimelineWaveformOwner")
+        self._owned_waveform_owner = (
+            None if waveform_owner is not None else TimelineWaveformOwner()
+        )
+        if waveform_owner is None:
+            waveform_owner = self._owned_waveform_owner
         self._tab_id = tab_id
         self._session_id = session_id
         self._runtime_id = runtime_id
@@ -118,6 +145,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._render_view = render_view
         self._observation_owner = observation_owner
         self._filmstrip_owner = filmstrip_owner
+        self._waveform_owner = waveform_owner
         self._signals = _TimelineResourceSignals(self)
         self._signals.delivery.connect(
             self._accept_delivery,
@@ -129,6 +157,14 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         )
         self._signals.filmstrip_capacity.connect(
             self._on_filmstrip_capacity,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._signals.waveform_delivery.connect(
+            self._accept_waveform_delivery,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._signals.waveform_capacity.connect(
+            self._on_waveform_capacity,
             Qt.ConnectionType.QueuedConnection,
         )
         self._closed = False
@@ -156,12 +192,34 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._filmstrip_retry_attempts = 0
         self._filmstrip_desired_signature: tuple[str, ...] | None = None
         self._capacity_listener_token: str | None = None
+        self._waveform_generation = 0
+        self._waveform_requests: dict[
+            str, TimelineWaveformChunkRequest
+        ] = {}
+        self._waveform_subscriptions: dict[
+            str, TimelineWaveformChunkSubscription
+        ] = {}
+        self._waveform_artifacts: dict[
+            str, TimelineWaveformChunkArtifact
+        ] = {}
+        self._waveform_failed: set[str] = set()
+        self._waveform_plan_signature: tuple[str, ...] | None = None
+        self._waveform_publish_pending = False
+        self._waveform_suspended = False
+        self._waveform_retry_scheduled = False
+        self._waveform_retry_attempts = 0
+        self._waveform_capacity_listener_token: str | None = None
         self._start(project, self._project_revision)
         # Registered after the initial subscription so a failing start cannot
         # leave a dangling listener on the shared owner.
         self._capacity_listener_token = (
             self._filmstrip_owner.add_capacity_listener(
                 self._signals.filmstrip_capacity.emit
+            )
+        )
+        self._waveform_capacity_listener_token = (
+            self._waveform_owner.add_capacity_listener(
+                self._signals.waveform_capacity.emit
             )
         )
 
@@ -209,37 +267,83 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             )
         )
 
+    @property
+    def waveform_visuals(self) -> tuple[_TimelineWaveformVisual, ...]:
+        envelope = getattr(self._render_owner, "envelope", None)
+        if not isinstance(envelope, _TimelineRenderEnvelope):
+            return ()
+        return envelope.snapshot.waveform_visuals
+
+    def waveform_snapshot(self) -> tuple[tuple[str, int, int], ...]:
+        """Return (card key, ready cell count, total cell count) per card."""
+
+        return tuple(
+            sorted(
+                (
+                    visual.card_visual_key,
+                    sum(
+                        1
+                        for sample in visual.samples
+                        if sample.state == "ready"
+                    ),
+                    len(visual.samples),
+                )
+                for visual in self.waveform_visuals
+            )
+        )
+
+    @property
+    def waveform_artifact_count(self) -> int:
+        return len(self._waveform_artifacts)
+
     def on_viewport_changed(self) -> None:
-        """Re-plan visible filmstrip samples for one accepted viewport."""
+        """Re-plan visible derived samples for one accepted viewport."""
 
         if self._closed or not self._active:
             return
         self._plan_filmstrip()
+        self._plan_waveform()
 
     def suspend_filmstrip(self) -> None:
-        """Pause derived filmstrip work while a pointer gesture owns the tab.
+        """Pause derived filmstrip/waveform work during a pointer gesture.
 
         Foreground Timeline interaction takes priority over rebuildable
         samples, so an active move/trim/blade cancels in-flight work without
-        dropping already accepted pixels; resume re-plans the visible cells.
+        dropping already accepted pixels/peaks; resume re-plans the visible
+        cells.
         """
 
-        if self._closed or self._filmstrip_suspended:
+        if self._closed:
             return
-        self._filmstrip_suspended = True
-        self._filmstrip_retry_scheduled = False
-        subscriptions = tuple(self._filmstrip_subscriptions.values())
-        self._filmstrip_subscriptions.clear()
-        for subscription in subscriptions:
-            self._filmstrip_owner.mark_stale(subscription)
+        if not self._filmstrip_suspended:
+            self._filmstrip_suspended = True
+            self._filmstrip_retry_scheduled = False
+            subscriptions = tuple(self._filmstrip_subscriptions.values())
+            self._filmstrip_subscriptions.clear()
+            for subscription in subscriptions:
+                self._filmstrip_owner.mark_stale(subscription)
+        if not self._waveform_suspended:
+            self._waveform_suspended = True
+            self._waveform_retry_scheduled = False
+            waveform_subscriptions = tuple(
+                self._waveform_subscriptions.values()
+            )
+            self._waveform_subscriptions.clear()
+            for subscription in waveform_subscriptions:
+                self._waveform_owner.mark_stale(subscription)
 
     def resume_filmstrip(self) -> None:
-        if self._closed or not self._filmstrip_suspended:
+        if self._closed:
+            return
+        if not self._filmstrip_suspended and not self._waveform_suspended:
             return
         self._filmstrip_suspended = False
         self._filmstrip_retry_attempts = 0
+        self._waveform_suspended = False
+        self._waveform_retry_attempts = 0
         if self._active:
             self._plan_filmstrip()
+            self._plan_waveform()
 
     def refresh_project(self, project: Project, project_revision: int) -> None:
         if self._closed:
@@ -247,8 +351,8 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         if not isinstance(project, Project):
             raise TypeError("project must be a Project")
         # A Project edit re-establishes acceptance (subscription revoked and
-        # re-started) but must not unconditionally drop images whose full
-        # sample identity is still valid. Retained pixels are re-published
+        # re-started) but must not unconditionally drop images/peaks whose full
+        # sample identity is still valid. Retained derived data is re-published
         # immediately so unchanged Clips never fall back to pending.
         self.revoke(stale=True, keep_images=True)
         if project.id != self._project.id:
@@ -262,6 +366,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._project_revision = _revision(project_revision, "project_revision")
         self._start(project, self._project_revision)
         self._plan_filmstrip()
+        self._plan_waveform()
 
     def activate(self, project: Project, project_revision: int) -> None:
         if self._closed:
@@ -291,6 +396,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._gate = None
         self._accepted_evidence = None
         self._cancel_filmstrip(stale=stale, keep_images=keep_images)
+        self._cancel_waveform(stale=stale, keep_data=keep_images)
         if subscription is None:
             return
         if stale:
@@ -307,6 +413,15 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 self._capacity_listener_token
             )
             self._capacity_listener_token = None
+        if self._waveform_capacity_listener_token is not None:
+            self._waveform_owner.remove_capacity_listener(
+                self._waveform_capacity_listener_token
+            )
+            self._waveform_capacity_listener_token = None
+        owned_waveform_owner = self._owned_waveform_owner
+        if owned_waveform_owner is not None:
+            self._owned_waveform_owner = None
+            owned_waveform_owner.close()
         self._closed = True
         self._plan = None
 
@@ -335,6 +450,25 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             # Only the retained token set is kept; the provider is told the
             # exact live set below, so a keep_images revoke publishes first.
             clear_images({} if not keep_images else self._filmstrip_images)
+
+    def _cancel_waveform(self, *, stale: bool, keep_data: bool) -> None:
+        self._waveform_generation += 1
+        self._waveform_publish_pending = False
+        self._waveform_suspended = False
+        self._waveform_retry_scheduled = False
+        self._waveform_retry_attempts = 0
+        self._waveform_plan_signature = None
+        subscriptions = tuple(self._waveform_subscriptions.values())
+        self._waveform_subscriptions.clear()
+        self._waveform_requests.clear()
+        if not keep_data:
+            self._waveform_artifacts.clear()
+            self._waveform_failed.clear()
+        for subscription in subscriptions:
+            if stale:
+                self._waveform_owner.mark_stale(subscription)
+            else:
+                self._waveform_owner.cancel(subscription)
 
     def _start(
         self,
@@ -441,6 +575,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._accepted_evidence = evidence
         self._accepted_media = accepted_media
         self._plan_filmstrip()
+        self._plan_waveform()
 
     def _current_scope_matches(
         self,
@@ -903,6 +1038,340 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         if accepted is not None:
             self._render_view._set_render_envelope(accepted)
 
+    def _plan_waveform(self) -> None:
+        """Plan visible peaks, reconcile work and publish leaf visuals.
+
+        Publication is synchronous with the accepted viewport/project change so
+        the leaf never observes an intermediate all-pending frame: peaks that
+        survive the reconcile keep their accepted state, and only genuinely
+        missing cells become pending until their chunk completes.
+        """
+
+        if self._closed or not self._active or self._waveform_suspended:
+            return
+        if not self._current_waveform_plans():
+            # No visible audio card (video-only/text layouts or audio tracks
+            # scrolled out of view): start no new derived work and keep any
+            # already accepted peaks so scrolling back never blanks them.
+            return
+        self._reconcile_accepted_media()
+        visuals, unresolved = self._reconcile_waveform()
+        self._publish_waveform_visuals(visuals)
+        if unresolved:
+            self._schedule_waveform_retry()
+
+    def _current_waveform_plans(self) -> dict[str, _TimelineWaveformPlan]:
+        projection = getattr(self._render_owner, "projection", None)
+        if projection is None:
+            return {}
+        return projection._waveform_plans
+
+    def _waveform_stream(self, plan: _TimelineWaveformPlan) -> AudioStream | None:
+        try:
+            asset = self._project.get_asset(plan.asset_id)
+            stream = asset.get_stream(plan.stream_id)
+        except (CoreError, KeyError, TypeError, ValueError):
+            return None
+        if not isinstance(stream, AudioStream) or stream.binding is None:
+            return None
+        if not isinstance(stream.sample_rate, int) or stream.sample_rate <= 0:
+            return None
+        return stream
+
+    def _waveform_chunk_identity(
+        self,
+        plan: _TimelineWaveformPlan,
+        chunk_index: int,
+        stream: AudioStream,
+        media: tuple[AssetObservedMedia, int],
+    ) -> TimelineWaveformChunkIdentity | None:
+        observation, _revision = media
+        try:
+            asset = self._project.get_asset(plan.asset_id)
+            return TimelineWaveformChunkIdentity(
+                asset_id=plan.asset_id,
+                stream_id=plan.stream_id,
+                target=asset.semantic_media_target,
+                binding=stream.binding,
+                media_revision=_signature_revision(
+                    observation.revision_signature
+                ),
+                revision_signature=observation.revision_signature,
+                presentation_offset=stream.presentation_offset,
+                sample_rate=stream.sample_rate,
+                first_bucket=chunk_index * WAVEFORM_CHUNK_BUCKETS,
+                bucket_count=WAVEFORM_CHUNK_BUCKETS,
+                bucket_samples=WAVEFORM_BASE_BUCKET_SAMPLES,
+                implementation_revision=(
+                    TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION
+                ),
+            )
+        except (CoreError, KeyError, TypeError, ValueError):
+            return None
+
+    def _waveform_cell_envelope(
+        self,
+        plan: _TimelineWaveformPlan,
+        cell: _TimelineWaveformCell,
+        stream: AudioStream,
+        media: tuple[AssetObservedMedia, int],
+        scope: object,
+        desired: dict[str, TimelineWaveformChunkRequest],
+    ) -> tuple[str, float, float]:
+        """Aggregate one cell from accepted peak chunks.
+
+        The reduction is a monotone max/min over every covered source sample
+        and channel inside the cell's exact clamped source window, so
+        re-aggregating for a new zoom can never hide a spike, a Clip boundary
+        can never drag in samples from outside its own source range, and
+        phase-inverted channels cannot cancel into a false silence.
+        """
+
+        rate = stream.sample_rate
+        offset = stream.presentation_offset
+        start_fraction = (offset + cell.source_start).to_fraction() * rate
+        end_fraction = (offset + cell.source_end).to_fraction() * rate
+        start_sample = _floor_fraction(start_fraction)
+        end_sample = _ceil_fraction(end_fraction)
+        if end_sample <= start_sample:
+            end_sample = start_sample + 1
+        minimum = 0.0
+        maximum = 0.0
+        found = False
+        pending_missing = False
+        failed_missing = False
+        first_chunk = start_sample // WAVEFORM_CHUNK_SAMPLES
+        last_chunk = (end_sample - 1) // WAVEFORM_CHUNK_SAMPLES
+        for chunk_index in range(first_chunk, last_chunk + 1):
+            identity = self._waveform_chunk_identity(
+                plan, chunk_index, stream, media
+            )
+            if identity is None:
+                pending_missing = True
+                continue
+            token = _waveform_token(identity)
+            existing = self._waveform_requests.get(token)
+            if existing is None:
+                existing = TimelineWaveformChunkRequest(
+                    scope=scope,
+                    generation=self._waveform_generation,
+                    identity=identity,
+                )
+            desired[token] = existing
+            chunk_first_sample = chunk_index * WAVEFORM_CHUNK_SAMPLES
+            local_start = max(start_sample, chunk_first_sample) - (
+                chunk_first_sample
+            )
+            local_end = min(
+                end_sample,
+                chunk_first_sample + WAVEFORM_CHUNK_SAMPLES,
+            ) - chunk_first_sample
+            if local_end <= local_start:
+                continue
+            artifact = self._waveform_artifacts.get(token)
+            if artifact is None:
+                if token in self._waveform_failed:
+                    failed_missing = True
+                else:
+                    pending_missing = True
+                continue
+            envelope = artifact.envelope(local_start, local_end)
+            if envelope is None:
+                # The chunk is already decoded, so a window that is not fully
+                # covered is a real gap/edge rather than a pending decode. It
+                # must never be drawn as silence or a flat ready line.
+                failed_missing = True
+                continue
+            low, high = envelope
+            if not found:
+                minimum, maximum = low, high
+                found = True
+            else:
+                if low < minimum:
+                    minimum = low
+                if high > maximum:
+                    maximum = high
+        if failed_missing:
+            return "failed", 0.0, 0.0
+        if pending_missing or not found:
+            return "pending", 0.0, 0.0
+        return "ready", minimum, maximum
+
+    def _reconcile_waveform(
+        self,
+    ) -> tuple[tuple[_TimelineWaveformVisual, ...], bool]:
+        plans = self._current_waveform_plans()
+        scope = None if self._plan is None else self._plan.scope
+        desired: dict[str, TimelineWaveformChunkRequest] = {}
+        visuals: list[_TimelineWaveformVisual] = []
+        for card_visual_key in sorted(plans):
+            plan = plans[card_visual_key]
+            media = self._accepted_media.get(plan.asset_id)
+            stream = self._waveform_stream(plan)
+            samples: list[_TimelineWaveformSample] = []
+            for cell in plan.cells:
+                if media is None or stream is None or scope is None:
+                    samples.append(_waveform_sample("pending", cell))
+                    continue
+                state, minimum, maximum = self._waveform_cell_envelope(
+                    plan,
+                    cell,
+                    stream,
+                    media,
+                    scope,
+                    desired,
+                )
+                if state == "ready":
+                    samples.append(
+                        _waveform_sample("ready", cell, minimum, maximum)
+                    )
+                else:
+                    samples.append(_waveform_sample(state, cell))
+            visuals.append(
+                _TimelineWaveformVisual(
+                    card_visual_key=card_visual_key,
+                    samples=tuple(samples),
+                )
+            )
+        signature = tuple(sorted(desired))
+        if signature != self._waveform_plan_signature:
+            self._waveform_plan_signature = signature
+            self._waveform_retry_attempts = 0
+        self._waveform_requests = desired
+        for token in tuple(self._waveform_subscriptions):
+            if token in desired:
+                continue
+            subscription = self._waveform_subscriptions.pop(token)
+            self._waveform_owner.mark_stale(subscription)
+        self._waveform_artifacts = {
+            token: artifact
+            for token, artifact in self._waveform_artifacts.items()
+            if token in desired
+        }
+        self._waveform_failed = {
+            token for token in self._waveform_failed if token in desired
+        }
+        new_tokens = [
+            token
+            for token in desired
+            if token not in self._waveform_subscriptions
+            and token not in self._waveform_artifacts
+            and token not in self._waveform_failed
+        ]
+        if new_tokens:
+            requests = tuple(desired[token] for token in new_tokens)
+            subscriptions = self._waveform_owner.subscribe_batch(
+                requests,
+                self._signals.waveform_delivery.emit,
+            )
+            for subscription in subscriptions:
+                token = _waveform_token(subscription.request.identity)
+                if token not in desired:
+                    continue
+                self._waveform_subscriptions[token] = subscription
+        unresolved = any(
+            token not in self._waveform_artifacts
+            and token not in self._waveform_failed
+            for token in desired
+        )
+        return tuple(visuals), unresolved
+
+    @Slot()
+    def _on_waveform_capacity(self) -> None:
+        if self._closed or not self._active or self._waveform_suspended:
+            return
+        if not any(
+            token not in self._waveform_artifacts
+            and token not in self._waveform_failed
+            for token in self._waveform_requests
+        ):
+            return
+        self._waveform_retry_attempts = 0
+        self._plan_waveform()
+
+    def _schedule_waveform_retry(self) -> None:
+        if (
+            self._closed
+            or not self._active
+            or self._waveform_suspended
+            or self._waveform_retry_scheduled
+            or self._waveform_retry_attempts >= _FILMSTRIP_MAX_RETRY_ATTEMPTS
+        ):
+            return
+        self._waveform_retry_scheduled = True
+        self._waveform_retry_attempts += 1
+        QTimer.singleShot(
+            _FILMSTRIP_RETRY_DELAY_MS,
+            self._retry_waveform,
+        )
+
+    @Slot()
+    def _retry_waveform(self) -> None:
+        self._waveform_retry_scheduled = False
+        if self._closed or not self._active or self._waveform_suspended:
+            return
+        self._plan_waveform()
+
+    @Slot(object)
+    def _accept_waveform_delivery(self, delivery: object) -> None:
+        if self._closed or not self._active:
+            return
+        if not isinstance(delivery, TimelineWaveformChunkDelivery):
+            return
+        token = _waveform_token(delivery.request.identity)
+        request = self._waveform_requests.get(token)
+        if request is None or request != delivery.request:
+            return
+        if delivery.lifecycle is MediaSampleLifecycle.READY:
+            artifact = delivery.result.artifact
+            if artifact is None:
+                return
+            self._waveform_artifacts[token] = artifact
+            self._waveform_failed.discard(token)
+        elif delivery.lifecycle is MediaSampleLifecycle.FAILED:
+            if delivery.result.failure_code == "media_waveform_queue_full":
+                self._waveform_subscriptions.pop(token, None)
+                self._schedule_waveform_retry()
+                return
+            self._waveform_failed.add(token)
+        else:
+            return
+        self._waveform_subscriptions.pop(token, None)
+        self._waveform_retry_attempts = 0
+        if any(
+            candidate not in self._waveform_artifacts
+            and candidate not in self._waveform_failed
+            for candidate in self._waveform_requests
+        ):
+            self._schedule_waveform_retry()
+        self._schedule_waveform_publish()
+
+    def _schedule_waveform_publish(self) -> None:
+        if self._waveform_publish_pending or self._closed:
+            return
+        self._waveform_publish_pending = True
+        QTimer.singleShot(0, self._flush_waveform_publish)
+
+    @Slot()
+    def _flush_waveform_publish(self) -> None:
+        self._waveform_publish_pending = False
+        if self._closed or not self._active:
+            return
+        visuals, _unresolved = self._reconcile_waveform()
+        self._publish_waveform_visuals(visuals)
+
+    def _publish_waveform_visuals(
+        self,
+        visuals: tuple[_TimelineWaveformVisual, ...],
+    ) -> None:
+        accepted = self._render_owner.publish_waveform(
+            visuals,
+            expected_renderer_epoch=self._render_owner.renderer_epoch,
+            expected_render_generation=self._render_owner.render_generation,
+        )
+        if accepted is not None:
+            self._render_view._set_render_envelope(accepted)
+
     def _reset_pending_visuals(self) -> None:
         envelope = getattr(self._render_owner, "envelope", None)
         if not isinstance(envelope, _TimelineRenderEnvelope):
@@ -933,6 +1402,39 @@ def _revision(value: int, name: str) -> int:
 def _filmstrip_token(identity: TimelineFilmstripSampleIdentity) -> str:
     digest = hashlib.sha1(repr(identity).encode("utf-8")).hexdigest()
     return "fs-" + digest[:24]
+
+
+def _waveform_token(identity: TimelineWaveformChunkIdentity) -> str:
+    digest = hashlib.sha1(repr(identity).encode("utf-8")).hexdigest()
+    return "wf-" + digest[:24]
+
+
+def _waveform_sample(
+    state: str,
+    cell: _TimelineWaveformCell,
+    minimum: float = 0.0,
+    maximum: float = 0.0,
+) -> _TimelineWaveformSample:
+    return _TimelineWaveformSample(
+        state=state,
+        local_x=cell.local_x,
+        local_width=cell.local_width,
+        minimum=minimum if state == "ready" else 0.0,
+        maximum=maximum if state == "ready" else 0.0,
+        sample_key=cell.sample_key,
+    )
+
+
+def _floor_fraction(value: object) -> int:
+    numerator = value.numerator  # type: ignore[attr-defined]
+    denominator = value.denominator  # type: ignore[attr-defined]
+    return numerator // denominator
+
+
+def _ceil_fraction(value: object) -> int:
+    numerator = value.numerator  # type: ignore[attr-defined]
+    denominator = value.denominator  # type: ignore[attr-defined]
+    return -(-numerator // denominator)
 
 
 def _signature_revision(signature: object) -> int:

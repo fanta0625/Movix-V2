@@ -1718,5 +1718,5 @@ QLabel#movix-preview-record-range {
 }
 
 /* Timeline Quick receives these visual tokens through the semantic theme sink. */
-/* {{timeline_ruler}} {{timeline_grid}} {{video_clip}} {{audio_clip}} */
+/* {{timeline_ruler}} {{timeline_grid}} {{video_clip}} {{audio_clip}} {{waveform}} */
 /* {{linked_selection}} {{playhead}} {{thumbnail_placeholder}} */

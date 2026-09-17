@@ -54,6 +54,7 @@ class _SemanticThemeTokens:
     timeline_grid: str
     video_clip: str
     audio_clip: str
+    waveform: str
     linked_selection: str
     playhead: str
     thumbnail_placeholder: str
