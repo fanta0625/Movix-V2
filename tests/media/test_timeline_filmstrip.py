@@ -1,0 +1,951 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from threading import Event
+import importlib.util
+import time
+
+import pytest
+
+from movix.core import LocalSemanticMediaTarget, MediaPathFlavor, Time
+from movix.media import (
+    CadenceProbeMode,
+    MediaLocationObservation,
+    MediaObservationScope,
+    MediaSampleLifecycle,
+    MediaSampleState,
+    MediaUriKind,
+    TimelineFilmstripOwner,
+    TimelineFilmstripSampleIdentity,
+    TimelineFilmstripSampleRequest,
+    import_probed_asset,
+    observe_media_target,
+    probe_local_media,
+)
+
+from tests.core.support import make_empty_project
+
+
+pytestmark = pytest.mark.skipif(
+    importlib.util.find_spec("av") is None,
+    reason="PyAV is not installed; run python -m pip install -e \".[media]\"",
+)
+
+
+MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+
+
+def _identity_for_fixture(
+    filename: str,
+    container_stream_index: int,
+    *,
+    source_time: Time = Time.zero(),
+    asset_id: str = "asset-filmstrip",
+    width_pixels: int = 24,
+    height_pixels: int = 16,
+) -> TimelineFilmstripSampleIdentity:
+    return _identity_for_path(
+        (MEDIA_ROOT / filename).resolve(),
+        container_stream_index,
+        source_time=source_time,
+        asset_id=asset_id,
+        width_pixels=width_pixels,
+        height_pixels=height_pixels,
+    )
+
+
+def _identity_for_path(
+    path: Path,
+    container_stream_index: int,
+    *,
+    source_time: Time = Time.zero(),
+    asset_id: str = "asset-filmstrip",
+    width_pixels: int = 24,
+    height_pixels: int = 16,
+) -> TimelineFilmstripSampleIdentity:
+    target = LocalSemanticMediaTarget(
+        MediaPathFlavor.WINDOWS,
+        str(path).replace("\\", "/"),
+    )
+    probe = probe_local_media(
+        path,
+        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+    )
+    project = make_empty_project(name="Filmstrip", project_id="project-1")
+    confirmed_stream_ids = (f"video-stream-{container_stream_index}",)
+    asset = import_probed_asset(
+        project,
+        probe,
+        asset_id=asset_id,
+        name="Filmstrip Asset",
+        semantic_media_target=target,
+        confirmed_stream_ids=confirmed_stream_ids,
+    )
+    stream = next(
+        value
+        for value in asset.streams
+        if value.binding is not None
+        and value.binding.container_stream_index == container_stream_index
+    )
+    observation = observe_media_target(
+        asset.id,
+        target,
+        location=MediaLocationObservation(
+            target.normalized_absolute_path,
+            MediaUriKind.ABSOLUTE_LOCAL,
+            target.resolved_location_key,
+        ),
+        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+    )
+    return TimelineFilmstripSampleIdentity(
+        asset_id=asset.id,
+        stream_id=stream.id,
+        target=target,
+        binding=stream.binding,
+        media_revision=1,
+        revision_signature=observation.revision_signature,
+        source_presentation_time=source_time,
+        presentation_offset=stream.presentation_offset,
+        display_transform=stream.display_transform,
+        display_width_pixels=width_pixels,
+        display_height_pixels=height_pixels,
+        implementation_revision=1,
+    )
+
+
+def _close_filmstrip_owner(owner) -> None:
+    """Close an owner and join its worker pool so no test leaves a
+    bounded worker thread running into the next test."""
+
+    owner.close()
+    owner._executor.shutdown(wait=True)
+
+
+def _scope(name: str = "tab-1") -> MediaObservationScope:
+    return MediaObservationScope(
+        tab_id=name,
+        session_id=f"session-{name}",
+        runtime_id=f"runtime-{name}",
+        runtime_generation=1,
+        project_id="project-1",
+        project_revision=0,
+        source_context_id=f"source-{name}",
+        source_context_revision=0,
+    )
+
+
+def _request(
+    identity: TimelineFilmstripSampleIdentity,
+    *,
+    scope: MediaObservationScope | None = None,
+    generation: int = 1,
+) -> TimelineFilmstripSampleRequest:
+    return TimelineFilmstripSampleRequest(
+        scope=scope or _scope(),
+        generation=generation,
+        identity=identity,
+    )
+
+
+def _await_samples(owner, requests, *, timeout: float = 15.0):
+    completed = Event()
+    deliveries: dict[str, object] = {}
+    subscriptions = owner.subscribe_batch(
+        tuple(requests),
+        lambda delivery: (
+            deliveries.__setitem__(
+                delivery.request.identity.source_presentation_time,
+                delivery,
+            ),
+            completed.set()
+            if len(deliveries) == len(requests)
+            else None,
+        ),
+    )
+    deadline = time.monotonic() + timeout
+    while len(deliveries) < len(requests) and time.monotonic() < deadline:
+        completed.wait(0.02)
+    assert len(deliveries) == len(requests), "filmstrip samples did not complete"
+    return subscriptions, deliveries
+
+
+def test_real_filmstrip_samples_exact_requested_times() -> None:
+    owner = TimelineFilmstripOwner()
+    try:
+        early = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time.zero()
+        )
+        later = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+        )
+        _, deliveries = _await_samples(
+            owner,
+            (_request(early), _request(later)),
+        )
+        early_delivery = deliveries[Time.zero()]
+        later_delivery = deliveries[Time(1, 5)]
+        assert early_delivery.lifecycle is MediaSampleLifecycle.READY
+        assert later_delivery.lifecycle is MediaSampleLifecycle.READY
+        early_artifact = early_delivery.result.artifact
+        later_artifact = later_delivery.result.artifact
+        assert early_artifact is not None and later_artifact is not None
+        assert early_artifact.source_presentation_time == Time.zero()
+        # The returned frame is the one actually covering the request; it is
+        # never silently moved to a nearby keyframe or GOP start.
+        assert later_artifact.source_presentation_time <= Time(1, 5)
+        assert later_artifact.source_presentation_time > Time.zero()
+        assert early_artifact.rgb_bytes != later_artifact.rgb_bytes
+        assert owner.active_subscription_count == 0
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_batch_and_independent_sampling_select_the_same_frames() -> None:
+    times = (Time.zero(), Time(1, 5), Time(2, 5))
+    batch_owner = TimelineFilmstripOwner()
+    single_owner = TimelineFilmstripOwner()
+    try:
+        identities = [
+            _identity_for_fixture(
+                "av_cfr_offset.mp4", 0, source_time=value
+            )
+            for value in times
+        ]
+        _, batch_deliveries = _await_samples(
+            batch_owner,
+            tuple(_request(identity) for identity in identities),
+        )
+        for identity in identities:
+            request = _request(identity, scope=_scope(f"single-{identity.source_presentation_time.to_fraction()}"))
+            _, single_deliveries = _await_samples(single_owner, (request,))
+            delivery = single_deliveries[identity.source_presentation_time]
+            batch = batch_deliveries[identity.source_presentation_time]
+            assert batch.result.artifact is not None
+            assert delivery.result.artifact is not None
+            assert (
+                batch.result.artifact.rgb_bytes
+                == delivery.result.artifact.rgb_bytes
+            )
+            assert (
+                batch.result.artifact.source_presentation_time
+                == delivery.result.artifact.source_presentation_time
+            )
+    finally:
+        batch_owner.close()
+        single_owner.close()
+
+
+def test_identity_cache_is_reused_across_scopes_without_second_decode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    instances = 0
+
+    class CountingDecoder(VideoSampleDecoder):
+        def __init__(self, *args, **kwargs) -> None:
+            nonlocal instances
+            instances += 1
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(
+        filmstrip_module, "VideoSampleDecoder", CountingDecoder
+    )
+    owner = TimelineFilmstripOwner(max_cache_entries=8)
+    try:
+        identity = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+        )
+        _await_samples(owner, (_request(identity, scope=_scope("tab-a")),))
+        assert instances == 1
+        assert owner.cache_size == 1
+        _, deliveries = _await_samples(
+            owner,
+            (_request(identity, scope=_scope("tab-b")),),
+        )
+        assert deliveries[Time(1, 5)].lifecycle is MediaSampleLifecycle.READY
+        assert instances == 1
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_cache_byte_budget_evicts_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = TimelineFilmstripOwner(
+        max_cache_entries=16,
+        max_cache_bytes=32 * 16 * 3,
+    )
+    try:
+        for index in range(6):
+            identity = _identity_for_fixture(
+                "av_cfr_offset.mp4",
+                0,
+                source_time=Time(index, 5),
+                width_pixels=32,
+                height_pixels=16,
+            )
+            _await_samples(owner, (_request(identity),))
+        assert owner.cache_bytes <= owner.cache_byte_capacity
+        assert owner.cache_size <= owner.cache_capacity
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_vfr_keeps_exact_presentation_time() -> None:
+    owner = TimelineFilmstripOwner()
+    try:
+        identity = _identity_for_fixture(
+            "video_vfr.mp4", 0, source_time=Time.zero()
+        )
+        _, deliveries = _await_samples(owner, (_request(identity),))
+        artifact = deliveries[Time.zero()].result.artifact
+        assert artifact is not None
+        assert artifact.source_presentation_time == Time.zero()
+        assert not hasattr(artifact, "source_frame")
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_rotation_applies_display_transform_to_filmstrip() -> None:
+    owner = TimelineFilmstripOwner()
+    try:
+        identity = _identity_for_fixture(
+            "video_rotated.mp4",
+            0,
+            source_time=Time.zero(),
+            width_pixels=20,
+            height_pixels=20,
+        )
+        _, deliveries = _await_samples(owner, (_request(identity),))
+        artifact = deliveries[Time.zero()].result.artifact
+        assert artifact is not None
+        assert artifact.width_pixels * artifact.height_pixels * 3 == len(
+            artifact.rgb_bytes
+        )
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_media_revision_change_reports_changed_without_pixels(
+    tmp_path: Path,
+) -> None:
+    source = MEDIA_ROOT / "video_only.mp4"
+    copied = tmp_path / source.name
+    copied.write_bytes(source.read_bytes())
+    identity = _identity_for_fixture(
+        "video_only.mp4", 0, source_time=Time.zero()
+    )
+    identity = replace(
+        identity,
+        target=LocalSemanticMediaTarget(
+            MediaPathFlavor.WINDOWS,
+            str(copied.resolve()).replace("\\", "/"),
+        ),
+    )
+    copied.write_bytes(copied.read_bytes() + b"changed")
+    owner = TimelineFilmstripOwner()
+    try:
+        _, deliveries = _await_samples(owner, (_request(identity),))
+        delivery = deliveries[Time.zero()]
+        assert delivery.lifecycle is MediaSampleLifecycle.FAILED
+        assert delivery.result.state is MediaSampleState.CHANGED
+        assert delivery.result.artifact is None
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_close_scope_drops_pending_work_without_late_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    started = Event()
+    release = Event()
+
+    class BlockingDecoder(VideoSampleDecoder):
+        def decode_at(self, source_time):
+            started.set()
+            while not self.cancel_event.is_set() and not release.is_set():
+                release.wait(0.01)
+            return super().decode_at(source_time)
+
+    monkeypatch.setattr(
+        filmstrip_module, "VideoSampleDecoder", BlockingDecoder
+    )
+    owner = TimelineFilmstripOwner()
+    deliveries: list[object] = []
+    scope = _scope("tab-scope")
+    try:
+        identity = _identity_for_fixture(
+            "video_only.mp4", 0, source_time=Time.zero()
+        )
+        owner.subscribe_batch((_request(identity, scope=scope),), deliveries.append)
+        assert started.wait(10)
+        assert owner.close_scope(scope) == 1
+        assert deliveries[-1].result.state is MediaSampleState.CLOSED
+        release.set()
+        for _ in range(100):
+            if owner.active_work_count == 0:
+                break
+            time.sleep(0.02)
+        assert owner.active_subscription_count == 0
+        assert all(
+            delivery.result.state is not MediaSampleState.READY
+            for delivery in deliveries
+        )
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_cancelled_subscription_rejects_late_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    started = Event()
+    release = Event()
+
+    class BlockingDecoder(VideoSampleDecoder):
+        def decode_at(self, source_time):
+            started.set()
+            while not self.cancel_event.is_set() and not release.is_set():
+                release.wait(0.01)
+            return super().decode_at(source_time)
+
+    monkeypatch.setattr(
+        filmstrip_module, "VideoSampleDecoder", BlockingDecoder
+    )
+    owner = TimelineFilmstripOwner()
+    deliveries: list[object] = []
+    try:
+        identity = _identity_for_fixture(
+            "video_only.mp4", 0, source_time=Time.zero()
+        )
+        subscription = owner.subscribe(_request(identity), deliveries.append)
+        assert started.wait(10)
+        assert owner.cancel(subscription)
+        assert deliveries[-1].result.state is MediaSampleState.CANCELLED
+        release.set()
+        for _ in range(100):
+            if owner.active_work_count == 0:
+                break
+            time.sleep(0.02)
+        assert owner.active_subscription_count == 0
+        assert all(
+            delivery.result.state is not MediaSampleState.READY
+            for delivery in deliveries
+        )
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_owner_rejects_invalid_identity_and_requests() -> None:
+    owner = TimelineFilmstripOwner()
+    try:
+        identity = _identity_for_fixture(
+            "video_only.mp4", 0, source_time=Time.zero()
+        )
+        with pytest.raises(ValueError):
+            replace(identity, media_revision=-1)
+        with pytest.raises(ValueError):
+            replace(identity, display_width_pixels=0)
+        with pytest.raises(ValueError):
+            replace(identity, source_presentation_time=Time(-1, 1))
+        with pytest.raises(TypeError):
+            TimelineFilmstripSampleRequest(
+                scope="tab-1",  # type: ignore[arg-type]
+                generation=1,
+                identity=identity,
+            )
+        with pytest.raises(ValueError):
+            owner.subscribe_batch((), lambda delivery: None)
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def _blocking_decoder_class(started, release, block_call=1):
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    state = {"calls": 0}
+
+    class BlockingDecoder(VideoSampleDecoder):
+        def decode_at(self, source_time):
+            state["calls"] += 1
+            if state["calls"] == block_call:
+                started.set()
+                while not self.cancel_event.is_set() and not release.is_set():
+                    release.wait(0.01)
+            return super().decode_at(source_time)
+
+    return BlockingDecoder
+
+
+def test_cancelled_queued_work_can_be_requested_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+
+    started = Event()
+    release = Event()
+    monkeypatch.setattr(
+        filmstrip_module,
+        "VideoSampleDecoder",
+        _blocking_decoder_class(started, release),
+    )
+    owner = TimelineFilmstripOwner(max_workers=1)
+    try:
+        first = _identity_for_fixture("video_only.mp4", 0)
+        second = _identity_for_fixture("av_cfr_offset.mp4", 0)
+        owner.subscribe(_request(first, scope=_scope("first")), lambda _d: None)
+        assert started.wait(10)
+        cancelled_deliveries: list[object] = []
+        subscription = owner.subscribe(
+            _request(second, scope=_scope("second")),
+            cancelled_deliveries.append,
+        )
+        assert owner.active_work_count == 2
+        assert owner.cancel(subscription)
+        assert (
+            cancelled_deliveries[-1].result.state
+            is MediaSampleState.CANCELLED
+        )
+        # A fresh request must not attach to the cancelled, never-run work.
+        redelivered: list[object] = []
+        completed = Event()
+        owner.subscribe(
+            _request(second, scope=_scope("retry")),
+            lambda delivery: (redelivered.append(delivery), completed.set()),
+        )
+        release.set()
+        assert completed.wait(15), "re-requested sample never completed"
+        assert redelivered[-1].lifecycle is MediaSampleLifecycle.READY
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_subscribe_batch_preserves_request_order_with_mixed_cache() -> None:
+    owner = TimelineFilmstripOwner()
+    try:
+        cached = _identity_for_fixture(
+            "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+        )
+        uncached = _identity_for_fixture("video_only.mp4", 0)
+        _await_samples(owner, (_request(cached),))
+        requests = (_request(uncached), _request(cached))
+        deliveries: list[object] = []
+        subscriptions = owner.subscribe_batch(
+            requests, deliveries.append
+        )
+        assert [item.request.identity for item in subscriptions] == [
+            request.identity for request in requests
+        ]
+        deadline = time.monotonic() + 15
+        while len(deliveries) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(deliveries) == 2
+        assert {item.request.identity for item in deliveries} == {
+            request.identity for request in requests
+        }
+        assert all(
+            item.lifecycle is MediaSampleLifecycle.READY
+            for item in deliveries
+        )
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_subscribe_batch_binds_each_subscription_to_its_own_stream() -> None:
+    owner = TimelineFilmstripOwner(max_workers=2)
+    try:
+        first = _identity_for_fixture("av_multistream.mp4", 0)
+        second = _identity_for_fixture("av_multistream.mp4", 2)
+        requests = (_request(first), _request(second))
+        deliveries: list[object] = []
+        subscriptions = owner.subscribe_batch(requests, deliveries.append)
+        assert [
+            item.request.identity.binding.container_stream_index
+            for item in subscriptions
+        ] == [0, 2]
+        deadline = time.monotonic() + 15
+        while len(deliveries) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(deliveries) == 2
+        by_binding = {
+            item.request.identity.binding.container_stream_index: item
+            for item in deliveries
+        }
+        assert set(by_binding) == {0, 2}
+        assert all(
+            item.result.artifact is not None
+            and item.result.artifact.identity
+            == item.request.identity
+            for item in deliveries
+        )
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_cache_hit_is_invalidated_when_the_file_changes(
+    tmp_path: Path,
+) -> None:
+    source = MEDIA_ROOT / "video_only.mp4"
+    copied = tmp_path / "copy.mp4"
+    copied.write_bytes(source.read_bytes())
+    identity = _identity_for_path(copied, 0)
+    owner = TimelineFilmstripOwner()
+    try:
+        _, deliveries = _await_samples(owner, (_request(identity),))
+        assert deliveries[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+        assert owner.cache_size == 1
+        copied.write_bytes(copied.read_bytes() + b"changed")
+        _, second = _await_samples(owner, (_request(identity),))
+        delivery = second[Time.zero()]
+        assert delivery.lifecycle is MediaSampleLifecycle.FAILED
+        assert delivery.result.state is MediaSampleState.CHANGED
+        assert delivery.result.artifact is None
+        assert owner.cache_size == 0
+        assert owner.cache_bytes == 0
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_revision_change_during_decode_is_not_published(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.media._frame_sampling import VideoSampleDecoder
+    from movix.media.errors import _media_error
+
+    def changed(self):
+        raise _media_error(
+            "media_revision_changed",
+            "media changed during filmstrip decode",
+        )
+
+    monkeypatch.setattr(
+        VideoSampleDecoder, "ensure_revision_current", changed
+    )
+    owner = TimelineFilmstripOwner()
+    try:
+        identity = _identity_for_fixture("video_only.mp4", 0)
+        _, deliveries = _await_samples(owner, (_request(identity),))
+        delivery = deliveries[Time.zero()]
+        assert delivery.lifecycle is MediaSampleLifecycle.FAILED
+        assert delivery.result.state is MediaSampleState.CHANGED
+        assert delivery.result.artifact is None
+        assert owner.cache_size == 0
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_cache_drops_an_entry_larger_than_the_byte_budget() -> None:
+    owner = TimelineFilmstripOwner(max_cache_bytes=1)
+    try:
+        identity = _identity_for_fixture("video_only.mp4", 0)
+        _, deliveries = _await_samples(owner, (_request(identity),))
+        assert deliveries[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+        assert owner.cache_size == 0
+        assert owner.cache_bytes == 0
+    finally:
+        _close_filmstrip_owner(owner)
+
+
+def test_pending_work_capacity_backpressures_and_allows_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+
+    started = Event()
+    release = Event()
+    monkeypatch.setattr(
+        filmstrip_module,
+        "VideoSampleDecoder",
+        _blocking_decoder_class(started, release),
+    )
+    owner = TimelineFilmstripOwner(max_workers=1, max_pending_works=1)
+    try:
+        first = _identity_for_fixture("video_only.mp4", 0)
+        second = _identity_for_fixture("av_cfr_offset.mp4", 0)
+        owner.subscribe(_request(first, scope=_scope("busy")), lambda _d: None)
+        assert started.wait(10)
+        overflow: list[object] = []
+        owner.subscribe(
+            _request(second, scope=_scope("overflow")), overflow.append
+        )
+        assert overflow
+        assert overflow[-1].lifecycle is MediaSampleLifecycle.FAILED
+        assert (
+            overflow[-1].result.failure_code == "media_filmstrip_queue_full"
+        )
+        release.set()
+        deadline = time.monotonic() + 15
+        while owner.active_work_count > 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert owner.active_work_count == 0
+        _, deliveries = _await_samples(
+            owner, (_request(second, scope=_scope("retry")),)
+        )
+        assert deliveries[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_samples_are_delivered_progressively(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+
+    second_started = Event()
+    release = Event()
+    monkeypatch.setattr(
+        filmstrip_module,
+        "VideoSampleDecoder",
+        _blocking_decoder_class(second_started, release, block_call=2),
+    )
+    owner = TimelineFilmstripOwner()
+    first = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time.zero()
+    )
+    second = _identity_for_fixture(
+        "av_cfr_offset.mp4", 0, source_time=Time(1, 5)
+    )
+    deliveries: list[object] = []
+    try:
+        owner.subscribe_batch(
+            (_request(first), _request(second)), deliveries.append
+        )
+        assert second_started.wait(15)
+        deadline = time.monotonic() + 5
+        while not deliveries and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # The first sample must be delivered while the second is still blocked.
+        assert deliveries
+        assert deliveries[0].lifecycle is MediaSampleLifecycle.READY
+        assert deliveries[0].request.identity == first
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_single_batch_cannot_bypass_pending_work_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+
+    started = Event()
+    release = Event()
+    monkeypatch.setattr(
+        filmstrip_module,
+        "VideoSampleDecoder",
+        _blocking_decoder_class(started, release),
+    )
+    owner = TimelineFilmstripOwner(max_workers=1, max_pending_works=1)
+    try:
+        busy = _identity_for_fixture("video_only.mp4", 0)
+        first = _identity_for_fixture("av_cfr_offset.mp4", 0)
+        second = _identity_for_fixture("video_rotated.mp4", 0)
+        owner.subscribe(_request(busy, scope=_scope("busy")), lambda _d: None)
+        assert started.wait(10)
+        deliveries: list[object] = []
+        owner.subscribe_batch(
+            (_request(first, scope=_scope("first")), _request(second, scope=_scope("second"))),
+            deliveries.append,
+        )
+        assert len(deliveries) == 2
+        assert all(
+            delivery.lifecycle is MediaSampleLifecycle.FAILED
+            and delivery.result.failure_code == "media_filmstrip_queue_full"
+            for delivery in deliveries
+        )
+        assert owner.active_work_count == 1
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_repeated_submit_and_cancel_does_not_grow_executor_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+
+    started = Event()
+    release = Event()
+    monkeypatch.setattr(
+        filmstrip_module,
+        "VideoSampleDecoder",
+        _blocking_decoder_class(started, release),
+    )
+    owner = TimelineFilmstripOwner(max_workers=1, max_pending_works=2)
+    try:
+        busy = _identity_for_fixture("video_only.mp4", 0)
+        queued = _identity_for_fixture("av_cfr_offset.mp4", 0)
+        owner.subscribe(_request(busy, scope=_scope("busy")), lambda _d: None)
+        assert started.wait(10)
+        for index in range(100):
+            subscription = owner.subscribe(
+                _request(queued, scope=_scope(f"cycle-{index}")),
+                lambda _d: None,
+            )
+            assert owner.cancel(subscription)
+        # The owner index and the real executor queue both stay bounded, and
+        # no queued callable leaks out of the cancelled works.
+        assert owner.active_work_count == 1
+        assert owner.waiting_work_count == 0
+        assert owner.running_work_count <= owner.worker_limit
+        assert owner.executor_queue_depth <= owner.worker_limit
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def test_cache_verification_runs_off_the_caller_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+
+    owner = TimelineFilmstripOwner()
+    try:
+        identity = _identity_for_fixture("video_only.mp4", 0)
+        _, first = _await_samples(owner, (_request(identity),))
+        assert first[Time.zero()].lifecycle is MediaSampleLifecycle.READY
+        entered = Event()
+        release = Event()
+        real_stat = filmstrip_module._stat_regular_file
+
+        def slow_stat(path):
+            entered.set()
+            release.wait(5)
+            return real_stat(path)
+
+        monkeypatch.setattr(filmstrip_module, "_stat_regular_file", slow_stat)
+        deliveries: list[object] = []
+        started_at = time.monotonic()
+        owner.subscribe_batch(
+            (_request(identity, scope=_scope("slow-verify")),),
+            deliveries.append,
+        )
+        elapsed = time.monotonic() - started_at
+        # The caller returns without performing the file check itself.
+        assert elapsed < 1.0
+        assert not deliveries
+        assert entered.wait(5)
+        assert not deliveries
+        assert owner.executor_queue_depth <= owner.worker_limit
+        release.set()
+        deadline = time.monotonic() + 10
+        while not deliveries and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert deliveries
+        assert deliveries[-1].lifecycle is MediaSampleLifecycle.READY
+    finally:
+        release.set()
+        _close_filmstrip_owner(owner)
+
+
+def _unresponsive_decoder_class(started, release, block_call=1):
+    from movix.media._frame_sampling import VideoSampleDecoder
+
+    state = {"calls": 0}
+
+    class UnresponsiveDecoder(VideoSampleDecoder):
+        def decode_at(self, source_time):
+            state["calls"] += 1
+            if state["calls"] == block_call:
+                started.set()
+                # Deliberately ignores cancellation: some physical decode work
+                # cannot observe cancel_event until it returns.
+                release.wait(30)
+            return super().decode_at(source_time)
+
+    return UnresponsiveDecoder
+
+
+def test_cancelling_the_running_work_keeps_its_execution_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.timeline_filmstrip as filmstrip_module
+
+    started = Event()
+    release = Event()
+    monkeypatch.setattr(
+        filmstrip_module,
+        "VideoSampleDecoder",
+        _unresponsive_decoder_class(started, release),
+    )
+    owner = TimelineFilmstripOwner(max_workers=1, max_pending_works=2)
+    try:
+        busy = _identity_for_fixture("video_only.mp4", 0)
+        subscription = owner.subscribe(
+            _request(busy, scope=_scope("busy")), lambda _d: None
+        )
+        assert started.wait(10)
+        assert owner.cancel(subscription)
+        # Acceptance is revoked immediately, but the physical worker is still
+        # executing and must keep holding its slot.
+        assert owner.active_work_count == 0
+        assert owner.running_work_count == 1
+        queued = _identity_for_fixture("av_cfr_offset.mp4", 0)
+        for index in range(100):
+            cycle = owner.subscribe(
+                _request(queued, scope=_scope(f"cycle-{index}")),
+                lambda _d: None,
+            )
+            assert owner.cancel(cycle)
+        assert owner.waiting_work_count == 0
+        assert owner.running_work_count <= owner.worker_limit
+        assert owner.executor_queue_depth <= owner.worker_limit
+    finally:
+        release.set()
+        deadline = time.monotonic() + 10
+        while owner.running_work_count > 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        _close_filmstrip_owner(owner)
+
+
+def test_cancel_during_completion_notification_keeps_queue_bounded() -> None:
+    import threading
+
+    owner = TimelineFilmstripOwner(max_workers=1, max_pending_works=1024)
+    listener_entered = Event()
+    listener_release = Event()
+
+    def blocking_listener() -> None:
+        # Pause only the worker's completion-notification phase; the
+        # cancelling GUI thread must never block on a capacity notification.
+        if threading.current_thread() is threading.main_thread():
+            return
+        listener_entered.set()
+        listener_release.wait(30)
+
+    token = owner.add_capacity_listener(blocking_listener)
+    try:
+        first = _identity_for_fixture("video_only.mp4", 0)
+        _await_samples(owner, (_request(first),))
+        # The work's completion notification is now blocking the only worker
+        # thread, so the wrapper has not exited yet.
+        assert listener_entered.wait(10)
+        queued = _identity_for_fixture("av_cfr_offset.mp4", 0)
+        for index in range(100):
+            cycle = owner.subscribe(
+                _request(queued, scope=_scope(f"cycle-{index}")),
+                lambda _d: None,
+            )
+            assert owner.cancel(cycle)
+        # A cancelled callable that is already queued in the executor keeps its
+        # slot, so no further callables are submitted behind it.
+        assert owner.waiting_work_count == 0
+        assert owner.running_work_count == owner.worker_limit
+        assert owner.executor_queue_depth == owner.worker_limit
+    finally:
+        listener_release.set()
+        owner.remove_capacity_listener(token)
+        deadline = time.monotonic() + 15
+        while owner.executor_queue_depth > 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        _close_filmstrip_owner(owner)

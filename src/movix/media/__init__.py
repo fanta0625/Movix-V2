@@ -76,12 +76,24 @@ from .representative_thumbnail import (
     REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION,
     RepresentativeThumbnailArtifact,
     RepresentativeThumbnailDelivery,
-    RepresentativeThumbnailLifecycle,
     RepresentativeThumbnailOwner,
     RepresentativeThumbnailRequest,
     RepresentativeThumbnailResult,
-    RepresentativeThumbnailState,
     RepresentativeThumbnailSubscription,
+)
+from .sample_state import (
+    MediaSampleLifecycle,
+    MediaSampleState,
+)
+from .timeline_filmstrip import (
+    TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION,
+    TimelineFilmstripOwner,
+    TimelineFilmstripSampleArtifact,
+    TimelineFilmstripSampleDelivery,
+    TimelineFilmstripSampleIdentity,
+    TimelineFilmstripSampleRequest,
+    TimelineFilmstripSampleResult,
+    TimelineFilmstripSampleSubscription,
 )
 
 __all__ = [
@@ -149,10 +161,18 @@ __all__ = [
     "REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION",
     "RepresentativeThumbnailArtifact",
     "RepresentativeThumbnailDelivery",
-    "RepresentativeThumbnailLifecycle",
     "RepresentativeThumbnailOwner",
     "RepresentativeThumbnailRequest",
     "RepresentativeThumbnailResult",
-    "RepresentativeThumbnailState",
     "RepresentativeThumbnailSubscription",
+    "MediaSampleLifecycle",
+    "MediaSampleState",
+    "TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION",
+    "TimelineFilmstripOwner",
+    "TimelineFilmstripSampleArtifact",
+    "TimelineFilmstripSampleDelivery",
+    "TimelineFilmstripSampleIdentity",
+    "TimelineFilmstripSampleRequest",
+    "TimelineFilmstripSampleResult",
+    "TimelineFilmstripSampleSubscription",
 ]

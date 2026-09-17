@@ -19,7 +19,11 @@ from movix.core import (
     target_project_from_v04_dict,
     PROJECT_JSON_SCHEMA,
 )
-from movix.media import MediaObservationOwner, RepresentativeThumbnailOwner
+from movix.media import (
+    MediaObservationOwner,
+    RepresentativeThumbnailOwner,
+    TimelineFilmstripOwner,
+)
 
 from .project_session import (
     DocumentSourceKind,
@@ -1374,6 +1378,7 @@ class Workspace:
         self._identity_factory = _identity_factory or _new_id
         self._media_observation_owner = MediaObservationOwner()
         self._media_thumbnail_owner = RepresentativeThumbnailOwner()
+        self._timeline_filmstrip_owner = TimelineFilmstripOwner()
 
     def observe(self) -> WorkspaceState:
         with self._lock:
@@ -1388,6 +1393,11 @@ class Workspace:
     def media_thumbnail_owner(self) -> RepresentativeThumbnailOwner:
         """Return the Workspace's unique representative thumbnail owner."""
         return self._media_thumbnail_owner
+
+    @property
+    def timeline_filmstrip_owner(self) -> TimelineFilmstripOwner:
+        """Return the Workspace's unique Timeline filmstrip sampling owner."""
+        return self._timeline_filmstrip_owner
 
     def get_project_session(
         self, *, tab_id: EntityId, session_id: EntityId
@@ -4247,6 +4257,7 @@ class Workspace:
                     self._status = WorkspaceStatus.CLOSED
                     self._media_observation_owner.close()
                     self._media_thumbnail_owner.close()
+                    self._timeline_filmstrip_owner.close()
                     self._revision += 1
                     return WorkspaceLifecycleResult(
                         WorkspaceLifecycleResultStatus.COMMITTED,
@@ -5404,6 +5415,7 @@ class Workspace:
             self._status = WorkspaceStatus.CLOSED
             self._media_observation_owner.close()
             self._media_thumbnail_owner.close()
+            self._timeline_filmstrip_owner.close()
             journal.result_status = WorkspaceLifecycleResultStatus.COMMITTED
             journal.pending_kind = None
             journal.operation_phase = None

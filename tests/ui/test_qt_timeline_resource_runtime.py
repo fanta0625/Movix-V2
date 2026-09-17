@@ -89,7 +89,16 @@ def _resource_session(*, project=None):
     return session
 
 
-def _resource_runtime(project, render_owner, adapter, observation_owner, *, session=None):
+def _resource_runtime(
+    project,
+    render_owner,
+    adapter,
+    observation_owner,
+    *,
+    session=None,
+    filmstrip_owner=None,
+):
+    from movix.media import TimelineFilmstripOwner
     from movix.ui.qt._workspace_timeline_resource import (
         _WorkspaceTimelineResourceRuntime,
     )
@@ -105,6 +114,7 @@ def _resource_runtime(project, render_owner, adapter, observation_owner, *, sess
         render_owner=render_owner,
         render_view=adapter,
         observation_owner=observation_owner,
+        filmstrip_owner=filmstrip_owner or TimelineFilmstripOwner(),
         parent=adapter,
     )
 

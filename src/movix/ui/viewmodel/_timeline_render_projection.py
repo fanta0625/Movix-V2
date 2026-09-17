@@ -90,6 +90,17 @@ _MARKER_COLOR_THEME_TOKENS: Final[dict[MarkerColor, str]] = {
 _MARKER_Z_ORDER: Final[int] = 34
 _MARKER_HIT_LANE_HEIGHT: Final[int] = 14
 
+# Filmstrip sampling is a Timeline presentation specification, not a Product
+# or performance guarantee. One sample cell is a fixed number of screen
+# logical pixels, so content-space sampling positions depend only on the
+# current zoom and the Clip start, never on scroll or viewport size.
+_FILMSTRIP_CELL_SCREEN_PX: Final[int] = 80
+_FILMSTRIP_MAX_CELLS_PER_CARD: Final[int] = 64
+_FILMSTRIP_MAX_SAMPLE_PIXELS: Final[int] = 512
+_TIMELINE_FILMSTRIP_SAMPLE_STATES: Final[frozenset[str]] = frozenset(
+    {"pending", "ready", "failed"}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _PixelGeometry:
@@ -253,6 +264,124 @@ class _TimelineRenderCard:
             raise ValueError("card members must not duplicate visual keys")
         if self.companion_visual_key == self.primary_visual_key:
             raise ValueError("card primary and companion must differ")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineFilmstripSample:
+    """Leaf-safe filmstrip cell: stable sample key, token and local geometry.
+
+    ``sample_key`` is the render-projection identity of the cell (owning card +
+    requested source time). It is always present, so a Qt model can keep the
+    same row/delegate across a pending->ready transition or a geometry change
+    and only emit role changes; ``token`` stays empty unless the sample is
+    ready.
+    """
+
+    token: str
+    state: str
+    local_x: Fraction
+    local_width: Fraction
+    sample_key: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.token, str):
+            raise TypeError("filmstrip sample token must be a string")
+        if self.state not in _TIMELINE_FILMSTRIP_SAMPLE_STATES:
+            raise ValueError("filmstrip sample state is not supported")
+        if self.state == "ready":
+            _identity(self.token, "filmstrip sample token")
+        elif self.token != "":
+            raise ValueError(
+                "non-ready filmstrip sample must not expose a token"
+            )
+        _identity(self.sample_key, "filmstrip sample key")
+        _fraction_scalar(self.local_x, "filmstrip sample local_x")
+        _fraction_scalar(self.local_width, "filmstrip sample local_width")
+        if self.local_x < 0:
+            raise ValueError("filmstrip sample local_x must not be negative")
+        if self.local_width <= 0:
+            raise ValueError("filmstrip sample local_width must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineFilmstripVisual:
+    """Leaf-safe filmstrip samples for one opaque card visual key."""
+
+    card_visual_key: str
+    samples: tuple[_TimelineFilmstripSample, ...]
+
+    def __post_init__(self) -> None:
+        _identity(self.card_visual_key, "filmstrip card_visual_key")
+        if not isinstance(self.samples, tuple):
+            raise TypeError("filmstrip samples must be a tuple")
+        if any(
+            not isinstance(sample, _TimelineFilmstripSample)
+            for sample in self.samples
+        ):
+            raise TypeError(
+                "filmstrip samples must contain _TimelineFilmstripSample values"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineFilmstripCell:
+    """One planned visible sample: Timeline time, geometry and identity.
+
+    ``sample_key`` is the row identity (owning card + zoom step + absolute
+    source grid index); it is stable across scroll, move, trim and slip and
+    changes with zoom. ``source_time`` is the exact requested Asset
+    presentation time the Clip mapping resolves, and is what decides whether
+    an already accepted token may still be carried over.
+    """
+
+    timeline_time: Time
+    local_x: Fraction
+    local_width: Fraction
+    sample_key: str
+    source_time: Time
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.timeline_time, Time):
+            raise TypeError("filmstrip cell timeline_time must be a Time")
+        if self.timeline_time < Time.zero():
+            raise ValueError("filmstrip cell time must be non-negative")
+        _identity(self.sample_key, "filmstrip cell sample_key")
+        if not isinstance(self.source_time, Time):
+            raise TypeError("filmstrip cell source_time must be a Time")
+        if self.source_time < Time.zero():
+            raise ValueError(
+                "filmstrip cell source_time must be non-negative"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineFilmstripSource:
+    """Private per-card source mapping for viewport-dependent sampling."""
+
+    card_visual_key: str
+    primary_clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    timeline_start: Time
+    source_start: Time
+    duration: Time
+    card_x: Fraction
+    card_width: Fraction
+    card_y: Fraction
+    card_height: Fraction
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineFilmstripPlan:
+    """Private viewport-dependent filmstrip plan for one card."""
+
+    card_visual_key: str
+    primary_clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    sample_width_pixels: int
+    sample_height_pixels: int
+    cells: tuple[_TimelineFilmstripCell, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -637,6 +766,7 @@ class _TimelineRenderSnapshot:
     cards: tuple[_TimelineRenderCard, ...]
     resource_visuals: tuple[_TimelineResourceVisual, ...]
     markers: tuple[_TimelineRenderMarker, ...] = ()
+    filmstrip_visuals: tuple[_TimelineFilmstripVisual, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.markers, tuple):
@@ -646,6 +776,15 @@ class _TimelineRenderSnapshot:
             for marker in self.markers
         ):
             raise TypeError("markers must contain _TimelineRenderMarker values")
+        if not isinstance(self.filmstrip_visuals, tuple):
+            raise TypeError("filmstrip_visuals must be a tuple")
+        if any(
+            not isinstance(value, _TimelineFilmstripVisual)
+            for value in self.filmstrip_visuals
+        ):
+            raise TypeError(
+                "filmstrip_visuals must contain _TimelineFilmstripVisual values"
+            )
         if not isinstance(self.resource_visuals, tuple):
             raise TypeError("resource_visuals must be a tuple")
         if any(
@@ -808,6 +947,33 @@ class _TimelineRenderEnvelope:
         return self.viewport
 
 
+class _TimelineClipKeyRegistry:
+    """Runtime-lifetime stable opaque Clip visual keys for one render owner.
+
+    A Clip's leaf identity must not follow its ordinal position: inserting or
+    removing a Clip ahead of it (or Undo/Redo restoring the same clip id) must
+    keep the same opaque key so Qt Quick never rebinds an existing card
+    delegate to a different Clip. Keys are allocated once per clip id and kept
+    for the owner's lifetime (a session-only, bounded set of edited clips).
+    """
+
+    __slots__ = ("_keys", "_next_index")
+
+    def __init__(self) -> None:
+        self._keys: dict[EntityId, str] = {}
+        self._next_index = 0
+
+    def key_for(self, clip_id: EntityId) -> str:
+        if not isinstance(clip_id, str) or not clip_id:
+            raise ValueError("clip_id must be a non-empty string")
+        key = self._keys.get(clip_id)
+        if key is None:
+            key = f"clip-{self._next_index:08d}"
+            self._next_index += 1
+            self._keys[clip_id] = key
+        return key
+
+
 class _TimelineRenderProjection:
     """Own the private visual projection and its Qt-adapter resolver."""
 
@@ -815,6 +981,8 @@ class _TimelineRenderProjection:
         "_clip_ids_by_visual_key",
         "_duration",
         "_edit_rate",
+        "_filmstrip_plans",
+        "_filmstrip_sources",
         "_markers",
         "_member_track_locked_by_visual_key",
         "_member_track_id_by_visual_key",
@@ -833,6 +1001,7 @@ class _TimelineRenderProjection:
         markers: tuple[SequenceMarker, ...] = (),
         playhead: Time | None = None,
         track_key_namespace: str | None = None,
+        clip_key_registry: _TimelineClipKeyRegistry | None = None,
     ) -> None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
@@ -848,7 +1017,12 @@ class _TimelineRenderProjection:
         self._member_track_id_by_visual_key: dict[str, str] = {}
         self._track_targets_by_visual_key: dict[str, _TimelineTrackTarget] = {}
         self._track_key_namespace = track_key_namespace
-        self._snapshot = self._build_snapshot(view_model)
+        self._filmstrip_sources: dict[str, _TimelineFilmstripSource] = {}
+        self._filmstrip_plans: dict[str, _TimelineFilmstripPlan] = {}
+        self._snapshot = self._build_snapshot(
+            view_model,
+            clip_key_registry=clip_key_registry,
+        )
 
     @property
     def snapshot(self) -> _TimelineRenderSnapshot:
@@ -877,6 +1051,8 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._filmstrip_sources = dict(self._filmstrip_sources)
+        projection._filmstrip_plans = dict(self._filmstrip_plans)
         projection._snapshot = replace(
             self._snapshot,
             playhead=_build_playhead_visual(
@@ -921,6 +1097,8 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._filmstrip_sources = dict(self._filmstrip_sources)
+        projection._filmstrip_plans = dict(self._filmstrip_plans)
         projection._snapshot = replace(
             self._snapshot,
             resource_visuals=resource_visuals,
@@ -1007,6 +1185,13 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._filmstrip_sources = dict(self._filmstrip_sources)
+        projection._filmstrip_plans = plans = _filmstrip_plans(
+            self._filmstrip_sources,
+            payload,
+            pixels_per_second=self._pixels_per_second,
+            edit_rate=self._edit_rate,
+        )
         projection._snapshot = replace(
             self._snapshot,
             ruler=replace(
@@ -1018,6 +1203,62 @@ class _TimelineRenderProjection:
             ),
             tracks=tracks,
             ticks=ticks,
+            filmstrip_visuals=_carry_over_filmstrip_visuals(
+                self._filmstrip_plans,
+                self._snapshot.filmstrip_visuals,
+                plans,
+            ),
+        )
+        return projection
+
+    def _with_filmstrip_visuals(
+        self,
+        filmstrip_visuals: tuple[_TimelineFilmstripVisual, ...],
+    ) -> _TimelineRenderProjection:
+        if not isinstance(filmstrip_visuals, tuple):
+            raise TypeError("filmstrip_visuals must be a tuple")
+        expected = tuple(sorted(self._filmstrip_plans))
+        actual = tuple(sorted(value.card_visual_key for value in filmstrip_visuals))
+        if actual != expected:
+            raise ValueError(
+                "filmstrip_visuals must cover the current filmstrip plan"
+            )
+        for value in filmstrip_visuals:
+            plan = self._filmstrip_plans[value.card_visual_key]
+            expected_cells = tuple(
+                (cell.local_x, cell.local_width) for cell in plan.cells
+            )
+            actual_cells = tuple(
+                (sample.local_x, sample.local_width)
+                for sample in value.samples
+            )
+            if actual_cells != expected_cells:
+                raise ValueError(
+                    "filmstrip samples must match the accepted plan geometry"
+                )
+        projection = object.__new__(type(self))
+        projection._pixels_per_second = self._pixels_per_second
+        projection._edit_rate = self._edit_rate
+        projection._duration = self._duration
+        projection._markers = self._markers
+        projection._playhead = self._playhead
+        projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
+        projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._member_track_locked_by_visual_key = dict(
+            self._member_track_locked_by_visual_key
+        )
+        projection._member_track_id_by_visual_key = dict(
+            self._member_track_id_by_visual_key
+        )
+        projection._track_targets_by_visual_key = dict(
+            self._track_targets_by_visual_key
+        )
+        projection._track_key_namespace = self._track_key_namespace
+        projection._filmstrip_sources = dict(self._filmstrip_sources)
+        projection._filmstrip_plans = dict(self._filmstrip_plans)
+        projection._snapshot = replace(
+            self._snapshot,
+            filmstrip_visuals=filmstrip_visuals,
         )
         return projection
 
@@ -1094,6 +1335,8 @@ class _TimelineRenderProjection:
     def _build_snapshot(
         self,
         view_model: TimelineViewModel,
+        *,
+        clip_key_registry: _TimelineClipKeyRegistry | None = None,
     ) -> _TimelineRenderSnapshot:
         content_width = Fraction(view_model.content_width)
         marker_visuals = tuple(
@@ -1375,7 +1618,11 @@ class _TimelineRenderProjection:
         )
 
         visual_key_by_clip_id = {
-            clip.id: f"clip-{index:08d}"
+            clip.id: (
+                f"clip-{index:08d}"
+                if clip_key_registry is None
+                else clip_key_registry.key_for(clip.id)
+            )
             for index, clip in enumerate(view_model.clips)
         }
         video_visual_key_by_link_id = {
@@ -1496,6 +1743,34 @@ class _TimelineRenderProjection:
             if clip.visual_kind != "text_clip"
         )
 
+        clip_view_by_id = {clip.id: clip for clip in view_model.clips}
+        rendered_by_visual_key = {clip.visual_key: clip for clip in clips}
+        for card in cards:
+            rendered = rendered_by_visual_key.get(card.primary_visual_key)
+            if rendered is None or rendered.visual_kind != "video_clip":
+                continue
+            clip_id = self._clip_ids_by_visual_key[card.primary_visual_key]
+            clip_view = clip_view_by_id.get(clip_id)
+            if clip_view is None or clip_view.asset_id is None:
+                continue
+            if clip_view.stream_id is None or clip_view.source_start is None:
+                continue
+            if clip_view.duration <= Time.zero() or card.geometry.width <= 0:
+                continue
+            self._filmstrip_sources[card.visual_key] = _TimelineFilmstripSource(
+                card_visual_key=card.visual_key,
+                primary_clip_id=clip_id,
+                asset_id=clip_view.asset_id,
+                stream_id=clip_view.stream_id,
+                timeline_start=clip_view.start,
+                source_start=clip_view.source_start,
+                duration=clip_view.duration,
+                card_x=card.geometry.x,
+                card_width=card.geometry.width,
+                card_y=card.geometry.y,
+                card_height=card.geometry.height,
+            )
+
         return _TimelineRenderSnapshot(
             content_width=content_width,
             content_height=content_height,
@@ -1521,6 +1796,7 @@ class _TimelineRenderProjectionOwner:
 
     __slots__ = (
         "_active",
+        "_clip_key_registry",
         "_envelope",
         "_projection",
         "_render_generation",
@@ -1558,6 +1834,7 @@ class _TimelineRenderProjectionOwner:
         self._viewport_payload = _default_viewport_payload()
         self._viewport_revision = 0
         self._active = True
+        self._clip_key_registry = _TimelineClipKeyRegistry()
 
     @property
     def projection(self) -> _TimelineRenderProjection | None:
@@ -1614,8 +1891,10 @@ class _TimelineRenderProjectionOwner:
             markers=tuple(markers),
             playhead=resolved_playhead,
             track_key_namespace=uuid4().hex,
+            clip_key_registry=self._clip_key_registry,
         )
         projection = projection._with_viewport(self._viewport_payload)
+        projection = self._inherit_filmstrip_visuals(projection)
         return self._publish(
             projection=projection,
             tab_id=tab_id,
@@ -1632,6 +1911,34 @@ class _TimelineRenderProjectionOwner:
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
         )
+
+    def _inherit_filmstrip_visuals(
+        self,
+        projection: _TimelineRenderProjection,
+    ) -> _TimelineRenderProjection:
+        """Keep accepted filmstrip pixels across a plan-preserving republish.
+
+        Reuse is decided per sample identity - the card's Clip/Asset/Stream
+        and sample pixel size plus the exact Timeline time resolved through
+        that Clip's source mapping - so an unrelated edit (selection, another
+        Clip moving) leaves untouched Clips' samples, tokens and delegates
+        intact. Cards or cells whose identity changed fall back to honest
+        pending placeholders and are re-sampled normally.
+        """
+
+        previous = self._envelope
+        previous_projection = self._projection
+        if previous is None or previous_projection is None:
+            return projection
+        visuals = _carry_over_filmstrip_visuals(
+            previous_projection._filmstrip_plans,
+            previous.snapshot.filmstrip_visuals,
+            projection._filmstrip_plans,
+        )
+        try:
+            return projection._with_filmstrip_visuals(visuals)
+        except ValueError:
+            return projection
 
     def publish_viewport(
         self,
@@ -1871,6 +2178,63 @@ class _TimelineRenderProjectionOwner:
             expected_render_generation=expected_render_generation,
         )
 
+    def publish_filmstrip(
+        self,
+        filmstrip_visuals: tuple[_TimelineFilmstripVisual, ...],
+        *,
+        expected_renderer_epoch: int,
+        expected_render_generation: int,
+    ) -> _TimelineRenderEnvelope | None:
+        """Publish accepted filmstrip samples through the private gate."""
+
+        if not isinstance(filmstrip_visuals, tuple):
+            raise TypeError("filmstrip_visuals must be a tuple")
+        current = self._envelope
+        if current is None or not self._acceptance_matches(
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        ):
+            return None
+        if self._projection is None:
+            return None
+        if filmstrip_visuals == current.snapshot.filmstrip_visuals:
+            return current
+        try:
+            projection = self._projection._with_filmstrip_visuals(
+                filmstrip_visuals
+            )
+        except ValueError:
+            return None
+        return self._publish(
+            projection=projection,
+            tab_id=current.tab_id,
+            session_id=current.session_id,
+            runtime_id=current.runtime_id,
+            runtime_generation=current.runtime_generation,
+            tab_revision=current.tab_revision,
+            session_revision=current.session_revision,
+            project_revision=current.project_revision,
+            runtime_revision=current.runtime_revision,
+            selection_correlation=current.selection_correlation,
+            selected_clip_ids=(),
+            primary_clip_id=None,
+            opaque_selection=current.selection_visual,
+            selection_identity=self._selection_identity,
+            viewport_payload=current.viewport,
+            drag_overlay=current.drag_overlay,
+            # Derived, rebuildable filmstrip pixels must never advance the
+            # render generation: that generation freezes pointer/edit
+            # correlations (for example the blade press target), so a late
+            # sample must not invalidate an in-flight gesture.
+            advance_generation=False,
+            expected_renderer_epoch=expected_renderer_epoch,
+            expected_render_generation=expected_render_generation,
+        )
+
     def revoke(self) -> None:
         if not self._active:
             return
@@ -1909,6 +2273,7 @@ class _TimelineRenderProjectionOwner:
         viewport_payload: _TimelineViewportPayload | None = None,
         drag_overlay: _TimelineDragOverlay | None = None,
         allow_selection_identity_change: bool = False,
+        advance_generation: bool = True,
         expected_renderer_epoch: int,
         expected_render_generation: int,
     ) -> _TimelineRenderEnvelope | None:
@@ -2020,7 +2385,7 @@ class _TimelineRenderProjectionOwner:
             runtime_revision=runtime_revision,
             selection_correlation=selection_correlation,
             renderer_epoch=self._renderer_epoch,
-            render_generation=self._render_generation + 1,
+            render_generation=self._render_generation + int(advance_generation),
             viewport_revision=next_viewport_revision,
             viewport=next_viewport,
             viewport_visual=next_viewport_visual,
@@ -2539,6 +2904,267 @@ def _member_role(track_kind: str) -> str:
     if track_kind in {"video", "audio"}:
         return track_kind
     return "member"
+
+
+def _filmstrip_plans(
+    sources: dict[str, _TimelineFilmstripSource],
+    payload: _TimelineViewportPayload,
+    *,
+    pixels_per_second: int,
+    edit_rate: FrameRate,
+) -> dict[str, _TimelineFilmstripPlan]:
+    """Plan visible filmstrip cells for one accepted viewport.
+
+    Cell positions live in content space and are anchored to each Clip start,
+    so scrolling never changes a Clip's established sampling positions at the
+    same zoom. Only cells intersecting the visible content window are planned.
+    """
+
+    frame_duration = edit_rate.frame_duration
+    content_scene_width = (
+        payload.logical_width
+        - Fraction(TIMELINE_GUTTER_WIDTH)
+        - 2 * payload.framing_inset_x
+    ) / payload.horizontal_scale
+    if content_scene_width <= 0:
+        content_scene_width = Fraction(1)
+    visible_start = payload.offset_x
+    visible_end = visible_start + content_scene_width
+    visible_top = payload.offset_y
+    visible_bottom = visible_top + payload.logical_height
+    sample_width = min(
+        _FILMSTRIP_MAX_SAMPLE_PIXELS,
+        max(
+            1,
+            _ceil_fraction(Fraction(_FILMSTRIP_CELL_SCREEN_PX) * payload.dpr),
+        ),
+    )
+    plans: dict[str, _TimelineFilmstripPlan] = {}
+    for card_visual_key in sorted(sources):
+        source = sources[card_visual_key]
+        if source.card_width <= 0 or source.duration <= Time.zero():
+            continue
+        if (
+            source.card_y + source.card_height <= visible_top
+            or source.card_y >= visible_bottom
+        ):
+            # Vertically hidden tracks do not spend sample work.
+            continue
+        sample_height = min(
+            _FILMSTRIP_MAX_SAMPLE_PIXELS,
+            max(1, _ceil_fraction(source.card_height * payload.dpr)),
+        )
+        # The sampling grid is anchored to the Asset presentation-time origin,
+        # not to the Clip start. Cell *source* times therefore stay identical
+        # across left trim, slip and split, so unchanged samples keep their
+        # identity and cached pixels instead of being re-sampled.
+        step_content_x = (
+            Fraction(_FILMSTRIP_CELL_SCREEN_PX, 1) / payload.horizontal_scale
+        )
+        step_source = step_content_x / pixels_per_second
+        source_start = source.source_start.to_fraction()
+        source_end = source_start + source.duration.to_fraction()
+        visible_source_start = source_start + (
+            (visible_start - source.card_x) / pixels_per_second
+        )
+        visible_source_end = source_start + (
+            (visible_end - source.card_x) / pixels_per_second
+        )
+        first_cell = max(
+            _floor_fraction(visible_source_start / step_source),
+            _floor_fraction(source_start / step_source),
+        )
+        last_cell = min(
+            _ceil_fraction(visible_source_end / step_source),
+            _ceil_fraction(source_end / step_source),
+            first_cell + _FILMSTRIP_MAX_CELLS_PER_CARD,
+        )
+        cells: list[_TimelineFilmstripCell] = []
+        for index in range(first_cell, last_cell):
+            cell_source_start = step_source * index
+            cell_source_end = cell_source_start + step_source
+            if cell_source_end <= source_start or cell_source_start >= source_end:
+                continue
+            local_x = (cell_source_start - source_start) * pixels_per_second
+            if local_x < 0:
+                local_x = Fraction(0)
+            if local_x >= source.card_width:
+                break
+            local_width = min(step_content_x, source.card_width - local_x)
+            cell_start_x = source.card_x + local_x
+            if cell_start_x >= visible_end:
+                break
+            if cell_start_x + local_width <= visible_start:
+                continue
+            center_source = cell_source_start + step_source / 2
+            # The requested sample time is the cell centre snapped to the
+            # nearest exact edit-rate frame, exactly like the contract's
+            # "center, then nearest edit frame": a cell centre that is not
+            # frame aligned must never make the Core resolver reject the
+            # sample time, and it keeps the identity an edit-rate frame.
+            clamped_time = _clamp_filmstrip_time(
+                _aligned_edit_time(
+                    source.timeline_start.to_fraction()
+                    + (center_source - source_start),
+                    edit_rate,
+                ),
+                source,
+                frame_duration,
+            )
+            cells.append(
+                _TimelineFilmstripCell(
+                    timeline_time=clamped_time,
+                    local_x=local_x,
+                    local_width=local_width,
+                    # The sample identity is the absolute source grid cell
+                    # (zoom step + grid index), which is invariant under
+                    # scroll, Clip move, left/right trim and slip and changes
+                    # with zoom - exactly the point where the media sample is
+                    # re-derived. The grid index alone can repeat across zoom
+                    # levels, so the step is part of the key.
+                    sample_key=(
+                        f"{card_visual_key}|{step_source}|{index}"
+                    ),
+                    source_time=(
+                        source.source_start
+                        + (clamped_time - source.timeline_start)
+                    ),
+                )
+            )
+        plans[card_visual_key] = _TimelineFilmstripPlan(
+            card_visual_key=card_visual_key,
+            primary_clip_id=source.primary_clip_id,
+            asset_id=source.asset_id,
+            stream_id=source.stream_id,
+            sample_width_pixels=sample_width,
+            sample_height_pixels=sample_height,
+            cells=tuple(cells),
+        )
+    return plans
+
+
+def _aligned_edit_time(value: Fraction, edit_rate: FrameRate) -> Time:
+    """Snap one Timeline fraction to the nearest exact edit-rate frame."""
+
+    if value <= 0:
+        return Time.zero()
+    frame_duration = edit_rate.frame_duration.to_fraction()
+    if frame_duration <= 0:
+        raise ValueError("edit rate must have a positive frame duration")
+    position = value / frame_duration
+    index = (
+        position.numerator * 2 + position.denominator
+    ) // (2 * position.denominator)
+    return Time.frames(index, edit_rate)
+
+
+def _clamp_filmstrip_time(
+    value: Time,
+    source: _TimelineFilmstripSource,
+    frame_duration: Time,
+) -> Time:
+    if source.duration <= frame_duration:
+        return source.timeline_start
+    latest = source.timeline_start + source.duration - frame_duration
+    if value < source.timeline_start:
+        return source.timeline_start
+    if value > latest:
+        return latest
+    return value
+
+
+def _filmstrip_plan_sample_spec(
+    plan: _TimelineFilmstripPlan,
+) -> tuple[str, str, str, int, int]:
+    """Identity-bearing card-level sample spec, without viewport geometry."""
+
+    return (
+        plan.primary_clip_id,
+        plan.asset_id,
+        plan.stream_id,
+        plan.sample_width_pixels,
+        plan.sample_height_pixels,
+    )
+
+
+def _carry_over_filmstrip_visuals(
+    previous_plans: dict[str, _TimelineFilmstripPlan],
+    previous_visuals: tuple[_TimelineFilmstripVisual, ...],
+    plans: dict[str, _TimelineFilmstripPlan],
+) -> tuple[_TimelineFilmstripVisual, ...]:
+    """Keep accepted samples whose exact source identity is still planned.
+
+    A sample identity is fully described by the owning Clip/Asset/Stream, the
+    sample pixel size and the cell's projected ``sample_key`` (owning card,
+    zoom step and absolute source grid index). That key is invariant under
+    scroll, Clip move, left/right trim and slip while it changes for zoom,
+    split and media changes. Matching on it preserves the accepted token (and
+    its delegate) only when the sample is genuinely still the same source
+    frame; everything else becomes an honest pending placeholder.
+    """
+
+    visuals_by_key = {
+        visual.card_visual_key: visual for visual in previous_visuals
+    }
+    carried: list[_TimelineFilmstripVisual] = []
+    for card_visual_key in sorted(plans):
+        plan = plans[card_visual_key]
+        previous_plan = previous_plans.get(card_visual_key)
+        previous_visual = visuals_by_key.get(card_visual_key)
+        previous_samples: dict[str, _TimelineFilmstripSample] = {}
+        previous_cells: dict[str, _TimelineFilmstripCell] = {}
+        if (
+            previous_plan is not None
+            and previous_visual is not None
+            and _filmstrip_plan_sample_spec(previous_plan)
+            == _filmstrip_plan_sample_spec(plan)
+            and len(previous_plan.cells) == len(previous_visual.samples)
+        ):
+            for cell, sample in zip(previous_plan.cells, previous_visual.samples):
+                previous_samples[cell.sample_key] = sample
+                previous_cells[cell.sample_key] = cell
+        samples: list[_TimelineFilmstripSample] = []
+        for cell in plan.cells:
+            sample = previous_samples.get(cell.sample_key)
+            previous_cell = previous_cells.get(cell.sample_key)
+            if (
+                sample is not None
+                and previous_cell is not None
+                and previous_cell.source_time == cell.source_time
+            ):
+                # The accepted token/state survives, but it is re-anchored to
+                # the new cell geometry (for example a left trim moves every
+                # in-range cell on the card).
+                samples.append(
+                    _TimelineFilmstripSample(
+                        token=sample.token,
+                        state=sample.state,
+                        local_x=cell.local_x,
+                        local_width=cell.local_width,
+                        sample_key=cell.sample_key,
+                    )
+                )
+            else:
+                # Same display row, but the resolved source frame changed (a
+                # clamped boundary cell, a slip or a media change): keep the
+                # row identity and honestly fall back to pending rather than
+                # carrying a token that no longer matches the mapping.
+                samples.append(
+                    _TimelineFilmstripSample(
+                        token="",
+                        state="pending",
+                        local_x=cell.local_x,
+                        local_width=cell.local_width,
+                        sample_key=cell.sample_key,
+                    )
+                )
+        carried.append(
+            _TimelineFilmstripVisual(
+                card_visual_key=card_visual_key,
+                samples=tuple(samples),
+            )
+        )
+    return tuple(carried)
 
 
 def _make_timeline_resource_visual(

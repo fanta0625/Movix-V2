@@ -81,17 +81,25 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION",
         "RepresentativeThumbnailArtifact",
         "RepresentativeThumbnailDelivery",
-        "RepresentativeThumbnailLifecycle",
         "RepresentativeThumbnailOwner",
         "RepresentativeThumbnailRequest",
         "RepresentativeThumbnailResult",
-        "RepresentativeThumbnailState",
         "RepresentativeThumbnailSubscription",
+        "MediaSampleLifecycle",
+        "MediaSampleState",
+        "TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION",
+        "TimelineFilmstripOwner",
+        "TimelineFilmstripSampleArtifact",
+        "TimelineFilmstripSampleDelivery",
+        "TimelineFilmstripSampleIdentity",
+        "TimelineFilmstripSampleRequest",
+        "TimelineFilmstripSampleResult",
+        "TimelineFilmstripSampleSubscription",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 70
-    assert len(set(media.__all__)) == 70
+    assert len(media.__all__) == 78
+    assert len(set(media.__all__)) == 78
     for name in expected:
         assert getattr(media, name) is not None
 

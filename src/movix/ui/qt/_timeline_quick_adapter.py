@@ -20,9 +20,9 @@ try:
         Signal,
         Slot as _Slot,
     )
-    from PySide6.QtGui import QCloseEvent
+    from PySide6.QtGui import QCloseEvent, QImage
     from PySide6.QtQml import QQmlComponent
-    from PySide6.QtQuick import QQuickView
+    from PySide6.QtQuick import QQuickImageProvider, QQuickView
     from PySide6.QtWidgets import (
         QApplication,
         QAbstractSlider,
@@ -72,6 +72,8 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderTick,
     _TimelineRenderTrack,
     _TimelineRenderProjectionOwner,
+    _TimelineFilmstripSample,
+    _TimelineFilmstripVisual,
     _TimelineSnapProposal,
     _TimelineSnapTarget,
     _TIMELINE_SNAP_TARGET_PRIORITY,
@@ -84,6 +86,11 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineViewportProposal,
     _TimelineViewportVisual,
 )
+from ._timeline_card_models import (
+    _TimelineCardsModel,
+    _TimelineFilmstripSamplesModel,
+)
+
 _QML_PATH: Final[Path] = (
     Path(__file__).resolve().parent
     / "resources"
@@ -91,6 +98,7 @@ _QML_PATH: Final[Path] = (
     / "timeline_leaf.qml"
 )
 _FRAME_WATCHDOG_MILLISECONDS: Final[int] = 1000
+_FILMSTRIP_IMAGE_PROVIDER_NAME: Final[str] = "movix-timeline-filmstrip"
 _RENDERER_STATES: Final[frozenset[str]] = frozenset(
     {
         "loading",
@@ -456,6 +464,43 @@ class _TimelineScrollBarLayout:
         return self.horizontal_visible, self.vertical_visible
 
 
+class _TimelineFilmstripImageProvider(QQuickImageProvider):
+    """GUI-thread image sink for accepted filmstrip sample tokens.
+
+    QML only receives opaque sample tokens; this provider is the single private
+    texture source. The owning runtime replaces the live set after each
+    accepted envelope so retained textures stay bounded to the visible plan.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(QQuickImageProvider.ImageType.Image)
+        self._images: dict[str, QImage] = {}
+
+    def set_images(self, images: dict[str, QImage]) -> None:
+        for token, image in images.items():
+            self._images[token] = image
+
+    def retain(self, tokens: set[str]) -> None:
+        for token in tuple(self._images):
+            if token not in tokens:
+                del self._images[token]
+
+    def token_count(self) -> int:
+        return len(self._images)
+
+    def clear(self) -> None:
+        self._images.clear()
+
+    def requestImage(self, image_id, size, requested_size):
+        image = self._images.get(image_id)
+        if image is None:
+            return QImage()
+        if size is not None:
+            size.setWidth(image.width())
+            size.setHeight(image.height())
+        return image
+
+
 class _TimelineQuickAdapter(QWidget):
     """Consume one accepted Timeline envelope with one Qt Quick leaf."""
 
@@ -508,6 +553,17 @@ class _TimelineQuickAdapter(QWidget):
         self._render_owner = render_owner
         self._diagnostics_observer = diagnostics_observer
         self._accepted_render_envelope: _TimelineRenderEnvelope | None = None
+        self._qml_core_projection: dict[str, object] | None = None
+        self._cards_model = _TimelineCardsModel(self)
+        self._filmstrip_models: dict[
+            str, _TimelineFilmstripSamplesModel
+        ] = {}
+        self._qml_cards_model: object | None = None
+        self._qml_card_visuals: dict[str, object] = {}
+        self._qml_card_geometry: dict[str, object] = {}
+        self._qml_card_filmstrip: dict[str, object] = {}
+        self._qml_card_resources: dict[str, object] = {}
+        self._qml_selection_visual: list[object] | None = None
 
         self._quick_view: QQuickView | None = None
         self._qml_component: QQmlComponent | None = None
@@ -610,6 +666,7 @@ class _TimelineQuickAdapter(QWidget):
         from .semantic_theme import _default_theme_tokens
 
         self._semantic_theme_tokens = _default_theme_tokens()
+        self._filmstrip_provider: _TimelineFilmstripImageProvider | None = None
 
         self._configure_scrollbars()
         self._build_renderer()
@@ -5856,8 +5913,7 @@ class _TimelineQuickAdapter(QWidget):
             self._set_qml_marker_visual(root)
             self._set_qml_blade_visual(root)
             self._set_qml_placement_visual(root)
-            projection = _qml_projection(envelope)
-            root.setProperty("projection", projection)
+            self._apply_qml_projection(root, envelope)
             self._set_qml_rejection_visual(root)
         except Exception:
             self._mark_renderer_failure(
@@ -5965,6 +6021,12 @@ class _TimelineQuickAdapter(QWidget):
             return False
         try:
             quick_view.setObjectName("movix-timeline-quick-view")
+            provider = _TimelineFilmstripImageProvider()
+            quick_view.engine().addImageProvider(
+                _FILMSTRIP_IMAGE_PROVIDER_NAME,
+                provider,
+            )
+            self._filmstrip_provider = provider
             quick_view.setResizeMode(
                 QQuickView.ResizeMode.SizeRootObjectToView
             )
@@ -6577,6 +6639,9 @@ class _TimelineQuickAdapter(QWidget):
 
     def _revoke_acceptance(self, *, clear_projection: bool) -> None:
         self._clear_scrollbar_pointer_press()
+        provider = self._filmstrip_provider
+        if provider is not None and isValid(provider):
+            provider.clear()
         if self._acceptance_active:
             self._acceptance_generation += 1
         self._acceptance_active = False
@@ -6619,8 +6684,25 @@ class _TimelineQuickAdapter(QWidget):
             root = quick_view.rootObject()
             if root is not None:
                 root.setProperty("projection", _empty_qml_projection())
+                root.setProperty("cardVisuals", {})
+                root.setProperty("cardGeometry", {})
+                root.setProperty("cardFilmstrip", {})
+                root.setProperty("cardResources", {})
+                root.setProperty("selectionVisual", [])
         except Exception:
             return
+        self._cards_model.set_keys(())
+        for model in self._filmstrip_models.values():
+            if isValid(model):
+                model.deleteLater()
+        self._filmstrip_models.clear()
+        self._qml_core_projection = None
+        self._qml_cards_model = None
+        self._qml_card_visuals = {}
+        self._qml_card_geometry = {}
+        self._qml_card_filmstrip = {}
+        self._qml_card_resources = {}
+        self._qml_selection_visual = None
 
     def _publish_rejection_visual(self) -> None:
         quick_view = self._quick_view
@@ -6638,6 +6720,119 @@ class _TimelineQuickAdapter(QWidget):
             "rejectionVisual",
             {} if self._rejection_visual is None else dict(self._rejection_visual),
         )
+
+    def _apply_qml_projection(
+        self,
+        root: object,
+        envelope: _TimelineRenderEnvelope,
+    ) -> None:
+        """Publish the QML projection as stable, keyed parts.
+
+        The card set is a private ``QAbstractListModel`` and each card owns a
+        private incremental filmstrip sample model. Card insert/remove,
+        geometry/selection/status updates and individual sample deliveries are
+        therefore row/role-level changes: unchanged card and sample delegates
+        (and their ``Image`` items) are never recreated.
+        """
+
+        snapshot = envelope.snapshot
+        core = _qml_projection_core(envelope)
+        previous_core = self._qml_core_projection
+        if previous_core is not None:
+            for key in (
+                "ruler",
+                "tracks",
+                "ticks",
+                "playhead",
+                "markers",
+                "dragOverlay",
+                "viewport",
+            ):
+                core[key] = _reuse_equal(previous_core.get(key), core[key])
+        if core != previous_core:
+            root.setProperty("projection", core)
+            self._qml_core_projection = core
+
+        if self._qml_cards_model is not self._cards_model:
+            root.setProperty("cardsModel", self._cards_model)
+            self._qml_cards_model = self._cards_model
+        self._cards_model.set_keys(
+            card.visual_key for card in snapshot.cards
+        )
+
+        resources_by_key = {
+            visual.visual_key: visual for visual in snapshot.resource_visuals
+        }
+        filmstrip_by_key = {
+            visual.card_visual_key: visual
+            for visual in snapshot.filmstrip_visuals
+        }
+        visuals: dict[str, object] = {}
+        geometry: dict[str, object] = {}
+        filmstrips: dict[str, object] = {}
+        resources: dict[str, object] = {}
+        live_models: dict[str, _TimelineFilmstripSamplesModel] = {}
+        for card in snapshot.cards:
+            key = card.visual_key
+            visuals[key] = _reuse_equal(
+                self._qml_card_visuals.get(key),
+                _qml_card_visual(card),
+            )
+            geometry[key] = _reuse_equal(
+                self._qml_card_geometry.get(key),
+                _qml_geometry(card.geometry),
+            )
+            resources[key] = _reuse_equal(
+                self._qml_card_resources.get(key),
+                _qml_card_resources(card, resources_by_key),
+            )
+            model = self._filmstrip_models.get(key)
+            if model is None:
+                model = _TimelineFilmstripSamplesModel(self)
+                self._filmstrip_models[key] = model
+            model.set_samples(_qml_card_filmstrip(filmstrip_by_key.get(key)))
+            filmstrips[key] = model
+            live_models[key] = model
+        for key in tuple(self._filmstrip_models):
+            if key in live_models:
+                continue
+            retired = self._filmstrip_models.pop(key)
+            if isValid(retired):
+                retired.deleteLater()
+        if visuals != self._qml_card_visuals:
+            root.setProperty("cardVisuals", visuals)
+            self._qml_card_visuals = visuals
+        if geometry != self._qml_card_geometry:
+            root.setProperty("cardGeometry", geometry)
+            self._qml_card_geometry = geometry
+        if filmstrips != self._qml_card_filmstrip:
+            root.setProperty("cardFilmstrip", filmstrips)
+            self._qml_card_filmstrip = filmstrips
+        if resources != self._qml_card_resources:
+            root.setProperty("cardResources", resources)
+            self._qml_card_resources = resources
+        selection = _qml_selection(envelope.selection_visual)
+        if selection != self._qml_selection_visual:
+            root.setProperty("selectionVisual", selection)
+            self._qml_selection_visual = selection
+
+    def _set_filmstrip_images(self, images: dict[str, QImage]) -> None:
+        """Publish the complete live filmstrip token set to the leaf."""
+
+        if not isinstance(images, dict):
+            raise TypeError("images must be a dict")
+        provider = self._filmstrip_provider
+        if provider is None or not isValid(provider):
+            return
+        provider.set_images(images)
+        provider.retain(set(images))
+
+    @property
+    def _filmstrip_image_token_count(self) -> int:
+        provider = self._filmstrip_provider
+        if provider is None or not isValid(provider):
+            return 0
+        return provider.token_count()
 
     def _semantic_theme_sink_available(self) -> bool:
         if self._closed or self._renderer_state not in {"ready", "degraded"}:
@@ -6742,6 +6937,9 @@ class _TimelineQuickAdapter(QWidget):
             except (RuntimeError, TypeError):
                 pass
         self._qml_component = None
+        # The QML engine takes ownership of the image provider; drop the
+        # Python handle with the engine so no invalid wrapper is reused.
+        self._filmstrip_provider = None
         if container is not None:
             try:
                 container.deleteLater()
@@ -7246,11 +7444,14 @@ def _quick_selection_modifier_active(
     return bool(modifiers & selection_modifiers)
 
 
-def _qml_projection(envelope: _TimelineRenderEnvelope) -> dict[str, object]:
+def _qml_projection_core(envelope: _TimelineRenderEnvelope) -> dict[str, object]:
+    """QML projection without cards or selection.
+
+    Cards and selection are published as separate keyed properties so a sample
+    delivery, selection change or geometry edit never resets the card model.
+    """
+
     snapshot = envelope.snapshot
-    resources_by_key = {
-        visual.visual_key: visual for visual in snapshot.resource_visuals
-    }
     return {
         "contentWidth": float(snapshot.content_width),
         "contentHeight": float(snapshot.content_height),
@@ -7258,16 +7459,63 @@ def _qml_projection(envelope: _TimelineRenderEnvelope) -> dict[str, object]:
         "ruler": _qml_ruler(snapshot.ruler),
         "tracks": [_qml_track(track) for track in snapshot.tracks],
         "ticks": [_qml_tick(tick) for tick in snapshot.ticks],
-        "cards": [
-            _qml_card(card, resources_by_key)
-            for card in snapshot.cards
-        ],
         "playhead": _qml_playhead(snapshot.playhead),
         "markers": [_qml_marker(marker) for marker in snapshot.markers],
-        "selection": _qml_selection(envelope.selection_visual),
         "dragOverlay": _qml_drag_overlay(envelope.drag_overlay),
         "viewport": _qml_viewport(envelope.viewport_visual),
     }
+
+
+def _reuse_equal(previous: object, value: object) -> object:
+    """Return the previous value when equal, preserving QML model identity."""
+
+    if previous is not None and previous == value:
+        return previous
+    return value
+
+
+def _qml_card_visual(card: _TimelineRenderCard) -> dict[str, object]:
+    return {
+        "label": card.label,
+        "themeToken": card.theme_token,
+        "linked": card.companion_visual_key is not None,
+        "muted": card.muted,
+        "primaryRole": card.primary_role,
+        "layerZ": card.z_order,
+    }
+
+
+def _qml_card_resources(
+    card: _TimelineRenderCard,
+    resources_by_key: dict[str, _TimelineResourceVisual],
+) -> list[dict[str, object]]:
+    resource_visuals = []
+    for visual_key in card.member_visual_keys:
+        resource = resources_by_key.get(visual_key)
+        if resource is None:
+            continue
+        role = (
+            card.primary_role
+            if visual_key == card.primary_visual_key
+            else card.companion_role
+            if visual_key == card.companion_visual_key
+            else "member"
+        )
+        resource_visuals.append(
+            _qml_resource_visual(
+                resource,
+                role=_resource_role_token(role),
+            )
+        )
+    return resource_visuals
+
+
+def _qml_card_filmstrip(
+    filmstrip: _TimelineFilmstripVisual | None,
+) -> list[dict[str, object]]:
+    if filmstrip is None:
+        return []
+    return [_qml_filmstrip_sample(sample) for sample in filmstrip.samples]
 
 
 def _qml_geometry(geometry: _PixelGeometry) -> dict[str, float]:
@@ -7386,39 +7634,22 @@ def _qml_layer(
     }
 
 
-def _qml_card(
-    card: _TimelineRenderCard,
-    resources_by_key: dict[str, _TimelineResourceVisual],
+def _qml_filmstrip_sample(
+    sample: _TimelineFilmstripSample,
 ) -> dict[str, object]:
-    resource_visuals = []
-    for visual_key in card.member_visual_keys:
-        resource = resources_by_key.get(visual_key)
-        if resource is None:
-            continue
-        role = (
-            card.primary_role
-            if visual_key == card.primary_visual_key
-            else card.companion_role
-            if visual_key == card.companion_visual_key
-            else "member"
-        )
-        resource_visuals.append(
-            _qml_resource_visual(
-                resource,
-                role=_resource_role_token(role),
-            )
-        )
-    return {
-        "geometry": _qml_geometry(card.geometry),
-        "label": card.label,
-        "visualKind": "linked_card" if card.companion_visual_key else "clip",
-        "themeToken": card.theme_token,
-        "visualKey": card.visual_key,
-        "linked": card.companion_visual_key is not None,
-        "muted": card.muted,
-        "resourceVisuals": resource_visuals,
-        "layerZ": card.z_order,
+    payload: dict[str, object] = {
+        "sampleKey": sample.sample_key,
+        "state": sample.state,
+        "x": float(sample.local_x),
+        "width": float(sample.local_width),
     }
+    if sample.state == "ready":
+        payload["source"] = (
+            f"image://{_FILMSTRIP_IMAGE_PROVIDER_NAME}/{sample.token}"
+        )
+    else:
+        payload["source"] = ""
+    return payload
 
 
 def _qml_resource_visual(

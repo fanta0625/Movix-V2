@@ -19,6 +19,7 @@ from movix.core import (
     TrackKind,
     VideoStream,
     resolve_video_at,
+    resolve_clip_video_sample,
 )
 from tests.core.support import make_empty_project, make_scenario
 
@@ -363,3 +364,59 @@ def test_round_trip_result_equivalence_and_resolver_read_only() -> None:
         direct.timeline_time = Time.seconds(1)  # type: ignore[misc]
     with pytest.raises(FrozenInstanceError):
         direct.visible.source_frame = 0  # type: ignore[misc]
+
+
+def test_resolve_clip_video_sample_uses_own_mapping_even_when_occluded() -> None:
+    scenario, clip = _insert_video(duration=Time.seconds(4))
+    top_track = scenario.editor.add_track(
+        track_id="track-v2", name="V2", kind=TrackKind.VIDEO
+    )
+    scenario.editor.insert_media_clip(
+        clip_id="clip-top",
+        track_id=top_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.seconds(10), Time.seconds(4)),
+    )
+
+    occluded = resolve_clip_video_sample(
+        scenario.project, clip.id, Time.seconds(1)
+    )
+    assert occluded.clip_id == clip.id
+    assert occluded.track_id == scenario.video_track.id
+    assert occluded.source_time == Time.seconds(6)
+
+    top = resolve_clip_video_sample(
+        scenario.project, "clip-top", Time.seconds(1)
+    )
+    assert top.source_time == Time.seconds(11)
+    assert top.source_time != occluded.source_time
+
+
+def test_resolve_clip_video_sample_rejects_unknown_and_out_of_range() -> None:
+    scenario, clip = _insert_video(duration=Time.seconds(2))
+    with pytest.raises(CoreError) as missing:
+        resolve_clip_video_sample(scenario.project, "missing-clip", Time.zero())
+    assert missing.value.code is ErrorCode.ENTITY_NOT_FOUND
+
+    with pytest.raises(CoreError) as outside:
+        resolve_clip_video_sample(
+            scenario.project, clip.id, Time.seconds(5)
+        )
+    assert outside.value.code is ErrorCode.INVALID_TIME
+
+    with pytest.raises(CoreError) as invalid_project:
+        resolve_clip_video_sample(object(), clip.id, Time.zero())  # type: ignore[arg-type]
+    assert invalid_project.value.code is ErrorCode.INVALID_PROJECT
+
+
+def test_resolve_clip_video_sample_matches_timeline_resolver_mapping() -> None:
+    scenario, clip = _insert_video(duration=Time.seconds(2))
+    at = Time.frames(7, FrameRate(25))
+    per_clip = resolve_clip_video_sample(scenario.project, clip.id, at)
+    layered = resolve_video_at(scenario.project, scenario.timeline.id, at)
+    assert isinstance(layered, ResolvedVideoContent)
+    assert layered.visible.source_time == per_clip.source_time
+    assert layered.visible.sample_time == per_clip.sample_time
+    assert layered.visible.source_frame == per_clip.source_frame

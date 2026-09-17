@@ -1852,7 +1852,15 @@ class WorkspaceWindow(QMainWindow):
                     runtime.workspace_layout._stop_and_reset_handle_motion()
                     self._cancel_runtime_drag(runtime)
                     if runtime.timeline_resource_runtime is not None:
-                        runtime.timeline_resource_runtime.revoke(stale=True)
+                        # Re-establish acceptance for the edited Project without
+                        # dropping still-valid pixels first: ``refresh_project``
+                        # below reconciles identity and re-publishes retained
+                        # samples synchronously, so a Project edit never blanks
+                        # every Clip before the next event-loop tick.
+                        runtime.timeline_resource_runtime.revoke(
+                            stale=True,
+                            keep_images=True,
+                        )
                     self._project_program_settings(runtime, tab)
                     view_model = self._timeline_drag_owner.build_view_model(
                         tab_id=tab.tab_id,
@@ -2448,6 +2456,7 @@ class WorkspaceWindow(QMainWindow):
             render_owner=render_owner,
             render_view=timeline,
             observation_owner=self._workspace.media_observation_owner,
+            filmstrip_owner=self._workspace.timeline_filmstrip_owner,
             parent=page,
         )
         return runtime
@@ -3498,6 +3507,13 @@ class WorkspaceWindow(QMainWindow):
         # Timeline drag, let the private Quick adapter receive Escape so it can cancel the
         # visual gesture before that shortcut is restored on release.
         self._set_timeline_escape_shortcut_enabled(not active)
+        resource_runtime = runtime.timeline_resource_runtime
+        if resource_runtime is not None:
+            # Rebuildable filmstrip work yields to the foreground gesture.
+            if active:
+                resource_runtime.suspend_filmstrip()
+            else:
+                resource_runtime.resume_filmstrip()
         tab = next(
             (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
             None,
@@ -5651,7 +5667,10 @@ class WorkspaceWindow(QMainWindow):
         )
         if envelope is None:
             return False
-        return runtime.timeline._set_render_envelope(envelope)
+        applied = runtime.timeline._set_render_envelope(envelope)
+        if applied and runtime.timeline_resource_runtime is not None:
+            runtime.timeline_resource_runtime.on_viewport_changed()
+        return applied
 
     def _execute_timeline_viewport_effect(
         self,

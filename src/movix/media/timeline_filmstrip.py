@@ -1,0 +1,1066 @@
+"""Timeline filmstrip sampling owner.
+
+``movix.media`` owns the real decode, derived-sample identity and bounded
+in-memory cache for Timeline video filmstrips. It is Qt-free and independent of
+``app``/``ui``/``program``; the Qt layer owns per-tab lifecycle, acceptance and
+leaf projection.
+
+Every sample is bound to one exact Asset, confirmed Stream/binding, media
+revision, requested and actual source presentation time, and generation
+specification. Encoding keyframes and GOPs are used only to locate the decode
+position; the returned frame is always the one that actually covers the
+requested presentation time.
+
+The delivery state/lifecycle vocabulary is the shared ``movix.media`` sample
+vocabulary in :mod:`movix.media.sample_state`.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict, deque
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from threading import Event, RLock
+from typing import Callable
+from uuid import uuid4
+
+from movix.core import (
+    ContainerStreamBinding,
+    ExpectedMediaBaseline,
+    LocalSemanticMediaTarget,
+    StreamKind,
+    Time,
+    VideoDisplayTransform,
+)
+
+from ._frame_sampling import (
+    DecodedVideoSample,
+    SampleDecodeCancelled,
+    VideoSampleDecoder,
+    VideoSampleSource,
+    _ensure_revision,
+    _path_from_target,
+    _signature_for_binding,
+    _stat_regular_file,
+    resize_rgb_to_cover,
+)
+from .errors import MediaError
+from .observation_owner import MediaObservationScope
+from .sample_state import (
+    MediaSampleLifecycle,
+    MediaSampleState,
+    state_for_media_error,
+)
+
+
+TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION = 1
+
+_DEFAULT_CACHE_ENTRIES = 2_048
+_DEFAULT_CACHE_BYTES = 64 * 1024 * 1024
+_DEFAULT_PENDING_WORKS = 128
+_QUEUE_FULL_FAILURE_CODE = "media_filmstrip_queue_full"
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripSampleIdentity:
+    """Cacheable sample identity without any consumer scope or generation.
+
+    Two Clips that resolve to the same Asset/Stream/revision/time and display
+    specification share this identity, so derived pixels can be reused across
+    Clips and labels. Acceptance is decided separately from the request.
+    """
+
+    asset_id: str
+    stream_id: str
+    target: LocalSemanticMediaTarget
+    binding: ContainerStreamBinding
+    media_revision: int
+    revision_signature: ExpectedMediaBaseline
+    source_presentation_time: Time
+    presentation_offset: Time
+    display_transform: VideoDisplayTransform
+    display_width_pixels: int
+    display_height_pixels: int
+    implementation_revision: int
+
+    def __post_init__(self) -> None:
+        _require_identity(self.asset_id, "asset_id")
+        _require_identity(self.stream_id, "stream_id")
+        if not isinstance(self.target, LocalSemanticMediaTarget):
+            raise TypeError("target must be a LocalSemanticMediaTarget")
+        if not isinstance(self.binding, ContainerStreamBinding):
+            raise TypeError("binding must be a ContainerStreamBinding")
+        if self.binding.kind is not StreamKind.VIDEO:
+            raise ValueError("filmstrip binding must be video")
+        _require_revision(self.media_revision, "media_revision")
+        if not isinstance(self.revision_signature, ExpectedMediaBaseline):
+            raise TypeError(
+                "revision_signature must be an ExpectedMediaBaseline"
+            )
+        if not isinstance(self.source_presentation_time, Time):
+            raise TypeError("source_presentation_time must be a Time")
+        if not isinstance(self.presentation_offset, Time):
+            raise TypeError("presentation_offset must be a Time")
+        if self.source_presentation_time < self.presentation_offset:
+            raise ValueError(
+                "sample time must be on the Asset presentation timeline"
+            )
+        if not isinstance(self.display_transform, VideoDisplayTransform):
+            raise TypeError("display_transform must be a VideoDisplayTransform")
+        _require_display_size(self.display_width_pixels, "display_width_pixels")
+        _require_display_size(
+            self.display_height_pixels,
+            "display_height_pixels",
+        )
+        _require_positive_revision(
+            self.implementation_revision,
+            "implementation_revision",
+        )
+        signature = _signature_for_binding(
+            self.revision_signature,
+            self.binding,
+        )
+        if signature is None:
+            raise ValueError(
+                "fresh observation does not contain the requested binding"
+            )
+        if signature.presentation_offset != self.presentation_offset:
+            raise ValueError(
+                "requested presentation offset differs from fresh observation"
+            )
+        if signature.display_transform != self.display_transform:
+            raise ValueError(
+                "requested display transform differs from fresh observation"
+            )
+
+    @property
+    def source(self) -> VideoSampleSource:
+        return VideoSampleSource(
+            target=self.target,
+            binding=self.binding,
+            revision_signature=self.revision_signature,
+            presentation_offset=self.presentation_offset,
+            display_transform=self.display_transform,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripSampleRequest:
+    """One consumer-scoped request for an exact, cacheable sample identity."""
+
+    scope: MediaObservationScope
+    generation: int
+    identity: TimelineFilmstripSampleIdentity
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.scope, MediaObservationScope):
+            raise TypeError("scope must be a MediaObservationScope")
+        _require_revision(self.generation, "generation")
+        if not isinstance(self.identity, TimelineFilmstripSampleIdentity):
+            raise TypeError(
+                "identity must be a TimelineFilmstripSampleIdentity"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripSampleArtifact:
+    """Decoded RGB pixels for one exact sample identity."""
+
+    identity: TimelineFilmstripSampleIdentity
+    source_presentation_time: Time
+    width_pixels: int
+    height_pixels: int
+    rgb_bytes: bytes
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.identity, TimelineFilmstripSampleIdentity):
+            raise TypeError(
+                "identity must be a TimelineFilmstripSampleIdentity"
+            )
+        if not isinstance(self.source_presentation_time, Time):
+            raise TypeError("source_presentation_time must be a Time")
+        if self.source_presentation_time < Time.zero():
+            raise ValueError("source_presentation_time must be non-negative")
+        _require_positive_pixels(self.width_pixels, "width_pixels")
+        _require_positive_pixels(self.height_pixels, "height_pixels")
+        if not isinstance(self.rgb_bytes, bytes):
+            raise TypeError("rgb_bytes must be bytes")
+        if len(self.rgb_bytes) != self.width_pixels * self.height_pixels * 3:
+            raise ValueError("rgb_bytes must contain exactly RGB24 pixels")
+
+    @property
+    def byte_size(self) -> int:
+        return len(self.rgb_bytes)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripSampleResult:
+    """Result that never exposes decoder exceptions or media bytes in text."""
+
+    request: TimelineFilmstripSampleRequest
+    state: MediaSampleState
+    artifact: TimelineFilmstripSampleArtifact | None = None
+    failure_code: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.request, TimelineFilmstripSampleRequest):
+            raise TypeError("request must be a filmstrip sample request")
+        if not isinstance(self.state, MediaSampleState):
+            raise TypeError("state must be a MediaSampleState")
+        if self.artifact is not None and (
+            not isinstance(self.artifact, TimelineFilmstripSampleArtifact)
+            or self.artifact.identity != self.request.identity
+        ):
+            raise ValueError("artifact must belong to the exact sample identity")
+        if self.state is MediaSampleState.READY:
+            if self.artifact is None or self.failure_code is not None:
+                raise ValueError(
+                    "ready result requires an artifact and no failure"
+                )
+        elif self.artifact is not None:
+            raise ValueError("non-ready result cannot contain an artifact")
+        if self.failure_code is not None:
+            _require_identity(self.failure_code, "failure_code")
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripSampleSubscription:
+    """Opaque subscription identity returned by the filmstrip owner."""
+
+    subscription_id: str
+    request: TimelineFilmstripSampleRequest
+
+    def __post_init__(self) -> None:
+        _require_identity(self.subscription_id, "subscription_id")
+        if not isinstance(self.request, TimelineFilmstripSampleRequest):
+            raise TypeError("request must be a filmstrip sample request")
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineFilmstripSampleDelivery:
+    """Immutable terminal or pending delivery for one exact subscription."""
+
+    subscription_id: str
+    request: TimelineFilmstripSampleRequest
+    lifecycle: MediaSampleLifecycle
+    result: TimelineFilmstripSampleResult
+
+    def __post_init__(self) -> None:
+        _require_identity(self.subscription_id, "subscription_id")
+        if not isinstance(self.request, TimelineFilmstripSampleRequest):
+            raise TypeError("request must be a filmstrip sample request")
+        if not isinstance(self.lifecycle, MediaSampleLifecycle):
+            raise TypeError("lifecycle must be a MediaSampleLifecycle")
+        if not isinstance(self.result, TimelineFilmstripSampleResult):
+            raise TypeError("result must be a filmstrip sample result")
+        if self.result.request != self.request:
+            raise ValueError("delivery result must belong to its request")
+        if self.lifecycle is MediaSampleLifecycle.PENDING:
+            if self.result.state is not MediaSampleState.LOADING:
+                raise ValueError("pending delivery requires loading state")
+        elif self.lifecycle is MediaSampleLifecycle.READY:
+            if self.result.state is not MediaSampleState.READY:
+                raise ValueError("ready delivery requires ready state")
+        elif self.lifecycle is MediaSampleLifecycle.FAILED:
+            if self.result.state in {
+                MediaSampleState.LOADING,
+                MediaSampleState.READY,
+            }:
+                raise ValueError(
+                    "failed delivery requires a terminal failure state"
+                )
+        elif self.result.state not in {
+            MediaSampleState.CANCELLED,
+            MediaSampleState.STALE,
+            MediaSampleState.CLOSED,
+        }:
+            raise ValueError("terminated delivery requires its matching state")
+
+
+@dataclass(slots=True)
+class _Subscriber:
+    subscription: TimelineFilmstripSampleSubscription
+    continuation: Callable[[TimelineFilmstripSampleDelivery], None]
+    pending: TimelineFilmstripSampleDelivery
+
+
+@dataclass(slots=True)
+class _Work:
+    token: str
+    source: VideoSampleSource
+    identities: tuple[TimelineFilmstripSampleIdentity, ...]
+    cancel_event: Event
+    subscribers: dict[str, _Subscriber]
+    decoded: set[TimelineFilmstripSampleIdentity]
+    future: Future[None] | None = None
+
+
+class TimelineFilmstripOwner:
+    """Bounded, deduplicating owner of Timeline filmstrip sample pixels."""
+
+    def __init__(
+        self,
+        *,
+        max_workers: int = 1,
+        max_pending_works: int = _DEFAULT_PENDING_WORKS,
+        max_cache_entries: int = _DEFAULT_CACHE_ENTRIES,
+        max_cache_bytes: int = _DEFAULT_CACHE_BYTES,
+    ) -> None:
+        if isinstance(max_workers, bool) or not isinstance(max_workers, int):
+            raise TypeError("max_workers must be an integer")
+        if max_workers < 1 or max_workers > 2:
+            raise ValueError("max_workers must be between 1 and 2")
+        if (
+            isinstance(max_pending_works, bool)
+            or not isinstance(max_pending_works, int)
+            or max_pending_works < 1
+        ):
+            raise ValueError("max_pending_works must be a positive integer")
+        if (
+            isinstance(max_cache_entries, bool)
+            or not isinstance(max_cache_entries, int)
+            or max_cache_entries < 1
+        ):
+            raise ValueError("max_cache_entries must be a positive integer")
+        if (
+            isinstance(max_cache_bytes, bool)
+            or not isinstance(max_cache_bytes, int)
+            or max_cache_bytes < 1
+        ):
+            raise ValueError("max_cache_bytes must be a positive integer")
+        self._lock = RLock()
+        self._executor = ThreadPoolExecutor(
+            max_workers=max_workers,
+            thread_name_prefix="movix-media-filmstrip",
+        )
+        self._max_workers = max_workers
+        self._max_pending_works = max_pending_works
+        self._max_cache_entries = max_cache_entries
+        self._max_cache_bytes = max_cache_bytes
+        self._cache: OrderedDict[
+            TimelineFilmstripSampleIdentity,
+            TimelineFilmstripSampleArtifact,
+        ] = OrderedDict()
+        self._cache_bytes = 0
+        self._works: dict[str, _Work] = {}
+        self._inflight: dict[TimelineFilmstripSampleIdentity, _Work] = {}
+        self._waiting: deque[_Work] = deque()
+        self._running: set[str] = set()
+        self._capacity_listeners: dict[str, Callable[[], None]] = {}
+        self._subscribers: dict[
+            str, tuple[_Work, _Subscriber]
+        ] = {}
+        self._closed = False
+
+    @property
+    def worker_limit(self) -> int:
+        return self._max_workers
+
+    @property
+    def pending_work_capacity(self) -> int:
+        return self._max_pending_works
+
+    @property
+    def cache_capacity(self) -> int:
+        return self._max_cache_entries
+
+    @property
+    def cache_byte_capacity(self) -> int:
+        return self._max_cache_bytes
+
+    @property
+    def cache_size(self) -> int:
+        with self._lock:
+            return len(self._cache)
+
+    @property
+    def cache_bytes(self) -> int:
+        with self._lock:
+            return self._cache_bytes
+
+    @property
+    def active_work_count(self) -> int:
+        with self._lock:
+            return len(self._works)
+
+    @property
+    def waiting_work_count(self) -> int:
+        """Works scheduled in the owner's own bounded wait queue."""
+
+        with self._lock:
+            return len(self._waiting)
+
+    @property
+    def running_work_count(self) -> int:
+        """Works actually submitted to the thread pool executor."""
+
+        with self._lock:
+            return len(self._running)
+
+    @property
+    def executor_queue_depth(self) -> int:
+        """Real callable depth inside the thread pool's own queue."""
+
+        return self._executor._work_queue.qsize()
+
+    @property
+    def active_subscription_count(self) -> int:
+        with self._lock:
+            return len(self._subscribers)
+
+    @property
+    def closed(self) -> bool:
+        with self._lock:
+            return self._closed
+
+    def subscribe(
+        self,
+        request: TimelineFilmstripSampleRequest,
+        continuation: Callable[[TimelineFilmstripSampleDelivery], None],
+    ) -> TimelineFilmstripSampleSubscription:
+        return self.subscribe_batch((request,), continuation)[0]
+
+    def subscribe_batch(
+        self,
+        requests: tuple[TimelineFilmstripSampleRequest, ...],
+        continuation: Callable[[TimelineFilmstripSampleDelivery], None],
+    ) -> tuple[TimelineFilmstripSampleSubscription, ...]:
+        if not isinstance(requests, tuple) or not requests:
+            raise ValueError("requests must be a non-empty tuple")
+        if any(
+            not isinstance(request, TimelineFilmstripSampleRequest)
+            for request in requests
+        ):
+            raise TypeError("requests must contain filmstrip sample requests")
+        if not callable(continuation):
+            raise TypeError("continuation must be callable")
+
+        subscriptions: list[
+            TimelineFilmstripSampleSubscription | None
+        ] = [None] * len(requests)
+        immediate: list[
+            tuple[
+                Callable[[TimelineFilmstripSampleDelivery], None],
+                TimelineFilmstripSampleDelivery,
+            ]
+        ] = []
+        pending: dict[
+            tuple[object, ...],
+            list[TimelineFilmstripSampleSubscription],
+        ] = {}
+        with self._lock:
+            self._ensure_open()
+            for index, request in enumerate(requests):
+                subscription = TimelineFilmstripSampleSubscription(
+                    subscription_id=f"media-filmstrip-{uuid4().hex}",
+                    request=request,
+                )
+                subscriptions[index] = subscription
+                identity = request.identity
+                # Cached pixels are never trusted on the caller's thread: a
+                # cache hit becomes a bounded background verify+serve work.
+                work = self._inflight.get(identity)
+                if work is not None and identity not in work.decoded:
+                    subscriber = _Subscriber(
+                        subscription,
+                        continuation,
+                        _pending_delivery(subscription),
+                    )
+                    work.subscribers[subscription.subscription_id] = subscriber
+                    self._subscribers[subscription.subscription_id] = (
+                        work,
+                        subscriber,
+                    )
+                    continue
+                pending.setdefault(
+                    _group_key(identity),
+                    [],
+                ).append(subscription)
+            for grouped in pending.values():
+                if len(self._works) >= self._max_pending_works:
+                    # Hard submission bound: refuse the whole group as a
+                    # retryable capacity backpressure, not a media failure.
+                    for subscription in grouped:
+                        immediate.append(
+                            (
+                                continuation,
+                                _delivery(
+                                    subscription,
+                                    MediaSampleLifecycle.FAILED,
+                                    _result(
+                                        subscription.request,
+                                        MediaSampleState.UNSUPPORTED,
+                                        failure_code=_QUEUE_FULL_FAILURE_CODE,
+                                    ),
+                                ),
+                            )
+                        )
+                    continue
+                first = grouped[0]
+                source = first.request.identity.source
+                identities = tuple(
+                    dict.fromkeys(item.request.identity for item in grouped)
+                )
+                work = _Work(
+                    token=f"media-filmstrip-work-{uuid4().hex}",
+                    source=source,
+                    identities=identities,
+                    cancel_event=Event(),
+                    subscribers={},
+                    decoded=set(),
+                )
+                self._works[work.token] = work
+                for subscription in grouped:
+                    subscriber = _Subscriber(
+                        subscription,
+                        continuation,
+                        _pending_delivery(subscription),
+                    )
+                    work.subscribers[subscription.subscription_id] = subscriber
+                    self._subscribers[subscription.subscription_id] = (
+                        work,
+                        subscriber,
+                    )
+                    self._inflight[subscription.request.identity] = work
+                self._submit_locked(work)
+        for callback, delivery in immediate:
+            _invoke_callback(callback, delivery)
+        resolved = tuple(
+            subscription
+            for subscription in subscriptions
+            if subscription is not None
+        )
+        if len(resolved) != len(requests):
+            raise RuntimeError("filmstrip subscription ordering is inconsistent")
+        return resolved
+
+    def _cached_revision_is_current(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+    ) -> bool:
+        """Re-validate cached pixels against the current file revision.
+
+        This always runs on a bounded worker, never on the caller's thread.
+        """
+
+        try:
+            stat_result = _stat_regular_file(_path_from_target(identity.target))
+            _ensure_revision(identity.revision_signature, stat_result)
+        except Exception:
+            return False
+        return True
+
+    def _submit_locked(self, work: _Work) -> None:
+        """Submit at most ``max_workers`` callables to the executor."""
+
+        if len(self._running) >= self._max_workers:
+            self._waiting.append(work)
+            return
+        work.future = self._executor.submit(
+            self._run_work_and_finish,
+            work,
+        )
+        self._running.add(work.token)
+
+    def _pump_locked(self) -> None:
+        while self._waiting and len(self._running) < self._max_workers:
+            work = self._waiting.popleft()
+            work.future = self._executor.submit(
+                self._run_work_and_finish,
+                work,
+            )
+            self._running.add(work.token)
+
+    def observe(
+        self,
+        subscription: TimelineFilmstripSampleSubscription,
+    ) -> TimelineFilmstripSampleDelivery | None:
+        if not isinstance(subscription, TimelineFilmstripSampleSubscription):
+            raise TypeError(
+                "subscription must be a TimelineFilmstripSampleSubscription"
+            )
+        with self._lock:
+            entry = self._subscribers.get(subscription.subscription_id)
+            if entry is None or entry[1].subscription != subscription:
+                return None
+            return entry[1].pending
+
+    def cancel(
+        self,
+        subscription: TimelineFilmstripSampleSubscription,
+    ) -> bool:
+        return self._terminate(
+            subscription,
+            MediaSampleLifecycle.CANCELLED,
+            MediaSampleState.CANCELLED,
+        )
+
+    def mark_stale(
+        self,
+        subscription: TimelineFilmstripSampleSubscription,
+    ) -> bool:
+        return self._terminate(
+            subscription,
+            MediaSampleLifecycle.STALE,
+            MediaSampleState.STALE,
+        )
+
+    def close_scope(self, scope: MediaObservationScope) -> int:
+        if not isinstance(scope, MediaObservationScope):
+            raise TypeError("scope must be a MediaObservationScope")
+        with self._lock:
+            targets = tuple(
+                entry[1].subscription
+                for entry in self._subscribers.values()
+                if entry[1].subscription.request.scope == scope
+            )
+        return sum(
+            self._terminate(
+                subscription,
+                MediaSampleLifecycle.CLOSED,
+                MediaSampleState.CLOSED,
+            )
+            for subscription in targets
+        )
+
+    def clear_cache(self) -> None:
+        with self._lock:
+            self._cache.clear()
+            self._cache_bytes = 0
+
+    def close(self) -> None:
+        with self._lock:
+            targets = tuple(
+                entry[1].subscription
+                for entry in self._subscribers.values()
+            )
+        for subscription in targets:
+            self._terminate(
+                subscription,
+                MediaSampleLifecycle.CLOSED,
+                MediaSampleState.CLOSED,
+            )
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            for work in tuple(self._works.values()):
+                work.cancel_event.set()
+                if work.future is not None:
+                    work.future.cancel()
+            self._works.clear()
+            self._inflight.clear()
+            self._waiting.clear()
+            self._running.clear()
+            self._capacity_listeners.clear()
+            self._subscribers.clear()
+            self._cache.clear()
+            self._cache_bytes = 0
+            self._executor.shutdown(wait=False, cancel_futures=True)
+
+    def _run_work_and_finish(self, work: _Work) -> None:
+        decoder: VideoSampleDecoder | None = None
+        failure_code: str | None = None
+        try:
+            for identity in work.identities:
+                if work.cancel_event.is_set():
+                    break
+                cached = self._peek_cached(identity)
+                if cached is not None:
+                    # Cache hits are only trusted after this bounded background
+                    # revision check, never on the caller's thread.
+                    if self._cached_revision_is_current(identity):
+                        for callback, delivery in self._record_sample(
+                            work, identity, cached
+                        ):
+                            _invoke_callback(callback, delivery)
+                        continue
+                    self._drop_cached(identity)
+                if decoder is None:
+                    decoder = VideoSampleDecoder(work.source, work.cancel_event)
+                try:
+                    sample = decoder.decode_at(identity.source_presentation_time)
+                except (SampleDecodeCancelled, CancelledError):
+                    break
+                except MediaError as error:
+                    failure_code = error.code
+                    break
+                except Exception:
+                    failure_code = "media_decode_failed"
+                    break
+                try:
+                    # Validate the media revision again before publishing this
+                    # sample so a file that changed during decode can never be
+                    # delivered as current evidence.
+                    decoder.ensure_revision_current()
+                    artifact = self._build_artifact(identity, sample, decoder)
+                except MediaError as error:
+                    failure_code = error.code
+                    break
+                for callback, delivery in self._record_sample(
+                    work, identity, artifact
+                ):
+                    _invoke_callback(callback, delivery)
+        except MediaError as error:
+            failure_code = error.code
+        except (SampleDecodeCancelled, CancelledError):
+            pass
+        finally:
+            if decoder is not None:
+                decoder.close()
+            for callback, delivery in self._finish_work(work, failure_code):
+                _invoke_callback(callback, delivery)
+
+    def _peek_cached(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+    ) -> TimelineFilmstripSampleArtifact | None:
+        with self._lock:
+            return self._cache.get(identity)
+
+    def _drop_cached(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+    ) -> None:
+        with self._lock:
+            existing = self._cache.pop(identity, None)
+            if existing is not None:
+                self._cache_bytes -= existing.byte_size
+                if self._cache_bytes < 0:
+                    self._cache_bytes = 0
+
+    @staticmethod
+    def _build_artifact(
+        identity: TimelineFilmstripSampleIdentity,
+        sample: DecodedVideoSample,
+        decoder: VideoSampleDecoder,
+    ) -> TimelineFilmstripSampleArtifact:
+        resized, width, height = resize_rgb_to_cover(
+            sample.rgb_bytes,
+            sample.width_pixels,
+            sample.height_pixels,
+            decoder.pixel_aspect_ratio,
+            identity.display_transform,
+            identity.display_width_pixels,
+            identity.display_height_pixels,
+            decoder.cancel_event,
+        )
+        return TimelineFilmstripSampleArtifact(
+            identity=identity,
+            source_presentation_time=sample.source_presentation_time,
+            width_pixels=width,
+            height_pixels=height,
+            rgb_bytes=resized,
+        )
+
+    def _record_sample(
+        self,
+        work: _Work,
+        identity: TimelineFilmstripSampleIdentity,
+        artifact: TimelineFilmstripSampleArtifact,
+    ) -> list[
+        tuple[
+            Callable[[TimelineFilmstripSampleDelivery], None],
+            TimelineFilmstripSampleDelivery,
+        ]
+    ]:
+        callbacks = []
+        with self._lock:
+            if self._closed or identity in work.decoded:
+                return callbacks
+            work.decoded.add(identity)
+            self._store(identity, artifact)
+            for subscription_id, subscriber in tuple(
+                work.subscribers.items()
+            ):
+                if subscriber.subscription.request.identity != identity:
+                    continue
+                work.subscribers.pop(subscription_id, None)
+                self._subscribers.pop(subscription_id, None)
+                callbacks.append(
+                    (
+                        subscriber.continuation,
+                        _delivery(
+                            subscriber.subscription,
+                            MediaSampleLifecycle.READY,
+                            _result(
+                                subscriber.subscription.request,
+                                MediaSampleState.READY,
+                                artifact=artifact,
+                            ),
+                        ),
+                    )
+                )
+        return callbacks
+
+    def _finish_work(
+        self,
+        work: _Work,
+        failure_code: str | None,
+    ) -> list[
+        tuple[
+            Callable[[TimelineFilmstripSampleDelivery], None],
+            TimelineFilmstripSampleDelivery,
+        ]
+    ]:
+        callbacks = []
+        with self._lock:
+            released = self._drop_work_locked(work, finishing=True)
+            for subscription_id, subscriber in tuple(
+                work.subscribers.items()
+            ):
+                work.subscribers.pop(subscription_id, None)
+                self._subscribers.pop(subscription_id, None)
+                if failure_code is None:
+                    if work.cancel_event.is_set():
+                        lifecycle = MediaSampleLifecycle.CANCELLED
+                        state = MediaSampleState.CANCELLED
+                    else:
+                        lifecycle = MediaSampleLifecycle.FAILED
+                        state = MediaSampleState.DECODE_FAILURE
+                else:
+                    lifecycle = MediaSampleLifecycle.FAILED
+                    state = state_for_media_error(failure_code)
+                callbacks.append(
+                    (
+                        subscriber.continuation,
+                        _delivery(
+                            subscriber.subscription,
+                            lifecycle,
+                            _result(
+                                subscriber.subscription.request,
+                                state,
+                                failure_code=failure_code,
+                            ),
+                        ),
+                    )
+                )
+        if released:
+            self._notify_capacity()
+        return callbacks
+
+    def _store(
+        self,
+        identity: TimelineFilmstripSampleIdentity,
+        artifact: TimelineFilmstripSampleArtifact,
+    ) -> None:
+        existing = self._cache.pop(identity, None)
+        if existing is not None:
+            self._cache_bytes -= existing.byte_size
+        self._cache[identity] = artifact
+        self._cache_bytes += artifact.byte_size
+        while (
+            len(self._cache) > self._max_cache_entries
+            or self._cache_bytes > self._max_cache_bytes
+        ):
+            _evicted_identity, evicted = self._cache.popitem(last=False)
+            self._cache_bytes -= evicted.byte_size
+        if self._cache_bytes < 0:
+            self._cache_bytes = 0
+
+    def _drop_work_locked(self, work: _Work, *, finishing: bool = False) -> bool:
+        """Revoke acceptance and release the execution slot honestly.
+
+        Acceptance (owner index, inflight lookup) is always revoked now. A work
+        that has already been handed to the executor keeps its physical slot
+        until its wrapper actually runs and reaches ``_finish_work``; this is
+        why the slot is never reclaimed via ``Future.cancel()``. Only a work
+        still held in the owner's own wait deque is removed synchronously.
+
+        Returns ``True`` only when capacity was actually released, so callers
+        do not emit spurious capacity notifications on a mere revocation.
+        """
+
+        self._works.pop(work.token, None)
+        for identity in work.identities:
+            if self._inflight.get(identity) is work:
+                self._inflight.pop(identity, None)
+        if work.token in self._running:
+            if not finishing:
+                # Already submitted: its executor queue object is only removed
+                # when a worker pops it. Keep the slot (and the cancel flag
+                # that revokes acceptance) so no new callable is queued behind
+                # it; the wrapper releases the slot after it exits.
+                return False
+            self._running.discard(work.token)
+            self._pump_locked()
+            return True
+        for index, queued in enumerate(self._waiting):
+            if queued is work:
+                del self._waiting[index]
+                return True
+        return False
+
+    def add_capacity_listener(
+        self,
+        listener: Callable[[], None],
+    ) -> str:
+        """Register a lifecycle-scoped capacity notification callback.
+
+        The callback may be invoked from any owner thread whenever a work or
+        execution slot frees, letting a consumer wake still-valid requests
+        without user interaction.
+        """
+
+        if not callable(listener):
+            raise TypeError("listener must be callable")
+        token = f"media-filmstrip-listener-{uuid4().hex}"
+        with self._lock:
+            self._ensure_open()
+            self._capacity_listeners[token] = listener
+        return token
+
+    def remove_capacity_listener(self, token: str) -> bool:
+        with self._lock:
+            return self._capacity_listeners.pop(token, None) is not None
+
+    def _notify_capacity(self) -> None:
+        with self._lock:
+            listeners = tuple(self._capacity_listeners.values())
+        for listener in listeners:
+            try:
+                listener()
+            except Exception:
+                continue
+
+    def _terminate(
+        self,
+        subscription: TimelineFilmstripSampleSubscription,
+        lifecycle: MediaSampleLifecycle,
+        state: MediaSampleState,
+    ) -> bool:
+        if not isinstance(subscription, TimelineFilmstripSampleSubscription):
+            raise TypeError(
+                "subscription must be a TimelineFilmstripSampleSubscription"
+            )
+        with self._lock:
+            entry = self._subscribers.pop(
+                subscription.subscription_id,
+                None,
+            )
+            if entry is None or entry[1].subscription != subscription:
+                return False
+            work, subscriber = entry
+            work.subscribers.pop(subscription.subscription_id, None)
+            released = False
+            if not work.subscribers:
+                work.cancel_event.set()
+                # Revoke acceptance immediately. A work still in the owner's
+                # wait deque is removed synchronously; one already submitted
+                # to the executor keeps its slot and releases it when the
+                # wrapper actually runs and reaches _finish_work.
+                released = self._drop_work_locked(work)
+        if released:
+            self._notify_capacity()
+        _invoke_callback(
+            subscriber.continuation,
+            _delivery(
+                subscription,
+                lifecycle,
+                _result(subscription.request, state),
+            ),
+        )
+        return True
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("timeline filmstrip owner is closed")
+
+
+def _group_key(
+    identity: TimelineFilmstripSampleIdentity,
+) -> tuple[object, ...]:
+    return (
+        identity.target,
+        identity.binding,
+        identity.revision_signature,
+        identity.presentation_offset,
+        identity.display_transform,
+    )
+
+
+def _result(
+    request: TimelineFilmstripSampleRequest,
+    state: MediaSampleState,
+    *,
+    artifact: TimelineFilmstripSampleArtifact | None = None,
+    failure_code: str | None = None,
+) -> TimelineFilmstripSampleResult:
+    return TimelineFilmstripSampleResult(
+        request=request,
+        state=state,
+        artifact=artifact,
+        failure_code=failure_code,
+    )
+
+
+def _delivery(
+    subscription: TimelineFilmstripSampleSubscription,
+    lifecycle: MediaSampleLifecycle,
+    result: TimelineFilmstripSampleResult,
+) -> TimelineFilmstripSampleDelivery:
+    return TimelineFilmstripSampleDelivery(
+        subscription_id=subscription.subscription_id,
+        request=subscription.request,
+        lifecycle=lifecycle,
+        result=result,
+    )
+
+
+def _pending_delivery(
+    subscription: TimelineFilmstripSampleSubscription,
+) -> TimelineFilmstripSampleDelivery:
+    return _delivery(
+        subscription,
+        MediaSampleLifecycle.PENDING,
+        _result(subscription.request, MediaSampleState.LOADING),
+    )
+
+
+def _invoke_callback(
+    callback: Callable[[TimelineFilmstripSampleDelivery], None],
+    delivery: TimelineFilmstripSampleDelivery,
+) -> None:
+    try:
+        callback(delivery)
+    except Exception:
+        return
+
+
+def _require_identity(value: object, name: str) -> None:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a non-empty string")
+
+
+def _require_revision(value: object, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+
+
+def _require_positive_revision(value: object, name: str) -> None:
+    _require_revision(value, name)
+    if value == 0:
+        raise ValueError(f"{name} must be positive")
+
+
+def _require_positive_pixels(value: object, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+
+
+def _require_display_size(value: object, name: str) -> None:
+    _require_positive_pixels(value, name)
+    if value > 4_096:
+        raise ValueError(f"{name} must not exceed 4096")
+
+
+__all__ = [
+    "TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION",
+    "TimelineFilmstripOwner",
+    "TimelineFilmstripSampleArtifact",
+    "TimelineFilmstripSampleDelivery",
+    "TimelineFilmstripSampleIdentity",
+    "TimelineFilmstripSampleRequest",
+    "TimelineFilmstripSampleResult",
+    "TimelineFilmstripSampleSubscription",
+]

@@ -40,6 +40,7 @@ from .media_time import (
     ResolvedVideoLayer,
     ResolvedVideoOutsideTimeline,
     VideoTimeResolution,
+    resolve_clip_video_sample,
     resolve_video_at,
 )
 from ._expected_media_baseline import (
@@ -135,6 +136,7 @@ __all__ = [
     "create_project_semantic_snapshot",
     "decode_local_media_locator",
     "ExpectedMediaBaseline",
+    "resolve_clip_video_sample",
     "resolve_video_at",
     "target_project_from_v04_bytes",
     "target_project_from_v04_dict",

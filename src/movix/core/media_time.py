@@ -123,6 +123,71 @@ def resolve_video_at(
     )
 
 
+def resolve_clip_video_sample(
+    project: Project,
+    clip_id: EntityId,
+    at: Time,
+) -> ResolvedVideoLayer:
+    """Resolve one exact Clip's Timeline time to its video sampling info.
+
+    Unlike :func:`resolve_video_at`, this resolves the requested Clip itself
+    instead of the visible top-most layer, so a Timeline filmstrip sample can
+    always be traced to the owning Clip's own source mapping even when the
+    Clip is occluded by another track. It shares the same conform/source
+    mapping implementation, so both routes cannot disagree.
+    """
+    if not isinstance(project, Project):
+        raise CoreError(
+            ErrorCode.INVALID_PROJECT,
+            "project must be a Project",
+            details={"project_type": type(project).__name__},
+        )
+    if not isinstance(clip_id, str) or not clip_id:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "clip_id must be a non-empty string",
+            details={"clip_id": repr(clip_id)},
+        )
+    if not isinstance(at, Time) or at < Time.zero():
+        raise CoreError(
+            ErrorCode.INVALID_TIME,
+            "Resolver time must be a non-negative Time",
+            entity_id=clip_id,
+            path="at",
+            details={"at": repr(at)},
+        )
+    timeline = project.get_timeline(project.sequence.timeline_id)
+    for track in timeline.tracks:
+        if track.kind != TrackKind.VIDEO:
+            continue
+        for item in track.items:
+            if item.id != clip_id:
+                continue
+            if not isinstance(item, MediaClip):
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "Video Track item must be a MediaClip",
+                    entity_id=item.id,
+                    path=f"timelines.{timeline.id}.tracks.{track.id}",
+                )
+            if not item.timeline_range.contains(at):
+                raise CoreError(
+                    ErrorCode.INVALID_TIME,
+                    "Clip sample time must fall inside its timeline range",
+                    entity_id=item.id,
+                    path="timeline_range",
+                    details={"at": repr(at)},
+                )
+            return _resolve_layer(project, timeline.id, track.id, item, at)
+    raise CoreError(
+        ErrorCode.ENTITY_NOT_FOUND,
+        "Video Clip was not found on the current Timeline",
+        entity_id=clip_id,
+        path=f"timelines.{timeline.id}",
+        details={"entity_type": "video_clip"},
+    )
+
+
 def _resolve_layer(
     project: Project,
     timeline_id: EntityId,

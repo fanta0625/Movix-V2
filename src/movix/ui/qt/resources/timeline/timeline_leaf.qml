@@ -23,7 +23,6 @@ Item {
         ruler: { geometry: { x: 0, y: 0, width: 0, height: 0 }, label: "", themeToken: "timeline_ruler", layerZ: 0 },
         tracks: [],
         ticks: [],
-        cards: [],
         playhead: {
             line: { x: 0, y: 0, width: 0, height: 0 },
             handle: { x: 0, y: 0, width: 0, height: 0 },
@@ -31,7 +30,6 @@ Item {
             themeToken: "playhead",
             layerZ: 0
         },
-        selection: [],
         markers: [],
         dragOverlay: [],
         viewport: {
@@ -45,18 +43,40 @@ Item {
             visibleScene: { x: 0, y: 0, width: 640, height: 360 }
         }
     })
+    // Cards are a stable private list model; per-card visuals, geometry,
+    // filmstrip sample models, resource state and selection are separate
+    // keyed maps whose unchanged values keep their identity. Card insert or
+    // removal is a row change, and each card's samples live in their own
+    // incremental model, so a delivery, selection or geometry change never
+    // resets or recreates an unaffected card/sample delegate.
+    property var cardsModel: null
+    property var cardVisuals: ({})
+    property var cardGeometry: ({})
+    property var cardFilmstrip: ({})
+    property var cardResources: ({})
+    property var selectionVisual: []
+    // Per-key delegate creation serials; used to prove that unrelated
+    // publishes never recreate existing card or sample delegates.
+    property var cardDelegateSerials: ({})
+    property var filmstripDelegateSerials: ({})
+    property var sampleDelegateSerials: ({})
+    property var renderedCardDelegateSerials: cardDelegateSerials
+    property var renderedFilmstripDelegateSerials: filmstripDelegateSerials
+    property var renderedSampleDelegateSerials: sampleDelegateSerials
     property real timelineGutterWidth: projection.gutterWidth || 128
 
     property var pointerVisual: []
     property var bladeVisual: ({})
     property var placementVisual: ({})
-    property int renderedCardCount: projection.cards.length
+    property int renderedCardCount: cardsModel ? cardsModel.cardCount : 0
     property int renderedTrackCount: projection.tracks.length
     property int renderedTickCount: projection.ticks.length
     property string renderedSelectionKeys: selectionKeySummary()
     property string renderedDragSummary: dragSummary()
     property string renderedResourceTokenSummary: resourceTokenSummary()
     property string renderedResourceStatusSummary: resourceStatusSummary()
+    property string renderedFilmstripSummary: filmstripSummary()
+    property int renderedFilmstripSampleCount: filmstripSampleCount()
     property real renderedViewportScale: projection.viewport.scaleX
     property real renderedViewportScrollX: projection.viewport.scrollX
     property real renderedViewportScrollY: projection.viewport.scrollY
@@ -360,8 +380,8 @@ Item {
     }
 
     function selectionHas(visualKey, token) {
-        for (var i = 0; i < projection.selection.length; i++) {
-            var selected = projection.selection[i]
+        for (var i = 0; i < root.selectionVisual.length; i++) {
+            var selected = root.selectionVisual[i]
             if (selected.visualKey === visualKey && selected.tokens.indexOf(token) >= 0) {
                 return true
             }
@@ -391,8 +411,8 @@ Item {
 
     function selectionKeySummary() {
         var values = []
-        for (var i = 0; i < projection.selection.length; i++) {
-            var selected = projection.selection[i]
+        for (var i = 0; i < root.selectionVisual.length; i++) {
+            var selected = root.selectionVisual[i]
             values.push(selected.visualKey + ":" + selected.tokens.join("+"))
         }
         return values.join("|")
@@ -423,8 +443,9 @@ Item {
 
     function resourceTokenSummary() {
         var values = []
-        for (var i = 0; i < projection.cards.length; i++) {
-            var resources = projection.cards[i].resourceVisuals
+        var keys = root.cardKeys()
+        for (var i = 0; i < keys.length; i++) {
+            var resources = root.cardResources[keys[i]] || []
             for (var j = 0; j < resources.length; j++) {
                 values.push(resources[j].visualKey + ":" + resources[j].role + ":" + resources[j].token)
             }
@@ -434,8 +455,9 @@ Item {
 
     function resourceStatusSummary() {
         var values = []
-        for (var i = 0; i < projection.cards.length; i++) {
-            var resources = projection.cards[i].resourceVisuals
+        var keys = root.cardKeys()
+        for (var i = 0; i < keys.length; i++) {
+            var resources = root.cardResources[keys[i]] || []
             for (var j = 0; j < resources.length; j++) {
                 values.push(
                     resources[j].visualKey
@@ -445,6 +467,62 @@ Item {
             }
         }
         return values.join("|")
+    }
+
+    function filmstripSummary() {
+        var values = []
+        var keys = root.cardKeys()
+        for (var i = 0; i < keys.length; i++) {
+            var cardKey = keys[i]
+            var samples = root.cardFilmstrip[cardKey]
+            if (!samples) continue
+            var count = samples.sampleCount
+            var serial = samples.contentSerial
+            for (var j = 0; j < count; j++) {
+                values.push(cardKey + ":" + samples.rowSummary(j))
+            }
+        }
+        return values.join("|")
+    }
+
+    function filmstripSampleCount() {
+        var total = 0
+        var keys = root.cardKeys()
+        for (var i = 0; i < keys.length; i++) {
+            var samples = root.cardFilmstrip[keys[i]]
+            if (samples) total += samples.sampleCount
+        }
+        return total
+    }
+
+    function cardKeys() {
+        if (!root.cardsModel) return []
+        var total = root.cardsModel.cardCount
+        return root.cardsModel.keys()
+    }
+
+    function _bumpDelegateSerial(serials, key) {
+        var next = {}
+        for (var existing in serials) {
+            next[existing] = serials[existing]
+        }
+        next[key] = (serials[key] || 0) + 1
+        return next
+    }
+
+    function noteCardDelegate(key) {
+        root.cardDelegateSerials = root._bumpDelegateSerial(
+            root.cardDelegateSerials, key
+        )
+    }
+
+    function noteFilmstripDelegate(cardKey, sampleKey) {
+        root.filmstripDelegateSerials = root._bumpDelegateSerial(
+            root.filmstripDelegateSerials, cardKey
+        )
+        root.sampleDelegateSerials = root._bumpDelegateSerial(
+            root.sampleDelegateSerials, sampleKey
+        )
     }
 
     Rectangle {
@@ -777,54 +855,124 @@ Item {
 
             Repeater {
                 objectName: "timelineCards"
-                model: root.projection.cards
+                model: root.cardsModel
                 delegate: Rectangle {
                     id: card
-                    required property var modelData
+                    required property string cardKey
                     required property int index
-                    objectName: "timelineCard-" + modelData.visualKey
+                    readonly property var visual: root.cardVisuals[cardKey] || ({})
+                    readonly property var geometry: root.cardGeometry[cardKey] || ({
+                        x: 0, y: 0, width: 0, height: 0
+                    })
+                    readonly property var filmstripSamples:
+                        root.cardFilmstrip[cardKey] || null
+                    readonly property var resourceSamples:
+                        root.cardResources[cardKey] || []
+                    objectName: "timelineCard-" + cardKey
                     property real cardScale: root.projection.viewport.scaleX
-                    property var pointerState: root.pointerFor(modelData.visualKey)
+                    property var pointerState: root.pointerFor(cardKey)
                     property bool pointerHighlighted: pointerState !== null
                         && pointerState.highlighted === true
                     property bool pointerPressed: pointerState !== null
                         && pointerState.pressed === true
                     property bool pointerDragging: pointerState !== null
                         && pointerState.dragging === true
-                    property bool rejected: root.rejectionHas(modelData.visualKey)
+                    property bool rejected: root.rejectionHas(cardKey)
+                    property bool selected: root.selectionHas(cardKey, "selected")
+                    property bool primarySelected: root.selectionHas(cardKey, "primary")
+                    property bool filmstripReady: filmstripSamples !== null
+                        && filmstripSamples.hasReady === true
                     property string pointerEdge: pointerState === null
                         ? ""
                         : (pointerState.edge || "")
-                    x: modelData.geometry.x * cardScale
-                    y: modelData.geometry.y
+                    x: geometry.x * cardScale
+                    y: geometry.y
                         - root.projection.ruler.geometry.height
-                    width: Math.max(1, modelData.geometry.width * cardScale)
-                    height: Math.max(1, modelData.geometry.height)
+                    width: Math.max(1, geometry.width * cardScale)
+                    height: Math.max(1, geometry.height)
                     radius: 2
                     clip: false
-                    color: root.themeColor(modelData.themeToken)
-                    border.width: card.rejected
-                        || card.pointerHighlighted
-                        || root.selectionHas(modelData.visualKey, "selected")
-                        ? 2 : 1
-                    border.color: card.rejected
-                        ? root.themeColor("error")
-                        : card.pointerHighlighted
-                        ? root.themeColor("text_primary")
-                        : root.selectionHas(modelData.visualKey, "primary")
-                        ? root.themeColor("text_primary")
-                        : root.selectionHas(modelData.visualKey, "selected")
-                        ? root.themeColor("warning")
-                        : root.themeColor("border")
-                    opacity: 0.94
-                    z: modelData.layerZ
+                    color: "transparent"
+                    // The visible border lives in an overlay above the filmstrip
+                    // so selection/hover/rejection stay readable over real
+                    // frames without tinting the picture.
+                    border.width: 0
+                    z: visual.layerZ
+                    Component.onCompleted: root.noteCardDelegate(cardKey)
+
+                    // The card-kind colour is only the honest place holder
+                    // behind real pixels; it is a separate layer so it can
+                    // stay translucent without lowering real frame opacity.
+                    Rectangle {
+                        id: cardBackground
+                        anchors.fill: parent
+                        color: root.themeColor(card.visual.themeToken)
+                        opacity: 0.94
+                        radius: 2
+                    }
+
+                    Item {
+                        id: filmstripLayer
+                        anchors.fill: parent
+                        clip: true
+                        visible: card.filmstripSamples !== null
+                            && card.filmstripSamples.count() > 0
+
+                        Repeater {
+                            objectName: "timelineFilmstripSamples"
+                            model: card.filmstripSamples
+                            delegate: Item {
+                                required property string sampleKey
+                                required property string sampleToken
+                                required property string sampleState
+                                required property real sampleX
+                                required property real sampleWidth
+                                required property url sampleSource
+                                required property int index
+                                x: sampleX * card.cardScale
+                                width: Math.max(1, sampleWidth * card.cardScale)
+                                height: parent.height
+                                Component.onCompleted:
+                                    root.noteFilmstripDelegate(
+                                        card.cardKey, sampleKey
+                                    )
+
+                                Image {
+                                    objectName: "timelineFilmstripImage"
+                                    anchors.fill: parent
+                                    visible: sampleState === "ready"
+                                    source: sampleState === "ready"
+                                        ? sampleSource
+                                        : ""
+                                    fillMode: Image.PreserveAspectCrop
+                                    cache: false
+                                    asynchronous: false
+                                    smooth: true
+                                }
+
+                                Rectangle {
+                                    objectName: "timelineFilmstripPlaceholder"
+                                    anchors.fill: parent
+                                    visible: sampleState !== "ready"
+                                    color: "transparent"
+                                    opacity: sampleState === "failed" ? 0.9 : 0.3
+                                    border.width: 1
+                                    border.color: sampleState === "failed"
+                                        ? root.themeColor("error")
+                                        : root.themeColor("border")
+                                }
+                            }
+                        }
+                    }
 
                     Text {
                         x: 8
                         y: 5
                         width: Math.max(1, parent.width - 16)
-                        text: root.localizedProjectionLabel(modelData.label)
+                        text: root.localizedProjectionLabel(card.visual.label || "")
                         color: root.themeColor("text_primary")
+                        style: card.filmstripReady ? Text.Outline : Text.Normal
+                        styleColor: "#CC000000"
                         font.pixelSize: 11
                         elide: Text.ElideRight
                     }
@@ -832,37 +980,50 @@ Item {
                     Text {
                         x: 8
                         y: 21
-                        text: modelData.linked ? qsTr("LINKED") : ""
+                        text: card.visual.linked ? qsTr("LINKED") : ""
                         color: root.themeColor("warning")
+                        style: card.filmstripReady ? Text.Outline : Text.Normal
+                        styleColor: "#CC000000"
                         font.pixelSize: 9
                     }
 
                     Text {
-                        objectName: "timelineCardMuted-" + modelData.visualKey
-                        visible: modelData.muted === true
+                        objectName: "timelineCardMuted-" + card.cardKey
+                        visible: card.visual.muted === true
                         x: 8
                         y: 34
                         text: qsTr("MUTED")
                         color: root.themeColor("error")
+                        style: card.filmstripReady ? Text.Outline : Text.Normal
+                        styleColor: "#CC000000"
                         font.pixelSize: 9
                         font.bold: true
                     }
 
                     Repeater {
-                        model: modelData.resourceVisuals
+                        model: card.resourceSamples
                         delegate: Rectangle {
                             required property var modelData
                             required property int index
-                            property real rowHeight: Math.max(
-                                10,
-                                (card.height - 4) / Math.max(1, card.modelData.resourceVisuals.length)
+                            // The per-Clip resource state is always a compact
+                            // bottom chip. It must never grow into a whole-card
+                            // tinted overlay when a sample is still pending, so
+                            // missing pixels stay an honest background
+                            // placeholder and never a coloured mask.
+                            property real chipWidth: Math.max(
+                                1,
+                                Math.min(96, card.width - 8)
                             )
                             x: 4
-                            y: card.height - 2 - rowHeight * (card.modelData.resourceVisuals.length - index)
-                            width: Math.max(1, card.width - 8)
-                            height: rowHeight
+                            y: card.height - 14
+                                - 14 * (card.resourceSamples.length - 1 - index)
+                            width: chipWidth
+                            height: 12
+                            radius: 2
                             color: root.themeColor(modelData.themeToken)
-                            opacity: modelData.placeholderStyle === "none" ? 0.72 : 0.5
+                            opacity: modelData.placeholderStyle === "none"
+                                ? 0.88
+                                : 0.72
 
                             Text {
                                 anchors.fill: parent
@@ -870,10 +1031,31 @@ Item {
                                 verticalAlignment: Text.AlignVCenter
                                 text: modelData.role + "  " + modelData.token
                                 color: root.themeColor("text_primary")
-                                font.pixelSize: 9
+                                font.pixelSize: 8
                                 elide: Text.ElideRight
                             }
                         }
+                    }
+
+                    Rectangle {
+                        objectName: "timelineCardBorder-" + card.cardKey
+                        anchors.fill: parent
+                        color: "transparent"
+                        radius: 2
+                        z: 50
+                        border.width: card.rejected
+                            || card.pointerHighlighted
+                            || card.selected
+                            ? 2 : 1
+                        border.color: card.rejected
+                            ? root.themeColor("error")
+                            : card.pointerHighlighted
+                            ? root.themeColor("text_primary")
+                            : card.primarySelected
+                            ? root.themeColor("text_primary")
+                            : card.selected
+                            ? root.themeColor("warning")
+                            : root.themeColor("border")
                     }
 
                     Item {
@@ -1074,33 +1256,28 @@ Item {
                     && root.rejectionVisual.visualKey !== ""
                     && root.rejectionVisual.visualKey !== null
                 x: {
-                    for (var i = 0; i < root.projection.cards.length; i++) {
-                        if (root.projection.cards[i].visualKey === root.rejectionVisual.visualKey)
-                            return root.projection.cards[i].geometry.x * root.projection.viewport.scaleX
-                    }
-                    return 0
+                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
+                    return geometry === undefined
+                        ? 0
+                        : geometry.x * root.projection.viewport.scaleX
                 }
                 y: {
-                    for (var j = 0; j < root.projection.cards.length; j++) {
-                        if (root.projection.cards[j].visualKey === root.rejectionVisual.visualKey)
-                            return root.projection.cards[j].geometry.y
-                                - root.projection.ruler.geometry.height
-                    }
-                    return 0
+                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
+                    return geometry === undefined
+                        ? 0
+                        : geometry.y - root.projection.ruler.geometry.height
                 }
                 width: {
-                    for (var k = 0; k < root.projection.cards.length; k++) {
-                        if (root.projection.cards[k].visualKey === root.rejectionVisual.visualKey)
-                            return Math.max(1, root.projection.cards[k].geometry.width * root.projection.viewport.scaleX)
-                    }
-                    return 1
+                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
+                    return geometry === undefined
+                        ? 1
+                        : Math.max(1, geometry.width * root.projection.viewport.scaleX)
                 }
                 height: {
-                    for (var m = 0; m < root.projection.cards.length; m++) {
-                        if (root.projection.cards[m].visualKey === root.rejectionVisual.visualKey)
-                            return Math.max(1, root.projection.cards[m].geometry.height)
-                    }
-                    return 1
+                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
+                    return geometry === undefined
+                        ? 1
+                        : Math.max(1, geometry.height)
                 }
                 color: "transparent"
                 border.width: 2

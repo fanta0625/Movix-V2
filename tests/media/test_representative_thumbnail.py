@@ -17,10 +17,10 @@ from movix.media import (
     MediaLocationObservation,
     MediaObservationScope,
     MediaUriKind,
-    RepresentativeThumbnailLifecycle,
+    MediaSampleLifecycle,
     RepresentativeThumbnailOwner,
     RepresentativeThumbnailRequest,
-    RepresentativeThumbnailState,
+    MediaSampleState,
     import_probed_asset,
     observe_media_target,
     probe_local_media,
@@ -126,10 +126,10 @@ def test_real_multistream_thumbnail_uses_exact_confirmed_global_index() -> None:
         _, first = _await_delivery(owner, first_request)
         _, second = _await_delivery(owner, second_request)
 
-        assert first.lifecycle is RepresentativeThumbnailLifecycle.READY
-        assert second.lifecycle is RepresentativeThumbnailLifecycle.READY
-        assert first.result.state is RepresentativeThumbnailState.READY
-        assert second.result.state is RepresentativeThumbnailState.READY
+        assert first.lifecycle is MediaSampleLifecycle.READY
+        assert second.lifecycle is MediaSampleLifecycle.READY
+        assert first.result.state is MediaSampleState.READY
+        assert second.result.state is MediaSampleState.READY
         assert first.result.artifact is not None
         assert second.result.artifact is not None
         assert first.result.artifact.binding.container_stream_index == 0
@@ -148,7 +148,7 @@ def test_real_rotation_thumbnail_applies_transform() -> None:
     try:
         _, delivery = _await_delivery(owner, request)
         artifact = delivery.result.artifact
-        assert delivery.result.state is RepresentativeThumbnailState.READY
+        assert delivery.result.state is MediaSampleState.READY
         assert artifact is not None
         assert artifact.width_pixels < artifact.height_pixels
         assert artifact.width_pixels * artifact.height_pixels * 3 == len(
@@ -166,7 +166,7 @@ def test_real_vfr_thumbnail_keeps_exact_presentation_time() -> None:
     try:
         _, delivery = _await_delivery(owner, request)
         artifact = delivery.result.artifact
-        assert delivery.result.state is RepresentativeThumbnailState.READY
+        assert delivery.result.state is MediaSampleState.READY
         assert artifact is not None
         assert artifact.source_presentation_time == Time.zero()
         assert not hasattr(artifact, "source_frame")
@@ -197,13 +197,13 @@ def test_thumbnail_owner_cache_is_bounded_and_reuses_exact_request(
     try:
         _, first = _await_delivery(owner, request)
         _, second = _await_delivery(owner, request)
-        assert first.result.state is RepresentativeThumbnailState.READY
-        assert second.result.state is RepresentativeThumbnailState.READY
+        assert first.result.state is MediaSampleState.READY
+        assert second.result.state is MediaSampleState.READY
         assert calls == 1
         assert owner.cache_size == 1
         revision_request = replace(request, media_revision=2)
         _, revised = _await_delivery(owner, revision_request)
-        assert revised.result.state is RepresentativeThumbnailState.READY
+        assert revised.result.state is MediaSampleState.READY
         assert revised.result.artifact is not None
         assert revised.result.artifact.media_revision == 2
         assert calls == 2
@@ -283,7 +283,7 @@ def test_thumbnail_owner_close_scope_releases_pending_work_without_late_ready(
         assert owner.close_scope(request.scope) == 1
         assert (
             deliveries[-1].result.state
-            is RepresentativeThumbnailState.CLOSED
+            is MediaSampleState.CLOSED
         )
         release.set()
         for _ in range(50):
@@ -292,7 +292,7 @@ def test_thumbnail_owner_close_scope_releases_pending_work_without_late_ready(
             release.wait(0.01)
         assert owner.active_subscription_count == 0
         assert all(
-            delivery.result.state is not RepresentativeThumbnailState.READY
+            delivery.result.state is not MediaSampleState.READY
             for delivery in deliveries
         )
     finally:
@@ -329,8 +329,8 @@ def test_thumbnail_owner_reports_media_revision_change_without_old_artifact(
     owner = RepresentativeThumbnailOwner()
     try:
         _, delivery = _await_delivery(owner, request)
-        assert delivery.lifecycle is RepresentativeThumbnailLifecycle.FAILED
-        assert delivery.result.state is RepresentativeThumbnailState.CHANGED
+        assert delivery.lifecycle is MediaSampleLifecycle.FAILED
+        assert delivery.result.state is MediaSampleState.CHANGED
         assert delivery.result.artifact is None
     finally:
         owner.close()
@@ -367,7 +367,7 @@ def test_thumbnail_cancel_releases_subscription_and_rejects_late_ready(
         assert owner.cancel(subscription)
         assert (
             deliveries[-1].result.state
-            is RepresentativeThumbnailState.CANCELLED
+            is MediaSampleState.CANCELLED
         )
         release.set()
         for _ in range(50):
@@ -376,7 +376,7 @@ def test_thumbnail_cancel_releases_subscription_and_rejects_late_ready(
             release.wait(0.01)
         assert owner.active_subscription_count == 0
         assert all(
-            delivery.result.state is not RepresentativeThumbnailState.READY
+            delivery.result.state is not MediaSampleState.READY
             for delivery in deliveries
         )
     finally:

@@ -1,0 +1,810 @@
+"""Shared bounded video frame sampling used by real media consumers.
+
+This module owns the one implementation that turns an Asset presentation time
+into an exact decoded, display-transformed RGB frame for a bound physical video
+stream. Both the representative thumbnail owner and the Timeline filmstrip
+owner consume it, so their frame-selection semantics cannot drift apart.
+
+It is private to ``movix.media``: it holds no consumer state, no cache and no
+policy. Callers decide density, budget, scheduling and acceptance.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from fractions import Fraction
+import os
+from pathlib import Path
+from stat import S_ISREG
+from threading import Event
+from types import ModuleType
+from typing import Any
+
+from movix.core import (
+    ContainerStreamBinding,
+    ExpectedMediaBaseline,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    StreamKind,
+    Time,
+    VideoDisplayTransform,
+)
+
+from ._pyav import (
+    _display_transform,
+    _frame_display_matrix,
+    _frame_presentation_time,
+    _load_pyav,
+    _stream_header,
+)
+from .errors import _media_error
+from .playback_audio import select_bound_pyav_stream
+
+
+class SampleDecodeCancelled(Exception):
+    """Internal cooperative cancellation marker for media sampling."""
+
+
+@dataclass(frozen=True, slots=True)
+class VideoSampleSource:
+    """Immutable identity of one bound video stream to sample."""
+
+    target: LocalSemanticMediaTarget
+    binding: ContainerStreamBinding
+    revision_signature: ExpectedMediaBaseline
+    presentation_offset: Time
+    display_transform: VideoDisplayTransform
+
+
+@dataclass(frozen=True, slots=True)
+class DecodedVideoSample:
+    """One decoded frame with its real presentation time and display pixels."""
+
+    source_presentation_time: Time
+    width_pixels: int
+    height_pixels: int
+    rgb_bytes: bytes
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source_presentation_time, Time):
+            raise TypeError("source_presentation_time must be a Time")
+        if self.width_pixels <= 0 or self.height_pixels <= 0:
+            raise ValueError("decoded sample dimensions must be positive")
+        expected = self.width_pixels * self.height_pixels * 3
+        if len(self.rgb_bytes) != expected:
+            raise ValueError("rgb_bytes must contain exactly RGB24 pixels")
+
+
+class VideoSampleDecoder:
+    """One bound video stream that can decode exact presentation times.
+
+    The decoder validates the physical stream facts against the accepted
+    observation signature once, then resolves each requested source time to the
+    frame that actually covers it (never silently snapping to a nearby I-frame
+    or GOP start). Callers own the cancel event and must close the decoder.
+    """
+
+    def __init__(
+        self,
+        source: VideoSampleSource,
+        cancel_event: Event,
+    ) -> None:
+        if not isinstance(source, VideoSampleSource):
+            raise TypeError("source must be a VideoSampleSource")
+        if not isinstance(cancel_event, Event):
+            raise TypeError("cancel_event must be an Event")
+        self._source = source
+        self._cancel_event = cancel_event
+        self._av: ModuleType | None = None
+        self._container: Any | None = None
+        self._signature: Any | None = None
+        self._header: Any | None = None
+        self._closed = False
+        path = _path_from_target(source.target)
+        _check_cancelled(cancel_event)
+        before = _stat_regular_file(path)
+        _ensure_revision(source.revision_signature, before)
+        av = _load_pyav()
+        container = _open_input(av, path)
+        self._av = av
+        self._container = container
+        try:
+            _check_cancelled(cancel_event)
+            stream = select_bound_pyav_stream(container, source.binding)
+            header = _stream_header(stream)
+            signature = _signature_for_binding(
+                source.revision_signature,
+                source.binding,
+            )
+            if signature is None:
+                raise _media_error(
+                    "media_binding_mismatch",
+                    "Requested video stream is absent from fresh observation",
+                    container_stream_index=source.binding.container_stream_index,
+                )
+            _validate_current_stream(header, signature, source.binding)
+            if header.time_base is None:
+                raise _media_error(
+                    "media_timing_unavailable",
+                    "Bound video stream has no usable time base",
+                    container_stream_index=(
+                        source.binding.container_stream_index
+                    ),
+                )
+            self._stream = stream
+            self._signature = signature
+            self._header = header
+            self._path = path
+        except BaseException:
+            container.close()
+            self._container = None
+            raise
+
+    @property
+    def source(self) -> VideoSampleSource:
+        return self._source
+
+    @property
+    def coded_width_pixels(self) -> int:
+        return int(self._signature.coded_width_pixels)
+
+    @property
+    def cancel_event(self) -> Event:
+        return self._cancel_event
+
+    @property
+    def coded_height_pixels(self) -> int:
+        return int(self._signature.coded_height_pixels)
+
+    @property
+    def pixel_aspect_ratio(self) -> Fraction:
+        return self._signature.pixel_aspect_ratio
+
+    def decode_at(self, source_time: Time) -> DecodedVideoSample:
+        """Decode the frame covering one Asset presentation time."""
+
+        if self._closed or self._container is None:
+            raise RuntimeError("video sample decoder is closed")
+        if not isinstance(source_time, Time) or source_time < Time.zero():
+            raise ValueError("source_time must be a non-negative Time")
+        signature = self._signature
+        header = self._header
+        container = self._container
+        stream = self._stream
+        cancel_event = self._cancel_event
+        _check_cancelled(cancel_event)
+        first_presentation = signature.first_presentation_time.to_fraction()
+        target_physical_time = (
+            first_presentation
+            + source_time.to_fraction()
+            - self._source.presentation_offset.to_fraction()
+        )
+        time_base = header.time_base
+        stream_start_timestamp = (
+            stream.start_time
+            if isinstance(stream.start_time, int)
+            and not isinstance(stream.start_time, bool)
+            else 0
+        )
+        stream_start_time = Fraction(stream_start_timestamp) * time_base
+        seek_timestamp = stream_start_timestamp + _floor_fraction(
+            (target_physical_time - stream_start_time) / time_base
+        )
+        try:
+            container.seek(
+                seek_timestamp,
+                backward=True,
+                any_frame=False,
+                stream=stream,
+            )
+        except (OSError, self._av.error.FFmpegError) as error:
+            raise _media_error(
+                "media_seek_failed",
+                "Video sample seek failed",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            ) from error
+
+        selected_frame: Any | None = None
+        selected_time: Time | None = None
+        previous_frame: Any | None = None
+        previous_time: Time | None = None
+        try:
+            for frame in container.decode(stream):
+                _check_cancelled(cancel_event)
+                physical_time = _frame_presentation_time(frame)
+                if physical_time is None:
+                    continue
+                frame_source_time = Time.seconds(
+                    physical_time
+                    - first_presentation
+                    + self._source.presentation_offset.to_fraction()
+                )
+                if frame_source_time <= source_time:
+                    previous_frame = frame
+                    previous_time = frame_source_time
+                if frame_source_time >= source_time:
+                    if (
+                        frame_source_time == source_time
+                        or previous_frame is None
+                    ):
+                        selected_frame = frame
+                        selected_time = frame_source_time
+                    else:
+                        selected_frame = previous_frame
+                        selected_time = previous_time
+                    break
+        except (OSError, self._av.error.FFmpegError) as error:
+            raise _media_error(
+                "media_decode_failed",
+                "Video sample frame decode failed",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            ) from error
+        if selected_frame is None and previous_frame is not None:
+            selected_frame = previous_frame
+            selected_time = previous_time
+        if selected_frame is None or selected_time is None:
+            raise _media_error(
+                "media_frame_unavailable",
+                "Bound video stream has no frame at the requested time",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            )
+        rgb_bytes, width, height = _frame_to_rgb_bytes(selected_frame)
+        if (
+            width != signature.coded_width_pixels
+            or height != signature.coded_height_pixels
+        ):
+            raise _media_error(
+                "media_stream_fact_changed",
+                "Decoded video dimensions differ from fresh observation",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            )
+        transformed, transformed_width, transformed_height = _transform_rgb(
+            rgb_bytes,
+            width,
+            height,
+            self._source.display_transform,
+            cancel_event,
+        )
+        return DecodedVideoSample(
+            source_presentation_time=selected_time,
+            width_pixels=transformed_width,
+            height_pixels=transformed_height,
+            rgb_bytes=transformed,
+        )
+
+    def ensure_revision_current(self) -> None:
+        """Re-check the file revision after work completes."""
+
+        if self._closed:
+            raise RuntimeError("video sample decoder is closed")
+        _ensure_revision(
+            self._source.revision_signature,
+            _stat_regular_file(self._path),
+        )
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        container = self._container
+        self._container = None
+        if container is not None:
+            container.close()
+
+    def validate_first_frame(self) -> None:
+        """Validate the first decodable frame against the observation."""
+
+        if self._closed or self._container is None:
+            raise RuntimeError("video sample decoder is closed")
+        try:
+            first_frame = next(self._container.decode(self._stream))
+        except StopIteration as error:
+            raise _media_error(
+                "media_frame_unavailable",
+                "Bound video stream has no decodable frame",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            ) from error
+        except (OSError, self._av.error.FFmpegError) as error:
+            raise _media_error(
+                "media_decode_failed",
+                "Bound video stream could not be decoded",
+                container_stream_index=(
+                    self._source.binding.container_stream_index
+                ),
+            ) from error
+        _check_cancelled(self._cancel_event)
+        _validate_first_frame(
+            first_frame,
+            self._header,
+            self._signature,
+            self._source.binding,
+        )
+
+    def __enter__(self) -> VideoSampleDecoder:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+
+def _stat_regular_file(path: Path) -> os.stat_result:
+    try:
+        result = path.stat()
+    except FileNotFoundError as error:
+        raise _media_error(
+            "media_file_missing",
+            "Media sample file is missing",
+        ) from error
+    except PermissionError as error:
+        raise _media_error(
+            "media_access_denied",
+            "Media sample file is inaccessible",
+        ) from error
+    except OSError as error:
+        raise _media_error(
+            "media_open_failed",
+            "Media sample file could not be inspected",
+        ) from error
+    if not S_ISREG(result.st_mode):
+        raise _media_error(
+            "media_not_file",
+            "Media sample target is not a file",
+        )
+    return result
+
+
+def _validate_current_stream(
+    header: Any,
+    signature: Any,
+    binding: ContainerStreamBinding,
+) -> None:
+    if header.container_stream_index != binding.container_stream_index:
+        raise _media_error(
+            "media_binding_mismatch",
+            "Selected physical stream index differs from the saved binding",
+            container_stream_index=binding.container_stream_index,
+        )
+    if header.stream_type != StreamKind.VIDEO.value:
+        raise _media_error(
+            "media_binding_kind_mismatch",
+            "Selected physical stream is not video",
+            container_stream_index=binding.container_stream_index,
+        )
+    if header.format_stream_id != signature.format_stream_id:
+        raise _media_error(
+            "media_binding_mismatch",
+            "Selected physical stream ID differs from fresh observation",
+            container_stream_index=binding.container_stream_index,
+        )
+    if header.time_base != signature.time_base:
+        raise _media_error(
+            "media_stream_fact_changed",
+            "Selected physical stream time base differs from fresh observation",
+            container_stream_index=binding.container_stream_index,
+        )
+    if header.start_time is not None:
+        header_start = Time.seconds(
+            Fraction(header.start_time) * header.time_base
+        )
+        if header_start != signature.first_presentation_time:
+            raise _media_error(
+                "media_stream_fact_changed",
+                "Selected physical stream start differs from fresh observation",
+                container_stream_index=binding.container_stream_index,
+            )
+    for field_name in (
+        "coded_width_pixels",
+        "coded_height_pixels",
+        "pixel_aspect_ratio",
+    ):
+        if getattr(header, field_name) != getattr(signature, field_name):
+            raise _media_error(
+                "media_stream_fact_changed",
+                "Selected physical stream dimensions differ from fresh "
+                "observation",
+                container_stream_index=binding.container_stream_index,
+            )
+    actual_duration = None
+    if header.duration is not None:
+        actual_duration = Time.seconds(
+            Fraction(header.duration) * header.time_base
+        )
+    if actual_duration != signature.duration:
+        raise _media_error(
+            "media_stream_fact_changed",
+            "Selected physical stream duration differs from fresh observation",
+            container_stream_index=binding.container_stream_index,
+        )
+
+
+def _validate_first_frame(
+    frame: Any,
+    header: Any,
+    signature: Any,
+    binding: ContainerStreamBinding,
+) -> None:
+    matrix = _frame_display_matrix(frame, binding.container_stream_index)
+    actual_transform, _diagnostics = _display_transform(
+        matrix,
+        header.metadata,
+        binding.container_stream_index,
+    )
+    if actual_transform != signature.display_transform:
+        raise _media_error(
+            "media_stream_fact_changed",
+            "Video display transform differs from fresh observation",
+            container_stream_index=binding.container_stream_index,
+        )
+    if header.start_time is None:
+        first_time = _frame_presentation_time(frame)
+        if (
+            first_time is None
+            or Time.seconds(first_time) != signature.first_presentation_time
+        ):
+            raise _media_error(
+                "media_timing_unavailable",
+                "Video first presentation time differs from fresh observation",
+                container_stream_index=binding.container_stream_index,
+            )
+
+
+def _frame_to_rgb_bytes(frame: Any) -> tuple[bytes, int, int]:
+    try:
+        rgb_frame = frame.reformat(format="rgb24")
+        width = int(rgb_frame.width)
+        height = int(rgb_frame.height)
+        plane = rgb_frame.planes[0]
+        stride = int(plane.line_size)
+        payload = bytes(plane)
+    except Exception as error:
+        raise _media_error(
+            "media_image_conversion_failed",
+            "Decoded video frame could not be converted to RGB",
+        ) from error
+    if width <= 0 or height <= 0 or stride < width * 3:
+        raise _media_error(
+            "media_image_conversion_failed",
+            "Decoded video frame has invalid RGB dimensions",
+        )
+    row_size = width * 3
+    if len(payload) < stride * height:
+        raise _media_error(
+            "media_image_conversion_failed",
+            "Decoded video frame RGB payload is incomplete",
+        )
+    return b"".join(
+        payload[row * stride : row * stride + row_size]
+        for row in range(height)
+    ), width, height
+
+
+def _transform_rgb(
+    payload: bytes,
+    width: int,
+    height: int,
+    transform: VideoDisplayTransform,
+    cancel_event: Event,
+) -> tuple[bytes, int, int]:
+    if transform.mirrored_horizontally:
+        mirrored = bytearray(len(payload))
+        for y in range(height):
+            _check_cancelled(cancel_event)
+            for x in range(width):
+                source = (y * width + x) * 3
+                target = (y * width + width - 1 - x) * 3
+                mirrored[target : target + 3] = payload[source : source + 3]
+        payload = bytes(mirrored)
+    rotation = transform.rotation_degrees_cw
+    if rotation == 0:
+        return payload, width, height
+    if rotation in (90, 270):
+        output_width, output_height = height, width
+    else:
+        output_width, output_height = width, height
+    output = bytearray(output_width * output_height * 3)
+    for y in range(height):
+        _check_cancelled(cancel_event)
+        for x in range(width):
+            if rotation == 90:
+                output_x, output_y = height - 1 - y, x
+            elif rotation == 180:
+                output_x, output_y = width - 1 - x, height - 1 - y
+            else:
+                output_x, output_y = y, width - 1 - x
+            source = (y * width + x) * 3
+            target = (output_y * output_width + output_x) * 3
+            output[target : target + 3] = payload[source : source + 3]
+    return bytes(output), output_width, output_height
+
+
+def effective_display_aspect(
+    width: int,
+    height: int,
+    pixel_aspect_ratio: Fraction,
+    transform: VideoDisplayTransform,
+) -> Fraction:
+    """Return the display aspect ratio after rotation and pixel aspect."""
+
+    effective_pixel_aspect = (
+        pixel_aspect_ratio
+        if transform.rotation_degrees_cw in (0, 180)
+        else Fraction(1, 1) / pixel_aspect_ratio
+    )
+    return Fraction(width, height) * effective_pixel_aspect
+
+
+def resize_rgb_to_fit(
+    payload: bytes,
+    width: int,
+    height: int,
+    pixel_aspect_ratio: Fraction,
+    transform: VideoDisplayTransform,
+    max_width: int,
+    max_height: int,
+    cancel_event: Event,
+) -> tuple[bytes, int, int]:
+    """Downscale inside a bounding box, preserving display aspect."""
+
+    display_aspect = effective_display_aspect(
+        width,
+        height,
+        pixel_aspect_ratio,
+        transform,
+    )
+    if Fraction(max_width, max_height) <= display_aspect:
+        output_width = max_width
+        output_height = max(
+            1,
+            _round_fraction(Fraction(max_width, 1) / display_aspect),
+        )
+    else:
+        output_height = max_height
+        output_width = max(
+            1,
+            _round_fraction(Fraction(max_height, 1) * display_aspect),
+        )
+    if (
+        output_width == width
+        and output_height == height
+        and Fraction(width, height) == display_aspect
+    ):
+        return payload, width, height
+    return _sample_rgb(
+        payload,
+        width,
+        height,
+        output_width,
+        output_height,
+        cancel_event,
+    )
+
+
+def resize_rgb_to_cover(
+    payload: bytes,
+    width: int,
+    height: int,
+    pixel_aspect_ratio: Fraction,
+    transform: VideoDisplayTransform,
+    target_width: int,
+    target_height: int,
+    cancel_event: Event,
+) -> tuple[bytes, int, int]:
+    """Center-crop to the target aspect then scale to fill the exact cell.
+
+    The crop is driven by the *target cell* aspect, not by the source display
+    aspect, so a source that is wider or taller than the cell loses the
+    overflowing edges instead of being stretched to the target shape.
+    """
+
+    if target_width <= 0 or target_height <= 0:
+        raise ValueError("target dimensions must be positive")
+    effective_pixel_aspect = (
+        pixel_aspect_ratio
+        if transform.rotation_degrees_cw in (0, 180)
+        else Fraction(1, 1) / pixel_aspect_ratio
+    )
+    display_width = Fraction(width, 1) * effective_pixel_aspect
+    display_height = Fraction(height, 1)
+    display_aspect = display_width / display_height
+    target_aspect = Fraction(target_width, target_height)
+    if display_aspect > target_aspect:
+        # Display is wider than the cell: keep a centered narrower slice.
+        keep_display_width = display_height * target_aspect
+        crop_width = min(
+            width,
+            max(1, _round_fraction(keep_display_width / effective_pixel_aspect)),
+        )
+        if crop_width < width:
+            offset_x = max(0, (width - crop_width) // 2)
+            payload = _crop_rgb_columns(
+                payload, width, height, offset_x, crop_width
+            )
+            width = crop_width
+    elif display_aspect < target_aspect:
+        # Display is taller than the cell: keep a centered shorter slice.
+        keep_display_height = display_width / target_aspect
+        crop_height = min(
+            height,
+            max(1, _round_fraction(keep_display_height)),
+        )
+        if crop_height < height:
+            offset_y = max(0, (height - crop_height) // 2)
+            payload = _crop_rgb_rows(
+                payload, width, height, offset_y, crop_height
+            )
+            height = crop_height
+    if width == target_width and height == target_height:
+        return payload, width, height
+    return _sample_rgb(
+        payload,
+        width,
+        height,
+        target_width,
+        target_height,
+        cancel_event,
+    )
+
+
+def _crop_rgb_columns(
+    payload: bytes,
+    width: int,
+    height: int,
+    offset_x: int,
+    crop_width: int,
+) -> bytes:
+    row_size = crop_width * 3
+    return b"".join(
+        payload[
+            row * width * 3 + offset_x * 3 : row * width * 3 + offset_x * 3
+            + row_size
+        ]
+        for row in range(height)
+    )
+
+
+def _crop_rgb_rows(
+    payload: bytes,
+    width: int,
+    height: int,
+    offset_y: int,
+    crop_height: int,
+) -> bytes:
+    start = offset_y * width * 3
+    end = min(len(payload), start + crop_height * width * 3)
+    return payload[start:end]
+
+
+def _sample_rgb(
+    payload: bytes,
+    width: int,
+    height: int,
+    output_width: int,
+    output_height: int,
+    cancel_event: Event,
+) -> tuple[bytes, int, int]:
+    if output_width <= 0 or output_height <= 0:
+        raise ValueError("output dimensions must be positive")
+    resized = bytearray(output_width * output_height * 3)
+    for output_y in range(output_height):
+        _check_cancelled(cancel_event)
+        source_y = min(
+            height - 1,
+            ((output_y * 2 + 1) * height) // (output_height * 2),
+        )
+        for output_x in range(output_width):
+            source_x = min(
+                width - 1,
+                ((output_x * 2 + 1) * width) // (output_width * 2),
+            )
+            source = (source_y * width + source_x) * 3
+            target = (output_y * output_width + output_x) * 3
+            resized[target : target + 3] = payload[source : source + 3]
+    return bytes(resized), output_width, output_height
+
+
+def _path_from_target(target: LocalSemanticMediaTarget) -> Path:
+    host_flavor = (
+        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    )
+    if target.path_flavor is not host_flavor:
+        raise _media_error(
+            "media_target_not_addressable",
+            "Media sample target is not addressable on this host",
+        )
+    return Path(target.normalized_absolute_path)
+
+
+def _open_input(av: ModuleType, path: Path) -> Any:
+    try:
+        return av.open(str(path), mode="r")
+    except PermissionError as error:
+        raise _media_error(
+            "media_access_denied",
+            "Media sample file is inaccessible",
+        ) from error
+    except (OSError, av.error.FFmpegError) as error:
+        raise _media_error(
+            "media_open_failed",
+            "Media sample file could not be opened",
+        ) from error
+    except Exception as error:
+        raise _media_error(
+            "media_open_failed",
+            "Media sample file could not be opened",
+        ) from error
+
+
+def _signature_for_binding(
+    baseline: ExpectedMediaBaseline,
+    binding: ContainerStreamBinding,
+) -> Any | None:
+    for signature in baseline.physical_streams:
+        if signature.container_stream_index != binding.container_stream_index:
+            continue
+        if signature.kind is not binding.kind:
+            return None
+        if (
+            binding.format_stream_id is not None
+            and signature.format_stream_id != binding.format_stream_id
+        ):
+            return None
+        return signature
+    return None
+
+
+def _ensure_revision(
+    baseline: ExpectedMediaBaseline,
+    stat_result: os.stat_result,
+) -> None:
+    identity = _file_identity(stat_result)
+    if (
+        stat_result.st_size != baseline.size_bytes
+        or stat_result.st_mtime_ns != baseline.modified_time_ns
+        or (
+            baseline.file_identity is not None
+            and identity != baseline.file_identity
+        )
+    ):
+        raise _media_error(
+            "media_revision_changed",
+            "Media revision differs from the accepted observation",
+        )
+
+
+def _file_identity(stat_result: os.stat_result) -> str | None:
+    device = getattr(stat_result, "st_dev", None)
+    inode = getattr(stat_result, "st_ino", None)
+    if (
+        isinstance(device, bool)
+        or not isinstance(device, int)
+        or isinstance(inode, bool)
+        or not isinstance(inode, int)
+    ):
+        return None
+    return f"{device}:{inode}"
+
+
+def _check_cancelled(cancel_event: Event) -> None:
+    if cancel_event.is_set():
+        raise SampleDecodeCancelled()
+
+
+def _floor_fraction(value: Fraction) -> int:
+    return value.numerator // value.denominator
+
+
+def _round_fraction(value: Fraction) -> int:
+    return (value.numerator * 2 + value.denominator) // (2 * value.denominator)
+
+
+__all__: list[str] = []

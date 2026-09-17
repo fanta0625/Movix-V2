@@ -53,6 +53,13 @@ class ClipView:
     linked_partner_clip_id: EntityId | None
     is_linked: bool
     muted: bool = False
+    # Exact source mapping copied from the Core MediaClip so pure projection
+    # code can align derived resources without re-reading Core objects. None
+    # for text clips.
+    asset_id: EntityId | None = None
+    stream_id: EntityId | None = None
+    source_start: Time | None = None
+    source_duration: Time | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +168,26 @@ class TimelineViewModel:
                         ),
                         is_linked=linked is not None,
                         muted=isinstance(item, MediaClip) and item.muted,
+                        asset_id=(
+                            item.asset_id
+                            if isinstance(item, MediaClip)
+                            else None
+                        ),
+                        stream_id=(
+                            item.stream_id
+                            if isinstance(item, MediaClip)
+                            else None
+                        ),
+                        source_start=(
+                            item.source_range.start
+                            if isinstance(item, MediaClip)
+                            else None
+                        ),
+                        source_duration=(
+                            item.source_range.duration
+                            if isinstance(item, MediaClip)
+                            else None
+                        ),
                     )
                 )
 

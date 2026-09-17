@@ -15,12 +15,12 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 60 | §2 |
+| `movix.core` | 69 | §2 |
 | `movix.compiler` | 2 | §3 |
 | `movix.editing` | 48 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
-| `movix.media` | 70 | §7 |
+| `movix.media` | 78 | §7 |
 | `movix.export` | 91 | §8 |
 | `movix.app` | 197 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 12 | §10.1 |
@@ -29,7 +29,7 @@
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（60）
+## 2. `movix.core`（69）
 
 公共入口：`from movix.core import ...`。
 
@@ -50,7 +50,7 @@
 | 枚举与错误 / `movix.core.enums`, `movix.core.errors` | `ConformPolicy`, `StreamKind`, `TrackKind`, `VideoFrameRateMode`, `CoreError`, `ErrorCode` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，[Core v0.2](core/TIMELINE_CORE_V0_2.md) |
 | graph模型 / `movix.core.models` | `AVClipLink`, `Asset`, `AssetStream`, `AudioStream`, `ContainerStreamBinding`, `MediaClip`, `TextClip`, `TimelineItem`, `Track`, `VideoDisplayTransform`, `VideoStream` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md)，[Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/` |
 | graph编辑结果 / `movix.core.editor` | `ClipMove`, `LinkedAVClips`, `LinkedAVSplitIds`, `LinkedAVSplitResult`, `RippleTrimLinkedAVResult`, `RippleTrimResult`, `RollTrimLinkedAVResult`, `RollTrimResult`, `SlideLinkedAVResult`, `SlideResult`, `SlipLinkedAVResult`, `SlipResult`, `SplitResult` | [Core Python API v0.2](core/TIMELINE_CORE_PYTHON_API_V0_2.md)，`tests/core/test_editor.py`, `tests/core/test_linked_av_editing.py`, `tests/core/test_editor_move_clips.py`, `tests/core/test_slip_slide_trim.py` |
-| 视频节目解析 / `movix.core.media_time` | `ResolvedVideoContent`, `ResolvedVideoGap`, `ResolvedVideoLayer`, `ResolvedVideoOutsideTimeline`, `VideoTimeResolution`, `resolve_video_at` | [Core v0.2](core/TIMELINE_CORE_V0_2.md)，`tests/core/test_media_time.py` |
+| 视频节目解析 / `movix.core.media_time` | `ResolvedVideoContent`, `ResolvedVideoGap`, `ResolvedVideoLayer`, `ResolvedVideoOutsideTimeline`, `VideoTimeResolution`, `resolve_clip_video_sample`, `resolve_video_at` | [Core v0.2](core/TIMELINE_CORE_V0_2.md)，`tests/core/test_media_time.py` |
 
 上述60项已经从`movix.core`根公开；媒体位置、strict local locator codec、expected baseline与唯一v0.4 codec名称均来自现有Core owner module。v0.1–v0.3 runtime reader、migration、schema集合与opaque兼容入口已经删除；owner module中的其他内部装配、校验与测试seam未进入`__all__`。
 
@@ -104,7 +104,7 @@
 
 上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（70）
+## 7. `movix.media`（78）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -117,9 +117,11 @@
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
 | expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures`, `adapt_probe_to_expected_media_baseline` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
 | async observation owner / `movix.media.observation_owner` | `MediaObservationBatchDelivery`, `MediaObservationBatchRequest`, `MediaObservationBatchSubscription`, `MediaObservationDelivery`, `MediaObservationFailure`, `MediaObservationFailureReason`, `MediaObservationLifecycle`, `MediaObservationOwner`, `MediaObservationRequest`, `MediaObservationScope`, `MediaObservationWorkKey` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，[Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_observation_owner.py` |
-| representative thumbnail artifact/owner / `movix.media.representative_thumbnail` | `REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION`, `RepresentativeThumbnailArtifact`, `RepresentativeThumbnailDelivery`, `RepresentativeThumbnailLifecycle`, `RepresentativeThumbnailOwner`, `RepresentativeThumbnailRequest`, `RepresentativeThumbnailResult`, `RepresentativeThumbnailState`, `RepresentativeThumbnailSubscription` | [Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
+| representative thumbnail artifact/owner / `movix.media.representative_thumbnail` | `REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION`, `RepresentativeThumbnailArtifact`, `RepresentativeThumbnailDelivery`, `RepresentativeThumbnailOwner`, `RepresentativeThumbnailRequest`, `RepresentativeThumbnailResult`, `RepresentativeThumbnailSubscription` | [Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
+| shared media sample state / `movix.media.sample_state` | `MediaSampleLifecycle`, `MediaSampleState` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
+| Timeline filmstrip sampling / `movix.media.timeline_filmstrip` | `TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION`, `TimelineFilmstripOwner`, `TimelineFilmstripSampleArtifact`, `TimelineFilmstripSampleDelivery`, `TimelineFilmstripSampleIdentity`, `TimelineFilmstripSampleRequest`, `TimelineFilmstripSampleResult`, `TimelineFilmstripSampleSubscription` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)，`tests/media/test_timeline_filmstrip.py` |
 
-上述70项已经从`movix.media`根公开；expected-media observation/comparison、异步owner与representative thumbnail artifact/owner的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
+上述78项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state与representative thumbnail/Timeline filmstrip artifact owner的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
 ## 8. `movix.export`（91）
 

@@ -236,7 +236,7 @@ def test_semantic_media_ready_fallback_tab_close_and_late_delivery(
     qt_application: object,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from movix.media import RepresentativeThumbnailState
+    from movix.media import MediaSampleState
     from movix.ui.qt import WorkspaceWindow
     import movix.media.representative_thumbnail as thumbnail_owner_module
     from tests.ui.support import WorkspaceDriver
@@ -252,7 +252,7 @@ def test_semantic_media_ready_fallback_tab_close_and_late_delivery(
         workspace = WorkspaceDriver(window, application=qt_application)
         media_a = workspace.media_panel()
         ready = media_a.wait_for_thumbnail("asset-preview", "ready")
-        assert ready.thumbnail_state == RepresentativeThumbnailState.READY.value
+        assert ready.thumbnail_state == MediaSampleState.READY.value
         media_a.assert_thumbnail_visible("asset-preview")
         assert ready.thumbnail_artifact is not None
         assert any(ready.thumbnail_artifact.rgb_bytes)

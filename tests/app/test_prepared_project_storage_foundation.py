@@ -965,7 +965,7 @@ def test_public_api_and_schema_are_on_the_native_product_route() -> None:
         "_FakePreparedProjectPublicationStorage",
     }
 
-    assert len(core.__all__) == len(set(core.__all__)) == 68
+    assert len(core.__all__) == len(set(core.__all__)) == 69
     assert len(editing.__all__) == len(set(editing.__all__)) == 49
     assert "RenameTrackEdit" in editing.__all__
     assert editing.RenameTrackEdit is RenameTrackEdit

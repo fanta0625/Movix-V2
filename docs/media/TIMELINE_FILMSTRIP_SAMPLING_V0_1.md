@@ -1,0 +1,264 @@
+# Movix v2 Timeline Filmstrip 取样与缓存契约 v0.1
+
+本文是 Timeline Video Clip 连续影片带（filmstrip）当前实现的技术唯一 owner。它把
+[Timeline Editing §12.1](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#121-连续影片带与渐进取样) 的
+`TE-REQ-079`–`TE-REQ-086`、`TE-REQ-120`–`TE-REQ-123` 与 `TE-SC-046`–`TE-SC-048`，以及
+[Media §11.5](../product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md#115-共享媒体取样与证据复用) 的
+`MA-SC-051`–`MA-SC-053` 落到可实现的取样、缓存、调度与投影边界。
+
+Product 仍是用户结果与验收的唯一 owner；[Timeline Rendering Architecture §5.3.5](..//architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)
+固定了「未来真实媒体 owner = `movix.media`」以及 Qt 只拥有 lifecycle/acceptance/单一 envelope publication 的边界。
+本文不改变这两者，也不新增 Project/schema、第二 renderer、第二 resource feed 或兼容 fallback。
+
+AI 复用边界见 [AI Editing §12.6](../product/AI_EDITING_REQUIREMENTS_V0_1.md#126-视频剪辑-agent-与检索证据) 的
+`AIE-REQ-204`：本轮只为未来消费者提供可追溯的媒体身份、精确时间、样本来源与失效语义，不建立无人消费的 AI API。
+
+## 1. 范围与非目标
+
+本轮交付：正式 `movix` Timeline 中可见 Video Clip 的真实连续采样画面，同批完成媒体取样、异步调度、有界缓存、
+Timeline 投影与正式入口接线。
+
+非目标（延期，不得为填充画面而伪造）：
+
+- 音频 waveform；
+- 磁盘级 filmstrip 缓存与跨重启复用；
+- 面向 AI/RAG 的镜头检测、转写、OCR、embedding 或分析数据库；
+- 变速/speed mapping（`TE-REQ-080` 要求未来接入时沿用本文的「按新映射重新接受」语义，但本轮不新增变速能力）；
+- 正式性能阈值、固定 SLA、线程/进程拓扑或数据库选型。
+
+`TE-REQ-086` 指出的采样密度、DPR、内存/磁盘预算与性能阈值在本轮只落地为可实现且可替换的常规参数
+（见 §4、§7），不构成 Product 承诺；正式性能验收仍属独立范围。
+
+## 2. Owner 与依赖方向
+
+| 关注点 | 唯一 owner | 明确不拥有 |
+| --- | --- | --- |
+| Clip→source presentation time 映射、conform、display transform、VFR 语义 | `movix.core`（`resolve_clip_video_sample`，与 `resolve_video_at` 共享同一 `_resolve_layer` 实现） | 解码、缓存、UI |
+| 真实解码、派生样本 identity/缓存/失效领域语义、有界 work | `movix.media`（`_frame_sampling` 共享解码、`timeline_filmstrip` owner、`sample_state` 共享状态词汇） | Project、history、Router、Qt |
+| 每标签 lifecycle、acceptance gate、当前 visible plan、leaf publication | `movix.ui.qt`（`_WorkspaceTimelineResourceRuntime` + `_TimelineQuickAdapter`） | 媒体真相、Project mutation、第二 observation feed |
+| 可绘制几何与 opaque sample token | `movix.ui.viewmodel._timeline_render_projection` 的 immutable envelope | 媒体 path/bytes、decoder、Project 对象、异常 |
+
+依赖方向保持 `core ← media ← (app) ← ui.qt`；`movix.media` 不 import Qt/app/program。QML 只取得 opaque sample token、
+闭集 `pending|ready|failed` 状态与 card-local 几何；不取得 path、PCM、decoder、cache、callback、correlation、
+Core/Project 对象或 raw exception。
+
+`RepresentativeThumbnailState`/`RepresentativeThumbnailLifecycle` 已按同一任务重命名为共享的
+`MediaSampleState`/`MediaSampleLifecycle`（`movix.media.sample_state`）：代表图与 filmstrip 是同一种「未取得/取得/失败」
+样本状态，不保留第二套同义 enum。
+
+## 3. 样本身份与键
+
+每个样本由 `TimelineFilmstripSampleIdentity` 完整描述（不含任何 consumer scope）：
+
+```text
+asset_id, stream_id, target, binding, media_revision, revision_signature,
+source_presentation_time(请求时间), presentation_offset, display_transform,
+display_width_pixels, display_height_pixels, implementation_revision
+```
+
+- 该 identity 同时是**物理 work 去重键**与**内容 cache 键**：同一 Asset/Stream/revision/时间/显示规格的
+  不同 Clip、不同「同源不同 offset」引用共享同一份派生像素。
+- `media_revision` 是**从文件 revision 签名（size/mtime/identity/stream facts）派生的稳定值**，不是 observation batch 的
+  单调计数；同一未变文件的重新 observation（例：Project 编辑后的重新接受）不得改变 token。
+- `TimelineFilmstripSampleRequest` 在 identity 之上追加 `scope`（tab/session/runtime/project revision/…）与
+  `generation`；**接受权与可复用性分离**：cache 命中不等于请求仍有接受权，Qt 侧每次交付仍要校验当前 generation 与当前 plan。
+- token 由 identity 的规范 repr 的 SHA-1 前 24 位十六进制派生（`fs-…`），是 leaf 唯一可见的样本身份；token 不泄露 path。
+- 缓存命中还要求 `revision_signature` 与实际文件 stat 一致；解码前后各校验一次 revision（见 §6）。
+
+## 4. Clip / viewport 到取样位置与 source presentation time
+
+### 4.1 source presentation time
+
+对某 Video Clip 与 timeline 时间 `t`：
+
+1. Core `resolve_clip_video_sample(project, clip_id, t)` 返回 `ResolvedVideoLayer`（`source_time`、
+   `sample_time`、`source_frame`、`conform`）。该函数只解析**请求 Clip 自身**的 mapping，不被上层遮挡影响（`TE-REQ-120`），
+   也不依赖 Program 合成层。
+2. conform = `none` 时 `sample_time == source_time`；`nearest_frame` 时按源 `frame_rate` 取最近合法帧，并夹在已知
+   源时长内。未知 cadence 不伪造 frame number（`TE-REQ-081`）。
+3. 请求时间 = `presentation_offset + layer.sample_time`（Asset presentation time）；`presentation_offset`
+   必须参与映射（`TE-REQ-081`）。
+4. 解码器按该时间定位到**实际覆盖该时刻的帧**（§5），返回实际帧时刻；图片可追溯 Asset/Stream/binding/revision/
+   请求时间/实际帧时刻/生成规格（Media §11.5）。
+
+### 4.2 取样位置与密度
+
+- 一个样本 cell 固定为 `_FILMSTRIP_CELL_SCREEN_PX = 80` 屏幕逻辑像素；content-space 步长 =
+  `80 / horizontal_scale`，对应 source 步长 `step_content_x / pixels_per_second`。
+- cell 网格锚定在 **Asset presentation-time 原点**（绝对 source 时间），因此：
+  - 同一 zoom 下滚动不改变既定取样位置（`TE-REQ-121`）；
+  - 左侧 trim / slip / split 时仍在范围内的 cell 保持**同一 source 时间**，identity 不变，缓存像素直接复用；
+  - 右侧收短只移除越界 cell，延长只补新增 cell；
+  - move（source mapping 不变）时 source 时间不变、只改变 card 上的 position，像素可直接复用并按新位置排列；
+  - zoom 改变 source 步长时重新采样（`TE-REQ-080`）。
+  裁剪边界可能产生一个从新 `source_start` 开始的 partial cell，它是一个新取样（不承诺所有旧样本都保留）。
+- 只规划与当前 visible content 窗口相交的 cell；**纵向不可见轨道不产生 plan**，单 card 上限
+  `_FILMSTRIP_MAX_CELLS_PER_CARD = 64`。不先生成整个素材的影片带（`TE-REQ-121`）。
+- cell 取样时间取 cell 中心，并用 edit rate 取最近帧；再夹在 `[clip.start, clip.end - frame_duration]` 内，
+  避免边界帧落到 Clip 之外。
+- 样本解码尺寸 = `min(512, ceil(cell_screen_px * dpr)) x min(512, ceil(card_height * dpr))`，按**目标 cell 比例**中心裁剪后缩放到 cell
+  （保持 display aspect，含 pixel aspect ratio 与 rotation/mirror）；源比 cell 更宽或更高时丢掉溢出边缘，绝不拉伸到目标比例。
+  DPR 变化进入 identity，因此会重新生成。
+- 被上层视频遮挡的 Clip 仍按自身 mapping 生成样本（`TE-REQ-120`）；linked A/V 仍是同一 composite card，
+  filmstrip 只由 Video 成员提供，不产生第二 Audio card 或 pair resource state。
+
+## 5. 解码与「编码关键帧 / 内容取样」分离
+
+- 共享实现位于 `movix.media._frame_sampling.VideoSampleDecoder`：它校验文件 revision、bound stream 的
+  index/format id/time base/start/duration/尺寸/pixel aspect 与 accepted observation 一致，再按
+  `source_presentation_time` seek 并顺序解码到实际覆盖该时刻的帧。
+- seek 只用于**定位**；如果请求落在关键帧之间，返回的是覆盖请求时刻的帧（通常为前一帧），
+  绝不把所有请求吸附到附近 I-frame 或 GOP 起始（`MA-SC-052`）。
+- 不假设开放 GOP 可独立解码；始终从 seek 点顺序解码到目标帧。
+- 每帧解码、缩放后、发布前都必须重验当前文件 revision（`ensure_revision_current`）；解码期间文件变化时该样本不能作为当前证据发布。
+- display transform（rotation/mirror）与 pixel aspect ratio 在 RGB 转换后应用；色彩 metadata 的解释留给 Color 范围，
+  本层不猜测。
+- 同一个 work 内的多个请求复用同一个已打开 decoder，按 identity 顺序解码，因此
+  「批量取样」与「逐个独立取样」走同一 `decode_at` 实现，选帧语义必然一致（`MA-SC-052`）。
+
+## 6. 调度、去重、取消与迟到丢弃
+
+- `TimelineFilmstripOwner`（Workspace 唯一，跨标签共享）持有 `ThreadPoolExecutor(max_workers=1..2)` 与
+  一个 `RLock`；所有 work/cache/subscriber 状态在同一临界区内变更。
+- `subscribe_batch(requests, continuation)` 把同一 stream/offset/transform 组的 miss 合并为**一个 work**，
+  一个 decoder 顺序解码；cache 命中立即以 `READY` 交付（fire-and-forget，不阻塞订阅方）。
+- work 按 identity 去重：同一 identity 已在飞行且尚未解码时，新订阅者附着在同一 work 上；已解码则命中 cache。
+- 协作取消：`cancel`/`mark_stale`/`close_scope`/`close` 从 work 移除订阅者并**立即撤销接受权**（`_works`/`_inflight`）。
+  执行槽只在 wrapper 真正退出时释放：仍在本 owner **等待 deque** 的 work 直接移除；**已经提交给 executor 的 callable 保留槽位**，
+  只以 `cancel_event` 撤销接受权，让 wrapper 实际执行到 `_finish_work` 后再释放——**不用 `Future.cancel()` 提前回收槽位**
+  （它只标记 future，排队对象仍要等 worker 取走）。正在执行且暂时不响应取消的 worker 同样继续占用容量。
+- 提交队列容量：`max_pending_works`（默认 128）限制同时存在（运行+排队）的 work 数；超限时该组以
+  `FAILED + MediaSampleState.UNSUPPORTED + failure_code=media_filmstrip_queue_full` 拒绝。owner 另维护自己的有界等待
+  deque，**只向 executor 提交至多 `max_workers` 个 callable**（`submit` 仅在真正占用的槽 < `max_workers` 时发生，work 结束/
+  取消时 `pump` 下一个），因此实际线程池队列不会因“提交后立即取消”或“取消正在运行的 work”而无限增长。
+- 容量通知（生命周期约束）：owner 提供 `add_capacity_listener`/`remove_capacity_listener`；任一 work 结束或执行槽释放时通知注册者。
+  Qt runtime 在生命周期内注册、revoke/close 注销；收到通知后重置重试预算并重规划仍有效的请求，因此**容量恢复本身即可唤醒请求**，
+  不依赖用户滚动或恰好收到本 runtime 的其他交付。
+- 背压恢复：Qt 侧收到 `media_filmstrip_queue_full` 或发现仍有未完成请求时，安排**有界、可撤销**的延后重试（250ms，最多 8 次/plan）；
+  一次真实交付、容量通知或新 plan 会重置重试预算；即使重试窗口已耗尽，容量释放仍能恢复请求，且不会忙循环。
+- 逐样本渐进：一个 work 内每解码完一个样本就立即交付，不等整批结束；取消与接受权校验仍逐样本生效。
+- 前台优先：当前标签进入 pointer 手势（move/trim/blade）时，runtime 取消在飞的 filmstrip 订阅并在手势期间不再启动新 work，
+  手势结束后重新规划可见 cell（已接受像素保留在屏）；这实现 `PPC-REQ-056` 的前台优先，也避免派生工作与编辑输入竞争。
+- 迟到丢弃：交付携带精确 request；Qt 侧只有在 token 仍在当前 plan、且 `request` 与登记的请求逐值相等时才接受。
+  旧 revision/旧时间/旧标签的 token 不在当前 plan，直接丢弃；`stale` 不是可发布的 leaf 状态。
+- 接受权重建时的 freshness 对账：每次重新规划前，runtime 用**当前** Project 的 Asset baseline/binding 和已接受的 observation
+  重新分类；只有仍为可消费的 Asset 才保留其 image，变化/失效的 Asset 立即丢掉旧像素。因此 Project 变更不会先清空再补回，
+  但 Replace/Relink/Reselect、媒体失效或 `close_scope` 也不会让旧 revision 的图冒充当前样本。
+- 原子发布：viewport/工程投影被接受时，runtime 在同一次调用内完成对账并发布 filmstrip（不靠下一 tick 补回），
+  使 leaf 不会观察到「全部 pending」的中间帧；新进入区域仍按需异步补齐。
+- 失败恢复：owner 把 `MediaError.code` 映射为 `MediaSampleState`（offline/changed/binding_mismatch/unsupported/
+  decode_failure）；Qt 侧把该 token 记为 `failed`，不再自动重试同一 identity（避免失败风暴）。媒体 revision 或
+  mapping 变化会生成新 identity/token，从而自然重试。
+- 资源竞争：work 数量由线程池与可见 plan 上限约束；不可立即停止的解码只撤销接受权，不谎称已停止（Media §11.5）。
+
+## 7. 缓存位置、容量与图片驻留
+
+- **内存 LRU**（`OrderedDict`）按 identity 存 `TimelineFilmstripSampleArtifact`（RGB bytes）。默认
+  `max_cache_entries = 2048`、`max_cache_bytes = 64 MiB`；两个上限任一超限即从最旧开始淘汰，单个条目自身超字节预算时同样被淘汰
+  （缓存保持有界，不因避免清空而留下超预算项）。`cache_size`/`cache_bytes` 可观察，`clear_cache()` 立即释放。
+- 缓存命中仍需重新校验当前文件 revision（stat + expected baseline）；不匹配时丢弃旧像素并作为 miss 重新解码，
+  绝不把旧图当成当前证据交付（`MA-SC-053`）。缓存命中**不在调用线程同步校验**：它进入一个“verify+serve”work，
+  文件 I/O 只在有界后台线程执行，交付前仍逐值校验接受权；Qt 规划/滚动线程因此不做文件 I/O。
+- 本轮**没有磁盘缓存**：不写用户目录、不建立持久 artifact、不跨重启复用。重开工程按需重建（`TE-REQ-085`、
+  `TE-REQ-123`、`PPC-REQ-063`/`PPC-REQ-065`）。
+- Qt 侧驻留：runtime 把已接受样本转成 `QImage`，通过 `_TimelineFilmstripImageProvider`（注册在唯一
+  `QQuickView` engine 上）以 opaque token 暴露给 QML `Image`。每次 publication 只保留当前 leaf 实际引用的 token，
+  其余从 provider 删除；`revoke`/`close`/切标签清空全部图片并取消 work。
+- 图片、cache 与 token 都不进入 Project JSON、history、dirty、revision、selection 或 playhead（`TE-REQ-085`）。
+
+## 8. Timeline 投影与 leaf 契约
+
+- `_TimelineRenderProjection` 在纯 Python 中按当前 viewport 计算 `_TimelineFilmstripPlan`（每 card 的可见 cell：
+  `timeline_time`、card-local `local_x`/`local_width`，以及 dpr-aware 样本尺寸）。cell 取样时间取 cell 中心后**先对齐到最近 edit-rate 帧**，
+  再夹进 Clip 范围，因此非整除的 source 步长不会让 Core 映射以「未对齐」拒绝该样本，样本身份始终是一个 edit-rate 帧。
+- snapshot 的 leaf-safe `filmstrip_visuals` 每个 sample 只含 `token`、`state ∈ {pending,ready,failed}`、card-local `local_x`/`local_width`
+  与 `sample_key`。`ready` 才有 token；`pending`/`failed` token 为空。`sample_key` 是投影层样本身份（owning card + zoom step + 绝对 source 网格位置），
+  scroll/move/trim/slip 下不变、zoom 下变化，并且**在同一次交付内唯一**（即使边界 cell 因 clamp 映射到同一 source 时间也不重复）。
+- Clip 的 leaf 身份由 render owner 在 runtime 生命周期内稳定分配（`Clip id -> opaque key`），不随遍历序号漂移：
+  前方插入/删除、轨道重排与 Undo/Redo 都不会给未变 Clip 换 key，也不会把已有 card delegate 重新绑定到另一个 Clip。
+- viewport 或工程投影重新发布时**按 `sample_key` 逐样本 carry-over**：仅当旧 cell 的请求 source time 与新 cell 一致时保留其已接受的 token/state，
+  并按新几何重新锚定；source time 变化（clamp 边界、slip、媒体变化）时保留同一 row 但退回 `pending`，不带旧 token 冒充当前样本。
+  因此 scroll、move 与左右 trim 下仍有效的 cell 保留其已接受 token/state 与 delegate，leaf 不会先看到整卡清空、下一 tick 再补回；
+  zoom、DPR 与媒体变化则诚实地变为 pending 并重新取样。
+- `publish_filmstrip(...)` 通过既有 owner acceptance gate（renderer epoch/generation + 当前 envelope）发布，
+  并逐值校验 visuals 覆盖当前 plan、且每个 sample 的几何与 plan 逐值一致；不一致时拒绝，不发布漂移几何。
+  媒体当前不可消费时仍为该 card 的每个 cell 发布中性 `pending` 占位（不假装 ready、也不偷换几何），
+  错误原因由同一 Clip 的既有 resource visual 承担。
+- adapter 把 sample 转成 QML `filmstrip` 列表（`state/x/width/source`）；QML 只绘制 `Image.PreserveAspectCrop` 与
+  中性/错误占位，不拥有时间映射、media identity 或 acceptance。
+- 层级与透明度：filmstrip 像素画在 card 背景之上、文字/状态/拉手之下且不透明度不降低；card 的
+  `video_clip`/`audio_clip` 背景只在无真实像素处作为诚实占位。**selection/primary/hover/rejection 边框画在 filmstrip 之上**
+  （透明填充的边框 overlay，z 在 pixel/status 之上、grips 之下），保留既有优先级，不重新添加整卡染色遮罩。
+  per-Clip resource 状态**始终**是底部紧凑状态片（小圆角 chip，不跨整张 card、不遮挡画面），仍逐 Clip 显示 `V`/`A` 与状态词；
+  图片暂未完成时也不扩展为整卡染色遮罩，无真实像素时由 card 背景而非状态层承担诚实占位。
+  filmstrip ready 时给整卡文字加深色 outline 保持可辨。
+- 模型稳定性：adapter 用私有 `QAbstractListModel` 持有 card 的稳定 opaque identity，插入/删除/重排按
+  最长公共子序列只对真正变化的行发 insert/remove（未变 row 不删除重建）；每张卡另有一个私有增量 `QAbstractListModel` 保存其 samples，
+  row 身份是 `sample_key`：新增/离开的 cell 发 insert/remove，仍存在 cell 的 geometry、pending↔ready 与 media token 变化只发对应 role 的 `dataChanged`。
+  QML card delegate 声明 `cardKey` role，sample delegate 声明 `sampleKey/token/state/x/width/source` role；几何、资源状态与 selection 仍为 keyed 属性。
+  因此选择、playhead、filmstrip 交付、插入/删除/重排/移动其它 Clip 都不会重建或重置已有 card/sample delegate
+  （也就不会重取或重解码已有像素）。Qt model 只是唯一 accepted immutable envelope 的显示投影，
+  不拥有 Project、编辑、媒体或 acceptance 真相，不引入第二 writer/renderer。
+- 卡片结构、selection 与编辑命中面不依赖 filmstrip 是否 ready（`TE-REQ-121`）；`_set_render_envelope` 的
+  pointer-cancel 条件不比较 `filmstrip_visuals`，因此迟到图片不会打断进行中的 move/trim gesture。
+
+## 9. 生命周期与失效矩阵
+
+| 触发 | Project/history | filmstrip 行为 |
+| --- | --- | --- |
+| 冷打开 / tab 激活 | 不变 | 先显示 pending；accepted observation 后按当前 visible plan 渐进补齐 |
+| scroll / zoom | 不变 | 重新规划可见 cell；仍有效的 identity 命中 cache 并在同一次发布中 carry-over（scroll 保留重叠、zoom 重新取样），新区域渐进补齐；旧 token 从 plan 与 provider 淘汰；leaf 不出现整屏 ready→pending→ready |
+| Project 编辑（任意 Clip） | 单次结构化编辑 | 重新建立接受权（subscription revoke/restart）并先做 freshness 对账，但**不无条件清空**仍有效的图片：按完整样本身份逐样本 carry-over，plan 未变的 card 直接保留已接受像素，越界/变化范围重新取样（不承诺全部旧样本保留） |
+| move（source mapping 不变） | 单次结构化编辑 | source time 不变、只改 card 位置；像素直接复用并正确对齐 |
+| trim（左侧/右短）/ slip / split | 单次结构化编辑 | 仍落在范围内的 cell 按真实 source mapping 保持 identity 并复用；越界/变化范围重新取样；不承诺全部旧样本保留 |
+| delete / Undo / Redo | 单次结构化编辑 | 删除对象的 card 消失，其 token 不在 plan；缓存可保留但不再被引用，且不复活对象 |
+| Relink / Replace / Reselect | 单次结构化编辑 | 新 revision/binding 进入 identity，旧 token 全部失效并重建 |
+| 切标签 / 关标签 / 窗口关闭 | session/生命周期 | 先 revoke acceptance，取消 work、清空图片；迟到交付无接受权 |
+| Preview / Export 竞争 | 不变 | 派生 work 有界，不阻塞结构编辑或 Save；线程池上限即资源边界 |
+
+## 10. 测试策略与已登记证据
+
+- 纯映射与重采样：`tests/core/test_media_time.py` 覆盖 per-Clip mapping 与 timeline resolver 逐值一致、遮挡不被合成层替换、
+  未知/越界拒绝；`tests/media/test_frame_sampling.py` 用可辨认像素覆盖 cover 的目标 cell 比例裁剪（4×2→2×2 取中心两列）、
+  更高源取中心行、非方形像素、rotation 90 方向与“fit 保完整画幅”。
+- 媒体取样与缓存：`tests/media/test_timeline_filmstrip.py` 覆盖真实 fixture 的精确时刻、VFR 实际帧时刻、
+  rotation display transform、批量与独立取样一致、跨 scope cache 复用（单次解码）、byte/entry 有界、单条目超预算淘汰、
+  revision 变化报 `CHANGED`、缓存命中期间文件变化失效、解码期间 revision 变化不发布、反序混合缓存
+  （未缓存+已缓存）仍按请求顺序返回且逐订阅绑定自身 identity、多 Stream 绑定正确、`close_scope`/`cancel` 无迟到 ready、
+  **未运行即取消后可立即重新请求**、取消正在运行的 work 不释放其执行槽且不增长 executor 队列、完成通知阶段未退出时连续提交/取消仍不增长 executor 队列、提交队列容量背压可重试且超过全部重试窗口后仍由容量通知恢复、
+  缓存 freshness 校验不在调用/GUI 线程执行、逐样本渐进交付（第二条受阻时第一条已交付）。
+- 投影：`tests/ui/test_timeline_filmstrip_projection.py` 覆盖只规划可见 video card、滚动稳定、zoom 重采样、
+  边界夹取、遮挡 Clip 独立 mapping、**纵向不可见轨道被排除**、**source-anchored 网格在左侧 trim/右短/延长下保持稳定且只增删边界 cell**、
+  `publish_filmstrip` 接受匹配 plan 并拒绝 drift、**按 `sample_key` 逐样本 carry-over**（同 zoom scroll / move / 左 trim / slip
+  保留仍有效的 token 与 source time，zoom 与 DPR 不变化不发布 stale ready），以及 **Clip leaf 身份稳定**：
+  前方插入、删除首项、轨道重排与删除后以同一 clip id 重新插入（Undo/Redo）都不改变未变 Clip 的 key。
+- 私有 model 通知形状：`tests/ui/test_qt_timeline_card_models.py` 覆盖 scroll `[A,B,C]->[B,C,D]` 只删 A/插 D、
+  几何变化只发 `X` role `dataChanged`、pending->ready 只发 token/state/source role `dataChanged`、card 前方插入/删首项各一行通知、
+  card 重排不 reset 且保留 LCS 行。
+- 真实 consumer：`tests/ui/test_qt_timeline_filmstrip.py` 覆盖真实媒体经 observation→filmstrip→QML leaf 出现
+  `ready` 样本与 provider 图片、不同时刻像素不同、zoom 重规划淘汰 stale（等待已发布 envelope 与当前 plan 一致）、
+  不可用媒体绝不 `ready`、背压后无需再次滚动自动恢复、超过全部重试窗口后由容量通知恢复、freshness 校验不在 GUI 线程、
+  真实像素不被状态覆盖层遮挡与 **selection 边框画在真实像素之上**（像素级）、
+  **选择/其他 Clip 移动不重建 card/sample delegate**、**插入/删除 card 不重建已有 card/sample delegate**、
+  **pending->ready 只更新 role 而不重建 sample delegate**、**媒体 revision 变化立即失效已接受像素**、
+  以及**滚动操作期间（而不是只在稳定后）观察已加载样本仍发布 ready**。
+- 正式 Workspace 语义驱动：`tests/ui/test_qt_timeline_filmstrip_semantic.py` 用真实素材与真实 `movix` 窗口，
+  通过真实水平/垂直滚动条“按住拖动”在按住期间逐次断言连续规划的重叠 cell 的 sample delegate 与 provider 图片对象保持不变；
+  真实右 trim 在把手仍按住时做同样断言；真实 Media Panel 拖入前置新素材、删除与 Undo 后
+  原 Clip 的 leaf key、sample delegate 与驻留图片均不变。
+- 回归：`tests/ui` 完整门、受影响 media/app/viewmodel/Qt、公共导入与依赖检查。
+
+正式 `movix` 可见窗口、物理鼠标/hover/焦点、DPI、RHI 与性能证据按根 `AGENTS.md` 的 SSH 边界标记 `DEFERRED`；
+offscreen 通过不升级为正式产品证据。
+
+## 11. 仍未决定项
+
+本轮没有阻塞实施的未决项。以下为显式延期并附重开条件：
+
+- **磁盘缓存 / 跨重启复用**：需要真实的容量政策、失效与并发契约，以及 Performance `OPEN-076` 预算接线；
+  当前只在内存 LRU 内重建。
+- **AI / RAG 上下文**：需要 AI 任务授权与 scope 设计；本轮只提供 identity/时间/来源/失效语义。
+- **变速 / speed mapping**：需要 Timeline `OPEN-045` 方案落地后，按新映射重新生成 identity。
+- **正式性能阈值与 DPR 矩阵**：需要 Product 锁定设备、负载与 cold/warm 口径后形成正式证据；
+  当前实现只保证有界与 dpr-aware。
+- **waveform**：属 Audio 范围，使用独立 owner 边界，不复用本文件的 sample identity。

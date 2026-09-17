@@ -1242,7 +1242,14 @@ def test_render_owner_rejects_same_correlation_selection_change() -> None:
 
 def test_qml_projection_contains_only_opaque_visual_state() -> None:
     pytest.importorskip("PySide6")
-    from movix.ui.qt._timeline_quick_adapter import _qml_projection
+    from movix.ui.qt._timeline_quick_adapter import (
+        _qml_card_filmstrip,
+        _qml_card_resources,
+        _qml_card_visual,
+        _qml_geometry,
+        _qml_projection_core,
+        _qml_selection,
+    )
 
     owner = _TimelineRenderProjectionOwner(
         tab_id="tab-1",
@@ -1257,21 +1264,50 @@ def test_qml_projection_contains_only_opaque_visual_state() -> None:
         primary_clip_id="clip-video-left",
     )
     assert envelope is not None
-    visual_payload = _qml_projection(envelope)
-    assert set(visual_payload) == {
+    core = _qml_projection_core(envelope)
+    assert set(core) == {
         "contentWidth",
         "contentHeight",
         "gutterWidth",
         "ruler",
         "tracks",
         "ticks",
-        "cards",
         "playhead",
         "markers",
-        "selection",
         "dragOverlay",
         "viewport",
     }
+    resources_by_key = {
+        visual.visual_key: visual
+        for visual in envelope.snapshot.resource_visuals
+    }
+    filmstrip_by_key = {
+        visual.card_visual_key: visual
+        for visual in envelope.snapshot.filmstrip_visuals
+    }
+    card_payload = {
+        "cardsModel": [card.visual_key for card in envelope.snapshot.cards],
+        "cardVisuals": {
+            card.visual_key: _qml_card_visual(card)
+            for card in envelope.snapshot.cards
+        },
+        "cardGeometry": {
+            card.visual_key: _qml_geometry(card.geometry)
+            for card in envelope.snapshot.cards
+        },
+        "cardFilmstrip": {
+            card.visual_key: _qml_card_filmstrip(
+                filmstrip_by_key.get(card.visual_key)
+            )
+            for card in envelope.snapshot.cards
+        },
+        "cardResources": {
+            card.visual_key: _qml_card_resources(card, resources_by_key)
+            for card in envelope.snapshot.cards
+        },
+        "selectionVisual": _qml_selection(envelope.selection_visual),
+    }
+    visual_payload = {**core, **card_payload}
     rendered = repr(visual_payload)
     assert "clip-video-left" not in rendered
     assert "clip-audio-left" not in rendered

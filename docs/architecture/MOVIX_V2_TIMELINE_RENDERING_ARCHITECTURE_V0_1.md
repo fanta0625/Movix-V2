@@ -194,6 +194,15 @@ tab/runtime 和 request generation。trim、split、Replace、Relink、Stream �
 production consumer、明确 Product 保证或独立 Architecture / Contract 接线门；在此之前不得创建 test-only DTO、公共 API、
 decoder/cache implementation 或静态装饰波形。
 
+**Timeline filmstrip 当前状态（`TE-REQ-120`–`TE-REQ-123`）**：上述预测的 filmstrip 侧接线已完成。唯一领域 owner
+是 `movix.media.timeline_filmstrip`（共享 `movix.media._frame_sampling` 解码与 `sample_state` 词汇），
+Clip→source presentation time 由 Core `resolve_clip_video_sample` 提供；每标签 Qt consumer 仍在同一
+`_WorkspaceTimelineResourceRuntime` 内（依赖同一 `MediaObservationOwner` 证据，不建立第二 observation feed），
+通过既有 `_TimelineRenderProjectionOwner` 的 private acceptance gate 发布 leaf-safe
+`filmstrip_visuals`（opaque token + `pending|ready|failed` + card-local 几何）。完整取样规格、缓存预算、调度/取消/迟到
+规则、失效矩阵与延期项见 [Timeline Filmstrip Sampling](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)。
+真实 waveform、磁盘缓存、AI 上下文、变速与正式性能阈值仍 **DEFERRED**。
+
 ### 5.4 linked A/V single-card projection（006S与006S1，Accepted）
 
 本登记复验006R，并显式`REOPEN TE-REQ-026A`、`REOPEN TE-REQ-026B`、`REOPEN TE-SC-003`、
@@ -293,6 +302,16 @@ Filmstrip与waveform分别是Video Clip与Audio Clip的per-Clip resource visual�
 card或第二resource feed。任一资源未ready时只显示对应Clip自己的诚实placeholder；
 `pending`、`match`、`unverified`、`changed`、`missing`、`offline`、`unsupported`、`observation_failed`、
 `unbound`与`binding_mismatch`仍按各自leaf边界投影，任何一个都不得被静态或随机波形冒充ready。
+
+**Filmstrip 层级与状态片修正（`TE-REQ-082`、`TE-REQ-120`、`TE-REQ-121`）**：真实 filmstrip 接线后，per-Clip resource 状态不再以
+跨整卡高的半透明条覆盖画面（该层会把真实像素染成状态色）。当前规则：filmstrip 像素画在 card 背景之上、文字/状态/拉手之下，
+不降低不透明度；**selection/primary/hover/rejection 边框改为画在 filmstrip 之上的透明边框 overlay**，保留原有优先级，
+不重新引入整卡染色遮罩；`V`/`A` 状态**始终**是底部紧凑圆角 chip（不跨卡，图片暂未完成时同样如此），无真实像素时由 card 自身
+背景作为诚实占位而不是状态遮罩；filmstrip ready 时给整卡文字加深色 outline 保持可辨。选中/hover/drag/lock 反馈与拉手不受影响。
+card 集合由 adapter 内私有 `QAbstractListModel` 驱动（Clip 的 opaque key 在 runtime 生命周期内稳定，不随遍历序号漂移）、
+每张卡的样本由以投影 `sample_key` 为 row 身份的增量 `QAbstractListModel` 驱动，插入/删除/重排按最长公共子序列只发真正变化的行通知，
+几何/状态/逐样本 token 变化只发对应 role 的 `dataChanged`，不重建或重置不受影响的已有 card/sample delegate。完整投影/缓存语义见
+[Timeline Filmstrip Sampling §8](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)。
 
 真实filmstrip、waveform、decoder与cache仍由未来`movix.media` owner提供；当前阶段不实现或伪造这些artifact。
 `TimelineScene`及render leaf只消费已投影的opaque Clip visual key、闭集leaf结果与已投影资源/placeholder，不取得

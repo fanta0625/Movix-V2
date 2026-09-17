@@ -5,68 +5,36 @@ from __future__ import annotations
 from collections import OrderedDict
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from enum import Enum
-from fractions import Fraction
-import os
-from pathlib import Path
-from stat import S_ISREG
 from threading import Event, RLock
-from types import ModuleType
-from typing import Any, Callable
+from typing import Callable
 from uuid import uuid4
 
 from movix.core import (
     ContainerStreamBinding,
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
-    MediaPathFlavor,
     StreamKind,
     Time,
     VideoDisplayTransform,
 )
 
-from ._pyav import (
-    _display_transform,
-    _frame_display_matrix,
-    _frame_presentation_time,
-    _load_pyav,
-    _stream_header,
+from ._frame_sampling import (
+    SampleDecodeCancelled,
+    VideoSampleDecoder,
+    VideoSampleSource,
+    _signature_for_binding,
+    resize_rgb_to_fit,
 )
 from .errors import MediaError, _media_error
 from .observation_owner import MediaObservationScope
-from .playback_audio import select_bound_pyav_stream
+from .sample_state import (
+    MediaSampleLifecycle,
+    MediaSampleState,
+    state_for_media_error,
+)
 
 
 REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION = 1
-
-
-class RepresentativeThumbnailState(str, Enum):
-    """Closed presentation state for one representative thumbnail request."""
-
-    LOADING = "loading"
-    READY = "ready"
-    AUDIO_ONLY = "audio_only"
-    NO_REPRESENTATIVE_STREAM = "no_representative_stream"
-    OFFLINE = "offline"
-    CHANGED = "changed"
-    UNBOUND = "unbound"
-    BINDING_MISMATCH = "binding_mismatch"
-    UNSUPPORTED = "unsupported"
-    DECODE_FAILURE = "decode_failure"
-    CANCELLED = "cancelled"
-    STALE = "stale"
-    CLOSED = "closed"
-
-
-class RepresentativeThumbnailLifecycle(str, Enum):
-    """Delivery lifecycle owned by the bounded thumbnail service."""
-
-    PENDING = "pending"
-    READY = "ready"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    STALE = "stale"
-    CLOSED = "closed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,21 +169,21 @@ class RepresentativeThumbnailResult:
     """Result that never exposes decoder exceptions or media bytes in text."""
 
     request: RepresentativeThumbnailRequest
-    state: RepresentativeThumbnailState
+    state: MediaSampleState
     artifact: RepresentativeThumbnailArtifact | None = None
     failure_code: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, RepresentativeThumbnailRequest):
             raise TypeError("request must be a RepresentativeThumbnailRequest")
-        if not isinstance(self.state, RepresentativeThumbnailState):
-            raise TypeError("state must be a RepresentativeThumbnailState")
+        if not isinstance(self.state, MediaSampleState):
+            raise TypeError("state must be a MediaSampleState")
         if self.artifact is not None and (
             not isinstance(self.artifact, RepresentativeThumbnailArtifact)
             or self.artifact.request != self.request
         ):
             raise ValueError("artifact must belong to the exact request")
-        if self.state is RepresentativeThumbnailState.READY:
+        if self.state is MediaSampleState.READY:
             if self.artifact is None or self.failure_code is not None:
                 raise ValueError(
                     "ready result requires an artifact and no failure"
@@ -245,39 +213,39 @@ class RepresentativeThumbnailDelivery:
 
     subscription_id: str
     request: RepresentativeThumbnailRequest
-    lifecycle: RepresentativeThumbnailLifecycle
+    lifecycle: MediaSampleLifecycle
     result: RepresentativeThumbnailResult
 
     def __post_init__(self) -> None:
         _require_identity(self.subscription_id, "subscription_id")
         if not isinstance(self.request, RepresentativeThumbnailRequest):
             raise TypeError("request must be a RepresentativeThumbnailRequest")
-        if not isinstance(self.lifecycle, RepresentativeThumbnailLifecycle):
+        if not isinstance(self.lifecycle, MediaSampleLifecycle):
             raise TypeError(
-                "lifecycle must be a RepresentativeThumbnailLifecycle"
+                "lifecycle must be a MediaSampleLifecycle"
             )
         if not isinstance(self.result, RepresentativeThumbnailResult):
             raise TypeError("result must be a RepresentativeThumbnailResult")
         if self.result.request != self.request:
             raise ValueError("delivery result must belong to its request")
-        if self.lifecycle is RepresentativeThumbnailLifecycle.PENDING:
-            if self.result.state is not RepresentativeThumbnailState.LOADING:
+        if self.lifecycle is MediaSampleLifecycle.PENDING:
+            if self.result.state is not MediaSampleState.LOADING:
                 raise ValueError("pending delivery requires loading state")
-        elif self.lifecycle is RepresentativeThumbnailLifecycle.READY:
-            if self.result.state is not RepresentativeThumbnailState.READY:
+        elif self.lifecycle is MediaSampleLifecycle.READY:
+            if self.result.state is not MediaSampleState.READY:
                 raise ValueError("ready delivery requires ready state")
-        elif self.lifecycle is RepresentativeThumbnailLifecycle.FAILED:
+        elif self.lifecycle is MediaSampleLifecycle.FAILED:
             if self.result.state in {
-                RepresentativeThumbnailState.LOADING,
-                RepresentativeThumbnailState.READY,
+                MediaSampleState.LOADING,
+                MediaSampleState.READY,
             }:
                 raise ValueError(
                     "failed delivery requires a terminal failure state"
                 )
         elif self.result.state not in {
-            RepresentativeThumbnailState.CANCELLED,
-            RepresentativeThumbnailState.STALE,
-            RepresentativeThumbnailState.CLOSED,
+            MediaSampleState.CANCELLED,
+            MediaSampleState.STALE,
+            MediaSampleState.CLOSED,
         }:
             raise ValueError("terminated delivery requires its matching state")
 
@@ -297,8 +265,9 @@ class _Work:
     future: Future[None] | None = None
 
 
-class _ThumbnailDecodeCancelled(Exception):
-    """Internal cooperative cancellation marker."""
+# The shared sampling module owns the cooperative cancellation marker; this
+# module keeps its historical private name for the owner's existing catch.
+_ThumbnailDecodeCancelled = SampleDecodeCancelled
 
 
 class RepresentativeThumbnailOwner:
@@ -387,10 +356,10 @@ class RepresentativeThumbnailOwner:
                 self._cache[request] = cached
                 delivery = _delivery(
                     subscription,
-                    RepresentativeThumbnailLifecycle.READY,
+                    MediaSampleLifecycle.READY,
                     _result(
                         request,
-                        RepresentativeThumbnailState.READY,
+                        MediaSampleState.READY,
                         artifact=cached,
                     ),
                 )
@@ -402,8 +371,8 @@ class RepresentativeThumbnailOwner:
                     self._works[request] = work
                 pending = _delivery(
                     subscription,
-                    RepresentativeThumbnailLifecycle.PENDING,
-                    _result(request, RepresentativeThumbnailState.LOADING),
+                    MediaSampleLifecycle.PENDING,
+                    _result(request, MediaSampleState.LOADING),
                 )
                 subscriber = _Subscriber(subscription, continuation, pending)
                 work.subscribers[subscription.subscription_id] = subscriber
@@ -439,8 +408,8 @@ class RepresentativeThumbnailOwner:
     def cancel(self, subscription: RepresentativeThumbnailSubscription) -> bool:
         return self._terminate(
             subscription,
-            RepresentativeThumbnailLifecycle.CANCELLED,
-            RepresentativeThumbnailState.CANCELLED,
+            MediaSampleLifecycle.CANCELLED,
+            MediaSampleState.CANCELLED,
         )
 
     def mark_stale(
@@ -449,8 +418,8 @@ class RepresentativeThumbnailOwner:
     ) -> bool:
         return self._terminate(
             subscription,
-            RepresentativeThumbnailLifecycle.STALE,
-            RepresentativeThumbnailState.STALE,
+            MediaSampleLifecycle.STALE,
+            MediaSampleState.STALE,
         )
 
     def close_scope(self, scope: MediaObservationScope) -> int:
@@ -465,8 +434,8 @@ class RepresentativeThumbnailOwner:
         return sum(
             self._terminate(
                 subscription,
-                RepresentativeThumbnailLifecycle.CLOSED,
-                RepresentativeThumbnailState.CLOSED,
+                MediaSampleLifecycle.CLOSED,
+                MediaSampleState.CLOSED,
             )
             for subscription in subscriptions
         )
@@ -484,8 +453,8 @@ class RepresentativeThumbnailOwner:
         for subscription in subscriptions:
             self._terminate(
                 subscription,
-                RepresentativeThumbnailLifecycle.CLOSED,
-                RepresentativeThumbnailState.CLOSED,
+                MediaSampleLifecycle.CLOSED,
+                MediaSampleState.CLOSED,
             )
         with self._lock:
             if self._closed:
@@ -512,21 +481,21 @@ class RepresentativeThumbnailOwner:
             self._finish_work(
                 work,
                 None,
-                _state_for_error(error.code),
+                state_for_media_error(error.code),
                 error.code,
             )
         except Exception:
             self._finish_work(
                 work,
                 None,
-                RepresentativeThumbnailState.DECODE_FAILURE,
+                MediaSampleState.DECODE_FAILURE,
                 "media_decode_failed",
             )
         else:
             self._finish_work(
                 work,
                 artifact,
-                RepresentativeThumbnailState.READY,
+                MediaSampleState.READY,
                 None,
             )
 
@@ -534,7 +503,7 @@ class RepresentativeThumbnailOwner:
         self,
         work: _Work,
         artifact: RepresentativeThumbnailArtifact | None,
-        state: RepresentativeThumbnailState,
+        state: MediaSampleState,
         failure_code: str | None,
     ) -> None:
         callbacks: list[
@@ -562,9 +531,9 @@ class RepresentativeThumbnailOwner:
                 delivery = _delivery(
                     subscriber.subscription,
                     (
-                        RepresentativeThumbnailLifecycle.READY
-                        if state is RepresentativeThumbnailState.READY
-                        else RepresentativeThumbnailLifecycle.FAILED
+                        MediaSampleLifecycle.READY
+                        if state is MediaSampleState.READY
+                        else MediaSampleLifecycle.FAILED
                     ),
                     _result(
                         work.request,
@@ -580,8 +549,8 @@ class RepresentativeThumbnailOwner:
     def _terminate(
         self,
         subscription: RepresentativeThumbnailSubscription,
-        lifecycle: RepresentativeThumbnailLifecycle,
-        state: RepresentativeThumbnailState,
+        lifecycle: MediaSampleLifecycle,
+        state: MediaSampleState,
     ) -> bool:
         if not isinstance(subscription, RepresentativeThumbnailSubscription):
             raise TypeError(
@@ -625,517 +594,39 @@ def _decode_representative_thumbnail(
     request: RepresentativeThumbnailRequest,
     cancel_event: Event,
 ) -> RepresentativeThumbnailArtifact:
-    path = _path_from_target(request.target)
-    _check_cancelled(cancel_event)
-    try:
-        before = path.stat()
-    except FileNotFoundError as error:
-        raise _media_error(
-            "media_file_missing",
-            "Representative thumbnail media file is missing",
-        ) from error
-    except PermissionError as error:
-        raise _media_error(
-            "media_access_denied",
-            "Representative thumbnail media file is inaccessible",
-        ) from error
-    except OSError as error:
-        raise _media_error(
-            "media_open_failed",
-            "Representative thumbnail media file could not be inspected",
-        ) from error
-    if not S_ISREG(before.st_mode):
-        raise _media_error(
-            "media_not_file",
-            "Representative thumbnail target is not a file",
-        )
-    _ensure_revision(request.revision_signature, before)
-
-    av = _load_pyav()
-    container = _open_input(av, path)
-    try:
-        _check_cancelled(cancel_event)
-        stream = select_bound_pyav_stream(container, request.binding)
-        header = _stream_header(stream)
-        signature = _signature_for_binding(
-            request.revision_signature,
-            request.binding,
-        )
-        if signature is None:
-            raise _media_error(
-                "media_binding_mismatch",
-                "Requested video stream is absent from fresh observation",
-                container_stream_index=request.binding.container_stream_index,
-            )
-        _validate_current_stream(header, signature, request.binding)
-
-        try:
-            first_frame = next(container.decode(stream))
-        except StopIteration as error:
-            raise _media_error(
-                "media_frame_unavailable",
-                "Bound video stream has no decodable frame",
-                container_stream_index=request.binding.container_stream_index,
-            ) from error
-        except (OSError, av.error.FFmpegError) as error:
-            raise _media_error(
-                "media_decode_failed",
-                "Bound video stream could not be decoded",
-                container_stream_index=request.binding.container_stream_index,
-            ) from error
-        _check_cancelled(cancel_event)
-        _validate_first_frame(first_frame, header, signature, request.binding)
-
-        time_base = header.time_base
-        if time_base is None:
-            raise _media_error(
-                "media_timing_unavailable",
-                "Bound video stream has no usable time base",
-                container_stream_index=request.binding.container_stream_index,
-            )
-        target_physical_time = (
-            signature.first_presentation_time.to_fraction()
-            + request.source_time.to_fraction()
-            - request.presentation_offset.to_fraction()
-        )
-        stream_start_timestamp = (
-            stream.start_time
-            if isinstance(stream.start_time, int)
-            and not isinstance(stream.start_time, bool)
-            else 0
-        )
-        stream_start_time = Fraction(stream_start_timestamp) * time_base
-        seek_timestamp = stream_start_timestamp + _floor_fraction(
-            (target_physical_time - stream_start_time) / time_base
-        )
-        try:
-            container.seek(
-                seek_timestamp,
-                backward=True,
-                any_frame=False,
-                stream=stream,
-            )
-        except (OSError, av.error.FFmpegError) as error:
-            raise _media_error(
-                "media_seek_failed",
-                "Representative thumbnail seek failed",
-                container_stream_index=request.binding.container_stream_index,
-            ) from error
-
-        selected_frame: Any | None = None
-        selected_time: Time | None = None
-        previous_frame: Any | None = None
-        previous_time: Time | None = None
-        try:
-            for frame in container.decode(stream):
-                _check_cancelled(cancel_event)
-                physical_time = _frame_presentation_time(frame)
-                if physical_time is None:
-                    continue
-                source_time = Time.seconds(
-                    physical_time
-                    - signature.first_presentation_time.to_fraction()
-                    + request.presentation_offset.to_fraction()
-                )
-                if source_time <= request.source_time:
-                    previous_frame = frame
-                    previous_time = source_time
-                if source_time >= request.source_time:
-                    if (
-                        source_time == request.source_time
-                        or previous_frame is None
-                    ):
-                        selected_frame = frame
-                        selected_time = source_time
-                    else:
-                        selected_frame = previous_frame
-                        selected_time = previous_time
-                    break
-        except (OSError, av.error.FFmpegError) as error:
-            raise _media_error(
-                "media_decode_failed",
-                "Representative thumbnail frame decode failed",
-                container_stream_index=request.binding.container_stream_index,
-            ) from error
-        if selected_frame is None and previous_frame is not None:
-            selected_frame = previous_frame
-            selected_time = previous_time
-        if selected_frame is None or selected_time is None:
-            raise _media_error(
-                "media_frame_unavailable",
-                "Bound video stream has no frame at the requested "
-                "presentation time",
-                container_stream_index=request.binding.container_stream_index,
-            )
-        rgb_bytes, width, height = _frame_to_rgb_bytes(selected_frame)
-        if (
-            width != signature.coded_width_pixels
-            or height != signature.coded_height_pixels
-        ):
-            raise _media_error(
-                "media_stream_fact_changed",
-                "Decoded video dimensions differ from fresh observation",
-                container_stream_index=request.binding.container_stream_index,
-            )
-        transformed, transformed_width, transformed_height = _transform_rgb(
-            rgb_bytes,
-            width,
-            height,
-            request.display_transform,
-            cancel_event,
-        )
-        resized, output_width, output_height = _resize_rgb_to_fit(
-            transformed,
-            transformed_width,
-            transformed_height,
-            signature.pixel_aspect_ratio,
+    source = VideoSampleSource(
+        target=request.target,
+        binding=request.binding,
+        revision_signature=request.revision_signature,
+        presentation_offset=request.presentation_offset,
+        display_transform=request.display_transform,
+    )
+    with VideoSampleDecoder(source, cancel_event) as decoder:
+        decoder.validate_first_frame()
+        sample = decoder.decode_at(request.source_time)
+        resized, output_width, output_height = resize_rgb_to_fit(
+            sample.rgb_bytes,
+            sample.width_pixels,
+            sample.height_pixels,
+            decoder.pixel_aspect_ratio,
             request.display_transform,
             request.display_width_pixels,
             request.display_height_pixels,
             cancel_event,
         )
-        _check_cancelled(cancel_event)
-        try:
-            after = path.stat()
-        except OSError as error:
-            raise _media_error(
-                "media_revision_changed",
-                "Media changed while decoding representative thumbnail",
-            ) from error
-        _ensure_revision(request.revision_signature, after)
-        return RepresentativeThumbnailArtifact(
-            request=request,
-            source_presentation_time=selected_time,
-            width_pixels=output_width,
-            height_pixels=output_height,
-            rgb_bytes=resized,
-        )
-    finally:
-        container.close()
-
-
-def _validate_current_stream(
-    header: Any,
-    signature: Any,
-    binding: ContainerStreamBinding,
-) -> None:
-    if header.container_stream_index != binding.container_stream_index:
-        raise _media_error(
-            "media_binding_mismatch",
-            "Selected physical stream index differs from the saved binding",
-            container_stream_index=binding.container_stream_index,
-        )
-    if header.stream_type != StreamKind.VIDEO.value:
-        raise _media_error(
-            "media_binding_kind_mismatch",
-            "Selected physical stream is not video",
-            container_stream_index=binding.container_stream_index,
-        )
-    if header.format_stream_id != signature.format_stream_id:
-        raise _media_error(
-            "media_binding_mismatch",
-            "Selected physical stream ID differs from fresh observation",
-            container_stream_index=binding.container_stream_index,
-        )
-    if header.time_base != signature.time_base:
-        raise _media_error(
-            "media_stream_fact_changed",
-            "Selected physical stream time base differs from fresh observation",
-            container_stream_index=binding.container_stream_index,
-        )
-    if header.start_time is not None:
-        header_start = Time.seconds(
-            Fraction(header.start_time) * header.time_base
-        )
-        if header_start != signature.first_presentation_time:
-            raise _media_error(
-                "media_stream_fact_changed",
-                "Selected physical stream start differs from fresh observation",
-                container_stream_index=binding.container_stream_index,
-            )
-    for field_name in (
-        "coded_width_pixels",
-        "coded_height_pixels",
-        "pixel_aspect_ratio",
-    ):
-        if getattr(header, field_name) != getattr(signature, field_name):
-            raise _media_error(
-                "media_stream_fact_changed",
-                "Selected physical stream dimensions differ from fresh "
-                "observation",
-                container_stream_index=binding.container_stream_index,
-            )
-    actual_duration = None
-    if header.duration is not None:
-        actual_duration = Time.seconds(
-            Fraction(header.duration) * header.time_base
-        )
-    if actual_duration != signature.duration:
-        raise _media_error(
-            "media_stream_fact_changed",
-            "Selected physical stream duration differs from fresh "
-            "observation",
-            container_stream_index=binding.container_stream_index,
-        )
-
-
-def _validate_first_frame(
-    frame: Any,
-    header: Any,
-    signature: Any,
-    binding: ContainerStreamBinding,
-) -> None:
-    matrix = _frame_display_matrix(frame, binding.container_stream_index)
-    actual_transform, _diagnostics = _display_transform(
-        matrix,
-        header.metadata,
-        binding.container_stream_index,
+        decoder.ensure_revision_current()
+    return RepresentativeThumbnailArtifact(
+        request=request,
+        source_presentation_time=sample.source_presentation_time,
+        width_pixels=output_width,
+        height_pixels=output_height,
+        rgb_bytes=resized,
     )
-    if actual_transform != signature.display_transform:
-        raise _media_error(
-            "media_stream_fact_changed",
-            "Video display transform differs from fresh observation",
-            container_stream_index=binding.container_stream_index,
-        )
-    if header.start_time is None:
-        first_time = _frame_presentation_time(frame)
-        if (
-            first_time is None
-            or Time.seconds(first_time) != signature.first_presentation_time
-        ):
-            raise _media_error(
-                "media_timing_unavailable",
-                "Video first presentation time differs from fresh observation",
-                container_stream_index=binding.container_stream_index,
-            )
-
-
-def _frame_to_rgb_bytes(frame: Any) -> tuple[bytes, int, int]:
-    try:
-        rgb_frame = frame.reformat(format="rgb24")
-        width = int(rgb_frame.width)
-        height = int(rgb_frame.height)
-        plane = rgb_frame.planes[0]
-        stride = int(plane.line_size)
-        payload = bytes(plane)
-    except Exception as error:
-        raise _media_error(
-            "media_image_conversion_failed",
-            "Decoded video frame could not be converted to RGB",
-        ) from error
-    if width <= 0 or height <= 0 or stride < width * 3:
-        raise _media_error(
-            "media_image_conversion_failed",
-            "Decoded video frame has invalid RGB dimensions",
-        )
-    row_size = width * 3
-    if len(payload) < stride * height:
-        raise _media_error(
-            "media_image_conversion_failed",
-            "Decoded video frame RGB payload is incomplete",
-        )
-    return b"".join(
-        payload[row * stride : row * stride + row_size]
-        for row in range(height)
-    ), width, height
-
-
-def _transform_rgb(
-    payload: bytes,
-    width: int,
-    height: int,
-    transform: VideoDisplayTransform,
-    cancel_event: Event,
-) -> tuple[bytes, int, int]:
-    if transform.mirrored_horizontally:
-        mirrored = bytearray(len(payload))
-        for y in range(height):
-            _check_cancelled(cancel_event)
-            for x in range(width):
-                source = (y * width + x) * 3
-                target = (y * width + width - 1 - x) * 3
-                mirrored[target : target + 3] = payload[source : source + 3]
-        payload = bytes(mirrored)
-    rotation = transform.rotation_degrees_cw
-    if rotation == 0:
-        return payload, width, height
-    if rotation in (90, 270):
-        output_width, output_height = height, width
-    else:
-        output_width, output_height = width, height
-    output = bytearray(output_width * output_height * 3)
-    for y in range(height):
-        _check_cancelled(cancel_event)
-        for x in range(width):
-            if rotation == 90:
-                output_x, output_y = height - 1 - y, x
-            elif rotation == 180:
-                output_x, output_y = width - 1 - x, height - 1 - y
-            else:
-                output_x, output_y = y, width - 1 - x
-            source = (y * width + x) * 3
-            target = (output_y * output_width + output_x) * 3
-            output[target : target + 3] = payload[source : source + 3]
-    return bytes(output), output_width, output_height
-
-
-def _resize_rgb_to_fit(
-    payload: bytes,
-    width: int,
-    height: int,
-    pixel_aspect_ratio: Fraction,
-    transform: VideoDisplayTransform,
-    max_width: int,
-    max_height: int,
-    cancel_event: Event,
-) -> tuple[bytes, int, int]:
-    effective_aspect_ratio = (
-        pixel_aspect_ratio
-        if transform.rotation_degrees_cw in (0, 180)
-        else Fraction(1, 1) / pixel_aspect_ratio
-    )
-    display_aspect = Fraction(width, height) * effective_aspect_ratio
-    if Fraction(max_width, max_height) <= display_aspect:
-        output_width = max_width
-        output_height = max(
-            1,
-            _round_fraction(Fraction(max_width, 1) / display_aspect),
-        )
-    else:
-        output_height = max_height
-        output_width = max(
-            1,
-            _round_fraction(Fraction(max_height, 1) * display_aspect),
-        )
-    if (
-        output_width == width
-        and output_height == height
-        and effective_aspect_ratio == 1
-    ):
-        return payload, width, height
-    resized = bytearray(output_width * output_height * 3)
-    for output_y in range(output_height):
-        _check_cancelled(cancel_event)
-        source_y = min(height - 1, output_y * height // output_height)
-        for output_x in range(output_width):
-            source_x = min(width - 1, output_x * width // output_width)
-            source = (source_y * width + source_x) * 3
-            target = (output_y * output_width + output_x) * 3
-            resized[target : target + 3] = payload[source : source + 3]
-    return bytes(resized), output_width, output_height
-
-
-def _path_from_target(target: LocalSemanticMediaTarget) -> Path:
-    host_flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
-    if target.path_flavor is not host_flavor:
-        raise _media_error(
-            "media_target_not_addressable",
-            "Representative thumbnail target is not addressable on this host",
-        )
-    return Path(target.normalized_absolute_path)
-
-
-def _open_input(av: ModuleType, path: Path) -> Any:
-    try:
-        return av.open(str(path), mode="r")
-    except PermissionError as error:
-        raise _media_error(
-            "media_access_denied",
-            "Representative thumbnail media file is inaccessible",
-        ) from error
-    except (OSError, av.error.FFmpegError) as error:
-        raise _media_error(
-            "media_open_failed",
-            "Representative thumbnail media file could not be opened",
-        ) from error
-    except Exception as error:
-        raise _media_error(
-            "media_open_failed",
-            "Representative thumbnail media file could not be opened",
-        ) from error
-
-
-def _signature_for_binding(
-    baseline: ExpectedMediaBaseline,
-    binding: ContainerStreamBinding,
-) -> Any | None:
-    for signature in baseline.physical_streams:
-        if signature.container_stream_index != binding.container_stream_index:
-            continue
-        if signature.kind is not binding.kind:
-            return None
-        if (
-            binding.format_stream_id is not None
-            and signature.format_stream_id != binding.format_stream_id
-        ):
-            return None
-        return signature
-    return None
-
-
-def _ensure_revision(
-    baseline: ExpectedMediaBaseline,
-    stat_result: os.stat_result,
-) -> None:
-    identity = _file_identity(stat_result)
-    if (
-        stat_result.st_size != baseline.size_bytes
-        or stat_result.st_mtime_ns != baseline.modified_time_ns
-        or (
-            baseline.file_identity is not None
-            and identity != baseline.file_identity
-        )
-    ):
-        raise _media_error(
-            "media_revision_changed",
-            "Media revision differs from the accepted observation",
-        )
-
-
-def _file_identity(stat_result: os.stat_result) -> str | None:
-    device = getattr(stat_result, "st_dev", None)
-    inode = getattr(stat_result, "st_ino", None)
-    if (
-        isinstance(device, bool)
-        or not isinstance(device, int)
-        or isinstance(inode, bool)
-        or not isinstance(inode, int)
-    ):
-        return None
-    return f"{device}:{inode}"
-
-
-def _state_for_error(code: str) -> RepresentativeThumbnailState:
-    if code in {
-        "media_file_missing",
-        "media_access_denied",
-        "media_not_file",
-        "media_target_not_addressable",
-    }:
-        return RepresentativeThumbnailState.OFFLINE
-    if code in {"media_revision_changed", "media_stream_fact_changed"}:
-        return RepresentativeThumbnailState.CHANGED
-    if code in {
-        "media_binding_index_missing",
-        "media_binding_kind_mismatch",
-        "media_binding_id_mismatch",
-        "media_binding_mismatch",
-    }:
-        return RepresentativeThumbnailState.BINDING_MISMATCH
-    if code in {
-        "media_dependency_missing",
-        "unsupported_display_transform",
-        "media_timing_unavailable",
-    }:
-        return RepresentativeThumbnailState.UNSUPPORTED
-    return RepresentativeThumbnailState.DECODE_FAILURE
 
 
 def _result(
     request: RepresentativeThumbnailRequest,
-    state: RepresentativeThumbnailState,
+    state: MediaSampleState,
     *,
     artifact: RepresentativeThumbnailArtifact | None = None,
     failure_code: str | None = None,
@@ -1150,7 +641,7 @@ def _result(
 
 def _delivery(
     subscription: RepresentativeThumbnailSubscription,
-    lifecycle: RepresentativeThumbnailLifecycle,
+    lifecycle: MediaSampleLifecycle,
     result: RepresentativeThumbnailResult,
 ) -> RepresentativeThumbnailDelivery:
     return RepresentativeThumbnailDelivery(
@@ -1170,19 +661,6 @@ def _invoke_callback(
     except Exception:
         # Consumer callbacks are observational and must not corrupt owner state.
         return
-
-
-def _check_cancelled(cancel_event: Event) -> None:
-    if cancel_event.is_set():
-        raise _ThumbnailDecodeCancelled()
-
-
-def _floor_fraction(value: Fraction) -> int:
-    return value.numerator // value.denominator
-
-
-def _round_fraction(value: Fraction) -> int:
-    return (value.numerator * 2 + value.denominator) // (2 * value.denominator)
 
 
 def _require_identity(value: object, name: str) -> None:
@@ -1216,10 +694,10 @@ __all__ = [
     "REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION",
     "RepresentativeThumbnailArtifact",
     "RepresentativeThumbnailDelivery",
-    "RepresentativeThumbnailLifecycle",
+    "MediaSampleLifecycle",
     "RepresentativeThumbnailOwner",
     "RepresentativeThumbnailRequest",
     "RepresentativeThumbnailResult",
-    "RepresentativeThumbnailState",
+    "MediaSampleState",
     "RepresentativeThumbnailSubscription",
 ]

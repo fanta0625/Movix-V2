@@ -1410,12 +1410,14 @@ class TimelineDriver(QtSemanticDriver):
             item = self._repeater_item(repeater, index)
             if item is None:
                 continue
-            model_data = item.property("modelData")
-            if (
-                isinstance(model_data, dict)
-                and model_data.get("visualKey") == visual_key
-            ):
-                return bool(model_data.get("muted"))
+            if str(item.objectName()) != f"timelineCard-{visual_key}":
+                continue
+            visual = item.property("visual")
+            if isinstance(visual, dict):
+                return bool(visual.get("muted"))
+            raise AssertionError(
+                f"Timeline card {visual_key!r} has no visual record"
+            )
         raise AssertionError(
             f"Timeline has no rendered card {visual_key!r}"
         )
@@ -1599,6 +1601,102 @@ class TimelineDriver(QtSemanticDriver):
                 pos=rect.center(),
             )
             self.process_events()
+
+    def drag_horizontal_scrollbar(
+        self,
+        dx: float,
+        *,
+        steps: int = 4,
+        observe: object | None = None,
+    ) -> None:
+        """Press the horizontal slider handle, move it, then release.
+
+        ``observe`` is invoked after every intermediate move **while the
+        button is still held**, so a caller can assert operation-period state
+        during a continuous scrollbar drag instead of only after it settles.
+        """
+
+        self._drag_scrollbar_slider(
+            self.root._horizontal_scrollbar,
+            axis="horizontal",
+            dx=dx,
+            dy=0.0,
+            steps=steps,
+            observe=observe,
+        )
+
+    def drag_vertical_scrollbar(
+        self,
+        dy: float,
+        *,
+        steps: int = 4,
+        observe: object | None = None,
+    ) -> None:
+        """Press the vertical slider handle, move it, then release."""
+
+        self._drag_scrollbar_slider(
+            self.root._vertical_scrollbar,
+            axis="vertical",
+            dx=0.0,
+            dy=dy,
+            steps=steps,
+            observe=observe,
+        )
+
+    def _drag_scrollbar_slider(
+        self,
+        bar: object,
+        *,
+        axis: str,
+        dx: float,
+        dy: float,
+        steps: int,
+        observe: object | None,
+    ) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+
+        if not isinstance(steps, int) or steps <= 0:
+            raise ValueError("steps must be a positive integer")
+        if not bar.isVisible() or not bar.isEnabled():
+            raise AssertionError(
+                f"Timeline {axis} scrollbar is not active"
+            )
+        option = QStyleOptionSlider()
+        bar.initStyleOption(option)
+        handle = bar.style().subControlRect(
+            QStyle.ComplexControl.CC_ScrollBar,
+            option,
+            QStyle.SubControl.SC_ScrollBarSlider,
+            bar,
+        )
+        if handle.width() <= 0 or handle.height() <= 0:
+            raise AssertionError("Timeline scrollbar handle is not visible")
+        start = handle.center()
+        QTest.mousePress(
+            bar,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            start,
+        )
+        self.process_events()
+        for step in range(1, steps + 1):
+            point = QPoint(
+                start.x() + round(dx * step / steps),
+                start.y() + round(dy * step / steps),
+            )
+            QTest.mouseMove(bar, point)
+            self.process_events()
+            if observe is not None:
+                observe()
+        QTest.mouseRelease(
+            bar,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(start.x() + round(dx), start.y() + round(dy)),
+        )
+        self.process_events()
 
     def click_undo(self) -> None:
         from PySide6.QtWidgets import QToolButton
@@ -2695,7 +2793,13 @@ class TimelineDriver(QtSemanticDriver):
         self.move_drag_pointer(dx=delta_pixels)
         self.release_drag_pointer()
 
-    def trim_clip_end(self, clip_id: str, delta_pixels: float) -> None:
+    def trim_clip_end(
+        self,
+        clip_id: str,
+        delta_pixels: float,
+        *,
+        observe: object | None = None,
+    ) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
 
@@ -2715,6 +2819,9 @@ class TimelineDriver(QtSemanticDriver):
             end_pt,
         )
         self.process_events()
+        if observe is not None:
+            # Called while the trim handle is still held.
+            observe()
         QTest.mouseRelease(
             self.quick_view,
             Qt.MouseButton.LeftButton,

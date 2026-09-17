@@ -76,6 +76,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md) | 共享preflight与Preview/Export adapter、capability和provenance |
 | [PROJECT_UNIFIED_HISTORY_V0_1.md](editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | `movix.editing`公开行为、transaction/history及ProjectSession commit边界 |
 | [EXPECTED_MEDIA_BASELINE_V0_1.md](media/EXPECTED_MEDIA_BASELINE_V0_1.md) | expected baseline、observation/comparison、batch与Media mutation；§18起为v0.4-only reset边界 |
+| [TIMELINE_FILMSTRIP_SAMPLING_V0_1.md](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md) | Timeline Video Clip filmstrip 的取样映射、样本身份/缓存、有界调度、投影与失效语义 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | probe/import、cadence、display、binding与Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | sample grid、PTS、resampler phase与§13 source-independent decoder |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | ExportPlan、preset、segment、CFR/audio grid与source revision |
@@ -149,6 +150,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [2026-09-15 Workspace Program Preview 与 Settings 面板边界](../test/人工smoke/2026-09-15-workspace-preview-panel-bounds.md) | Settings/Export 切换、最大化/还原、splitter 与布局偏好恢复下 Program Preview 不被遮挡/裁切、fit/居中与 transport 可见的正式 Windows 物理 console 验收 |
 | [2026-09-25 连续 Import 可见性、空 Timeline 自由预览与拖放落卡](../test/人工smoke/2026-09-25-media-import-drop-visibility.md) | New → 连续 Import A/B → 空 Timeline 自由预览/落卡 → 多轨切换 → Undo/Redo/Save-Reopen 与 DPI 的正式 Windows 物理 console 验收 |
 | [2026-09-26 删除后清空轨道与空 Timeline 主轨顺序追加](../test/人工smoke/2026-09-26-clear-tracks-sequential-append.md) | 空 Timeline 首个素材从 0 秒、后续顺序追加到主轨 EOS、显式副轨放置与“删除最后一个 Clip 后清空全部轨道/主轨身份”的正式 Windows 物理 console 验收 |
+| [2026-09-28 Timeline Video Clip filmstrip](../test/人工smoke/2026-09-28-timeline-filmstrip.md) | Timeline 可见 Video/linked Clip 真实连续画面、zoom/scroll 重采样、遮挡/编辑/revision/切标签、缓存驻留与 Preview/Export 竞争的正式 Windows 物理 console 验收 |
 
 ### 外部参考快照
 

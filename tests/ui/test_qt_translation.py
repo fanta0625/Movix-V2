@@ -18,6 +18,16 @@ def _translation_module():
     return importlib.import_module("movix.ui.qt._translation")
 
 
+def _translation_cards_model(keys: list[str]):
+    """Build the private card list model the Timeline leaf now consumes."""
+
+    from movix.ui.qt._timeline_card_models import _TimelineCardsModel
+
+    model = _TimelineCardsModel()
+    model.set_keys(keys)
+    return model
+
+
 def _catalogue_path() -> Path:
     return _translation_module()._QtTranslationOwner._CATALOGUE_PATH
 
@@ -409,6 +419,57 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
                         "height": 20.0,
                     },
                 },
+            },
+        )
+        # Keep the model alive: the QML ``var`` property is not a Python
+        # owner, exactly as the adapter owns its private card model.
+        cards_model = _translation_cards_model(["clip-00000000"])
+        root.setProperty("cardsModel", cards_model)
+        root.setProperty(
+            "cardVisuals",
+            {
+                "clip-00000000": {
+                    "label": "User clip",
+                    "themeToken": "video_clip",
+                    "linked": True,
+                    "muted": False,
+                    "primaryRole": "video",
+                    "layerZ": 10,
+                }
+            },
+        )
+        root.setProperty(
+            "cardGeometry",
+            {
+                "clip-00000000": {
+                    "x": 0.0,
+                    "y": 10.0,
+                    "width": 10.0,
+                    "height": 10.0,
+                }
+            },
+        )
+        root.setProperty(
+            "cardResources",
+            {
+                "clip-00000000": [
+                    {
+                        "visualKey": "clip-00000000",
+                        "role": "V",
+                        "token": "pending",
+                        "themeToken": "warning",
+                        "placeholderStyle": "pending",
+                        "statusText": "User status",
+                    },
+                    {
+                        "visualKey": "clip-00000000",
+                        "role": "A",
+                        "token": "pending",
+                        "themeToken": "warning",
+                        "placeholderStyle": "pending",
+                        "statusText": "\x1fChecking media",
+                    },
+                ]
             },
         )
         root.setProperty("rendererState", "degraded")

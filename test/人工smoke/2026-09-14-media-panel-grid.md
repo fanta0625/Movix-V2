@@ -238,6 +238,32 @@
 结果：□ 通过  □ 失败  □ 未执行
 证据/备注：____________________________________________________________
 
+### M10 Timeline 编辑不重载 Media Panel 代表图
+
+现象（本轮人工 FAIL／待复验）：正式 `movix` 中对 Timeline 里不含该 Asset 的 Clip 执行
+Move 后，Media Panel 卡片的代表缩略图被重新加载（闪回 loading、图片对象被替换）；
+Undo/Redo 同样。
+
+步骤：
+
+1. 打开含真实视频 Asset 的工程（例如 `movix tests/fixtures/media/av_sync_preview_project.movix.json`），
+   等待 Media Panel 代表缩略图 ready。
+2. 在 Timeline 中按住一个 Clip 的卡体并拖动改变其位置（body move）；
+   **保持按住期间多次观察 Media Panel**，松手后再观察。
+3. 对该 Move 执行 Undo，再执行 Redo，各重复观察。
+4. 对照（允许重新校验）：在磁盘上改变该 Asset 文件（例如 mtime/size），
+   再点击 Media Panel 的 `Recheck`，确认代表图确实重新校验、可重新解码。
+
+预期：
+
+- Move/Undo/Redo 在按住期间与松手后：Media Panel 卡片身份不变、代表图对象不变、
+  状态保持 ready、在途请求不被取消，不重复解码。
+- 只有媒体事实变化（Relink/Replace/Reselect、binding/confirmed set/media revision 变化）
+  或显式 Recheck/Reopen 才重新观察与取样。
+
+结果：□ 通过  □ 失败（本轮 FAIL／待复验）  □ 未执行
+证据/备注：____________________________________________________________
+
 | 用例 | 状态 | 日期 | 备注 |
 | --- | --- | --- | --- |
 | M01 统一网格卡片尺寸与 16:9 缩略图区 | DEFERRED | | 替代旧“卡片高度随宽高比变化”用例 |
@@ -249,6 +275,7 @@
 | M07 压力与性能观察 | DEFERRED | | |
 | M08 连续 Import 与滚动可达 | DEFERRED | | |
 | M09 提示清除与无障碍替代 | DEFERRED | | |
+| M10 Timeline 编辑不重载 Media Panel 代表图 | FAIL／待复验 | | 本轮人工 FAIL；已返修，待正式入口复验 |
 
 本批自动验证（聚焦 pytest、离屏截图）只覆盖逻辑与布局回归，不代表上述物理桌面项目
 已经通过，也不关闭完整 Media Panel、Media Product、无障碍、性能或发布门。

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from html import escape
 from pathlib import Path
@@ -68,13 +68,13 @@ from movix.media import (
     MediaObservationRequest,
     MediaObservationScope,
     MediaUriKind,
+    MediaSampleLifecycle,
+    MediaSampleState,
     REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION,
     RepresentativeThumbnailArtifact,
     RepresentativeThumbnailDelivery,
-    RepresentativeThumbnailLifecycle,
     RepresentativeThumbnailOwner,
     RepresentativeThumbnailRequest,
-    RepresentativeThumbnailState,
     compare_media_revision_signatures,
 )
 
@@ -594,7 +594,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             str,
         ] = {}
         self._thumbnail_gates: dict[str, _MediaPanelThumbnailGate] = {}
-        self._thumbnail_states: dict[str, RepresentativeThumbnailState] = {}
+        self._thumbnail_states: dict[str, MediaSampleState] = {}
         self._thumbnail_artifacts: dict[
             str, RepresentativeThumbnailArtifact
         ] = {}
@@ -638,13 +638,49 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             raise TypeError("project must be a Project")
         if project.id != self._project.id:
             raise ValueError("Media Panel Project identity cannot change")
+        previous = self._project
         self._project = project
         self._project_revision = _revision(project_revision, "project_revision")
-        self._observed_results.clear()
-        self._cancelled_asset_ids.clear()
-        self._thumbnail_states.clear()
-        self._thumbnail_artifacts.clear()
-        self._start(project, self._project_revision)
+        previous_facts = {
+            asset.id: _media_facts(asset) for asset in previous.assets
+        }
+        current_ids = {asset.id for asset in project.assets}
+        removed = {asset.id for asset in previous.assets} - current_ids
+        changed = {
+            asset.id
+            for asset in project.assets
+            if previous_facts.get(asset.id) != _media_facts(asset)
+        }
+        # A Project edit that does not change any Asset media fact (for example
+        # a Timeline move) must keep every already accepted observation,
+        # thumbnail artifact and in-flight request. Only media-fact changes,
+        # removals and new Assets re-observe or reset a thumbnail.
+        if removed:
+            self._stop_active_batches(
+                stale=True,
+                record_cancellation=True,
+                asset_ids=removed,
+            )
+            self._stop_active_thumbnails(stale=True, asset_ids=removed)
+            self._cancelled_asset_ids.difference_update(removed)
+        for asset_id in removed | changed:
+            self._observed_results.pop(asset_id, None)
+            self._thumbnail_states.pop(asset_id, None)
+            self._thumbnail_artifacts.pop(asset_id, None)
+        keep_asset_ids = {
+            asset.id
+            for asset in project.assets
+            if asset.id not in changed
+            and asset.id in self._observed_results
+            # An Asset with retained evidence may still be mid-Re-check: only
+            # evidence whose check has actually *finished* is keepable.
+            and asset.id not in self._checking_asset_ids
+        }
+        self._start(
+            project,
+            self._project_revision,
+            keep_asset_ids=keep_asset_ids,
+        )
 
     def resume(self) -> None:
         """Restart a suspended observation after the exact tab becomes ready."""
@@ -710,7 +746,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._stop_active_thumbnails(stale=stale)
         self._thumbnail_artifacts.clear()
         self._thumbnail_states = {
-            asset.id: RepresentativeThumbnailState.STALE
+            asset.id: MediaSampleState.STALE
             for asset in self._project.assets
         }
         self._last_plan = None
@@ -733,6 +769,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         *,
         asset_ids: tuple[str, ...] | None = None,
         replace_all: bool = True,
+        keep_asset_ids: set[str] | None = None,
     ) -> None:
         if replace_all:
             self._generation += 1
@@ -745,16 +782,40 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             if asset_ids is None
             else tuple(asset_ids)
         )
+        keep = set() if keep_asset_ids is None else set(keep_asset_ids)
+        if keep:
+            # Kept Assets keep their in-flight thumbnail subscription, so its
+            # gate must follow the new acceptance generation instead of being
+            # silently invalidated by the refresh.
+            for subscription_id, gate in tuple(
+                self._thumbnail_gates.items()
+            ):
+                if gate.request.asset_id in keep:
+                    self._thumbnail_gates[subscription_id] = replace(
+                        gate,
+                        generation=generation,
+                    )
+        # Assets whose media facts and accepted evidence are unchanged keep
+        # their observation result, thumbnail artifact and in-flight request.
+        observe_asset_ids = tuple(
+            asset_id
+            for asset_id in requested_asset_ids
+            if asset_id not in keep
+        )
         self._stop_active_batches(
             stale=True,
             record_cancellation=False,
-            asset_ids=None if replace_all else set(requested_asset_ids),
+            asset_ids=(
+                None if replace_all and not keep else set(observe_asset_ids)
+            ),
         )
         self._stop_active_thumbnails(
             stale=True,
-            asset_ids=None if replace_all else set(requested_asset_ids),
+            asset_ids=(
+                None if replace_all and not keep else set(observe_asset_ids)
+            ),
         )
-        for asset_id in requested_asset_ids:
+        for asset_id in observe_asset_ids:
             self._thumbnail_artifacts.pop(asset_id, None)
             self._thumbnail_states.pop(asset_id, None)
         plans = tuple(
@@ -772,15 +833,17 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         )
         self._last_plan = plans[0] if plans else None
         if replace_all:
-            self._checking_asset_ids = set(requested_asset_ids)
+            self._checking_asset_ids = set(observe_asset_ids)
         else:
-            self._checking_asset_ids.update(requested_asset_ids)
-        self._cancelled_asset_ids.difference_update(requested_asset_ids)
+            self._checking_asset_ids.update(observe_asset_ids)
+        self._cancelled_asset_ids.difference_update(observe_asset_ids)
         self._refresh_rows_for_project(
             project,
         )
         for plan in plans:
             asset_id = plan.asset_ids[0]
+            if asset_id in keep:
+                continue
             try:
                 subscription = self._observation_owner.subscribe_batch(
                     plan.request,
@@ -872,7 +935,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
                 observation=member.result,
             )
             return
-        self._thumbnail_states[asset_id] = RepresentativeThumbnailState.LOADING
+        self._thumbnail_states[asset_id] = MediaSampleState.LOADING
         try:
             subscription = self._thumbnail_owner.subscribe(
                 request,
@@ -880,7 +943,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             )
         except (RuntimeError, ValueError):
             self._thumbnail_states[asset_id] = (
-                RepresentativeThumbnailState.UNSUPPORTED
+                MediaSampleState.UNSUPPORTED
             )
             return
         if self._closed:
@@ -911,8 +974,8 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             or delivery.request != gate.request
             or delivery.lifecycle
             not in (
-                RepresentativeThumbnailLifecycle.READY,
-                RepresentativeThumbnailLifecycle.FAILED,
+                MediaSampleLifecycle.READY,
+                MediaSampleLifecycle.FAILED,
             )
             or gate.generation != self._generation
         ):
@@ -921,13 +984,13 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             self._thumbnail_subscriptions.pop(delivery.subscription_id, None)
             self._thumbnail_gates.pop(delivery.subscription_id, None)
             self._thumbnail_states[gate.request.asset_id] = (
-                RepresentativeThumbnailState.STALE
+                MediaSampleState.STALE
             )
             self._thumbnail_owner.mark_stale(subscription)
             self._refresh_rows_for_project(self._project)
             return
         result = delivery.result
-        if result.state is RepresentativeThumbnailState.READY:
+        if result.state is MediaSampleState.READY:
             if result.artifact is None:
                 return
             self._thumbnail_artifacts[gate.request.asset_id] = result.artifact
@@ -955,11 +1018,9 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         if (
             state.session_id != scope.session_id
             or state.project_id != scope.project_id
-            or state.project_revision != scope.project_revision
             or project.id != scope.project_id
             or context.session_id != scope.session_id
             or context.source_context_id != scope.source_context_id
-            or context.source_context_revision != scope.source_context_revision
         ):
             return False
         try:
@@ -1080,9 +1141,9 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             if gate is not None:
                 self._thumbnail_artifacts.pop(gate.request.asset_id, None)
                 self._thumbnail_states[gate.request.asset_id] = (
-                    RepresentativeThumbnailState.STALE
+                    MediaSampleState.STALE
                     if stale
-                    else RepresentativeThumbnailState.CANCELLED
+                    else MediaSampleState.CANCELLED
                 )
         for subscription in subscriptions:
             if stale:
@@ -1193,6 +1254,25 @@ def _asset_by_id(project: Project, asset_id: str) -> Asset:
     raise KeyError(asset_id)
 
 
+def _media_facts(asset: Asset) -> tuple[object, ...]:
+    """Media-identity facts that make accepted evidence still reusable.
+
+    A Project edit that leaves these unchanged (a Timeline move, selection or
+    any other non-media change) must not re-observe the Asset, cancel its
+    thumbnail request or rebuild its representative image. Target, expected
+    baseline, confirmed set and Stream/binding facts cover the contract's
+    revocation triggers (Relink, Replace, Reselect, binding and confirmed-set
+    changes).
+    """
+
+    return (
+        asset.semantic_media_target,
+        asset.expected_media_baseline,
+        asset.confirmed_stream_ids,
+        asset.streams,
+    )
+
+
 def _request_for_asset(
     asset: Asset,
     scope: MediaObservationScope,
@@ -1236,7 +1316,7 @@ def _projection_for_asset(
     failure: MediaObservationFailure | None = None,
     cancelled: bool = False,
     checking: bool,
-    thumbnail_state: RepresentativeThumbnailState | None = None,
+    thumbnail_state: MediaSampleState | None = None,
     thumbnail_artifact: RepresentativeThumbnailArtifact | None = None,
 ) -> _MediaPanelAssetProjection:
     target = asset.semantic_media_target
@@ -1550,23 +1630,23 @@ def _placeholder_for(
     asset: Asset,
     status_token: str,
     *,
-    thumbnail_state: RepresentativeThumbnailState | None = None,
+    thumbnail_state: MediaSampleState | None = None,
 ) -> str:
     thumbnail_placeholders = {
-        RepresentativeThumbnailState.LOADING: "checking",
-        RepresentativeThumbnailState.AUDIO_ONLY: "audio",
-        RepresentativeThumbnailState.NO_REPRESENTATIVE_STREAM: (
+        MediaSampleState.LOADING: "checking",
+        MediaSampleState.AUDIO_ONLY: "audio",
+        MediaSampleState.NO_REPRESENTATIVE_STREAM: (
             "no_representative_stream"
         ),
-        RepresentativeThumbnailState.OFFLINE: "offline",
-        RepresentativeThumbnailState.CHANGED: "changed",
-        RepresentativeThumbnailState.UNBOUND: "unbound",
-        RepresentativeThumbnailState.BINDING_MISMATCH: "binding_mismatch",
-        RepresentativeThumbnailState.UNSUPPORTED: "unsupported",
-        RepresentativeThumbnailState.DECODE_FAILURE: "decode_failure",
-        RepresentativeThumbnailState.CANCELLED: "check_cancelled",
-        RepresentativeThumbnailState.STALE: "check_cancelled",
-        RepresentativeThumbnailState.CLOSED: "check_cancelled",
+        MediaSampleState.OFFLINE: "offline",
+        MediaSampleState.CHANGED: "changed",
+        MediaSampleState.UNBOUND: "unbound",
+        MediaSampleState.BINDING_MISMATCH: "binding_mismatch",
+        MediaSampleState.UNSUPPORTED: "unsupported",
+        MediaSampleState.DECODE_FAILURE: "decode_failure",
+        MediaSampleState.CANCELLED: "check_cancelled",
+        MediaSampleState.STALE: "check_cancelled",
+        MediaSampleState.CLOSED: "check_cancelled",
     }
     if thumbnail_state in thumbnail_placeholders:
         return thumbnail_placeholders[thumbnail_state]
@@ -1609,41 +1689,41 @@ def _row_status_text(projection: _MediaPanelAssetProjection) -> str:
 
 
 def _thumbnail_text(
-    state: RepresentativeThumbnailState | None,
+    state: MediaSampleState | None,
 ) -> str:
-    if state is None or state is RepresentativeThumbnailState.READY:
+    if state is None or state is MediaSampleState.READY:
         return ""
     text_by_state = {
-        RepresentativeThumbnailState.LOADING: _tr(
+        MediaSampleState.LOADING: _tr(
             "Loading representative thumbnail"
         ),
-        RepresentativeThumbnailState.AUDIO_ONLY: _tr(
+        MediaSampleState.AUDIO_ONLY: _tr(
             "Audio only; no thumbnail"
         ),
-        RepresentativeThumbnailState.NO_REPRESENTATIVE_STREAM: _tr(
+        MediaSampleState.NO_REPRESENTATIVE_STREAM: _tr(
             "Confirm one representative video stream"
         ),
-        RepresentativeThumbnailState.OFFLINE: _tr(
+        MediaSampleState.OFFLINE: _tr(
             "Thumbnail unavailable offline"
         ),
-        RepresentativeThumbnailState.CHANGED: _tr(
+        MediaSampleState.CHANGED: _tr(
             "Thumbnail invalidated by media change"
         ),
-        RepresentativeThumbnailState.UNBOUND: _tr(
+        MediaSampleState.UNBOUND: _tr(
             "Thumbnail unavailable; stream unbound"
         ),
-        RepresentativeThumbnailState.BINDING_MISMATCH: _tr(
+        MediaSampleState.BINDING_MISMATCH: _tr(
             "Thumbnail invalidated by binding mismatch"
         ),
-        RepresentativeThumbnailState.UNSUPPORTED: _tr("Thumbnail unsupported"),
-        RepresentativeThumbnailState.DECODE_FAILURE: _tr(
+        MediaSampleState.UNSUPPORTED: _tr("Thumbnail unsupported"),
+        MediaSampleState.DECODE_FAILURE: _tr(
             "Thumbnail decode failed"
         ),
-        RepresentativeThumbnailState.CANCELLED: _tr(
+        MediaSampleState.CANCELLED: _tr(
             "Thumbnail request cancelled"
         ),
-        RepresentativeThumbnailState.STALE: _tr("Thumbnail request is stale"),
-        RepresentativeThumbnailState.CLOSED: _tr("Thumbnail request closed"),
+        MediaSampleState.STALE: _tr("Thumbnail request is stale"),
+        MediaSampleState.CLOSED: _tr("Thumbnail request closed"),
     }
     return text_by_state.get(state, _tr("Thumbnail unavailable"))
 
@@ -1653,38 +1733,38 @@ def _thumbnail_state_for_asset(
     status_token: str,
     *,
     observation: AssetMediaObservation | None = None,
-) -> RepresentativeThumbnailState:
+) -> MediaSampleState:
     if status_token in {"offline", "missing"}:
-        return RepresentativeThumbnailState.OFFLINE
+        return MediaSampleState.OFFLINE
     if status_token == "changed":
-        return RepresentativeThumbnailState.CHANGED
+        return MediaSampleState.CHANGED
     if status_token == "unbound":
-        return RepresentativeThumbnailState.UNBOUND
+        return MediaSampleState.UNBOUND
     if status_token == "binding_mismatch":
-        return RepresentativeThumbnailState.BINDING_MISMATCH
+        return MediaSampleState.BINDING_MISMATCH
     if status_token == "decode_failure":
-        return RepresentativeThumbnailState.DECODE_FAILURE
+        return MediaSampleState.DECODE_FAILURE
     if status_token in {"unsupported", "observation_failed"}:
-        return RepresentativeThumbnailState.UNSUPPORTED
+        return MediaSampleState.UNSUPPORTED
     if status_token == "check_cancelled":
-        return RepresentativeThumbnailState.CANCELLED
+        return MediaSampleState.CANCELLED
     video_streams = tuple(
         stream for stream in asset.streams if isinstance(stream, VideoStream)
     )
     confirmed_videos = _confirmed_video_streams(asset)
     if not video_streams:
-        return RepresentativeThumbnailState.AUDIO_ONLY
+        return MediaSampleState.AUDIO_ONLY
     if len(confirmed_videos) != 1:
-        return RepresentativeThumbnailState.NO_REPRESENTATIVE_STREAM
+        return MediaSampleState.NO_REPRESENTATIVE_STREAM
     stream = confirmed_videos[0]
     if stream.binding is None:
-        return RepresentativeThumbnailState.UNBOUND
+        return MediaSampleState.UNBOUND
     if (
         isinstance(observation, AssetObservedMedia)
         and not _thumbnail_stream_matches_observation(stream, observation)
     ):
-        return RepresentativeThumbnailState.BINDING_MISMATCH
-    return RepresentativeThumbnailState.LOADING
+        return MediaSampleState.BINDING_MISMATCH
+    return MediaSampleState.LOADING
 
 
 def _confirmed_video_streams(asset: Asset) -> tuple[VideoStream, ...]:
