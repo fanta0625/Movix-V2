@@ -867,6 +867,10 @@ class InsertCommandPayload:
     video_stream_id: str | None = None
     audio_track_id: str | None = None
     audio_stream_id: str | None = None
+    # ``TE-REQ-126``: a magnetic main-Track Media Panel drop creates its Audio
+    # companion Track together with the Clips in the same transaction. Empty for
+    # every Source Monitor Insert request.
+    new_tracks: tuple[MediaDropNewTrack, ...] = ()
 
     def __post_init__(self) -> None:
         _identity(self.asset_id, "asset_id")
@@ -903,6 +907,26 @@ class InsertCommandPayload:
         if self.audio_track_id is not None:
             _identity(self.audio_track_id, "audio_track_id")
             _identity(self.audio_stream_id, "audio_stream_id")
+
+        if not isinstance(self.new_tracks, tuple):
+            raise TypeError("new_tracks must be a tuple")
+        created_ids: set[str] = set()
+        for track in self.new_tracks:
+            if not isinstance(track, MediaDropNewTrack):
+                raise TypeError("new_tracks must contain MediaDropNewTrack values")
+            if track.track_id in created_ids:
+                raise ValueError("new_tracks must not repeat a Track id")
+            created_ids.add(track.track_id)
+            target = (
+                self.video_track_id
+                if track.kind is TrackKind.VIDEO
+                else self.audio_track_id
+            )
+            if target != track.track_id:
+                raise ValueError(
+                    "a created Track must be the payload's target for its "
+                    "component"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -4125,6 +4149,7 @@ class WorkspaceCommandRouter:
                 video_stream_id=payload.video_stream_id,
                 audio_track_id=payload.audio_track_id,
                 audio_stream_id=payload.audio_stream_id,
+                new_tracks=payload.new_tracks,
                 expected=expected,
             )
             return self._project_edit_result(origin, result)

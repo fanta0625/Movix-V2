@@ -1330,18 +1330,19 @@ def _add_track_placement_prefix(
 ) -> tuple[AddTrackEdit, ...] | None:
     """Return the leading ``AddTrackEdit`` ops of one composite placement.
 
-    ``TE-REQ-052A`` empty-Timeline direct placement must create the required
-    Tracks and place the Clips in one transaction. The generic request rule
-    keeps Track structure edits alone, so this narrows the accepted composite
-    to ``AddTrackEdit*`` followed by exactly one ``PlaceClipsEdit``; the builder
-    then emits both a Track-structure change and a graph change in one entry.
-    Anything else stays rejected.
+    ``TE-REQ-052A`` empty-Timeline direct placement and ``TE-REQ-126`` linked
+    A/V companion creation must create the required Tracks and place the Clips
+    in one transaction. The generic request rule keeps Track structure edits
+    alone, so this narrows the accepted composite to ``AddTrackEdit*`` followed
+    by exactly one placement operation (``PlaceClipsEdit`` or
+    ``InsertClipsEdit``); the builder then emits both a Track-structure change
+    and a graph change in one entry. Anything else stays rejected.
     """
 
     if len(operations) < 2:
         return None
     prefix = operations[:-1]
-    if not isinstance(operations[-1], PlaceClipsEdit):
+    if not isinstance(operations[-1], (PlaceClipsEdit, InsertClipsEdit)):
         return None
     add_ops = tuple(
         operation
@@ -1505,10 +1506,40 @@ def _build_project_mutation_transaction(
         for clear_track in tuple(working.timeline.tracks):
             clear_editor.remove_track(clear_track.id)
 
+    # ``TE-REQ-124`` cross-Track Move cleanup: a successful Move that takes a
+    # Clip to another Track removes every source Track it emptied in the same
+    # ProjectSession transaction and the same history entry. This is not a
+    # second delete owner: it extends the one Move transaction, follows the
+    # pre-move Track order, and never runs for same-Track moves, non-move
+    # requests or a Track that still holds content. Removing the main video
+    # Track reuses the existing Remove Track identity rule without guessing a
+    # replacement main Track.
+    move_cleanup_candidate: _TargetProject | None = None
+    if track_structure_candidate is None and clear_tracks_candidate is None:
+        move_sources = _move_source_track_ids(
+            candidate,
+            working,
+            request.operations,
+        )
+        empty_sources = tuple(
+            track_id
+            for track_id in move_sources
+            if not working.timeline.get_track(track_id).items
+        )
+        if empty_sources:
+            move_cleanup_candidate = clone_target_project(working)
+            for track_id in empty_sources:
+                _apply_graph_operation(
+                    working,
+                    RemoveTrackEdit(track_id=track_id),
+                )
+
     if track_structure_candidate is not None:
         graph_change = _graph_change(track_structure_candidate, working)
     elif clear_tracks_candidate is not None:
         graph_change = _graph_change(candidate, clear_tracks_candidate)
+    elif move_cleanup_candidate is not None:
+        graph_change = _graph_change(candidate, move_cleanup_candidate)
     elif isinstance(request.operations[0], ReorderTrackEdit):
         graph_change = _track_order_change(candidate, working)
     elif isinstance(request.operations[0], (AddTrackEdit, RemoveTrackEdit)):
@@ -1580,6 +1611,24 @@ def _build_project_mutation_transaction(
         # Undo restores the Tracks and their identity before the Clips.
         structure_change = _track_structure_change(
             clear_tracks_candidate, working
+        )
+        changes = ProjectChangeSet(
+            tuple(
+                change
+                for change in (
+                    graph_change,
+                    main_track_change,
+                    structure_change,
+                )
+                if change is not None
+            )
+        )
+    elif move_cleanup_candidate is not None:
+        # ``TE-REQ-124``: the Move's graph change applies first so the emptied
+        # source Tracks are empty before the structure change removes them, and
+        # Undo restores the Tracks and the main identity before the Clips.
+        structure_change = _track_structure_change(
+            move_cleanup_candidate, working
         )
         changes = ProjectChangeSet(
             tuple(
@@ -2440,6 +2489,60 @@ def _request_deletes_clips(
     return any(
         isinstance(operation, DeleteClipEdit) for operation in operations
     )
+
+
+def _move_source_track_ids(
+    before: _TargetProject,
+    after: _TargetProject,
+    operations: tuple[ProjectEditOperation, ...],
+) -> tuple[EntityId, ...]:
+    """Ordered source Tracks of the Clips one successful Move changed.
+
+    ``TE-REQ-124``: only a request that moves at least one Clip to a different
+    Track participates, so a same-Track Move never clears its own Track. The
+    returned Tracks follow the pre-move order, so several sources that became
+    empty are removed atomically in a stable order.
+    """
+
+    moved_clip_ids: list[EntityId] = []
+    for operation in operations:
+        moves = (
+            operation.moves
+            if isinstance(operation, MoveClipsEdit)
+            else (operation,)
+            if isinstance(operation, MoveClipEdit)
+            else ()
+        )
+        for move in moves:
+            if move.clip_id not in moved_clip_ids:
+                moved_clip_ids.append(move.clip_id)
+    if not moved_clip_ids:
+        return ()
+    cross_track = any(
+        _track_id_for_item(before.timeline, clip_id) is not None
+        and _track_id_for_item(after.timeline, clip_id) is not None
+        and _track_id_for_item(before.timeline, clip_id)
+        != _track_id_for_item(after.timeline, clip_id)
+        for clip_id in moved_clip_ids
+    )
+    if not cross_track:
+        return ()
+    moved = frozenset(moved_clip_ids)
+    return tuple(
+        track.id
+        for track in before.timeline.tracks
+        if any(item.id in moved for item in track.items)
+    )
+
+
+def _track_id_for_item(
+    timeline: _TargetTimeline,
+    item_id: EntityId,
+) -> EntityId | None:
+    for track in timeline.tracks:
+        if any(item.id == item_id for item in track.items):
+            return track.id
+    return None
 
 
 def _timeline_has_clips(timeline: _TargetTimeline) -> bool:

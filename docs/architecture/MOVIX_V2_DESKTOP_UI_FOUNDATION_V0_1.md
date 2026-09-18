@@ -1192,6 +1192,16 @@ UI 只能消费真实 owner 给出的边界，不复制 Project、collision、so
 007H的实施范围，不降低[`TE-REQ-056`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)的长期用户结果，
 也不重新打开006MR1R trim owner。
 
+`SUPERSEDE`（2026-09-29，随 `TE-REQ-056` free drag visual 收口）：007H0 下文针对“当前水平同轨
+body move 的拖动期 collision 连续区间 hard-stop”的 pointer 钳制已由当前 body Move 的 free drag
+visual 取代。基础 body Move（同轨与非主轨之间）的拖动期唯一硬边界是 Timeline `0`；目标轨 collision、
+locked/kind 不兼容与离散空隙在 release candidate 阶段由同一 app final-state 候选与最终
+`MoveClipsEdit`/Core collision owner 判定，不再以 press 时共同合法时间区间钳制整个手势。007H0 保留的
+press-time owner、私有 immutable 冻结、单次提交、cancel/stale/Escape/切标签零副作用与 linked 原子性
+仍然有效；trim 与主轨磁性 Move 的 hard-stop/app-owned boundary 不受本 supersede 影响。本节下面的
+`VERIFIED`/`DEFERRED` 条目与状态矩阵保留为 007H0 形成时的历史证据，不再拥有当前基础 body Move 的
+拖动期 collision 边界。
+
 `SUPERSEDE 007H coverage of current lock and incompatible-track pointer paths WITH current horizontal same-track
 body-move hard-stop; cross-track targeting and track-lock pointer enforcement remain DEFERRED until their real
 owners and production pointer paths exist.`
@@ -2184,9 +2194,9 @@ Undo/Redo，以及移除后的 Media selection / Source Monitor 清理由 `tests
 - 主轨磁性开启时，Media Panel 拖入的 ghost 与提交共享同一 app 规则：适配器只调用 app 注入的
   `magnetic_boundary` 回调（`set_magnetic_snap`），落点吸附最近主轨边界且合法性跳过碰撞（内容将被推动）；
   释放后 `_resume_media_drop` 改派 `EDIT_INSERT`，由既有 `InsertClipsEdit` 原子插入并位移 `sync_locked=True` 轨。
-- 主轨 body Move/换序与跨轨磁性 Move 在拖动期使用 app `magnetic_boundary` 吸附且允许进入被占用槽位（有效目标为主轨时），移出主轨时目标轨按同一 `sync_locked` 规则参与压缩、ghost 使用 `magnetic_move_out_bounds` 的同一压缩后合法区间；释放经 app
+- 主轨 body Move/换序与跨轨磁性 Move 在拖动期使用 app `magnetic_boundary` 吸附且允许进入被占用槽位（有效目标为主轨时），移出主轨时目标轨按同一 `sync_locked` 规则参与压缩；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划求值（不再使用 press-time 单空隙 `magnetic_move_out_bounds` 钳制），精确时间重叠时结构化拒绝而不自动改投；释放经 app
   `plan_magnetic_move` 单事务提交；主轨 Delete 经 `plan_magnetic_delete`；主轨端部 Trim 路由到既有
-  `RippleTrimClipEndEdit`/`RippleTrimClipStartEdit`。适配器不重算主轨边界或位移集合，也不把跨轨手势静默回退为普通精确 move。
+  `RippleTrimClipEndEdit`/`RippleTrimClipStartEdit`。适配器不重算主轨边界或位移集合，也不把跨轨手势静默回退为普通精确 move。非主轨基础 body Move 按 `TE-REQ-056` free drag visual 连续跟随 pointer，仅 Timeline `0` 为拖动期硬边界。
 - 非主轨之间、磁性关闭与普通多轨编辑保持既有行为；locked、linked、collision、stale、取消与跨标签仍原子拒绝且零副作用。
 - 自动证据：`tests/ui/test_qt_main_track_magnetic_semantic.py`（真实轨头菜单/badge、磁性开关、真实 Delete、
   端部 Trim、body 换序、跨轨移入/移出、Media Panel 拖入）与 `tests/app/test_magnetic_main_track.py`；受影响 UI 回归通过。

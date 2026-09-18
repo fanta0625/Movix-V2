@@ -29,6 +29,7 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
+    target_project_from_v04_bytes,
     target_project_to_v04_bytes,
 )
 from movix.editing import ProjectEditRequest, ReplaceProgramSettingsEdit
@@ -198,6 +199,7 @@ def _open(window: object, application: object, path: Path):
         description="rendered tracks to appear",
         observe=timeline.visible_track_count,
     )
+    timeline.use_horizontal_scale_1x()
     return workspace, timeline, _current_session(window)
 
 
@@ -232,7 +234,11 @@ def test_semantic_video_move_cross_track_is_one_transaction(
             observe=lambda: _track_ids(session, "track-v2"),
         )
         after = session.observe()
-        assert _track_ids(session, "track-v1") == ()
+        # ``TE-REQ-124``: the emptied source Track is removed in the same Move
+        # transaction, so the Project no longer holds an empty track-v1.
+        assert all(
+            track.id != "track-v1" for track in after.project.timeline.tracks
+        )
         assert after.editing.history.entry_count == 1
         assert after.editing.history.cursor == 1
         assert after.state.project_revision == before.state.project_revision + 1
@@ -269,7 +275,11 @@ def test_semantic_independent_audio_move_cross_track(
             description="clip-a1 to land on A2",
             observe=lambda: _track_ids(session, "track-a2"),
         )
-        assert _track_ids(session, "track-a1") == ()
+        assert _track_ids(session, "track-a2") == ("clip-a1",)
+        assert all(
+            track.id != "track-a1"
+            for track in session.observe().project.timeline.tracks
+        )
         assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -345,9 +355,12 @@ def test_semantic_multi_selection_shares_delta_and_keeps_other_tracks(
         after = session.observe()
         # Non-primary members keep their original Track and the same relative
         # offsets; only the pointer primary changes Track.
-        assert _track_ids(session, "track-v1") == ()
         assert _track_ids(session, "track-v2") == ("clip-v2",)
         assert _track_ids(session, "track-a1") == ("clip-a1",)
+        assert all(
+            track.id != "track-v1"
+            for track in after.project.timeline.tracks
+        )
         assert after.project.timeline.get_item(
             "clip-v1"
         ).timeline_range.start == Time.seconds(1)
@@ -359,7 +372,7 @@ def test_semantic_multi_selection_shares_delta_and_keeps_other_tracks(
         _dispose(window, qt_application)
 
 
-def test_semantic_illegal_target_keeps_last_legal_projection(
+def test_semantic_hovered_lane_and_commit_candidate_are_separate(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -374,12 +387,16 @@ def test_semantic_illegal_target_keeps_last_legal_projection(
         )
         timeline.press_clip_body("clip-v1")
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v3"))
-        assert timeline.root._last_legal_target_track_id == "track-v3"
-        # An incompatible Audio lane is a discrete illegal target.
+        assert timeline.root._hovered_track_id == "track-v3"
+        assert timeline.root._commit_target_track_id == "track-v3"
+        # An incompatible Audio lane is hovered and rejected, but the hovered
+        # lane never silently falls back to the previous legal lane.
         timeline.move_drag_pointer_to_track(timeline.track_index("track-a2"))
-        assert timeline.root._last_legal_target_track_id == "track-v3"
+        assert timeline.root._hovered_track_id == "track-a2"
+        assert timeline.root._commit_target_track_id is None
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
-        assert timeline.root._last_legal_target_track_id == "track-v2"
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id == "track-v2"
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _track_ids(session, "track-v2") == ("clip-v1", "clip-v2"),
@@ -405,11 +422,17 @@ def test_semantic_negative_time_hard_stops_and_keeps_cross_track(
             qt_application,
             _video_project_file(tmp_path / "negative.movix"),
         )
-        timeline.drag_clip_to_track(
-            "clip-v1",
-            target_track_index=timeline.track_index("track-v2"),
-            delta_pixels=-10_000,
-        )
+        # Leave the pointer on the real editing canvas but request a start
+        # before Timeline 0: the overlay hard-stops at 0 and the same hovered
+        # lane still commits.
+        v2_index = timeline.track_index("track-v2")
+        key = timeline.card_key_for_clip("clip-v1")
+        timeline.press_clip_body("clip-v1")
+        timeline.move_drag_pointer_to_lane_time(v2_index, Time.zero())
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id == "track-v2"
+        assert timeline.drag_overlay_geometry(key).x >= 0
+        timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _track_ids(session, "track-v2") == ("clip-v1",),
             description="clip-v1 to land on V2",
@@ -478,7 +501,7 @@ def test_semantic_noop_undo_redo_and_escape_cancel(
         _dispose(window, qt_application)
 
 
-def test_semantic_locked_target_stays_on_original_without_mutation(
+def test_semantic_locked_target_rejects_without_falling_back(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -500,10 +523,12 @@ def test_semantic_locked_target_stays_on_original_without_mutation(
         entry_count = session.observe().editing.history.entry_count
         timeline.press_clip_body("clip-v1")
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
-        assert timeline.root._last_legal_target_track_id == "track-v1"
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id is None
         timeline.release_drag_pointer()
         assert session.observe().editing.history.entry_count == entry_count
         assert _track_ids(session, "track-v1") == ("clip-v1",)
+        assert _track_ids(session, "track-v2") == ()
     finally:
         _dispose(window, qt_application)
 
@@ -601,5 +626,689 @@ def test_semantic_stale_revision_and_tab_switch_cancel_without_mutation(
         qt_application.processEvents()
         assert second_session.observe().editing.history.entry_count == 0
         assert _track_ids(second_session, "track-a1") == ("clip-a1",)
+    finally:
+        _dispose(window, qt_application)
+
+
+def _lanes_project_file(
+    path: Path,
+    *,
+    v1_clips: tuple[tuple[str, int], ...],
+    v2_clips: tuple[tuple[str, int], ...] = (),
+    v3_clip_start: int | None = None,
+) -> Path:
+    """Build V1..V4 with configurable V1/V2 Clips and an optional V3 collision."""
+
+    project = _base_project("Cross Track Lanes", path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
+    editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
+    editor.add_track(name="V4", kind=TrackKind.VIDEO, track_id="track-v4")
+    for track_id, clips in (("track-v1", v1_clips), ("track-v2", v2_clips)):
+        for clip_id, start in clips:
+            editor.insert_media_clip(
+                track_id=track_id,
+                asset_id="asset-1",
+                stream_id="video-0",
+                at=Time.seconds(start),
+                source_range=TimeRange(Time.zero(), Time.seconds(2)),
+                clip_id=clip_id,
+            )
+    if v3_clip_start is not None:
+        editor.insert_media_clip(
+            track_id="track-v3",
+            asset_id="asset-1",
+            stream_id="video-0",
+            at=Time.seconds(v3_clip_start),
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            clip_id="clip-v3",
+        )
+    return _write(path, project)
+
+
+def _track_id_set(session: object) -> set[str]:
+    return {track.id for track in session.observe().project.timeline.tracks}
+
+
+def test_semantic_free_drag_follows_every_lane_and_rejects_collision(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "lanes.movix",
+                v1_clips=(("clip-a", 1),),
+                v3_clip_start=1,
+            ),
+        )
+        assert workspace is not None
+        key = timeline.card_key_for_clip("clip-a")
+        timeline.press_clip_body("clip-a")
+
+        timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
+        y_v2 = timeline.drag_overlay_geometry(key).y
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id == "track-v2"
+
+        # V3 collides with the frozen projection, so it is not a commit
+        # candidate, but the visual still passes through V3 instead of sticking
+        # to the last legal lane.
+        timeline.move_drag_pointer_to_track(timeline.track_index("track-v3"))
+        y_v3 = timeline.drag_overlay_geometry(key).y
+        assert timeline.root._hovered_track_id == "track-v3"
+        assert timeline.root._commit_target_track_id is None
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == "clip_overlap"
+
+        timeline.move_drag_pointer_to_track(timeline.track_index("track-v4"))
+        y_v4 = timeline.drag_overlay_geometry(key).y
+        assert timeline.root._hovered_track_id == "track-v4"
+        assert timeline.root._commit_target_track_id == "track-v4"
+        assert timeline.root._rejection_visual is None
+
+        assert y_v2 < y_v3 < y_v4
+        assert y_v3 - y_v2 == y_v4 - y_v3
+        # Hovering never mutates the Project, history or dirty state.
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().state.is_dirty is False
+
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _track_ids(session, "track-v4") == ("clip-a",),
+            description="clip-a to land on V4",
+            observe=lambda: _track_ids(session, "track-v4"),
+        )
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_collision_lane_release_has_zero_side_effect(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "collision.movix",
+                v1_clips=(("clip-a", 1),),
+                v3_clip_start=1,
+            ),
+        )
+        before = session.observe()
+        timeline.press_clip_body("clip-a")
+        timeline.move_drag_pointer_to_track(timeline.track_index("track-v3"))
+        assert timeline.root._commit_target_track_id is None
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False,
+            description="drag to finish",
+        )
+        after = session.observe()
+        assert after.editing.history.entry_count == before.editing.history.entry_count
+        assert after.state.project_revision == before.state.project_revision
+        assert after.state.is_dirty == before.state.is_dirty
+        assert _track_ids(session, "track-v1") == ("clip-a",)
+        assert _track_ids(session, "track-v3") == ("clip-v3",)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_emptied_source_track_is_removed_with_the_move(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "cleanup.movix",
+                v1_clips=(("clip-a", 1),),
+            ),
+        )
+        timeline.drag_clip_to_track(
+            "clip-a",
+            target_track_index=timeline.track_index("track-v2"),
+        )
+        workspace.wait_for(
+            lambda: _track_ids(session, "track-v2") == ("clip-a",),
+            description="clip-a to land on V2",
+            observe=lambda: _track_ids(session, "track-v2"),
+        )
+        assert _track_id_set(session) == {
+            "track-v2",
+            "track-v3",
+            "track-v4",
+        }
+        assert _track_ids(session, "track-v3") == ()
+        assert _track_ids(session, "track-v4") == ()
+        assert session.observe().editing.history.entry_count == 1
+
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: _track_ids(session, "track-v1") == ("clip-a",),
+            description="undo restores V1",
+            observe=lambda: _track_ids(session, "track-v1"),
+        )
+        assert _track_id_set(session) == {
+            "track-v1",
+            "track-v2",
+            "track-v3",
+            "track-v4",
+        }
+        assert session.observe().editing.history.entry_count == 1
+
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: "track-v1" not in _track_id_set(session),
+            description="redo removes V1 again",
+            observe=lambda: _track_id_set(session),
+        )
+        assert _track_ids(session, "track-v2") == ("clip-a",)
+
+        # Save/Reopen persists the cleaned source Track and the moved Clip.
+        window._actions["save"].trigger()
+        qt_application.processEvents()
+        persisted = target_project_from_v04_bytes(
+            (tmp_path / "cleanup.movix").read_bytes(),
+            source_context=ProjectDocumentContext(
+                _flavor(),
+                str((tmp_path / "cleanup.movix").resolve()).replace("\\", "/"),
+            ),
+        )
+        assert all(
+            track.id != "track-v1" for track in persisted.timeline.tracks
+        )
+        persisted_v2 = tuple(
+            item.id for item in persisted.timeline.get_track("track-v2").items
+        )
+        assert persisted_v2 == ("clip-a",)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_source_track_with_another_clip_survives_the_move(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "survives.movix",
+                v1_clips=(("clip-a", 1), ("clip-b", 5)),
+            ),
+        )
+        timeline.drag_clip_to_track(
+            "clip-a",
+            target_track_index=timeline.track_index("track-v2"),
+        )
+        workspace.wait_for(
+            lambda: _track_ids(session, "track-v2") == ("clip-a",),
+            description="clip-a to land on V2",
+            observe=lambda: _track_ids(session, "track-v2"),
+        )
+        assert "track-v1" in _track_id_set(session)
+        assert _track_ids(session, "track-v1") == ("clip-b",)
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_middle_clip_free_drag_crosses_neighbours_to_later_gap(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "three-same-track.movix",
+                v1_clips=(("clip-a", 0), ("clip-b", 2), ("clip-c", 4)),
+            ),
+        )
+        assert workspace is not None
+        key = timeline.card_key_for_clip("clip-b")
+        pps = timeline.pixels_per_second()
+        timeline.press_clip_body("clip-b")
+
+        # Cross the right neighbour C; the overlay keeps following the pointer
+        # instead of stopping at the press-time gap boundary (occupied).
+        timeline.move_drag_pointer(dx=pps)
+        x_a = timeline.drag_overlay_geometry(key).x
+        timeline.move_drag_pointer(dx=pps)
+        x_b = timeline.drag_overlay_geometry(key).x
+        assert x_b - x_a == pytest.approx(pps, abs=1.0)
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == "clip_overlap"
+        assert timeline.root._commit_target_track_id is None
+
+        # Continue well past every neighbour to the exact later gap at 8s.
+        timeline.move_drag_pointer(dx=pps * 4)
+        x_c = timeline.drag_overlay_geometry(key).x
+        assert x_c - x_b == pytest.approx(pps * 4, abs=1.0)
+        assert timeline.root._rejection_visual is None
+        assert timeline.root._commit_target_track_id == "track-v1"
+        assert x_a < x_b < x_c
+
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: session.observe()
+            .project.timeline.get_item("clip-b")
+            .timeline_range.start
+            == Time.seconds(8),
+            description="clip-b to land in the later gap at 8s",
+        )
+        assert session.observe().project.timeline.get_item(
+            "clip-b"
+        ).timeline_range.start == Time.seconds(8)
+        assert _track_ids(session, "track-v1") == (
+            "clip-a",
+            "clip-c",
+            "clip-b",
+        )
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_middle_clip_release_over_neighbour_rejects_without_snap(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "overlap-same-track.movix",
+                v1_clips=(("clip-a", 0), ("clip-b", 2), ("clip-c", 4)),
+            ),
+        )
+        before = session.observe()
+        key = timeline.card_key_for_clip("clip-b")
+        pps = timeline.pixels_per_second()
+        timeline.press_clip_body("clip-b")
+
+        # Enter the occupied neighbour range; the exact pointer derived
+        # overlay position is preserved, not clamped to a gap boundary.
+        timeline.move_drag_pointer(dx=pps * 3)
+        overlap_x = timeline.drag_overlay_geometry(key).x
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == "clip_overlap"
+        assert timeline.root._commit_target_track_id is None
+        assert timeline.root._hovered_track_id == "track-v1"
+
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False,
+            description="drag to finish",
+        )
+        after = session.observe()
+        assert after.editing.history.entry_count == before.editing.history.entry_count
+        assert after.state.project_revision == before.state.project_revision
+        assert after.state.is_dirty == before.state.is_dirty
+        assert _track_ids(session, "track-v1") == (
+            "clip-a",
+            "clip-b",
+            "clip-c",
+        )
+        assert after.project.timeline.get_item(
+            "clip-b"
+        ).timeline_range.start == Time.seconds(2)
+        assert overlap_x > timeline.rendered_card_geometry(key)["x"]
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_cross_track_drag_crosses_occupied_ranges_to_distant_gap(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "occupied-ranges.movix",
+                v1_clips=(("clip-src", 0),),
+                v2_clips=(("clip-x", 3), ("clip-y", 7)),
+            ),
+        )
+        key = timeline.card_key_for_clip("clip-src")
+        v2_index = timeline.track_index("track-v2")
+        timeline.press_clip_body("clip-src")
+
+        # The pointer first passes the occupied range [4,6) and then reaches
+        # the distant free gap [11,13); the overlay X/Y stay continuous.
+        timeline.move_drag_pointer_to_lane_time(v2_index, Time.seconds(5))
+        occupied_x = timeline.drag_overlay_geometry(key).x
+        occupied_y = timeline.drag_overlay_geometry(key).y
+        v2 = timeline.rendered_tracks()[v2_index]
+        assert v2.geometry.y <= occupied_y <= v2.geometry.y + v2.geometry.height
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id is None
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == "clip_overlap"
+
+        timeline.move_drag_pointer_to_lane_time(v2_index, Time.seconds(10))
+        distant_x = timeline.drag_overlay_geometry(key).x
+        distant_y = timeline.drag_overlay_geometry(key).y
+        assert distant_x > occupied_x
+        assert distant_y == pytest.approx(occupied_y, abs=1.0)
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id == "track-v2"
+        assert timeline.root._rejection_visual is None
+
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _track_ids(session, "track-v2") == (
+                "clip-x",
+                "clip-y",
+                "clip-src",
+            ),
+            description="clip-src to land in the distant V2 gap",
+        )
+        assert session.observe().project.timeline.get_item(
+            "clip-src"
+        ).timeline_range.start == Time.seconds(9)
+        # The emptied source Track is removed in the same transaction.
+        assert "track-v1" not in _track_id_set(session)
+        assert _track_ids(session, "track-v3") == ()
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_cross_track_release_on_occupied_time_rejects_without_fallback(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "occupied-release.movix",
+                v1_clips=(("clip-src", 0),),
+                v2_clips=(("clip-x", 3),),
+            ),
+        )
+        before = session.observe()
+        v2_index = timeline.track_index("track-v2")
+        timeline.press_clip_body("clip-src")
+        timeline.move_drag_pointer_to_lane_time(v2_index, Time.seconds(4))
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id is None
+
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False,
+            description="drag to finish",
+        )
+        after = session.observe()
+        assert after.editing.history.entry_count == before.editing.history.entry_count
+        assert after.state.project_revision == before.state.project_revision
+        assert _track_ids(session, "track-v1") == ("clip-src",)
+        assert _track_ids(session, "track-v2") == ("clip-x",)
+        assert "track-v3" in _track_id_set(session)
+        assert after.project.timeline.get_item(
+            "clip-src"
+        ).timeline_range.start == Time.zero()
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_cross_track_free_drag_lands_on_empty_track_at_exact_time(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "empty-target.movix",
+                v1_clips=(("clip-src", 0),),
+            ),
+        )
+        v3_index = timeline.track_index("track-v3")
+        timeline.press_clip_body("clip-src")
+        timeline.move_drag_pointer_to_lane_time(v3_index, Time.seconds(8))
+        assert timeline.root._hovered_track_id == "track-v3"
+        assert timeline.root._commit_target_track_id == "track-v3"
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _track_ids(session, "track-v3") == ("clip-src",),
+            description="clip-src to land on the empty V3",
+        )
+        assert session.observe().project.timeline.get_item(
+            "clip-src"
+        ).timeline_range.start == Time.seconds(7)
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_cross_track_free_drag_escape_cancels_without_mutation(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "escape.movix",
+                v1_clips=(("clip-src", 0),),
+                v2_clips=(("clip-x", 3),),
+            ),
+        )
+        v2_index = timeline.track_index("track-v2")
+        timeline.press_clip_body("clip-src")
+        timeline.move_drag_pointer_to_lane_time(v2_index, Time.seconds(6))
+        assert timeline.root._commit_target_track_id == "track-v2"
+        timeline.cancel_drag_with_escape()
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().state.is_dirty is False
+        assert _track_ids(session, "track-v1") == ("clip-src",)
+        assert _track_ids(session, "track-v2") == ("clip-x",)
+        assert timeline.root.has_active_drag is False
+        assert timeline.drag_overlay_visual_keys() == ()
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_free_drag_release_outside_lane_rejects_without_mutation(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "outside-lane.movix",
+                v1_clips=(("clip-src", 0),),
+                v2_clips=(("clip-x", 3),),
+            ),
+        )
+        v2_index = timeline.track_index("track-v2")
+        from PySide6.QtCore import QPointF
+
+        quick_view = timeline.quick_view
+        outside_points = (
+            (
+                "ruler",
+                lambda: timeline.ruler_window_point(Time.seconds(4)),
+            ),
+            (
+                "gutter",
+                lambda: timeline.gutter_window_point(v2_index),
+            ),
+            (
+                "outside-window",
+                lambda: QPointF(
+                    float(quick_view.width()) + 40.0,
+                    float(quick_view.height()) + 40.0,
+                ),
+            ),
+        )
+        for name, factory in outside_points:
+            key = timeline.card_key_for_clip("clip-src")
+            timeline.press_clip_body("clip-src")
+            timeline.move_drag_pointer_to_lane_time(
+                v2_index,
+                Time.seconds(7),
+            )
+            assert timeline.root._hovered_track_id == "track-v2", name
+            assert timeline.root._commit_target_track_id == "track-v2", name
+
+            # Leave the real editing lanes without releasing: the free drag
+            # visual keeps following, but there is no target and no candidate.
+            timeline.move_drag_pointer_to_window_point(factory())
+            assert timeline.root._hovered_track_id is None, name
+            assert timeline.root._commit_target_track_id is None, name
+            assert timeline.root._rejection_visual is None, name
+            assert timeline.drag_overlay_visual_keys() == (key,), name
+
+            timeline.release_drag_pointer()
+            workspace.wait_for(
+                lambda: timeline.root.has_active_drag is False,
+                description=f"{name} release to finish",
+            )
+            assert session.observe().editing.history.entry_count == 0, name
+            assert session.observe().state.is_dirty is False, name
+            assert _track_ids(session, "track-v1") == ("clip-src",), name
+            assert _track_ids(session, "track-v2") == ("clip-x",), name
+            assert _track_ids(session, "track-v3") == (), name
+            assert _track_ids(session, "track-v4") == (), name
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_free_drag_reentering_legal_lane_commits_at_exact_time(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _lanes_project_file(
+                tmp_path / "reenter-lane.movix",
+                v1_clips=(("clip-src", 0),),
+                v2_clips=(("clip-x", 3),),
+            ),
+        )
+        v2_index = timeline.track_index("track-v2")
+        timeline.press_clip_body("clip-src")
+
+        # Leave the lanes, then re-enter a legal lane and commit normally.
+        timeline.move_drag_pointer_to_window_point(
+            timeline.ruler_window_point(Time.seconds(4))
+        )
+        assert timeline.root._hovered_track_id is None
+        assert timeline.root._commit_target_track_id is None
+
+        timeline.move_drag_pointer_to_lane_time(v2_index, Time.seconds(7))
+        assert timeline.root._hovered_track_id == "track-v2"
+        assert timeline.root._commit_target_track_id == "track-v2"
+        assert timeline.root._rejection_visual is None
+
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _track_ids(session, "track-v2") == (
+                "clip-x",
+                "clip-src",
+            ),
+            description="clip-src to commit after re-entering V2",
+        )
+        assert session.observe().project.timeline.get_item(
+            "clip-src"
+        ).timeline_range.start == Time.seconds(6)
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_free_drag_release_on_blank_canvas_rejects_without_mutation(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _video_project_file(tmp_path / "blank-canvas.movix"),
+        )
+        timeline.press_clip_body("clip-v1")
+        timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
+        assert timeline.root._commit_target_track_id == "track-v2"
+
+        # Blank editing canvas below the whole Track stack is not a drop lane.
+        timeline.move_drag_pointer_to_window_point(
+            timeline.new_track_canvas_window_point(Time.seconds(4))
+        )
+        assert timeline.root._hovered_track_id is None
+        assert timeline.root._commit_target_track_id is None
+
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False,
+            description="blank-canvas release to finish",
+        )
+        assert session.observe().editing.history.entry_count == 0
+        assert session.observe().state.is_dirty is False
+        assert _track_ids(session, "track-v1") == ("clip-v1",)
+        assert _track_ids(session, "track-v2") == ()
     finally:
         _dispose(window, qt_application)

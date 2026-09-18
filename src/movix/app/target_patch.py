@@ -160,13 +160,21 @@ class SourcePatch:
 
 @dataclass(frozen=True, slots=True)
 class TargetTrackView:
-    """Immutable Timeline-local view of one selectable target track."""
+    """Immutable Timeline-local view of one selectable target track.
+
+    ``linked_audio_track_ids`` is only meaningful for a Video Track: it lists the
+    distinct Audio Track ids that host the audio companions of the real linked
+    Clips on that Video Track. It is a pure-value projection of the Core
+    ``AVClipLink`` relation, computed once by ``target_track_views``; consumers
+    never re-scan Clips or guess a pairing from track order or position.
+    """
 
     track_id: str
     kind: TrackKind
     ordinal: int
     locked: bool
     name: str = ""
+    linked_audio_track_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _opaque_id(self.track_id, "track_id")
@@ -182,6 +190,60 @@ class TargetTrackView:
             raise TypeError("locked must be a bool")
         if not isinstance(self.name, str):
             raise TypeError("name must be a string")
+        _track_ids(self.linked_audio_track_ids, "linked_audio_track_ids")
+        if self.kind is not TrackKind.VIDEO and self.linked_audio_track_ids:
+            raise ValueError(
+                "only a Video Track carries linked audio companion track ids"
+            )
+
+
+def target_track_views(project: Project) -> tuple[TargetTrackView, ...]:
+    """Project the live Timeline into immutable target Track views.
+
+    This is the single owner of the Track projection and of the pure-value
+    linked-companion projection it carries (``TE-REQ-125``): for every Video
+    Track it records the distinct Audio Tracks that hold the audio companions of
+    that Track's real ``AVClipLink`` members. Qt and the placement ghost consume
+    this projection instead of scanning Clips, so no view layer decides an A/V
+    pairing.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    timeline = project.timeline
+    clip_track: dict[str, str] = {}
+    for track in timeline.tracks:
+        for item in track.items:
+            clip_track[item.id] = track.id
+    companions: dict[str, list[str]] = {}
+    for link in timeline.av_clip_links:
+        video_track_id = clip_track.get(link.video_clip_id)
+        audio_track_id = clip_track.get(link.audio_clip_id)
+        if video_track_id is None or audio_track_id is None:
+            continue
+        known = companions.setdefault(video_track_id, [])
+        if audio_track_id not in known:
+            known.append(audio_track_id)
+    views: list[TargetTrackView] = []
+    for ordinal, track in enumerate(timeline.tracks):
+        if track.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
+            continue
+        linked = (
+            tuple(companions.get(track.id, ()))
+            if track.kind is TrackKind.VIDEO
+            else ()
+        )
+        views.append(
+            TargetTrackView(
+                track_id=track.id,
+                kind=track.kind,
+                ordinal=ordinal,
+                locked=track.locked,
+                name=track.name,
+                linked_audio_track_ids=linked,
+            )
+        )
+    return tuple(views)
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,6 +500,44 @@ class TargetPatchBlocker:
             message=message,
             recovery=recovery,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class VideoLaneCompanion:
+    """Resolved Audio companion for one Video Track drop lane.
+
+    ``TE-REQ-125``: one entry per Video Track. ``blocker`` is set when the lane cannot be
+    placed under the frozen drag identity (an explicit Audio patch target that
+    is missing or locked, or a unique linked audio companion that is locked);
+    ``companion_track_id`` is the existing Audio Track the pair reuses; and
+    ``creates_companion`` means the placement creates one new Audio companion
+    Track in the same transaction. A companion is never guessed from track
+    order, name, adjacency or history.
+    """
+
+    video_track_id: str
+    blocker: TargetPatchBlockerCode | None = None
+    companion_track_id: str | None = None
+    creates_companion: bool = False
+
+    def __post_init__(self) -> None:
+        _opaque_id(self.video_track_id, "video_track_id")
+        if self.blocker is not None and not isinstance(
+            self.blocker, TargetPatchBlockerCode
+        ):
+            raise TypeError("blocker must be a TargetPatchBlockerCode or None")
+        if self.companion_track_id is not None:
+            _opaque_id(self.companion_track_id, "companion_track_id")
+        if not isinstance(self.creates_companion, bool):
+            raise TypeError("creates_companion must be a bool")
+        if self.blocker is not None and (
+            self.companion_track_id is not None or self.creates_companion
+        ):
+            raise ValueError("a blocked Video lane resolves no companion")
+        if self.creates_companion and self.companion_track_id is not None:
+            raise ValueError(
+                "a created companion is not an existing companion Track"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -920,6 +1020,98 @@ class TargetPatchSession:
 
         return None
 
+    def video_lane_companion(
+        self,
+        *,
+        asset_id: str,
+        video_track: TargetTrackView,
+        tracks: Iterable[TargetTrackView],
+    ) -> VideoLaneCompanion:
+        """Resolve the Audio companion for a drop on one existing Video Track.
+
+        ``TE-REQ-125``: three-tier priority for a Media Panel drop whose
+        directly placed component is Video:
+
+        1. An enabled Audio source patch the user declared through the patch UI
+           (``patch_target_is_explicit``) is respected exactly. A missing,
+           wrong-kind or locked explicit target rejects the lane; it never
+           changes to another Track and never creates one.
+        2. Otherwise the real ``AVClipLink`` relation of the hovered Video Track
+           decides: when every linked member's audio companion lives on exactly
+           one Audio Track, that Track is reused. Unlinked or video-only Clips
+           never invalidate a unique linked relation, and the pairing is never
+           guessed from ordinal, name, adjacency or history. A locked unique
+           companion rejects the lane instead of creating a new one.
+        3. Otherwise no unique companion exists (no linked Clip, an empty Video
+           Track, or companions scattered across several Audio Tracks), so the
+           placement creates one new Audio companion Track in the same
+           transaction.
+        """
+
+        _opaque_id(asset_id, "asset_id")
+        if not isinstance(video_track, TargetTrackView):
+            raise TypeError("video_track must be a TargetTrackView")
+        track_views = tuple(tracks)
+        patch = self.patch(asset_id, PatchComponent.AUDIO)
+        if (
+            patch is not None
+            and patch.enabled
+            and patch.target_track_id is not None
+            and self.patch_target_is_explicit(asset_id, PatchComponent.AUDIO)
+        ):
+            target = next(
+                (
+                    item
+                    for item in track_views
+                    if item.track_id == patch.target_track_id
+                ),
+                None,
+            )
+            if target is None or target.kind is not TrackKind.AUDIO:
+                return VideoLaneCompanion(
+                    video_track_id=video_track.track_id,
+                    blocker=TargetPatchBlockerCode.TARGET_NOT_FOUND,
+                )
+            if target.locked:
+                return VideoLaneCompanion(
+                    video_track_id=video_track.track_id,
+                    blocker=TargetPatchBlockerCode.TARGET_LOCKED,
+                )
+            return VideoLaneCompanion(
+                video_track_id=video_track.track_id,
+                companion_track_id=target.track_id,
+            )
+
+        linked_ids = video_track.linked_audio_track_ids
+        if len(linked_ids) == 1:
+            companion = next(
+                (
+                    item
+                    for item in track_views
+                    if item.track_id == linked_ids[0]
+                ),
+                None,
+            )
+            if companion is None or companion.kind is not TrackKind.AUDIO:
+                return VideoLaneCompanion(
+                    video_track_id=video_track.track_id,
+                    blocker=TargetPatchBlockerCode.TARGET_NOT_FOUND,
+                )
+            if companion.locked:
+                return VideoLaneCompanion(
+                    video_track_id=video_track.track_id,
+                    blocker=TargetPatchBlockerCode.TARGET_LOCKED,
+                )
+            return VideoLaneCompanion(
+                video_track_id=video_track.track_id,
+                companion_track_id=companion.track_id,
+            )
+
+        return VideoLaneCompanion(
+            video_track_id=video_track.track_id,
+            creates_companion=True,
+        )
+
     def _patch_blockers(
         self,
         patch: SourcePatch,
@@ -1358,18 +1550,50 @@ def resolve_media_drop_plan(
             )
 
     companion_target_id: str | None = None
+    companion_new_track: MediaDropNewTrack | None = None
     if companion is not None:
-        compatible = tuple(
-            item for item in track_views if item.kind is companion.component.track_kind
-        )
-        if not compatible:
-            add(TargetPatchBlockerCode.NO_COMPATIBLE_TARGET, companion.component)
-        else:
-            companion_target_id = session.default_target_for(
-                companion.component, compatible
+        if (
+            primary is not None
+            and primary.component is PatchComponent.VIDEO
+            and drop_track is not None
+            and drop_track.kind is TrackKind.VIDEO
+        ):
+            # The directly placed Video keeps the mouse-resolved existing Video
+            # Track; its Audio companion follows the single three-tier rule
+            # owned by ``TargetPatchSession.video_lane_companion`` (explicit
+            # patch target, unique real link, otherwise a new companion Track).
+            resolution = session.video_lane_companion(
+                asset_id=asset_id,
+                video_track=drop_track,
+                tracks=track_views,
             )
-            if companion_target_id is None:
-                add(TargetPatchBlockerCode.PATCH_TARGET_MISSING, companion.component)
+            if resolution.blocker is not None:
+                add(resolution.blocker, companion.component)
+            elif resolution.creates_companion:
+                companion_target_id = str(uuid4())
+                companion_new_track = MediaDropNewTrack(
+                    track_id=companion_target_id,
+                    kind=TrackKind.AUDIO,
+                )
+            else:
+                companion_target_id = resolution.companion_track_id
+        else:
+            # ``TE-REQ-114``: a linked Asset dropped directly on an existing
+            # Audio Track keeps the previous companion contract and still
+            # requires a unique compatible Video target.
+            compatible = tuple(
+                item
+                for item in track_views
+                if item.kind is companion.component.track_kind
+            )
+            if not compatible:
+                add(TargetPatchBlockerCode.NO_COMPATIBLE_TARGET, companion.component)
+            else:
+                companion_target_id = session.default_target_for(
+                    companion.component, compatible
+                )
+                if companion_target_id is None:
+                    add(TargetPatchBlockerCode.PATCH_TARGET_MISSING, companion.component)
     elif create_tracks:
         # The new-Track canvas reuses an enabled Audio patch target when the
         # user declared one; otherwise the pair gets a new companion Track.
@@ -1470,6 +1694,11 @@ def resolve_media_drop_plan(
         video_stream_id=video_stream_id,
         audio_track_id=audio_track_id,
         audio_stream_id=audio_stream_id,
+        new_tracks=(
+            ()
+            if companion_new_track is None
+            else (companion_new_track,)
+        ),
     )
     return MediaDropEvaluation(asset_id=asset_id, plan=plan, blockers=())
 
@@ -1501,16 +1730,22 @@ class MediaDragIdentity:
     effective_range: TimeRange | None = None
     drop_blocker: TargetPatchBlockerCode | None = None
     # Structured reason a drop on an existing lane of that kind could not be
-    # placed, or ``None`` when that lane kind is placeable. ``None`` for both
-    # means the app has not projected the current Track set yet. The multi-Track
-    # ghost consumes these per-lane blockers so switching the vertical target
-    # can never preview a result the app would reject (``TE-REQ-046``).
+    # placed, or ``None`` when that lane kind is placeable. ``video_lane_blocker``
+    # covers only blockers shared by every Video Track (participation, range);
+    # the per-Track companion resolution is in ``video_lane_companions``.
+    # ``None`` for both means the app has not projected the current Track set
+    # yet. The multi-Track ghost consumes these projections so switching the
+    # vertical target can never preview a result the app would reject
+    # (``TE-REQ-046``).
     video_lane_blocker: TargetPatchBlockerCode | None = None
     audio_lane_blocker: TargetPatchBlockerCode | None = None
-    # The exact companion Track the app would resolve for each direct lane,
-    # or ``None`` when no companion participates on that lane. The ghost uses
-    # it to preview a companion collision without re-deriving target rules.
-    video_lane_companion_track_id: str | None = None
+    # The exact Audio companion the app resolves for each Video Track, or the
+    # structured reason that Track's lane cannot be placed, or
+    # ``creates_companion`` when the drop creates a new Audio companion Track.
+    # The ghost consumes it per hovered Track without re-deriving the rule.
+    video_lane_companions: tuple[VideoLaneCompanion, ...] = ()
+    # The exact companion Track the app would resolve for the direct Audio lane,
+    # or ``None`` when no companion participates on that lane.
     audio_lane_companion_track_id: str | None = None
     # Whether the complete ``project.timeline.tracks`` is empty; the empty-canvas
     # ghost only accepts a drop when the app proves this, never from a filtered
@@ -1542,8 +1777,18 @@ class MediaDragIdentity:
             value = getattr(self, name)
             if value is not None and not isinstance(value, TargetPatchBlockerCode):
                 raise TypeError(f"{name} must be a TargetPatchBlockerCode or None")
+        if not isinstance(self.video_lane_companions, tuple):
+            raise TypeError("video_lane_companions must be a tuple")
+        companion_lane_ids: set[str] = set()
+        for lane in self.video_lane_companions:
+            if not isinstance(lane, VideoLaneCompanion):
+                raise TypeError(
+                    "video_lane_companions must contain VideoLaneCompanion values"
+                )
+            if lane.video_track_id in companion_lane_ids:
+                raise ValueError("video_lane_companions must not repeat a Track")
+            companion_lane_ids.add(lane.video_track_id)
         for name in (
-            "video_lane_companion_track_id",
             "audio_lane_companion_track_id",
             "new_track_companion_track_id",
         ):
@@ -1587,78 +1832,98 @@ def _drop_lane_projection(
     participant_blockers: tuple[TargetPatchBlocker, ...],
     effective_range: TimeRange | None,
     session: TargetPatchSession,
+    asset_id: str,
     track_views: tuple[TargetTrackView, ...],
 ) -> tuple[
-    tuple[TargetPatchBlockerCode | None, str | None],
-    tuple[TargetPatchBlockerCode | None, str | None],
+    TargetPatchBlockerCode | None,
+    tuple[VideoLaneCompanion, ...],
+    TargetPatchBlockerCode | None,
+    str | None,
 ]:
-    """Per-lane blocker and companion target shared by ghost and resolver.
+    """Lane blockers and companion targets shared by ghost and resolver.
 
     ``resolve_media_drop_plan`` rejects a drop for reasons that depend on the
-    lane kind: which component is directly placed, whether the linked companion
-    has a unique target, whether every participant is provable and whether the
-    effective range exists. The multi-Track ghost consumes the same decision so
-    a vertical target switch can never preview a placement the app would
-    reject, and it also receives the exact companion Track the app would use so
-    it can preview a companion collision. Locked and collision stay per-Track
+    lane kind: which component is directly placed, how the companion target
+    resolves, whether every participant is provable and whether the effective
+    range exists. The multi-Track ghost consumes the same decision so a
+    vertical target switch can never preview a placement the app would reject,
+    and it also receives the exact companion Track (or the new-companion flag)
+    so it can preview a companion collision. Locked and collision stay per-Track
     and are resolved by the caller against the hovered and companion Tracks.
 
-    Returns ``((video_lane_blocker, video_companion_track_id),
-    (audio_lane_blocker, audio_companion_track_id))``. A ``None`` blocker means
-    that lane kind is placeable under the projected participation and Track
-    set; a ``None`` companion id means no companion participates on that lane.
+    A Video lane's companion resolution depends on which Video Track the pointer
+    hovers, so it is returned per Track through ``VideoLaneCompanion``. The
+    Audio lane keeps the previous single-companion contract
+    (``TE-REQ-114``): a linked Asset dropped directly on an Audio Track still
+    needs one unique compatible Video target or the lane reports
+    ``patch_target_missing``.
+
+    Returns ``(video_lane_blocker, video_lane_companions, audio_lane_blocker,
+    audio_companion_track_id)``. A ``None`` blocker means that lane kind is
+    placeable under the projected participation and Track set.
     """
 
     if participant_blockers:
         shared = participant_blockers[0].code
-        return (shared, None), (shared, None)
+        return shared, (), shared, None
     participating = {item.component for item in participants}
-    resolved: dict[
-        PatchComponent, tuple[TargetPatchBlockerCode | None, str | None]
-    ] = {}
-    for component in (PatchComponent.VIDEO, PatchComponent.AUDIO):
-        if component not in participating:
-            # The directly placed component for this lane does not participate.
-            resolved[component] = (
-                TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE,
-                None,
-            )
-            continue
-        companion = (
-            PatchComponent.AUDIO
-            if component is PatchComponent.VIDEO
-            else PatchComponent.VIDEO
+    video_participates = PatchComponent.VIDEO in participating
+    audio_participates = PatchComponent.AUDIO in participating
+
+    if not video_participates:
+        video_lane_blocker: TargetPatchBlockerCode | None = (
+            TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
         )
-        companion_track_id: str | None = None
-        if companion in participating:
-            compatible = tuple(
-                item
-                for item in track_views
-                if item.kind is companion.track_kind
-            )
-            if not compatible:
-                resolved[component] = (
-                    TargetPatchBlockerCode.NO_COMPATIBLE_TARGET,
-                    None,
+        video_lane_companions: tuple[VideoLaneCompanion, ...] = ()
+    elif effective_range is None:
+        video_lane_blocker = TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+        video_lane_companions = ()
+    else:
+        video_lane_blocker = None
+        video_lane_companions = (
+            tuple(
+                session.video_lane_companion(
+                    asset_id=asset_id,
+                    video_track=view,
+                    tracks=track_views,
                 )
-                continue
-            companion_track_id = session.default_target_for(
-                companion, compatible
+                for view in track_views
+                if view.kind is TrackKind.VIDEO
             )
-            if companion_track_id is None:
-                resolved[component] = (
-                    TargetPatchBlockerCode.PATCH_TARGET_MISSING,
-                    None,
-                )
-                continue
-        if effective_range is None:
-            resolved[component] = (
-                TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE,
-                None,
+            if audio_participates
+            else ()
+        )
+
+    audio_lane_blocker: TargetPatchBlockerCode | None
+    audio_companion_track_id: str | None = None
+    if not audio_participates:
+        audio_lane_blocker = TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
+    elif effective_range is None:
+        audio_lane_blocker = TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+    elif not video_participates:
+        # Audio-only: the directly placed Audio has no companion.
+        audio_lane_blocker = None
+    else:
+        compatible = tuple(
+            item for item in track_views if item.kind is TrackKind.VIDEO
+        )
+        if not compatible:
+            audio_lane_blocker = TargetPatchBlockerCode.NO_COMPATIBLE_TARGET
+        else:
+            audio_companion_track_id = session.default_target_for(
+                PatchComponent.VIDEO, compatible
             )
-            continue
-        resolved[component] = (None, companion_track_id)
-    return resolved[PatchComponent.VIDEO], resolved[PatchComponent.AUDIO]
+            audio_lane_blocker = (
+                None
+                if audio_companion_track_id is not None
+                else TargetPatchBlockerCode.PATCH_TARGET_MISSING
+            )
+    return (
+        video_lane_blocker,
+        video_lane_companions,
+        audio_lane_blocker,
+        audio_companion_track_id,
+    )
 
 
 def media_drag_identity(
@@ -1725,15 +1990,23 @@ def media_drag_identity(
         )
         track_views = None if tracks is None else tuple(tracks)
         if track_views is None:
-            video_lane = (None, None)
-            audio_lane = (None, None)
+            video_lane_blocker = None
+            video_lane_companions: tuple[VideoLaneCompanion, ...] = ()
+            audio_lane_blocker = None
+            audio_companion_track_id = None
             new_track = (None, None)
         else:
-            video_lane, audio_lane = _drop_lane_projection(
+            (
+                video_lane_blocker,
+                video_lane_companions,
+                audio_lane_blocker,
+                audio_companion_track_id,
+            ) = _drop_lane_projection(
                 participants=participants,
                 participant_blockers=participant_blockers,
                 effective_range=effective_range,
                 session=session,
+                asset_id=asset.id,
                 track_views=track_views,
             )
             new_track = _new_track_projection(
@@ -1744,8 +2017,6 @@ def media_drag_identity(
                 asset_id=asset.id,
                 track_views=track_views,
             )
-        video_lane_blocker, video_companion_track_id = video_lane
-        audio_lane_blocker, audio_companion_track_id = audio_lane
         new_track_blocker, new_track_companion_track_id = new_track
         return MediaDragIdentity(
             tab_id=tab_id,
@@ -1764,7 +2035,7 @@ def media_drag_identity(
             drop_blocker=drop_blocker,
             video_lane_blocker=video_lane_blocker,
             audio_lane_blocker=audio_lane_blocker,
-            video_lane_companion_track_id=video_companion_track_id,
+            video_lane_companions=video_lane_companions,
             audio_lane_companion_track_id=audio_companion_track_id,
             timeline_empty=not project.timeline.tracks,
             new_track_blocker=new_track_blocker,
@@ -1828,6 +2099,8 @@ __all__ = [
     "TargetPatchSession",
     "TargetTrackView",
     "TrackTargetState",
+    "VideoLaneCompanion",
     "media_drag_identity",
     "resolve_media_drop_plan",
+    "target_track_views",
 ]

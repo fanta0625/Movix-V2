@@ -11,6 +11,8 @@ from movix.core import (
     FrameRate,
     MarkerColor,
     MediaClip,
+    Project,
+    TextClip,
     Time,
     TimeRange,
     Timeline,
@@ -71,6 +73,7 @@ from movix.ui import (
 )
 from movix.ui.viewmodel import TimelineViewModel
 
+from .magnetic import MagneticPlanRejection, plan_magnetic_move
 from .project_session import ProjectSession, ProjectSessionObservation
 from .target_patch import MediaDropNewTrack
 
@@ -201,11 +204,31 @@ class _TimelineBatchMoveMember:
 
 @dataclass(frozen=True, slots=True)
 class _TimelineBatchMoveTarget:
-    """One legal primary target Track frozen at pointer press."""
+    """One kind-compatible, unlocked primary target Track frozen at press.
+
+    ``TE-REQ-056`` free drag visual: the press freezes *which* Tracks the
+    gesture may target, not a single contiguous free gap. The exact drop time
+    on the hovered Track is decided at release against the same final-state
+    collision owner the commit uses, so one press-time gap can never limit the
+    whole gesture.
+    """
 
     track_id: EntityId
-    start_min: Time
-    start_max: Time | None
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineBatchMoveCandidate:
+    """One exact release-time Move candidate and its structured blocker.
+
+    ``operation`` is the same ``MoveClipsEdit`` the release would submit, built
+    from the frozen members and the exact pointer time; it is ``None`` only when
+    an app planner already reported a typed rejection. ``blocker`` is the
+    structured cause code (``clip_overlap``, ``track_type_mismatch``,
+    ``track_locked``, ...) or ``None`` when the final state is legal.
+    """
+
+    operation: MoveClipsEdit | None
+    blocker: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,27 +251,6 @@ class _TimelineBatchMovePlan:
             for target in self.targets
         ):
             raise ValueError("plan targets must include the primary Track")
-
-    @property
-    def original_bounds(self) -> _TimelineMoveBounds:
-        for target in self.targets:
-            if target.track_id == self.primary_track_id:
-                return _TimelineMoveBounds(
-                    clip_id=self.primary_clip_id,
-                    start_min=target.start_min,
-                    start_max=target.start_max,
-                )
-        raise RuntimeError("batch move plan is missing its primary Track")
-
-    def bounds_for(self, track_id: EntityId) -> _TimelineMoveBounds | None:
-        for target in self.targets:
-            if target.track_id == track_id:
-                return _TimelineMoveBounds(
-                    clip_id=self.primary_clip_id,
-                    start_min=target.start_min,
-                    start_max=target.start_max,
-                )
-        return None
 
 
 class TimelineEditCoordinator:
@@ -436,15 +438,14 @@ class TimelineEditCoordinator:
         selected_clip_ids: tuple[EntityId, ...],
         *,
         expected: ProjectEditVersion,
-        magnetic_main_track_id: EntityId | None = None,
     ) -> _TimelineBatchMovePlan | None:
-        """Freeze the exact selection batch and its legal primary targets.
+        """Freeze the exact selection batch and its compatible target Tracks.
 
-        ``magnetic_main_track_id`` (when the per-tab magnetic toggle is on) adds
-        the main video Track as a permissive target even when it has no free
-        gap: a magnetic move into the main Track inserts at the nearest
-        boundary and pushes downstream content, so the exact-move bounds do not
-        apply to that lane.
+        ``TE-REQ-056``: the press freezes the selection closure and which
+        kind-compatible, unlocked Tracks the gesture may target. It does not
+        freeze a single contiguous free gap; the exact drop time on the hovered
+        Track is decided at release by
+        :meth:`_batch_move_candidate_at`.
         """
 
         observation = self.observe()
@@ -494,7 +495,6 @@ class TimelineEditCoordinator:
                     duration=item.timeline_range.duration,
                 )
             )
-        batch_ids = set(member_ids)
         source_locked = any(
             timeline.get_track(member.track_id).locked for member in members
         )
@@ -503,43 +503,11 @@ class TimelineEditCoordinator:
         for candidate in timeline.tracks:
             if candidate.kind != primary_track.kind:
                 continue
-            if candidate.id != primary_track.id:
-                if candidate.locked or source_locked:
-                    continue
-            bounds = _batch_target_bounds(
-                timeline,
-                members,
-                primary_clip_id=primary_clip_id,
-                candidate_track_id=candidate.id,
-                batch_ids=batch_ids,
-                primary_start=primary_start,
-            )
-            if bounds is None:
+            if candidate.id != primary_track.id and (
+                candidate.locked or source_locked
+            ):
                 continue
-            targets.append(
-                _TimelineBatchMoveTarget(
-                    track_id=candidate.id,
-                    start_min=bounds[0],
-                    start_max=bounds[1],
-                )
-            )
-        if (
-            magnetic_main_track_id is not None
-            and not source_locked
-            and all(
-                target.track_id != magnetic_main_track_id
-                for target in targets
-            )
-        ):
-            main_track = timeline.get_track(magnetic_main_track_id)
-            if main_track.kind is primary_track.kind and not main_track.locked:
-                targets.append(
-                    _TimelineBatchMoveTarget(
-                        track_id=magnetic_main_track_id,
-                        start_min=Time.zero(),
-                        start_max=None,
-                    )
-                )
+            targets.append(_TimelineBatchMoveTarget(track_id=candidate.id))
         if not targets:
             return None
         return _TimelineBatchMovePlan(
@@ -548,6 +516,96 @@ class TimelineEditCoordinator:
             primary_start=primary_start,
             members=tuple(members),
             targets=tuple(targets),
+        )
+
+    def _batch_move_candidate_at(
+        self,
+        plan: _TimelineBatchMovePlan,
+        *,
+        target_track_id: EntityId | None,
+        new_start: Time,
+        expected: ProjectEditVersion,
+        magnetic_main_track_id: EntityId | None = None,
+    ) -> _TimelineBatchMoveCandidate | None:
+        """Evaluate one exact release candidate on the hovered Track.
+
+        ``TE-REQ-056``: the press freezes the members and the compatible Track
+        set, but the exact drop time is only known at release. This returns the
+        same ``MoveClipsEdit`` the commit would submit plus a structured
+        blocker derived from the same final-state collision owner (the Core
+        ``Track`` layout rule), so the transient visual, the drag feedback and
+        the release agree without any press-time gap clamp. It observes the
+        Project only; it never writes Project, history, dirty or revision.
+        """
+
+        if not isinstance(new_start, Time):
+            raise TypeError("new_start must be a Time")
+        observation = self.observe()
+        project = observation.project
+        if project is None or observation.editing.version != expected:
+            return None
+        timeline = project.timeline
+        try:
+            primary_track = timeline.get_track(plan.primary_track_id)
+            effective_target = (
+                plan.primary_track_id
+                if target_track_id is None
+                else target_track_id
+            )
+            target_track = timeline.get_track(effective_target)
+            member_tracks = tuple(
+                timeline.get_track(member.track_id)
+                for member in plan.members
+            )
+        except CoreError:
+            # A hovered lane or member that is not part of this frozen revision
+            # carries no candidate; release still targets the hovered Track and
+            # the owner rejects it structurally.
+            return None
+        if target_track.kind is not primary_track.kind:
+            return _TimelineBatchMoveCandidate(None, "track_type_mismatch")
+        if target_track.locked and effective_target != plan.primary_track_id:
+            return _TimelineBatchMoveCandidate(None, "track_locked")
+        if any(track.locked for track in member_tracks):
+            return _TimelineBatchMoveCandidate(None, "track_locked")
+        if new_start < Time.zero():
+            return _TimelineBatchMoveCandidate(None, "invalid_time")
+        operation: MoveClipsEdit | None
+        if magnetic_main_track_id is not None and (
+            plan.primary_track_id == magnetic_main_track_id
+            or effective_target == magnetic_main_track_id
+        ):
+            magnetic = plan_magnetic_move(
+                timeline=timeline,
+                main_track_id=magnetic_main_track_id,
+                primary_clip_id=plan.primary_clip_id,
+                selected_clip_ids=tuple(
+                    member.clip_id for member in plan.members
+                ),
+                target_track_id=effective_target,
+                at=new_start,
+            )
+            if isinstance(magnetic, MagneticPlanRejection):
+                return _TimelineBatchMoveCandidate(None, magnetic.code.value)
+            operation = next(
+                (
+                    entry
+                    for entry in magnetic
+                    if isinstance(entry, MoveClipsEdit)
+                ),
+                None,
+            )
+        else:
+            operation = _batch_move_operation(
+                plan,
+                target_track_id=effective_target,
+                new_start=new_start,
+            )
+        if operation is None:
+            return _TimelineBatchMoveCandidate(None, None)
+        return _TimelineBatchMoveCandidate(
+            operation=operation,
+            blocker=_move_operation_blocker(timeline, operation),
         )
 
     def execute(
@@ -1385,12 +1443,40 @@ class TimelineEditCoordinator:
         audio_name: str = "",
         video_conform: ConformPolicy = ConformPolicy.NONE,
         sync_locked_track_ids: tuple[EntityId, ...] | None = None,
+        new_tracks: tuple[MediaDropNewTrack, ...] = (),
         expected: ProjectEditVersion | None = None,
     ) -> ProjectEditResult:
         has_video = video_track_id is not None and video_stream_id is not None
         has_audio = audio_track_id is not None and audio_stream_id is not None
         if not has_video and not has_audio:
             raise ValueError("insert requires at least one video or audio component")
+
+        if new_tracks:
+            # ``TE-REQ-126``: a magnetic main-Track Media Panel drop may create
+            # only its Audio companion Track while the directly placed Video
+            # keeps the existing main Track. The same restricted gate as
+            # ``place`` keeps every other ``new_tracks`` request out.
+            observation = self.observe()
+            project = observation.project
+            if project is None or not _new_tracks_gate_allows(
+                project=project,
+                new_tracks=new_tracks,
+                video_track_id=video_track_id,
+                video_stream_id=video_stream_id,
+                audio_track_id=audio_track_id,
+                audio_stream_id=audio_stream_id,
+                allow_created_direct=False,
+            ):
+                return ProjectEditResult(
+                    status=ProjectEditStatus.REJECTED,
+                    observation=self._editing.observe(),
+                    error=ProjectEditingError(
+                        ProjectEditingErrorCode.INVALID_REQUEST,
+                        "New-Track insertion must place its directly "
+                        "dropped component on an existing Track",
+                        details={"reason": "new_track_target_not_created"},
+                    ),
+                )
 
         resolved_video_id = (
             str(uuid4()) if has_video and video_clip_id is None else video_clip_id
@@ -1428,8 +1514,38 @@ class TimelineEditCoordinator:
             video_conform=video_conform,
             sync_locked_track_ids=sync_locked_track_ids,
         )
+        if not new_tracks:
+            return self.execute(
+                operation,
+                name=name,
+                impact_summary=impact_summary,
+                expected=expected,
+            )
+        observed = self.observe()
+        timeline_for_names = (
+            None if observed.project is None else observed.project.timeline
+        )
+        operations: list[ProjectEditOperation] = [
+            AddTrackEdit(
+                kind=track.kind,
+                name=(
+                    track.name
+                    if track.name.strip()
+                    else (
+                        _generate_default_track_name(
+                            timeline_for_names, track.kind
+                        )
+                        if timeline_for_names is not None
+                        else track.name
+                    )
+                ),
+                track_id=track.track_id,
+            )
+            for track in new_tracks
+        ]
+        operations.append(operation)
         return self.execute(
-            operation,
+            *operations,
             name=name,
             impact_summary=impact_summary,
             expected=expected,
@@ -1535,12 +1651,12 @@ class TimelineEditCoordinator:
 
         if new_tracks:
             # Creating Tracks while dropping is an app product rule: it is only
-            # legal for the zero-Track first drop and for the explicit new-Track
-            # canvas outside every real lane, where the directly placed
-            # component is the newly created Track itself. The editing
-            # composite stays generic; the single app command path enforces the
-            # product limit before any Project mutation, so an arbitrary
-            # ``new_tracks`` request on an existing lane is still rejected.
+            # legal for the zero-Track first drop, the explicit new-Track
+            # canvas outside every real lane, and a linked A/V drop on an
+            # existing Video Track that only creates its Audio companion. The
+            # editing composite stays generic; the single app command path
+            # enforces the product limit before any Project mutation, so an
+            # arbitrary ``new_tracks`` request on an existing lane is rejected.
             observation = self.observe()
             project = observation.project
             if project is None:
@@ -1553,28 +1669,25 @@ class TimelineEditCoordinator:
                         details={"reason": "no_project"},
                     ),
                 )
-            if project.timeline.tracks:
-                created_ids = {track.track_id for track in new_tracks}
-                video_created = (
-                    video_track_id is not None
-                    and video_track_id in created_ids
+            if not _new_tracks_gate_allows(
+                project=project,
+                new_tracks=new_tracks,
+                video_track_id=video_track_id,
+                video_stream_id=video_stream_id,
+                audio_track_id=audio_track_id,
+                audio_stream_id=audio_stream_id,
+                allow_created_direct=True,
+            ):
+                return ProjectEditResult(
+                    status=ProjectEditStatus.REJECTED,
+                    observation=self._editing.observe(),
+                    error=ProjectEditingError(
+                        ProjectEditingErrorCode.INVALID_REQUEST,
+                        "New-Track placement must place its directly "
+                        "dropped component on a created Track",
+                        details={"reason": "new_track_target_not_created"},
+                    ),
                 )
-                audio_primary = (
-                    video_track_id is None
-                    and audio_track_id is not None
-                    and audio_track_id in created_ids
-                )
-                if not video_created and not audio_primary:
-                    return ProjectEditResult(
-                        status=ProjectEditStatus.REJECTED,
-                        observation=self._editing.observe(),
-                        error=ProjectEditingError(
-                            ProjectEditingErrorCode.INVALID_REQUEST,
-                            "New-Track placement must place its directly "
-                            "dropped component on a created Track",
-                            details={"reason": "new_track_target_not_created"},
-                        ),
-                    )
 
         resolved_video_id = (
             str(uuid4()) if has_video and video_clip_id is None else video_clip_id
@@ -1620,16 +1733,20 @@ class TimelineEditCoordinator:
             None if observed.project is None else observed.project.timeline
         )
         for track in new_tracks:
-            resolved_name = track.name
-            if not resolved_name.strip() and timeline_for_names is not None:
-                resolved_name = _generate_default_track_name(
-                    timeline_for_names,
-                    track.kind,
-                )
             operations.append(
                 AddTrackEdit(
                     kind=track.kind,
-                    name=resolved_name,
+                    name=(
+                        track.name
+                        if track.name.strip()
+                        else (
+                            _generate_default_track_name(
+                                timeline_for_names, track.kind
+                            )
+                            if timeline_for_names is not None
+                            else track.name
+                        )
+                    ),
                     track_id=track.track_id,
                 )
             )
@@ -1653,6 +1770,55 @@ class TimelineEditCoordinator:
             impact_summary=impact_summary,
             expected=expected,
         )
+
+
+def _new_tracks_gate_allows(
+    *,
+    project: Project,
+    new_tracks: tuple[MediaDropNewTrack, ...],
+    video_track_id: EntityId | None,
+    video_stream_id: EntityId | None,
+    audio_track_id: EntityId | None,
+    audio_stream_id: EntityId | None,
+    allow_created_direct: bool,
+) -> bool:
+    """Whether one composite placement may create Tracks in this Project.
+
+    ``TE-REQ-052A``/``TE-REQ-115``/``TE-REQ-126``: outside the zero-Track first
+    drop only two exact shapes are allowed:
+
+    - the directly placed component is the newly created Track itself (the
+      explicit new-Track canvas; ``allow_created_direct``), or
+    - the directly placed Video keeps an existing, mouse-resolved Video Track
+      and only its Audio companion Track is created.
+
+    A magnetic Insert only ever creates the Audio companion, so it passes
+    ``allow_created_direct=False``. Every other combination is rejected before
+    any Project mutation, so an arbitrary ``new_tracks`` payload never bypasses
+    target, kind or component validation.
+    """
+
+    if not project.timeline.tracks:
+        return True
+    created_ids = {track.track_id for track in new_tracks}
+    has_video = video_track_id is not None and video_stream_id is not None
+    has_audio = audio_track_id is not None and audio_stream_id is not None
+    video_created = has_video and video_track_id in created_ids
+    audio_primary = (
+        video_track_id is None
+        and has_audio
+        and audio_track_id in created_ids
+    )
+    audio_companion_only = (
+        has_video
+        and video_track_id not in created_ids
+        and has_audio
+        and audio_track_id in created_ids
+        and all(track.kind is TrackKind.AUDIO for track in new_tracks)
+    )
+    if not allow_created_direct:
+        return audio_companion_only
+    return video_created or audio_primary or audio_companion_only
 
 
 def _generate_default_track_name(timeline: Timeline, kind: TrackKind) -> str:
@@ -1706,73 +1872,131 @@ def _linked_edit_members(
     )
 
 
-def _batch_target_bounds(
-    timeline: Timeline,
-    members: list[_TimelineBatchMoveMember],
+def _batch_move_operation(
+    plan: _TimelineBatchMovePlan,
     *,
-    primary_clip_id: EntityId,
-    candidate_track_id: EntityId,
-    batch_ids: set[EntityId],
-    primary_start: Time,
-) -> tuple[Time, Time | None] | None:
-    """Intersect the frozen legal time interval for one primary target."""
+    target_track_id: EntityId,
+    new_start: Time,
+) -> MoveClipsEdit:
+    """Build the exact selection Move the release commit would submit.
 
-    start_min = Time.zero()
-    start_max: Time | None = None
-    for member in members:
-        target_track = (
-            timeline.get_track(candidate_track_id)
-            if member.clip_id == primary_clip_id
-            else timeline.get_track(member.track_id)
-        )
-        gap = _projected_track_gap(
-            target_track,
-            member.start,
-            member.duration,
-            batch_ids,
-        )
-        if gap is None:
-            return None
-        lower, upper = gap
-        offset = member.start - primary_start
-        start_min = max(start_min, lower - offset, Time.zero() - offset)
-        if upper is not None:
-            candidate_max = upper - offset
-            start_max = (
-                candidate_max
-                if start_max is None
-                else min(start_max, candidate_max)
+    The primary member changes to the hovered Track; every linked companion and
+    other selected member keeps its own Track and shares the same exact
+    Timeline delta. The press-time members are reused verbatim, so the preview
+    and the commit describe one identical batch.
+    """
+
+    delta = new_start - plan.primary_start
+    return MoveClipsEdit(
+        tuple(
+            MoveClipEdit(
+                clip_id=member.clip_id,
+                new_start=member.start + delta,
+                target_track_id=(
+                    target_track_id
+                    if member.clip_id == plan.primary_clip_id
+                    else None
+                ),
             )
-    if start_max is not None and start_min > start_max:
-        return None
-    return start_min, start_max
+            for member in plan.members
+        )
+    )
 
 
-def _projected_track_gap(
-    track: Track,
-    start: Time,
-    duration: Time,
-    batch_ids: set[EntityId],
-) -> tuple[Time, Time | None] | None:
-    """Return the frozen contiguous free interval around one projected range."""
+def _move_operation_blocker(
+    timeline: Timeline,
+    operation: MoveClipsEdit,
+) -> str | None:
+    """Structured blocker for one final-state Move, or ``None`` when legal.
 
-    end = start + duration
-    lower = Time.zero()
-    upper: Time | None = None
-    for item in track.items:
-        if item.id in batch_ids:
+    The candidate is placed on the frozen Timeline and every affected Track is
+    rebuilt through the Core ``Track`` constructor, so the non-overlap and kind
+    invariants are decided by the same owner the commit uses. The helper reads
+    the Timeline only; it never mutates Project, history or revision.
+    """
+
+    relocated: dict[EntityId, TimelineItem] = {}
+    target_by_clip: dict[EntityId, EntityId] = {}
+    for move in operation.moves:
+        located = _locate_timeline_item(timeline, move.clip_id)
+        if located is None:
+            return "entity_not_found"
+        _, source_track, item, _ = located
+        target_track = (
+            source_track
+            if move.target_track_id is None
+            else timeline.get_track(move.target_track_id)
+        )
+        if move.new_start < Time.zero():
+            return "invalid_time"
+        relocated[move.clip_id] = _relocated_timeline_item(
+            item,
+            move.new_start,
+        )
+        target_by_clip[move.clip_id] = target_track.id
+    batch_ids = frozenset(relocated)
+    for track in timeline.tracks:
+        additions = tuple(
+            relocated[clip_id]
+            for clip_id, track_id in target_by_clip.items()
+            if track_id == track.id
+        )
+        if not additions and not any(
+            item.id in batch_ids for item in track.items
+        ):
             continue
-        item_start = item.timeline_range.start
-        item_end = item.timeline_range.end
-        if item_end <= start:
-            if item_end > lower:
-                lower = item_end
-        elif item_start >= end:
-            candidate = item_start - duration
-            upper = candidate if upper is None else min(upper, candidate)
-        else:
-            return None
-    return lower, upper
+        items = (
+            tuple(
+                item for item in track.items if item.id not in batch_ids
+            )
+            + additions
+        )
+        try:
+            Track(
+                id=track.id,
+                name=track.name,
+                kind=track.kind,
+                items=items,
+                metadata=track.metadata,
+                locked=track.locked,
+                sync_locked=track.sync_locked,
+                muted=track.muted,
+                soloed=track.soloed,
+            )
+        except CoreError as error:
+            return error.code.value
+    return None
+
+
+def _relocated_timeline_item(
+    item: TimelineItem,
+    new_start: Time,
+) -> TimelineItem:
+    """Copy one Timeline item to ``new_start`` exactly as Core's move does."""
+
+    timeline_range = TimeRange(
+        start=new_start,
+        duration=item.timeline_range.duration,
+    )
+    if isinstance(item, MediaClip):
+        return MediaClip(
+            id=item.id,
+            name=item.name,
+            asset_id=item.asset_id,
+            stream_id=item.stream_id,
+            source_range=item.source_range,
+            timeline_range=timeline_range,
+            conform=item.conform,
+            metadata=item.metadata,
+            muted=item.muted,
+        )
+    return TextClip(
+        id=item.id,
+        name=item.name,
+        text=item.text,
+        timeline_range=timeline_range,
+        metadata=item.metadata,
+    )
 
 
 def _floor_to_frame(value: Time, edit_rate: FrameRate) -> Time:

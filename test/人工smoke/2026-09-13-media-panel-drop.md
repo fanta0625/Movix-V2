@@ -254,3 +254,80 @@
 | 日期 | 执行者 | 用例 | 结果 | 备注 |
 | --- | --- | --- | --- | --- |
 | 2026-09-16 | 用户 | M10 非空 Timeline 新建副轨：Video-only 2 秒 ghost → release | FAIL | 正式 Windows 实测，松手后实际 Clip 起点 0 秒；此前该精确时间场景 PASS 已撤回，待修复后复验 |
+| 2026-09-29 | 用户 | M11 4轨占满时拖入第5轨：底边自动滚动→第5轨ghost→松手落卡 | FAIL | 正式 Windows 实测，4轨填满无滚动条时无法到达第5轨新建区；已返修底边有界自动滚动与钳制范围，待复验 |
+| 2026-09-29 | 用户 | M11 第5轨落卡后纵向视口跳回顶部 | FAIL | 正式 Windows 实测：release 后 presentation-only 64px band 先消失，旧四轨 content 对 `offset_y` 重新钳制为 0，第 5 轨随后才提交，视口已回顶；已改为 release 时冻结纵向位置并在接受含新轨的新 render envelope 后按新 `content_height` 钳制并 reveal 新轨，待复验 |
+| 2026-10-01 | 用户 | M12 已有 Video 轨（含副轨）linked A/V 拖入 | FAIL | 正式入口两次记录 `patch_target_missing`；旧 companion 唯一解析规则导致已有 Video 轨落点无法唯一解析音频目标。已按三层规则返修并通过聚焦自动回归，待在本地 Windows 物理 console 复验 |
+
+### M11 四轨占满无垂直滚动条时拖入新建第5轨（`TE-REQ-115`）
+
+本用例验证：正好 4 条轨道完整占满 Timeline 区域且拖动前无垂直滚动条时，从 Media Panel 拖入素材，把鼠标保持在 Timeline 底部边缘时自动平滑向下滚动展开第 5 轨新建区域，松手后原子建第 5 轨并落卡。
+
+准备：
+1. 启动正式 `movix`，打开含 4 条轨道（如 V1、V2、A1、A2 或 V1–V4）的工程。
+2. 调整垂直分割条使 4 条轨道恰好占满 Timeline 可见区域，确认拖动前未出现垂直滚动条。
+
+步骤：
+1. 从 Media Panel 抓取素材按住左键不放，拖入 Timeline 编辑画布。
+2. 观察滚动条：拖动 armed 后垂直滚动条出现（预留 64px 新建带）。
+3. 将鼠标移到 Timeline 编辑画布的底部边缘区域（底边约 32px 内）并保持按住不松手。
+4. 观察自动滚动：Timeline 平滑向下自动滚动，露出下方的“新建轨道”新建带，并在实际插入槽位显示 Clip 形 ghost 与“新建视频轨道”/“新建音频轨道”提示。
+5. 在显示新建轨 ghost 时松手。
+6. 检查轨道与内容：成功创建第 5 轨并落卡在鼠标对应时间，主轨身份与已有轨道内容不变，恰产生 1 个 history entry。
+7. 执行 Undo：第 5 轨与新 Clip 被撤销，恢复 4 轨。
+8. 执行 Redo：第 5 轨与新 Clip 重新恢复。
+9. 再次从 Media Panel 拖入到画布底边触发自动滚动后，按 Esc 取消：确认新建带撤销、视口安全回滚到 0 且零 Project/history 副作用。
+10. 再次拖入到画布底边触发自动滚动后，把鼠标移回第 4 轨上方松手：确认目标切换为第 4 轨，不误建第 5 轨。
+
+预期：
+- 拖动前无滚动条；拖动中预留新建带并出现滚动条；
+- 鼠标保持在底边触发有界稳定的向下自动滚动，无需用户腾出手抓滚动条；
+- 滚出新建带后显示新建轨 ghost；
+- 松手一次原子提交建立第 5 轨并落卡；
+- Esc 取消停止滚动并恢复视口，零副作用；
+- 移回第 4 轨恢复已有轨落点，不误建第 5 轨；
+- 窗口关闭、切标签或移出底边立即停止自动滚动定时器。
+
+结果：☑ 失败（待复验）  □ 通过  □ 未执行
+证据/备注：用户在正式 Windows 环境人工实测发现：正好 4 条轨道完整占满 Timeline 区域且尚未出现垂直 scrollbar 时，从 Media Panel 拖入素材，无法到达第 5 行的新建轨道区域。现已完成自动滚动展开新建带与原子提交的返修并通过聚焦自动回归，待在本地 Windows 物理 console 上复验。
+
+复验聚焦步骤：
+1. 正好 4 条轨道填满 Timeline body 且无垂直滚动条。
+2. 从 Media Panel 拖入素材移到底部边缘并保持鼠标按住，观察是否自动向下滚动并展示第 5 轨 ghost。
+3. 松手后确认创建第 5 轨并落卡，且**视口保持在底部、第 5 轨与 Clip 完整可见、不跳回顶部**，横向位置不回零。
+4. Undo 一次恢复 4 轨（此时纵向视口安全钳制为 0），Redo 后第 5 轨仍可到达。
+5. 再次拖入到底部边缘自动滚动后按 Esc 取消，确认视口钳制回滚到 0 且零副作用。
+6. 再次拖入到底部边缘自动滚动后移回第 4 轨松手，确认落在第 4 轨而不误建第 5 轨。
+
+### M12 已有 Video 轨（含副轨）的伴随音频目标（`TE-REQ-125`–`TE-REQ-128`）
+
+本用例验证：把同时带 Video 与 Audio 的素材从 Media Panel 拖到已有 Clip 的 Video 轨（含副轨）时，伴随音频目标按“显式 Audio 目标 → 目标 Video 轨真实 `AVClipLink` 唯一 companion → 同一事务新建 Audio companion 轨”解析，不再因工程内存在多条 Audio 轨而整体报 `patch_target_missing`。
+
+准备：
+1. 启动正式 `movix`，打开一个有内容的多轨工程：至少 V1/V2 两条 Video 轨，A1/A2（可再有 A3）多条 Audio 轨；V2 上已有 linked Clip 且其 Audio companion 位于 A2。
+2. 记录 V1/V2/A1/A2/A3 的真实 Clip 分布与 track identity，便于核对复用/新建。
+
+步骤：
+1. 从 Media Panel 抓取另一个 linked A/V 素材，拖到 V2 的合法空隙（避开既有 Clip）；确认 ghost 合法，且**不**显示“新建音频轨道”提示。
+2. 松手：确认视频落在 V2、音频复用 A2，A1/A3 的既有内容不变，恰一个 history entry；Undo 一次只撤销新 pair 的两个 Clip 与 link（不删除复用的 A2），Redo 恢复。
+3. 把指针移到没有 linked 关系的 V1（或空 Video 轨）：确认 ghost 改为显示“新建音频轨道”提示。
+4. 松手：确认视频留在该 Video 轨、同一事务新建一条 Audio companion 轨并落卡，Undo 一次同时撤销两个 Clip、link 与新建轨。
+5. 在 Source Monitor 为该素材显式选择一个 Audio target（如 A3）：确认 drop 严格复用 A3，即使 V2 的既有 companion 是 A2。
+6. 把显式 Audio target 指向不存在或 locked 的轨，或把 Audio patch 显式关闭：分别确认结构化拒绝（不新建轨、零副作用）或只放 Video。
+7. 把带声音素材拖到 V2 上与既有 Clip 碰撞处：确认整体拒绝，且不残留任何新建 Audio 轨。
+8. 在拖入已有 Video 轨后、admission pending 期间用轨头菜单新增一条轨：确认旧计划被拒绝为 stale，零副作用。
+9. Undo/Redo、保存并重开：确认视频、音频的真实 track identity、link 与顺序保持，视口不跳顶、横向不回零，控制台无 traceback。
+
+预期：
+- 已有 linked 关系且 companion 唯一时复用该 Audio 轨，不按轨道序号或第一条 Audio 轨猜测；
+- 没有唯一伴随关系时只在同一事务新建实际缺少的 Audio companion 轨，视频仍落在鼠标命中的已有 Video 轨；
+- 显式 Audio 目标优先；显式目标/唯一伴随轨 missing/locked/collision、视频目标 collision、音频关闭等按既有结构化原因处理且零副作用；
+- `movix --debug` 的 `media-drop` 阶段行不再出现 `patch_target_missing`，且 `placement`/`release`/`admission`/`dispatch` 与该场景一致。
+
+结果：☑ 失败（待复验）  □ 通过  □ 未执行
+证据/备注：用户正式入口两次实测均记录 `media_drop_placement_blocked reason=patch_target_missing` 与 `media_drop_release_blocked reason=patch_target_missing`：把素材从 Media Panel 拖到已有 Clip 的副轨无法落下。日志只证明拒绝码为 `patch_target_missing`；代码证明旧规则在“目标 Video 轨无法通过 `default_target_for` 唯一解析 companion”时返回该码；自动回归已按“V2 上已有 linked Clip 且 companion 位于 A2，工程同时有 A1/A2/A3”的布局复现并验证新规则。日志本身不能证明现场一定是多 Audio 轨或锁定问题，现场具体轨道布局需用下方聚焦步骤在正式入口确认。
+
+复验聚焦步骤：
+1. 复现原场景：已有 linked Clip 的副轨 V2、工程存在多条 Audio 轨，继续拖入带声音素材，确认能落下且音频复用 V2 既有 companion 轨。
+2. 无 linked 关系的视频轨拖入后自动获得一条新的 Audio companion 轨；Undo 一次同时撤销两个 Clip 与新建轨。
+3. 显式 Audio 目标优先；音频关闭只放 Video；真实碰撞与锁定拒绝且不新建轨。
+4. 保存重开、Undo/Redo 后确认 track identity/link/顺序不变，视口不跳顶，控制台无 traceback。

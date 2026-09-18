@@ -1548,6 +1548,47 @@ class TimelineDriver(QtSemanticDriver):
         bar = self.root._horizontal_scrollbar
         return bool(bar.isVisible() and bar.isEnabled())
 
+    def vertical_scrollbar_active(self) -> bool:
+        """Return whether the real Timeline vertical bar can be driven."""
+
+        bar = self.root._vertical_scrollbar
+        return bool(bar.isVisible() and bar.isEnabled())
+
+    def vertical_scroll_offset(self) -> float:
+        """Return the current vertical viewport scroll offset."""
+
+        envelope = self.root._accepted_render_envelope
+        if envelope is None:
+            return 0.0
+        return float(envelope.viewport.offset_y)
+
+    def use_horizontal_scale_1x(self) -> None:
+        """Normalize the horizontal density to 1x through the viewport owner.
+
+        The default ~5 minute editing viewport makes short Clips only a few
+        device pixels wide, so a semantic body press would resolve to an edge
+        trim. Tests that need a body drag normalize the density first; the
+        session viewport stays user-owned and no Project state changes.
+        """
+
+        from fractions import Fraction
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None or envelope.viewport.horizontal_scale == Fraction(1, 1):
+            return
+        adapter._propose_horizontal_scale(Fraction(1, 1))
+        self.wait_for(
+            lambda: (
+                adapter._input_envelope() is not None
+                and adapter._input_envelope().viewport.horizontal_scale
+                == Fraction(1, 1)
+            ),
+            description="1x horizontal scale",
+            timeout_ms=5_000,
+        )
+        self.process_events()
+
     def scroll_horizontal_steps(self, steps: int) -> None:
         """Scroll the visible horizontal bar by real single-step key presses."""
 
@@ -2057,6 +2098,40 @@ class TimelineDriver(QtSemanticDriver):
             self.new_track_canvas_window_point(time, offset=offset)
         )
 
+    def bottom_edge_global_point(
+        self,
+        time: Any,
+        *,
+        margin_from_bottom: float = 8.0,
+    ) -> Any:
+        """Global point inside the editing canvas bottom autoscroll zone."""
+
+        from fractions import Fraction
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        layout = adapter._scrollbar_layout
+        if envelope is None or projection is None or layout is None:
+            raise AssertionError("Timeline has no active render envelope or layout")
+        visual = envelope.viewport_visual
+        window_x = (
+            128
+            + visual.framing_inset_x
+            + Fraction(time.to_fraction())
+            * projection._pixels_per_second
+            * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+        window_y = max(
+            float(envelope.snapshot.ruler.geometry.height),
+            float(layout.inner_height) - margin_from_bottom,
+        )
+        return self.global_point_for_window_point(
+            QPointF(float(window_x), window_y)
+        )
+
     def placement_ghost(self) -> dict[str, Any]:
         """Return the current placement ghost projection, if any."""
 
@@ -2099,6 +2174,18 @@ class TimelineDriver(QtSemanticDriver):
         """The localized new-Track hint the ghost currently shows."""
 
         item = self._quick_item("timelinePlacementGhostNewTrack")
+        return str(item.property("text") or "")
+
+    def placement_ghost_new_companion_hint_visible(self) -> bool:
+        """Whether a real lane says its release also creates an Audio Track."""
+
+        item = self._quick_item("timelinePlacementGhostNewCompanion")
+        return bool(item.isVisible())
+
+    def placement_ghost_new_companion_hint_text(self) -> str:
+        """The localized new-companion hint the ghost currently shows."""
+
+        item = self._quick_item("timelinePlacementGhostNewCompanion")
         return str(item.property("text") or "")
 
     def media_drag_active(self) -> bool:
@@ -2256,6 +2343,25 @@ class TimelineDriver(QtSemanticDriver):
                 f"track {track_id!r} is not visible; rendered={ids!r}"
             )
         return ids.index(track_id)
+
+    def track_window_bounds(self, track_id: str) -> tuple[float, float]:
+        """Return the (top, bottom) window y of one rendered Track lane."""
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render projection")
+        visual = envelope.viewport_visual
+        for track in envelope.snapshot.tracks:
+            resolved = str(
+                projection._resolve_track_target(track.visual_key).track_id
+            )
+            if resolved != track_id:
+                continue
+            top = float(track.geometry.y - visual.pixel_scroll_y)
+            return top, top + float(track.geometry.height)
+        raise AssertionError(f"track {track_id!r} is not rendered")
 
     def drag_overlay_visual_keys(self) -> tuple[str, ...]:
         adapter = self.root
@@ -2478,6 +2584,74 @@ class TimelineDriver(QtSemanticDriver):
         self._timeline_drag_pointer = point
         QTest.mouseMove(self.quick_view, point)
         self.process_events()
+
+    def move_drag_pointer_to_lane_time(
+        self,
+        track_index: int,
+        time: Any,
+    ) -> None:
+        """Move the held pointer to one exact frame time on a rendered lane.
+
+        This drives the real pointer to the same window position the adapter
+        derives its transient overlay from, so a test can assert the overlay
+        follows the pointer instead of a press-time gap boundary.
+        """
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        if self._timeline_drag_pointer is None:
+            raise AssertionError("Timeline has no active semantic drag press")
+        point = self.lane_window_point(track_index, time)
+        target = QPoint(round(point.x()), round(point.y()))
+        self._timeline_drag_pointer = target
+        QTest.mouseMove(self.quick_view, target)
+        self.process_events()
+
+    def move_drag_pointer_to_window_point(self, point: Any) -> None:
+        """Move the held pointer to one absolute quick-window position."""
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        if self._timeline_drag_pointer is None:
+            raise AssertionError("Timeline has no active semantic drag press")
+        target = QPoint(round(point.x()), round(point.y()))
+        self._timeline_drag_pointer = target
+        QTest.mouseMove(self.quick_view, target)
+        self.process_events()
+
+    def ruler_window_point(self, time: Any) -> Any:
+        """Quick-window point inside the real ruler band for one time."""
+
+        from fractions import Fraction
+
+        from PySide6.QtCore import QPointF
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render envelope")
+        visual = envelope.viewport_visual
+        window_x = (
+            128
+            + visual.framing_inset_x
+            + Fraction(time.to_fraction())
+            * projection._pixels_per_second
+            * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+        window_y = float(envelope.snapshot.ruler.geometry.height) / 2.0
+        return QPointF(float(window_x), window_y)
+
+    def gutter_window_point(self, track_index: int) -> Any:
+        """Quick-window point inside the track-header gutter for one lane."""
+
+        from PySide6.QtCore import QPointF
+
+        lane = self._timeline_track_lane_center(track_index)
+        return QPointF(8.0, float(lane.y()))
 
     def release_drag_pointer(
         self,
@@ -3024,6 +3198,18 @@ class TimelineDriver(QtSemanticDriver):
             )
             for visual in envelope.drag_overlay.clips
         )
+
+    def drag_overlay_geometry(self, visual_key: str) -> Any:
+        """Return the full immutable geometry of one active drag overlay card."""
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        for visual in envelope.drag_overlay.clips:
+            if visual.visual_key == visual_key:
+                return visual.geometry
+        raise AssertionError(f"no drag overlay for visual key {visual_key!r}")
 
     def playhead(self) -> object:
         projection = self.root._render_owner.projection

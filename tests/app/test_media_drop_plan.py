@@ -15,6 +15,7 @@ import pytest
 from movix.app import (
     CommandId,
     CommandResultStatus,
+    InsertCommandPayload,
     MediaDragIdentity,
     MediaDropNewTrack,
     OpenWorkspaceProjectRequest,
@@ -33,6 +34,7 @@ from movix.app import (
     media_drag_identity,
     place_payload_from_drop_plan,
     resolve_media_drop_plan,
+    target_track_views,
 )
 from movix.core import (
     AudioStream,
@@ -143,7 +145,28 @@ def test_media_drag_identity_reads_confirmed_components() -> None:
     assert media_drag_identity(project, "missing", tab_id="tab-1") is None
 
 
-def test_unique_av_default_creates_a_linked_plan() -> None:
+def _linked_video_tracks(
+    linked_audio_track_id: str = "track-a2",
+) -> tuple[TargetTrackView, ...]:
+    """V1 with a real linked Audio companion plus an unrelated A1/A2."""
+
+    return (
+        TargetTrackView(
+            "track-v1",
+            TrackKind.VIDEO,
+            0,
+            False,
+            "V1",
+            (linked_audio_track_id,),
+        ),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 1, False, "A1"),
+        TargetTrackView("track-a2", TrackKind.AUDIO, 2, False, "A2"),
+    )
+
+
+def test_drop_on_an_empty_video_track_creates_the_audio_companion() -> None:
+    """``TE-REQ-125``: no linked Clip means a new Audio companion Track."""
+
     session = TargetPatchSession()
     evaluation = resolve_media_drop_plan(
         availability=_availability(
@@ -160,15 +183,129 @@ def test_unique_av_default_creates_a_linked_plan() -> None:
     plan = evaluation.plan
     assert plan is not None
     assert plan.video_track_id == "track-v1"
-    assert plan.audio_track_id == "track-a1"
     assert plan.video_stream_id == "video-0"
+    # V1 has no linked Clip, so the Audio companion is created instead of
+    # guessing the single existing A1.
+    assert plan.audio_track_id not in (None, "track-a1")
     assert plan.audio_stream_id == "audio-0"
+    assert [track.kind for track in plan.new_tracks] == [TrackKind.AUDIO]
+    assert plan.new_tracks[0].track_id == plan.audio_track_id
     assert plan.at == Time.seconds(2)
     assert plan.source_range == _AV_RANGE
     payload = place_payload_from_drop_plan(plan)
     assert isinstance(payload, PlaceCommandPayload)
     assert payload.at == Time.seconds(2)
     assert payload.source_range == _AV_RANGE
+    assert payload.new_tracks == plan.new_tracks
+
+
+def test_drop_on_a_linked_video_track_reuses_its_audio_companion() -> None:
+    """``TE-REQ-125``: the real link on V1 wins over an unrelated A1/A2."""
+    session = TargetPatchSession()
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=session,
+        tracks=_linked_video_tracks(),
+        target_track_id="track-v1",
+        at=Time.seconds(2),
+    )
+    assert evaluation.is_ready and evaluation.plan is not None
+    assert evaluation.plan.audio_track_id == "track-a2"
+    assert evaluation.plan.new_tracks == ()
+
+
+def _insert_linked_pair(
+    project: Project,
+    *,
+    at: int,
+    video_track_id: str,
+    audio_track_id: str,
+    video_clip_id: str,
+    audio_clip_id: str,
+    link_id: str,
+) -> None:
+    project.edit_timeline(project.timeline.id).insert_clips(
+        at=Time.seconds(at),
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(5)),
+        video_track_id=video_track_id,
+        video_stream_id="video-0",
+        audio_track_id=audio_track_id,
+        audio_stream_id="audio-0",
+        video_clip_id=video_clip_id,
+        audio_clip_id=audio_clip_id,
+        link_id=link_id,
+    )
+
+
+def test_target_track_views_project_the_real_linked_companion() -> None:
+    """``TE-REQ-125``: the app, not Qt, owns the linked-companion projection."""
+
+    project = _make_project()
+    project.edit_timeline(project.timeline.id).add_track(
+        name="A2", kind=TrackKind.AUDIO, track_id="track-a2"
+    )
+    _insert_linked_pair(
+        project,
+        at=0,
+        video_track_id="track-v1",
+        audio_track_id="track-a2",
+        video_clip_id="clip-v1",
+        audio_clip_id="clip-a1",
+        link_id="link-1",
+    )
+    _insert_linked_pair(
+        project,
+        at=5,
+        video_track_id="track-v1",
+        audio_track_id="track-a2",
+        video_clip_id="clip-v2",
+        audio_clip_id="clip-a2",
+        link_id="link-2",
+    )
+
+    views = {view.track_id: view for view in target_track_views(project)}
+    # Several linked Clips on the same companion collapse to one real Track.
+    assert views["track-v1"].linked_audio_track_ids == ("track-a2",)
+    # Unlinked Audio Tracks never claim a relation.
+    assert views["track-a1"].linked_audio_track_ids == ()
+    assert views["track-a2"].linked_audio_track_ids == ()
+
+
+def test_target_track_views_report_scattered_companions() -> None:
+    """``TE-REQ-125``: companions on two Audio Tracks stay distinguishable."""
+
+    project = _make_project()
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
+    _insert_linked_pair(
+        project,
+        at=0,
+        video_track_id="track-v1",
+        audio_track_id="track-a1",
+        video_clip_id="clip-v1",
+        audio_clip_id="clip-a1",
+        link_id="link-1",
+    )
+    _insert_linked_pair(
+        project,
+        at=5,
+        video_track_id="track-v1",
+        audio_track_id="track-a2",
+        video_clip_id="clip-v2",
+        audio_clip_id="clip-a2",
+        link_id="link-2",
+    )
+
+    views = {view.track_id: view for view in target_track_views(project)}
+    assert set(views["track-v1"].linked_audio_track_ids) == {
+        "track-a1",
+        "track-a2",
+    }
 
 
 def test_drop_lane_decides_the_directly_placed_component() -> None:
@@ -270,10 +407,19 @@ def test_explicit_disabled_patch_excludes_a_component() -> None:
     assert evaluation.plan.audio_track_id is None
 
 
-def test_companion_target_requires_one_explicit_candidate() -> None:
+def test_scattered_linked_companions_create_a_new_audio_track() -> None:
+    """``TE-REQ-125``: companions on several Audio Tracks never pick one."""
+
     session = TargetPatchSession()
     tracks = (
-        TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
+        TargetTrackView(
+            "track-v1",
+            TrackKind.VIDEO,
+            0,
+            False,
+            "V1",
+            ("track-a1", "track-a2"),
+        ),
         TargetTrackView("track-a1", TrackKind.AUDIO, 1, False, "A1"),
         TargetTrackView("track-a2", TrackKind.AUDIO, 2, False, "A2"),
     )
@@ -288,12 +434,128 @@ def test_companion_target_requires_one_explicit_candidate() -> None:
         target_track_id="track-v1",
         at=Time.seconds(1),
     )
-    assert not evaluation.is_ready
-    assert evaluation.has_blocker(TargetPatchBlockerCode.PATCH_TARGET_MISSING)
+    assert evaluation.is_ready and evaluation.plan is not None
+    assert evaluation.plan.audio_track_id not in (None, "track-a1", "track-a2")
+    assert [track.kind for track in evaluation.plan.new_tracks] == [TrackKind.AUDIO]
 
-    # One explicit target track makes the companion unambiguous again.
-    session.set_track_target_ids(TrackKind.AUDIO, ("track-a2",))
-    ready = resolve_media_drop_plan(
+
+def test_explicit_audio_patch_target_wins_over_the_linked_companion() -> None:
+    """``TE-REQ-125``: a user-declared Audio target is respected exactly."""
+
+    session = TargetPatchSession()
+    session.set_patch(
+        "asset-1",
+        PatchComponent.VIDEO,
+        enabled=True,
+        target_track_id="track-v1",
+        stream_id="video-0",
+    )
+    session.set_patch(
+        "asset-1",
+        PatchComponent.AUDIO,
+        enabled=True,
+        target_track_id="track-a1",
+        stream_id="audio-0",
+    )
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=session,
+        tracks=_linked_video_tracks(),
+        target_track_id="track-v1",
+        at=Time.seconds(1),
+    )
+    assert evaluation.is_ready and evaluation.plan is not None
+    assert evaluation.plan.audio_track_id == "track-a1"
+    assert evaluation.plan.new_tracks == ()
+
+
+def test_explicit_audio_patch_target_must_exist_and_be_unlocked() -> None:
+    """``TE-REQ-125``: a bad explicit target rejects; it never creates a Track."""
+
+    missing = TargetPatchSession()
+    missing.set_patch(
+        "asset-1",
+        PatchComponent.VIDEO,
+        enabled=True,
+        target_track_id="track-v1",
+        stream_id="video-0",
+    )
+    missing.set_patch(
+        "asset-1",
+        PatchComponent.AUDIO,
+        enabled=True,
+        target_track_id="track-gone",
+        stream_id="audio-0",
+    )
+    gone = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=missing,
+        tracks=_linked_video_tracks(),
+        target_track_id="track-v1",
+        at=Time.seconds(1),
+    )
+    assert not gone.is_ready
+    assert gone.has_blocker(TargetPatchBlockerCode.TARGET_NOT_FOUND)
+
+    tracks = (
+        TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 1, True, "A1"),
+    )
+    locked = TargetPatchSession()
+    locked.set_patch(
+        "asset-1",
+        PatchComponent.VIDEO,
+        enabled=True,
+        target_track_id="track-v1",
+        stream_id="video-0",
+    )
+    locked.set_patch(
+        "asset-1",
+        PatchComponent.AUDIO,
+        enabled=True,
+        target_track_id="track-a1",
+        stream_id="audio-0",
+    )
+    locked_eval = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=locked,
+        tracks=tracks,
+        target_track_id="track-v1",
+        at=Time.seconds(1),
+    )
+    assert not locked_eval.is_ready
+    assert locked_eval.has_blocker(TargetPatchBlockerCode.TARGET_LOCKED)
+
+
+def test_locked_linked_companion_blocks_without_createing_a_track() -> None:
+    """``TE-REQ-125``: a locked unique companion rejects, never routes around it."""
+
+    session = TargetPatchSession()
+    tracks = (
+        TargetTrackView(
+            "track-v1",
+            TrackKind.VIDEO,
+            0,
+            False,
+            "V1",
+            ("track-a2",),
+        ),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 1, False, "A1"),
+        TargetTrackView("track-a2", TrackKind.AUDIO, 2, True, "A2"),
+    )
+    evaluation = resolve_media_drop_plan(
         availability=_availability(
             components=_AV_COMPONENTS,
             common_range=_AV_RANGE,
@@ -304,11 +566,34 @@ def test_companion_target_requires_one_explicit_candidate() -> None:
         target_track_id="track-v1",
         at=Time.seconds(1),
     )
-    assert ready.is_ready and ready.plan is not None
-    assert ready.plan.audio_track_id == "track-a2"
+    assert not evaluation.is_ready
+    assert evaluation.has_blocker(TargetPatchBlockerCode.TARGET_LOCKED)
 
 
-def test_locked_lane_and_missing_companion_track_are_blocked() -> None:
+def test_linked_asset_on_an_audio_lane_keeps_the_unique_video_rule() -> None:
+    """``TE-REQ-114``: the Audio lane companion rule is unchanged."""
+
+    session = TargetPatchSession()
+    evaluation = resolve_media_drop_plan(
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        session=session,
+        tracks=(
+            TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
+            TargetTrackView("track-v2", TrackKind.VIDEO, 1, False, "V2"),
+            TargetTrackView("track-a1", TrackKind.AUDIO, 2, False, "A1"),
+        ),
+        target_track_id="track-a1",
+        at=Time.seconds(1),
+    )
+    assert not evaluation.is_ready
+    assert evaluation.has_blocker(TargetPatchBlockerCode.PATCH_TARGET_MISSING)
+
+
+def test_locked_video_lane_is_blocked() -> None:
     session = TargetPatchSession()
     locked_tracks = (
         TargetTrackView("track-v1", TrackKind.VIDEO, 0, True, "V1"),
@@ -326,19 +611,6 @@ def test_locked_lane_and_missing_companion_track_are_blocked() -> None:
         at=Time.seconds(1),
     )
     assert locked.has_blocker(TargetPatchBlockerCode.TARGET_LOCKED)
-
-    no_audio = resolve_media_drop_plan(
-        availability=_availability(
-            components=_AV_COMPONENTS,
-            common_range=_AV_RANGE,
-            stream_ranges=_AV_STREAM_RANGES,
-        ),
-        session=session,
-        tracks=(TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),),
-        target_track_id="track-v1",
-        at=Time.seconds(1),
-    )
-    assert no_audio.has_blocker(TargetPatchBlockerCode.NO_COMPATIBLE_TARGET)
 
 
 def test_explicit_range_and_missing_range() -> None:
@@ -923,12 +1195,8 @@ def test_new_tracks_are_rejected_when_the_direct_component_is_existing() -> None
         at=Time.seconds(2),
         video_track_id="track-v1",
         video_stream_id="video-0",
-        audio_track_id="track-new-a",
-        audio_stream_id="audio-0",
         new_tracks=(
-            MediaDropNewTrack(
-                track_id="track-new-a", kind=TrackKind.AUDIO
-            ),
+            MediaDropNewTrack(track_id="track-new", kind=TrackKind.VIDEO),
         ),
     )
 
@@ -943,6 +1211,81 @@ def test_new_tracks_are_rejected_when_the_direct_component_is_existing() -> None
         track.id for track in after.project.timeline.tracks
     ) == before_track_ids
     assert len(after.project.timeline.get_track("track-v1").items) == 0
+
+
+def test_new_tracks_are_rejected_for_a_created_but_unused_companion() -> None:
+    """``TE-REQ-126``: an unused created Track is never silently dropped."""
+
+    project = _make_project()
+    _, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    before = session.observe()
+
+    result = coordinator.place(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        at=Time.seconds(2),
+        video_track_id="track-v1",
+        video_stream_id="video-0",
+        audio_track_id="track-a1",
+        audio_stream_id="audio-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="track-new-a", kind=TrackKind.AUDIO),
+        ),
+    )
+
+    assert result.status.value == "rejected"
+    after = session.observe()
+    assert after.editing.history.entry_count == 0
+    assert after.editing.version == before.editing.version
+    assert "track-new-a" not in [
+        track.id for track in after.project.timeline.tracks
+    ]
+
+
+def test_existing_video_lane_may_create_only_its_audio_companion() -> None:
+    """``TE-REQ-126``: one transaction adds the companion Track and both Clips."""
+
+    project = _make_project()
+    _, session = stage_session(project=project)
+    coordinator = TimelineEditCoordinator(project_session=session)
+    before = session.observe()
+    before_track_ids = tuple(
+        track.id for track in before.project.timeline.tracks
+    )
+
+    result = coordinator.place(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        at=Time.seconds(2),
+        video_track_id="track-v1",
+        video_stream_id="video-0",
+        audio_track_id="track-new-a",
+        audio_stream_id="audio-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="track-new-a", kind=TrackKind.AUDIO),
+        ),
+    )
+
+    assert result.status.value == "committed"
+    after = session.observe()
+    assert after.editing.history.entry_count == 1
+    timeline = after.project.timeline
+    assert tuple(track.id for track in timeline.tracks) == (
+        "track-v1",
+        "track-a1",
+        "track-new-a",
+    )
+    video_items = timeline.get_track("track-v1").items
+    audio_items = timeline.get_track("track-new-a").items
+    assert len(video_items) == 1 and len(audio_items) == 1
+    assert video_items[0].timeline_range == audio_items[0].timeline_range
+    assert timeline.find_av_clip_link_for_clip(video_items[0].id) is not None
+
+    session.editing.undo(expected=session.observe().editing.version)
+    undone = session.observe().project.timeline
+    assert tuple(track.id for track in undone.tracks) == before_track_ids
+    assert undone.get_track("track-v1").items == ()
 
 
 def test_media_drag_identity_uses_the_app_effective_range_and_participation() -> None:
@@ -1034,8 +1377,8 @@ def test_drag_identity_lane_blockers_allow_only_participating_kinds() -> None:
     )
 
 
-def test_drag_identity_lane_blockers_report_an_ambiguous_companion() -> None:
-    """Two companion candidates must block that lane, never guess one."""
+def test_drag_identity_creates_a_companion_for_a_video_lane_without_a_link() -> None:
+    """``TE-REQ-125``: no linked Clip means the Video lane creates a companion."""
 
     project = _make_project()
     tracks = (
@@ -1056,70 +1399,33 @@ def test_drag_identity_lane_blockers_report_an_ambiguous_companion() -> None:
         tracks=tracks,
     )
     assert identity is not None
-    # Dropping on the video lane cannot resolve the linked audio companion.
-    assert (
-        identity.video_lane_blocker
-        is TargetPatchBlockerCode.PATCH_TARGET_MISSING
-    )
-    # Dropping on an audio lane keeps the unique video companion.
-    assert identity.audio_lane_blocker is None
-
-
-def test_drag_identity_lane_blockers_report_a_missing_companion() -> None:
-    """No companion Track of the needed kind blocks that lane."""
-
-    project = _make_project()
-    identity = media_drag_identity(
-        project,
-        "asset-1",
-        tab_id="tab-1",
-        patch=TargetPatchSession(),
-        availability=_availability(
-            components=_AV_COMPONENTS,
-            common_range=_AV_RANGE,
-            stream_ranges=_AV_STREAM_RANGES,
-        ),
-        tracks=(TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),),
-    )
-    assert identity is not None
-    # A linked drop on the video lane has no audio companion Track at all.
-    assert identity.video_lane_blocker is TargetPatchBlockerCode.NO_COMPATIBLE_TARGET
-    assert identity.video_lane_companion_track_id is None
-    # The video companion is unique, so an audio lane would still be placeable.
-    assert identity.audio_lane_blocker is None
-    assert identity.audio_lane_companion_track_id == "track-v1"
-
-
-def test_drag_identity_projects_the_companion_track_per_lane() -> None:
-    """The ghost receives the exact companion Track the app would place on."""
-
-    project = _make_project()
-    identity = media_drag_identity(
-        project,
-        "asset-1",
-        tab_id="tab-1",
-        patch=TargetPatchSession(),
-        availability=_availability(
-            components=_AV_COMPONENTS,
-            common_range=_AV_RANGE,
-            stream_ranges=_AV_STREAM_RANGES,
-        ),
-        tracks=_tracks(),
-    )
-    assert identity is not None
     assert identity.video_lane_blocker is None
-    assert identity.video_lane_companion_track_id == "track-a1"
+    lane = identity.video_lane_companions[0]
+    assert lane.video_track_id == "track-v1"
+    assert lane.blocker is None
+    assert lane.creates_companion is True
+    assert lane.companion_track_id is None
+    # Dropping on an audio lane keeps the unique video companion rule.
     assert identity.audio_lane_blocker is None
     assert identity.audio_lane_companion_track_id == "track-v1"
 
 
-def test_drag_identity_locked_companion_blocks_its_lane() -> None:
-    """A locked companion is never guessed, so that lane is not placeable."""
+def test_drag_identity_reuses_the_linked_companion_per_video_track() -> None:
+    """The ghost receives the exact companion Track a linked Video Track reuses."""
 
     project = _make_project()
     tracks = (
-        TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
-        TargetTrackView("track-a1", TrackKind.AUDIO, 1, True, "A1"),
+        TargetTrackView(
+            "track-v1",
+            TrackKind.VIDEO,
+            0,
+            False,
+            "V1",
+            ("track-a2",),
+        ),
+        TargetTrackView("track-v2", TrackKind.VIDEO, 1, False, "V2"),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 2, False, "A1"),
+        TargetTrackView("track-a2", TrackKind.AUDIO, 3, False, "A2"),
     )
     identity = media_drag_identity(
         project,
@@ -1134,8 +1440,52 @@ def test_drag_identity_locked_companion_blocks_its_lane() -> None:
         tracks=tracks,
     )
     assert identity is not None
-    assert identity.video_lane_blocker is TargetPatchBlockerCode.PATCH_TARGET_MISSING
-    assert identity.video_lane_companion_track_id is None
+    assert identity.video_lane_blocker is None
+    by_track = {
+        lane.video_track_id: lane for lane in identity.video_lane_companions
+    }
+    assert by_track["track-v1"].companion_track_id == "track-a2"
+    assert by_track["track-v1"].creates_companion is False
+    assert by_track["track-v2"].creates_companion is True
+    assert identity.audio_lane_companion_track_id is None
+    assert identity.audio_lane_blocker is TargetPatchBlockerCode.PATCH_TARGET_MISSING
+
+
+def test_drag_identity_blocks_only_the_lane_with_a_locked_linked_companion() -> None:
+    """A locked derived companion blocks its own Video Track and no other one."""
+
+    project = _make_project()
+    tracks = (
+        TargetTrackView(
+            "track-v1",
+            TrackKind.VIDEO,
+            0,
+            False,
+            "V1",
+            ("track-a1",),
+        ),
+        TargetTrackView("track-v2", TrackKind.VIDEO, 1, False, "V2"),
+        TargetTrackView("track-a1", TrackKind.AUDIO, 2, True, "A1"),
+    )
+    identity = media_drag_identity(
+        project,
+        "asset-1",
+        tab_id="tab-1",
+        patch=TargetPatchSession(),
+        availability=_availability(
+            components=_AV_COMPONENTS,
+            common_range=_AV_RANGE,
+            stream_ranges=_AV_STREAM_RANGES,
+        ),
+        tracks=tracks,
+    )
+    assert identity is not None
+    assert identity.video_lane_blocker is None
+    by_track = {
+        lane.video_track_id: lane for lane in identity.video_lane_companions
+    }
+    assert by_track["track-v1"].blocker is TargetPatchBlockerCode.TARGET_LOCKED
+    assert by_track["track-v2"].creates_companion is True
 
 
 def test_drag_identity_no_tracks_has_no_lane_or_companion_projection() -> None:
@@ -1156,7 +1506,7 @@ def test_drag_identity_no_tracks_has_no_lane_or_companion_projection() -> None:
     assert identity is not None
     assert identity.video_lane_blocker is None
     assert identity.audio_lane_blocker is None
-    assert identity.video_lane_companion_track_id is None
+    assert identity.video_lane_companions == ()
     assert identity.audio_lane_companion_track_id is None
 
 
@@ -1187,15 +1537,23 @@ def test_drag_identity_lane_blockers_share_a_participant_blocker() -> None:
     )
     assert identity is not None
     assert identity.video_lane_blocker is TargetPatchBlockerCode.STREAM_AMBIGUOUS
+    assert identity.video_lane_companions == ()
     assert identity.audio_lane_blocker is TargetPatchBlockerCode.STREAM_AMBIGUOUS
 
 
-def test_resolver_places_a_secondary_video_lane_with_unique_companion() -> None:
+def test_resolver_places_a_secondary_video_lane_with_its_linked_companion() -> None:
     """The vertical target lane owns the direct component on a second Track."""
 
     tracks = (
         TargetTrackView("track-v1", TrackKind.VIDEO, 0, False, "V1"),
-        TargetTrackView("track-v2", TrackKind.VIDEO, 1, False, "V2"),
+        TargetTrackView(
+            "track-v2",
+            TrackKind.VIDEO,
+            1,
+            False,
+            "V2",
+            ("track-a1",),
+        ),
         TargetTrackView("track-a1", TrackKind.AUDIO, 2, False, "A1"),
     )
     evaluation = resolve_media_drop_plan(
@@ -1212,6 +1570,7 @@ def test_resolver_places_a_secondary_video_lane_with_unique_companion() -> None:
     assert evaluation.is_ready and evaluation.plan is not None
     assert evaluation.plan.video_track_id == "track-v2"
     assert evaluation.plan.audio_track_id == "track-a1"
+    assert evaluation.plan.new_tracks == ()
 
 def _open_router_project(
     workspace: Workspace,
@@ -1311,10 +1670,10 @@ def test_router_place_command_places_a_new_secondary_track(
     assert timeline.get_track("track-v1").items == ()
 
 
-def test_router_place_command_rejects_new_tracks_without_a_created_direct_target(
+def test_router_insert_command_rejects_a_created_direct_track(
     tmp_path: Path,
 ) -> None:
-    """``TE-REQ-119``: the final gate never allows arbitrary ``new_tracks``."""
+    """``TE-REQ-126``: a magnetic Insert only ever creates the Audio companion."""
 
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
@@ -1324,6 +1683,71 @@ def test_router_place_command_rejects_new_tracks_without_a_created_direct_target
         _make_project("Router Reject New Track"),
         tmp_path,
         "router-reject-new-track",
+    )
+
+    payload = InsertCommandPayload(
+        asset_id="asset-1",
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        record_time=Time.seconds(3),
+        video_track_id="track-new",
+        video_stream_id="video-0",
+        new_tracks=(
+            MediaDropNewTrack(track_id="track-new", kind=TrackKind.VIDEO),
+        ),
+    )
+    result = router.dispatch(
+        WorkspaceCommandInvocation(
+            f"insert-bad-new-track-{uuid4().hex}",
+            CommandId.EDIT_INSERT,
+            snapshot.workspace_revision,
+            target=target,
+            payload=payload,
+        )
+    )
+    assert result.status is CommandResultStatus.OWNER_ERROR
+    assert result.owner_error is not None
+    assert result.owner_error.code == "invalid_request"
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    state = session.observe()
+    assert state.editing.history.entry_count == 0
+    assert "track-new" not in [
+        track.id for track in state.project.timeline.tracks
+    ]
+    assert len(state.project.timeline.get_track("track-v1").items) == 0
+
+
+def test_place_command_payload_rejects_a_created_track_that_is_not_its_target() -> None:
+    """``TE-REQ-119``: the payload guard keeps ``new_tracks`` consistent."""
+
+    with pytest.raises(ValueError):
+        PlaceCommandPayload(
+            asset_id="asset-1",
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            at=Time.seconds(3),
+            video_track_id="track-v1",
+            video_stream_id="video-0",
+            new_tracks=(
+                MediaDropNewTrack(track_id="track-new", kind=TrackKind.VIDEO),
+            ),
+        )
+
+
+def test_router_place_command_creates_only_the_audio_companion(
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-126``: the app command entry creates the Audio companion."""
+
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    snapshot, target = _open_router_project(
+        workspace,
+        router,
+        _make_project("Router Companion Track"),
+        tmp_path,
+        "router-companion-track",
     )
 
     payload = PlaceCommandPayload(
@@ -1340,26 +1764,29 @@ def test_router_place_command_rejects_new_tracks_without_a_created_direct_target
     )
     result = router.dispatch(
         WorkspaceCommandInvocation(
-            f"place-bad-new-track-{uuid4().hex}",
+            f"place-companion-{uuid4().hex}",
             CommandId.EDIT_PLACE,
             snapshot.workspace_revision,
             target=target,
             payload=payload,
         )
     )
-    assert result.status is CommandResultStatus.OWNER_ERROR
-    assert result.owner_error is not None
-    assert result.owner_error.code == "invalid_request"
+    assert result.status is CommandResultStatus.EXECUTED
     session = workspace.get_project_session(
         tab_id=target.tab_id,
         session_id=target.session_id,
     )
     state = session.observe()
-    assert state.editing.history.entry_count == 0
-    assert "track-new-a" not in [
-        track.id for track in state.project.timeline.tracks
+    assert state.editing.history.entry_count == 1
+    timeline = state.project.timeline
+    assert [track.id for track in timeline.tracks] == [
+        "track-v1",
+        "track-a1",
+        "track-new-a",
     ]
-    assert len(state.project.timeline.get_track("track-v1").items) == 0
+    assert len(timeline.get_track("track-v1").items) == 1
+    assert len(timeline.get_track("track-new-a").items) == 1
+    assert state.project.sequence.main_video_track_id is None
 
 
 def _subtitle_only_project() -> Project:

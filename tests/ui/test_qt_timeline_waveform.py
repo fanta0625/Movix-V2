@@ -961,3 +961,149 @@ def test_waveform_coexists_with_filmstrip_and_selection_border(
     # The selection border overlay still wins over both layers.
     assert border_pixel.red() > 150
     assert border_pixel.blue() > 150
+
+
+def test_linked_card_waveform_geometry_pixel_prominence_and_overlays(
+    qt_application: object,
+) -> None:
+    """Linked waveform uses ~40% card height with >=20px peak height on 64px cards."""
+
+    from PySide6.QtCore import QObject
+    from PySide6.QtQuick import QQuickItem
+
+    project = _linked_project()
+    render_owner, adapter = _rendered_timeline(project)
+    try:
+        projection = render_owner.projection
+        assert projection is not None
+        envelope = render_owner.envelope
+        assert envelope is not None
+        card, plan = _card_and_plan(envelope, projection)
+        assert plan.linked is True
+        assert plan.cells
+
+        height = float(card.geometry.height)
+        assert height == 64.0
+
+        # Publish full amplitude waveform (+1.0 / -1.0)
+        full_wave = _publish_synthetic_waveform(
+            render_owner,
+            adapter,
+            _synthetic_visuals(projection, minimum=-1.0, maximum=1.0),
+        )
+        assert full_wave is not None
+
+        for _ in range(30):
+            qt_application.processEvents()
+            adapter._quick_view.grabWindow()
+
+        root = adapter._quick_view.rootObject()
+        assert root is not None
+        layer = root.findChild(QQuickItem, "timelineLayer")
+        assert layer is not None
+        card_item = next(
+            (c for c in layer.childItems() if c.objectName() == "timelineCard-" + card.visual_key),
+            None,
+        )
+        assert card_item is not None
+
+        def _find_item_by_name(parent_item, name):
+            if parent_item.objectName() == name:
+                return parent_item
+            for child in parent_item.childItems():
+                found = _find_item_by_name(child, name)
+                if found is not None:
+                    return found
+            return None
+
+        waveform_layer = _find_item_by_name(card_item, "timelineWaveformLayer")
+        assert waveform_layer is not None
+
+        # Verify QML properties on 64px card
+        two_sided = bool(waveform_layer.property("twoSided"))
+        assert two_sided is False
+        wave_height = float(waveform_layer.property("waveRegionHeight"))
+        baseline_y = float(waveform_layer.property("baselineY"))
+        wave_region_y = float(waveform_layer.property("waveRegionY"))
+
+        # Peak usable height must be >= 20 logical px
+        assert wave_height >= 20.0
+        # Peak usable height must be ~40% of 64px (26px = 40.6%)
+        assert wave_height == pytest.approx(26.0, abs=2.0)
+        # Baseline and peak top must stay inside card [0, 64]
+        assert 0.0 < baseline_y < height
+        assert wave_region_y >= 0.0
+        assert baseline_y - wave_height >= 0.0
+        # Baseline sits inside 1-2px border overlay (y=61)
+        assert baseline_y == pytest.approx(61.0, abs=1.0)
+
+        card, plan = _card_and_plan(full_wave, projection)
+        cell = plan.cells[len(plan.cells) // 2]
+
+        # Pixel evidence: 20px above baseline must be waveform-filled
+        pixel_20px_above = _wait_for_pixel(
+            qt_application,
+            adapter,
+            full_wave,
+            card,
+            cell,
+            baseline_y - 20.0,
+            _waveform_like,
+            description="waveform pixel 20px above baseline",
+        )
+        assert pixel_20px_above.green() > 140
+
+        # Silence line evidence: at baseline_y, a genuine zero peak draws silence line
+        silence = _publish_synthetic_waveform(
+            render_owner,
+            adapter,
+            _synthetic_visuals(projection, minimum=0.0, maximum=0.0),
+        )
+        line = _wait_for_pixel(
+            qt_application,
+            adapter,
+            silence,
+            card,
+            cell,
+            baseline_y,
+            _waveform_line_like,
+            description="linked silence line",
+        )
+        assert line.green() > 140
+
+        # Independent Audio card continues full-card two-sided
+        audio_project = _audio_only_project()
+        audio_owner, audio_adapter = _rendered_timeline(audio_project)
+        try:
+            audio_proj = audio_owner.projection
+            assert audio_proj is not None
+            _publish_synthetic_waveform(
+                audio_owner,
+                audio_adapter,
+                _synthetic_visuals(audio_proj, minimum=-0.8, maximum=0.8),
+            )
+            for _ in range(30):
+                qt_application.processEvents()
+                audio_adapter._quick_view.grabWindow()
+            audio_root = audio_adapter._quick_view.rootObject()
+            audio_layer_item = audio_root.findChild(QQuickItem, "timelineLayer")
+            assert audio_layer_item is not None
+            audio_card, _ = _card_and_plan(audio_owner.envelope, audio_proj)
+            audio_card_item = next(
+                (
+                    c
+                    for c in audio_layer_item.childItems()
+                    if c.objectName() == "timelineCard-" + audio_card.visual_key
+                ),
+                None,
+            )
+            assert audio_card_item is not None
+            audio_layer = _find_item_by_name(audio_card_item, "timelineWaveformLayer")
+            assert audio_layer is not None
+            assert bool(audio_layer.property("twoSided")) is True
+            assert float(audio_layer.property("waveRegionHeight")) == 64.0
+            assert float(audio_layer.property("baselineY")) == 32.0
+        finally:
+            audio_adapter._close_renderer()
+    finally:
+        adapter._close_renderer()

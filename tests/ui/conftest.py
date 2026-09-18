@@ -34,6 +34,45 @@ def qt_application() -> Iterator[Any | None]:
     _drain_qt_events(application)
 
 
+@pytest.fixture
+def fails_on_slot_exception(
+    qt_application: Any | None,
+) -> Iterator[None]:
+    """Fail a test when a requested Qt slot raises a swallowed exception.
+
+    PySide6 routes an unhandled exception raised inside a slot through
+    ``sys.excepthook`` and then keeps dispatching events. The production
+    application installs a fatal-diagnostics bridge that terminates on the same
+    exception, so a slot crash must never look like an ordinary zero-side-effect
+    result in a regression test. Request this fixture from any test that drives
+    a slot which must stay exception-free.
+    """
+
+    if qt_application is None:
+        yield
+        return
+
+    import sys
+
+    recorded: list[BaseException] = []
+    previous = sys.excepthook
+
+    def hook(
+        exception_type: type[BaseException],
+        exception: BaseException,
+        traceback: object,
+    ) -> None:
+        recorded.append(exception)
+
+    sys.excepthook = hook
+    try:
+        yield
+    finally:
+        sys.excepthook = previous
+    if recorded:
+        raise recorded[0]
+
+
 @pytest.fixture(autouse=True)
 def _clean_qt_test_boundary(qt_application: Any | None) -> Iterator[None]:
     """Restore process-global Qt state and destroy test-owned widgets."""

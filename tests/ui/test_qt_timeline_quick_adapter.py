@@ -1905,7 +1905,9 @@ def test_qquickview_adapter_snaps_body_move_to_visible_target(
 
     owner, envelope = _snap_rendered_envelope()
     adapter = _TimelineQuickAdapter(owner)
-    adapter.resize(640, 360)
+    # Wide enough that the far playhead snap target stays inside the real
+    # editing canvas; a drop outside the window is not a drop lane.
+    adapter.resize(800, 360)
     adapter.show()
     _process_events(qt_application)
     assert adapter._set_render_envelope(envelope)

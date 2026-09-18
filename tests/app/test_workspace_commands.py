@@ -1107,26 +1107,17 @@ def test_opaque_timeline_drag_captures_exact_trim_bounds(
 
 
 @pytest.mark.parametrize(
-    ("clip_id", "expected_min", "expected_max"),
+    ("clip_id", "primary_start"),
     (
-        ("clip-video-1", Fraction(0), Fraction(6, 25)),
-        (
-            "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
-            Fraction(1, 25),
-            Fraction(11, 5),
-        ),
-        (
-            "854a3c7a-785c-4936-bfa5-e8122b676357",
-            Fraction(2, 5),
-            None,
-        ),
+        ("clip-video-1", Fraction(0)),
+        ("8b8cda5a-0d4a-4416-9b26-483f8c550d51", Fraction(7, 25)),
+        ("854a3c7a-785c-4936-bfa5-e8122b676357", Fraction(58, 25)),
     ),
-    ids=("first", "middle", "last-no-successor"),
+    ids=("first", "middle", "last"),
 )
-def test_opaque_timeline_drag_captures_exact_move_bounds(
+def test_opaque_timeline_drag_freezes_move_plan_and_exact_candidate(
     clip_id: str,
-    expected_min: Fraction,
-    expected_max: Fraction | None,
+    primary_start: Fraction,
 ) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
@@ -1140,19 +1131,45 @@ def test_opaque_timeline_drag_captures_exact_move_bounds(
         clip_id=clip_id,
     )
 
-    bounds = binding.move_bounds
-
-    assert bounds.clip_id == clip_id
-    assert bounds.start_min.to_fraction() == expected_min
+    plan = binding.move_plan
+    assert plan.primary_clip_id == clip_id
+    assert plan.primary_track_id in (
+        target_track.track_id for target_track in plan.targets
+    )
+    primary = next(
+        member for member in plan.members if member.clip_id == clip_id
+    )
+    # ``TE-REQ-056`` free drag visual: the press does not freeze a single
+    # contiguous gap. The exact pointer time is evaluated as a release
+    # candidate against the same final-state collision owner the commit uses.
+    original = binding.move_candidate(
+        plan.primary_track_id,
+        primary.start,
+    )
+    assert original is not None
+    assert original.blocker is None
+    assert original.operation is not None
     assert (
-        None
-        if bounds.start_max is None
-        else bounds.start_max.to_fraction()
-    ) == expected_max
+        next(
+            move.new_start
+            for move in original.operation.moves
+            if move.clip_id == clip_id
+        )
+        == primary.start
+    )
+    assert primary.start == Time.seconds(primary_start)
+    # A candidate beyond the old successor gap is still evaluated exactly
+    # instead of being clamped back to the press-time interval.
+    beyond = binding.move_candidate(
+        plan.primary_track_id,
+        Time.seconds(Fraction(1, 1)),
+    )
+    assert beyond is not None
+    assert beyond.blocker is None
     assert _history_cursor(workspace, target) == 0
 
 
-def test_opaque_timeline_drag_freezes_linked_move_intersection_at_press(
+def test_opaque_timeline_drag_linked_candidate_validates_both_members(
     tmp_path: Path,
 ) -> None:
     document = json.loads(
@@ -1185,20 +1202,32 @@ def test_opaque_timeline_drag_freezes_linked_move_intersection_at_press(
         clip_id="8b8cda5a-0d4a-4416-9b26-483f8c550d51",
     )
 
-    bounds = binding.move_bounds
-    assert bounds.start_min == Time.seconds(Fraction(1, 25))
-    assert bounds.start_max == Time.seconds(Fraction(12, 25))
+    plan = binding.move_plan
+    legal = binding.move_candidate(
+        plan.primary_track_id,
+        Time.seconds(Fraction(1, 25)),
+    )
+    assert legal is not None
+    assert legal.blocker is None
+    # The exact pointer time [0.58,0.62) overlaps the companion's audio
+    # successor [0.6,0.64); the whole batch is rejected, not silently snapped.
+    blocked = binding.move_candidate(
+        plan.primary_track_id,
+        Time.seconds(Fraction(14, 25)),
+    )
+    assert blocked is not None
+    assert blocked.blocker == "clip_overlap"
     assert _history_cursor(workspace, target) == 0
 
 
-def test_opaque_timeline_drag_move_bounds_remain_frozen_after_competing_edit(
+def test_opaque_timeline_drag_move_plan_remains_frozen_after_competing_edit(
     tmp_path: Path,
 ) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     _open_compiled(router, (tmp_path / "move-freeze.movix").resolve())
     _owner, binding, target = _begin_timeline_drag(workspace, router)
-    before = binding.move_bounds
+    before = binding.move_plan
     session = workspace.get_project_session(
         tab_id=target.tab_id,
         session_id=target.session_id,
@@ -1213,7 +1242,16 @@ def test_opaque_timeline_drag_move_bounds_remain_frozen_after_competing_edit(
     )
     assert competing.status is ProjectEditStatus.COMMITTED
 
-    assert binding.move_bounds == before
+    assert binding.move_plan == before
+    # The frozen plan is reusable for identity, but a stale revision yields no
+    # candidate, so the drag cannot commit against the new revision.
+    assert (
+        binding.move_candidate(
+            before.primary_track_id,
+            Time.seconds(1),
+        )
+        is None
+    )
     result = binding.commit(
         MoveClipIntent("clip-v1-001", Time.seconds(1))
     )
@@ -1395,7 +1433,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 197
+    assert len(app.__all__) == len(set(app.__all__)) == 199
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)

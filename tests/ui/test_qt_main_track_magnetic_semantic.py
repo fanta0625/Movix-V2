@@ -66,6 +66,7 @@ def _make_project_file(
     extra_video_track: bool = False,
     straddling_audio: bool = False,
     overlay: bool = True,
+    secondary_pair: bool = False,
     filename: str = "magnetic.movix.json",
 ) -> Path:
     fixture = _FIXTURES / "av_sync_preview_project.movix.json"
@@ -134,6 +135,17 @@ def _make_project_file(
             at=_seconds(7),
             source_range=TimeRange(_seconds(0), _seconds(2)),
             clip_id="overlay-downstream",
+        )
+    if secondary_pair:
+        # Two Clips on one secondary Video Track so a cross-Track move into the
+        # main Track leaves a source Clip behind (``TE-REQ-104``/``TE-REQ-124``).
+        editor.insert_media_clip(
+            track_id="track-v2",
+            asset_id="sync-asset",
+            stream_id="video-stream-0",
+            at=_seconds(3),
+            source_range=TimeRange(_seconds(0), _seconds(4)),
+            clip_id="secondary-head",
         )
     if straddling_audio:
         # A companion-track item crossing the magnetic boundary cannot be
@@ -604,6 +616,95 @@ def test_semantic_magnetic_media_drop_inserts_at_boundary(
         _dispose(window, qt_application)
 
 
+def test_semantic_magnetic_media_drop_creates_only_its_audio_companion(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-126``: a magnetic main-Track drop that must create its Audio
+    companion still inserts at the snapped boundary and one Undo removes both
+    the Clips and the created Track."""
+
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        media = workspace.media_panel()
+        asset_id = media.root.projections[0].asset_id
+        point = timeline.lane_global_point(0, _seconds(4))
+        media.drag_asset_over(asset_id, (point,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is True
+        assert ghost.get("companionNewTrack") is True
+        assert timeline.placement_ghost_new_companion_hint_visible() is True
+
+        workspace.release_media_drag_at(point)
+        session = _session(window)
+        workspace.wait_for(
+            lambda: len(
+                session.observe()
+                .project.timeline.get_track("track-v1")
+                .items
+            )
+            == 4,
+            description="magnetic drop with a new companion committed",
+            timeout_ms=15_000,
+        )
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        companion_id = next(
+            track.id
+            for track in state.project.timeline.tracks
+            if track.kind is TrackKind.AUDIO and track.id != "track-a1"
+        )
+        audio_items = state.project.timeline.get_track(companion_id).items
+        assert len(audio_items) == 1
+        starts = _starts(window, "track-v1")
+        inserted = next(
+            clip_id
+            for clip_id in starts
+            if clip_id not in {"clip-a", "clip-b", "clip-c"}
+        )
+        duration = _inserted_duration(window, inserted)
+        assert starts[inserted] == _seconds(3)
+        assert audio_items[0].timeline_range.start == _seconds(3)
+        assert audio_items[0].timeline_range.duration == duration
+        # The magnetic insert still displaced downstream content, so the new
+        # companion did not bypass the main-Track insert semantics.
+        assert starts["clip-b"] == _seconds(3) + duration
+        assert starts["clip-c"] == _seconds(7) + duration
+        assert [track.id for track in state.project.timeline.tracks] == [
+            "track-v1",
+            "track-v2",
+            "track-a1",
+            companion_id,
+        ]
+
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: len(
+                session.observe()
+                .project.timeline.get_track("track-v1")
+                .items
+            )
+            == 3,
+            description="undo removes the pair and the companion Track",
+            timeout_ms=15_000,
+        )
+        undone = session.observe().project.timeline
+        assert companion_id not in [track.id for track in undone.tracks]
+        assert set(_starts(window, "track-v1")) == {
+            "clip-a",
+            "clip-b",
+            "clip-c",
+        }
+    finally:
+        _dispose(window, qt_application)
+
+
 def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
     qt_application: object,
     tmp_path: Path,
@@ -618,9 +719,12 @@ def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
 
     from movix.ui.qt import WorkspaceWindow
 
-    # A1 holds [6, 9); a 7s main-track drop snaps to boundary 7, so the linked
+    # V1 holds a real linked pair whose Audio member lives on A1, and A1 also
+    # holds [6, 9); a 7s main-track drop snaps to boundary 7, so the linked
     # audio companion cannot land at [7, 7+D) without colliding.
-    project_file = _make_project_file(tmp_path, straddling_audio=True)
+    project_file = _make_project_file(
+        tmp_path, straddling_audio=True, linked=True
+    )
     window = WorkspaceWindow()
     try:
         workspace = _open(window, qt_application, project_file)
@@ -638,12 +742,13 @@ def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
         workspace.release_media_drag_at(point)
         workspace.process_events()
         assert set(_starts(window, "track-v1")) == {
-            "clip-a",
+            "linked-video",
             "clip-b",
             "clip-c",
         }
         assert _starts(window, "track-a1") == {
-            "straddling-audio": _seconds(6)
+            "linked-audio": _seconds(0),
+            "straddling-audio": _seconds(6),
         }
         assert _session(window).observe().editing.history.entry_count == 0
 
@@ -673,9 +778,11 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
         session = _session(window)
         pixels_per_second = timeline.pixels_per_second()
 
-        # Drag past the compacted gap; the sync-locked target lane compacts
-        # overlay-downstream to [4,6), so the 3s primary can only land in [0,1].
-        # The ghost must hard-stop at the same final-state bound the commit uses.
+        # ``TE-REQ-056`` free drag visual: dragging past the compacted gap
+        # keeps the overlay at the exact pointer time instead of hard-stopping
+        # at [0,1]. The final-state magnetic plan decides at release, so the
+        # overlapping candidate is a structured rejection with zero side
+        # effects rather than a silent snap to the nearest boundary.
         _begin_body_move(
             workspace,
             timeline,
@@ -689,11 +796,37 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
             for item in timeline.drag_overlay_geometries()
             if item[0] == clip_key
         )
-        assert abs(ghost[1] - 1 * pixels_per_second) <= 1
+        base_x = timeline.rendered_card_geometry(clip_key)["x"]
+        assert abs(ghost[1] - (base_x + 3 * pixels_per_second)) <= 1
+        assert timeline.root._commit_target_track_id is None
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == "clip_overlap"
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False,
+            description="rejected magnetic move-out to finish",
+        )
+        assert _starts(window, "track-v2").get("clip-a") is None
+        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
+        assert _starts(window, "track-v1").get("clip-a") == _seconds(0)
+        assert _starts(window, "track-v1").get("clip-b") == _seconds(3)
+        assert _starts(window, "track-v1").get("clip-c") == _seconds(7)
+        assert session.observe().editing.history.entry_count == 0
+
+        # A legal exact pointer time in the same lane commits the single
+        # final-state magnetic plan and its one history entry.
+        _begin_body_move(
+            workspace,
+            timeline,
+            "clip-a",
+            target_index=timeline.track_index("track-v2"),
+            dx=pixels_per_second,
+        )
+        assert timeline.root._commit_target_track_id == "track-v2"
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _starts(window, "track-v2").get("clip-a") == _seconds(1),
-            description="clip-a lands on the compacted V2 bound",
+            description="clip-a lands on the legal V2 time",
             observe=lambda: _starts(window, "track-v2"),
             timeout_ms=15_000,
         )
@@ -770,7 +903,12 @@ def test_semantic_magnetic_move_in_inserts_at_boundary(
         )
         assert _starts(window, "track-v1").get("clip-b") == _seconds(5)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(9)
-        assert _starts(window, "track-v2").get("overlay-downstream") is None
+        # ``TE-REQ-124``: V2 held only the moved Clip, so the same Move
+        # transaction removed the emptied source Track.
+        assert all(
+            track.id != "track-v2"
+            for track in session.observe().project.timeline.tracks
+        )
         assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -826,6 +964,7 @@ def test_semantic_magnetic_move_out_linked_pair_keeps_companion(
 def test_semantic_magnetic_cross_track_mixed_selection_rejected(
     qt_application: object,
     tmp_path: Path,
+    fails_on_slot_exception: None,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
@@ -854,6 +993,12 @@ def test_semantic_magnetic_cross_track_mixed_selection_rejected(
         assert session.observe().editing.history.entry_count == entry_count
         assert _starts(window, "track-v1").get("clip-b") == _seconds(3)
         assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
+        # ``TE-REQ-107``: the mixed selection is a typed magnetic refusal, not
+        # an exception swallowed by the Qt slot boundary.
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == (
+            "selection_not_on_main_track"
+        )
     finally:
         _dispose(window, qt_application)
 
@@ -1019,5 +1164,284 @@ def test_semantic_magnetic_cross_track_stale_release_is_zero_side_effect(
         assert _starts(window, "track-v1").get("clip-a") == _seconds(0)
         assert _starts(window, "track-v2").get("clip-a") is None
         assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_magnetic_incompatible_target_rejection_is_structured(
+    qt_application: object,
+    tmp_path: Path,
+    fails_on_slot_exception: None,
+) -> None:
+    """Dragging a main Video Clip onto an Audio Track is a typed refusal.
+
+    The magnetic planner refuses the incompatible target, so the release must
+    report the structured reason with zero side effects instead of raising an
+    exception inside the commit slot.
+    """
+
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+        before = session.observe()
+
+        _begin_body_move(
+            workspace,
+            timeline,
+            "clip-b",
+            target_index=timeline.track_index("track-a1"),
+        )
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False
+            and timeline.root._rejection_visual is not None,
+            description="magnetic refusal feedback",
+            observe=lambda: timeline.root._rejection_visual,
+        )
+        assert timeline.root._rejection_visual["code"] == (
+            "move_target_incompatible"
+        )
+        after = session.observe()
+        assert (
+            after.editing.history.entry_count
+            == before.editing.history.entry_count
+        )
+        assert after.state.project_revision == before.state.project_revision
+        assert after.state.is_dirty is before.state.is_dirty
+        assert _starts(window, "track-v1")["clip-b"] == _seconds(3)
+        assert _starts(window, "track-a1") == {}
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_magnetic_identity_reorder_is_zero_side_effect(
+    qt_application: object,
+    tmp_path: Path,
+    fails_on_slot_exception: None,
+) -> None:
+    """A magnetic reorder that lands on the same boundary is a real ``NO_OP``.
+
+    The app planner keeps the identity move so the editing transaction owner
+    reports ``NO_OP`` with a real transaction id; the drag must create no
+    history and must not raise inside the commit slot.
+    """
+
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+        before = session.observe()
+        pixels_per_second = timeline.pixels_per_second()
+
+        _begin_body_move(
+            workspace,
+            timeline,
+            "clip-b",
+            dx=4 * pixels_per_second,
+        )
+        # The drag proposes the Clip's own end boundary; the planner maps it
+        # back to the run start, so the release is an identity move.
+        assert timeline.root._commit_target_track_id == "track-v1"
+        assert timeline.root._rejection_visual is None
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False,
+            description="identity drag to finish",
+        )
+        assert timeline.root.last_move_intent is not None
+        after = session.observe()
+        assert (
+            after.editing.history.entry_count
+            == before.editing.history.entry_count
+        )
+        assert after.state.project_revision == before.state.project_revision
+        assert after.state.is_dirty is False
+        assert timeline.root._rejection_visual is None
+        assert _starts(window, "track-v1")["clip-b"] == _seconds(3)
+        assert _starts(window, "track-v1")["clip-c"] == _seconds(7)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_magnetic_move_in_keeps_source_track_with_remaining_clip(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-104``/``TE-REQ-124``: a source Track with content survives.
+
+    Moving the earlier of two Clips from a secondary Video Track into the main
+    Track leaves the later Clip behind. The source Track is kept because it
+    still holds a Clip, and the sync-locked Track participates in the insert
+    ripple by the exact insertion span.
+    """
+
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path, secondary_pair=True)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+
+        _begin_body_move(
+            workspace,
+            timeline,
+            "secondary-head",
+            target_index=timeline.track_index("track-v1"),
+        )
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v1").get("secondary-head")
+            == _seconds(3),
+            description="secondary-head inserts at the main boundary",
+            observe=lambda: _starts(window, "track-v1"),
+            timeout_ms=15_000,
+        )
+        assert _starts(window, "track-v1")["clip-b"] == _seconds(7)
+        assert _starts(window, "track-v1")["clip-c"] == _seconds(11)
+        # ``track-v2`` is sync-locked by default (TE-REQ-101/§21.7), so its
+        # remaining Clip shifts right by the insertion span exactly once.
+        assert _starts(window, "track-v2")["overlay-downstream"] == _seconds(11)
+        track_ids = {
+            track.id for track in session.observe().project.timeline.tracks
+        }
+        assert "track-v2" in track_ids
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_second_drag_after_success_clears_feedback_and_undo_redo(
+    qt_application: object,
+    tmp_path: Path,
+    fails_on_slot_exception: None,
+) -> None:
+    """A refused gesture must not block the next one or leave stale feedback.
+
+    After a successful cross-Track move the Clip stays draggable: an
+    incompatible target shows structured feedback, the next press clears it, and
+    a following legal move commits. Each successful gesture is its own history
+    entry with exact Undo/Redo.
+    """
+
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path, extra_video_track=True)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(
+            window, qt_application, project_file, expected_tracks=4
+        )
+        timeline = workspace.timeline()
+        session = _session(window)
+
+        # Gesture 1: move the overlay out of V2 into the main Track. V2 empties
+        # and is removed by the same transaction.
+        _begin_body_move(
+            workspace,
+            timeline,
+            "overlay-downstream",
+            target_index=timeline.track_index("track-v1"),
+            dx=-4 * timeline.pixels_per_second(),
+        )
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v1").get("overlay-downstream")
+            == _seconds(3),
+            description="overlay lands on the main Track",
+            observe=lambda: _starts(window, "track-v1"),
+            timeout_ms=15_000,
+        )
+        assert all(
+            track.id != "track-v2"
+            for track in session.observe().project.timeline.tracks
+        )
+        assert session.observe().editing.history.entry_count == 1
+
+        # Gesture 2: an incompatible target is refused with visible feedback.
+        _begin_body_move(
+            workspace,
+            timeline,
+            "overlay-downstream",
+            target_index=timeline.track_index("track-a1"),
+        )
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False
+            and timeline.root._rejection_visual is not None,
+            description="refusal feedback after the second gesture",
+            observe=lambda: timeline.root._rejection_visual,
+        )
+        assert timeline.root._rejection_visual["code"] == (
+            "move_target_incompatible"
+        )
+        assert session.observe().editing.history.entry_count == 1
+
+        # The next press starts a fresh gesture and clears the stale feedback.
+        _begin_body_move(
+            workspace,
+            timeline,
+            "overlay-downstream",
+            target_index=timeline.track_index("track-v3"),
+            dx=-2 * timeline.pixels_per_second(),
+        )
+        assert timeline.root._rejection_visual is None
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v3").get("overlay-downstream")
+            == _seconds(1),
+            description="overlay lands on V3",
+            observe=lambda: _starts(window, "track-v3"),
+            timeout_ms=15_000,
+        )
+        assert session.observe().editing.history.entry_count == 2
+
+        # Undo both gestures exactly, then Redo both.
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v1").get("overlay-downstream")
+            == _seconds(3),
+            description="first Undo restores the main-Track placement",
+            observe=lambda: _starts(window, "track-v1"),
+        )
+        assert _starts(window, "track-v3") == {}
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v2").get("overlay-downstream")
+            == _seconds(7),
+            description="second Undo restores the source Track and Clip",
+            observe=lambda: _starts(window, "track-v2"),
+        )
+        assert "track-v2" in {
+            track.id for track in session.observe().project.timeline.tracks
+        }
+        assert session.observe().editing.history.entry_count == 2
+        assert session.observe().editing.history.cursor == 0
+
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v1").get("overlay-downstream")
+            == _seconds(3),
+            description="first Redo replays the move into the main Track",
+            observe=lambda: _starts(window, "track-v1"),
+        )
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v3").get("overlay-downstream")
+            == _seconds(1),
+            description="second Redo replays the move to V3",
+            observe=lambda: _starts(window, "track-v3"),
+        )
+        assert session.observe().editing.history.cursor == 2
     finally:
         _dispose(window, qt_application)

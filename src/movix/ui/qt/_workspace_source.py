@@ -61,6 +61,7 @@ from movix.app.target_patch import (
     TargetTrackView,
     media_drag_identity,
     resolve_media_drop_plan,
+    target_track_views,
 )
 from movix.core import (
     Asset,
@@ -817,20 +818,14 @@ class _WorkspaceSourceRuntime(QObject):
         )
 
     def _target_track_views(self) -> tuple[TargetTrackView, ...]:
-        views: list[TargetTrackView] = []
-        for ordinal, track in enumerate(self._project.timeline.tracks):
-            if track.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
-                continue
-            views.append(
-                TargetTrackView(
-                    track_id=track.id,
-                    kind=track.kind,
-                    ordinal=ordinal,
-                    locked=track.locked,
-                    name=track.name,
-                )
-            )
-        return tuple(views)
+        """Return the app-owned Track and linked-companion projection.
+
+        ``movix.app.target_patch.target_track_views`` is the single owner of the
+        Track view and of the real ``AVClipLink`` companion projection it
+        carries; the Qt runtime never scans Clips or decides an A/V pairing.
+        """
+
+        return target_track_views(self._project)
 
     def _build_availability(
         self,

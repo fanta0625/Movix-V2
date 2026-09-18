@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from threading import Lock
 
-from movix.core import EntityId
+from movix.core import EntityId, Time
 from movix.app.magnetic import (
     MagneticPlanRejection,
-    magnetic_move_out_bounds,
     plan_magnetic_move,
 )
 from movix.editing import (
-    MoveClipEdit,
     MoveClipsEdit,
     ProjectEditResult,
     ProjectEditStatus,
@@ -22,9 +20,9 @@ from movix.ui.viewmodel import TimelineViewModel
 
 from .timeline_editing import (
     TimelineEditCoordinator,
+    _TimelineBatchMoveCandidate,
     _TimelineBatchMovePlan,
-    _TimelineBatchMoveTarget,
-    _TimelineMoveBounds,
+    _batch_move_operation,
     _TimelineRippleTrimBounds,
     _TimelineRollTrimBounds,
     _TimelineSlideBounds,
@@ -119,12 +117,31 @@ class _WorkspaceTimelineDragBinding:
         return self._slide_bounds
 
     @property
-    def move_bounds(self) -> _TimelineMoveBounds:
-        return self._move_plan.original_bounds
-
-    @property
     def move_plan(self) -> _TimelineBatchMovePlan:
         return self._move_plan
+
+    def move_candidate(
+        self,
+        target_track_id: EntityId | None,
+        new_start: object,
+    ) -> _TimelineBatchMoveCandidate | None:
+        """Evaluate the exact release candidate on the hovered Track.
+
+        ``TE-REQ-056``: the Qt adapter calls this for every pointer candidate so
+        the drag feedback reflects the current hovered Track and exact pointer
+        time instead of a press-time single gap. It reads the frozen plan and
+        the current revision only; it never writes Project or history.
+        """
+
+        if not isinstance(new_start, Time):
+            return None
+        return self._coordinator._batch_move_candidate_at(
+            self._move_plan,
+            target_track_id=target_track_id,
+            new_start=new_start,
+            expected=self._correlation.editing_version,
+            magnetic_main_track_id=self._main_video_track_id(),
+        )
 
     def cancel(self) -> _WorkspaceTimelineDragResult:
         with self._lock:
@@ -269,16 +286,29 @@ class _WorkspaceTimelineDragBinding:
             at=intent.new_start,
         )
         if isinstance(plan, MagneticPlanRejection):
+            # ``TE-REQ-107``: an unsupported magnetic combination is a
+            # structured refusal, not an exception. The typed magnetic reason
+            # rides on ``cause_code`` so the existing drag rejection feedback
+            # shows it instead of the generic transaction code.
             return ProjectEditResult(
                 status=ProjectEditStatus.REJECTED,
-                error=ProjectEditingError.from_details(
+                observation=observation.editing,
+                error=ProjectEditingError(
                     ProjectEditingErrorCode.TRANSACTION_FAILED,
                     plan.message,
-                    {"reason": plan.code.value},
+                    details={"reason": plan.code.value},
+                    cause_code=plan.code.value,
                 ),
             )
         if not plan:
-            return ProjectEditResult(status=ProjectEditStatus.NO_OP)
+            # Invariant guard: the planner now submits an identity
+            # ``MoveClipsEdit`` instead of an empty plan, so the single editing
+            # transaction owner can report a real ``NO_OP``. A genuinely empty
+            # batch is a cancelled gesture with zero side effects.
+            return ProjectEditResult(
+                status=ProjectEditStatus.CANCELLED,
+                observation=observation.editing,
+            )
         return plan
 
     def _magnetic_drag_intent(self, intent: _TimelineDragIntent) -> _TimelineDragIntent:
@@ -299,21 +329,14 @@ class _WorkspaceTimelineDragBinding:
         self,
         intent: MoveClipIntent,
     ) -> MoveClipsEdit:
-        plan = self._move_plan
-        delta = intent.new_start - plan.primary_start
-        return MoveClipsEdit(
-            tuple(
-                MoveClipEdit(
-                    clip_id=member.clip_id,
-                    new_start=member.start + delta,
-                    target_track_id=(
-                        intent.target_track_id
-                        if member.clip_id == plan.primary_clip_id
-                        else None
-                    ),
-                )
-                for member in plan.members
-            )
+        return _batch_move_operation(
+            self._move_plan,
+            target_track_id=(
+                self._move_plan.primary_track_id
+                if intent.target_track_id is None
+                else intent.target_track_id
+            ),
+            new_start=intent.new_start,
         )
 
 
@@ -367,18 +390,7 @@ class _WorkspaceTimelineDragOwner:
             correlation.primary_clip_id,
             correlation.selected_clip_ids,
             expected=correlation.editing_version,
-            magnetic_main_track_id=(
-                correlation.main_video_track_id
-                if correlation.magnetic_enabled
-                else None
-            ),
         )
-        if move_plan is not None and correlation.magnetic_enabled:
-            move_plan = _apply_magnetic_move_out_bounds(
-                move_plan,
-                coordinator=coordinator,
-                correlation=correlation,
-            )
         trim_bounds = coordinator._trim_bounds_at(
             correlation.primary_clip_id,
             expected=correlation.editing_version,
@@ -466,54 +478,6 @@ class _WorkspaceTimelineDragOwner:
             coordinator = TimelineEditCoordinator(project_session=session)
             self._coordinators[key] = coordinator
         return coordinator
-
-
-def _apply_magnetic_move_out_bounds(
-    plan: _TimelineBatchMovePlan,
-    *,
-    coordinator: TimelineEditCoordinator,
-    correlation: _TimelineDragCorrelation,
-) -> _TimelineBatchMovePlan:
-    """Give a magnetic move-out target lane its same final-state bounds.
-
-    The target lane participates in the source compaction under the exact
-    ``sync_locked`` rule the commit uses, so the press-time exact-move bounds
-    are replaced with :func:`magnetic_move_out_bounds` for every non-main
-    target. A lane with no legal interval is dropped instead of promising a
-    drop the commit would reject.
-    """
-
-    main_track_id = correlation.main_video_track_id
-    if main_track_id is None or plan.primary_track_id != main_track_id:
-        return plan
-    observation = coordinator.observe()
-    project = observation.project
-    if project is None:
-        return plan
-    targets: list[_TimelineBatchMoveTarget] = []
-    for target in plan.targets:
-        if target.track_id == main_track_id:
-            targets.append(target)
-            continue
-        bounds = magnetic_move_out_bounds(
-            timeline=project.timeline,
-            main_track_id=main_track_id,
-            primary_clip_id=plan.primary_clip_id,
-            selected_clip_ids=correlation.selected_clip_ids,
-            target_track_id=target.track_id,
-        )
-        if bounds is None:
-            continue
-        targets.append(
-            _TimelineBatchMoveTarget(
-                track_id=target.track_id,
-                start_min=bounds[0],
-                start_max=bounds[1],
-            )
-        )
-    if not any(target.track_id == plan.primary_track_id for target in targets):
-        return plan
-    return replace(plan, targets=tuple(targets))
 
 
 __all__: list[str] = []

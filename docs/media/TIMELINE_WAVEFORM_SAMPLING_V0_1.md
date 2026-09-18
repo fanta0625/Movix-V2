@@ -171,13 +171,13 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
 - snapshot 的 leaf-safe `waveform_visuals` 每个 cell 只含 `state ∈ {pending,ready,failed}`、card-local `local_x`/`local_width`
   与真实归一化 `minimum`/`maximum`；`pending`/`failed` 的 `minimum == maximum == 0`。`sample_key` 是投影层身份
   （owning card + zoom step + 绝对源网格位置），scroll/move/trim/slip 不变、zoom 变化。
-- 绘制规则：linked composite card 的单边包络从 visible 裁剪区域内的下缘基线（距卡底至少 1–2px，不被 1–2px 边框
+- 绘制规则：linked composite card 的单边包络使用卡片下部约40%可用高度（在标准64 logical-px轨高下波峰可用高度不低于20 logical px，对更矮卡片按实际高度安全夹取不越界），从 visible 裁剪区域内的下缘基线（距卡底至少 1–2px，不被 1–2px 边框
   overlay 覆盖）只向上展开，负向瞬态取 `max(|min|, |max|)`；真实静音绘制该基线上的平线。独立 Audio Clip 的双边
   包络以中线为基线，分别按真实 `minimum`/`maximum` 向上/向下展开，不强制镜像对称。波形使用 `waveform` token，
   与 `audio_clip`/`video_clip` 卡背景保持清楚对比。
 - 非 ready cell 以基线处虚线短标记绘制：`pending` 用中性 `text_secondary`、`failed` 用 `error`，与 ready 的连续实线
   静音/峰值在颜色与连续性上可区分，`failed`/`pending` 都不画成平线。
-- card 模式由既有 projection 派生：audio primary 且非 linked ⇒ 双边（中线上下）；linked composite ⇒ 单边（下缘四分之一）。
+- card 模式由既有 projection 派生：audio primary 且非 linked ⇒ 双边（中线上下）；linked composite ⇒ 单边（下缘约40%可用高度）。
   该判断只在 leaf 的绘制规则里使用，不进入媒体 identity。
 - `publish_waveform(...)` 通过既有 owner acceptance gate（renderer epoch/generation + 当前 envelope）发布，
   并逐值校验 visuals 覆盖当前 plan 且每个 sample 的 card-local 几何与 plan 逐值一致；不一致时拒绝，不发布漂移几何。

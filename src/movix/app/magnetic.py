@@ -386,7 +386,7 @@ def _plan_main_reorder(
                 entries.append(
                     MoveClipEdit(clip_id=item.id, new_start=new_start)
                 )
-    return _finish(timeline, entries)
+    return _finish(entries)
 
 
 def _plan_move_out(
@@ -403,8 +403,9 @@ def _plan_move_out(
     ``TE-REQ-104``: the target lane participates in the source compaction under
     the same ``sync_locked`` rule as every other Track; a participating target
     therefore compacts exactly once and the moved run is displaced exactly
-    once. The drag preview shares that final-state rule through
-    :func:`magnetic_move_out_bounds`.
+    once. The drag feedback and the commit both evaluate this same final-state
+    plan, so the exact pointer time is never silently clamped to a press-time
+    gap.
     """
 
     located = _locate_run(
@@ -440,66 +441,7 @@ def _plan_move_out(
             excluded=run_members,
         )
     )
-    return _finish(timeline, entries)
-
-
-def magnetic_move_out_bounds(
-    *,
-    timeline: Timeline,
-    main_track_id: EntityId,
-    primary_clip_id: EntityId,
-    selected_clip_ids: SequenceCollection[EntityId],
-    target_track_id: EntityId,
-) -> tuple[Time, Time | None] | None:
-    """Legal primary-start interval on the target lane of a magnetic move-out.
-
-    ``TE-REQ-104``: the drag ghost and the commit must share one final-state
-    coordinate rule. For a move-out the target lane compacts exactly like the
-    commit when it is ``sync_locked``; this returns the free interval around the
-    primary's projected range on that compacted lane, or ``None`` when no legal
-    interval exists. The caller feeds it into the same bounded drag clamp the
-    exact move uses, so a collision is hard-stopped before release instead of
-    being reported only after commit.
-    """
-
-    main_track = _resolve_main_track(timeline, main_track_id)
-    if isinstance(main_track, MagneticPlanRejection):
-        return None
-    located = _locate_run(
-        timeline=timeline,
-        track_id=main_track_id,
-        selected_clip_ids=selected_clip_ids,
-        on_track_code=MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK,
-    )
-    if isinstance(located, MagneticPlanRejection):
-        return None
-    run_start, run_end = located
-    run_members = _run_member_ids(timeline, selected_clip_ids)
-    delta = run_end - run_start
-    primary = timeline.get_item(primary_clip_id)
-    duration = primary.timeline_range.duration
-    target = timeline.get_track(target_track_id)
-    projection = primary.timeline_range.start
-    lower = Time.zero()
-    upper: Time | None = None
-    for item in target.items:
-        if item.id in run_members:
-            continue
-        item_start = item.timeline_range.start
-        if target.sync_locked and item_start >= run_end:
-            item_start = item_start - delta
-        item_end = item_start + item.timeline_range.duration
-        if item_end <= projection:
-            if item_end > lower:
-                lower = item_end
-        elif item_start >= projection + duration:
-            candidate = item_start - duration
-            upper = candidate if upper is None else min(upper, candidate)
-        else:
-            return None
-    if upper is not None and lower > upper:
-        return None
-    return lower, upper
+    return _finish(entries)
 
 
 def _plan_move_in(
@@ -554,7 +496,7 @@ def _plan_move_in(
             excluded=run_members,
         )
     )
-    return _finish(timeline, entries)
+    return _finish(entries)
 
 
 def _resolve_main_track(
@@ -600,19 +542,21 @@ def _block_span(
 
 
 def _finish(
-    timeline: Timeline,
     entries: SequenceCollection[MoveClipEdit],
 ) -> MagneticPlan:
-    meaningful = tuple(
-        entry
-        for entry in entries
-        if entry.target_track_id is not None
-        or entry.new_start
-        != timeline.get_item(entry.clip_id).timeline_range.start
-    )
-    if not meaningful:
+    """Wrap one final-state move batch, keeping identity participants.
+
+    ``TE-REQ-104``/``TE-REQ-109``: a magnetic reorder whose final layout equals
+    the current one is not silently dropped here. It is submitted as one
+    ordinary ``MoveClipsEdit`` so the single editing transaction owner reports
+    ``NO_OP`` with a real transaction id, exactly like every other no-op edit.
+    Returning an empty plan would leave the drag commit without a valid result
+    identity and force it to fabricate one outside the session.
+    """
+
+    if not entries:
         return ()
-    return (MoveClipsEdit(meaningful),)
+    return (MoveClipsEdit(tuple(entries)),)
 
 
 def _run_members_in_order(
@@ -750,7 +694,6 @@ __all__ = [
     "MagneticPlanCode",
     "MagneticPlanRejection",
     "magnetic_boundary",
-    "magnetic_move_out_bounds",
     "plan_magnetic_delete",
     "plan_magnetic_move",
 ]

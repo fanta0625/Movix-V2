@@ -191,6 +191,12 @@ _SNAP_INVERT_MODIFIER: Final[Qt.KeyboardModifier] = (
 # actually creates uses the existing Track Add default, not this presentation
 # value.
 _EMPTY_TIMELINE_LANE_HEIGHT: Final[Fraction] = Fraction(64, 1)
+# During a Media drag, holding the pointer in this margin along the bottom edge
+# of the editing canvas triggers bounded auto-scrolling down to reveal the
+# presentation-only new-Track band.
+_MEDIA_DRAG_AUTOSCROLL_INTERVAL_MS: Final[int] = 30
+_MEDIA_DRAG_AUTOSCROLL_STEP_PX: Final[int] = 24
+_MEDIA_DRAG_AUTOSCROLL_EDGE_PX: Final[float] = 32.0
 # Hold this modifier to promote a Clip edge drag into a ripple trim, or a
 # shared-seam drag into a roll trim.  Together with Shift it promotes a Clip
 # body drag into a slip (Ctrl) or slide (Ctrl+Shift).  It never changes the
@@ -310,6 +316,26 @@ class _MediaDropPlacement:
     # components need at the exact pointer time. Always true for the
     # empty-Timeline canvas too; the commit path keys off ``track_id is None``.
     new_track: bool = False
+    # ``TE-REQ-126``: the drop lands on an existing Video Track whose Audio
+    # companion is created in the same transaction. The ghost stays on the real
+    # Video lane but must say that releasing also creates an Audio Track.
+    companion_new_track: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _MediaDropReveal:
+    """One frozen new-Track reveal awaiting its committed render envelope.
+
+    ``TE-REQ-119``: releasing a Track-creating Media drag must not clamp the
+    viewport back to the old content height before the new Track exists. This
+    presentation-only record keeps the reached vertical position and the Track
+    set the release saw, so the adapter can clamp against the new
+    ``content_height`` and reveal the created Track only after the accepted
+    envelope contains it. It never enters Project, history or schema.
+    """
+
+    offset_y: Fraction
+    track_ids: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,29 +387,19 @@ class _MarkerPointerState:
 
 
 @dataclass(frozen=True, slots=True)
-class _ActiveMoveTargetBounds:
-    track_id: str
-    start_min: Time
-    start_max: Time | None
-
-
-@dataclass(frozen=True, slots=True)
 class _ActiveMoveBounds:
+    """Press-frozen Move gesture identity and compatible target Tracks.
+
+    ``TE-REQ-056`` free drag visual: the press freezes the primary Clip and
+    which kind-compatible, unlocked Tracks the gesture may target. The exact
+    drop time and its collision legality are evaluated per pointer candidate by
+    the app-owned candidate callback, so no single press-time gap limits the
+    transient overlay.
+    """
+
     clip_id: str
-    start_min: Time
-    start_max: Time | None
     primary_track_id: str | None = None
-    targets: tuple[_ActiveMoveTargetBounds, ...] = ()
-
-    @property
-    def legal_track_ids(self) -> frozenset[str]:
-        return frozenset(target.track_id for target in self.targets)
-
-    def target_for(self, track_id: str) -> _ActiveMoveTargetBounds | None:
-        for target in self.targets:
-            if target.track_id == track_id:
-                return target
-        return None
+    target_track_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -609,6 +625,8 @@ class _TimelineQuickAdapter(QWidget):
         self._selected_clip_ids: tuple[str, ...] = ()
         self._left_press_handled = False
         self._media_drag_context: MediaDragIdentity | None = None
+        self._media_drag_autoscroll_timer: QTimer | None = None
+        self._last_media_drag_window_pos: QPointF | None = None
         self._media_drop_visual: dict[str, object] | None = None
         self._last_media_drag_global: QPointF | None = None
         self._media_drop_placement: _MediaDropPlacement | None = None
@@ -632,8 +650,14 @@ class _TimelineQuickAdapter(QWidget):
         self._blade_visual: dict[str, object] | None = None
         self._viewport_schedule_serial = 0
         self._active_move_bounds: _ActiveMoveBounds | None = None
-        self._active_target_track_id: str | None = None
-        self._last_legal_target_track_id: str | None = None
+        # ``TE-REQ-056`` three-state cross-Track move: the raw lane under the
+        # pointer, the final commit candidate the existing app rules accept,
+        # and the transient overlay drawn from the continuous pointer position.
+        self._hovered_track_id: str | None = None
+        self._commit_target_track_id: str | None = None
+        self._move_drag_window_y: Fraction | None = None
+        self._rejection_from_drag = False
+        self._media_drop_reveal: _MediaDropReveal | None = None
         self._active_trim_bounds: _ActiveTrimBounds | None = None
         self._active_ripple_trim_bounds: _ActiveRippleTrimBounds | None = None
         self._active_roll_trim_bounds: _ActiveRollTrimBounds | None = None
@@ -644,6 +668,7 @@ class _TimelineQuickAdapter(QWidget):
         self._snap_inverted = False
         self._magnetic_enabled = True
         self._magnetic_snap: object | None = None
+        self._move_candidate: object | None = None
         self._media_drop_time: object | None = None
         self._snap_feedback: _TimelineSnapProposal | None = None
         self._resume_viewport_sync_pending = False
@@ -820,6 +845,20 @@ class _TimelineQuickAdapter(QWidget):
         if callback is not None and not callable(callback):
             raise TypeError("callback must be callable or None")
         self._magnetic_snap = callback
+
+    def set_move_candidate(self, callback: object | None) -> None:
+        """Install the app-owned exact Move candidate resolver.
+
+        ``callback(target_track_id: str, new_start: Time)`` returns the app-owned
+        release candidate for the hovered Track and exact frame time; its
+        ``blocker`` attribute is the structured cause code when the final state
+        is illegal, or ``None`` when it is a commit candidate. The adapter never
+        re-derives collision, lock or compatibility rules itself.
+        """
+
+        if callback is not None and not callable(callback):
+            raise TypeError("callback must be callable or None")
+        self._move_candidate = callback
 
     def set_media_drop_time(self, callback: object | None) -> None:
         """Install the single app-owned Media Panel drop-time resolver.
@@ -1099,6 +1138,11 @@ class _TimelineQuickAdapter(QWidget):
         self._last_roll_trim_intent = None
         self._last_slip_intent = None
         self._last_slide_intent = None
+        # A new pointer gesture owns its own feedback. Any rejection shown for
+        # the previous drop (set after that gesture already ended) must not
+        # survive into this one or accumulate across gestures.
+        if self._rejection_visual is not None:
+            self._clear_timeline_rejection_feedback()
         if modifiers & _SNAP_INVERT_MODIFIER:
             self._snap_inverted = True
         self._left_press_handled = True
@@ -1263,6 +1307,7 @@ class _TimelineQuickAdapter(QWidget):
         if not state.feedback_active:
             state.feedback_active = True
         if state.mode is _PointerMode.MOVE:
+            self._move_drag_window_y = _fraction_from_float(position.y())
             self._resolve_active_move_target(position, envelope)
         delta = self._effective_drag_delta(
             state,
@@ -1275,6 +1320,8 @@ class _TimelineQuickAdapter(QWidget):
         else:
             delta, proposal = self._snap_trim_proposal(state, delta, envelope)
         self._set_snap_feedback(proposal)
+        if state.mode is _PointerMode.MOVE:
+            self._update_move_candidate(state, delta, envelope)
         if not self._publish_drag_overlay(
             self._build_drag_overlay(state, delta, envelope)
         ):
@@ -1343,6 +1390,9 @@ class _TimelineQuickAdapter(QWidget):
             return None
 
         if state.mode is _PointerMode.MOVE:
+            self._move_drag_window_y = _fraction_from_float(
+                _as_qpointf(window_pos).y()
+            )
             self._resolve_active_move_target(_as_qpointf(window_pos), envelope)
         delta = self._effective_drag_delta(
             state,
@@ -1355,16 +1405,27 @@ class _TimelineQuickAdapter(QWidget):
         else:
             delta, proposal = self._snap_trim_proposal(state, delta, envelope)
         self._set_snap_feedback(proposal)
-        target_changed = (
-            state.mode is _PointerMode.MOVE
-            and self._last_legal_target_track_id is not None
-            and self._last_legal_target_track_id != self._primary_track_id()
-        )
-        intent = (
-            None
-            if delta == 0 and not target_changed
-            else self._create_pointer_intent(state, delta, envelope)
-        )
+        resolved_target = None
+        no_lane = False
+        if state.mode is _PointerMode.MOVE:
+            self._update_move_candidate(state, delta, envelope)
+            resolved_target = self._move_resolved_target_track_id()
+            no_lane = self._hovered_track_id is None
+        if state.mode is _PointerMode.MOVE and no_lane:
+            # ``TE-REQ-056``: releasing outside every real lane (ruler, gutter,
+            # scrollbar, blank canvas or window outside) creates no Move intent
+            # at all; the gesture cancels with zero side effects.
+            intent = None
+        else:
+            target_changed = (
+                resolved_target is not None
+                and resolved_target != self._primary_track_id()
+            )
+            intent = (
+                None
+                if delta == 0 and not target_changed
+                else self._create_pointer_intent(state, delta, envelope)
+            )
         self._finish_pointer_gesture()
         self.update_hover(_as_qpointf(window_pos))
         if isinstance(intent, MoveClipIntent):
@@ -1390,6 +1451,8 @@ class _TimelineQuickAdapter(QWidget):
 
         self._cancel_pending_blade()
         self._cancel_pointer_interaction()
+        if self._media_drag_context is not None:
+            self._cancel_media_drag("cancelled")
 
     @property
     def media_drag_active(self) -> bool:
@@ -1422,6 +1485,7 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if self._pointer_state is not None or self._left_press_handled:
             self._cancel_pointer_interaction()
+        self._media_drop_reveal = None
         self._media_drag_context = context
         self._media_drop_placement = None
         self._publish_media_drop_visual(None)
@@ -1435,10 +1499,28 @@ class _TimelineQuickAdapter(QWidget):
 
         if self._media_drag_context is None:
             return False
-        placement = self._resolve_media_drop_placement(global_position)
-        self._media_drop_placement = placement
-        self._publish_media_drop_visual(placement)
-        return placement is not None
+        if not isinstance(global_position, QPointF):
+            global_position = _as_qpointf(global_position)
+        try:
+            inside = self.rect().contains(
+                self.mapFromGlobal(global_position.toPoint())
+            )
+        except RuntimeError:
+            inside = False
+        if not inside:
+            self._stop_media_drag_autoscroll()
+            self._last_media_drag_window_pos = None
+            self._media_drop_placement = None
+            self._publish_media_drop_visual(None)
+            return False
+        window = self._global_to_quick_window(global_position)
+        if window is None:
+            self._stop_media_drag_autoscroll()
+            self._last_media_drag_window_pos = None
+            self._media_drop_placement = None
+            self._publish_media_drop_visual(None)
+            return False
+        return self.update_media_drag_window(window)
 
     def update_media_drag_window(self, window_position: QPointF) -> bool:
         """Publish the hover placement for a point in this leaf's coordinates.
@@ -1451,11 +1533,123 @@ class _TimelineQuickAdapter(QWidget):
 
         if self._media_drag_context is None:
             return False
+        if not isinstance(window_position, QPointF):
+            window_position = _as_qpointf(window_position)
+        self._last_media_drag_window_pos = window_position
         placement = self._resolve_media_drop_placement_at_window(window_position)
         self._media_drop_placement = placement
         self._publish_media_drop_visual(placement)
         self._publish_media_drag_pointer(window_position)
+        if self._is_pointer_at_bottom_edge(window_position):
+            if self._can_media_drag_autoscroll_down():
+                self._start_media_drag_autoscroll()
+            else:
+                self._stop_media_drag_autoscroll()
+        else:
+            self._stop_media_drag_autoscroll()
         return placement is not None
+
+    def _is_pointer_at_bottom_edge(self, window_position: QPointF) -> bool:
+        """Whether the held pointer sits in the editing canvas bottom scroll zone."""
+
+        layout = self._scrollbar_layout
+        quick_view = self._quick_view
+        if layout is None or quick_view is None:
+            return False
+        envelope = self._accepted_render_envelope
+        if envelope is None or not envelope.snapshot.tracks:
+            return False
+        ruler_height = float(envelope.snapshot.ruler.geometry.height)
+        inner_width = float(layout.inner_width)
+        inner_height = float(layout.inner_height)
+        x = float(window_position.x())
+        y = float(window_position.y())
+        if x < float(_TIMELINE_GUTTER_WIDTH) or x > inner_width:
+            return False
+        top_bound = max(
+            ruler_height,
+            inner_height - _MEDIA_DRAG_AUTOSCROLL_EDGE_PX,
+        )
+        bottom_bound = inner_height + 4.0
+        return top_bound <= y <= bottom_bound
+
+    def _can_media_drag_autoscroll_down(self) -> bool:
+        """Whether the canvas can still be scrolled down to reveal the band."""
+
+        if self._media_drag_context is None:
+            return False
+        envelope = self._accepted_render_envelope
+        layout = self._scrollbar_layout
+        if envelope is None or layout is None or not envelope.snapshot.tracks:
+            return False
+        return envelope.viewport.offset_y < layout.vertical_max_offset
+
+    def _start_media_drag_autoscroll(self) -> None:
+        """Start the bounded timer that scrolls down to reveal the new-Track band."""
+
+        if not self._can_media_drag_autoscroll_down():
+            return
+        if self._media_drag_autoscroll_timer is None:
+            self._media_drag_autoscroll_timer = QTimer(self)
+            self._media_drag_autoscroll_timer.setInterval(
+                _MEDIA_DRAG_AUTOSCROLL_INTERVAL_MS
+            )
+            self._media_drag_autoscroll_timer.timeout.connect(
+                self._on_media_drag_autoscroll_tick
+            )
+        if not self._media_drag_autoscroll_timer.isActive():
+            self._media_drag_autoscroll_timer.start()
+
+    def _stop_media_drag_autoscroll(self) -> None:
+        """Stop the drag auto-scroll timer immediately."""
+
+        if (
+            self._media_drag_autoscroll_timer is not None
+            and self._media_drag_autoscroll_timer.isActive()
+        ):
+            self._media_drag_autoscroll_timer.stop()
+
+    def _on_media_drag_autoscroll_tick(self) -> None:
+        """Advance vertical offset by one bounded step towards vertical_max_offset."""
+
+        if not self._can_media_drag_autoscroll_down():
+            self._stop_media_drag_autoscroll()
+            return
+        envelope = self._accepted_render_envelope
+        layout = self._scrollbar_layout
+        if envelope is None or layout is None:
+            self._stop_media_drag_autoscroll()
+            return
+        step = Fraction(_MEDIA_DRAG_AUTOSCROLL_STEP_PX, 1)
+        next_y = min(
+            layout.vertical_max_offset,
+            envelope.viewport.offset_y + step,
+        )
+        framing_inset = self._viewport_framing_inset(envelope)
+        payload = self._viewport_payload_from_qt(
+            offset=(envelope.viewport.offset_x, next_y),
+            logical_viewport_size=(
+                Fraction(layout.inner_width),
+                Fraction(layout.inner_height),
+            ),
+            framing_inset_x=framing_inset,
+            navigation_end_scene_x=layout.navigation_end_scene_x,
+        )
+        if payload is None:
+            self._stop_media_drag_autoscroll()
+            return
+        self._emit_viewport_proposal(payload, requires_focus=False)
+        accepted = self._accepted_render_envelope
+        if (
+            accepted is not None
+            and accepted.viewport.offset_y >= layout.vertical_max_offset
+        ):
+            self._stop_media_drag_autoscroll()
+        if self._last_media_drag_window_pos is not None:
+            pos = self._last_media_drag_window_pos
+            placement = self._resolve_media_drop_placement_at_window(pos)
+            self._media_drop_placement = placement
+            self._publish_media_drop_visual(placement)
 
     def _publish_media_drag_pointer(self, window_position: QPointF) -> None:
         """Report the held global pointer while the embedded window owns it.
@@ -1496,6 +1690,7 @@ class _TimelineQuickAdapter(QWidget):
         the owner still makes the final atomic decision.
         """
 
+        self._stop_media_drag_autoscroll()
         context = self._media_drag_context
         if context is None:
             return False
@@ -1507,6 +1702,7 @@ class _TimelineQuickAdapter(QWidget):
     def release_media_drag_window(self, window_position: QPointF) -> bool:
         """Commit the one exact placement from this leaf's own pointer release."""
 
+        self._stop_media_drag_autoscroll()
         context = self._media_drag_context
         if context is None:
             return False
@@ -1559,6 +1755,16 @@ class _TimelineQuickAdapter(QWidget):
         # Qt Quick native window) funnel through here, so the app-side
         # Diagnostics observer sees one release fact with its exact placement.
         self.media_drop_release_resolved.emit(placement)
+        if (
+            placement is not None
+            and placement.valid
+            and placement.new_track
+        ):
+            # ``TE-REQ-119``: freeze the reached vertical position and the Track
+            # set before the drag band is released, so a Track-creating drop
+            # does not clamp back to the old content height while its fresh
+            # admission and commit are still in flight.
+            self._arm_media_drop_reveal()
         if self._end_media_drag_session():
             self.media_drag_finished.emit()
         if placement is None:
@@ -1584,7 +1790,101 @@ class _TimelineQuickAdapter(QWidget):
 
         self._cancel_media_drag(reason)
 
+    def _new_track_band_active(self, *, has_tracks: bool) -> bool:
+        """Whether the presentation-only new-Track band is currently reserved.
+
+        The band is active while a Media drag is armed on a non-empty Timeline
+        and while a released Track-creating drop waits for its committed render
+        envelope. It is presentation only: it never enters Project, schema or
+        history.
+        """
+
+        if not has_tracks:
+            return False
+        return (
+            self._media_drag_context is not None
+            or self._media_drop_reveal is not None
+        )
+
+    def _arm_media_drop_reveal(self) -> None:
+        """Freeze the current vertical offset and Track set for one drop."""
+
+        envelope = self._accepted_render_envelope
+        if envelope is None or not envelope.snapshot.tracks:
+            return
+        self._media_drop_reveal = _MediaDropReveal(
+            offset_y=envelope.viewport.offset_y,
+            track_ids=frozenset(
+                track_id
+                for track_id in (
+                    self._track_track_id(envelope, track)
+                    for track in envelope.snapshot.tracks
+                )
+                if track_id is not None
+            ),
+        )
+
+    def finish_media_drop_reveal(self) -> bool:
+        """Clamp to the accepted content height and reveal a created Track.
+
+        Called by the owning shell once the Media drop gesture is terminal. On
+        success the accepted envelope already contains the new Track, so the
+        frozen vertical position is clamped against the new ``content_height``
+        and the created Track is made visible. On any other outcome the frozen
+        position is safely clamped back to the real content height. The reveal
+        never changes zoom, the horizontal offset, playhead, selection or
+        history.
+        """
+
+        reveal = self._media_drop_reveal
+        if reveal is None:
+            return False
+        self._media_drop_reveal = None
+        envelope = self._accepted_render_envelope
+        if envelope is None or not envelope.snapshot.tracks:
+            return False
+        layout = self._sync_scrollbars(envelope, schedule_proposal=False)
+        new_track_ids = [
+            track_id
+            for track_id in (
+                self._track_track_id(envelope, track)
+                for track in envelope.snapshot.tracks
+            )
+            if track_id is not None and track_id not in reveal.track_ids
+        ]
+        offset_y = reveal.offset_y
+        if new_track_ids:
+            inner_height = Fraction(layout.inner_height)
+            for track in envelope.snapshot.tracks:
+                track_id = self._track_track_id(envelope, track)
+                if track_id not in new_track_ids:
+                    continue
+                bottom = track.geometry.y + track.geometry.height
+                offset_y = max(offset_y, bottom - inner_height)
+        target_y = min(
+            max(Fraction(0), offset_y),
+            layout.vertical_max_offset,
+        )
+        current_y = envelope.viewport.offset_y
+        if target_y == current_y:
+            if self._scrollbar_layout_needs_proposal(envelope, layout):
+                return self._request_viewport_proposal()
+            return True
+        payload = self._viewport_payload_from_qt(
+            offset=(envelope.viewport.offset_x, target_y),
+            logical_viewport_size=(
+                Fraction(layout.inner_width),
+                Fraction(layout.inner_height),
+            ),
+            framing_inset_x=self._viewport_framing_inset(envelope),
+            navigation_end_scene_x=layout.navigation_end_scene_x,
+        )
+        if payload is None:
+            return False
+        return self._emit_viewport_proposal(payload, requires_focus=False)
+
     def _cancel_media_drag(self, reason: str = "superseded") -> None:
+        self._media_drop_reveal = None
         if not self._end_media_drag_session():
             return
         self.media_drag_finished.emit()
@@ -1593,6 +1893,8 @@ class _TimelineQuickAdapter(QWidget):
     def _end_media_drag_session(self) -> bool:
         """Clear the armed context, ghost and cursor; report whether it was armed."""
 
+        self._stop_media_drag_autoscroll()
+        self._last_media_drag_window_pos = None
         if self._media_drag_context is None and self._media_drop_visual is None:
             return False
         was_active = self._media_drag_context is not None
@@ -1604,7 +1906,9 @@ class _TimelineQuickAdapter(QWidget):
         envelope = self._accepted_render_envelope
         if envelope is not None:
             # Release the drag-time new-Track band again.
-            self._sync_scrollbars(envelope)
+            layout = self._sync_scrollbars(envelope, schedule_proposal=False)
+            if self._scrollbar_layout_needs_proposal(envelope, layout):
+                self._request_viewport_proposal()
         return was_active
 
     def _global_to_quick_window(self, global_position: QPointF) -> QPointF | None:
@@ -1710,7 +2014,7 @@ class _TimelineQuickAdapter(QWidget):
             # supplies the lane it resolved from the view hit so the app can
             # keep a non-main lane at its exact pointer time.
             at = self._media_drop_time(at, track_id, False)
-        valid, blocker = self._media_drop_legality(
+        valid, blocker, companion_new_track = self._media_drop_legality(
             context,
             track,
             track_id,
@@ -1727,6 +2031,7 @@ class _TimelineQuickAdapter(QWidget):
             track_height=track.geometry.height,
             valid=valid,
             blocker_code=blocker,
+            companion_new_track=companion_new_track,
         )
 
     def _resolve_new_track_placement(
@@ -1925,26 +2230,43 @@ class _TimelineQuickAdapter(QWidget):
         envelope: _TimelineRenderEnvelope,
         at: Time,
         projection: object,
-    ) -> tuple[bool, TargetPatchBlockerCode | None]:
-        """Project honest hover legality; the owner still decides the commit."""
+    ) -> tuple[bool, TargetPatchBlockerCode | None, bool]:
+        """Project honest hover legality; the owner still decides the commit.
+
+        The app projected which lane kinds this drag can place on, the exact
+        companion Track each Video Track would reuse, and whether that Track's
+        companion is created instead. A vertical target switch must never
+        promise a lane or a pair the drop resolver would reject (disabled
+        participation, unprovable range, locked companion, explicit target
+        mismatch).
+        """
 
         if track.track_kind not in ("video", "audio"):
-            return False, TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
-        # The app projected which lane kinds this drag can place on and the
-        # exact companion Track it would use; a vertical target switch must
-        # never promise a lane or a pair the drop resolver would reject
-        # (disabled participation, unprovable range, unresolved linked
-        # companion).
+            return False, TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE, False
+        companion_new_track = False
         if track.track_kind == "video":
             lane_blocker = context.video_lane_blocker
-            companion_track_id = context.video_lane_companion_track_id
+            companion_track_id = None
+            lane = next(
+                (
+                    item
+                    for item in context.video_lane_companions
+                    if item.video_track_id == track_id
+                ),
+                None,
+            )
+            if lane is not None:
+                if lane.blocker is not None:
+                    return False, lane.blocker, False
+                companion_track_id = lane.companion_track_id
+                companion_new_track = lane.creates_companion
         else:
             lane_blocker = context.audio_lane_blocker
             companion_track_id = context.audio_lane_companion_track_id
         if lane_blocker is not None:
-            return False, lane_blocker
+            return False, lane_blocker, False
         if track.locked:
-            return False, TargetPatchBlockerCode.TARGET_LOCKED
+            return False, TargetPatchBlockerCode.TARGET_LOCKED, False
 
         pixels_per_second = projection._pixels_per_second
         start_x = at.to_fraction() * pixels_per_second
@@ -1966,7 +2288,7 @@ class _TimelineQuickAdapter(QWidget):
             end_x,
             magnetic_insert=magnetic_insert,
         ):
-            return False, TargetPatchBlockerCode.TARGET_COLLISION
+            return False, TargetPatchBlockerCode.TARGET_COLLISION, False
         if companion_track_id is not None and self._track_clips_collide(
             projection,
             envelope,
@@ -1975,8 +2297,8 @@ class _TimelineQuickAdapter(QWidget):
             end_x,
             magnetic_insert=magnetic_insert,
         ):
-            return False, TargetPatchBlockerCode.TARGET_COLLISION
-        return True, None
+            return False, TargetPatchBlockerCode.TARGET_COLLISION, False
+        return True, None, companion_new_track
 
     @staticmethod
     def _track_clips_collide(
@@ -2048,6 +2370,9 @@ class _TimelineQuickAdapter(QWidget):
             "trackKind": placement.track_kind,
             "emptyTimeline": placement.empty_timeline,
             "newTrack": placement.new_track,
+            # The Video lane is real, but releasing also creates the Audio
+            # companion Track (``TE-REQ-126``).
+            "companionNewTrack": placement.companion_new_track,
             "blockerCode": (
                 None
                 if placement.blocker_code is None
@@ -2315,10 +2640,36 @@ class _TimelineQuickAdapter(QWidget):
         bounds = self._active_move_bounds
         return None if bounds is None else bounds.primary_track_id
 
+    def _move_resolved_target_track_id(self) -> str | None:
+        """Return the exact Track id one release would commit to.
+
+        A legal hovered lane commits to itself. An illegal hovered lane still
+        returns the hovered Track so the owner rejects it with a structured
+        reason instead of silently dropping the gesture or falling back to a
+        neighbouring usable lane. A release that never moved off the primary
+        lane keeps the primary Track.
+        """
+
+        if self._commit_target_track_id is not None:
+            return self._commit_target_track_id
+        hovered = self._hovered_track_id
+        if hovered is None:
+            # No real lane under the pointer: there is no release target at all.
+            return None
+        primary = self._primary_track_id()
+        if primary is None or hovered == primary:
+            # Staying on the primary lane keeps the existing same-track intent
+            # shape (``target_track_id=None``). Without a press-frozen plan the
+            # adapter only knows one lane and stays in the same-track shape.
+            return None
+        return hovered
+
     def _set_timeline_rejection_feedback(
         self,
         clip_id: str | None,
         code: str | None,
+        *,
+        from_drag: bool = False,
     ) -> bool:
         if not isinstance(clip_id, str) or not clip_id or not isinstance(code, str):
             return False
@@ -2336,11 +2687,13 @@ class _TimelineQuickAdapter(QWidget):
         if self._card_for_key(envelope, visual_key) is None:
             return False
         self._rejection_visual = {"visualKey": visual_key, "code": code}
+        self._rejection_from_drag = bool(from_drag)
         self._publish_rejection_visual()
         return True
 
     def _clear_timeline_rejection_feedback(self) -> None:
         self._rejection_visual = None
+        self._rejection_from_drag = False
         self._publish_rejection_visual()
 
     def _set_viewport_feedback(self, message: str) -> None:
@@ -2353,10 +2706,8 @@ class _TimelineQuickAdapter(QWidget):
         self,
         *,
         clip_id: str,
-        start_min: Time,
-        start_max: Time | None,
         primary_track_id: str | None = None,
-        targets: tuple[_ActiveMoveTargetBounds, ...] = (),
+        target_track_ids: tuple[str, ...] = (),
     ) -> bool:
         state = self._pointer_state
         projection = self._render_owner.projection
@@ -2370,24 +2721,22 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if state.mode is not _PointerMode.MOVE:
             return True
-        resolved_targets = targets
-        if not resolved_targets:
-            resolved_targets = (
-                _ActiveMoveTargetBounds(
-                    track_id=primary_track_id,
-                    start_min=start_min,
-                    start_max=start_max,
-                ),
+        resolved_targets = frozenset(
+            track_id
+            for track_id in (
+                primary_track_id,
+                *target_track_ids,
             )
+            if isinstance(track_id, str) and track_id
+        )
         self._active_move_bounds = _ActiveMoveBounds(
             clip_id=clip_id,
-            start_min=start_min,
-            start_max=start_max,
             primary_track_id=primary_track_id,
-            targets=resolved_targets,
+            target_track_ids=resolved_targets,
         )
-        self._active_target_track_id = primary_track_id
-        self._last_legal_target_track_id = primary_track_id
+        self._hovered_track_id = primary_track_id
+        self._commit_target_track_id = primary_track_id
+        self._move_drag_window_y = None
         return True
 
     def _set_active_trim_bounds(
@@ -2753,24 +3102,37 @@ class _TimelineQuickAdapter(QWidget):
         window_pos: QPointF,
         envelope: _TimelineRenderEnvelope,
     ) -> str | None:
-        """Resolve the visible lane under the pointer to its opaque Track id."""
+        """Resolve the visible lane under the pointer to its opaque Track id.
 
-        visual = envelope.viewport_visual
+        ``TE-REQ-056``: only a point inside the real editing canvas routes to a
+        Track. The ruler, the track header/gutter, the horizontal/vertical
+        scrollbar area, the blank canvas outside every lane and anything outside
+        the leaf surface are not drop lanes and return ``None``.
+        """
+
+        quick_view = self._quick_view
+        if quick_view is None:
+            return None
+        try:
+            size = quick_view.size()
+        except RuntimeError:
+            return None
+        current_x = _fraction_from_float(window_pos.x())
         current_y = _fraction_from_float(window_pos.y())
+        if not (
+            Fraction(0) <= current_x <= Fraction(size.width())
+            and Fraction(0) <= current_y <= Fraction(size.height())
+        ):
+            return None
+        if current_x < _TIMELINE_GUTTER_WIDTH:
+            return None
+        if current_y < envelope.snapshot.ruler.geometry.height:
+            return None
+        visual = envelope.viewport_visual
         for track in envelope.snapshot.tracks:
             top = track.geometry.y - visual.pixel_scroll_y
             if top <= current_y <= top + track.geometry.height:
                 return self._track_track_id(envelope, track)
-        return None
-
-    def _track_scene_y(
-        self,
-        envelope: _TimelineRenderEnvelope,
-        track_id: str,
-    ) -> Fraction | None:
-        for track in envelope.snapshot.tracks:
-            if self._track_track_id(envelope, track) == track_id:
-                return track.geometry.y
         return None
 
     def _resolve_active_move_target(
@@ -2778,14 +3140,85 @@ class _TimelineQuickAdapter(QWidget):
         window_pos: QPointF,
         envelope: _TimelineRenderEnvelope,
     ) -> str | None:
-        bounds = self._active_move_bounds
-        if bounds is None:
-            return None
+        """Resolve the real lane under the pointer, if any.
+
+        ``TE-REQ-056``: the hovered lane is decided only by the pointer hit and
+        may be an incompatible, locked or colliding lane. It never silently
+        falls back to the last legal lane; the commit candidate is evaluated
+        separately against the exact pointer time. A pointer that is not over a
+        real editing lane clears the hovered lane instead of keeping the last
+        one.
+        """
+
         resolved = self._target_track_at(window_pos, envelope)
-        if resolved is not None and resolved in bounds.legal_track_ids:
-            self._active_target_track_id = resolved
-            self._last_legal_target_track_id = resolved
-        return self._last_legal_target_track_id
+        self._hovered_track_id = resolved
+        return resolved
+
+    def _update_move_candidate(
+        self,
+        state: _PointerState,
+        delta: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> str | None:
+        """Evaluate the exact release candidate for the current pointer.
+
+        ``TE-REQ-056``: the transient visual follows the raw pointer, but the
+        commit candidate is the app-owned final-state result for the hovered
+        Track at the exact frame time. A blocked candidate clears the commit
+        target and reuses the existing rejection visual; moving back into a
+        legal range restores the candidate. This never mutates Project,
+        history, dirty or revision.
+        """
+
+        bounds = self._active_move_bounds
+        projection = self._render_owner.projection
+        card = self._card_for_key(envelope, state.visual_key)
+        if bounds is None or projection is None or card is None:
+            self._commit_target_track_id = None
+            return None
+        target_track_id = self._hovered_track_id
+        clip_id = str(projection._resolve_clip_id(state.visual_key))
+        if target_track_id is None:
+            # ``TE-REQ-056``: no real lane under the pointer means no candidate
+            # and no release target, never a fallback to the source Track.
+            self._commit_target_track_id = None
+            self._publish_move_candidate_feedback(clip_id, None)
+            return None
+        new_start = projection._time_for_content_x(card.geometry.x + delta)
+        candidate = (
+            self._move_candidate(target_track_id, new_start)
+            if callable(self._move_candidate)
+            else None
+        )
+        if candidate is None:
+            # A candidate the owner cannot evaluate is not a legal result.
+            self._commit_target_track_id = None
+            self._publish_move_candidate_feedback(clip_id, None)
+            return None
+        code = getattr(candidate, "blocker", None)
+        if code is None:
+            self._commit_target_track_id = target_track_id
+        else:
+            self._commit_target_track_id = None
+        self._publish_move_candidate_feedback(clip_id, code)
+        return code
+
+    def _publish_move_candidate_feedback(
+        self,
+        clip_id: str,
+        code: str | None,
+    ) -> None:
+        """Project the current candidate rejection onto the feedback leaf."""
+
+        if code is None:
+            if self._rejection_from_drag:
+                self._clear_timeline_rejection_feedback()
+            return
+        self._set_timeline_rejection_feedback(
+            clip_id,
+            code,
+            from_drag=True,
+        )
 
     def _marker_window_x(
         self,
@@ -2997,20 +3430,19 @@ class _TimelineQuickAdapter(QWidget):
         self._last_hit_window_x = None
 
     def _active_target_is_main_track(self) -> bool:
-        """Whether the current move target lane is the main video Track.
+        """Whether the lane under the pointer is the main video Track.
 
         ``TE-REQ-104``: the app magnetic boundary owns the landing only when the
-        effective target is the main Track (a main-Track reorder or a move into
-        the main Track). A move out of the main Track uses the exact target
-        lane bounds instead, so the ghost and the commit share one rule.
+        lane under the pointer is the main Track (a main-Track reorder or a move
+        into the main Track). A move out of the main Track keeps the exact
+        pointer time, and the app magnetic planner decides final-state legality
+        at release.
         """
 
         envelope = self._input_envelope()
         if envelope is None:
             return False
-        track_id = self._last_legal_target_track_id
-        if track_id is None:
-            track_id = self._primary_track_id()
+        track_id = self._hovered_track_id
         if track_id is None:
             return False
         for track in envelope.snapshot.tracks:
@@ -3031,6 +3463,11 @@ class _TimelineQuickAdapter(QWidget):
             else Fraction(projection._pixels_per_second, 1)
         )
         if state.mode is _PointerMode.MOVE:
+            # ``TE-REQ-056`` free drag visual: the transient overlay follows the
+            # raw pointer X for the whole gesture. Timeline 0 is the only
+            # drag-time hard bound; target collisions, locked/kind-incompatible
+            # Tracks and discrete gaps are evaluated as release candidates, so
+            # one press-time gap can never clamp the overlay back.
             effective = max(delta, -state.base_geometry.x)
             current_start = state.base_geometry.x / pixels_per_second
             if (
@@ -3043,34 +3480,14 @@ class _TimelineQuickAdapter(QWidget):
                 # main Track may enter the occupied slots because the app
                 # planner pushes neighbours; the transient geometry snaps to the
                 # same app-owned boundary the commit will use. A move out of the
-                # main Track keeps the exact target-lane bounds below.
+                # main Track keeps the exact pointer time.
                 proposed_x = state.base_geometry.x + effective
                 proposed = projection._time_for_content_x(proposed_x)
                 snapped = self._magnetic_snap(proposed)
                 return (
                     snapped.to_fraction() - current_start
                 ) * pixels_per_second
-            bounds = self._active_move_bounds
-            if bounds is None:
-                return effective
-            target = bounds.target_for(
-                self._active_target_track_id or ""
-            )
-            if target is None:
-                target = bounds.target_for(bounds.primary_track_id or "")
-            if target is None:
-                return effective
-            lower = target.start_min.to_fraction()
-            upper = (
-                None
-                if target.start_max is None
-                else target.start_max.to_fraction()
-            )
-            next_start = current_start + effective / pixels_per_second
-            next_start = max(lower, next_start)
-            if upper is not None:
-                next_start = min(upper, next_start)
-            return (next_start - current_start) * pixels_per_second
+            return effective
         if state.mode is _PointerMode.ROLL_TRIM:
             bounds = self._active_roll_trim_bounds
             if bounds is None:
@@ -3496,18 +3913,17 @@ class _TimelineQuickAdapter(QWidget):
         projection = self._render_owner.projection
         if projection is None:
             return _TimelineDragOverlay(())
-        target_track_id = self._last_legal_target_track_id
         primary_visual_key = state.visual_key
-        primary_track_id = (
-            None if self._active_move_bounds is None
-            else self._active_move_bounds.primary_track_id
-        )
-        target_y: Fraction | None = None
-        if (
-            target_track_id is not None
-            and target_track_id != primary_track_id
-        ):
-            target_y = self._track_scene_y(envelope, target_track_id)
+        # ``TE-REQ-056``: the primary card follows the continuous pointer
+        # offset so it passes through every lane it crosses, including a
+        # locked, incompatible or colliding one, instead of jumping to the last
+        # legal lane. Only the primary changes lane; companion and other
+        # selected members keep their own Track.
+        primary_y = state.base_geometry.y
+        if self._move_drag_window_y is not None:
+            primary_y = state.base_geometry.y + (
+                self._move_drag_window_y - state.press_window_y
+            )
 
         selected = self._selected_clip_ids or (
             str(projection._resolve_clip_id(primary_visual_key)),
@@ -3527,17 +3943,14 @@ class _TimelineQuickAdapter(QWidget):
             seen.add(visual_key)
             geometry = _PixelGeometry(
                 x=card.geometry.x + delta,
-                y=card.geometry.y,
+                y=(
+                    primary_y
+                    if visual_key == primary_visual_key
+                    else card.geometry.y
+                ),
                 width=card.geometry.width,
                 height=card.geometry.height,
             )
-            if visual_key == primary_visual_key and target_y is not None:
-                geometry = _PixelGeometry(
-                    x=geometry.x,
-                    y=target_y,
-                    width=geometry.width,
-                    height=geometry.height,
-                )
             visuals.append(
                 _TimelineDragOverlayVisual(
                     visual_key=visual_key,
@@ -3784,7 +4197,7 @@ class _TimelineQuickAdapter(QWidget):
                 new_start=projection._time_for_content_x(
                     card.geometry.x + delta,
                 ),
-                target_track_id=self._last_legal_target_track_id,
+                target_track_id=self._move_resolved_target_track_id(),
             )
             self._last_move_intent = intent
             return intent
@@ -3919,6 +4332,8 @@ class _TimelineQuickAdapter(QWidget):
         if was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
         self._set_snap_feedback(None)
+        if self._rejection_from_drag:
+            self._clear_timeline_rejection_feedback()
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
@@ -3926,8 +4341,9 @@ class _TimelineQuickAdapter(QWidget):
         self._active_roll_trim_bounds = None
         self._active_slip_bounds = None
         self._active_slide_bounds = None
-        self._active_target_track_id = None
-        self._last_legal_target_track_id = None
+        self._hovered_track_id = None
+        self._commit_target_track_id = None
+        self._move_drag_window_y = None
         self._left_press_handled = False
         self._hover_hit = None
         self._last_pointer_window_x = None
@@ -3954,6 +4370,8 @@ class _TimelineQuickAdapter(QWidget):
         if publish_overlay and was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
         self._set_snap_feedback(None)
+        if self._rejection_visual is not None:
+            self._clear_timeline_rejection_feedback()
         self._pointer_state = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
@@ -3961,8 +4379,9 @@ class _TimelineQuickAdapter(QWidget):
         self._active_roll_trim_bounds = None
         self._active_slip_bounds = None
         self._active_slide_bounds = None
-        self._active_target_track_id = None
-        self._last_legal_target_track_id = None
+        self._hovered_track_id = None
+        self._commit_target_track_id = None
+        self._move_drag_window_y = None
         self._left_press_handled = False
         self._hover_hit = None
         self._clear_shared_seam_state()
@@ -4212,7 +4631,9 @@ class _TimelineQuickAdapter(QWidget):
         # is never a real Track and never enters Project/schema/history.
         band = (
             _EMPTY_TIMELINE_LANE_HEIGHT
-            if self._media_drag_context is not None and envelope.snapshot.tracks
+            if self._new_track_band_active(
+                has_tracks=bool(envelope.snapshot.tracks)
+            )
             else Fraction(0)
         )
         content_height = projection.snapshot.content_height + band
@@ -4857,9 +5278,17 @@ class _TimelineQuickAdapter(QWidget):
             )
             / scale,
         )
+        band = (
+            _EMPTY_TIMELINE_LANE_HEIGHT
+            if self._new_track_band_active(
+                has_tracks=bool(projection.snapshot.tracks)
+            )
+            else Fraction(0)
+        )
+        content_height = Fraction(projection.snapshot.content_height) + band
         max_y = max(
             Fraction(0),
-            Fraction(projection.snapshot.content_height) - height,
+            content_height - height,
         )
         return (
             min(max(Fraction(0), offset[0]), max_x),
@@ -5742,6 +6171,8 @@ class _TimelineQuickAdapter(QWidget):
                 # the ghost, capture and pending placement instead of committing.
                 self._cancel_media_drag("window_deactivate")
         elif event_type is QEvent.Type.Leave:
+            self._stop_media_drag_autoscroll()
+            self._last_media_drag_window_pos = None
             self._last_pointer_window_x = None
             if self._media_drag_context is not None:
                 # The pointer left the Timeline surface: hide the ghost but keep
@@ -6703,9 +7134,12 @@ class _TimelineQuickAdapter(QWidget):
         self._accepted_render_envelope = None
         self._active_move_bounds = None
         self._active_trim_bounds = None
-        self._active_target_track_id = None
-        self._last_legal_target_track_id = None
+        self._hovered_track_id = None
+        self._commit_target_track_id = None
+        self._move_drag_window_y = None
+        self._media_drop_reveal = None
         self._rejection_visual = None
+        self._rejection_from_drag = False
         self._selected_clip_ids = ()
         self._selected_clip_id = None
         self._hover_hit = None
@@ -6982,6 +7416,12 @@ class _TimelineQuickAdapter(QWidget):
         )
 
     def _teardown_renderer(self) -> None:
+        self._stop_media_drag_autoscroll()
+        self._media_drop_reveal = None
+        if self._media_drag_autoscroll_timer is not None:
+            self._media_drag_autoscroll_timer.stop()
+            self._media_drag_autoscroll_timer.deleteLater()
+            self._media_drag_autoscroll_timer = None
         generation = self._renderer_generation
         self._queue_renderer_observation(generation, "release")
         self._pending_frame_token = None

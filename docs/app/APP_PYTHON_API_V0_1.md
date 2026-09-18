@@ -61,7 +61,7 @@ Owner module：`movix.app.workspace`。
 
 | Owner module | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
-| `movix.app.target_patch` | `MediaDragIdentity`, `MediaDropEvaluation`, `MediaDropNewTrack`, `MediaDropPlan`, `PatchComponent`, `SourceAvailability`, `SourceComponent`, `SourcePatch`, `TargetPatchBlocker`, `TargetPatchBlockerCode`, `TargetPatchEvaluation`, `TargetPatchSession`, `TargetTrackView`, `TrackTargetState`, `media_drag_identity`, `resolve_media_drop_plan` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28、§28.10、§28.13，`tests/app/test_target_patch.py`、`tests/app/test_media_drop_plan.py`，`tests/ui/test_qt_source_patch_track_target_semantic.py`、`tests/ui/test_qt_media_panel_drop_semantic.py` |
+| `movix.app.target_patch` | `MediaDragIdentity`, `MediaDropEvaluation`, `MediaDropNewTrack`, `MediaDropPlan`, `PatchComponent`, `SourceAvailability`, `SourceComponent`, `SourcePatch`, `TargetPatchBlocker`, `TargetPatchBlockerCode`, `TargetPatchEvaluation`, `TargetPatchSession`, `TargetTrackView`, `TrackTargetState`, `VideoLaneCompanion`, `media_drag_identity`, `resolve_media_drop_plan`, `target_track_views` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) §28、§28.10、§28.13、§28.15，`tests/app/test_target_patch.py`、`tests/app/test_media_drop_plan.py`，`tests/ui/test_qt_source_patch_track_target_semantic.py`、`tests/ui/test_qt_media_panel_drop_semantic.py` |
 
 每个目标/补丁状态对象都是当前标签的 session-only 值，不进入 Project JSON、history、dirty 或 revision，也不建立第二 Project command bus。`TargetPatchSession` 由每个 Workspace 标签的 Source runtime 唯一拥有。
 
@@ -93,7 +93,7 @@ Record range 与三点/四点计划都是当前标签 session-only 值，不进�
 | --- | --- | --- |
 | `movix.app.preview_preflight` | `PreviewProgramPreflightResult`, `evaluate_preview_program_preflight` | [Program Consumer Preflight / Adapters](../program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py` |
 
-能力族标题中的历史计数与上述表格曾有意保持为各批次当时的基线，不逐行重算；当前公开名称总数以代码 `movix.app.__all__`（当前 197 项）与 `docs/PYTHON_PACKAGE_API_MAPS.md` 为准。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
+能力族标题中的历史计数与上述表格曾有意保持为各批次当时的基线，不逐行重算；当前公开名称总数以代码 `movix.app.__all__`（当前 199 项）与 `docs/PYTHON_PACKAGE_API_MAPS.md` 为准。只有 owner module 中存在但未进入 `movix.app.__all__` 的名称仍是私有实现，不得从本地图推断为公共 API。
 
 ## 3. 公开边界说明
 

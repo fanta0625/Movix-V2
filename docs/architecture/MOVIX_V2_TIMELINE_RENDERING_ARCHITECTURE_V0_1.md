@@ -207,7 +207,7 @@ Clip→source presentation time 由 Core `resolve_clip_video_sample` 提供；�
 `playback_audio.select_bound_pyav_stream` 的严格流选择与 `sample_state` 词汇）；每标签 Qt consumer 仍在同一
 `_WorkspaceTimelineResourceRuntime` 内（依赖同一 `MediaObservationOwner` 证据，不建立第二 observation feed），
 通过既有 `_TimelineRenderProjectionOwner` 的 private acceptance gate 发布 leaf-safe `waveform_visuals`
-（`pending|ready|failed` + card-local 几何 + 真实归一化 `min`/`max`）。linked composite card 用同一份峰值数据画单边下缘包络，
+（`pending|ready|failed` + card-local 几何 + 真实归一化 `min`/`max`）。linked composite card 用同一份峰值数据画单边下缘约40%可用高度包络（标准64px轨高下波峰不低于20px，更矮卡片安全夹取），
 独立 Audio Clip 画双边中线包络；Unlink/Undo 只改变绘制规则，不重新解码。完整取样网格、逐声道/固定振幅政策、
 缓存预算、调度/取消/迟到规则、失效矩阵与延期项见 [Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)。
 磁盘缓存、AI 上下文、变速与正式性能阈值仍 **DEFERRED**。
@@ -306,13 +306,13 @@ start/end精确edge各有一个全卡高、宽`14` logical-px的edge hit lane；
 | focus | `DEFERRED`：不在当前视觉批新增keyboard focus或accessibility projection。 | n/a |
 
 Video Clip的真实filmstrip ready时，Video filmstrip覆盖整个card面；Audio Clip的真实waveform ready时，Audio
-waveform只在卡面下缘约`1/4`以透明叠加显示，背景仍是同一影片带。两者都ready时形成完整影片带/波形叠加构图。
+waveform在卡面下缘约`40%`可用高度（在标准64px轨高下波峰不低于20px，更矮卡片安全夹取）以透明叠加显示，背景仍是同一影片带。两者都ready时形成完整影片带/波形叠加构图。
 Filmstrip与waveform分别是Video Clip与Audio Clip的per-Clip resource visual，不创建pair resource state、第二Audio
 card或第二resource feed。任一资源未ready时只显示对应Clip自己的诚实placeholder；
 `pending`、`match`、`unverified`、`changed`、`missing`、`offline`、`unsupported`、`observation_failed`、
 `unbound`与`binding_mismatch`仍按各自leaf边界投影，任何一个都不得被静态或随机波形冒充ready。
 
-波形呈现方式由card当前的linked/独立状态决定，不属于媒体identity：linked composite card继续在卡面下缘约`1/4`
+波形呈现方式由card当前的linked/独立状态决定，不属于媒体identity：linked composite card在卡面下部约`40%`可用高度（标准64px轨高下波峰不低于20px，更矮卡片安全夹取）
 只向上展开单边峰值 `max(|min|, |max|)`（negative瞬态也必须可见）；独立Audio Clip在可用区域以水平中线绘制双边包络，
 分别保留真实`min`/`max`，不强制镜像对称。两种外观消费同一份逐声道归一化峰值，因此Unlink→双边、Undo→单边
 只改变绘制规则而不重新解码；首版使用固定振幅比例，不逐Clip自动归一化，真实静音为平线，
@@ -497,6 +497,25 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 - 拖动超过阈值、`Esc`、tab 切换/失焦、renderer revoke 与 envelope 移除命中卡都会取消 pending razor；取消不提交任何 mutation。razor 只在 pending press 期间以 `bladeVisual` 投影到 QML，其 x 由规范化后的帧对齐 `at` 而非原始 press 像素投影；QML 仍不拥有 selection、Project 或编辑真相。
 - 本接线不新增 Core/editing/app owner、Project schema、公共 API 或第二 split 路线；菜单/快捷键 `Ctrl+B` 与卡面 razor 共享同一命令与结果。
 
+#### 5.7d 跨轨 Move 三态与源轨清理接线
+
+`TE-REQ-056`/`TE-REQ-124` 在同一 pointer 接线上把跨轨 Move 收口为三个分离状态，不新增 planner 或 transaction owner：
+
+- `_TimelineQuickAdapter` 分别维护 `_hovered_track_id`（只由 `_target_track_at` 的真实 lane hit 决定）、`_commit_target_track_id`（app-owned candidate 判定为可提交时的 hovered track，否则为空）与连续 overlay。free drag overlay 的 primary X 由原始 pointer X 计算（只受 Timeline `0` 约束）、Y 由按压点与当前 pointer 的连续偏移计算，因此卡片在任意轨道上真实经过并跨过已占用区间，不跳过、不粘住上一合法轨、不被 press-time 单空隙钳回。
+- `commit candidate` 由 app 注入的 `set_move_candidate(callback)` 计算：适配器只传 hovered track 与当前精确帧时间，app `TimelineEditCoordinator._batch_move_candidate_at` 用同一 selection closure 构造精确 `MoveClipsEdit` 并用 Core `Track` 布局不变量返回结构化 blocker。hovered lane 为 locked、kind 不兼容或 collision 时 `commit candidate` 为空并复用既有 `rejectionVisual`（drag-time feedback 在 Esc/cancel 时撤销，离开非法范围后恢复）；release 仍把异于 primary 的 hovered 轨交给唯一 owner 结构化拒绝，不静默提交到最后合法轨，也不改投相邻可用轨。
+- adapter 不再使用 `_ActiveMoveTargetBounds.start_min/start_max`、`_last_legal_target_track_id` 或 press-time 单空隙钳制普通 Move；trim/roll/ripple/slip/slide 的连续数值 hard-stop 与主轨磁性的 app-owned boundary 保持原有 owner。
+- 只有真实编辑轨是落点：`_target_track_at` 排除标尺、轨头/gutter、滚动条、轨道集合外的空白画布与窗口外区域；指针不在真实轨道时 hovered 与 commit candidate 均为空，release 不生成 Move intent（零副作用），重新进入合法轨后恢复候选；owner 不能评估的候选（返回 None）不得当作合法结果。
+- 成功跨轨 Move 的源轨清理在既有 `project_edits._build_project_mutation_transaction` 内组合既有 graph/main-track/structure change，按移动前顺序删除变空源轨并复用 Remove Track 的 main 身份清除；不新增持久 provenance、不区分手工/自动轨、不后台扫描空轨。
+- 本接线不新增第二 renderer、第二 planner、Project/schema、history 或持久化偏好；QML 仍只绘制 opaque overlay/rejection visual。
+
+#### 5.7e Media drag 新建带的纵向 reveal
+
+`TE-REQ-119` 的 Track-creating drop 在适配器内增加一个 presentation-only 的冻结与 reveal，不进入 Project/schema：
+
+- release 且 placement 为合法 new-Track 时，适配器在释放 64px 新建带前冻结当时的纵向 `offset_y` 与轨道 ID 集合；`_new_track_band_active` 让滚动条布局与 `_clamp_viewport_offset` 在冻结存在期间继续预留该 band，因此不会立即按旧 `content_height` 钳回顶部。
+- shell 在 drop gesture 终态调用 `finish_media_drop_reveal`：接受含新建轨的新 envelope 后清除冻结，按新 `content_height` 钳制并把新建轨滚动到可见区域；取消/拒绝/过期/失焦/revoke 仍按原内容安全钳制。冻结与 reveal 只改 adapter viewport 状态与 viewport proposal，不改 zoom、横向 offset、playhead、selection、Project 或 history。
+- overlay、rejection、placement ghost 仍为 opaque visual；QML 不持有冻结、轨道 ID 或 reveal 真相。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |
@@ -642,7 +661,7 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
   `set_magnetic_snap(callback)` 调用该 app 回调（不是重新实现），拖入 ghost、拖动期几何与释放后的
   `EDIT_INSERT`/`plan_magnetic_move` 使用同一 app 规则；磁性拖入的 ghost 合法性跳过碰撞检查，因为
   内容将由既有 `InsertClipsEdit` 位移而非覆盖。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
-  有效目标为主轨时 ghost 吸附最近主轨边界（换序/移入），移出主轨时目标轨按同一 `sync_locked` 规则参与源压缩、ghost 使用 `magnetic_move_out_bounds` 的同一压缩后合法区间；
+  有效目标为主轨时 ghost 吸附最近主轨边界（换序/移入），移出主轨时目标轨按同一 `sync_locked` 规则参与源压缩；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙 `magnetic_move_out_bounds` 钳制，精确时间重叠时结构化拒绝；
   释放统一经 `plan_magnetic_move` 的 final-state batch 与既有 `MoveClipsEdit` 单事务提交，adapter
   不重算位移集合、不静默回退普通精确 move。
 - 磁性 Delete/Trim 不在 adapter 生成第二算法：Delete 由 app `_timeline_edit_request` 构造

@@ -1031,13 +1031,15 @@ Item {
                     }
 
                     // Real peaks only: a linked A/V card draws the
-                    // single-sided peak upward from a bottom-quarter baseline
-                    // (filmstrip stays the full-card background), while an
-                    // independent Audio Clip draws the true two-sided min/max
-                    // envelope around the card midline. Both consume the same
-                    // stored min/max, so unlink/Undo never re-decodes media.
-                    // The baseline (linked silence line) sits one pixel inside
-                    // the clipped card so a genuine zero peak stays visible.
+                    // single-sided peak upward from the card's lower ~40%
+                    // baseline (filmstrip stays the full-card background),
+                    // ensuring >=20px peak height on standard 64px tracks,
+                    // while an independent Audio Clip draws the true two-sided
+                    // min/max envelope around the card midline. Both consume
+                    // the same stored min/max, so unlink/Undo never re-decodes
+                    // media. The baseline (linked silence line) sits inside the
+                    // clipped card and border overlay so a genuine zero peak
+                    // stays visible.
                     Item {
                         id: waveformLayer
                         objectName: "timelineWaveformLayer"
@@ -1048,20 +1050,28 @@ Item {
                         readonly property bool twoSided:
                             card.visual.primaryRole === "audio"
                             && card.visual.linked !== true
-                        readonly property real waveRegionY:
-                            twoSided ? 0 : card.height * 0.75
                         readonly property real waveRegionHeight: twoSided
                             ? card.height
-                            : Math.max(4, card.height * 0.25 - 3)
+                            : (card.height <= 6
+                                ? Math.max(1, card.height - 2)
+                                : Math.max(
+                                    4,
+                                    Math.min(
+                                        card.height - 5,
+                                        card.height >= 56
+                                            ? Math.max(20, Math.round(card.height * 0.40))
+                                            : Math.round(card.height * 0.40)
+                                    )
+                                ))
                         // Keep the linked silence baseline inside the 1-2px card
                         // border overlay (z 50) so a genuine zero peak stays
                         // visible instead of being clipped or overdrawn.
                         readonly property real baselineY: twoSided
                             ? waveRegionY + waveRegionHeight / 2
-                            : Math.min(
-                                card.height - 2,
-                                waveRegionY + waveRegionHeight
-                            )
+                            : Math.max(1, card.height - 3)
+                        readonly property real waveRegionY: twoSided
+                            ? 0
+                            : Math.max(0, baselineY - waveRegionHeight)
 
                         Rectangle {
                             objectName: "timelineWaveformMidline"
@@ -1146,7 +1156,7 @@ Item {
                                         ? root.themeColor("waveform")
                                         : root.themeColor("text_secondary"))
                                 opacity: sampleState === "ready"
-                                    ? (waveformLayer.twoSided ? 0.9 : 0.7)
+                                    ? (waveformLayer.twoSided ? 0.9 : 0.85)
                                     : (sampleState === "failed" ? 0.7 : 0.6)
                             }
                         }
@@ -1411,6 +1421,19 @@ Item {
                     x: 8
                     y: placementGhost.ghostLinked ? 47 : 34
                     text: placementGhost.ghostNewTrackLabel
+                    color: root.themeColor("accent_violet")
+                    font.pixelSize: 9
+                }
+
+                Text {
+                    objectName: "timelinePlacementGhostNewCompanion"
+                    // The Video lane is a real existing Track, but a release
+                    // also creates the Audio companion Track, so the preview
+                    // must say so instead of promising only the Video clip.
+                    visible: root.placementVisual.companionNewTrack === true
+                    x: 8
+                    y: placementGhost.ghostLinked ? 47 : 34
+                    text: qsTr("New audio track")
                     color: root.themeColor("accent_violet")
                     font.pixelSize: 9
                 }

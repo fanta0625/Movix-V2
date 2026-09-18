@@ -121,8 +121,10 @@ from .target_patch import (
     TargetPatchSession,
     TargetTrackView,
     TrackTargetState,
+    VideoLaneCompanion,
     media_drag_identity,
     resolve_media_drop_plan,
+    target_track_views,
 )
 from .workspace import (
     CloseDirtyDecision,
@@ -382,8 +384,10 @@ __all__ = [
     "TargetPatchSession",
     "TargetTrackView",
     "TrackTargetState",
+    "VideoLaneCompanion",
     "media_drag_identity",
     "resolve_media_drop_plan",
+    "target_track_views",
     "VideoDecoderPort",
     "VisualStatus",
     "Workspace",

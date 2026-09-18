@@ -140,7 +140,6 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineViewportProposal,
 )
 from ._timeline_quick_adapter import (
-    _ActiveMoveTargetBounds,
     _BladeSplitRequest,
     _TimelineQuickAdapter,
     _TrackHeaderAction,
@@ -2458,6 +2457,11 @@ class WorkspaceWindow(QMainWindow):
                 self._media_drop_time(owned, target_track_id, raw, new_track)
             )
         )
+        timeline.set_move_candidate(
+            lambda target_track_id, new_start, owned=runtime: (
+                self._move_candidate(owned, target_track_id, new_start)
+            )
+        )
         timeline.selection_changed.connect(
             lambda clip_id, owned=runtime: self._publish_timeline_selection(
                 owned, clip_id
@@ -3603,16 +3607,9 @@ class WorkspaceWindow(QMainWindow):
                     plan = binding.move_plan
                     accepted = adapter._set_active_move_bounds(
                         clip_id=plan.primary_clip_id,
-                        start_min=plan.original_bounds.start_min,
-                        start_max=plan.original_bounds.start_max,
                         primary_track_id=plan.primary_track_id,
-                        targets=tuple(
-                            _ActiveMoveTargetBounds(
-                                track_id=target.track_id,
-                                start_min=target.start_min,
-                                start_max=target.start_max,
-                            )
-                            for target in plan.targets
+                        target_track_ids=tuple(
+                            target.track_id for target in plan.targets
                         ),
                     )
                 elif drag_state.mode.value in (
@@ -4467,6 +4464,11 @@ class WorkspaceWindow(QMainWindow):
         state = self._media_drop_states.get(runtime.tab_id)
         if state is not None:
             state.ended = True
+        # ``TE-REQ-119``: release the presentation-only new-Track reveal once
+        # the drop gesture is terminal. A committed envelope now carries the
+        # new Track, so the adapter clamps against the new content height and
+        # reveals it; any other outcome safely clamps back to the real content.
+        runtime.timeline.finish_media_drop_reveal()
 
     def _media_drop_observe(
         self,
@@ -4913,6 +4915,25 @@ class WorkspaceWindow(QMainWindow):
         except (ValueError, TypeError):
             return raw
 
+    def _move_candidate(
+        self,
+        runtime: _TabRuntime,
+        target_track_id: str | None,
+        new_start: object,
+    ) -> object | None:
+        """Evaluate one exact Move release candidate through the drag owner.
+
+        ``TE-REQ-056``: the adapter asks the app for the final-state result on
+        the hovered Track at the exact frame time, so the drag feedback and the
+        release share one candidate. The app-owned drag binding reads the frozen
+        plan and the current revision only; it never writes Project or history.
+        """
+
+        binding = runtime.drag_binding
+        if binding is None:
+            return None
+        return binding.move_candidate(target_track_id, new_start)
+
     def _media_drop_time(
         self,
         runtime: _TabRuntime,
@@ -5147,10 +5168,11 @@ class WorkspaceWindow(QMainWindow):
 
         magnetic_main = (
             runtime.timeline.magnetic_enabled
-            and not plan.new_tracks
+            and token.target_track_id is not None
             and plan.video_track_id is not None
             and plan.video_track_id
             == session.observe().project.sequence.main_video_track_id
+            and all(track.kind is TrackKind.AUDIO for track in plan.new_tracks)
         )
         if magnetic_main:
             drop_command_id = CommandId.EDIT_INSERT
@@ -5162,6 +5184,7 @@ class WorkspaceWindow(QMainWindow):
                 video_stream_id=plan.video_stream_id,
                 audio_track_id=plan.audio_track_id,
                 audio_stream_id=plan.audio_stream_id,
+                new_tracks=plan.new_tracks,
             )
         else:
             drop_command_id = CommandId.EDIT_PLACE
@@ -5216,7 +5239,11 @@ class WorkspaceWindow(QMainWindow):
             result.status is CommandResultStatus.EXECUTED
             and result.project_edit_result is not None
         ):
-            if plan.new_tracks and plan.video_track_id is not None:
+            if plan.new_tracks and plan.video_track_id is not None and any(
+                track.kind is TrackKind.VIDEO
+                and track.track_id == plan.video_track_id
+                for track in plan.new_tracks
+            ):
                 # ``TE-REQ-113``: the zero-Track first drop just auto-created
                 # and designated the main video Track, so this tab now has the
                 # sequential-append context for that main Track. A new
