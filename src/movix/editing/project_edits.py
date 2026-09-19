@@ -1336,11 +1336,33 @@ def _add_track_placement_prefix(
     alone, so this narrows the accepted composite to ``AddTrackEdit*`` followed
     by exactly one placement operation (``PlaceClipsEdit`` or
     ``InsertClipsEdit``); the builder then emits both a Track-structure change
-    and a graph change in one entry. Anything else stays rejected.
+    and a graph change in one entry. Timeline Clip Move also accepts one or
+    more explicit AddTrack operations followed by one MoveClips that targets
+    every new Track; its graph change can then be followed by emptied-source
+    Track cleanup.
+    Anything else stays rejected.
     """
 
     if len(operations) < 2:
         return None
+    move_prefix = operations[:-1]
+    if (
+        move_prefix
+        and all(
+            isinstance(operation, AddTrackEdit)
+            and operation.track_id is not None
+            for operation in move_prefix
+        )
+        and isinstance(operations[-1], MoveClipsEdit)
+    ):
+        added_ids = {
+            operation.track_id for operation in move_prefix
+        }
+        move_target_ids = {
+            move.target_track_id for move in operations[-1].moves
+        }
+        if added_ids <= move_target_ids:
+            return tuple(move_prefix)
     prefix = operations[:-1]
     if not isinstance(operations[-1], (PlaceClipsEdit, InsertClipsEdit)):
         return None
@@ -1391,8 +1413,8 @@ def _build_project_mutation_transaction(
     track_structure_candidate: _TargetProject | None = None
     if add_track_placement is not None:
         # The new Tracks must exist (and stay empty) for the Track-structure
-        # change that Undo replays; the placement then only contributes clips
-        # and links to the graph change.
+        # change that Undo replays; placement/Move contributes clips and links
+        # to the graph change before any emptied-source cleanup.
         track_structure_candidate = clone_target_project(candidate)
         for operation in add_track_placement:
             _apply_graph_operation(track_structure_candidate, operation)
@@ -1515,7 +1537,7 @@ def _build_project_mutation_transaction(
     # Track reuses the existing Remove Track identity rule without guessing a
     # replacement main Track.
     move_cleanup_candidate: _TargetProject | None = None
-    if track_structure_candidate is None and clear_tracks_candidate is None:
+    if clear_tracks_candidate is None:
         move_sources = _move_source_track_ids(
             candidate,
             working,
@@ -1535,7 +1557,10 @@ def _build_project_mutation_transaction(
                 )
 
     if track_structure_candidate is not None:
-        graph_change = _graph_change(track_structure_candidate, working)
+        graph_change = _graph_change(
+            track_structure_candidate,
+            move_cleanup_candidate or working,
+        )
     elif clear_tracks_candidate is not None:
         graph_change = _graph_change(candidate, clear_tracks_candidate)
     elif move_cleanup_candidate is not None:
@@ -1599,6 +1624,16 @@ def _build_project_mutation_transaction(
             for change in (structure_change, graph_change)
             if change is not None
         ]
+        if move_cleanup_candidate is not None:
+            ordered_changes.extend(
+                change
+                for change in (
+                    main_track_change,
+                    _track_structure_change(move_cleanup_candidate, working),
+                )
+                if change is not None
+            )
+            changes_by_family["main_track"] = None
         ordered_changes.extend(
             change
             for family in ("assets", "settings", "markers", "main_track")

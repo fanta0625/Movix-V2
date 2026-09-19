@@ -599,6 +599,121 @@ class TimelineDriver(QtSemanticDriver):
             description=f"track {index} action menu to become visible",
         )
 
+    def _menu_object_names(self, menu: str) -> tuple[str, str]:
+        names = {
+            "track": (
+                "timelineTrackActionsMenu",
+                "timelineTrackActionFlickable",
+            ),
+            "marker": (
+                "timelineMarkerActionsMenu",
+                "timelineMarkerActionFlickable",
+            ),
+        }.get(menu)
+        if names is None:
+            raise ValueError("menu must be 'track' or 'marker'")
+        return names
+
+    def menu_is_open(self, menu: str) -> bool:
+        """Return whether one QML Timeline action menu is visible."""
+
+        return self._quick_item(self._menu_object_names(menu)[0]).isVisible()
+
+    def menu_content_overflows(self, menu: str) -> bool:
+        """Return whether one action menu has more rows than it can show."""
+
+        flickable = self._quick_item(self._menu_object_names(menu)[1])
+        return float(flickable.property("contentHeight")) > float(
+            flickable.height()
+        )
+
+    def menu_content_scroll_offset(self, menu: str) -> float:
+        """Return the action menu Flickable's accepted contentY."""
+
+        flickable = self._quick_item(self._menu_object_names(menu)[1])
+        return float(flickable.property("contentY") or 0.0)
+
+    def dismiss_action_menus(self) -> None:
+        """Click outside open action menus exactly like the user."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        lane = self.lane_window_point(0, self.playhead())
+        target = QPoint(
+            round(self.quick_view.width() / 2.0),
+            round(lane.y()),
+        )
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            target,
+        )
+        self.process_events()
+        self.wait_for(
+            lambda: self.qml_root.property("trackActionMenuKey") == ""
+            and self.qml_root.property("markerActionMenuKey") == "",
+            description="open action menus to close",
+        )
+
+    def wheel_over_menu(
+        self,
+        menu: str,
+        angle_delta: int,
+        *,
+        control: bool = False,
+        shift: bool = False,
+    ) -> None:
+        """Send one real wheel event over an open QML action menu."""
+
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtTest import QTest
+
+        item = self._quick_item(self._menu_object_names(menu)[0])
+        if not item.isVisible():
+            raise AssertionError(f"{menu} action menu is not visible")
+        point = item.mapToItem(self.qml_root, QPointF(20.0, 20.0))
+        modifiers = Qt.KeyboardModifier.NoModifier
+        if control:
+            modifiers |= Qt.KeyboardModifier.ControlModifier
+        if shift:
+            modifiers |= Qt.KeyboardModifier.ShiftModifier
+        QTest.wheelEvent(
+            self.quick_view,
+            QPoint(round(point.x()), round(point.y())),
+            QPoint(0, angle_delta),
+            stateKey=modifiers,
+        )
+        self.process_events()
+
+    def wheel_over_timeline(
+        self,
+        angle_delta: int,
+        *,
+        control: bool = False,
+        shift: bool = False,
+    ) -> None:
+        """Send one real wheel event over the Timeline editing canvas."""
+
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtTest import QTest
+
+        lane = self.lane_window_point(0, self.playhead())
+        point = QPointF(self.quick_view.width() / 2.0, lane.y())
+        modifiers = Qt.KeyboardModifier.NoModifier
+        if control:
+            modifiers |= Qt.KeyboardModifier.ControlModifier
+        if shift:
+            modifiers |= Qt.KeyboardModifier.ShiftModifier
+        QTest.wheelEvent(
+            self.quick_view,
+            QPoint(round(point.x()), round(point.y())),
+            QPoint(0, angle_delta),
+            stateKey=modifiers,
+        )
+        self.process_events()
+
     def _click_track_action(self, action_name: str) -> None:
         from PySide6.QtCore import QObject, QPoint, QPointF, Qt
         from PySide6.QtQuick import QQuickItem
@@ -1542,6 +1657,70 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError("Timeline has no Zoom Out button")
         self._click_widget(button, description="Timeline Zoom Out button")
 
+    def zoom_in_until_scale_at_least(
+        self,
+        minimum: float,
+        *,
+        max_steps: int = 48,
+    ) -> None:
+        """Click the real Zoom In tool until the density reaches a floor.
+
+        The default per-tab viewport shows about 300 seconds, so one frame maps
+        to far less than one logical pixel. A test that drives an exact-frame
+        pointer delta must first establish an expressible density through the
+        real toolbar control instead of assuming the retired 1x default.
+        """
+
+        if minimum <= 0:
+            raise ValueError("minimum must be positive")
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(
+            QToolButton,
+            "timeline-zoom-in-button",
+        )
+        if button is None:
+            raise AssertionError("Timeline has no Zoom In button")
+        for _ in range(max_steps):
+            if float(self.viewport_scale()) >= minimum:
+                return
+            # A freshly opened tab can expose the toolbar before its first
+            # accepted layout enables the zoom control.
+            self.wait_for(
+                button.isEnabled,
+                description="Timeline Zoom In button to become enabled",
+            )
+            self.click_zoom_in()
+        raise AssertionError(
+            f"Timeline zoom did not reach density {minimum!r}"
+        )
+
+    def window_pixels_for_seconds(self, seconds: object) -> float:
+        """Return the accepted window-pixel length of one time span.
+
+        ``seconds`` is a time span, not a timestamp. A test uses it to convert
+        the exact time delta it intends into the pointer delta the accepted
+        density can express; the assertions still read the resulting owner
+        state, so the gesture itself stays under test.
+        """
+
+        from fractions import Fraction
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render envelope")
+        if hasattr(seconds, "to_fraction"):
+            value = Fraction(seconds.to_fraction())
+        else:
+            value = Fraction(seconds)
+        return float(
+            value
+            * projection._pixels_per_second
+            * envelope.viewport_visual.scale_x
+        )
+
     def horizontal_scrollbar_active(self) -> bool:
         """Return whether the real Timeline horizontal bar can be driven."""
 
@@ -1785,10 +1964,15 @@ class TimelineDriver(QtSemanticDriver):
         if card is None:
             raise AssertionError(f"Timeline has no card for clip {clip_id!r}")
         left, top, width, height = adapter._card_window_geometry(card, envelope)
+        # One logical pixel inside an edge is body-adjacent on a card only a few
+        # pixels wide, so a precise edge press insets by at most a tenth of the
+        # card. Wide cards keep the historical one-pixel inset, which stays
+        # inside the fixed 14 logical-px edge lane.
+        inset = min(1.0, float(width) * 0.1)
         if edge == "start":
-            x = left + 1
+            x = left + inset
         elif edge == "end":
-            x = left + width - 1
+            x = left + width - inset
         else:
             x = left + width / 2
         return QPointF(float(x), float(top + height / 2))
@@ -2169,6 +2353,24 @@ class TimelineDriver(QtSemanticDriver):
 
         item = self._quick_item("timelinePlacementGhostNewTrack")
         return bool(item.isVisible())
+
+    def move_new_track_hint_visible(self) -> bool:
+        """Whether the existing Clip Move previews a new Track."""
+
+        from PySide6.QtCore import QObject
+        from PySide6.QtQuick import QQuickItem
+
+        repeater = self.qml_root.findChild(QObject, "timelineMoveOverlays")
+        if repeater is None:
+            return False
+        for index in range(repeater.property("count")):
+            overlay = self._repeater_item(repeater, index)
+            if overlay is None:
+                continue
+            hint = overlay.findChild(QQuickItem, "timelineMoveNewTrackHint")
+            if hint is not None and hint.isVisible():
+                return True
+        return False
 
     def placement_ghost_new_track_hint_text(self) -> str:
         """The localized new-Track hint the ghost currently shows."""
@@ -3223,6 +3425,66 @@ class TimelineDriver(QtSemanticDriver):
         if envelope is None:
             raise AssertionError("Timeline has no active render envelope")
         return envelope.viewport_visual.scale_x
+
+    def viewport_scroll_x(self) -> object:
+        """Return the accepted horizontal content scroll offset."""
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return envelope.viewport_visual.pixel_scroll_x
+
+    def pointer_mode(self) -> str | None:
+        """Return the active pointer mode, or ``None`` when no gesture is armed."""
+
+        state = self.root._pointer_state
+        return None if state is None else state.mode.value
+
+    def pointer_visual_key(self) -> str | None:
+        """Return the pointer primary's stable visual key, if a gesture is armed."""
+
+        state = self.root._pointer_state
+        return None if state is None else state.visual_key
+
+    def selected_clip_ids(self) -> tuple[str, ...]:
+        """Return the accepted ordered Clip selection."""
+
+        return tuple(self.root._selected_clip_ids)
+
+    def rendered_card_count(self) -> int:
+        """Return the number of accepted visible Clip cards."""
+
+        envelope = self.root._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return len(envelope.snapshot.cards)
+
+    def card_window_bounds(self, clip_id: str) -> tuple[float, float]:
+        """Return the accepted (left, width) window geometry of one Clip card."""
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        projection = adapter._render_owner.projection
+        if envelope is None or projection is None:
+            raise AssertionError("Timeline has no active render envelope")
+        visual_key = projection._resolve_visual_key(clip_id)
+        card = next(
+            (card for card in envelope.snapshot.cards if card.visual_key == visual_key),
+            None,
+        )
+        if card is None:
+            raise AssertionError(f"Timeline has no card for clip {clip_id!r}")
+        left, _top, width, _height = adapter._card_window_geometry(card, envelope)
+        return float(left), float(width)
+
+    def card_visual_key(self, clip_id: str) -> str:
+        """Return the accepted opaque visual key of one Clip card."""
+
+        projection = self.root._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no active projection")
+        return str(projection._resolve_visual_key(clip_id))
 
     def press_delete_key(self) -> None:
         from PySide6.QtCore import Qt

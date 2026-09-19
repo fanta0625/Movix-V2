@@ -240,6 +240,9 @@ class _TimelineBatchMovePlan:
     primary_start: Time
     members: tuple[_TimelineBatchMoveMember, ...]
     targets: tuple[_TimelineBatchMoveTarget, ...]
+    new_track: Track | None = None
+    new_companion_clip_id: EntityId | None = None
+    new_companion_track: Track | None = None
 
     def __post_init__(self) -> None:
         if not any(
@@ -510,12 +513,45 @@ class TimelineEditCoordinator:
             targets.append(_TimelineBatchMoveTarget(track_id=candidate.id))
         if not targets:
             return None
+        new_track = (
+            Track(
+                id=str(uuid4()),
+                name=_generate_default_track_name(timeline, primary_track.kind),
+                kind=primary_track.kind,
+            )
+            if primary_track.kind in (TrackKind.VIDEO, TrackKind.AUDIO)
+            else None
+        )
+        companion_clip_id: EntityId | None = None
+        companion_track: Track | None = None
+        primary_link = timeline.find_av_clip_link_for_clip(primary_clip_id)
+        if primary_link is not None and new_track is not None:
+            companion_clip_id = (
+                primary_link.audio_clip_id
+                if primary_clip_id == primary_link.video_clip_id
+                else primary_link.video_clip_id
+            )
+            companion_located = _locate_timeline_item(
+                timeline, companion_clip_id
+            )
+            if companion_located is not None:
+                _, companion_source, _, _ = companion_located
+                companion_track = Track(
+                    id=str(uuid4()),
+                    name=_generate_default_track_name(
+                        timeline, companion_source.kind
+                    ),
+                    kind=companion_source.kind,
+                )
         return _TimelineBatchMovePlan(
             primary_clip_id=primary_clip_id,
             primary_track_id=primary_track.id,
             primary_start=primary_start,
             members=tuple(members),
             targets=tuple(targets),
+            new_track=new_track,
+            new_companion_clip_id=companion_clip_id,
+            new_companion_track=companion_track,
         )
 
     def _batch_move_candidate_at(
@@ -545,6 +581,19 @@ class TimelineEditCoordinator:
         if project is None or observation.editing.version != expected:
             return None
         timeline = project.timeline
+        if plan.new_track is not None and target_track_id == plan.new_track.id:
+            added_tracks = (plan.new_track,) + (
+                ()
+                if plan.new_companion_track is None
+                else (plan.new_companion_track,)
+            )
+            timeline = Timeline(
+                id=timeline.id,
+                name=timeline.name,
+                tracks=(*timeline.tracks, *added_tracks),
+                metadata=timeline.metadata,
+                av_clip_links=timeline.av_clip_links,
+            )
         try:
             primary_track = timeline.get_track(plan.primary_track_id)
             effective_target = (
@@ -584,6 +633,13 @@ class TimelineEditCoordinator:
                 ),
                 target_track_id=effective_target,
                 at=new_start,
+                companion_track_id=(
+                    plan.new_companion_track.id
+                    if plan.new_track is not None
+                    and effective_target == plan.new_track.id
+                    and plan.new_companion_track is not None
+                    else None
+                ),
             )
             if isinstance(magnetic, MagneticPlanRejection):
                 return _TimelineBatchMoveCandidate(None, magnetic.code.value)
@@ -600,6 +656,27 @@ class TimelineEditCoordinator:
                 plan,
                 target_track_id=effective_target,
                 new_start=new_start,
+            )
+        if (
+            operation is not None
+            and plan.new_track is not None
+            and effective_target == plan.new_track.id
+            and plan.new_companion_clip_id is not None
+            and plan.new_companion_track is not None
+        ):
+            operation = MoveClipsEdit(
+                tuple(
+                    MoveClipEdit(
+                        clip_id=move.clip_id,
+                        new_start=move.new_start,
+                        target_track_id=(
+                            plan.new_companion_track.id
+                            if move.clip_id == plan.new_companion_clip_id
+                            else move.target_track_id
+                        ),
+                    )
+                    for move in operation.moves
+                )
             )
         if operation is None:
             return _TimelineBatchMoveCandidate(None, None)
@@ -1927,6 +2004,8 @@ def _move_operation_blocker(
             if move.target_track_id is None
             else timeline.get_track(move.target_track_id)
         )
+        if source_track.locked or target_track.locked:
+            return "track_locked"
         if move.new_start < Time.zero():
             return "invalid_time"
         relocated[move.clip_id] = _relocated_timeline_item(

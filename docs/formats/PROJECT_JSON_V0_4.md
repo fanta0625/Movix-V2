@@ -2,6 +2,8 @@
 
 ## 1. 状态与owner
 
+**目标修订状态（2026-09-19）**：[Timeline Requirements §26](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087) 已确定嵌套 Clip/Element 的产品模型。旧 OPEN-086 的候选必填 `av_track_pairs` 从未实现，现已撤销。下文保留当前 v0.4 已实现格式；最终 Clip/Element closed schema、精确时间编码和主轨字段须在实施任务中原位替换并同批切换全部 consumer，不得把聊天中的简化 JSON 当作格式契约。兼容政策仍为 ADR-0006。
+
 - 契约版本：`movix.project_json.v0.4`。
 - schema：`movix.project.v0.4`。
 - 设计状态：**`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`。**

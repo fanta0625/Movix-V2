@@ -1,0 +1,707 @@
+{
+  "schema": "movix.project.v0.4",
+  "id": "4897039d-a73b-4c3c-9efa-a7ea47fde047",
+  "name": "test01",
+  "metadata": {},
+  "assets": [
+    {
+      "id": "asset-5f5328e7befc4ae6b193c36d859f0637",
+      "name": "474992de886e1fa58fc15a3e3449f373",
+      "uri_kind": "absolute_local",
+      "uri": "file:///C:/Users/xin/Videos/474992de886e1fa58fc15a3e3449f373.mp4",
+      "expected_media_baseline": {
+        "signature_kind": "lightweight_file_stream.v0.1",
+        "file_identity": "795755198437594915:281474977760813",
+        "size_bytes": 5323153,
+        "modified_time_ns": 1662525284754894100,
+        "physical_streams": [
+          {
+            "container_stream_index": 0,
+            "format_stream_id": 1,
+            "kind": "video",
+            "time_base": {
+              "numerator": 1,
+              "denominator": 16384
+            },
+            "first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "duration": {
+              "value": 40,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 16,
+              "denominator": 1
+            },
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "coded_width_pixels": 480,
+            "coded_height_pixels": 270,
+            "pixel_aspect_ratio": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "sample_rate": null,
+            "channel_count": null
+          },
+          {
+            "container_stream_index": 1,
+            "format_stream_id": 2,
+            "kind": "audio",
+            "time_base": {
+              "numerator": 1,
+              "denominator": 22050
+            },
+            "first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "duration": {
+              "value": 40,
+              "timescale": 1
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "display_transform": null,
+            "coded_width_pixels": null,
+            "coded_height_pixels": null,
+            "pixel_aspect_ratio": null,
+            "sample_rate": 22050,
+            "channel_count": 1
+          }
+        ]
+      },
+      "confirmed_stream_ids": [
+        "video-stream-0",
+        "audio-stream-1"
+      ],
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "video",
+          "id": "video-stream-0",
+          "duration": {
+            "value": 40,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "frame_rate_mode": "constant",
+          "frame_rate": {
+            "numerator": 16,
+            "denominator": 1
+          },
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
+          "metadata": {}
+        },
+        {
+          "kind": "audio",
+          "id": "audio-stream-1",
+          "duration": {
+            "value": 40,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "sample_rate": 22050,
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 1,
+            "kind": "audio",
+            "format_stream_id": 2
+          },
+          "metadata": {}
+        }
+      ]
+    },
+    {
+      "id": "asset-5dd59b9eec014887b535170c5b6c81ba",
+      "name": "81dd3f55cf0f1aa0c3e189f79518d288",
+      "uri_kind": "absolute_local",
+      "uri": "file:///C:/Users/xin/Videos/81dd3f55cf0f1aa0c3e189f79518d288.mp4",
+      "expected_media_baseline": {
+        "signature_kind": "lightweight_file_stream.v0.1",
+        "file_identity": "795755198437594915:844424931182006",
+        "size_bytes": 8595907,
+        "modified_time_ns": 1662525149954519000,
+        "physical_streams": [
+          {
+            "container_stream_index": 0,
+            "format_stream_id": 1,
+            "kind": "video",
+            "time_base": {
+              "numerator": 1,
+              "denominator": 16384
+            },
+            "first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "duration": {
+              "value": 67,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 16,
+              "denominator": 1
+            },
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "coded_width_pixels": 480,
+            "coded_height_pixels": 150,
+            "pixel_aspect_ratio": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "sample_rate": null,
+            "channel_count": null
+          },
+          {
+            "container_stream_index": 1,
+            "format_stream_id": 2,
+            "kind": "audio",
+            "time_base": {
+              "numerator": 1,
+              "denominator": 22050
+            },
+            "first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "duration": {
+              "value": 738763,
+              "timescale": 11025
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "display_transform": null,
+            "coded_width_pixels": null,
+            "coded_height_pixels": null,
+            "pixel_aspect_ratio": null,
+            "sample_rate": 22050,
+            "channel_count": 1
+          }
+        ]
+      },
+      "confirmed_stream_ids": [
+        "video-stream-0",
+        "audio-stream-1"
+      ],
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "video",
+          "id": "video-stream-0",
+          "duration": {
+            "value": 67,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "frame_rate_mode": "constant",
+          "frame_rate": {
+            "numerator": 16,
+            "denominator": 1
+          },
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
+          "metadata": {}
+        },
+        {
+          "kind": "audio",
+          "id": "audio-stream-1",
+          "duration": {
+            "value": 738763,
+            "timescale": 11025
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "sample_rate": 22050,
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 1,
+            "kind": "audio",
+            "format_stream_id": 2
+          },
+          "metadata": {}
+        }
+      ]
+    }
+  ],
+  "sequence": {
+    "id": "eb23724f-acf0-44c3-bade-ed678c6f37e1",
+    "name": "Program",
+    "timeline_id": "5164fc9c-3c2a-4b1e-b3a0-6be058bbaac6",
+    "program_settings": {
+      "edit_rate": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "canvas": {
+        "width_pixels": 1920,
+        "height_pixels": 1080,
+        "pixel_aspect_ratio": {
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    },
+    "markers": [],
+    "main_video_track_id": "458df228-2916-4a83-8661-0f9b69f3b3c9"
+  },
+  "timeline": {
+    "id": "5164fc9c-3c2a-4b1e-b3a0-6be058bbaac6",
+    "name": "Timeline",
+    "metadata": {},
+    "tracks": [
+      {
+        "id": "458df228-2916-4a83-8661-0f9b69f3b3c9",
+        "name": "V1",
+        "kind": "video",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "87be244d-56b6-46fb-929b-48926ff494f4",
+            "name": "",
+            "asset_id": "asset-5f5328e7befc4ae6b193c36d859f0637",
+            "stream_id": "video-stream-0",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "conform": "nearest_frame",
+            "muted": false,
+            "metadata": {}
+          },
+          {
+            "type": "media",
+            "id": "dee1cc48-496a-4cf9-80f3-0da607a51bf6",
+            "name": "",
+            "asset_id": "asset-5dd59b9eec014887b535170c5b6c81ba",
+            "stream_id": "video-stream-0",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 40,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "conform": "nearest_frame",
+            "muted": false,
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "1b35d915-7be2-4e05-87ee-6afcdcf9b700",
+        "name": "V2",
+        "kind": "video",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "3c422ed4-3e2a-4f05-9df8-a838125b6734",
+            "name": "",
+            "asset_id": "asset-5f5328e7befc4ae6b193c36d859f0637",
+            "stream_id": "video-stream-0",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 103,
+                "timescale": 30
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "conform": "nearest_frame",
+            "muted": false,
+            "metadata": {}
+          },
+          {
+            "type": "media",
+            "id": "1fe52680-c225-4e26-a704-cc8321edf497",
+            "name": "",
+            "asset_id": "asset-5dd59b9eec014887b535170c5b6c81ba",
+            "stream_id": "video-stream-0",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 1379,
+                "timescale": 30
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "conform": "nearest_frame",
+            "muted": false,
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "0a270a93-1ec4-46dd-8564-46fc4fee1ba3",
+        "name": "V3",
+        "kind": "video",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "89e1204b-f362-4828-b249-e509e24e6c29",
+            "name": "",
+            "asset_id": "asset-5f5328e7befc4ae6b193c36d859f0637",
+            "stream_id": "video-stream-0",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 2804,
+                "timescale": 30
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "conform": "nearest_frame",
+            "muted": false,
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "58afbed1-151f-4ab1-994a-645e125e8456",
+        "name": "A1",
+        "kind": "audio",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "cc428d87-28b5-407c-a91a-8e963bcdf96b",
+            "name": "",
+            "asset_id": "asset-5f5328e7befc4ae6b193c36d859f0637",
+            "stream_id": "audio-stream-1",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "muted": false,
+            "metadata": {}
+          },
+          {
+            "type": "media",
+            "id": "7345406f-2907-473d-8cb9-e7e3f65a363e",
+            "name": "",
+            "asset_id": "asset-5dd59b9eec014887b535170c5b6c81ba",
+            "stream_id": "audio-stream-1",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 40,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "muted": false,
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "53c55ce4-b608-4211-b0f8-cd38b98ab7fa",
+        "name": "A2",
+        "kind": "audio",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "8afcb5ac-687b-45e5-af5a-656d0ee3d02c",
+            "name": "",
+            "asset_id": "asset-5f5328e7befc4ae6b193c36d859f0637",
+            "stream_id": "audio-stream-1",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 103,
+                "timescale": 30
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "muted": false,
+            "metadata": {}
+          },
+          {
+            "type": "media",
+            "id": "c494a1a2-0f36-483c-b47d-4e8978369961",
+            "name": "",
+            "asset_id": "asset-5dd59b9eec014887b535170c5b6c81ba",
+            "stream_id": "audio-stream-1",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 1379,
+                "timescale": 30
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "muted": false,
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "166269d3-f222-408d-acef-36b3b53e7e4c",
+        "name": "A3",
+        "kind": "audio",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "media",
+            "id": "8207a9b4-0ed5-457d-8c74-4689652d5388",
+            "name": "",
+            "asset_id": "asset-5f5328e7befc4ae6b193c36d859f0637",
+            "stream_id": "audio-stream-1",
+            "source_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "timeline_range": {
+              "start": {
+                "value": 2804,
+                "timescale": 30
+              },
+              "duration": {
+                "value": 40,
+                "timescale": 1
+              }
+            },
+            "conform": "none",
+            "muted": false,
+            "metadata": {}
+          }
+        ]
+      }
+    ],
+    "av_clip_links": [
+      {
+        "id": "03fdcc95-098b-485c-9f62-4ba19e48a86c",
+        "video_clip_id": "89e1204b-f362-4828-b249-e509e24e6c29",
+        "audio_clip_id": "8207a9b4-0ed5-457d-8c74-4689652d5388"
+      },
+      {
+        "id": "44f0dfc1-8d65-44b5-ac97-d2a05224ec3c",
+        "video_clip_id": "1fe52680-c225-4e26-a704-cc8321edf497",
+        "audio_clip_id": "c494a1a2-0f36-483c-b47d-4e8978369961"
+      },
+      {
+        "id": "a5ca7161-16ad-479a-bfa7-9e8f00be1029",
+        "video_clip_id": "dee1cc48-496a-4cf9-80f3-0da607a51bf6",
+        "audio_clip_id": "7345406f-2907-473d-8cb9-e7e3f65a363e"
+      },
+      {
+        "id": "bcd8c9ed-d684-4ce6-836e-83b97c09391f",
+        "video_clip_id": "87be244d-56b6-46fb-929b-48926ff494f4",
+        "audio_clip_id": "cc428d87-28b5-407c-a91a-8e963bcdf96b"
+      },
+      {
+        "id": "f3084fde-d17a-4b44-9fe9-7bd1b641a493",
+        "video_clip_id": "3c422ed4-3e2a-4f05-9df8-a838125b6734",
+        "audio_clip_id": "8afcb5ac-687b-45e5-af5a-656d0ee3d02c"
+      }
+    ]
+  }
+}

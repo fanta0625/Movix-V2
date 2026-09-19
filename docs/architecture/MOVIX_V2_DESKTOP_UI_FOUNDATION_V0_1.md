@@ -1233,7 +1233,7 @@ owners and production pointer paths exist.`
 `IMPL-TIMELINE-CROSS-TRACK-MOVE-056 = Accepted`（2026-09-11）正式重开并实施[`TE-REQ-056`](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)的跨兼容轨 Move；
 `SUPERSEDE 007H's cross-track-target DEFERRED / must-return-to-strategy-gate condition WITH the accepted cross-track primary-only target selection below`。它不重开006MR1R trim、007H同轨hard-stop、Track Lock持久语义、Project schema或第二renderer。
 
-- 用户结果：从真实composite card或单Clip body进行水平与垂直拖动时，pointer primary可以落到兼容的同类Track；linked companion与其余多选成员保持各自原Track，所有参与成员共享同一个精确Timeline时间增量；linked pair保持link、source mapping、共同时间关系与原子性；隐藏Audio Track不做ordinal配对或不可见换轨；不出现第二Audio ghost或第二hit surface。
+- 用户结果：从真实composite card或单Clip body进行水平与垂直拖动时，pointer primary可以落到兼容的同类Track；普通跨轨 Move 中 linked companion与其余多选成员保持各自原Track，所有参与成员共享同一个精确Timeline时间增量；磁性主轨 Move 移出到已有副视频轨时，被移动 linked pair 的 Audio companion 按目标 Video 轨的真实 `AVClipLink` 配对移到其对应副音频轨（无唯一可证明配对时整体拒绝），pair保持link、source mapping、共同时间关系与原子性；隐藏Audio Track不做ordinal配对或不可见换轨；不出现第二Audio ghost或第二hit surface。
 - owner边界：QML只处理几何与opaque visual key；唯一Python private render projection/adapter把可见lane的opaque key解析为真实Track ID；Core/editing继续拥有collision、lock、link、source、history、原子性与revision判定。adapter只消费app在pointer press时冻结的per-target合法时间区间，不拥有领域校验。
 - 事务边界：一次release只提交一次final batch intent；Core `move_clips()`从同一个before Timeline构造唯一final Timeline并一次性校验；editing `MoveClipsEdit`表达完整选择移动，单项`MoveClipEdit`归一到同一batch primitive，不允许顺序单Clip move、私有Timeline重建、第二校验或fallback。
 - 状态矩阵：正常release产生一个ProjectSession history entry并支持Undo/Redo与Program Monitor fresh refresh；连续负时间边界使用既有共同合法时间区间hard-stop；locked、collision、不兼容轨或非Track区域等离散非法目标保留最后可证明合法的projection且release不提交非法目标；无法在press证明bounds、owner失效、stale、Escape、切标签、关闭标签或前台丢失均无迟到intent或mutation，Project/history/revision/dirty/selection不变；隐私上只含opaque key、精确Time与已捕获版本关联，不新增持久化或上传。
@@ -2194,7 +2194,7 @@ Undo/Redo，以及移除后的 Media selection / Source Monitor 清理由 `tests
 - 主轨磁性开启时，Media Panel 拖入的 ghost 与提交共享同一 app 规则：适配器只调用 app 注入的
   `magnetic_boundary` 回调（`set_magnetic_snap`），落点吸附最近主轨边界且合法性跳过碰撞（内容将被推动）；
   释放后 `_resume_media_drop` 改派 `EDIT_INSERT`，由既有 `InsertClipsEdit` 原子插入并位移 `sync_locked=True` 轨。
-- 主轨 body Move/换序与跨轨磁性 Move 在拖动期使用 app `magnetic_boundary` 吸附且允许进入被占用槽位（有效目标为主轨时），移出主轨时目标轨按同一 `sync_locked` 规则参与压缩；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划求值（不再使用 press-time 单空隙 `magnetic_move_out_bounds` 钳制），精确时间重叠时结构化拒绝而不自动改投；释放经 app
+- 主轨 body Move/换序与跨轨磁性 Move 在拖动期使用 app `magnetic_boundary` 吸附且允许进入被占用槽位（有效目标为主轨时）；移出主轨只压缩主轨下游及其 linked companion，目标轨和其它轨不因 `sync_locked` 位移。ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划求值（不再使用 press-time 单空隙 `magnetic_move_out_bounds` 钳制），精确时间重叠时结构化拒绝而不自动改投；释放经 app
   `plan_magnetic_move` 单事务提交；主轨 Delete 经 `plan_magnetic_delete`；主轨端部 Trim 路由到既有
   `RippleTrimClipEndEdit`/`RippleTrimClipStartEdit`。适配器不重算主轨边界或位移集合，也不把跨轨手势静默回退为普通精确 move。非主轨基础 body Move 按 `TE-REQ-056` free drag visual 连续跟随 pointer，仅 Timeline `0` 为拖动期硬边界。
 - 非主轨之间、磁性关闭与普通多轨编辑保持既有行为；locked、linked、collision、stale、取消与跨标签仍原子拒绝且零副作用。

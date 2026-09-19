@@ -1,5 +1,7 @@
 # Movix Project-level Unified History v0.1 Contract
 
+**目标模型修订（2026-09-19）**：[Timeline Requirements §26](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087) 已确定复合 Clip 与 Detach 产品语义。旧 OPEN-086 配对 Edit/清理豁免撤销；以下现行 linked editing 说明对应切换前代码。实施须在本 owner 收口 Detach、时间编辑、回放及 selection 契约，与 Core/consumer 原子切换，不新增第二 history。
+
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.project_unified_history.v0.1`。
@@ -286,6 +288,7 @@ Session一次不可失败内存commit原子替换published editing state
 - 未来Replace/Stream重选需要的全部引用更新。
 - 同类Track reorder只改变目标 `TrackKind` 子序列的顺序；其他 kind 的全局槽位与顺序、
   Track ID/kind/name/metadata/item_ids均保持不变，且作为一个 Project mutation。
+- 目标复合 Clip / Detach 的原子行为见 Product §26（下述修订状态）；旧 OPEN-086 pair family 与配对端点空轨清理豁免均撤销，不新增对应 Edit。
 
 composite builder必须：
 
@@ -688,7 +691,7 @@ Timeline UI intent到`MoveClipEdit`等公共operation的纯值翻译属于app `T
 | `SetMainVideoTrackEdit` | exact Sequence、可选Video Track identity与expected version | 一个`SequenceMainTrackChange` | 只改变`Sequence.main_video_track_id`；`track_id=None`清除身份，非None时Core重新校验其为同一Timeline的Video Track；不移动/删除/重排任何Clip或Track，也不补齐既有gap；同一值为NO_OP。删除主轨的`RemoveTrackEdit`在同一事务内附带该change并把身份清为`None`；空Timeline直接放置可在同一entry内附设新建Video轨为主轨 |
 | `ReplaceProgramSettingsEdit` | exact Sequence、current settings、graph合法性 | 一个`ProgramSettingsChange` | 相同完整settings为NO_OP；TimelineEditor/Core从candidate ProgramSettings rate直接验证graph alignment/conform，不读取或同步Timeline rate投影 |
 
-一个`ProjectEditRequest.operations`通常可以同时含graph与settings operation，但含`ReorderTrackEdit`时必须且只能含这一项。`TE-REQ-052A`空Timeline直接放置是受限例外：请求可同时包含一个或多个`AddTrackEdit`（必须在前）与恰好一个`PlaceClipsEdit`，builder先按`TimelineTrackStructureChange`在同一candidate创建空轨、再按`TimelineGraphChange`放入Clip与`AVClipLink`，仍只产生一个entry、一次commit；Undo按 `ProjectChangeSet.application_order`的反序先删除内容再删除新轨，Redo恢复相同Track identity/顺序与Clip身份。其余Track结构operation仍不能被组合。façade只捕获一次base Project，按closed family声明的依赖顺序在同一未发布candidate执行，完成后构造一个内部change set、一个entry和一次commit。公开tuple顺序表达用户事务的领域意图，不等于canonical entry排序；如果edit-rate与graph conform需要特殊依赖，owner-internal builder必须先闭合依赖或typed拒绝，不能让app/Qt猜顺序。Media和accepted AI未来各自提供窄intent builder，最终仍只向同一内部commit port交付closed changes；不得公开raw transaction作为绕过领域owner的万能入口。
+一个`ProjectEditRequest.operations`通常可以同时含graph与settings operation，但含`ReorderTrackEdit`时必须且只能含这一项。`TE-REQ-052A`空Timeline直接放置是受限例外：请求可同时包含一个或多个`AddTrackEdit`（必须在前）与恰好一个`PlaceClipsEdit`，builder先按`TimelineTrackStructureChange`在同一candidate创建空轨、再按`TimelineGraphChange`放入Clip与`AVClipLink`，仍只产生一个entry、一次commit；Undo按 `ProjectChangeSet.application_order`的反序先删除内容再删除新轨，Redo恢复相同Track identity/顺序与Clip身份。已有 Clip 新建副轨是另一受限例外（Timeline Requirements §24）：一个或多个显式 identity 的 `AddTrackEdit` 后接恰好一个 `MoveClipsEdit`，且每条新轨都必须被至少一个移动项作为目标；linked A/V 可因此同时创建直接 Video 轨与 Audio companion 轨，不允许任意 Track/Move 混合批或未使用的新轨。builder 在同一 candidate 内建轨、移动并清理本次变空源轨。内部 application order 为建轨 structure → Move graph → 必要的 main identity 清除 → 源轨清理 structure；Undo 严格逆序。仅此结构→graph→可选 main identity→结构形状允许同一 structure target 非连续出现，保留稳定 application order，不把两次结构变化跨 graph 合并；其余重复 target 规范化约束不变。其余Track结构operation仍不能被组合。façade只捕获一次base Project，按closed family声明的依赖顺序在同一未发布candidate执行，完成后构造一个内部change set、一个entry和一次commit。公开tuple顺序表达用户事务的领域意图，不等于canonical entry排序；如果edit-rate与graph conform需要特殊依赖，owner-internal builder必须先闭合依赖或typed拒绝，不能让app/Qt猜顺序。Media和accepted AI未来各自提供窄intent builder，最终仍只向同一内部commit port交付closed changes；不得公开raw transaction作为绕过领域owner的万能入口。
 
 ### 5.4 Track Lock / Sync Lock 第一代行为边界
 

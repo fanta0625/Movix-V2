@@ -1277,9 +1277,11 @@ def test_free_drag_reentering_legal_lane_commits_at_exact_time(
         _dispose(window, qt_application)
 
 
-def test_free_drag_release_on_blank_canvas_rejects_without_mutation(
+@pytest.mark.parametrize("media_kind", ["video", "audio", "linked"])
+def test_free_drag_release_on_blank_canvas_creates_track(
     qt_application: object,
     tmp_path: Path,
+    media_kind: str,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
@@ -1288,27 +1290,338 @@ def test_free_drag_release_on_blank_canvas_rejects_without_mutation(
         workspace, timeline, session = _open(
             window,
             qt_application,
-            _video_project_file(tmp_path / "blank-canvas.movix"),
+            {
+                "video": _video_project_file,
+                "audio": _audio_project_file,
+                "linked": _linked_project_file,
+            }[media_kind](tmp_path / "blank-canvas.movix"),
         )
-        timeline.press_clip_body("clip-v1")
-        timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
-        assert timeline.root._commit_target_track_id == "track-v2"
+        clip_id = "clip-a1" if media_kind == "audio" else "clip-v1"
+        before = session.observe().project
+        timeline.press_clip_body(clip_id)
 
-        # Blank editing canvas below the whole Track stack is not a drop lane.
         timeline.move_drag_pointer_to_window_point(
             timeline.new_track_canvas_window_point(Time.seconds(4))
         )
-        assert timeline.root._hovered_track_id is None
-        assert timeline.root._commit_target_track_id is None
+        new_track_id = timeline.root._commit_target_track_id
+        assert new_track_id not in {t.id for t in before.timeline.tracks}
+        assert new_track_id is not None
+        assert timeline.move_new_track_hint_visible()
+        assert session.observe().editing.history.entry_count == 0
 
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: timeline.root.has_active_drag is False,
             description="blank-canvas release to finish",
         )
-        assert session.observe().editing.history.entry_count == 0
-        assert session.observe().state.is_dirty is False
-        assert _track_ids(session, "track-v1") == ("clip-v1",)
-        assert _track_ids(session, "track-v2") == ()
+        assert session.observe().editing.history.entry_count == 1
+        assert _track_ids(session, new_track_id) == (clip_id,)
+        after = session.observe().project
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: session.observe().project.timeline == before.timeline,
+            description="Undo restores source and removes new track",
+        )
+        assert session.observe().project.sequence == before.sequence
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: session.observe().project.timeline == after.timeline,
+            description="Redo restores exact new track and clip",
+        )
+        assert session.observe().project.sequence == after.sequence
+        window._actions["save"].trigger()
+        qt_application.processEvents()
+        path = tmp_path / "blank-canvas.movix"
+        reopened = target_project_from_v04_bytes(
+            path.read_bytes(),
+            source_context=ProjectDocumentContext(
+                _flavor(), str(path.resolve()).replace("\\", "/")
+            ),
+        )
+        assert reopened.timeline == after.timeline
+        assert reopened.sequence == after.sequence
+    finally:
+        _dispose(window, qt_application)
+
+
+@pytest.mark.parametrize(
+    ("pointer_time", "expected_start"),
+    [(Time.zero(), Time.zero()), (Time.seconds(5), Time.seconds(4))],
+)
+def test_first_main_clip_moves_to_new_track_with_second_clip_remaining(
+    qt_application: object,
+    tmp_path: Path,
+    pointer_time: Time,
+    expected_start: Time,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project = _base_project("Two main clips", tmp_path / "media")
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="main")
+    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="secondary")
+    project._replace_main_video_track("main")
+    for clip_id, start in (("clip-1", 0), ("clip-2", 2)):
+        editor.insert_media_clip(
+            track_id="main",
+            asset_id="asset-1",
+            stream_id="video-0",
+            at=Time.seconds(start),
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            clip_id=clip_id,
+        )
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window, qt_application, _write(tmp_path / "two-main.movix", project)
+        )
+        before = session.observe().project
+        timeline.press_clip_body("clip-1")
+        timeline.move_drag_pointer_to_window_point(
+            timeline.new_track_canvas_window_point(pointer_time)
+        )
+        new_track_id = timeline.root._commit_target_track_id
+        assert new_track_id is not None
+        assert timeline.move_new_track_hint_visible()
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="first main Clip moves to a fresh secondary Track",
+        )
+        after = session.observe().project
+        assert after.sequence.main_video_track_id == "main"
+        assert _track_ids(session, "main") == ("clip-2",)
+        assert after.timeline.get_item("clip-2").timeline_range.start == Time.zero()
+        assert _track_ids(session, new_track_id) == ("clip-1",)
+        assert after.timeline.get_item("clip-1").timeline_range.start == (
+            expected_start
+        )
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: session.observe().project.timeline == before.timeline,
+            description="Undo restores both main Track Clips",
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_first_linked_main_clip_moves_to_new_tracks_without_audio_collision(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project = _base_project("Two linked main clips", tmp_path / "media")
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="main")
+    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="secondary")
+    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="audio")
+    project._replace_main_video_track("main")
+    for suffix, start in (("1", 0), ("2", 2)):
+        editor.insert_linked_av_clips(
+            video_track_id="main",
+            audio_track_id="audio",
+            asset_id="asset-1",
+            video_stream_id="video-0",
+            audio_stream_id="audio-0",
+            at=Time.seconds(start),
+            asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            video_clip_id=f"clip-{suffix}",
+            audio_clip_id=f"audio-{suffix}",
+            link_id=f"link-{suffix}",
+        )
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _write(tmp_path / "two-linked-main.movix", project),
+        )
+        before = session.observe().project
+        timeline.press_clip_body("clip-1")
+        timeline.move_drag_pointer_to_window_point(
+            timeline.new_track_canvas_window_point(Time.zero())
+        )
+        new_video_track_id = timeline.root._commit_target_track_id
+        assert new_video_track_id is not None
+        assert timeline.move_new_track_hint_visible()
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="linked main Clip moves to fresh companion Tracks",
+        )
+        after = session.observe().project
+        new_audio_track = next(
+            track
+            for track in after.timeline.tracks
+            if track.kind is TrackKind.AUDIO
+            and tuple(item.id for item in track.items) == ("audio-1",)
+        )
+        assert _track_ids(session, new_video_track_id) == ("clip-1",)
+        assert new_audio_track.id != "audio"
+        assert _track_ids(session, "main") == ("clip-2",)
+        assert _track_ids(session, "audio") == ("audio-2",)
+        assert after.timeline.get_item("clip-2").timeline_range.start == Time.zero()
+        assert after.timeline.get_item("audio-2").timeline_range.start == Time.zero()
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: session.observe().project.timeline == before.timeline,
+            description="Undo restores both linked main Clips",
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+@pytest.mark.parametrize("clip_id", ["head", "middle", "tail"])
+def test_three_clip_secondary_move_to_new_track_preserves_other_clips(
+    qt_application: object,
+    tmp_path: Path,
+    clip_id: str,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        project = _base_project("Three secondary clips", tmp_path / "media")
+        editor = project.edit_timeline(project.timeline.id)
+        editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="main")
+        editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="secondary")
+        project._replace_main_video_track("main")
+        for item_id, start in (("head", 0), ("middle", 3), ("tail", 6)):
+            editor.insert_media_clip(
+                track_id="secondary",
+                asset_id="asset-1",
+                stream_id="video-0",
+                at=Time.seconds(start),
+                source_range=TimeRange(Time.zero(), Time.seconds(2)),
+                clip_id=item_id,
+            )
+        workspace, timeline, session = _open(
+            window, qt_application, _write(tmp_path / "three.movix", project)
+        )
+        before = session.observe().project
+        timeline.press_clip_body(clip_id)
+        timeline.move_drag_pointer_to_window_point(
+            timeline.new_track_canvas_window_point(Time.seconds(5))
+        )
+        new_track_id = timeline.root._commit_target_track_id
+        assert timeline.move_new_track_hint_visible()
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="one Clip moves to a fresh secondary Track",
+        )
+        after = session.observe().project
+        assert after.sequence.main_video_track_id == "main"
+        assert _track_ids(session, new_track_id) == (clip_id,)
+        assert after.timeline.get_track("secondary").items == tuple(
+            item for item in before.timeline.get_track("secondary").items
+            if item.id != clip_id
+        )
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: session.observe().project.timeline == before.timeline,
+            description="Undo restores all three secondary Clips",
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+@pytest.mark.parametrize("exit_target", ["escape", "ruler", "existing"])
+def test_new_track_preview_does_not_commit_after_leaving_the_region(
+    qt_application: object,
+    tmp_path: Path,
+    exit_target: str,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window,
+            qt_application,
+            _video_project_file(tmp_path / "cancel-new-track.movix"),
+        )
+        before = session.observe().project
+        timeline.press_clip_body("clip-v1")
+        timeline.move_drag_pointer_to_window_point(
+            timeline.new_track_canvas_window_point(Time.seconds(4))
+        )
+        reserved_id = timeline.root._commit_target_track_id
+        assert reserved_id is not None
+        assert timeline.move_new_track_hint_visible()
+        if exit_target == "escape":
+            timeline.cancel_drag_with_escape()
+        else:
+            if exit_target == "ruler":
+                timeline.move_drag_pointer_to_window_point(
+                    timeline.ruler_window_point(Time.seconds(4))
+                )
+            else:
+                timeline.move_drag_pointer_to_track(
+                    timeline.track_index("track-v2")
+                )
+            assert not timeline.move_new_track_hint_visible()
+            timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: not timeline.root.has_active_drag,
+            description="new-track preview exits without creating its Track",
+        )
+        after = session.observe()
+        assert reserved_id not in {t.id for t in after.project.timeline.tracks}
+        if exit_target == "existing":
+            assert _track_ids(session, "track-v2") == ("clip-v1",)
+            assert after.editing.history.entry_count == 1
+        else:
+            assert after.project.timeline == before.timeline
+            assert after.editing.history.entry_count == 0
+            assert not after.state.is_dirty
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_clip_move_new_track_band_remains_reachable_in_a_full_viewport(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project = _base_project("Full track stack", tmp_path / "media")
+    editor = project.edit_timeline(project.timeline.id)
+    for index in range(12):
+        editor.add_track(
+            name=f"V{index + 1}",
+            kind=TrackKind.VIDEO,
+            track_id=f"v{index}",
+        )
+    editor.insert_media_clip(
+        track_id="v0",
+        asset_id="asset-1",
+        stream_id="video-0",
+        at=Time.seconds(1),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        clip_id="clip",
+    )
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(
+            window, qt_application, _write(tmp_path / "stack.movix", project)
+        )
+        before_max = timeline.root._scrollbar_layout.vertical_max_offset
+        timeline.press_clip_body("clip")
+        assert timeline.root._scrollbar_layout.vertical_max_offset > before_max
+        timeline.wheel_over_timeline(-12000)
+        timeline.move_drag_pointer_to_window_point(
+            timeline.new_track_canvas_window_point(Time.seconds(4))
+        )
+        new_id = timeline.root._commit_target_track_id
+        assert timeline.move_new_track_hint_visible()
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="scrolled Move creates the last Track",
+        )
+        assert _track_ids(session, new_id) == ("clip",)
+        assert timeline.vertical_scroll_offset() > 0
     finally:
         _dispose(window, qt_application)

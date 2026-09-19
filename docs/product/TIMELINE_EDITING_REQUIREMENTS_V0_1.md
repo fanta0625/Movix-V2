@@ -2,6 +2,8 @@
 
 ## 1. 文档状态与职责
 
+**目标模型修订（2026-09-19）**：用户已确认 §26 `OPEN-087` 的 `Timeline → Track → Clip → Elements` 产品方向及分离行为。本节以下既有实现登记描述切换前行为；涉及独立 Video/Audio 轨、跨轨 linked companion、轨道配对和旧 Unlink 的目标要求，按 §26.7 的明确替代范围执行。§25 `OPEN-086` 尚未实现，已撤销为实施目标；不得先实现该方案再迁移。§26 是已确定的产品基线，不代表 Core/JSON 技术契约、实现或 GUI 验收完成。
+
 - 状态：**R1c Timeline / Editing 与第一代 Sequence 详细产品需求基线已于 2026-07-24 通过战略审核，九项 Timeline 产品决定保持锁定；2026-07-29的`DEC-PJM-TARGET-001`作为`TE-REQ-004`后继修订，已同步第一代单Sequence/单graph产品映射。2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`进一步接受默认 linked A/V 的混合体验与独立节目音频边界：素材仍以一个带原声的视频理解，Timeline 保持独立视频/音频轨与可见关联，P0 提供明确解除关联；关联成员优先以“视觉一体、结构分离”的派生组合呈现，但不建立新的持久Clip、group或工程真相。`AVClipLink`只拥有编辑关系；解除关联不改变节目声音。当前实现的正式`movix`累计GUI smoke已由用户确认通过；该登记仍不宣称完整Preview、Export、decoder、mixer或GUI Product已经完成。**
 - linked A/V 单卡重开状态：**`REVIEW-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-REOPEN-006S = Accepted`（2026-08-25）已复验006R。它显式`REOPEN TE-REQ-026A`、`REOPEN TE-REQ-026B`、`REOPEN TE-SC-003`、`REOPEN TE-SC-007`、`REOPEN TE-SC-008`、`REOPEN TE-SC-009`、`REOPEN TE-SC-010`，并`SUPERSEDE two visible members / two hit regions / cross-track frame / direct Video-or-Audio primary / non-adjacent alternate cue WITH one visible composite card / one card hit surface`。底层仍是两个Clip/Track；本登记不新增pair selection/resource state、Project schema、公共API或实现完成声明。**
 - linked A/V 单卡契约修复状态：**`REPAIR-DESIGN-TIMELINE-LINKED-AV-SINGLE-CARD-006S1 = Accepted`（2026-08-25）。它显式`REOPEN TE-REQ-026`、`REOPEN TE-REQ-027`、`REOPEN TE-REQ-028`，并`SUPERSEDE direct member primary / modifier member toggle / partial pair selection / exact media binding snapshot rejection WITH whole composite-card selection / fixed Video Clip pointer primary / link-derived Audio companion / structural-link projection independent of media binding`。完整结构link与共同range决定单卡成立；`unbound`、`binding_mismatch`及mixed binding只改变各自per-Clip `V`/`A` resource visual，不拆卡，也不建立pair selection/resource state。**
@@ -120,7 +122,7 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 - `TE-REQ-014`：视频轨位于分隔区上方，音频轨位于下方；同类轨道有稳定、可见的名称与顺序。字幕或未来专用轨道不得伪装成视频/音频轨。
 - `TE-REQ-015`：视频层级从用户可见轨道顺序可解释；更高视频层对节目画面的覆盖优先级必须一致。实际合成、透明度、效果与转场仍属于 Effects/Preview，不由 Timeline UI 私算。
 - `TE-REQ-016`：依据已锁定的 `OPEN-029` 方案 A，第一代可以任意创建固定视频类型或固定音频类型轨道、重命名、重排同类轨道，并删除空轨道；删除有持久引用的轨道必须拒绝并定位内容，不能级联删除 Clip。每类允许同时启用多个 track target，每个已启用源视频/音频分量拥有可见 source patch；上述持久轨道操作成功时作为单一 Project mutation 进入统一历史并造成 dirty。
-- `TE-REQ-017`：空轨道合法；轨道为空、被引用、锁定或有后台 filmstrip/波形任务时，用户仍能识别真实状态。删除空轨道可以放弃其可重建任务；任务不能反过来阻止已合法提交的轨道操作。新增例外：当一次用户确认的 Clip 删除完成后，当前 Timeline 已不存在任何 Clip 时，系统必须在同一 ProjectSession transaction、同一 history entry 内清除所有已空轨道（包括用户手动创建的 Video/Audio 轨道与字幕/其他专用轨道），并在主视频轨被清除时同步清除 `Sequence.main_video_track_id`；不得删除仍有 Clip 的轨道，不得留下半清理状态。Undo 必须一次恢复原 Clip、轨道集合/顺序与主轨身份，Redo 再次清空。
+- `TE-REQ-017`：空轨道合法；轨道为空、被引用、锁定或有后台 filmstrip/波形任务时，用户仍能识别真实状态。删除空轨道可以放弃其可重建任务；任务不能反过来阻止已合法提交的轨道操作。新增例外：当一次用户确认的 Clip 删除完成后，当前 Timeline 已不存在任何 Clip 时，系统必须在同一 ProjectSession transaction、同一 history entry 内清除所有已空轨道（包括用户手动创建的 Video/Audio 轨道与字幕/其他专用轨道），并在主视频轨被清除时同步清除 `Sequence.main_video_track_id`；不得删除仍有 Clip 的轨道，不得留下半清理状态。Undo 必须一次恢复原 Clip、轨道集合/顺序与主轨身份，Redo 再次清空。显式 V/A 配对（§25）的端点轨道不受本条隐式清理影响：即使已无任何 Clip，已配对轨道与其配对关系保留，其主轨身份也保留；未配对的空轨按本条清除。只有用户显式删除轨道或解除配对才移除该配对。
 - `TE-REQ-018`：具体轨道数量、建议规模、极端轨道高度和性能降级不在 R1c 锁定，由 Performance 详细需求与真实设备证据决定。
 
 ### 4.2 轨道控制概念
@@ -271,14 +273,14 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 
 ### 8.3 Move、基础 trim、blade 与 delete
 
-- `TE-REQ-056`：基础 move 改变明确 selection 的 Timeline placement，可跨兼容同类轨；保持 source mapping、选中集合相对位置与 linked A/V 同步。它不自动 ripple；目标 collision、负时间、不兼容轨或 lock 使整个 move 拒绝。基础 body Move 按连续 pointer 位置自由绘制：`free drag visual` 的 primary 卡片按鼠标连续 X/Y 绘制，X 只受 Timeline `0` 约束，Y 连续经过每条轨道（包括 locked、kind 不兼容或 collision 的轨道），不得跳过、粘住上一合法轨或停在原始空隙边界；Timeline `0` 是唯一拖动期硬边界，collision、lock、kind 不兼容与离散空隙都是 release candidate 阶段判断，不得作为整个手势的 hard-stop。拖动使用三个分离状态：`hovered track` 只由 pointer hit 决定；`free drag visual` 由原始 pointer 位置绘制；`commit candidate` 由 app 对当前 hovered track 与当前精确帧时间的 final-state 结果计算（兼容性、lock、collision、magnetic/snap）。非法候选复用既有 rejection 视觉但不回退卡片，移回合法范围即恢复；按住期间不修改 Project/history/dirty/revision。标尺、轨头/gutter、滚动条、轨道集合之外的空白画布与窗口外区域都不是真实编辑轨：指针不在任何真实轨道上时 hovered 与 commit candidate 均为空，离开合法轨后再松手整体取消且零副作用，不允许回退到原始/上一合法轨道；重新进入合法轨后恢复候选并正常提交。press 冻结 selection 闭包、members、source tracks、兼容且未锁定的候选目标轨集合与 revision，但不冻结“包含原始位置的单个连续空隙”，也不以单一时间区间硬停止整个手势。release 只按当前 hovered track 与当前 pointer 精确帧时间构一次 Move intent：app 用与提交完全相同的 selection closure 构造精确 `MoveClipsEdit`，并由同一 final-state collision owner 判定；兼容、未锁定且所有参与 Clip 最终范围无 collision 时提交该精确结果；hovered 轨道 locked、kind 不兼容、负时间或任一成员 final-state collision 时整体结构化拒绝并回原位，零副作用；不得自动改到最近空隙、前后边界、上一合法位置或相邻可用轨，也不得提交到最后合法候选。跨兼容轨 move 由`IMPL-TIMELINE-CROSS-TRACK-MOVE-056 = Accepted`（自动回归已通过）实现：纵向换轨只作用于 pointer primary，linked companion 与其余多选成员保持各自原 Track，所有参与成员使用同一个精确 Timeline 时间增量；linked pair 保持 link、source mapping、共同时间关系与原子性；不通过 ordinal 配对或不可见换轨修改隐藏 Audio Track。每次成功 release 只产生一个 ProjectSession history entry，支持 Undo/Redo。批量提交唯一 owner 为 Core `move_clips` batch primitive 与 editing `MoveClipsEdit`，单项`MoveClipEdit`只归一到同一 primitive，不顺序调用单 Clip move 制造中间状态；UI 不拥有第二 planner、第二校验或 fallback。007H 形成的“同轨 body move 整个手势持续 hard-stop 到最近合法边界”已由本 free drag visual 显式 supersede，仅 Timeline `0` 仍是拖动期硬边界。
+- `TE-REQ-056`：基础 move 改变明确 selection 的 Timeline placement，可跨兼容同类轨；保持 source mapping、选中集合相对位置与 linked A/V 同步。它不自动 ripple；目标 collision、负时间、不兼容轨或 lock 使整个 move 拒绝。基础 body Move 按连续 pointer 位置自由绘制：`free drag visual` 的 primary 卡片按鼠标连续 X/Y 绘制，X 只受 Timeline `0` 约束，Y 连续经过每条轨道（包括 locked、kind 不兼容或 collision 的轨道），不得跳过、粘住上一合法轨或停在原始空隙边界；Timeline `0` 是唯一拖动期硬边界，collision、lock、kind 不兼容与离散空隙都是 release candidate 阶段判断，不得作为整个手势的 hard-stop。拖动使用三个分离状态：`hovered track` 只由 pointer hit 决定；`free drag visual` 由原始 pointer 位置绘制；`commit candidate` 由 app 对当前 hovered track 与当前精确帧时间的 final-state 结果计算（兼容性、lock、collision、magnetic/snap）。非法候选复用既有 rejection 视觉但不回退卡片，移回合法范围即恢复；按住期间不修改 Project/history/dirty/revision。轨道集合之外、时间尺以下且 gutter 以右的空白编辑画布允许已有 Video/Audio Clip 创建同类副轨，细则见 §24；标尺、轨头/gutter、滚动条、装饰缝隙与窗口外仍为禁区，hovered 与 commit candidate 均为空，松手整体取消且零副作用，不允许回退到原始/上一合法轨道；重新进入合法轨后恢复候选并正常提交。press 冻结 selection 闭包、members、source tracks、兼容且未锁定的候选目标轨集合与 revision，但不冻结“包含原始位置的单个连续空隙”，也不以单一时间区间硬停止整个手势。release 只按当前 hovered track 与当前 pointer 精确帧时间构一次 Move intent：app 用与提交完全相同的 selection closure 构造精确 `MoveClipsEdit`，并由同一 final-state collision owner 判定；兼容、未锁定且所有参与 Clip 最终范围无 collision 时提交该精确结果；hovered 轨道 locked、kind 不兼容、负时间或任一成员 final-state collision 时整体结构化拒绝并回原位，零副作用；不得自动改到最近空隙、前后边界、上一合法位置或相邻可用轨，也不得提交到最后合法候选。跨兼容轨 move 由`IMPL-TIMELINE-CROSS-TRACK-MOVE-056 = Accepted`（自动回归已通过）实现：纵向换轨只作用于 pointer primary，linked companion 与其余多选成员保持各自原 Track（磁性主轨 Move 移出的 linked companion 按 `TE-REQ-104` 移到目标 Video 轨真实配对的副音频轨），所有参与成员使用同一个精确 Timeline 时间增量；linked pair 保持 link、source mapping、共同时间关系与原子性；不通过 ordinal 配对或不可见换轨修改隐藏 Audio Track。每次成功 release 只产生一个 ProjectSession history entry，支持 Undo/Redo。批量提交唯一 owner 为 Core `move_clips` batch primitive 与 editing `MoveClipsEdit`，单项`MoveClipEdit`只归一到同一 primitive，不顺序调用单 Clip move 制造中间状态；UI 不拥有第二 planner、第二校验或 fallback。007H 形成的“同轨 body move 整个手势持续 hard-stop 到最近合法边界”已由本 free drag visual 显式 supersede，仅 Timeline `0` 仍是拖动期硬边界。
 - `TE-REQ-057`：基础双向 trim 支持从 Clip 左/右边缘向内或在可证明 source/轨道空间内向外延伸；linked A/V 保持共同节目范围和可解释 source 对应。pointer 越过当前手势开始时可证明的 source、collision 或最小时长边界时，单张composite card的transient几何与底层两个Clip的proposal必须共同硬停止在最近合法边界，不得先跟随pointer形变再在释放时回弹；释放提交该边界且只产生一个history entry。pointer越界本身不是校验失败；若手势期间Project/lock/图结构失效，或最终校验仍失败，则整体取消且Project/history/revision不变。该行为只依赖press起点与release/latest pointer位置，不要求卡预先选中，也不暗中变成roll/ripple trim。
 - `TE-REQ-057A`（Slip，`OPEN-043`后续P1增量）：slip 在保持目标 Clip 的节目位置、时长、Track 与 link 关系不变的前提下，只把 source 窗口的 in/out 按同一精确增量移动。linked A/V pair 的两个成员共同移动同一 source 增量，保持音画相对同步与共同节目范围。source 窗口必须始终位于可证明的 source range 内；越过 source 起点或已知 Stream 时长、非 MediaClip、linked 成员未走 pair 入口、或任一成员 Track locked 时整体拒绝，Project/history/dirty/revision/selection/playhead 不变。slip 不改动其他 Clip、不改变节目内容结束时间、不参与 sync lock 位移，也不使用 Snap 吸附。一次成功 release 只产生一个 history entry；Undo/Redo、Save/Reopen 与 linked 原子性同基础 trim。
 - `TE-REQ-057B`（Slide，`OPEN-043`后续P1增量）：slide 在保持目标 card 自身 source mapping 与时长不变的前提下，按精确 Timeline 增量移动其节目位置；每个被 card 占用的 Track 上，紧邻的左侧 Clip 在共享切点改变 end、紧邻的右侧 Clip 在共享切点改变 start，两侧 source mapping 随边界调整。左右相邻的外侧边界固定，因此节目总时长与节目内容结束时间不变。缺少任一相邻 Clip（gap、Sequence 起点或节目内容结束时间）、两侧不足一帧、相邻 source handle 越界、相邻为 linked 成员而其 companion 不在同一侧参与集合中、或任一参与 Track locked 时整体拒绝，Project/history/dirty/revision/selection/playhead 不变。slide 只在同一 Track 内移动目标 card，不改轨、不参与 sync lock 位移、不位移其他内容；它复用当前每标签 Snap 开关、`Alt` 临时反转与既有目标反馈，并同样支持取消与 stale 零副作用。一次成功 release 只产生一个 history entry；Undo/Redo、Save/Reopen 与 linked 原子性同基础 trim。
 - `TE-REQ-058`：blade/split 只在 Clip 严格内部的合法帧边界成功；边缘、gap、EOS、locked Clip 或 source mapping 不可证明时不产生零长 Clip 或 history entry。linked pair 一次分割并保持两侧关系。
 - `TE-REQ-059`：基础 delete 删除明确 selection 并留下 gap；不自动 ripple。linked companion 共同删除；任一锁定成员或引用约束失败则全部不变。
 - `TE-REQ-060`：同轨 Clip collision 不被静默层叠、覆盖或挪位。只有明确 Overwrite、Insert/ripple 或未来允许同轨重叠的独立领域语义才能改变此底线。
-- `TE-REQ-124`（跨轨 Move 后清理本次变空的源轨）：一次成功的跨轨 Clip Move 必须在同一最终计划内检查“移动前实际包含被移动 Clip 的源轨”；若这些源轨在 Move 后变空，则在同一个 `ProjectSession` transaction、同一个 history entry 中删除它们。多个参与源轨同时变空时按移动前的稳定轨道原顺序原子删除。目标轨、仍有 Clip 的源轨、以及原本就空且未参与本次 Move 的轨道一律保留。same-track Move、取消、拒绝、stale、collision 与 Media Panel drag 不触发清理。若被清理轨是 main video track，复用现有 Remove Track 规则在同一事务内清除 `Sequence.main_video_track_id`，不自动猜测或提升新主轨。Undo 一次恢复精确轨道 identity、顺序、主轨身份与 Clip 原位置；Redo 再次完成移动与清理。不新增持久 provenance 字段，不区分手工轨/自动轨，不后台扫描空轨。
+- `TE-REQ-124`（跨轨 Move 后清理本次变空的源轨）：一次成功的跨轨 Clip Move 必须在同一最终计划内检查“移动前实际包含被移动 Clip 的源轨”；若这些源轨在 Move 后变空，则在同一个 `ProjectSession` transaction、同一个 history entry 中删除它们。多个参与源轨同时变空时按移动前的稳定轨道原顺序原子删除。目标轨、仍有 Clip 的源轨、以及原本就空且未参与本次 Move 的轨道一律保留。显式 V/A 配对（§25）的端点轨道不因本次 Move 变空而被删除：配对是独立于 Clip 的持久用户意图，保留空配对轨与其配对关系，从而支持 `V1/A1 -> V3/A3 -> V1/A1` 的可逆拖放；未配对的变空源轨仍按本条删除。same-track Move、取消、拒绝、stale、collision 与 Media Panel drag 不触发清理。若被清理轨是 main video track，复用现有 Remove Track 规则在同一事务内清除 `Sequence.main_video_track_id`，不自动猜测或提升新主轨。Undo 一次恢复精确轨道 identity、顺序、主轨身份与 Clip 原位置；Redo 再次完成移动与清理。不新增持久 provenance 字段，不区分手工轨/自动轨，不后台扫描空轨。
 
 ### 8.4 `OPEN-031` 历史取舍记录
 
@@ -471,6 +473,8 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 | `OPEN-055` 同工程复制 | 已锁定，方案A | P1当前工程/当前Sequence Clip copy/paste/duplicate；linked companion共同复制，paste使用合法target/playhead，结果获新identity，每次paste/duplicate原子可撤销 | marker/track/group/effect/跨Sequence首次不纳入；跨标签仍禁止 |
 | `OPEN-056` Sequence尾部 | 已锁定 | 区分节目内容结束时间与Timeline可导航范围；尾部marker不延长节目或阻止缩短内容 | viewport policy 见§7.2；显式In/Out、work area、Export range及性能证据由对应详细需求定义 |
 | `OPEN-085` 主轨道与磁性剪辑 | 已锁定，方案A | 每Sequence至多一条持久视频主轨；每标签session-only磁性开关默认开启；主轨拖入/Delete/换序/Trim按最近边界插入、按精确增量压缩并让参与轨（`sync_locked=True`）同步位移；显式Insert/Overwrite不受影响 | 受影响的隐藏主轨、音频主轨、B-roll/字幕/配音依附模型与副轨磁性排列开关均不在首版；详见§21 |
+| `OPEN-086` 显式 V/A 轨道配对 | Superseded，未实现 | 不再作为实现目标；旧设计仅保留于 §25 | 由 §26 `OPEN-087` 替代 |
+| `OPEN-087` 复合 Clip 与元素分离 | 产品规则已确定；技术契约及实现未完成 | Timeline → Track → Clip → Elements；Media/Subtitle 兼容、有序元素/primary、公共时间与局部映射、部分/全部 Detach、新轨放置及单事务 | 需求与验收见 §26，技术收口见 §26.8 |
 | `OPEN-005` Preview seek | 交叉依赖，待决 | R1c只固定seek intent与stale拒绝 | 播放中seek/scrub/失败恢复不由本文锁定 |
 | `OPEN-030` Monitoring | 交叉依赖，待决 | R1c只固定Timeline消费source range与节目位置 | Source/Program控件、逐帧、timecode与transport不由本文锁定 |
 
@@ -544,9 +548,9 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-034` 主轨磁性拖入 | 主轨已有 A/B/C 与含 `sync_locked` 开/关的其他轨 → 分别落在 Clip 前半/后半、共享边界、gap、内容EOS之后 → 观察 ghost 与释放结果 → 关闭磁性重复 | 磁性开启时按最近主轨边界插入，参与轨起点不早于 p 的项整体右移 D，既有gap整体随其后内容右移；ghost 的插入位置/宽度与被推动内容与释放结果逐值一致；内容EOS之后落为追加；磁性关闭时精确时间放置、不位移；取消/Esc/切标签/stale零副作用 | `TE-REQ-099`–`TE-REQ-102`、`TE-REQ-107`、`TE-REQ-109`、`TE-REQ-052A`、`OPEN-085` |
 | `TE-SC-035` 主轨Delete/换序/Trim | 删除主轨B → 缩短A → 把C移到A前 → Undo/Redo；对同步锁定开/关的音频与字幕轨逐值检查位移；再对linked pair执行同一操作 | 删除按精确区间压缩参与轨下游；缩短A使下游同步位移；C移前等价于源区间压缩后按目标边界插入，主轨总时长与内容EOS不变；`sync_locked=False`轨保持绝对时间；linked A/V共同参与且音画同步；每次一个history entry、Undo/Redo精确恢复 | `TE-REQ-101`、`TE-REQ-103`–`TE-REQ-105`、`TE-REQ-107`、`OPEN-085` |
 | `TE-SC-036` 磁性拒绝与显式编辑边界 | 对锁定参与轨、非连续/混合轨多选、无法保持link或source/collision的操作执行磁性Delete/换序/Trim；再执行显式Insert、Ctrl+边缘ripple/roll与Overwrite | 任一不合法操作结构化拒绝且Project/history/revision/dirty/selection/playhead零副作用；显式Insert保持既有ripple语义且不因磁性开关改变；Ctrl+边缘显式ripple/roll不再叠加磁性位移；Overwrite不位移、不受磁性影响 | `TE-REQ-106`–`TE-REQ-107`、`TE-REQ-053`–`TE-REQ-054`、`TE-REQ-057`、`OPEN-085` |
-| `TE-SC-037` 跨轨磁性移出主轨 | 主轨 `A[0,3) B[3,7) C[7,9)`，`A1`/`S1` `sync_locked=True`，`V2` 叠加轨含 `X1[7,9)` → 分别把 `V2` 设为 `sync_locked` 开/关后把 A 拖到 V2 的指针精确时间 `t` → 观察 ghost、释放结果、Undo/Redo | 源区间按 `TE-REQ-103` 压缩；目标轨 `sync_locked=True` 时其已有内容按同一精确 delta 参与源压缩一次，`sync_locked=False` 时保持绝对时间；被拖集合从位移中排除、不被二次位移；ghost 与提交共享同一 final-state 合法区间、逐值一致；一次 history、Undo/Redo 精确恢复 | `TE-REQ-101`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-109`、`OPEN-085` |
-| `TE-SC-038` 跨轨磁性移入主轨 | 主轨 `A[0,3) B[3,7) C[7,9)`，`V2` 非主视频轨含 `X1[7,9)`（`sync_locked=False`）→ 把 X1 拖到主轨落点 `t≈3.5s` → 观察 ghost、释放结果、Undo/Redo → 关闭磁性重复 | 磁性开启时 X1 按最近主轨边界 `3` 插入，主轨起点不早于 `3` 的 B/C 与 `sync_locked=True` 轨下游整体右移 2；源轨 V2 不压缩、留 gap；主轨总时长/EOS 增加插入跨度；ghost 插入位置/宽度与结果一致；关闭磁性时按精确时间放置、不位移、碰撞整体拒绝 | `TE-REQ-102`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-109`、`OPEN-085` |
-| `TE-SC-039` 跨轨磁性linked、同步锁与拒绝 | linked pair（Video 在主轨、Audio companion 在 `sync_locked` 轨）分别移出/移入主轨；移出目标轨 `sync_locked=True`；锁定源/目标/参与轨；主轨与非主轨混合多选、非连续多选；拖动期 Escape/切标签/stale | pair 不拆散、两成员共享同一精确时间且 companion 保持原轨；移出时目标轨按 `sync_locked` 参与源压缩、移入时主轨与 `sync_locked=True` 轨按插入规则位移，被移动集合只位移一次、不被二次位移；任一参与轨 locked、目标 collision、混合/非连续多选结构化拒绝且 Project/history/revision/dirty/selection/playhead 零副作用；取消/stale/切标签零副作用；一次操作一个 history | `TE-REQ-049`、`TE-REQ-050`、`TE-REQ-101`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-111`、`OPEN-085` |
+| `TE-SC-037` 跨轨磁性移出主轨 | 主轨 `A[0,3) B[3,7) C[7,9)`，`A1`/`S1` `sync_locked=True`，`V2` 叠加轨含 `X1[7,9)` → 分别把 V2、A1/S1 设为 `sync_locked` 开/关后把 A 拖到 V2 的指针精确时间 `t` → 观察 ghost、释放结果、Undo/Redo | 源区间只压缩主轨下游；目标轨和无关 Audio/字幕内容均保持绝对时间，与 `sync_locked` 无关；主轨下游 linked companion 只随对应主轨成员位移；被拖集合从位移中排除、不被二次位移；ghost 与提交共享同一 final-state 合法区间、逐值一致；一次 history、Undo/Redo 精确恢复 | `TE-REQ-101`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-109`、`OPEN-085` |
+| `TE-SC-038` 跨轨磁性移入主轨 | 主轨 `A[0,3) B[3,7) C[7,9)`，`V2` 非主视频轨含 `X1[7,9)`（`sync_locked=False`）→ 把 X1 拖到主轨落点 `t≈3.5s` → 观察 ghost、释放结果、Undo/Redo → 关闭磁性重复 | 磁性开启时 X1 按最近主轨边界 `3` 插入，主轨起点不早于 `3` 的 B/C 及其 linked companion 右移 2，源副轨与其它轨无关内容不动；源轨 V2 不压缩、留 gap；主轨总时长/EOS 增加插入跨度；ghost 插入位置/宽度与结果一致；关闭磁性时按精确时间放置、不位移、碰撞整体拒绝 | `TE-REQ-102`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-109`、`OPEN-085` |
+| `TE-SC-039` 跨轨磁性linked、同步锁与拒绝 | linked pair（Video 在主轨、Audio companion 在 `sync_locked` 轨）分别移出/移入主轨；移出目标副视频轨与对应副音频轨有/无真实 linked 配对、对应音频轨锁定/碰撞；目标和无关轨 `sync_locked=True`；锁定源/目标/被移动 companion/无关轨；主轨与非主轨混合多选、非连续多选；拖动期 Escape/切标签/stale | pair 不拆散、两成员共享同一精确时间；移出时 companion 按目标 Video 轨真实配对移到对应副音频轨，无唯一对应音频轨或对应轨 locked/collision 时整体结构化拒绝，不猜测、不拆分；移入时若主视频轨存在唯一真实配对的音频轨，companion 回迁至该轨，未建立唯一配对时保持原轨；移出/移入只位移主轨下游及其 linked companion，目标和无关轨不因 `sync_locked` 位移；无关锁轨不阻止 Move，源/目标/实际移动 companion 锁定仍结构化拒绝；混合/非连续多选零副作用；取消/stale/切标签零副作用；一次操作一个 history | `TE-REQ-049`、`TE-REQ-050`、`TE-REQ-101`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-111`、`OPEN-085` |
 | `TE-SC-040` 删除最后 Clip 后清空轨道 | 建立多个 Video/Audio/字幕轨道并放入 linked、独立 Audio 与字幕内容 → 删除全部 Clip（可分多次操作）→ 检查最后一次删除后的 Timeline → Undo/Redo、Save/Reopen | 当 Project 不再包含任何 Clip 时，所有空轨道一次清除，主轨身份同步清除；删除仍有内容的轨道不会被隐式移除；Undo 一次恢复最后事务涉及的 Clip、轨道集合/顺序与主轨身份，Redo 再次清空；整个删除动作不产生半事务 | `TE-REQ-016`、`TE-REQ-017`、`TE-REQ-049`–`TE-REQ-051` |
 | `TE-SC-041` 空 Timeline 主轨顺序放置 | 新建空工程 → 依次从 Media Panel 拖入两个 Video 或 linked A/V 素材 → 观察首个和后续落点 → Undo/Redo、Save/Reopen | 首个 Video 从精确 `0` 秒开始并自动成为主轨；后续素材按主轨当前 EOS 紧邻追加，不使用鼠标横向位置制造 gap；linked companion 与 Video 共享节目范围；每次一次 history，Undo/Redo/Save/Reopen 保持顺序与 identity | `TE-REQ-052A`、`TE-REQ-099`–`TE-REQ-102`、`TE-REQ-109`、`TE-REQ-113` |
 | `TE-SC-042` 副轨显式创建与放置边界 | 通过轨头菜单显式创建第二 Video/Audio 轨 → 从 Media Panel 将兼容素材拖到指定副轨 → 在副轨之间上下切换 → 拖到轨道外新建区域 | 已有副轨保持精确目标放置；新建区域按 §22 创建副轨，不把已有轨道内的 gap 当作建轨请求；副轨独立磁性开关、字幕轨新增入口与依附模型不出现伪入口 | `TE-REQ-016`、`TE-REQ-019`、`TE-REQ-021A`、`TE-REQ-114`–`TE-REQ-119` |
@@ -611,13 +615,13 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 ### 21.4 精确规则
 
-- `TE-REQ-101`（参与轨与位移范围）：一次磁性位移的参与轨 = 被编辑 Clip 自身所在的 Track + 其 linked companion 所在 Track + 所有 `sync_locked=True` 的 Track；`sync_locked=False` 的 Track 保持绝对时间。位移只作用于“起点不早于本次编辑区间端点”的项，因此不得仅因某 Audio 轨含一个 companion 就让该轨无关内容一起移动。linked A/V 成员始终共同参与，不因任一成员所在轨 `sync_locked=False` 而拆分。
+- `TE-REQ-101`（参与轨与位移范围）：除 `TE-REQ-104` 跨轨主轨 Move 的局部压缩/插入外，一次磁性位移的参与轨 = 被编辑 Clip 自身所在的 Track + 其 linked companion 所在 Track + 所有 `sync_locked=True` 的 Track；`sync_locked=False` 的 Track 保持绝对时间。位移只作用于“起点不早于本次编辑区间端点”的项，因此不得仅因某 Audio 轨含一个 companion 就让该轨无关内容一起移动。linked A/V 成员始终共同参与，不因任一成员所在轨 `sync_locked=False` 而拆分。
 - `TE-REQ-102`（主轨拖入）：磁性开启且落点主轨为主视频轨时，插入边界 p 取主轨候选边界集合（Sequence `0`、每个主轨 item 的 start 与 end）中与帧对齐落点 t 最近者；t 在 Clip 内部时按前半/后半决定其 start/end；t 位于 gap 时取较近的相邻边界；t 不早于主轨内容结束时间时 p = 主轨内容结束时间；空主轨 p = `0`。新内容占 `[p, p+D)`，参与轨上起点不早于 p 的项整体右移 D；既有 gap 作为整体随其后内容右移，不被删除或合并。磁性关闭时不插入、不位移，按 `TE-REQ-052A` 精确时间放置。拖动期 ghost 必须与该插入边界、宽度与被推动内容逐值一致；取消/Esc/拖出/切标签/关闭标签/stale 零副作用。
 - `TE-REQ-103`（主轨 Delete）：磁性开启时，Delete 只接受“selection 完全位于主视频轨（含其 linked companion）且构成单个 Clip 或主轨上连续一段”。删除区间 `R = [s, e)`；删除后参与轨上所有起点不早于 e 的项左移 `(e − s)`，起点早于 s 的项不变；R 之前的既有 gap 保留。selection 含非主轨成员或构成非连续多段时结构化拒绝且零副作用。磁性关闭时按 `TE-REQ-059` 删除并留 gap。
 - `TE-REQ-104`（主轨 Move/换序与跨轨磁性 Move）：磁性开启且存在主视频轨时，Move 的目标轨由 pointer 落轨唯一决定，按源轨与目标轨分为三类；不允许把需要磁性处理的手势静默回退为普通精确 move。
   - **主轨内换序**（源与目标都是主轨）：主轨内单 Clip（含 linked companion）或连续一段的移动等价于“先按 `TE-REQ-103` 压缩源区间，再把目标边界映射到压缩后的时间轴并按 `TE-REQ-102` 插入”。目标边界同样取落点最近的主轨边界。完成后主轨节目总时长与内容结束时间不变（换序不改变总量）。
-  - **跨轨移出主轨**（源在主轨、目标为其他同类轨）：源区间按 `TE-REQ-103` 压缩；被移动的 Clip 集按 pointer 精确帧时间放到目标轨，pointer primary 换到目标轨，linked companion 与其余参与成员保持各自原轨但共享同一精确时间增量。源压缩的参与轨为源轨、linked companion 轨、`sync_locked=True` 轨与目标轨（当目标轨 `sync_locked=True` 时）；目标轨已有内容按同一 `sync_locked` 规则参与压缩，被移动的 Clip 集从所有位移集合中排除，任一参与项只被位移一次。拖动 ghost 连续跟随 pointer 精确时间（不因目标轨单空隙硬停），release 与提交使用同一 final-state 磁性计划与 Core collision owner；精确时间重叠或无法合法完成时整体结构化拒绝，不自动改投最近空隙或相邻轨。
-  - **跨轨移入主轨**（源在非主轨、目标为主轨）：目标边界按 `TE-REQ-102` 取落点最近的主轨边界；被移动的 Clip 集按该边界插入，参与轨上起点不早于该边界的项整体右移插入跨度；源轨不压缩，按其精确 move 留下 gap。
+  - **跨轨移出主轨**（源在主轨、目标为其他同类轨）：源区间只在主轨内按 `TE-REQ-103` 压缩；主轨中起点不早于源区间 end 的后续 Clip 左移，且这些 Clip 的 linked companion 同步左移。被移动的 Clip 集按 pointer 精确帧时间放到目标轨，pointer primary 换到目标轨；被移动 linked pair 的 Audio companion 按目标 Video 轨的显式持久配对（§25）移到其配对音频轨，两成员共享同一精确时间增量。目标 Video 轨没有显式配对时 companion 保持当前 Audio Track，不按序号、名称、相邻位置、`AVClipLink` 或历史顺序猜测，不拒绝、不另建轨。目标轨、其它 Video/Audio/字幕轨及其内容都保持绝对时间，不因 `sync_locked=True` 参与本次压缩；被移动集合从位移集合中排除，任一参与项只位移一次。拖动 ghost 连续跟随 pointer 精确时间（不因目标轨单空隙硬停），release 与提交使用同一 final-state 磁性计划与 Core collision owner；精确时间重叠或无法合法完成时整体结构化拒绝，不自动改投最近空隙或相邻轨。
+  - **跨轨移入主轨**（源在非主轨、目标为主轨）：目标边界按 `TE-REQ-102` 取落点最近的主轨边界；被移动的 Clip 集按该边界插入，只将主轨起点不早于该边界的项及这些项的 linked companion 右移插入跨度。源副轨及其它轨的无关内容保持绝对时间，不因 `sync_locked=True` 参与本次位移；源轨不压缩，按其精确 move 留下 gap。被拖 linked pair 仍按同一增量移动；companion 目标是主视频轨的显式持久配对（§25），未配对时保持原轨；其 final-state collision 不得以移动无关内容绕过。
   - 磁性关闭、或源与目标都在非主轨时，按 `TE-REQ-056` 精确 move，无 ripple。跨轨磁性 Move 的坐标基准、求值顺序、linked companion、selection 边界、Snap 优先级与 gap 保留细则见 21.7。
 - `TE-REQ-105`（主轨 Trim）：磁性开启时，主轨 Clip 的 end 边缘 trim 使参与轨上起点不早于该 Clip 原 end 的项同步位移同一精确增量；start 边缘 trim 采用既有 ripple start 语义：左边缘既能够向右缩短，也能够在 source handle 允许范围内向左恢复，覆盖同一次手势往返以及松手后再次拖动恢复；首个 Clip 位于 Timeline 0 时同样可恢复，不得将有效恢复误当成工程负时间而拒绝。最小时长、source handle、collision 与 locked 边界不变。`Ctrl`+边缘的显式 ripple/roll（`TE-REQ-057`）保持独立，显式高级 trim 不再额外叠加磁性位移。磁性关闭时按 `TE-REQ-057` 精确 trim。
 - `TE-REQ-106`（与显式编辑的关系）：显式 Insert（`TE-REQ-053`）与 Source/Record 三点四点编辑的 ripple 语义不因磁性关闭而改变；Overwrite 不位移、不受磁性影响。一次用户操作只执行一次位移规则，不得把磁性位移与既有 ripple 位移重复执行。
@@ -645,10 +649,11 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 | 操作 | 结果 | 说明 |
 | --- | --- | --- |
-| 把 B（`[3,7)`）拖出主轨到 V2，指针精确时间 `t=1s` | `V1 = A[0,3) C[3,5)`；`A1`/`S1` 起点 ≥7 的项左移 4；`V2 = B[1,5) X1[7,9)` | 源区间按 `TE-REQ-103` 压缩，B 精确落在目标轨；`sync_locked=False` 的 X1 保持绝对时间；目标轨内容不因插入右移 |
+| 把 B（`[3,7)`）拖出主轨到 V2，指针精确时间 `t=1s` | `V1 = A[0,3) C[3,5)`；`A1`/`S1` 保持原时间；`V2 = B[1,5) X1[7,9)` | 源区间只压缩主轨，B 精确落在目标轨；其它轨内容不因 `sync_locked` 左移 |
 | 把 X1（`[7,9)`，V2）拖入主轨，落点 `t≈3.5s` | `V1 = A[0,3) X1[3,5) B[5,9) C[9,11)`；`A1`/`S1` 起点 ≥3 的项右移 2；`V2` 留 gap | 最近主轨边界为 `3`，插入跨度 2；主轨内容 EOS `9→11`；源轨不压缩 |
-| 把 linked pair（Video B 与 Audio companion `Ba`，均在 `[3,7)`）拖出主轨到 V2，`t=10` | `V2 = B[10,14) X1[7,9)`；`A1 = Ba[10,14)` 与其下游 `[3,5)`；`V1 = A[0,3) C[3,5)`；`S1` 下游 `[3,5)` | pair 不拆散，两成员共享同一精确时间，companion 保持原 A1 轨；A1 无关下游只随源压缩位移一次 |
-| 把 A（`[0,3)`）拖出主轨到 `sync_locked=True` 的 V3（含 `Y1[7,9)`），`t=0` | `V1 = B[0,4) C[4,6)`；`V3 = A[0,3) Y1[4,6)`；`A1`/`S1` 下游 `[4,6)` | 目标轨按 `sync_locked` 参与源压缩，Y1 左移 3 一次；被拖集合从位移中排除，A 精确落在压缩后仍合法的 `[0,3)`；ghost 与提交使用同一压缩后边界 |
+| 把 linked pair（Video B 与 Audio companion `Ba`）拖出主轨到副视频轨 `V2`，`V2`/`A2` 是真实 linked 对（`Ba` 原在 A1），`t=10` | `V2 = B[10,14) X2[7,9)`；`A2 = Ba[10,14)`；`A1` 保持原时间；`V1 = A[0,3) C[3,5)`；`S1` 保持原时间 | pair 不拆散，两成员共享同一精确时间，Audio companion 由 A1 移到与 V2 真实配对的 A2；无关轨不参与源压缩 |
+| 把 linked pair 拖出主轨到没有唯一可证明对应音频轨的副视频轨 | 结构化拒绝；Project/history/revision/dirty 不变 | 无 linked Clip、companion 分散或多重配对时不猜测目标、不拆分 pair |
+| 把 A（`[0,3)`）拖出主轨到 `sync_locked=True` 的 V3（含 `Y1[7,9)`），`t=0` | `V1 = B[0,4) C[4,6)`；`V3 = A[0,3) Y1[7,9)`；`A1`/`S1` 保持原时间 | `sync_locked` 不扩大跨轨移出的位移范围；Y1 与其它轨内容不动，A 精确落在 `[0,3)` |
 | 锁定 `A1` 后把 B 拖出主轨 | 结构化拒绝；Project/history/revision/dirty/selection/playhead 不变 | 任一参与轨 locked 整体失败 |
 | 把 B 拖出主轨到已有内容占据落点的 V2 | 结构化拒绝 | 精确 move 碰撞整体失败，不静默覆盖 |
 | 主轨与非主轨混合多选、或主轨非连续多选后拖出主轨 | 结构化拒绝 | 不支持组合不部分提交 |
@@ -670,10 +675,10 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 以下规则由 `TE-REQ-104` 与 21.4 的参与轨/原子性条款推导，固定跨轨磁性 Move 的坐标基准、求值顺序与拒绝边界：
 
 - **坐标基准与求值顺序**：一次跨轨磁性 Move 在同一个 final-state batch 内完成。源压缩与目标插入都在**移动前**的 Timeline 坐标上求值：源压缩以源区间 end 为 pivot，把参与轨上起点不早于该 end 的项按精确 delta 位移；目标插入以 `magnetic_boundary` 返回的边界为 pivot，把参与轨上起点不早于该边界的项按插入跨度右移。被移动的 Clip 集显式放置到目标轨/边界，且从所有位移集合中排除，因此任一参与项只被位移一次。
-- **目标轨与 sync-lock**：移出主轨的目标轨按与其它轨相同的 `sync_locked` 规则参与源压缩：目标轨 `sync_locked=True` 时其已有内容按精确 delta 位移一次，`sync_locked=False` 时保持绝对时间。被移动的 Clip 集从所有位移集合中排除，因此任一参与项只被位移一次、不被二次位移。移入主轨的目标是主轨，主轨与全部 `sync_locked=True` 轨按插入规则位移，被移动 Clip 同样排除。拖动 ghost 与 release candidate 都由 `plan_magnetic_move` 的同一 final-state 计划求值（不再用单一拖动期合法区间），并由 Core collision owner 在 release 判定；精确时间重叠或无法合法完成时整体拒绝。
-- **linked companion**：pointer primary 是换轨的唯一成员。linked companion 与其余参与成员保持各自原轨，按 primary 的同一精确时间增量放置，pair 的 link、source mapping 与共同时间关系不变。companion 轨上的无关内容只在 `sync_locked=True` 时随参与位移移动，不因该轨含一个 companion 就整体移动。
+- **目标轨与 sync-lock**：移出主轨只压缩主轨下游及这些 Clip 的 linked companion；目标轨、源 companion 轨上的无关内容和其它轨保持原位，与其 `sync_locked` 值无关。移入主轨同样只推动主轨下游及这些 Clip 的 linked companion。被移动 Clip 同样排除，任一参与项只位移一次、不被二次位移。拖动 ghost 与 release candidate 都由 `plan_magnetic_move` 的同一 final-state 计划求值（不再用单一拖动期合法区间），并由 Core collision owner 在 release 判定；精确时间重叠或无法合法完成时整体拒绝。
+- **linked companion**：pointer primary 是换轨的唯一成员。移出主轨时，被移动 linked pair 的 Audio companion 按目标 Video 轨的显式持久配对（§25）移到其配对音频轨（同批新建 companion 轨时使用同一计划冻结的新轨 identity），按 primary 的同一精确时间增量放置，pair 的 link、source mapping 与共同时间关系不变；目标 Video 轨未配对时 companion 保持当前 Audio Track，不拒绝、不另建轨。移入主轨时，若主视频轨存在显式配对，Audio companion 迁移到该配对音频轨；未配对时保持原轨。任何层都绝不按轨道序号、名称、视觉位置、`AVClipLink` 或拖入历史猜测配对。主轨下游被压缩 Clip 的 linked companion 只随其对应主轨成员位移。companion 轨上的无关内容不因 `sync_locked=True` 参与跨轨主轨 Move。
 - **selection 支持与拒绝**：源在主轨（换序/移出）时，selection 的 representatives 必须全部位于主轨并构成单个 Clip 或连续一段；源在非主轨且目标为主轨（移入）时，representatives 必须全部位于 primary 的源轨并连续。任一非连续多选、跨多轨混合多选、或非主轨成员混入主轨磁性操作，均结构化拒绝且不部分提交。源与目标都在非主轨、或磁性关闭时，不进入磁性路径，按 `TE-REQ-056` 精确 move。
-- **locked、collision、source 与最小时长**：任一参与轨（源轨、目标轨、companion 轨或需位移的 `sync_locked=True` 轨）locked 时整体拒绝；目标轨或参与轨的 final-state collision、负时间或无法保持 link 完整性时整体拒绝。Move 不改变被移动 Clip 的 source range 与 duration，因此最小时长与 source handle 边界与 `TE-REQ-056` 一致；越界不产生半事务。
+- **locked、collision、source 与最小时长**：源主轨、目标轨、被移动 companion 轨或因对应主轨成员位移而实际参与的 companion 轨 locked 时整体拒绝；其它 `sync_locked=True` 轨的 lock 不扩大本次跨轨主轨 Move 的拒绝范围。目标轨或参与轨的 final-state collision、负时间或无法保持 link 完整性时整体拒绝。Move 不改变被移动 Clip 的 source range 与 duration，因此最小时长与 source handle 边界与 `TE-REQ-056` 一致；越界不产生半事务。
 - **目标边界、Snap 与精确位置优先级**：磁性开启且有效目标为主轨时，app `magnetic_boundary` 是唯一目标边界，优先级高于 Snap；Snap 不得把落点移出最近主轨边界。磁性开启但目标为非主轨（移出）或磁性关闭时，按 pointer 精确帧时间放置，既有 Snap（`TE-REQ-061`–`TE-REQ-065`）行为不变。指针像素与缩放不进入工程时间。
 - **预览与提交一致**：拖动期 ghost 的落点轨与横向位置必须与提交的同一 app 计划一致：目标为主轨时吸附最近主轨边界并允许进入将被推动的槽位；移出主轨时使用目标轨的精确合法区间。adapter 不重算位移集合或第二套边界。取消、Esc、拖出、切标签、关闭标签、stale 或最终校验失败时清除 ghost 且零副作用；一次成功操作只产生一个 `ProjectSession` 事务与一个 history entry。
 - **gap 保留**：源压缩只位移起点不早于源区间 end 的项，源区间之前的既有 gap 保留；目标插入把边界及其后的 gap 作为整体随内容右移，不删除、不合并、不为跨轨操作整理无关历史空隙。
@@ -711,15 +716,15 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 ## 23. 已有 Video 轨的伴随音频目标
 
-状态：2026-10-01 用户确认产品规则；实现与自动验证见 [Workspace Lifecycle §28.14](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#2814-已有-video-轨的伴随音频目标accepted2026-10-01)，正式 Windows GUI 验收待执行。本节解决“Media Panel 把带声音素材拖到已有 Clip 的副轨时因伴随音频目标不唯一而报 `patch_target_missing`”的用户反馈，只改变已有 Video 轨落点的伴随目标规则，不新增持久 schema、Track 配对模型或第二 placement owner。
+状态：2026-10-01 用户确认产品规则；实现与自动验证见 [Workspace Lifecycle §28.14](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md#2814-已有-video-轨的伴随音频目标accepted2026-10-01)，正式 Windows GUI 验收待执行。本节解决“Media Panel 把带声音素材拖到已有 Clip 的副轨时因伴随音频目标不唯一而报 `patch_target_missing`”的用户反馈，只改变已有 Video 轨落点的伴随目标规则。§25（`OPEN-086`）接受显式持久 V/A 配对后，本节第 23.1 条的第 2/3 优先级改由该持久配对决定，不再从 Clip 的 `AVClipLink` 推导；`TE-REQ-126`–`TE-REQ-128` 的建轨、最终 gate、预览一致与失败/stale 边界继续有效。
 
 ### 23.1 范围与分量
 
 - `TE-REQ-125`（范围、分量与伴随优先级）：本节适用于 Media Panel → Timeline Add 且直接落在已有 Video Track 的素材；主轨与副轨使用同一规则，分别保留各自既有时间、磁性与插入语义。视频目标始终是鼠标当前命中的真实 Video Track；音频目标按以下优先级解析，不按轨道序号、名称、相邻位置、可见行号、第一条 Audio Track 或历史拖入顺序猜测：
   1. 用户在正式 source patch 区域显式声明并启用的 Audio target（`TargetPatchSession.patch_target_is_explicit`）被严格尊重；缺失、类型不符或 locked 时结构化拒绝，不静默改用别轨也不新建轨；多个显式目标无法唯一确定时保持明确歧义拒绝。`apply_default_patches` 自动解析出的目标不算显式声明。
-  2. 无显式 Audio target 时，读取鼠标目标 Video Track 上现有 Clip 的真实 `AVClipLink`：当这些 linked 成员的 Audio companion 全部位于同一条 Audio Track 时复用该轨；unlinked/video-only Clip 不建立伴随关系，也不使唯一 linked 关系失效；唯一伴随轨 locked 或最终 collision 时明确拒绝且不另建轨逃避约束。
-  3. 没有唯一伴随关系时（目标 Video 轨没有 linked Clip、目标 Video 轨为空，或既有 linked 成员的 Audio companion 分散在不同 Audio Track），在同一事务内为本次素材新建一条 Audio companion Track。
-- `TE-REQ-126`（受限伴随建轨与最终 gate）：Video-only / Audio patch 显式关闭只放 Video，不新建 Audio Track；Audio-only，以及 linked 素材直接拖到已有 Audio Track 的伴随 Video 行为保持既有契约，不镜像扩展建轨规则。新建 Audio companion Track 复用 Track Add 的 identity、命名、同类顺序与 lock/sync-lock/mute/solo 默认值，视频仍落在已有目标 Video Track。app 最终 gate 不得无条件放行 `new_tracks`：非空 Timeline 只额外接受“直接 Video 分量落在已有、由鼠标明确指定的 Video Track，且仅新建 Audio companion 轨”这一精确场景；建 Track、放两个 Clip 与建 `AVClipLink` 属于同一 `ProjectSession` transaction、同一 history entry；Source Monitor Append/Insert/Overwrite 的目标规则与 Timeline 内 Clip Move 不因此改变。主轨磁性开启且直接 Video 落在主轨时，本次 drop 仍按既有磁性插入语义提交，只把新建的 Audio companion 并入同一事务。
+  2. 无显式 Audio target 时，读取鼠标目标 Video Track 的显式持久配对（§25）：存在配对且配对 Audio Track 存在、kind 正确、未 locked 且最终无 collision 时复用该轨；配对轨 locked 或最终 collision 时明确拒绝，且不另建轨逃避约束。目标 Video Track 为空但已配对时同样复用其配对轨。
+  3. 目标 Video Track 没有显式配对时（含空轨），在同一事务内为本次素材新建一条 Audio companion Track 并同时建立该 Video 轨与新 Audio 轨的配对，使后续 linked 跨轨 Move 可稳定路由；不读取、不推断既有 `AVClipLink`，也不按序号、名称或位置猜测。
+- `TE-REQ-126`（受限伴随建轨与最终 gate）：Video-only / Audio patch 显式关闭只放 Video，不新建 Audio Track；Audio-only，以及 linked 素材直接拖到已有 Audio Track 的伴随 Video 行为保持既有契约，不镜像扩展建轨规则。新建 Audio companion Track 复用 Track Add 的 identity、命名、同类顺序与 lock/sync-lock/mute/solo 默认值，视频仍落在已有目标 Video Track。app 最终 gate 不得无条件放行 `new_tracks`：非空 Timeline 只额外接受“直接 Video 分量落在已有、由鼠标明确指定的 Video Track，且仅新建 Audio companion 轨”这一精确场景；建 Track、放两个 Clip 与建 `AVClipLink` 属于同一 `ProjectSession` transaction、同一 history entry，并同时建立该 Video 轨与新 companion 轨的显式配对（§25）；Source Monitor Append/Insert/Overwrite 的目标规则与 Timeline 内 Clip Move 不因此改变。主轨磁性开启且直接 Video 落在主轨时，本次 drop 仍按既有磁性插入语义提交，只把新建的 Audio companion 并入同一事务。
 - `TE-REQ-127`（预览与提交一致）：hover 必须准确区分“复用已有 companion”与“新建 companion”；新建伴随 Audio 轨时必须用既有 ghost/提示路径让用户理解松手会新增音频轨，静态文案走既有 Qt i18n。指针移到不同 Video Track 时按当前真实目标重新解析 companion，不沿用上一轨结果；ghost 的视频落轨、时间、参与分量、伴随目标与新建轨计划必须与提交一致。hover 不创建真实 Track/Clip，不写 Project/history/dirty/revision。
 - `TE-REQ-128`（失败、stale 与生命周期）：缺流、多流歧义、不可证明 source range、offline/changed、stale、locked、source 不合法等既有阻塞不放宽；显式目标或唯一伴随轨 locked/collision、视频目标 collision 时整体拒绝且不留下孤立 Audio Track。admission pending 期间目标 Track、linked 关系、patch/target、Project revision 或标签变化时按既有 correlation 取消/拒绝旧计划。Esc、窗口外松手、切/关标签、失焦、renderer revoke、失败与迟到结果零副作用。Undo 一次撤销两个 Clip、`AVClipLink` 及本次新建的伴随轨，复用的已有伴随轨不删除；Redo 恢复精确 identity 与顺序，Save/Reopen 保持结果；新增隐藏 Audio companion 不得使视口跳顶、横向回零或把视线移离视频落点。
 
@@ -735,3 +740,184 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-052` 显式目标与失败边界 | 显式 Audio 目标 A3 与 V2 既有 companion A2 不同时尊重 A3；显式目标 missing/locked/collision、推导出的唯一伴随轨 locked/collision、视频目标 collision、非法 `new_tracks` payload 均精确拒绝且不新建轨、不留残留 Audio Track；Audio disabled/video-only 不新建伴随轨；主轨磁性 on/off 的落点与 final-state 音频碰撞校验不退化；Undo/Redo、Save/Reopen、pending-stale、Esc/失焦/切标签零副作用 |
 
 自动验证由 app 计划/最终 gate 测试与真实 Qt 语义拖放覆盖；正式 `movix` / `movix PATH_TO_PROJECT` 下由用户执行上述场景并确认轨道/Clip 身份、视口不跳顶与控制台无 traceback，才关闭对应 GUI 门。SSH/offscreen 通过不能代替该证据。
+
+
+## 24. Timeline 已有 Clip 拖入空白创建副轨
+
+用户确认的结果：副轨已有三个 Clip 时，可拖其中一个到轨道集合下方的空白编辑画布，松手直接形成新副轨。此规则扩展 `TE-REQ-056` 的目标区域；§22 的 Media Panel 放置仍走原有入口。跨轨主轨 Move 的局部位移规则已原位更新 §21.4/§21.7；显式 Insert、Media Panel 磁性插入、主轨换序/Delete/Trim 的 sync-lock 规则不变。
+
+- 新建区域复用 §22 的可见空白与可达新建带；真实空轨仍是已有轨目标，装饰缝隙、ruler/gutter/scrollbar/窗口外不建轨。轨道铺满窗口时保留可滚动到达的新建带，Move 手势中允许纵向 wheel navigation；横向 offset 与 zoom 保持冻结。滚动仍通过当前 exact drag binding 的 focus/selection/Project revision gate，不改变 Project/history，也不放开其它编辑手势或 viewport 命令的拖动门禁。Video/Audio 新轨沿用 Track Add 的命名、默认控制状态与同类顺序。ghost 标识实际插入位置并通过既有 i18n 提示新建轨道；移回已有轨即恢复已有 Move 候选。
+- pointer primary 进入同类新轨；其它未关联选中成员保持原轨并共享同一精确时间增量。linked composite 必须整体离开原轨组：除 primary 的同类新轨外，同一计划为 companion 创建所需的 Video/Audio 新轨并把 companion 共同移入，避免主轨源压缩后 companion 与下游 linked 内容在旧轨碰撞；不复制 Clip、不改变 source mapping/link，仍只投影一张 composite card。新轨不成为主轨。横向落点按既有精确帧时间与 Snap 规则；移出主轨仍按 §21.4 压缩源区间。
+- app 在 press-time 冻结未发布的直接新轨及可选 companion 新轨 identity/kind/name，Qt 只映射区域与指针并消费 app final-state 候选。hover 不建真实轨、不增 history。release 经唯一 exact drag binding 和 ProjectSession，一次事务完成 `AddTrack* + MoveClips` 及 `TE-REQ-124` 的变空源轨清理；每条新增轨都必须被本次 Move 使用，禁止遗留占位空轨。Undo 一次恢复完整旧状态，Redo 恢复 exact identity/顺序，Save/Reopen 保留结果。
+- locked/source/collision/负时间/stale 整体拒绝，不遗留空轨；Esc、失焦、切标签、renderer revoke 与窗口外松手零副作用。提交成功后新轨/Clip 可见，zoom、横向视口和 playhead 不变；取消撤销 presentation-only 新建带。
+
+验收：V2 含三个 Clip，分别移动头/中/尾 Clip 到新建区，V2 其余 Clip 不动；覆盖 Video-only、Audio-only、linked A/V、保留/清理源轨、已有轨↔新建区切换、取消、锁定/碰撞、滚动及 Undo/Redo/Save-Reopen。把 V2 的一个 Clip 移入磁性主轨，只有主轨下游及其 linked companion 让位，V2 剩余两个 Clip 原位；不改变其它磁性操作。
+
+正式 GUI 验收待用户通过 `movix PATH_TO_PROJECT` 执行上述操作，检查新建提示、落轨位置、音画关联、窗口/轨道/Clip 可见、文字与轨道线、Undo/Redo、保存重开及控制台无 traceback。自动 Qt/offscreen 回归不替代该证据。
+
+## 25. 显式 V/A 轨道配对 — `OPEN-086`（Superseded）
+
+**历史设计，未实现、不得继续实施**：本节以及它对 §4.1、§8.3、§21、§23 的配对增量，已被 §26 `OPEN-087` 的复合 Clip 模型替代。下文保留方案取舍背景；其中“设计接受”、配对菜单、空配对轨豁免及 `TE-REQ-129`–`TE-REQ-138`、`TE-SC-053`–`TE-SC-055` 不再作为新实现的验收依据。
+
+状态：**`REVIEW-DESIGN-TIMELINE-EXPLICIT-TRACK-PAIRING-086 = Accepted`（设计接受，实现、迁移与 UI 未开始）**。本节锁定用户可观察行为；数据模型、不变量、owner、JSON 编码与事务边界由 [Sequence / Program Model §4.5](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.4 §3](../formats/PROJECT_JSON_V0_4.md) 与 [Workspace Lifecycle §28.16](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 拥有。本节不新增 renderer、第二 placement/move owner 或 UI 细节。
+
+### 25.1 目标与范围
+
+用户需要能建立稳定的轨道配对（例如 `V1 <-> A1`、`V2 <-> A2`、`V3 <-> A3`），使 linked A/V Clip 在已配对视频轨之间自由、可逆地拖放。当前从现有 Clip 的 `AVClipLink` 反推视频轨对应音频轨的做法不稳定：视频轨为空时无法得出配对；同一视频轨的 linked companion 分散在多条音频轨时配对歧义；Clip 被移动或删除会改变配对依据。因此该关系必须独立于 Clip 是否存在、是否 linked、是否被移动或删除，并持久化到 `.movix`。
+
+**首版范围**：一对一显式持久 V/A 配对；建立/更换/解除；linked A/V 跨轨 Move 的 companion 迁移；建轨/删轨/重排/主轨独立；locked/collision/stale 拒绝；保存重开与 Undo/Redo。**明确非目标（延后）**：一条视频轨对多条音频轨、辅助音轨、配音/送话、channel/总线路由、跨 kind 配对、配对组（group）、按媒体内容自动推断配对、从轨道视觉位置推断配对。
+
+### 25.2 用户可观察行为
+
+- `TE-REQ-129`（显式配对与独立性）：视频轨与音频轨之间可以建立一条显式、持久的 V/A 配对。配对只由两条 Track 的稳定 identity 决定，独立于任何 Clip、`AVClipLink`、`Sequence.main_video_track_id`、`locked`/`sync_locked`/`muted`/`soloed`、轨道名称、书写顺序与可见位置；两条空轨同样可以配对。建立/解除配对不创建、移动或删除任何 Clip，不改变任何 link、source mapping、Timeline 时间、节目内容或声音。
+- `TE-REQ-130`（一对一）：第一代每条 Track 至多属于一条配对。同一条 Video Track 不能同时与两条 Audio Track 配对，反之亦然；同一 kind 的两条 Track、字幕或未来专用轨与音视频轨、以及 Track 与自身都不能配对。需要多音频或路由的结果明确不在首版，也不得用“多条一对多配对”伪造。
+- `TE-REQ-131`（建立、更换与解除）：用户可在 Video 轨轨头把该轨与一条 Audio 轨配对，或在 Audio 轨轨头把该轨与一条 Video 轨配对；也可解除当前配对。每次成功是可理解的一个事务：一次 history entry、造成 dirty、支持 Undo/Redo 与 Save/Reopen。更换配对时，若任一端点已属于另一条配对，同一事务内先解除涉及的旧配对再建立新配对，Undo 一次精确恢复原配对集合，Redo 再应用；选择伙伴的界面必须显示各候选轨当前配对状态及本次会解除的旧配对，不得静默解除。解除配对只删除配对关系，不 unlink 任何 Clip，不删除、移动或静音化任何内容。失败、取消、stale、切标签均零副作用。
+- `TE-REQ-132`（建轨与同批伴随建轨）：显式 Track Add 只创建一条未配对轨道，不自动配对。当同一次放置事务同时新建 Video 轨与其 Audio companion 轨时（空 Timeline 首次 linked A/V 拖入、§22 新建区域、§23 已有 Video 轨落点新建 companion），该事务必须同时为这两条轨建立配对，使松手后的持久状态与用户手动配对各一次 Undo 一致。新建轨不成为主轨，配对不改变主轨身份与顺序追加上下文。
+- `TE-REQ-133`（删轨与隐式空轨清理）：显式删除一条已空的已配对 Track 时，同一事务内删除该配对，存活的伙伴轨恢复未配对；删除仍有 Clip 的 Track 继续按 `TE-REQ-016` 拒绝。隐式空轨清理（`TE-REQ-017`、`TE-REQ-124`）不得删除任何显式配对的端点轨道，也不得因而移除其配对与主轨身份；未配对的空轨仍按各自条款清理。同类重排、重命名、lock/sync lock/mute/solo 切换与内容编辑都不改变配对。配对与解除配对不改变 Clip、时间或 link，因此允许作用于 locked 轨（与 Rename/Reorder 同类），但 locked 配对轨仍按 `TE-REQ-135` 成为后续 Move 的合法拒绝原因。
+- `TE-REQ-134`（主轨身份独立）：`Sequence.main_video_track_id` 与配对互不影响。指定、更换、取消主轨，删除主轨，以及主轨上的内容编辑都不建立、更换或删除配对；配对不要求任一端是主轨，主轨也可以是未配对轨道，非主轨视频轨也可以是配对端点。
+- `TE-REQ-135`（linked A/V 跨轨 Move 的目标决策）：当被拖动 linked A/V pair 的 pointer primary 是 Video 成员，且纵向目标 Video Track 与源 Video Track 不同时，Audio companion 的目标轨按以下唯一规则解析：
+  1. 目标 Video Track 存在显式配对 → companion 目标 = 该配对 Audio Track（自动同步迁移）；
+  2. 目标 Video Track 未配对 → companion 保持当前 Audio Track，不按序号、名称、相邻、可见行号、`AVClipLink` 或拖入历史猜测，也不拒绝、不另建轨。
+  磁性与非磁性（`TE-REQ-056` 基础 body Move）使用同一 companion 规则；磁性只额外决定 Video primary 的时间、插入边界、源压缩与下游位移。两成员与其余多选成员共享同一精确时间增量并一次原子提交。规则 1 成立时，若配对 Audio Track 不存在、kind 不符、locked 或 final-state collision，整个 Move 结构化拒绝且零副作用；规则 2 成立时，若当前 companion 轨 locked 或 final-state collision，同样整体拒绝。Move 不改变配对本身；把同一 linked pair 从 V1 移到已配对的 V3 再移回 V1，companion 必须分别迁到 A3、回迁 A1，形成可逆结果。
+- `TE-REQ-136`（独立 Clip Move 不受影响）：未 linked 的 Video 或 Audio Clip 的普通同轨/跨轨 Move 不因源轨或目标轨是否配对而改变行为、时间、轨或 selection。配对不是 Clip link：它不移动、不创建、不删除任何独立 Clip，也不让 video-only Clip 自动获得音频 companion。linked pair 的 selection、单卡、link、source mapping 与原子性继续由 `TE-REQ-026`、`TE-REQ-049` 拥有。
+- `TE-REQ-137`（owner 与禁止猜测）：配对数据与查询的唯一 owner 是 `movix.core` 的 Timeline graph；`movix.editing` 拥有唯一 mutation 与事务；`movix.app` 拥有命令、放置计划与 companion 解析；Qt 只投影轨头配对状态与菜单可用性并发送 opaque track intent，不得从轨道序号、名称、可见相邻、y 坐标、拖入历史或现有 `AVClipLink` 推导配对。`TE-REQ-125` 第 2/3 条的 `AVClipLink` 推导与 `movix.app.linked_audio_companion_track_ids` 路线在本能力接线时同批删除，不保留 fallback、第二 reader 或兼容字段（删除条件见 [Workspace Lifecycle §28.16](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)）。
+- `TE-REQ-138`（呈现与可理解性）：轨头必须以非颜色方式显示配对状态与伙伴轨名称/标识，并与 `MAIN`、lock、sync lock、mute/solo、target/patch 视觉不混用；`⋮` 菜单提供建立/解除配对入口，菜单项在无法配对的 kind 上禁用并给出原因。hover、选择、菜单打开与配对预览不写 Project、不 dirty；只有用户明确提交才产生 mutation。
+
+### 25.3 与既有条款的关系
+
+- `TE-REQ-104`（跨轨移出/移入主轨）与 §21.7 **linked companion** 的 companion 目标解析由“目标 Video 轨真实 `AVClipLink` 配对”改为“目标 Video 轨显式持久配对（§25）”；目标未配对时 companion 保持当前 Audio Track，不再整体拒绝。`TE-REQ-104` 的源压缩范围、目标精确落点、主轨边界插入、selection 支持边界、Snap 优先级与 gap 保留条款继续有效。
+- `TE-REQ-125` 的伴随优先级第 2/3 条由显式配对与“未配对时新建 companion 并同批配对”取代；`TE-REQ-126`–`TE-REQ-128` 的受限建轨、最终 gate、预览一致与失败/stale 边界继续有效。
+- `TE-REQ-056` 的“companion 与其余多选成员保留各自原 Track”在目标 Video 轨存在显式配对时由 `TE-REQ-135` 规则 1 取代；其余情形（未配对目标、非 Video primary、独立 Clip）保持原规则。
+- `TE-REQ-049`（linked 原子）、`TE-REQ-050`（一个 history entry）、`TE-REQ-051`（失败零副作用）、`TE-REQ-016`/`TE-REQ-020`（Track owner 与 lock）、`TE-REQ-107`（磁性原子性与拒绝）继续作为本节的事务、锁与原子性基础。
+- `TE-REQ-017`（删除最后 Clip 后清空空轨道）与 `TE-REQ-124`（跨轨 Move 后清理变空源轨）对**已配对**轨道被本节取代：隐式空轨清理不再删除配对端点，也不因此移除配对与主轨身份；未配对轨道继续按各自条款清理。显式 Track Remove 仍同时删除轨道与其配对。
+
+### 25.4 验收
+
+| 场景 | 操作与预期 |
+| --- | --- |
+| `TE-SC-053` 显式配对与可逆跨轨 Move | 建立 `V1 <-> A1` 与 `V3 <-> A3`（两条空轨也可配对）；V1 上放置 linked A/V pair（V1 只有这一个 Clip），把 Video primary 拖到 V3 → Audio companion 由 A1 迁到 A3，两成员共享同一精确时间与 link，移出后变空但已配对的 V1/A1 保留；再拖回 V1 → companion 回迁 A1；Undo/Redo、Save/Reopen 保持配对与 Clip 位置；目标 Video 轨为空但已配对时同样成功 |
+| `TE-SC-054` 建轨/删轨/重排/解除/主轨独立 | 显式 Track Add 产生未配对轨；同一事务新建 companion 时自动配对；删除已配对空轨同事务删除配对且伙伴恢复未配对，删除非空轨拒绝；同类重排/重命名/lock/mute/solo 不改配对；解除配对不动任何 Clip/link/声音；主轨身份与配对互不影响；locked 轨仍可配对，但 Move 到 locked 配对轨整体拒绝 |
+| `TE-SC-055` 未配对目标、独立 Clip 与拒绝 | 目标 Video 轨未配对 → companion 保持当前 Audio Track 且不报错；未 linked 的 Video/Audio Clip 跨轨 Move 不受配对影响；配对 Audio Track locked 或 final-state collision → Move 整体结构化拒绝、零副作用；取消、Esc、切标签、stale 零副作用；不存在按序号/名称/相邻/`AVClipLink` 的隐式配对 |
+
+自动验证必须覆盖 Core 配对不变量与查询、editing 单事务与 Undo/Redo/Save-Reopen、app companion 解析与放置计划、以及真实 Qt 语义拖拽与轨头菜单；正式 `movix` / `movix PATH_TO_PROJECT` 下由用户执行上述场景并确认配对标识、companion 迁移、窗口/轨道/Clip 可见、Undo/Redo/Save-Reopen 与控制台无 traceback，才关闭对应 GUI 门。SSH/offscreen 通过不能代替该证据。
+
+## 26. 复合 Clip 与元素分离 — `OPEN-087`
+
+### 26.1 目标、状态与范围
+
+状态：**产品规则已确定（2026-09-19），待技术契约收口与实现**。用户在 Timeline 直接选择、拖动、裁剪和删除的最小实体始终是 Clip。Video、Audio、Image、Subtitle 是 Clip 内的组成元素；多元素 Clip 具有一份公共节目位置，表现为一张卡片。元素只有被分离为独立 Clip 后，才获得独立的 Timeline 编辑生命周期。
+
+```text
+Timeline
+└── Track（Media / Subtitle）
+    ├── Clip A（公共时间范围、稳定 identity）
+    │   ├── Video
+    │   ├── Audio
+    │   └── Subtitle
+    ├── Clip B
+    │   ├── Video
+    │   └── Audio
+    └── Clip C
+        └── Image
+```
+
+这是内容所有权的改变，不能仅把旧 linked pair 改名或增加一层 UI group。目标模型不包含 `AVClipLink`、`AVTrackPair`、`linked_groups`、`clip_groups`、`track_bundles` 或 `Track.linked_tracks` 作为联动真相。一个 Clip 只属于一条 Track；一个 Element 只属于一个 Clip。
+
+本节确定支持多元素的产品模型，以及右键按元素分离/全部分离的工作流。多视频、多音频、字幕与图片可作为元素类别，但本节不等于其全部导入、字幕编辑、合成、效果和播放能力已经完成。具体支持矩阵、同 Clip 多视觉元素叠放、多音频混合与现有 consumer 的落地范围须按 §26.8 收口；不能仅有 JSON 数组就宣称支持。变速、冻结帧、嵌套 Clip、通用分组、重新组合独立 Clip 和自动复用邻轨不在本次已冻结操作范围内。
+
+### 26.2 Clip、Element 与 Track 的职责
+
+- `TE-REQ-139`（唯一编辑实体）：每个 Clip 有稳定 ID、名称、一份公共 `timeline_range` 和至少一个 Element。选择、Move、Delete、基础 Trim、Split 和 Timeline 碰撞以 Clip 为单位；Element 不单独出现在轨道 `items` 中，不拥有独立全局 Timeline 起点或独立卡片命中区域。selection/hover 等交互状态仍由 session 拥有，不因 Clip 成为聚合根而写进工程文件。
+- `TE-REQ-140`（内容与共同属性）：Clip 持有公共节目放置和容器属性，Element 持有类型、媒体引用或文本、源时间映射以及适用的元素属性。媒体型元素引用既有 Asset/Stream，不复制媒体文件；文本与静态图片不伪造不存在的媒体流或 source duration。元素 ID 在分离前后保持。类型、效果、mute/gain 等字段的确切归属由对应 Core/Program Contract 定义，本 PRD 不新增通用效果或公共 API。
+- `TE-REQ-141`（有序元素与 primary）：`elements` 为稳定有序集合；`primary_element_id` 必须命中其中一个元素，代表卡片默认呈现/名称来源的首选，不代表 Clip identity，也不让其他元素停止播放或混合。原 primary 保留时不改；它被分离后，原 Clip 剩余集合中的第一个元素成为新 primary，不按媒体类型或 hash/map 顺序猜测。纯 Audio/Subtitle 的卡片使用适用的波形/文字呈现，不要求伪造视频缩略图。
+- `TE-REQ-142`（轨道兼容）：`TrackKind` 的目标类型为 `Media`、`Subtitle`。含至少一个非 Subtitle 元素的 Clip 属于 Media；全部元素均为 Subtitle 的 Clip 属于 Subtitle。Media 接受 Video-only、Audio-only、Image-only 及包含 Subtitle 的混合 Clip；Subtitle 只接受 Subtitle-only Clip。空元素集合非法。Track kind 不因单个 Clip 被编辑而改变，否则会影响同轨其他内容。
+
+### 26.3 时间与普通编辑
+
+- `TE-REQ-143`（公共放置与局部映射）：`Clip.timeline_range` 决定全局开始时间和容器时长；元素具有相对 Clip 起点的局部有效范围（设计名 `clip_range`）及适用的 source mapping。局部范围必须在容器时长内，局部开始不早于零。元素有效期之外没有该元素的媒体贡献；不能自动补帧、延长声音或把字幕铺满容器。所有工程时间使用既有精确 Time/TimeRange，不用浮点或示意整数毫秒作为持久编码。
+- `TE-REQ-144`（整体移动）：拖动只改变 Clip 的所属 Track 和公共开始时间，内部顺序、ID、局部范围及源映射不变。Video、Audio、Subtitle 因而共享同一移动增量，不再解析 companion 落轨。跨兼容轨和新建轨区使用同一最终计划；碰撞按完整 Clip 容器范围判断，不能利用内部无贡献区绕开同轨禁止重叠的规则。磁性移出/移入主轨继续只改变主轨规定的下游 Clip，无关轨内容不随本次跨轨 Move 漂移。
+- `TE-REQ-145`（分离的时间等价）：Detach 仅改变 Element → Clip → Track 的归属。每个结果 Clip 继承原公共 `timeline_range`，全部元素的局部范围、source mapping、文本 cue 相对时间与适用参数保持；不能自动把短元素贴到零点或收紧结果 Clip 时长。例：Clip 从 100 秒开始，Audio 局部从 0.5 秒起贡献 9 秒，分离后该 Audio 仍从节目 100.5 秒开始，结果 Clip 仍保持原容器范围。分离不得因轨道位置/混音控制改变而意外改变用户听到或看到的内容；实现前须按 §26.8 定义控制状态与视觉层级的等价规则。
+
+普通 Move 不改变局部映射；Trim/Split 则必须按局部有效范围计算相交、裁剪和重新定位，不能把 Detach 的“映射原样保留”机械套到它们。Split 不得制造零长元素或空 Clip；短元素、内部 gap、切点不命中某元素、source handle 不足、primary 未落入某侧的规则须在对应 editing/Core Contract 定义并验证。已有裁剪能力不得被静默删去或以 unsupported 假装接线完成。
+
+### 26.4 右键分离与 identity
+
+- `TE-REQ-146`（入口）：多元素 Clip 的右键菜单提供“分离 / Detach”，子项按 `elements` 稳定顺序列出具体元素（类型加用户可区分的名称，同类重名时追加稳定显示序号），并提供“全部分离 / Detach All”。单元素 Clip 不显示分离菜单。首版每次分离一个指定元素或全部元素；不隐含“拆出所有 Audio”或多元素勾选模式。静态文案走既有 Qt i18n，媒体名称等用户数据不翻译。
+- `TE-REQ-147`（部分分离）：剩余容器保留原 Clip ID、原公共范围、原名称和未拆元素的顺序；指定元素获得新 Clip 容器与新 Clip ID，元素自身 ID 不变。即使拆出的是 primary，原 Clip ID 仍跟随剩余容器，新的 primary 按 `TE-REQ-141` 选择。
+- `TE-REQ-148`（全部分离）：每个元素成为一个单元素 Clip；原 primary 对应的结果继承原 Clip ID，其余结果获得新 Clip ID。每个结果的 primary 是它唯一的元素。结果顺序按原 `elements` 顺序确定，禁止由类型优先级或无序遍历决定。原 Clip ID 优先跟随剩余实体，仅在没有剩余实体时由原 primary 对应结果继承。
+- `TE-REQ-149`（彻底独立）：分离结果之间没有持久 group、link、轨道绑定或用于联动的来源反向引用。它们可以引用同一 Asset，但后续选择、移动、Trim、Split、静音或删除某一 Clip 不得因此作用于其它结果。统一 history 中保存可逆 before/after 状态不属于联动关系；Undo/Redo 继续合法。
+
+### 26.5 分离后的新轨放置
+
+- `TE-REQ-150`（首版总是新建）：每个拆出结果进入源 Track 正下方新建的兼容 Track，同一事务内连续插入；多个结果按原元素顺序排列，公共时间保持，仅纵向位置改变。首版不搜索、复用或覆盖已有空轨。Media/Subtitle 允许在此排列中混排，替代旧“视频区/音频区分隔”对该工作流的限制；Subtitle 结果不能被静默送到远处字幕区。
+- `TE-REQ-151`（剩余容器类型改变）：如果剩余 Clip（或 Detach All 中继承原 ID 的结果）仍兼容源轨，保留在源轨；不兼容时，为它在源轨正下方先创建兼容 Track 并迁入，然后依次插入其它结果的新轨。例如 Media 轨的 `{Audio + Subtitle}` 拆出 Audio 后，保留原 ID 的 `{Subtitle}` 迁到新 Subtitle 轨，拆出的 `{Audio}` 进入随后新建的 Media 轨。原 Track 的类型、其它 Clip 和主轨身份均不改。
+- `TE-REQ-152`（轨道生命周期）：Detach 不触发普通跨轨 Move 的变空源轨清理；源轨即使变空也保留，尤其不能因此删除主轨或提升新主轨。新轨使用 Track Add 的合法默认配置及唯一 identity；为保证分离前后可见/可听等价，需要承接的控制状态由技术契约明确，不得盲用默认值改变效果。一次 Undo 同时恢复原 Clip、元素和轨道集合/顺序；Redo 恢复本次生成的相同 ID。自动复用最近兼容轨是后续放置策略，不持久化策略 enum，不预先公开尚无生产 consumer 的选项。
+
+示例（所有结果保持相同公共时间范围）：
+
+```text
+源 Media Track：Clip A { Video(primary), Audio, Subtitle }
+
+部分分离 Video：
+源 Media Track：Clip A { Audio(new primary), Subtitle }
+新 Media Track：Clip B { Video }
+
+全部分离：
+源 Media Track：Clip A { Video }
+新 Media Track：Clip B { Audio }
+新 Subtitle Track：Clip C { Subtitle }
+```
+
+### 26.6 原子性、失败与持久化
+
+- `TE-REQ-153`（一个历史操作）：验证、拆分元素、分配 Clip/Track ID、选定 primary、计算兼容轨和最终放置，在唯一 ProjectSession transaction 中提交，成功只产生一个 history entry、一次 revision 推进和正常 dirty 更新。hover/菜单打开/预览不写工程。Core 拥有合法数据与领域修改，app 解析放置意图，editing 组织原子执行，Qt 只投影并发送 intent；不存在 Qt 自建 Clip 或第二 history。
+- `TE-REQ-154`（失败零副作用）：源轨 locked、Clip/Element 不存在、空结果、非法时间或媒体引用、目标不兼容、最终碰撞、过期 revision、取消/切标签均不得发布半拆分状态、孤立 Element 或占位新轨。失败保留 Project、history、dirty、revision、selection 和 playhead；成功结果在视口可见，不无故跳顶或横向回零。菜单打开后元素变化时，不得按旧菜单序号分离另一个元素。
+- `TE-REQ-155`（保存与回放）：Save/Reopen 保留 Track/Clip/Element ID、kind、元素顺序、primary、所有精确时间和内容属性；Undo/Redo 精确恢复归属、范围和新轨顺序。分离后保存重开仍完全独立。schema 原子切换遵守 ADR-0006，不引入旧 link/pair 的兼容 owner、双 reader/writer 或猜测恢复。
+
+### 26.7 明确替代范围
+
+本节是目标产品语义；当前代码仍按切换前模型运行。以下替代在同一个最终产品切换中生效，旧实现测试只证明旧行为，不作为新行为的 oracle。
+
+| 旧条款/路线 | 目标行为 |
+| --- | --- |
+| §25 `OPEN-086`，`TE-REQ-129`–`138`，`TE-SC-053`–`055` | 整个未实现的 V/A Track 配对方案撤销；无配对菜单、配对字段或配对端点清理豁免 |
+| §1、`TE-REQ-026`–`028`、`TE-REQ-049` 中“两 Clip/Track + AVClipLink”单卡解释 | 一条 Track 中一个持久 Clip 拥有多个 Element；保留单卡用户体验，替换底层关系与 selection/命中 oracle |
+| `TE-REQ-014`、`016` 及固定 Video/Audio 轨分类/分隔、同类型重排 | 采用 Media/Subtitle 兼容规则；分离插入允许两类轨紧邻混排；普通重排与控制投影在实现契约同步适配 |
+| `TE-REQ-056`、`104`、§21.7 与 `TE-SC-039` 的 companion 落轨规则 | 整体移动一个 Clip；无跨轨 companion、配对查询或缺配对拒绝；既有磁性时间规则保留 |
+| §22–§24 的 A/V 双轨建轨、§23 的 companion 三层解析 | 同次选定的 A/V 内容装入一个 Clip，落在一条兼容 Track；新建区域只为该 Clip 建一条轨，按现有明确落点和磁性规则放置 |
+| 旧 Unlink 只删除 AVClipLink | 按 §26.4–§26.6 分离容器、创建新轨并放置；不保留成员关联 |
+| `TE-REQ-017` / `TE-SC-040` 的配对豁免增量 | 撤销豁免；删除最后 Clip 后仍按原要求清除全部空轨及主轨身份 |
+| `TE-REQ-124` / `TE-SC-049` 的配对豁免增量 | 撤销豁免；普通 Move 源轨清理继续有效，Detach 按 `TE-REQ-152` 单独处理 |
+
+普通 Move 后源轨被清理时，“回拖”指可拖到仍存在的兼容轨或新建轨区；不承诺恢复已被删除的 Track identity，精确恢复用 Undo。字幕、图片、混音、效果与 Preview/Export 的其它有效要求不被笼统撤销；涉及新模型的 owner 适配须在对应契约原位收口。
+
+### 26.8 实现入口、受影响 owner 与技术收口
+
+下一实施任务以本节为产品输入，先在现有 owner 文档完成下表契约，再切换生产模型；可在同一个实施任务内完成，不再实现 OPEN-086。PRD 中 `elements`、`clip_range`、`primary_element_id` 为语义设计名，不是已公开 Python API 或最终 JSON 编码示例。
+
+| owner / 来源 | 必须明确的内容及真实 consumer |
+| --- | --- |
+| [Core Model](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Timeline Core](../core/TIMELINE_CORE_V0_2.md) | Track/Clip/Element 类型与引用约束、primary、精确局部/source mapping、Trim/Split/Slip/Slide 对短元素和空结果的规则；Core editor、Compiler、editing、Program 为真实 consumer |
+| [Project JSON](../formats/PROJECT_JSON_V0_4.md)、[Simple Plan](../formats/SIMPLE_PLAN_JSON_V0_1.md) | 唯一最终 closed schema、时间编码、主轨字段及 Media 主轨合法性、默认值/错误、reader/writer/semantic snapshot、Compiler 输出；旧 av_clip_links 与候选 av_track_pairs 删除，fixture/vector/example 同批替换 |
+| [Unified History](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md) | Detach 单事务、identity、stale/no-op、selection 成功后的结果投影、全部编辑 operation 与回放、源轨保留；不在 Core 内硬编码 UI 新轨搜索策略 |
+| [Workspace](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Rendering](../architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) | 菜单/Router/放置计划、单卡资源/命中、primary 展示、Media/Subtitle 混排；主轨选择与纯音频/图片首放、Source patch/target 的单容器语义；保持既有取消/迟到隔离 |
+| [Program](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Sequence Architecture](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | 多视觉元素层序、多 Audio 贡献、字幕有效期；分离跨轨后的层序、Track mute/solo 与 Element 参数如何保持输出等价；preflight、Preview、Export 共用同一解释，不各自拼装 |
+| [Filmstrip](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Waveform](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) | Clip/Element/source sample identity、局部范围、缓存与迟到接受；分离不能把旧结果贴给错误元素 |
+
+上述尚未给出精确字段/算法的项目是技术契约收口清单，不能在本 PRD 中标成已验证。它们若引出本节之外的新用户结果，才需要针对该结果作产品选择；普通命名和算法由 owner 决定。新模型的正式支持矩阵必须说明多视频/多音频/字幕/图片哪些已有真实 consumer，哪些能力延期及重开条件，不增加只为未来准备的生产空壳。
+
+### 26.9 可观察验收与交付门
+
+| 场景 | 操作与预期 |
+| --- | --- |
+| `TE-SC-056` 复合 Clip 整体移动 | 含 Video/Audio/Subtitle 的 Clip 以一张卡显示；主轨→已有副轨→仍存在的主轨，以及拖到新建区；所有元素随公共时间一起移动，源映射不变，无 companion 轨，无关轨时间不漂移；磁性开/关分别覆盖 |
+| `TE-SC-057` 分离非 primary | 在源轨同一时间段有其它轨内容的条件下，通过真实右键菜单拆出指定 Audio；原 ID 和其它元素保留，Audio 在正下方新 Media 轨生成新 Clip，原轨其它 Clip 不动；分别移动/删改两结果互不影响 |
+| `TE-SC-058` 分离 primary 与全分离 | 部分拆 Video primary，剩余容器保留 ID，剩余首元素成为 primary；另一次 Detach All 时原 primary 继承原 ID，其余逐元素新建兼容轨，稳定顺序且没有元素丢失/重复 |
+| `TE-SC-059` 类型改变与混排 | Media 上 `{Audio + Subtitle}` 拆 Audio，剩余原 ID Clip 迁到紧邻新 Subtitle 轨，Audio 到随后新 Media 轨；源轨即使空也保留，主轨身份不自动转移，其它 Clip 与轨道相对顺序保持 |
+| `TE-SC-060` 时间与输出等价 | 覆盖 Audio 晚 0.5 秒、短 Audio、字幕短 cue、容器内部 gap；分离前后精确局部/source mapping 逐值相同，节目画面/声音/字幕出现时刻保持；Track mute/solo 和多视觉元素场景按技术契约补齐，Preview 与 Export 一致 |
+| `TE-SC-061` 原子拒绝与历史 | 源轨 locked、菜单期间 revision/元素改变、取消、切标签和非法候选均零副作用；成功只有一个 history entry；Undo 撤销全部新轨并还原原 Clip，Redo 恢复 exact ID；Save/Reopen 后各结果独立 |
+| `TE-SC-062` 既有工作流回归 | 覆盖导入/Source 放置、普通与磁性 Move/Delete/Trim、Split/Slip/Slide、主轨、空轨清理、filmstrip/waveform、Preview/Export；不得因模型替换丢失已支持能力；单元素 Clip 无分离菜单 |
+
+自动门：Core/JSON round-trip 和非法输入、editing 单事务及时间映射、app 最终计划、现有 Qt 语义 Driver 真菜单/拖拽回归、Program/Preview/Export 等价、公共导入面、旧路线删除扫描及完整 pytest。新增候选公共名仅在实现并导出后进入 API Map。
+
+人工门当前为 **DEFERRED（尚未实现）**。实现后在本地 Windows 正式入口 `movix PATH_TO_PROJECT` 打开按最终 schema 位于 `tests/` 的验收 fixture，逐项执行 `TE-SC-056`–`062`：检查单卡、右键菜单、紧邻新轨、纯垂直分离、真实拖动、波形/影片带、Undo/Redo/Save-Reopen，并实际听看 `TE-SC-060` 的输出、核对 Export 和控制台无 traceback。fixture 精确路径及执行结果由实现交付登记；offscreen 仅为自动回归证据，不代替这些人工结果。多批次硬切换按根规则使用 integration 分支或独立 worktree，最终 consumer/schema 原子接线并删除旧路线后才可关闭功能门。

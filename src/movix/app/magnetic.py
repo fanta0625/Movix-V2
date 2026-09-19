@@ -26,6 +26,8 @@ from movix.editing import (
     ProjectEditOperation,
 )
 
+from .target_patch import linked_audio_companion_track_ids
+
 
 class MagneticPlanCode(str, Enum):
     """Typed reasons a magnetic main-Track plan cannot be produced."""
@@ -37,6 +39,7 @@ class MagneticPlanCode(str, Enum):
     MOVE_NOT_MAGNETIC = "move_not_magnetic"
     MOVE_SELECTION_MIXED_TRACKS = "move_selection_mixed_tracks"
     MOVE_TARGET_INCOMPATIBLE = "move_target_incompatible"
+    MOVE_COMPANION_TARGET_MISSING = "move_companion_target_missing"
 
 
 _MESSAGES: dict[MagneticPlanCode, str] = {
@@ -58,6 +61,9 @@ _MESSAGES: dict[MagneticPlanCode, str] = {
     ),
     MagneticPlanCode.MOVE_TARGET_INCOMPATIBLE: (
         "A magnetic move target must match the source track kind"
+    ),
+    MagneticPlanCode.MOVE_COMPANION_TARGET_MISSING: (
+        "The target video track has no unique linked audio companion track"
     ),
 }
 
@@ -263,22 +269,23 @@ def plan_magnetic_move(
     selected_clip_ids: SequenceCollection[EntityId],
     target_track_id: EntityId | None,
     at: Time,
+    companion_track_id: EntityId | None = None,
 ) -> MagneticPlan:
     """Plan one magnetic main-Track move, including cross-Track moves.
 
     ``TE-REQ-104``: when the main video Track is the source or the target, the
     move is planned as one final-state batch. A main-Track reorder compacts the
     source run and inserts it at the nearest boundary in post-removal time. A
-    move out of the main Track compacts the source run and places the run at
-    the exact pointer time on a same-kind target Track. A move into the main
-    Track inserts the run at the nearest main-Track boundary and pushes
-    participating downstream content. The moved run is placed explicitly and
-    excluded from every shift, so no participant is displaced twice. The
-    destination lane of a move-out follows the same sync-lock rule as every
-    other Track, so a ``sync_locked`` destination compacts exactly once while
-    its own moved run is excluded. A move that keeps both source and target off
-    the main Track is not a magnetic move and is rejected here so the caller
-    cannot silently guess it.
+    move out of the main Track compacts only the main Track, then places the
+    run at the exact pointer time on a same-kind target Track; the moved linked
+    pair keeps its identity because its Audio companion moves to the target
+    Video Track's really paired Audio Track. A move into the main Track
+    inserts the run at the nearest main-Track boundary and pushes only
+    main-Track downstream items and their linked companions. Other secondary
+    items retain their absolute times regardless of sync lock, and every moved
+    member is excluded from the shifts so no participant is displaced twice. A
+    move that keeps both source and target off the main Track is not a magnetic
+    move and is rejected here so the caller cannot silently guess it.
     """
 
     if not isinstance(timeline, Timeline):
@@ -315,6 +322,7 @@ def plan_magnetic_move(
             selected_clip_ids=selected_clip_ids,
             target_track_id=effective_target,
             at=at,
+            companion_track_id=companion_track_id,
         )
     if effective_target == main_track_id:
         if target_track.kind is not primary_track.kind:
@@ -397,15 +405,20 @@ def _plan_move_out(
     selected_clip_ids: SequenceCollection[EntityId],
     target_track_id: EntityId,
     at: Time,
+    companion_track_id: EntityId | None = None,
 ) -> MagneticPlan:
     """Compact the main-Track source run, then place it exactly on the target.
 
-    ``TE-REQ-104``: the target lane participates in the source compaction under
-    the same ``sync_locked`` rule as every other Track; a participating target
-    therefore compacts exactly once and the moved run is displaced exactly
-    once. The drag feedback and the commit both evaluate this same final-state
-    plan, so the exact pointer time is never silently clamped to a press-time
-    gap.
+    ``TE-REQ-104``: source compaction is local to the main Track. Its
+    downstream linked companions follow their main Track partners, while every
+    unrelated Track, including a sync-locked target, keeps its absolute time.
+    A moved linked pair keeps its one-card identity by sending the Audio
+    companion to the Audio Track that the target Video Track is really linked
+    to (``companion_track_id`` for a freshly created Track, otherwise the real
+    ``AVClipLink`` pairing). A target Video Track with no unique companion is a
+    structured refusal instead of a split pair. The drag feedback and commit
+    evaluate this same final-state plan, so the exact pointer time is never
+    silently clamped to a press-time gap.
     """
 
     located = _locate_run(
@@ -422,18 +435,40 @@ def _plan_move_out(
     starts = _member_starts(timeline, run_members)
     primary_start = starts[primary_clip_id]
 
+    companion_target_track_id: EntityId | None = None
+    companion_clip_id = _linked_companion_clip_id(
+        timeline, primary_clip_id, run_members
+    )
+    if companion_clip_id is not None:
+        companion_target_track_id = (
+            companion_track_id
+            if companion_track_id is not None
+            else _resolve_companion_track(
+                timeline=timeline,
+                target_track_id=target_track_id,
+            )
+        )
+        if companion_target_track_id is None:
+            return MagneticPlanRejection.build(
+                MagneticPlanCode.MOVE_COMPANION_TARGET_MISSING
+            )
+
     entries: list[MoveClipEdit] = [
         MoveClipEdit(
             clip_id=clip_id,
             new_start=at + (starts[clip_id] - primary_start),
             target_track_id=(
-                target_track_id if clip_id == primary_clip_id else None
+                target_track_id
+                if clip_id == primary_clip_id
+                else companion_target_track_id
+                if clip_id == companion_clip_id
+                else None
             ),
         )
         for clip_id in _run_members_in_order(timeline, run_members)
     ]
     entries.extend(
-        _shift_entries(
+        _shift_main_track_and_linked_entries(
             timeline=timeline,
             main_track_id=main_track_id,
             pivot=run_end,
@@ -453,7 +488,15 @@ def _plan_move_in(
     selected_clip_ids: SequenceCollection[EntityId],
     at: Time,
 ) -> MagneticPlan:
-    """Insert a non-main run at the nearest main-Track boundary."""
+    """Insert a non-main run at the nearest main-Track boundary.
+
+    A linked pair returns as a pair whenever the main Video Track has one
+    provable Audio companion Track.  This mirrors ``_plan_move_out`` and keeps
+    a V1/A1 -> V3/A3 -> V1/A1 round trip reversible.  A main Track that has no
+    established pairing retains the companion on its current Audio Track,
+    preserving the pre-existing linked cross-Track move behaviour rather than
+    guessing a destination from Track order.
+    """
 
     located = _locate_run(
         timeline=timeline,
@@ -467,6 +510,17 @@ def _plan_move_in(
     run_members = _run_member_ids(timeline, selected_clip_ids)
     starts = _member_starts(timeline, run_members)
     primary_start = starts[primary_clip_id]
+    companion_clip_id = _linked_companion_clip_id(
+        timeline, primary_clip_id, run_members
+    )
+    companion_target_track_id = (
+        None
+        if companion_clip_id is None
+        else _resolve_companion_track(
+            timeline=timeline,
+            target_track_id=main_track_id,
+        )
+    )
     block_span = _block_span(timeline, run_members, run_start)
     primary_boundary = magnetic_boundary(
         timeline=timeline,
@@ -483,12 +537,14 @@ def _plan_move_in(
             new_start=block_start + (starts[clip_id] - run_start),
             target_track_id=(
                 main_track_id if clip_id == primary_clip_id else None
+                if clip_id != companion_clip_id
+                else companion_target_track_id
             ),
         )
         for clip_id in _run_members_in_order(timeline, run_members)
     ]
     entries.extend(
-        _shift_entries(
+        _shift_main_track_and_linked_entries(
             timeline=timeline,
             main_track_id=main_track_id,
             pivot=block_start,
@@ -658,6 +714,74 @@ def _shift_entries(
                 )
             )
     return tuple(entries)
+
+
+def _resolve_companion_track(
+    *,
+    timeline: Timeline,
+    target_track_id: EntityId,
+) -> EntityId | None:
+    """Resolve the unique Audio companion Track of one target Video Track.
+
+    ``TE-REQ-125``: the pairing comes from the target Video Track's real
+    ``AVClipLink`` relation. No linked Clip, or companions scattered across
+    several Audio Tracks, has no provable single target and returns ``None`` so
+    the caller refuses instead of guessing from track order or position.
+    """
+
+    companion_tracks = linked_audio_companion_track_ids(
+        timeline, target_track_id
+    )
+    if len(companion_tracks) != 1:
+        return None
+    return companion_tracks[0]
+
+
+def _linked_companion_clip_id(
+    timeline: Timeline,
+    primary_clip_id: EntityId,
+    run_members: frozenset[EntityId],
+) -> EntityId | None:
+    """Return the primary's linked companion when it travels with the run."""
+
+    link = timeline.find_av_clip_link_for_clip(primary_clip_id)
+    if link is None:
+        return None
+    companion_id = (
+        link.audio_clip_id
+        if primary_clip_id == link.video_clip_id
+        else link.video_clip_id
+    )
+    return companion_id if companion_id in run_members else None
+
+
+def _shift_main_track_and_linked_entries(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId,
+    pivot: Time,
+    delta: Time,
+    excluded: frozenset[EntityId],
+) -> tuple[MoveClipEdit, ...]:
+    """Shift only downstream main content and its linked companions."""
+
+    main_track = timeline.get_track(main_track_id)
+    displaced = _run_member_ids(
+        timeline,
+        tuple(
+            item.id
+            for item in main_track.items
+            if item.id not in excluded and item.timeline_range.start >= pivot
+        ),
+    )
+    return tuple(
+        MoveClipEdit(
+            clip_id=clip_id,
+            new_start=timeline.get_item(clip_id).timeline_range.start + delta,
+        )
+        for clip_id in _run_members_in_order(timeline, displaced)
+        if clip_id not in excluded
+    )
 
 
 def _remap_boundary(

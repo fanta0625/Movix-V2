@@ -3125,6 +3125,7 @@ class WorkspaceWindow(QMainWindow):
             "clip_id",
             runtime.timeline.selected_clip_id,
         )
+        runtime.timeline.finish_media_drop_reveal()
         if result.committed or result.view_model is not None:
             runtime.timeline._clear_timeline_rejection_feedback()
         elif result.rejection_code is not None:
@@ -3478,10 +3479,27 @@ class WorkspaceWindow(QMainWindow):
         )
         if not isinstance(requires_focus, bool):
             return False
-        target = self._command_router._accept_timeline_viewport_proposal(
-            proposal,
-            require_focus=requires_focus,
-        )
+        binding = runtime.drag_binding
+        pointer = runtime.timeline._pointer_state
+        envelope = runtime.render_owner.envelope
+        if binding is not None and pointer is not None:
+            # Only vertical Move scrolling can reveal the new-Track band.
+            # The frozen binding owns the same focus/selection/revision gate
+            # as release; viewport changes never weaken that correlation.
+            if (
+                pointer.mode.value != "move"
+                or envelope is None
+                or proposal.payload.horizontal_scale
+                != envelope.viewport.horizontal_scale
+                or proposal.payload.offset_x != envelope.viewport.offset_x
+            ):
+                return False
+            target = binding.vertical_scroll_target()
+        else:
+            target = self._command_router._accept_timeline_viewport_proposal(
+                proposal,
+                require_focus=requires_focus,
+            )
         if target is None:
             return False
         return self._apply_timeline_viewport_proposal(
@@ -3610,6 +3628,14 @@ class WorkspaceWindow(QMainWindow):
                         primary_track_id=plan.primary_track_id,
                         target_track_ids=tuple(
                             target.track_id for target in plan.targets
+                        ),
+                        new_track_id=(
+                            None if plan.new_track is None else plan.new_track.id
+                        ),
+                        new_track_kind=(
+                            None
+                            if plan.new_track is None
+                            else plan.new_track.kind.value
                         ),
                     )
                 elif drag_state.mode.value in (

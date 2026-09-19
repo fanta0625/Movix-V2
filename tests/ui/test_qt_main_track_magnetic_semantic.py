@@ -67,6 +67,8 @@ def _make_project_file(
     straddling_audio: bool = False,
     overlay: bool = True,
     secondary_pair: bool = False,
+    paired_secondary: bool = False,
+    paired_main_tail: bool = False,
     filename: str = "magnetic.movix.json",
 ) -> Path:
     fixture = _FIXTURES / "av_sync_preview_project.movix.json"
@@ -93,6 +95,22 @@ def _make_project_file(
     if extra_video_track:
         editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
     editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    if paired_secondary:
+        # ``test01``-like secondary pair so a linked main Clip moved onto V2 can
+        # resolve the really paired Audio Track A2 from the live ``AVClipLink``.
+        editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
+        editor.insert_linked_av_clips(
+            video_track_id="track-v2",
+            audio_track_id="track-a2",
+            asset_id="sync-asset",
+            video_stream_id="video-stream-0",
+            audio_stream_id="audio-stream-1",
+            at=_seconds(20),
+            asset_source_range=TimeRange(_seconds(0), _seconds(2)),
+            video_clip_id="secondary-video",
+            audio_clip_id="secondary-audio",
+            link_id="link-secondary",
+        )
     if linked:
         editor.insert_linked_av_clips(
             video_track_id="track-v1",
@@ -119,6 +137,20 @@ def _make_project_file(
         ("clip-b", 3, 4),
         ("clip-c", 7, 2),
     ):
+        if paired_main_tail and clip_id == "clip-b":
+            editor.insert_linked_av_clips(
+                video_track_id="track-v1",
+                audio_track_id="track-a1",
+                asset_id="sync-asset",
+                video_stream_id="video-stream-0",
+                audio_stream_id="audio-stream-1",
+                at=_seconds(start),
+                asset_source_range=TimeRange(_seconds(0), _seconds(duration)),
+                video_clip_id="main-tail-video",
+                audio_clip_id="main-tail-audio",
+                link_id="main-tail-link",
+            )
+            continue
         editor.insert_media_clip(
             track_id="track-v1",
             asset_id="sync-asset",
@@ -788,7 +820,7 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
             timeline,
             "clip-a",
             target_index=timeline.track_index("track-v2"),
-            dx=3 * pixels_per_second,
+            dx=7 * pixels_per_second,
         )
         clip_key = timeline.card_key_for_clip("clip-a")
         ghost = next(
@@ -797,7 +829,7 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
             if item[0] == clip_key
         )
         base_x = timeline.rendered_card_geometry(clip_key)["x"]
-        assert abs(ghost[1] - (base_x + 3 * pixels_per_second)) <= 1
+        assert abs(ghost[1] - (base_x + 7 * pixels_per_second)) <= 1
         assert timeline.root._commit_target_track_id is None
         assert timeline.root._rejection_visual is not None
         assert timeline.root._rejection_visual["code"] == "clip_overlap"
@@ -830,7 +862,7 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
             observe=lambda: _starts(window, "track-v2"),
             timeout_ms=15_000,
         )
-        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(4)
+        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
         assert _starts(window, "track-v1").get("clip-b") == _seconds(0)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(4)
         assert session.observe().editing.history.entry_count == 1
@@ -849,7 +881,7 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
             for item in persisted.timeline.get_track("track-v2").items
         }
         assert persisted_v2["clip-a"] == _seconds(1)
-        assert persisted_v2["overlay-downstream"] == _seconds(4)
+        assert persisted_v2["overlay-downstream"] == _seconds(7)
 
         timeline.click_undo()
         workspace.wait_for(
@@ -914,13 +946,15 @@ def test_semantic_magnetic_move_in_inserts_at_boundary(
         _dispose(window, qt_application)
 
 
-def test_semantic_magnetic_move_out_linked_pair_keeps_companion(
+def test_semantic_magnetic_move_out_linked_pair_takes_paired_companion(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
-    project_file = _make_project_file(tmp_path, linked=True)
+    project_file = _make_project_file(
+        tmp_path, linked=True, paired_secondary=True
+    )
     window = WorkspaceWindow()
     try:
         # A linked-only Audio Track is not separately rendered (TE-REQ-026B).
@@ -948,7 +982,11 @@ def test_semantic_magnetic_move_out_linked_pair_keeps_companion(
             observe=lambda: _starts(window, "track-v2"),
             timeout_ms=15_000,
         )
-        assert _starts(window, "track-a1").get("linked-audio") == _seconds(0)
+        # The Audio companion follows the Video primary to the really paired
+        # secondary Audio Track; unrelated V2/A2 content keeps its time.
+        assert _starts(window, "track-a2").get("linked-audio") == _seconds(0)
+        assert _starts(window, "track-a2").get("secondary-audio") == _seconds(20)
+        assert _starts(window, "track-v2").get("secondary-video") == _seconds(20)
         assert _starts(window, "track-v1").get("clip-b") == _seconds(1)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(5)
         project = session.observe().project
@@ -957,6 +995,109 @@ def test_semantic_magnetic_move_out_linked_pair_keeps_companion(
         assert video.timeline_range == audio.timeline_range
         assert project.timeline.find_av_clip_link_for_clip("linked-video") is not None
         assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_magnetic_linked_pair_round_trip_restores_main_pair(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A pointer move V1/A1 -> V2/A2 -> V1/A1 remains one linked card."""
+
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(
+        tmp_path,
+        linked=True,
+        paired_secondary=True,
+        paired_main_tail=True,
+    )
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(
+            window,
+            qt_application,
+            project_file,
+            expected_tracks=2,
+        )
+        timeline = workspace.timeline()
+        session = _session(window)
+
+        _begin_body_move(
+            workspace,
+            timeline,
+            "linked-video",
+            target_index=timeline.track_index("track-v2"),
+        )
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v2").get("linked-video")
+            == _seconds(0),
+            description="linked pair lands on V2/A2",
+            observe=lambda: _starts(window, "track-v2"),
+            timeout_ms=15_000,
+        )
+        assert _starts(window, "track-a2").get("linked-audio") == _seconds(0)
+        assert _starts(window, "track-v1").get("main-tail-video") == _seconds(1)
+        assert _starts(window, "track-a1").get("main-tail-audio") == _seconds(1)
+
+        _begin_body_move(
+            workspace,
+            timeline,
+            "linked-video",
+            target_index=timeline.track_index("track-v1"),
+        )
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v1").get("linked-video")
+            == _seconds(0),
+            description="linked pair returns to V1/A1",
+            observe=lambda: _starts(window, "track-v1"),
+            timeout_ms=15_000,
+        )
+        assert _starts(window, "track-a1").get("linked-audio") == _seconds(0)
+        assert _starts(window, "track-v1").get("main-tail-video") == _seconds(3)
+        assert _starts(window, "track-a1").get("main-tail-audio") == _seconds(3)
+        assert _starts(window, "track-v2").get("secondary-video") == _seconds(20)
+        assert _starts(window, "track-a2").get("secondary-audio") == _seconds(20)
+        assert session.observe().editing.history.entry_count == 2
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_magnetic_move_out_without_paired_audio_rejects(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path, linked=True)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(
+            window, qt_application, project_file, expected_tracks=2
+        )
+        timeline = workspace.timeline()
+        session = _session(window)
+
+        _begin_body_move(
+            workspace,
+            timeline,
+            "linked-video",
+            target_index=timeline.track_index("track-v2"),
+        )
+        timeline.release_drag_pointer()
+        qt_application.processEvents()
+        assert session.observe().editing.history.entry_count == 0
+        assert _starts(window, "track-v1").get("linked-video") == _seconds(0)
+        assert _starts(window, "track-a1").get("linked-audio") == _seconds(0)
+        # ``TE-REQ-107``: the missing companion pairing is a typed magnetic
+        # refusal, not a swallowed exception.
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == (
+            "move_companion_target_missing"
+        )
     finally:
         _dispose(window, qt_application)
 
@@ -1087,8 +1228,8 @@ def test_semantic_magnetic_cross_track_locked_participant_rejected(
         timeline = workspace.timeline()
         session = _session(window)
 
-        # V2 is sync_locked and holds overlay-downstream; the source compaction
-        # must shift it, so locking it makes the whole move reject.
+        # An unrelated locked V2 is not a move-out participant. The Move to V3
+        # must still commit and leave V2's content exactly where it was.
         timeline.toggle_track_lock(timeline.track_index("track-v2"))
         workspace.wait_for(
             lambda: _session(window)
@@ -1110,11 +1251,15 @@ def test_semantic_magnetic_cross_track_locked_participant_rejected(
             target_index=timeline.track_index("track-v3"),
         )
         timeline.release_drag_pointer()
-        qt_application.processEvents()
-        assert session.observe().editing.history.entry_count == entry_count
-        assert _starts(window, "track-v1").get("clip-b") == _seconds(3)
+        workspace.wait_for(
+            lambda: _starts(window, "track-v3").get("clip-b")
+            == _seconds(3),
+            description="unrelated locked Track does not block move-out",
+            observe=lambda: _starts(window, "track-v3"),
+        )
+        assert session.observe().editing.history.entry_count == entry_count + 1
+        assert _starts(window, "track-v1").get("clip-b") is None
         assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
-        assert _starts(window, "track-v3").get("clip-b") is None
     finally:
         _dispose(window, qt_application)
 
@@ -1280,8 +1425,7 @@ def test_semantic_magnetic_move_in_keeps_source_track_with_remaining_clip(
 
     Moving the earlier of two Clips from a secondary Video Track into the main
     Track leaves the later Clip behind. The source Track is kept because it
-    still holds a Clip, and the sync-locked Track participates in the insert
-    ripple by the exact insertion span.
+    still holds a Clip; that Clip keeps its absolute time even with sync lock.
     """
 
     from movix.ui.qt import WorkspaceWindow
@@ -1309,9 +1453,7 @@ def test_semantic_magnetic_move_in_keeps_source_track_with_remaining_clip(
         )
         assert _starts(window, "track-v1")["clip-b"] == _seconds(7)
         assert _starts(window, "track-v1")["clip-c"] == _seconds(11)
-        # ``track-v2`` is sync-locked by default (TE-REQ-101/§21.7), so its
-        # remaining Clip shifts right by the insertion span exactly once.
-        assert _starts(window, "track-v2")["overlay-downstream"] == _seconds(11)
+        assert _starts(window, "track-v2")["overlay-downstream"] == _seconds(7)
         track_ids = {
             track.id for track in session.observe().project.timeline.tracks
         }

@@ -168,6 +168,14 @@ _RENDERER_CAPABILITIES: Final[frozenset[str]] = frozenset(
     }
 )
 _EDGE_LANE_WIDTH: Final[Fraction] = Fraction(14, 1)
+# A card narrower than its two fixed 14 logical-px edge lanes has overlapping
+# lanes. The nearest precise edge still wins, but an equidistant center stays
+# the sole body (``TE-REQ-042``; Timeline Rendering Architecture §5.4a) so a
+# narrow card cannot silently become a trim. Pointer coordinates are quantized
+# to whole logical pixels, so "equidistant" must tolerate one pixel: a pointer
+# aimed at the visible center is at most half a pixel off, which doubles to one
+# pixel in the difference between the two edge distances.
+_NARROW_CARD_CENTER_TOLERANCE: Final[Fraction] = Fraction(1, 1)
 _EDGE_GRIP_WIDTH: Final[Fraction] = Fraction(4, 1)
 _EDGE_GRIP_HEIGHT: Final[Fraction] = Fraction(30, 1)
 _HIT_TIE_EPSILON: Final[Fraction] = Fraction(1, 10_000_000)
@@ -373,6 +381,14 @@ class _PointerState:
     base_geometry: _PixelGeometry
     feedback_active: bool
     seam_partner_visual_key: str | None = None
+    # ``TE-REQ-057A``/``TE-REQ-057B``: Ctrl/Ctrl+Shift on a card body is both a
+    # multi-select toggle click and the slip/slide modifier. The press must keep
+    # the pointer primary inside the selection closure so the drag binding can be
+    # created, so the toggle-off half of a click is deferred to a release that
+    # never crossed the drag threshold. ``None`` means the click resolution
+    # already matches the press-time selection.
+    click_selection: tuple[str, ...] | None = None
+    press_scroll_y: Fraction = Fraction(0)
 
 
 @dataclass(slots=True)
@@ -400,6 +416,8 @@ class _ActiveMoveBounds:
     clip_id: str
     primary_track_id: str | None = None
     target_track_ids: frozenset[str] = frozenset()
+    new_track_id: str | None = None
+    new_track_kind: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1197,15 +1215,22 @@ class _TimelineQuickAdapter(QWidget):
         advanced_slide = advanced_body and bool(
             modifiers & _ADVANCED_SLIDE_MODIFIER
         )
-        selected, primary = self._selection_after_press(
-            hit.visual_key,
-            (
-                Qt.KeyboardModifier.NoModifier
-                if advanced_edge
-                else modifiers
-            ),
-            envelope,
-        )
+        if advanced_body:
+            selected, primary, click_selection = self._advanced_body_press(
+                hit.visual_key,
+                envelope,
+            )
+        else:
+            selected, primary = self._selection_after_press(
+                hit.visual_key,
+                (
+                    Qt.KeyboardModifier.NoModifier
+                    if advanced_edge
+                    else modifiers
+                ),
+                envelope,
+            )
+            click_selection = None
         if not self._publish_selection(selected, primary_clip_id=primary):
             self._left_press_handled = False
             return False
@@ -1254,6 +1279,8 @@ class _TimelineQuickAdapter(QWidget):
                 if mode is _PointerMode.ROLL_TRIM
                 else None
             ),
+            click_selection=click_selection,
+            press_scroll_y=envelope.viewport.offset_y,
         )
         self._set_pointer_visual()
         self._set_pointer_cursor(
@@ -1385,7 +1412,13 @@ class _TimelineQuickAdapter(QWidget):
             and _pointer_drag_distance(state, _as_qpointf(window_pos))
             < QApplication.startDragDistance()
         ):
+            # ``TE-REQ-056``/``TE-REQ-057``: a Ctrl/Ctrl+Shift body press that
+            # never crossed the drag threshold resolves as a multi-select
+            # toggle click instead of a slip/slide edit.
+            click_selection = state.click_selection
             self._finish_pointer_gesture()
+            if click_selection is not None:
+                self._publish_selection(click_selection)
             self.update_hover(_as_qpointf(window_pos))
             return None
 
@@ -1413,8 +1446,8 @@ class _TimelineQuickAdapter(QWidget):
             no_lane = self._hovered_track_id is None
         if state.mode is _PointerMode.MOVE and no_lane:
             # ``TE-REQ-056``: releasing outside every real lane (ruler, gutter,
-            # scrollbar, blank canvas or window outside) creates no Move intent
-            # at all; the gesture cancels with zero side effects.
+            # scrollbar or window outside) creates no Move intent at all. The
+            # explicit new-Track region resolves to its app-reserved identity.
             intent = None
         else:
             target_changed = (
@@ -1426,6 +1459,14 @@ class _TimelineQuickAdapter(QWidget):
                 if delta == 0 and not target_changed
                 else self._create_pointer_intent(state, delta, envelope)
             )
+        bounds = self._active_move_bounds
+        if (
+            isinstance(intent, MoveClipIntent)
+            and bounds is not None
+            and bounds.new_track_id is not None
+            and intent.target_track_id == bounds.new_track_id
+        ):
+            self._arm_media_drop_reveal()
         self._finish_pointer_gesture()
         self.update_hover(_as_qpointf(window_pos))
         if isinstance(intent, MoveClipIntent):
@@ -1793,10 +1834,9 @@ class _TimelineQuickAdapter(QWidget):
     def _new_track_band_active(self, *, has_tracks: bool) -> bool:
         """Whether the presentation-only new-Track band is currently reserved.
 
-        The band is active while a Media drag is armed on a non-empty Timeline
-        and while a released Track-creating drop waits for its committed render
-        envelope. It is presentation only: it never enters Project, schema or
-        history.
+        The band is active during Media placement or a Clip Move that can
+        create a Track, and while release awaits its committed render envelope.
+        It is presentation only: it never enters Project, schema or history.
         """
 
         if not has_tracks:
@@ -1804,6 +1844,10 @@ class _TimelineQuickAdapter(QWidget):
         return (
             self._media_drag_context is not None
             or self._media_drop_reveal is not None
+            or (
+                self._active_move_bounds is not None
+                and self._active_move_bounds.new_track_id is not None
+            )
         )
 
     def _arm_media_drop_reveal(self) -> None:
@@ -2708,6 +2752,8 @@ class _TimelineQuickAdapter(QWidget):
         clip_id: str,
         primary_track_id: str | None = None,
         target_track_ids: tuple[str, ...] = (),
+        new_track_id: str | None = None,
+        new_track_kind: str | None = None,
     ) -> bool:
         state = self._pointer_state
         projection = self._render_owner.projection
@@ -2733,10 +2779,17 @@ class _TimelineQuickAdapter(QWidget):
             clip_id=clip_id,
             primary_track_id=primary_track_id,
             target_track_ids=resolved_targets,
+            new_track_id=new_track_id,
+            new_track_kind=new_track_kind,
         )
         self._hovered_track_id = primary_track_id
         self._commit_target_track_id = primary_track_id
         self._move_drag_window_y = None
+        if (
+            new_track_id is not None
+            and self._accepted_render_envelope is not None
+        ):
+            self._sync_scrollbars(self._accepted_render_envelope)
         return True
 
     def _set_active_trim_bounds(
@@ -2923,6 +2976,42 @@ class _TimelineQuickAdapter(QWidget):
         self._set_pointer_visual()
         self._set_pointer_cursor(cursor)
         return cursor
+
+    def _advanced_body_press(
+        self,
+        visual_key: str,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[tuple[str, ...], str | None, tuple[str, ...] | None]:
+        """Resolve the press-time selection for a Ctrl/Ctrl+Shift body gesture.
+
+        ``TE-REQ-056``/``TE-REQ-057A``/``TE-REQ-057B``: Ctrl/Ctrl+Shift on a
+        card body is both the multi-select toggle and the slip/slide modifier.
+        The drag binding is built from the press-time selection, so the pointer
+        primary must stay inside the selection closure whether or not the card
+        was selected before the press; otherwise the toggle-off half of a click
+        would cancel the whole gesture. A press that never crosses the drag
+        threshold still resolves as the toggle click on release.
+        """
+
+        projection = self._render_owner.projection
+        if projection is None:
+            return (), None, None
+        card = self._card_for_key(envelope, visual_key)
+        if card is None:
+            return (), None, None
+        primary_clip_id = str(
+            projection._resolve_clip_id(card.primary_visual_key)
+        )
+        current = list(self._selected_clip_ids)
+        if primary_clip_id in current:
+            click_selection = tuple(
+                clip_id
+                for clip_id in current
+                if clip_id != primary_clip_id
+            )
+            return tuple(current), primary_clip_id, click_selection
+        gesture_selection = (*current, primary_clip_id)
+        return gesture_selection, primary_clip_id, None
 
     def _selection_after_press(
         self,
@@ -3146,11 +3235,31 @@ class _TimelineQuickAdapter(QWidget):
         may be an incompatible, locked or colliding lane. It never silently
         falls back to the last legal lane; the commit candidate is evaluated
         separately against the exact pointer time. A pointer that is not over a
-        real editing lane clears the hovered lane instead of keeping the last
-        one.
+        real editing lane or the explicit new-Track region clears the hovered
+        lane instead of keeping the last one. The new-Track identity is issued
+        by the same app binding that validates and commits the final Move.
         """
 
         resolved = self._target_track_at(window_pos, envelope)
+        bounds = self._active_move_bounds
+        view = self._quick_view
+        if (
+            resolved is None
+            and bounds is not None
+            and bounds.new_track_id is not None
+            and view is not None
+            and envelope.snapshot.tracks
+        ):
+            bottom = max(
+                track.geometry.y + track.geometry.height
+                for track in envelope.snapshot.tracks
+            ) - envelope.viewport_visual.pixel_scroll_y
+            if (
+                _TIMELINE_GUTTER_WIDTH <= window_pos.x() < view.width()
+                and max(bottom, envelope.snapshot.ruler.geometry.height)
+                < window_pos.y() < view.height()
+            ):
+                resolved = bounds.new_track_id
         self._hovered_track_id = resolved
         return resolved
 
@@ -3290,6 +3399,21 @@ class _TimelineQuickAdapter(QWidget):
             local_y = _fraction_from_float(window_pos.y()) - top
             if 0 <= local_y <= height:
                 if left <= current_x <= left + width:
+                    if self._narrow_card_center_at(
+                        current_x,
+                        left,
+                        width,
+                    ):
+                        # ``TE-REQ-042``/§5.4a: overlapping edge lanes on one
+                        # narrow card. An equidistant center is its body; only
+                        # one end nearer the precise edge starts a trim.
+                        self._clear_shared_seam_state()
+                        return _PointerHit(
+                            card.visual_key,
+                            None,
+                            Fraction(0),
+                            card.geometry,
+                        )
                     body_card = card if body_card is None else body_card
                 for mode, edge_x in (
                     (_PointerMode.TRIM_START, left),
@@ -3327,6 +3451,31 @@ class _TimelineQuickAdapter(QWidget):
             None,
             Fraction(0),
             body_card.geometry,
+        )
+
+    @staticmethod
+    def _narrow_card_center_at(
+        current_x: Fraction,
+        left: Fraction,
+        width: Fraction,
+    ) -> bool:
+        """Return whether overlapping edge lanes on one card resolve to body.
+
+        ``TE-REQ-042`` and Timeline Rendering Architecture §5.4a keep each edge
+        lane at a fixed 14 logical px, so a card narrower than both lanes has
+        overlapping lanes. The end nearest the precise edge still wins; an
+        equidistant center stays the sole body so a narrow card remains
+        draggable instead of silently becoming a duration edit.
+        """
+
+        start_distance = abs(current_x - left)
+        end_distance = abs(current_x - (left + width))
+        if start_distance > _EDGE_LANE_WIDTH / 2:
+            return False
+        if end_distance > _EDGE_LANE_WIDTH / 2:
+            return False
+        return abs(start_distance - end_distance) <= (
+            _NARROW_CARD_CENTER_TOLERANCE
         )
 
     def _shared_seam_hit(
@@ -3923,6 +4072,26 @@ class _TimelineQuickAdapter(QWidget):
         if self._move_drag_window_y is not None:
             primary_y = state.base_geometry.y + (
                 self._move_drag_window_y - state.press_window_y
+                + envelope.viewport.offset_y - state.press_scroll_y
+            )
+        bounds = self._active_move_bounds
+        if (
+            bounds is not None
+            and bounds.new_track_id is not None
+            and self._hovered_track_id == bounds.new_track_id
+        ):
+            tracks = envelope.snapshot.tracks
+            gap = (
+                tracks[-1].geometry.y
+                - tracks[-2].geometry.y
+                - tracks[-2].geometry.height
+                if len(tracks) > 1
+                else Fraction(0)
+            )
+            primary_y, _ = _new_track_slot_geometry(
+                tracks,
+                bounds.new_track_kind,
+                gap,
             )
 
         selected = self._selected_clip_ids or (
@@ -4329,6 +4498,10 @@ class _TimelineQuickAdapter(QWidget):
 
     def _finish_pointer_gesture(self) -> None:
         was_active = self._pointer_state is not None
+        had_new_track_band = (
+            self._active_move_bounds is not None
+            and self._active_move_bounds.new_track_id is not None
+        )
         if was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
         self._set_snap_feedback(None)
@@ -4353,6 +4526,8 @@ class _TimelineQuickAdapter(QWidget):
         self._set_pointer_visual()
         self._release_pointer_capture()
         self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        if had_new_track_band and self._accepted_render_envelope is not None:
+            self._sync_scrollbars(self._accepted_render_envelope)
         if was_active:
             self.drag_active_changed.emit(False)
 
@@ -4367,6 +4542,10 @@ class _TimelineQuickAdapter(QWidget):
             self._publish_marker_visual()
             self.drag_active_changed.emit(False)
         was_active = self._pointer_state is not None
+        had_new_track_band = (
+            self._active_move_bounds is not None
+            and self._active_move_bounds.new_track_id is not None
+        )
         if publish_overlay and was_active:
             self._publish_drag_overlay(_TimelineDragOverlay(()))
         self._set_snap_feedback(None)
@@ -4388,10 +4567,31 @@ class _TimelineQuickAdapter(QWidget):
         self._set_pointer_visual()
         self._release_pointer_capture()
         self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        if had_new_track_band and self._accepted_render_envelope is not None:
+            self._sync_scrollbars(self._accepted_render_envelope)
         if was_active:
             self.drag_active_changed.emit(False)
 
     def _set_pointer_visual(self) -> None:
+        view = self._quick_view
+        root = None if view is None else view.rootObject()
+        bounds = self._active_move_bounds
+        state = self._pointer_state
+        if root is not None:
+            root.setProperty(
+                "moveNewTrackVisual",
+                {
+                    "visualKey": state.visual_key,
+                    "trackKind": bounds.new_track_kind,
+                }
+                if (
+                    state is not None
+                    and bounds is not None
+                    and bounds.new_track_id is not None
+                    and self._hovered_track_id == bounds.new_track_id
+                )
+                else {},
+            )
         envelope = self._accepted_render_envelope
         hit = self._hover_hit
         if envelope is None:
@@ -6133,9 +6333,16 @@ class _TimelineQuickAdapter(QWidget):
                 return True
         elif event_type is QEvent.Type.Wheel:
             position = self._event_window_position(watched, event)
-            if position is not None and self._handle_wheel(event, position):
-                event.accept()
-                return True
+            if position is not None:
+                if self._qml_action_menu_open():
+                    # A QML action menu owns the wheel so its Flickable can
+                    # scroll an overflowing list. It must never zoom or scroll
+                    # the Timeline underneath, the way an open menu already
+                    # owns mouse presses.
+                    return super().eventFilter(watched, event)
+                if self._handle_wheel(event, position):
+                    event.accept()
+                    return True
         elif event_type == getattr(QEvent.Type, "NativeGesture", None):
             position = self._event_window_position(watched, event)
             if position is not None and self._handle_native_gesture(
@@ -6201,6 +6408,18 @@ class _TimelineQuickAdapter(QWidget):
             self._schedule_viewport_proposal()
         return super().eventFilter(watched, event)
 
+    def _qml_action_menu_open(self) -> bool:
+        """Return whether a QML Timeline action menu currently owns input."""
+
+        view = self._quick_view
+        root = None if view is None else view.rootObject()
+        if root is None:
+            return False
+        return bool(
+            root.property("trackActionMenuKey")
+            or root.property("markerActionMenuKey")
+        )
+
     def _qml_owns_pointer_at(self, position: QPointF) -> bool:
         if self._pointer_state is not None or self._left_press_handled:
             return False
@@ -6208,9 +6427,7 @@ class _TimelineQuickAdapter(QWidget):
         root = None if view is None else view.rootObject()
         if root is None:
             return False
-        if bool(root.property("trackActionMenuKey")):
-            return True
-        if bool(root.property("markerActionMenuKey")):
+        if self._qml_action_menu_open():
             return True
         try:
             gutter_width = float(

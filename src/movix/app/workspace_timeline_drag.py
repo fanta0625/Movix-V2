@@ -9,6 +9,7 @@ from movix.app.magnetic import (
     plan_magnetic_move,
 )
 from movix.editing import (
+    AddTrackEdit,
     MoveClipsEdit,
     ProjectEditResult,
     ProjectEditStatus,
@@ -149,6 +150,19 @@ class _WorkspaceTimelineDragBinding:
                 self._terminal = self._rejected("Timeline drag was cancelled")
             return self._terminal
 
+    def vertical_scroll_target(self) -> WorkspaceCommandTarget | None:
+        """Validate the exact live gesture before scrolling its viewport."""
+
+        with self._lock:
+            if self._terminal is not None:
+                return None
+            accepted, target = self._router._execute_timeline_drag(
+                correlation=self._correlation,
+                clip_id=self._correlation.primary_clip_id,
+                callback=lambda: self._correlation.target,
+            )
+            return target if accepted else None
+
     def commit(self, intent: _TimelineDragIntent) -> _WorkspaceTimelineDragResult:
         if not isinstance(intent, (MoveClipIntent, TrimClipStartIntent, TrimClipEndIntent, RippleTrimClipStartIntent, RippleTrimClipEndIntent, RollTrimIntent, SlipClipIntent, SlideClipIntent)):
             raise TypeError("intent must be a typed Timeline drag intent")
@@ -158,6 +172,17 @@ class _WorkspaceTimelineDragBinding:
 
             def execute() -> tuple[ProjectEditResult, TimelineViewModel | None]:
                 if isinstance(intent, MoveClipIntent):
+                    new_track = self._move_plan.new_track
+                    if (
+                        new_track is not None
+                        and intent.target_track_id == new_track.id
+                    ):
+                        edit = self._commit_new_track_move(intent)
+                        return edit, (
+                            self._coordinator.build_view_model()
+                            if edit.status is ProjectEditStatus.COMMITTED
+                            else None
+                        )
                     magnetic = self._magnetic_move_operation(intent)
                     if isinstance(magnetic, ProjectEditResult):
                         edit = magnetic
@@ -209,6 +234,54 @@ class _WorkspaceTimelineDragBinding:
                 rejection_code=rejection_code,
             )
             return self._terminal
+
+    def _commit_new_track_move(
+        self, intent: MoveClipIntent
+    ) -> ProjectEditResult:
+        """Commit frozen new Tracks and the exact Move as one history entry."""
+
+        track = self._move_plan.new_track
+        candidate = self.move_candidate(
+            intent.target_track_id, intent.new_start
+        )
+        if (
+            track is None
+            or candidate is None
+            or candidate.blocker is not None
+            or candidate.operation is None
+        ):
+            code = (
+                "timeline_drag_origin_stale"
+                if candidate is None
+                else candidate.blocker or "invalid_move"
+            )
+            return ProjectEditResult(
+                status=ProjectEditStatus.REJECTED,
+                observation=self._coordinator.observe().editing,
+                error=ProjectEditingError(
+                    ProjectEditingErrorCode.TRANSACTION_FAILED,
+                    "Timeline move cannot create a track",
+                    cause_code=code,
+                ),
+            )
+        added_tracks = (track,) + (
+            ()
+            if self._move_plan.new_companion_track is None
+            else (self._move_plan.new_companion_track,)
+        )
+        return self._coordinator.execute(
+            *(
+                AddTrackEdit(
+                    kind=added.kind,
+                    name=added.name,
+                    track_id=added.id,
+                )
+                for added in added_tracks
+            ),
+            candidate.operation,
+            name="Move clip to new track",
+            expected=self._correlation.editing_version,
+        )
 
     def _rejected(
         self,

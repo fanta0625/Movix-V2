@@ -504,7 +504,7 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 - `_TimelineQuickAdapter` 分别维护 `_hovered_track_id`（只由 `_target_track_at` 的真实 lane hit 决定）、`_commit_target_track_id`（app-owned candidate 判定为可提交时的 hovered track，否则为空）与连续 overlay。free drag overlay 的 primary X 由原始 pointer X 计算（只受 Timeline `0` 约束）、Y 由按压点与当前 pointer 的连续偏移计算，因此卡片在任意轨道上真实经过并跨过已占用区间，不跳过、不粘住上一合法轨、不被 press-time 单空隙钳回。
 - `commit candidate` 由 app 注入的 `set_move_candidate(callback)` 计算：适配器只传 hovered track 与当前精确帧时间，app `TimelineEditCoordinator._batch_move_candidate_at` 用同一 selection closure 构造精确 `MoveClipsEdit` 并用 Core `Track` 布局不变量返回结构化 blocker。hovered lane 为 locked、kind 不兼容或 collision 时 `commit candidate` 为空并复用既有 `rejectionVisual`（drag-time feedback 在 Esc/cancel 时撤销，离开非法范围后恢复）；release 仍把异于 primary 的 hovered 轨交给唯一 owner 结构化拒绝，不静默提交到最后合法轨，也不改投相邻可用轨。
 - adapter 不再使用 `_ActiveMoveTargetBounds.start_min/start_max`、`_last_legal_target_track_id` 或 press-time 单空隙钳制普通 Move；trim/roll/ripple/slip/slide 的连续数值 hard-stop 与主轨磁性的 app-owned boundary 保持原有 owner。
-- 只有真实编辑轨是落点：`_target_track_at` 排除标尺、轨头/gutter、滚动条、轨道集合外的空白画布与窗口外区域；指针不在真实轨道时 hovered 与 commit candidate 均为空，release 不生成 Move intent（零副作用），重新进入合法轨后恢复候选；owner 不能评估的候选（返回 None）不得当作合法结果。
+- Move 落点为真实编辑轨或 [Timeline Requirements §24](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#24-timeline-已有-clip-拖入空白创建副轨) 的明确新建区：`_target_track_at` 只命中真实轨，adapter 在轨道集合下方空白区域使用 app press-time 冻结的直接新轨 identity/kind/name 建候选，ghost 标实际 Track Add 插入位置；linked composite 的 companion 新轨由同一 app plan 冻结并随单事务提交，不产生第二可见卡或 Qt 目标解析。Project/history 仍由原 exact drag binding 与单事务 owner 处理。标尺、轨头/gutter、滚动条、装饰缝隙与窗口外清空候选、松手零副作用；owner 无法评估的候选不得当作合法。取消释放 presentation-only 新建带，成功提交等待新 envelope 后按同一 reveal 路径展示新轨。
 - 成功跨轨 Move 的源轨清理在既有 `project_edits._build_project_mutation_transaction` 内组合既有 graph/main-track/structure change，按移动前顺序删除变空源轨并复用 Remove Track 的 main 身份清除；不新增持久 provenance、不区分手工/自动轨、不后台扫描空轨。
 - 本接线不新增第二 renderer、第二 planner、Project/schema、history 或持久化偏好；QML 仍只绘制 opaque overlay/rejection visual。
 
@@ -661,7 +661,7 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
   `set_magnetic_snap(callback)` 调用该 app 回调（不是重新实现），拖入 ghost、拖动期几何与释放后的
   `EDIT_INSERT`/`plan_magnetic_move` 使用同一 app 规则；磁性拖入的 ghost 合法性跳过碰撞检查，因为
   内容将由既有 `InsertClipsEdit` 位移而非覆盖。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
-  有效目标为主轨时 ghost 吸附最近主轨边界（换序/移入），移出主轨时目标轨按同一 `sync_locked` 规则参与源压缩；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙 `magnetic_move_out_bounds` 钳制，精确时间重叠时结构化拒绝；
+  有效目标为主轨时 ghost 吸附最近主轨边界（换序/移入），移出主轨时只压缩主轨下游及其 linked companion，目标轨和其它轨不因 `sync_locked` 参与源压缩；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙 `magnetic_move_out_bounds` 钳制，精确时间重叠时结构化拒绝；
   释放统一经 `plan_magnetic_move` 的 final-state batch 与既有 `MoveClipsEdit` 单事务提交，adapter
   不重算位移集合、不静默回退普通精确 move。
 - 磁性 Delete/Trim 不在 adapter 生成第二算法：Delete 由 app `_timeline_edit_request` 构造

@@ -195,6 +195,12 @@ Project
 
 `DEC-PJM-TARGET-001`进一步固定：即使底层容器技术上能寻址多个Timeline，第一代目标Project也只能拥有一个graph。未来多Sequence、nested或multicam若需要更多graph，必须版本化替换本Contract；不能把额外graph作为隐藏兼容库存留在目标Project。
 
+### 4.5 目标模型修订：复合 Clip（产品已确定，技术契约待收口）
+
+原 `OPEN-086` 显式 V/A Track 配对方案尚未实现，现已由 [Timeline Requirements §26](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087) 替代，不再新增 `AVTrackPair`、`av_track_pairs` 或 set/clear 配对 API。
+
+目标所有权为 Timeline → Track → Clip → Element，Core 仍唯一拥有 graph 与合法性；现有 `AVClipLink` 模型仅描述切换前代码。产品已确定 Media/Subtitle 轨、公共 Clip 时间、有序元素/primary、局部时间映射和 Detach identity/新轨行为。具体类型、codec、主轨字段、短元素 Trim/Split 与各 consumer 语义按 Product §26.8 在实施任务内收口；不得将本说明当作新公共 API 或已完成 schema。当前其它章节的旧模型约束在原子切换时同步替换。
+
 ## 5. graph内容与ProgramSettings分界
 
 | 语义 | 唯一owner | ProgramSettings是否可复制 |
@@ -202,6 +208,7 @@ Project
 | source trim、Program placement、Track归属/顺序 | Timeline graph / graph-owned对象 | 否 |
 | MediaClip、TextClip、未来Title/Caption对象 | Timeline graph / graph-owned对象 | 否 |
 | `AVClipLink`、cut/transition | Timeline graph / graph-owned对象 | 否 |
+| 目标 Clip/Element 所有权（`OPEN-087`，待技术接线） | Timeline graph；产品规则见 §4.5 链接 | 否 |
 | Clip/Track/transition/text对象effect、mask、keyframe | 对应graph-owned对象 | 否 |
 | Sequence edit rate | ProgramSettings | 最终Timeline无rate；TimelineEditor从所属Project exact取得 |
 | Program Canvas / pixel geometry | ProgramSettings | Export preset、Monitor或Qt不得复制为可写真相 |

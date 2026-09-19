@@ -10,6 +10,7 @@ Item {
     property string rendererCapability: "unknown"
     property var themeTokens: ({})
     property var rejectionVisual: ({})
+    property var moveNewTrackVisual: ({})
     property bool snapEnabled: false
     property bool snapInverted: false
     property bool magneticEnabled: false
@@ -241,6 +242,22 @@ Item {
 
     function closeTrackActionMenu() {
         trackActionMenuKey = ""
+    }
+
+    function clampMenuScroll(offset, contentHeight, height) {
+        var maximum = Math.max(0, contentHeight - height)
+        return Math.max(0, Math.min(maximum, offset))
+    }
+
+    function scrollMenuBy(flickable, angleDelta, pixelDelta) {
+        var step = pixelDelta
+        if (step === 0)
+            step = angleDelta / 2
+        flickable.contentY = clampMenuScroll(
+            flickable.contentY - step,
+            flickable.contentHeight,
+            flickable.height
+        )
     }
 
     function triggerTrackAction(action) {
@@ -1296,21 +1313,37 @@ Item {
             }
 
             Repeater {
+                objectName: "timelineMoveOverlays"
                 model: root.projection.dragOverlay
-                delegate: Rectangle {
+                delegate: Item {
+                    id: moveGhost
                     required property var modelData
                     x: modelData.geometry.x * root.projection.viewport.scaleX
                     y: modelData.geometry.y
                         - root.projection.ruler.geometry.height
                     width: Math.max(1, modelData.geometry.width * root.projection.viewport.scaleX)
                     height: Math.max(1, modelData.geometry.height)
-                    color: root.dragOverlayColor(modelData.mode)
-                    opacity: 0.34
-                    border.width: 2
-                    border.color: modelData.mode === "move"
-                        ? root.themeColor("playhead")
-                        : root.dragOverlayColor(modelData.mode)
                     z: modelData.layerZ
+                    Rectangle {
+                        anchors.fill: parent
+                        color: root.dragOverlayColor(moveGhost.modelData.mode)
+                        opacity: 0.34
+                        border.width: 2
+                        border.color: moveGhost.modelData.mode === "move"
+                            ? root.themeColor("playhead")
+                            : root.dragOverlayColor(moveGhost.modelData.mode)
+                    }
+                    Text {
+                        objectName: "timelineMoveNewTrackHint"
+                        visible: root.moveNewTrackVisual.visualKey
+                            === moveGhost.modelData.visualKey
+                        anchors.left: parent.left
+                        anchors.bottom: parent.top
+                        color: root.themeColor("text_primary")
+                        text: root.moveNewTrackVisual.trackKind === "audio"
+                            ? qsTr("New audio track")
+                            : qsTr("New video track")
+                    }
                 }
             }
 
@@ -2225,6 +2258,16 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
+            WheelHandler {
+                onWheel: function(event) {
+                    root.scrollMenuBy(
+                        trackActionFlickable,
+                        event.angleDelta.y,
+                        event.pixelDelta.y
+                    )
+                }
+            }
+
             Item {
                 width: parent.width
                 height: trackActionFlickable.contentHeight
@@ -2304,12 +2347,24 @@ Item {
         z: 1100
 
         Flickable {
+            id: markerActionFlickable
+            objectName: "timelineMarkerActionFlickable"
             anchors.fill: parent
             anchors.margins: 1
             contentWidth: width
             contentHeight: root.currentMarkerActions().length * 29
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+
+            WheelHandler {
+                onWheel: function(event) {
+                    root.scrollMenuBy(
+                        markerActionFlickable,
+                        event.angleDelta.y,
+                        event.pixelDelta.y
+                    )
+                }
+            }
 
             Item {
                 width: parent.width

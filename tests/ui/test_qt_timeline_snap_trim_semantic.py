@@ -33,6 +33,12 @@ from movix.core import (
 )
 
 _PIXELS_PER_SECOND = 100
+# The default per-tab viewport spans about 300 seconds, so one frame maps to far
+# less than a logical pixel and a right-click cannot place an exact-frame
+# marker. A test that drives an exact-frame trim first establishes an
+# expressible density through the real Zoom In tool instead of assuming the
+# retired 1x default.
+_MIN_SCALE = 1.2
 _MARKER_TIME = Time.seconds(Fraction(38, 25))
 
 
@@ -153,6 +159,18 @@ def _dispose(window: object, application: object) -> None:
     application.processEvents()
 
 
+def _prepare_precise_density(timeline: object) -> None:
+    """Establish an expressible density through the real toolbar control."""
+
+    timeline.zoom_in_until_scale_at_least(_MIN_SCALE)
+
+
+def _window_pixels_for_seconds(timeline: object, seconds: object) -> float:
+    """Window-pixel pointer delta for one exact time span."""
+
+    return timeline.window_pixels_for_seconds(seconds)
+
+
 def _add_marker(workspace: object, timeline: object, session: object) -> str:
     timeline.open_ruler_marker_menu(
         content_pixels=float(_MARKER_TIME.to_fraction() * _PIXELS_PER_SECOND)
@@ -179,6 +197,9 @@ def _open_with_marker(
     path: Path,
 ):
     workspace, timeline, session = _open(window, application, path)
+    # Place the marker and drive the trim at a density that can express an exact
+    # frame, not the retired 1x default.
+    _prepare_precise_density(timeline)
     _add_marker(workspace, timeline, session)
     return workspace, timeline, session
 
@@ -211,7 +232,9 @@ def test_semantic_trim_end_snaps_to_marker_and_commits_once(
         assert toggled.state.project_revision == before.state.project_revision
 
         timeline.press_clip_edge("clip-v1", "end")
-        timeline.move_drag_pointer(dx=-45)
+        timeline.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(timeline, 0.45)
+        )
         assert timeline.snap_feedback()["kind"] == "marker"
         assert timeline.snap_feedback()["edge"] == "trim_end"
         assert timeline.snap_feedback()["x"] == pytest.approx(152.0)
@@ -311,7 +334,9 @@ def test_semantic_linked_av_trim_snaps_common_and_commits_atomically(
         timeline.toggle_snap()
 
         timeline.press_clip_edge("clip-v1", "end")
-        timeline.move_drag_pointer(dx=-45)
+        timeline.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(timeline, 0.45)
+        )
         assert timeline.snap_feedback()["kind"] == "marker"
         assert timeline.snap_feedback()["edge"] == "trim_end"
         assert len(timeline.drag_overlay_geometries()) == 1
@@ -362,7 +387,9 @@ def test_semantic_snap_modifier_inverts_and_releases(
         assert timeline.snap_inverted() is True
         assert timeline.snap_enabled() is False
         timeline.press_clip_edge("clip-v1", "end")
-        timeline.move_drag_pointer(dx=-45)
+        timeline.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(timeline, 0.45)
+        )
         assert timeline.snap_feedback()["kind"] == "marker"
         timeline.release_drag_pointer()
         timeline.release_snap_override()
@@ -382,7 +409,9 @@ def test_semantic_snap_modifier_inverts_and_releases(
         timeline.hold_snap_override()
         assert timeline.snap_enabled() is True
         timeline.press_clip_edge("clip-v1", "end")
-        timeline.move_drag_pointer(dx=-45)
+        timeline.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(timeline, 0.45)
+        )
         assert timeline.snap_feedback() == {}
         timeline.cancel_drag_with_escape()
         timeline.release_snap_override()
@@ -419,7 +448,9 @@ def test_semantic_trim_snap_noop_and_escape_add_no_history(
 
         # Escape clears transient feedback and commits nothing.
         timeline.press_clip_edge("clip-v1", "end")
-        timeline.move_drag_pointer(dx=-45)
+        timeline.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(timeline, 0.45)
+        )
         assert timeline.snap_feedback()["kind"] == "marker"
         timeline.cancel_drag_with_escape()
         assert timeline.snap_feedback() == {}
@@ -452,7 +483,9 @@ def test_semantic_trim_snap_stale_revision_rejects_without_mutation(
         timeline.toggle_snap()
         before = session.observe()
         timeline.press_clip_edge("clip-v1", "end")
-        timeline.move_drag_pointer(dx=-45)
+        timeline.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(timeline, 0.45)
+        )
         assert timeline.snap_feedback()["kind"] == "marker"
         observation = session.observe()
         session.editing.execute(
@@ -500,10 +533,18 @@ def test_semantic_trim_snap_tab_switch_and_close_cancel(
         window.open_project(_video_project_file(tmp_path / "tab-second.movix"))
         qt_application.processEvents()
         second = workspace.timeline()
+        workspace.wait_for(
+            lambda: second.visible_track_count() >= 1,
+            description="second tab tracks to appear",
+            observe=second.visible_track_count,
+        )
         second_session = _current_session(window)
+        _prepare_precise_density(second)
         second.toggle_snap()
         second.press_clip_edge("clip-v1", "end")
-        second.move_drag_pointer(dx=-45)
+        second.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(second, 0.45)
+        )
         assert second.snap_feedback() == {}
 
         index = next(
@@ -538,10 +579,18 @@ def test_semantic_trim_snap_close_tab_cancels_without_late_commit(
         window.open_project(_linked_project_file(tmp_path / "close-second.movix"))
         qt_application.processEvents()
         second = workspace.timeline()
+        workspace.wait_for(
+            lambda: second.visible_track_count() >= 1,
+            description="second tab tracks to appear",
+            observe=second.visible_track_count,
+        )
         second_session = _current_session(window)
+        _prepare_precise_density(second)
         second.toggle_snap()
         second.press_clip_edge("clip-v1", "end")
-        second.move_drag_pointer(dx=-45)
+        second.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(second, 0.45)
+        )
 
         workspace.close_tab(1)
         qt_application.processEvents()
@@ -569,7 +618,9 @@ def test_semantic_trim_snap_undo_redo_save_reopen(
         timeline.toggle_snap()
         history_before = session.observe().editing.history.entry_count
         timeline.press_clip_edge("clip-v1", "end")
-        timeline.move_drag_pointer(dx=-45)
+        timeline.move_drag_pointer(
+            dx=-_window_pixels_for_seconds(timeline, 0.45)
+        )
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _item(session, "clip-v1").timeline_range.end

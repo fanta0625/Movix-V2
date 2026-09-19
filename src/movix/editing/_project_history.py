@@ -601,11 +601,32 @@ class ProjectChangeSet:
                 merged = _merge_changes(normalized[-1], change)
                 if merged is None or merged.is_no_op:
                     normalized.pop()
-                    seen_targets.remove(target)
+                    if not any(
+                        value.canonical_target == target
+                        for value in normalized
+                    ):
+                        seen_targets.remove(target)
                 else:
                     normalized[-1] = merged
                 continue
-            if target in seen_targets:
+            # A Move to a new Track creates its destination before the graph
+            # move and removes emptied sources afterwards. These two structure
+            # changes bracket the graph and must retain their application order
+            # (including during Undo); merging them would remove a nonempty
+            # source or reference a destination that does not exist yet.
+            structure_after_move = (
+                isinstance(change, TimelineTrackStructureChange)
+                and len(normalized) in (2, 3)
+                and isinstance(normalized[0], TimelineTrackStructureChange)
+                and isinstance(normalized[1], TimelineGraphChange)
+                and normalized[0].timeline_id == change.timeline_id
+                and normalized[1].timeline_id == change.timeline_id
+                and (
+                    len(normalized) == 2
+                    or isinstance(normalized[2], SequenceMainTrackChange)
+                )
+            )
+            if target in seen_targets and not structure_after_move:
                 raise ValueError(
                     "Repeated Project change targets must be consecutive for normalization"
                 )

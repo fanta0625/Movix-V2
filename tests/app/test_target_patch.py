@@ -625,6 +625,50 @@ def test_target_patch_public_api_is_exported_at_package_root() -> None:
         assert getattr(app_module, name) is getattr(target_patch_module, name)
 
 
+def test_linked_audio_companion_track_ids_reads_real_links() -> None:
+    """The shared pairing helper reads live ``AVClipLink``, never ordinal."""
+
+    from tests.app.test_media_drop_plan import _make_project
+
+    project = _make_project()
+    editor = project.edit_timeline(project.timeline.id)
+    resolve = target_patch_module.linked_audio_companion_track_ids
+    assert resolve(project.timeline, "track-v1") == ()
+    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
+    editor.insert_linked_av_clips(
+        video_track_id="track-v1",
+        audio_track_id="track-a2",
+        asset_id="asset-1",
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        video_clip_id="clip-v",
+        audio_clip_id="clip-a",
+        link_id="link-1",
+    )
+    assert resolve(project.timeline, "track-v1") == ("track-a2",)
+    # A second real companion Audio Track makes the pairing ambiguous, and the
+    # helper never collapses it to one Track.
+    editor.add_track(name="A3", kind=TrackKind.AUDIO, track_id="track-a3")
+    editor.insert_linked_av_clips(
+        video_track_id="track-v1",
+        audio_track_id="track-a3",
+        asset_id="asset-1",
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.seconds(2),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        video_clip_id="clip-v2",
+        audio_clip_id="clip-a2",
+        link_id="link-2",
+    )
+    assert resolve(project.timeline, "track-v1") == (
+        "track-a2",
+        "track-a3",
+    )
+
+
 def test_stream_ranges_dynamic_evaluation_and_patch_toggle_recovery() -> None:
     session = TargetPatchSession()
     # Video: 0-10s, Audio1: 0-6s, Audio2: 0-4s, Audio3: 12-15s (disjoint)

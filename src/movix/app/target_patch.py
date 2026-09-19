@@ -40,6 +40,7 @@ from movix.core import (
     Project,
     Time,
     TimeRange,
+    Timeline,
     TrackKind,
     VideoStream,
 )
@@ -211,25 +212,13 @@ def target_track_views(project: Project) -> tuple[TargetTrackView, ...]:
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
     timeline = project.timeline
-    clip_track: dict[str, str] = {}
-    for track in timeline.tracks:
-        for item in track.items:
-            clip_track[item.id] = track.id
-    companions: dict[str, list[str]] = {}
-    for link in timeline.av_clip_links:
-        video_track_id = clip_track.get(link.video_clip_id)
-        audio_track_id = clip_track.get(link.audio_clip_id)
-        if video_track_id is None or audio_track_id is None:
-            continue
-        known = companions.setdefault(video_track_id, [])
-        if audio_track_id not in known:
-            known.append(audio_track_id)
+    companions = _linked_audio_companions_by_video_track(timeline)
     views: list[TargetTrackView] = []
     for ordinal, track in enumerate(timeline.tracks):
         if track.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
             continue
         linked = (
-            tuple(companions.get(track.id, ()))
+            companions.get(track.id, ())
             if track.kind is TrackKind.VIDEO
             else ()
         )
@@ -244,6 +233,53 @@ def target_track_views(project: Project) -> tuple[TargetTrackView, ...]:
             )
         )
     return tuple(views)
+
+
+def _linked_audio_companions_by_video_track(
+    timeline: Timeline,
+) -> dict[str, tuple[str, ...]]:
+    """Map each Video Track to its real linked Audio companion Track ids.
+
+    This is the single owner of the pure-value A/V Track pairing derived from
+    the real ``AVClipLink`` relation. It never guesses a pairing from ordinal,
+    name, adjacency or history, so both the placement projection and the
+    magnetic cross-Track Move read the same pairing.
+    """
+
+    clip_track: dict[str, str] = {}
+    for track in timeline.tracks:
+        for item in track.items:
+            clip_track[item.id] = track.id
+    companions: dict[str, list[str]] = {}
+    for link in timeline.av_clip_links:
+        video_track_id = clip_track.get(link.video_clip_id)
+        audio_track_id = clip_track.get(link.audio_clip_id)
+        if video_track_id is None or audio_track_id is None:
+            continue
+        known = companions.setdefault(video_track_id, [])
+        if audio_track_id not in known:
+            known.append(audio_track_id)
+    return {track_id: tuple(ids) for track_id, ids in companions.items()}
+
+
+def linked_audio_companion_track_ids(
+    timeline: Timeline,
+    video_track_id: str,
+) -> tuple[str, ...]:
+    """Return the Audio Tracks paired with one Video Track by real links.
+
+    ``TE-REQ-125``: the pairing comes from the live ``AVClipLink`` relation of
+    the Video Track's own Clips. An empty or unlinked Video Track has no
+    provable companion, and scattered companions are never collapsed into one.
+    Consumers use the result length to decide reuse/reject instead of guessing.
+    """
+
+    if not isinstance(timeline, Timeline):
+        raise TypeError("timeline must be a Timeline")
+    _opaque_id(video_track_id, "video_track_id")
+    return _linked_audio_companions_by_video_track(timeline).get(
+        video_track_id, ()
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -2100,6 +2136,7 @@ __all__ = [
     "TargetTrackView",
     "TrackTargetState",
     "VideoLaneCompanion",
+    "linked_audio_companion_track_ids",
     "media_drag_identity",
     "resolve_media_drop_plan",
     "target_track_views",
