@@ -370,6 +370,7 @@ class CommandInteractionContext:
     export_panel_visible: bool
     theme_light_active: bool
     magnetic_enabled: bool = True
+    magnetic_track_ids: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         _identity(self.workspace_id, "workspace_id")
@@ -384,6 +385,13 @@ class CommandInteractionContext:
             "theme_light_active",
             "magnetic_enabled",
         )
+        if not isinstance(self.magnetic_track_ids, frozenset) or any(
+            not isinstance(track_id, str) or not track_id
+            for track_id in self.magnetic_track_ids
+        ):
+            raise TypeError(
+                "magnetic_track_ids must be a frozenset of non-empty strings"
+            )
         target_values = (
             self.tab_id,
             self.session_id,
@@ -1973,6 +1981,7 @@ class _TimelineDragCorrelation:
     selected_clip_ids: tuple[EntityId, ...]
     magnetic_enabled: bool = False
     main_media_track_id: EntityId | None = None
+    magnetic_track_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -2166,6 +2175,7 @@ class _WorkspaceCommandProjectionOwner:
                     if projection.session.project is None
                     else _main_track_id(projection.session.project)
                 ),
+                projection.interaction.magnetic_track_ids,
             )
 
     def execute_timeline_drag(
@@ -2224,6 +2234,7 @@ class _WorkspaceCommandProjectionOwner:
         playhead: Time | None = None,
         export_panel_visible: bool | None = None,
         magnetic_enabled: bool | None = None,
+        magnetic_track_ids: frozenset[str] | None = None,
     ) -> CommandInteractionContext:
         if not isinstance(target, WorkspaceCommandTarget):
             raise TypeError("target must be a WorkspaceCommandTarget")
@@ -2294,6 +2305,18 @@ class _WorkspaceCommandProjectionOwner:
                 else magnetic_enabled
             )
             _strict_bool(next_magnetic, "magnetic_enabled")
+            next_magnetic_track_ids = (
+                old.magnetic_track_ids
+                if magnetic_track_ids is None
+                else magnetic_track_ids
+            )
+            if not isinstance(next_magnetic_track_ids, frozenset) or any(
+                not isinstance(track_id, str) or not track_id
+                for track_id in next_magnetic_track_ids
+            ):
+                raise TypeError(
+                    "magnetic_track_ids must be a frozenset of non-empty strings"
+                )
             runtime_changed = (
                 selection_changed
                 or next_playhead != record.playhead
@@ -2324,6 +2347,7 @@ class _WorkspaceCommandProjectionOwner:
                 next_export,
                 self._theme_light_active,
                 next_magnetic,
+                next_magnetic_track_ids,
             )
             self._interactions[target.tab_id] = _InteractionRecord(
                 context,
@@ -3170,6 +3194,7 @@ class WorkspaceCommandRouter:
         playhead: Time | None = None,
         export_panel_visible: bool | None = None,
         magnetic_enabled: bool | None = None,
+        magnetic_track_ids: frozenset[str] | None = None,
     ) -> CommandInteractionContext:
         return self._projection.update_interaction(
             target=target,
@@ -3182,6 +3207,7 @@ class WorkspaceCommandRouter:
             playhead=playhead,
             export_panel_visible=export_panel_visible,
             magnetic_enabled=magnetic_enabled,
+            magnetic_track_ids=magnetic_track_ids,
         )
 
     def update_application_interaction(

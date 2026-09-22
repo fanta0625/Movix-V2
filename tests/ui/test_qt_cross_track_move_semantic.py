@@ -207,6 +207,22 @@ def _open(window: object, application: object, path: Path):
         observe=timeline.visible_track_count,
     )
     timeline.use_horizontal_scale_1x()
+    # This module owns the exact (non-magnetic) secondary-Track Move path, so
+    # turn off every non-main MEDIA Track's per-Track magnetic switch for a
+    # deterministic baseline; the main Track keeps its magnetic move-out
+    # compaction, and the magnetic insert path is covered by the magnetic
+    # suites.
+    envelope = timeline.root._input_envelope()
+    if envelope is not None:
+        for track in envelope.snapshot.tracks:
+            if track.track_kind != "media" or track.is_main_track:
+                continue
+            track_id = timeline.root._track_track_id(envelope, track)
+            if track_id is not None and timeline.root.magnetic_track_enabled(
+                track_id
+            ):
+                timeline.root.set_magnetic_track_enabled(track_id, False)
+    workspace.process_events()
     return workspace, timeline, _current_session(window)
 
 

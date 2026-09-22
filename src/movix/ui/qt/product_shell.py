@@ -2540,9 +2540,17 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         timeline.set_magnetic_snap(
-            lambda raw, owned=runtime: self._magnetic_boundary_time(
-                owned, None, raw
+            lambda raw, target_track_id=None, owned=runtime: (
+                self._magnetic_boundary_time(
+                    owned, target_track_id, raw
+                )
             )
+        )
+        # Keep the command interaction context's per-Track magnetic set in sync
+        # with the adapter's session-only state, whether the toggle came from
+        # the real track-header button or an adapter-level caller.
+        timeline.magnetic_track_changed.connect(
+            lambda _track_id, _enabled: self._publish_qt_interaction()
         )
         timeline.set_media_drop_time(
             lambda raw, target_track_id, new_track, owned=runtime: (
@@ -3440,6 +3448,11 @@ class WorkspaceWindow(QMainWindow):
                         None
                         if runtime is None
                         else runtime.timeline.magnetic_enabled
+                    ),
+                    magnetic_track_ids=(
+                        None
+                        if runtime is None
+                        else runtime.timeline.magnetic_enabled_track_ids()
                     ),
                 )
             except ValueError:
@@ -5008,31 +5021,39 @@ class WorkspaceWindow(QMainWindow):
         target_track_id: str | None,
         raw: Time,
     ) -> Time:
-        """Resolve the app-owned magnetic main-Track insertion boundary.
+        """Resolve the app-owned magnetic insertion boundary for one Track.
 
         ``target_track_id=None`` means the caller already resolved that the
-        lane is the main video Track. Otherwise the raw time only magnetizes
-        when the target really is the main video Track and the tab's session
-        toggle is on. This is the ``TE-REQ-102`` nearest-boundary rule used by
-        main-Track Move gestures; Media Panel drops use ``_media_drop_time``.
+        lane is the main Media Track. Otherwise the raw time only magnetizes
+        when the target Track is magnetic in this tab. This is the
+        ``TE-REQ-102`` nearest-boundary rule used by magnetic Move gestures;
+        Media Panel drops use ``_media_drop_time``.
         """
 
         if not isinstance(raw, Time):
             return raw
-        if not runtime.timeline.magnetic_enabled:
-            return raw
         project = self._session_project(runtime)
         if project is None:
             return raw
-        main_track_id = _project_main_track_id(project)
-        if main_track_id is None:
+        track_id = target_track_id
+        if track_id is None:
+            track_id = _project_main_track_id(project)
+        if track_id is None:
             return raw
-        if target_track_id is not None and target_track_id != main_track_id:
+        if not runtime.timeline.magnetic_track_enabled(track_id):
+            return raw
+        try:
+            track = project.timeline.get_track(track_id)
+        except (ValueError, TypeError):
+            return raw
+        if not track.items:
+            # An empty magnetic lane has nothing to insert between, so it keeps
+            # the exact pointer time (the same rule the planner applies).
             return raw
         try:
             return magnetic_boundary(
                 timeline=project.timeline,
-                main_track_id=main_track_id,
+                main_track_id=track_id,
                 at=raw,
             )
         except (ValueError, TypeError):
@@ -5461,9 +5482,10 @@ class WorkspaceWindow(QMainWindow):
         ):
             command_id = CommandId.EDIT_SET_MAIN_TRACK
         elif intent.action is _TrackHeaderAction.TOGGLE_MAGNETIC:
-            # Session-only main-Track magnetic toggle; never a Project edit.
-            runtime.timeline.set_magnetic_enabled(
-                not runtime.timeline.magnetic_enabled
+            # Session-only per-Track magnetic toggle; never a Project edit.
+            runtime.timeline.set_magnetic_track_enabled(
+                intent.track_id,
+                not runtime.timeline.magnetic_track_enabled(intent.track_id),
             )
             self._publish_qt_interaction()
             return None

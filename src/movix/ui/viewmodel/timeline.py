@@ -41,6 +41,16 @@ class ClipKind(str, Enum):
     TEXT = "text"
 
 
+# Stable Timeline visual hierarchy, expressed as offsets from the caller's
+# standard Track height so a non-default render baseline keeps its geometry
+# meaningful. At the product standard of 64 logical px this yields the
+# agreed 80/64/56/48 px lanes: main Media, secondary Media with a Video
+# Element, audio-only or empty secondary Media, and Subtitle.
+_TRACK_HEIGHT_MAIN_MEDIA_OFFSET = 16
+_TRACK_HEIGHT_AUDIO_MEDIA_OFFSET = -8
+_TRACK_HEIGHT_SUBTITLE_OFFSET = -16
+
+
 @dataclass(frozen=True, slots=True)
 class TrackView:
     id: EntityId
@@ -168,23 +178,24 @@ class TimelineViewModel:
             tick_interval=tick_interval,
         )
 
+        track_heights = _track_heights(
+            timeline,
+            main_media_track_id=main_media_track_id,
+            baseline=resolved.track_height,
+        )
         tracks: list[TrackView] = []
         clips: list[ClipView] = []
+        track_y = resolved.ruler_height
         for track_index, track in enumerate(timeline.tracks):
-            track_y = _track_y(
-                track_index,
-                track_height=resolved.track_height,
-                track_gap=resolved.track_gap,
-                ruler_height=resolved.ruler_height,
-            )
+            track_height = track_heights[track_index]
             tracks.append(
                 TrackView(
                     id=track.id,
                     name=track.name,
                     kind=track.kind,
                     index=track_index,
-                    y=track_y,
-                    height=resolved.track_height,
+                    y=Fraction(track_y, 1),
+                    height=track_height,
                     locked=track.locked,
                     sync_locked=track.sync_locked,
                     muted=track.muted,
@@ -198,10 +209,12 @@ class TimelineViewModel:
                         track_id=track.id,
                         track_index=track_index,
                         track_kind=track.kind,
-                        track_y=track_y,
+                        track_y=Fraction(track_y, 1),
+                        track_height=track_height,
                         parameters=resolved,
                     )
                 )
+            track_y += track_height + resolved.track_gap
 
         return cls._assemble(
             timeline_id=timeline.id,
@@ -246,10 +259,8 @@ class TimelineViewModel:
             content_width=_time_to_pixels(
                 duration, parameters.pixels_per_second
             ),
-            content_height=_content_height(
-                track_count=len(tracks),
-                track_height=parameters.track_height,
-                track_gap=parameters.track_gap,
+            content_height=_assembled_content_height(
+                tracks=tracks,
                 ruler_height=parameters.ruler_height,
             ),
             main_media_track_id=main_media_track_id,
@@ -292,6 +303,7 @@ def _clip_view(
     track_index: int,
     track_kind: TrackKind,
     track_y: Fraction,
+    track_height: int,
     parameters: _ProjectionParameters,
 ) -> ClipView:
     elements = tuple(_element_view(element) for element in clip.elements)
@@ -325,7 +337,7 @@ def _clip_view(
         width=_time_to_pixels(
             clip.timeline_range.duration, parameters.pixels_per_second
         ),
-        height=parameters.track_height,
+        height=track_height,
         color=_clip_color(clip),
         muted=has_audio and audio_element.muted,
         asset_id=None if representative is None else representative.asset_id,
@@ -404,29 +416,52 @@ def _positive_time(value: Time, name: str) -> Time:
     return value
 
 
-def _track_y(
-    track_index: int,
+def _track_heights(
+    timeline: Timeline,
     *,
-    track_height: int,
-    track_gap: int,
-    ruler_height: int,
-) -> Fraction:
-    return Fraction(ruler_height + track_index * (track_height + track_gap), 1)
+    main_media_track_id: EntityId | None,
+    baseline: int,
+) -> tuple[int, ...]:
+    """Derive the stable per-Track visual height for one Timeline.
+
+    The hierarchy is a pure derivation of the projected Track's kind and
+    content, so QML never reads Core or rescans Elements: main Media is the
+    tallest lane, a secondary Media Track that owns any Video Element keeps the
+    baseline, an audio-only or empty secondary Media Track is shorter, and a
+    Subtitle Track is the shortest.
+    """
+
+    heights: list[int] = []
+    for track in timeline.tracks:
+        if track.kind is TrackKind.SUBTITLE:
+            height = baseline + _TRACK_HEIGHT_SUBTITLE_OFFSET
+        elif track.id == main_media_track_id:
+            height = baseline + _TRACK_HEIGHT_MAIN_MEDIA_OFFSET
+        elif _track_has_video_element(track):
+            height = baseline
+        else:
+            height = baseline + _TRACK_HEIGHT_AUDIO_MEDIA_OFFSET
+        heights.append(max(1, height))
+    return tuple(heights)
 
 
-def _content_height(
+def _track_has_video_element(track) -> bool:
+    for clip in track.items:
+        for element in clip.elements:
+            if isinstance(element, VideoElement):
+                return True
+    return False
+
+
+def _assembled_content_height(
     *,
-    track_count: int,
-    track_height: int,
-    track_gap: int,
+    tracks: list[TrackView],
     ruler_height: int,
 ) -> Fraction:
-    if track_count == 0:
+    if not tracks:
         return Fraction(ruler_height, 1)
-    return Fraction(
-        ruler_height + track_count * track_height + (track_count - 1) * track_gap,
-        1,
-    )
+    last = tracks[-1]
+    return last.y + Fraction(last.height)
 
 
 def _time_to_pixels(time: Time, pixels_per_second: int) -> Fraction:

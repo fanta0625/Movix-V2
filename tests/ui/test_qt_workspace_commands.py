@@ -639,9 +639,29 @@ def test_program_settings_dialog_layout_survives_font_growth() -> None:
 
 def _begin_exact_drag(window: WorkspaceWindow, runtime, clip_id: str) -> None:
     _focus_timeline(window, runtime)
+    _disable_all_magnetic(runtime)
     window._publish_timeline_selection(runtime, clip_id)
     window._publish_timeline_drag(runtime, True)
     assert runtime.drag_binding is not None
+
+
+def _disable_all_magnetic(runtime) -> None:
+    """Turn off every MEDIA Track's session-only magnetic switch.
+
+    These tests exercise the exact (non-magnetic) Move path; the magnetic
+    insert/reorder path is covered by the dedicated magnetic suites.
+    """
+
+    adapter = runtime.timeline
+    envelope = adapter._input_envelope()
+    if envelope is None:
+        return
+    for track in envelope.snapshot.tracks:
+        if track.track_kind != "media":
+            continue
+        track_id = adapter._track_track_id(envelope, track)
+        if track_id is not None and adapter.magnetic_track_enabled(track_id):
+            adapter.set_magnetic_track_enabled(track_id, False)
 
 
 def _focus_timeline(window: WorkspaceWindow, runtime) -> None:

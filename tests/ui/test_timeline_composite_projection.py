@@ -427,3 +427,53 @@ def test_card_visual_keys_resolve_to_real_track_identity() -> None:
         "clip-subtitle": "track-s1",
         "clip-audio-only": "track-m2",
     }
+
+
+def test_card_has_audio_flag_drives_the_filmstrip_region() -> None:
+    """Goal 1: the leaf needs to know whether a card owns any Audio Element.
+
+    A card with audio keeps the 65/35 filmstrip/band split; a video-only card
+    uses the whole card for the filmstrip. The flag is a pure projection of the
+    Clip's element composition, so Detach of the last Audio Element flips it.
+    """
+
+    project = _project()
+    editor = project.edit_timeline("timeline-1")
+    editor.insert_clip(
+        "track-m2",
+        Clip(
+            id="clip-video-only",
+            name="Video only",
+            timeline_range=TimeRange(Time.seconds(6), Time.seconds(1)),
+            elements=(
+                VideoElement(
+                    "el-video-only",
+                    "asset-1",
+                    "stream-v",
+                    TimeRange(Time.zero(), Time.seconds(1)),
+                    TimeRange(Time.zero(), Time.seconds(1)),
+                ),
+            ),
+            primary_element_id="el-video-only",
+        ),
+    )
+    projection = _TimelineRenderProjection(
+        TimelineViewModel.from_timeline(
+            project.timeline,
+            edit_rate=project.sequence.program_settings.edit_rate,
+            main_media_track_id=project.sequence.main_media_track_id,
+        )
+    )
+    has_audio = {
+        projection._resolve_clip_id(card.visual_key): card.has_audio
+        for card in projection.snapshot.cards
+    }
+    assert has_audio["clip-av"] is True
+    assert has_audio["clip-audio-only"] is True
+    assert has_audio["clip-video-only"] is False
+    assert has_audio["clip-subtitle"] is False
+    # No waveform lane is planned for a video-only or subtitle-only card.
+    assert "clip-video-only" not in {
+        projection._resolve_clip_id(key)
+        for key in projection._waveform_sources
+    }

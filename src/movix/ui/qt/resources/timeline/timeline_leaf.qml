@@ -14,6 +14,7 @@ Item {
     property bool snapEnabled: false
     property bool snapInverted: false
     property bool magneticEnabled: false
+    property var magneticDisabledTracks: ({})
     property var snapFeedback: ({})
     property string markerSelectionId: ""
     property var markerDrag: ({})
@@ -135,6 +136,7 @@ Item {
 
     function dragOverlayColor(mode) {
         if (mode === "move") return root.themeColor("warning")
+        if (mode === "magnetic_push") return root.themeColor("accent_violet")
         if (mode === "slip" || mode === "slide")
             return root.themeColor("accent_violet")
         return root.themeColor("error")
@@ -923,11 +925,13 @@ Item {
                     property bool primarySelected: root.selectionHas(cardKey, "primary")
                     property bool filmstripReady: filmstripSamples !== null
                         && filmstripSamples.hasReady === true
-                    // A card that owns a Video Element reserves the upper part
-                    // for the filmstrip and the fixed lower band for every
-                    // Audio Element; an audio-only card keeps the full height.
+                    // A card that owns any Audio Element reserves the upper
+                    // filmstrip band and the fixed lower band for every Audio
+                    // Element; a card without audio (video-only, or video plus
+                    // subtitles) uses the whole card for the filmstrip.
                     readonly property real filmstripRegionHeight:
                         card.visual.role === "video"
+                            && card.visual.hasAudio === true
                             ? Math.round(card.height * 0.65)
                             : card.height
                     property string pointerEdge: pointerState === null
@@ -1306,6 +1310,24 @@ Item {
                     width: Math.max(1, modelData.geometry.width * root.projection.viewport.scaleX)
                     height: Math.max(1, modelData.geometry.height)
                     z: modelData.layerZ
+                    // A magnetic insert preview expresses cause: the displaced
+                    // Clips settle with a short OutCubic, never a decorative
+                    // bounce. The dragged ghost still follows the pointer
+                    // directly so it never lags the cursor.
+                    Behavior on x {
+                        enabled: moveGhost.modelData.mode === "magnetic_push"
+                        NumberAnimation {
+                            duration: 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    Behavior on y {
+                        enabled: moveGhost.modelData.mode === "magnetic_push"
+                        NumberAnimation {
+                            duration: 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
                     Rectangle {
                         anchors.fill: parent
                         color: root.dragOverlayColor(moveGhost.modelData.mode)
@@ -1668,18 +1690,25 @@ Item {
                                 id: trackMagneticButton
                                 objectName: "timelineTrackMagnetic-"
                                     + trackHeader.modelData.visualKey
-                                visible: trackHeader.modelData.isMainTrack === true
-                                property bool magneticActive: root.magneticEnabled
+                                // Every MEDIA Track has its own session-only
+                                // magnetic switch; Subtitle Tracks do not show
+                                // it. QML only reads the opaque projection and
+                                // never scans Core.
+                                visible: trackHeader.modelData.trackKind === "media"
+                                property bool magneticActive:
+                                    root.magneticDisabledTracks[
+                                        trackHeader.modelData.visualKey
+                                    ] !== true
                                 property string accessibleName:
                                     magneticActive
-                                    ? qsTr("Disable magnetic main track")
-                                    : qsTr("Enable magnetic main track")
+                                    ? qsTr("Disable magnetic track")
+                                    : qsTr("Enable magnetic track")
                                 property string tooltipText:
                                     magneticActive
-                                    ? qsTr("Magnetic main track: On. Edited main-track content re-arranges automatically.")
-                                    : qsTr("Magnetic main track: Off. Main-track edits keep exact times and gaps.")
-                                x: 44
-                                y: 24
+                                    ? qsTr("Magnetic track: On. Dropped clips insert and push later content.")
+                                    : qsTr("Magnetic track: Off. Dropped clips keep exact times and collide.")
+                                x: parent.width - 82
+                                y: parent.height - 26
                                 width: 20
                                 height: 20
                                 radius: 2

@@ -1347,6 +1347,22 @@ No visible video; canonical silence</source>
         <translation>主轨磁性：关闭。主轨编辑保持精确时间与空隙。</translation>
     </message>
     <message>
+        <source>Disable magnetic track</source>
+        <translation>关闭轨道磁性</translation>
+    </message>
+    <message>
+        <source>Enable magnetic track</source>
+        <translation>开启轨道磁性</translation>
+    </message>
+    <message>
+        <source>Magnetic track: On. Dropped clips insert and push later content.</source>
+        <translation>轨道磁性：开启。拖入的片段会插入并推后后续内容。</translation>
+    </message>
+    <message>
+        <source>Magnetic track: Off. Dropped clips keep exact times and collide.</source>
+        <translation>轨道磁性：关闭。拖入的片段保持精确时间，碰撞时拒绝。</translation>
+    </message>
+    <message>
         <source>Mute Track</source>
         <translation>静音轨道</translation>
     </message>

@@ -1101,8 +1101,10 @@ def test_linked_card_waveform_geometry_pixel_prominence_and_overlays(
             audio_layer = _find_item_by_name(audio_card_item, "timelineWaveformLayer")
             assert audio_layer is not None
             assert bool(audio_layer.property("twoSided")) is True
-            assert float(audio_layer.property("waveRegionHeight")) == 64.0
-            assert float(audio_layer.property("baselineY")) == 32.0
+            # An audio-only secondary Media Track is 56px tall; the two-sided
+            # envelope uses the whole card with its baseline at the midline.
+            assert float(audio_layer.property("waveRegionHeight")) == 56.0
+            assert float(audio_layer.property("baselineY")) == 28.0
         finally:
             audio_adapter._close_renderer()
     finally:

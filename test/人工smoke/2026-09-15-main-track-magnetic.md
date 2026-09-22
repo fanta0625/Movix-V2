@@ -132,3 +132,18 @@
 - 真实 DPI/多显示器、RHI/backend/device、native dialog、窗口生命周期与完整 Preview/Export 等价：按既有边界延期。
 
 精确有理数时长（例如 `12/30` 秒）由自动测试与保存工程逐值核验；本清单只要求交互与显示正确，不要求用户肉眼对不足半秒素材数帧。
+
+## M25 聚焦复验：逐轨磁性开关 session-only 与 Save/Close/Reopen（待执行）
+
+状态：`DEFERRED`。本轮自动证据为 `tests/ui/test_qt_main_track_magnetic_semantic.py::test_semantic_magnetic_toggle_resets_on_save_close_reopen`（真实 Workspace 语义 Driver：打开多 MEDIA Track 工程、真实轨头按钮关闭副轨磁性、断言 Project/history/dirty/revision 不变、Save 后真实关闭标签并重开同一 `.movix`、断言该副轨磁性恢复默认开启且其余工程内容一致）。offscreen/QTest 结果只作自动回归，不替代本清单。
+
+前置：本地物理 Windows console、正式 `movix PATH_TO_PROJECT`；工程含主 MEDIA 轨 `V1` 与至少一条副 MEDIA 轨 `V2`（可含音频/字幕轨）。
+
+| # | 步骤 | 预期可见结果 | 检查 |
+| --- | --- | --- | --- |
+| M25a | 打开含多个 MEDIA Track 的工程，点击副轨 `V2` 轨头的磁铁按钮关闭其磁性 | `V2` 磁铁按钮变为未高亮；主轨 `V1` 与其他 MEDIA 轨按钮保持各自状态不受影响 | 按钮位置不与其他轨头控件重叠 |
+| M25b | 观察窗口标题/状态栏与 `Ctrl+Z` | 不产生 dirty（无未保存标记）、不产生 history entry、revision 不变；Project 内容不变 | 撤销栈不出现开关事务 |
+| M25c | Save（或 Save As）→ 用真实标签关闭按钮关闭该标签 → 重新打开同一 `.movix` | 重新打开后 `V2` 磁铁按钮恢复默认高亮（开启）；主轨标识、轨道集合/顺序、Clip/Element 时间与内容与保存前一致 | 无 schema 报错；控制台无 traceback |
+| M25d | `movix --debug` 重复 M25a–M25c | Diagnostics 无 traceback；开关状态不进入 Project/schema/history | 正式入口无异常 |
+
+证据边界：本条目只验证逐轨磁性开关的 session-only 与 Save/Close/Reopen 行为；物理鼠标、DPI/RHI/backend/device、native dialog、窗口生命周期与完整产品验收仍按既有边界延期。

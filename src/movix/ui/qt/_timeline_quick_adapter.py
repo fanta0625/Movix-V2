@@ -564,6 +564,7 @@ class _TimelineQuickAdapter(QWidget):
     viewport_feedback = Signal(str)
     snap_enabled_changed = Signal(bool)
     magnetic_enabled_changed = Signal(bool)
+    magnetic_track_changed = Signal(str, bool)
     _renderer_observation_bridge = Signal(int, str, str, str, str)
     _renderer_teardown_bridge = Signal(int)
 
@@ -676,9 +677,18 @@ class _TimelineQuickAdapter(QWidget):
         self._rejection_visual: dict[str, str] | None = None
         self._snap_enabled = False
         self._snap_inverted = False
-        self._magnetic_enabled = True
+        # Per-track magnetic preference, session-only and never persisted. A
+        # Track is magnetic unless its id is explicitly disabled, so every
+        # MEDIA Track created in this tab defaults to on and Subtitle Tracks
+        # never participate. The set lives on the tab runtime, so a Save/Reopen
+        # (new runtime) restores the default-on state.
+        self._magnetic_disabled_track_ids: set[str] = set()
         self._magnetic_snap: object | None = None
         self._move_candidate: object | None = None
+        # Session-only magnetic insert preview derived from the exact app
+        # candidate operation. It never mutates Project/history/dirty/revision.
+        self._move_preview_moves: tuple[object, ...] = ()
+        self._move_preview_track_id: str | None = None
         self._media_drop_time: object | None = None
         self._media_drop_insert_conflict: object | None = None
         self._snap_feedback: _TimelineSnapProposal | None = None
@@ -833,24 +843,76 @@ class _TimelineQuickAdapter(QWidget):
 
     @property
     def magnetic_enabled(self) -> bool:
-        return self._magnetic_enabled
+        """Legacy main-Track view of the per-Track magnetic preference."""
+
+        track_id = self._main_track_id()
+        if track_id is None:
+            return True
+        return self.magnetic_track_enabled(track_id)
 
     def set_magnetic_enabled(self, enabled: bool) -> None:
-        """Set this tab's non-persistent main-Track magnetic preference."""
+        """Set the main Track's non-persistent magnetic preference."""
 
+        track_id = self._main_track_id()
+        if track_id is None:
+            return
+        self.set_magnetic_track_enabled(track_id, enabled)
+
+    def magnetic_track_enabled(self, track_id: str) -> bool:
+        """Whether one Track currently participates in magnetic editing."""
+
+        if not isinstance(track_id, str) or not track_id:
+            raise TypeError("track_id must be a non-empty string")
+        return track_id not in self._magnetic_disabled_track_ids
+
+    def set_magnetic_track_enabled(self, track_id: str, enabled: bool) -> None:
+        """Toggle one Track's session-only magnetic preference."""
+
+        if not isinstance(track_id, str) or not track_id:
+            raise TypeError("track_id must be a non-empty string")
         if type(enabled) is not bool:
             raise TypeError("enabled must be a bool")
-        if self._magnetic_enabled == enabled:
-            return
-        self._magnetic_enabled = enabled
-        self.magnetic_enabled_changed.emit(enabled)
+        if enabled:
+            if track_id not in self._magnetic_disabled_track_ids:
+                return
+            self._magnetic_disabled_track_ids.discard(track_id)
+        else:
+            if track_id in self._magnetic_disabled_track_ids:
+                return
+            self._magnetic_disabled_track_ids.add(track_id)
+        self.magnetic_track_changed.emit(track_id, enabled)
+        self.magnetic_enabled_changed.emit(self.magnetic_enabled)
         self._publish_snap_visual()
+
+    def magnetic_enabled_track_ids(self) -> frozenset[str]:
+        """Every MEDIA Track id that currently participates in magnetic edits."""
+
+        envelope = self._accepted_render_envelope
+        if envelope is None:
+            return frozenset()
+        enabled: set[str] = set()
+        for track in envelope.snapshot.tracks:
+            if track.track_kind != "media":
+                continue
+            track_id = self._track_track_id(envelope, track)
+            if track_id is not None and self.magnetic_track_enabled(track_id):
+                enabled.add(track_id)
+        return frozenset(enabled)
+
+    def _main_track_id(self) -> str | None:
+        envelope = self._accepted_render_envelope
+        if envelope is None:
+            return None
+        for track in envelope.snapshot.tracks:
+            if track.is_main_track:
+                return self._track_track_id(envelope, track)
+        return None
 
     def set_magnetic_snap(self, callback: object | None) -> None:
         """Install the app-owned main-Track boundary resolver for the ghost.
 
-        ``callback(raw_time) -> Time`` is the single app magnetic rule; the
-        adapter never re-derives main-Track boundaries itself.
+        ``callback(raw_time, target_track_id) -> Time`` is the single app
+        magnetic rule; the adapter never re-derives Track boundaries itself.
         """
 
         if callback is not None and not callable(callback):
@@ -1043,6 +1105,12 @@ class _TimelineQuickAdapter(QWidget):
             _TrackHeaderAction.TOGGLE_MAGNETIC: None,
         }[action]
         if action in (_TrackHeaderAction.MOVE_UP, _TrackHeaderAction.MOVE_DOWN) and target_ordinal is None:
+            return
+        if action is _TrackHeaderAction.TOGGLE_MAGNETIC and not any(
+            track.visual_key == visual_key and track.track_kind == "media"
+            for track in envelope.snapshot.tracks
+        ):
+            # Subtitle Tracks never carry a magnetic switch.
             return
         self._focus_input()
         self.track_header_intent_created.emit(
@@ -2244,7 +2312,9 @@ class _TimelineQuickAdapter(QWidget):
         # ``sync_locked`` Track) and the crossing rule are owned by the app
         # plan and the editing candidate, so the ghost asks that single rule
         # instead of re-deriving participation here.
-        magnetic_insert = self._magnetic_enabled and track.is_main_track
+        magnetic_insert = track.is_main_track and self.magnetic_track_enabled(
+            track_id
+        )
         if magnetic_insert and callable(self._media_drop_insert_conflict):
             if self._media_drop_insert_conflict(track_id, at):
                 return False, TargetPatchBlockerCode.TARGET_COLLISION
@@ -3192,6 +3262,7 @@ class _TimelineQuickAdapter(QWidget):
         card = self._card_for_key(envelope, state.visual_key)
         if bounds is None or projection is None or card is None:
             self._commit_target_track_id = None
+            self._clear_move_preview()
             return None
         target_track_id = self._hovered_track_id
         clip_id = str(projection._resolve_clip_id(state.visual_key))
@@ -3199,6 +3270,7 @@ class _TimelineQuickAdapter(QWidget):
             # ``TE-REQ-056``: no real lane under the pointer means no candidate
             # and no release target, never a fallback to the source Track.
             self._commit_target_track_id = None
+            self._clear_move_preview()
             self._publish_move_candidate_feedback(clip_id, None)
             return None
         new_start = projection._time_for_content_x(card.geometry.x + delta)
@@ -3210,15 +3282,92 @@ class _TimelineQuickAdapter(QWidget):
         if candidate is None:
             # A candidate the owner cannot evaluate is not a legal result.
             self._commit_target_track_id = None
+            self._clear_move_preview()
             self._publish_move_candidate_feedback(clip_id, None)
             return None
         code = getattr(candidate, "blocker", None)
         if code is None:
             self._commit_target_track_id = target_track_id
+            self._set_move_preview(candidate, target_track_id)
         else:
             self._commit_target_track_id = None
+            self._clear_move_preview()
         self._publish_move_candidate_feedback(clip_id, code)
         return code
+
+    def _set_move_preview(self, candidate: object, target_track_id: str) -> None:
+        """Retain the exact app candidate's final layout for the preview."""
+
+        operation = getattr(candidate, "operation", None)
+        moves = getattr(operation, "moves", None)
+        if not moves:
+            self._clear_move_preview()
+            return
+        self._move_preview_moves = tuple(moves)
+        self._move_preview_track_id = target_track_id
+
+    def _clear_move_preview(self) -> None:
+        self._move_preview_moves = ()
+        self._move_preview_track_id = None
+
+    def _build_move_preview_visuals(
+        self,
+        envelope: _TimelineRenderEnvelope,
+        selected_clip_ids: tuple[str, ...],
+    ) -> list[_TimelineDragOverlayVisual]:
+        """Presentation-only preview of the Clips the magnetic insert displaces.
+
+        The geometry is read straight from the app candidate's exact
+        ``MoveClipsEdit`` (the same final-state plan the release commits), so
+        the preview and the committed target-Track layout are value-identical.
+        The dragged selection is drawn by the move ghost instead, and a move out
+        of the main Track never previews source-Track compaction (the two-phase
+        feedback exception); only target-Track moves are shown.
+        """
+
+        if not self._move_preview_moves or self._move_preview_track_id is None:
+            return []
+        projection = self._render_owner.projection
+        if projection is None:
+            return []
+        selected = set(selected_clip_ids)
+        pixels_per_second = projection._pixels_per_second
+        preview: list[_TimelineDragOverlayVisual] = []
+        seen: set[str] = set()
+        for move in self._move_preview_moves:
+            clip_id = getattr(move, "clip_id", None)
+            if clip_id is None or clip_id in selected:
+                continue
+            if getattr(move, "target_track_id", None) != self._move_preview_track_id:
+                continue
+            try:
+                visual_key = str(projection._resolve_visual_key(clip_id))
+            except (KeyError, TypeError):
+                continue
+            if visual_key in seen:
+                continue
+            card = self._card_for_key(envelope, visual_key)
+            if card is None:
+                continue
+            seen.add(visual_key)
+            at = getattr(move, "at", None)
+            if at is None:
+                continue
+            preview.append(
+                _TimelineDragOverlayVisual(
+                    visual_key=visual_key,
+                    geometry=_PixelGeometry(
+                        x=at.to_fraction() * pixels_per_second,
+                        y=card.geometry.y,
+                        width=card.geometry.width,
+                        height=card.geometry.height,
+                    ),
+                    mode="magnetic_push",
+                    state="active",
+                    z_order=25,
+                )
+            )
+        return preview
 
     def _publish_move_candidate_feedback(
         self,
@@ -3507,6 +3656,33 @@ class _TimelineQuickAdapter(QWidget):
                 return track.is_main_track
         return False
 
+    def _active_target_is_magnetic(self) -> bool:
+        """Whether the hovered MEDIA lane currently participates in magnetic edits."""
+
+        track_id = self._hovered_track_id
+        if track_id is None:
+            return False
+        return track_id in self.magnetic_enabled_track_ids()
+
+    def _magnetic_disabled_visual_keys(self) -> dict[str, bool]:
+        """Map every magnetic-disabled Track visual key to ``True`` for QML.
+
+        QML reads only this opaque, session-only projection; it never reads
+        Core or re-derives Track participation.
+        """
+
+        envelope = self._accepted_render_envelope
+        if envelope is None:
+            return {}
+        disabled: dict[str, bool] = {}
+        for track in envelope.snapshot.tracks:
+            track_id = self._track_track_id(envelope, track)
+            if track_id is None:
+                continue
+            if not self.magnetic_track_enabled(track_id):
+                disabled[track.visual_key] = True
+        return disabled
+
     def _effective_drag_delta(
         self,
         state: _PointerState,
@@ -3528,9 +3704,8 @@ class _TimelineQuickAdapter(QWidget):
             effective = max(delta, -state.base_geometry.x)
             current_start = state.base_geometry.x / pixels_per_second
             if (
-                self._magnetic_enabled
-                and callable(self._magnetic_snap)
-                and self._active_target_is_main_track()
+                callable(self._magnetic_snap)
+                and self._active_target_is_magnetic()
                 and projection is not None
             ):
                 # TE-REQ-104: a main-Track magnetic reorder or a move into the
@@ -3540,7 +3715,7 @@ class _TimelineQuickAdapter(QWidget):
                 # main Track keeps the exact pointer time.
                 proposed_x = state.base_geometry.x + effective
                 proposed = projection._time_for_content_x(proposed_x)
-                snapped = self._magnetic_snap(proposed)
+                snapped = self._magnetic_snap(proposed, self._hovered_track_id)
                 return (
                     snapped.to_fraction() - current_start
                 ) * pixels_per_second
@@ -3844,7 +4019,11 @@ class _TimelineQuickAdapter(QWidget):
         proposal = self._snap_feedback
         root.setProperty("snapEnabled", self._snap_enabled)
         root.setProperty("snapInverted", self._snap_inverted)
-        root.setProperty("magneticEnabled", self._magnetic_enabled)
+        root.setProperty("magneticEnabled", self.magnetic_enabled)
+        root.setProperty(
+            "magneticDisabledTracks",
+            self._magnetic_disabled_visual_keys(),
+        )
         root.setProperty(
             "snapFeedback",
             {}
@@ -4037,6 +4216,9 @@ class _TimelineQuickAdapter(QWidget):
                     z_order=25,
                 )
             )
+        visuals.extend(
+            self._build_move_preview_visuals(envelope, tuple(selected))
+        )
         return _TimelineDragOverlay(tuple(visuals))
 
     def _build_slip_drag_overlay(
@@ -4424,6 +4606,7 @@ class _TimelineQuickAdapter(QWidget):
         self._active_slide_bounds = None
         self._hovered_track_id = None
         self._commit_target_track_id = None
+        self._clear_move_preview()
         self._move_drag_window_y = None
         self._left_press_handled = False
         self._hover_hit = None
@@ -4468,6 +4651,7 @@ class _TimelineQuickAdapter(QWidget):
         self._active_slide_bounds = None
         self._hovered_track_id = None
         self._commit_target_track_id = None
+        self._clear_move_preview()
         self._move_drag_window_y = None
         self._left_press_handled = False
         self._hover_hit = None
@@ -4482,7 +4666,15 @@ class _TimelineQuickAdapter(QWidget):
 
     def _set_pointer_visual(self) -> None:
         view = self._quick_view
-        root = None if view is None else view.rootObject()
+        root = None
+        if view is not None:
+            try:
+                root = view.rootObject()
+            except RuntimeError:
+                # The renderer can be torn down (for example a queued drag
+                # release landing after the window is disposed) while the
+                # adapter still holds the view wrapper.
+                root = None
         bounds = self._active_move_bounds
         state = self._pointer_state
         if root is not None:
@@ -7262,6 +7454,7 @@ class _TimelineQuickAdapter(QWidget):
         self._active_trim_bounds = None
         self._hovered_track_id = None
         self._commit_target_track_id = None
+        self._clear_move_preview()
         self._move_drag_window_y = None
         self._media_drop_reveal = None
         self._rejection_visual = None
@@ -8098,6 +8291,7 @@ def _qml_card_visual(card: _TimelineRenderCard) -> dict[str, object]:
         "themeToken": card.theme_token,
         "muted": card.muted,
         "role": card.role,
+        "hasAudio": card.has_audio,
         "layerZ": card.z_order,
     }
 

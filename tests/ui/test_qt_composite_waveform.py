@@ -323,12 +323,14 @@ def test_video_card_draws_one_band_lane_per_audio_element(
         assert layer is not None
         assert int(layer.property("laneCount")) == 2
         assert bool(layer.property("fullLayout")) is False
-        assert float(layer.property("waveRegionHeight")) == pytest.approx(22.0)
-        assert float(layer.property("waveRegionY")) == pytest.approx(42.0)
+        # clip-av sits on the main Media Track, so the lane is 80px tall and
+        # the filmstrip keeps the upper 65% (52px), leaving a 28px wave band.
+        assert float(layer.property("waveRegionHeight")) == pytest.approx(28.0)
+        assert float(layer.property("waveRegionY")) == pytest.approx(52.0)
 
         # The filmstrip keeps only the upper 65% of the card.
         assert float(card_item.property("filmstripRegionHeight")) == pytest.approx(
-            42.0
+            52.0
         )
 
         # Every Element is a distinct lane; there is still exactly one card.
@@ -371,11 +373,13 @@ def test_audio_only_card_uses_the_whole_card_for_all_lanes(
         assert layer is not None
         assert int(layer.property("laneCount")) == 2
         assert bool(layer.property("fullLayout")) is True
-        assert float(layer.property("waveRegionHeight")) == pytest.approx(64.0)
+        # An audio-only secondary Media Track is 56px tall and uses the whole
+        # card for every lane.
+        assert float(layer.property("waveRegionHeight")) == pytest.approx(56.0)
         assert float(layer.property("waveRegionY")) == pytest.approx(0.0)
         # Audio-only cards keep the full height for the filmstrip region too.
         assert float(card_item.property("filmstripRegionHeight")) == pytest.approx(
-            64.0
+            56.0
         )
     finally:
         adapter._close_renderer()

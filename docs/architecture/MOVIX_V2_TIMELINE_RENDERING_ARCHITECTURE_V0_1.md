@@ -655,22 +655,28 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
 主轨道与首版磁性剪辑不新增 renderer、第二投影 owner 或 Qt 侧领域算法：
 
 - `TimelineViewModel.main_video_track_id` 由 `movix.app.TimelineEditCoordinator.build_view_model()` 从
-  `Sequence.main_video_track_id` 传入；`_TimelineRenderProjection` 在 immutable `_TimelineRenderTrack` 上投影
+  `Sequence.main_media_track_id` 传入；`_TimelineRenderProjection` 在 immutable `_TimelineRenderTrack` 上投影
   `is_main_track`，Qt adapter 只把它转成 QML 的 `isMainTrack` 布尔。
-- 轨头 `MAIN` 标识与磁性按钮只消费该投影与 adapter session 布尔 `magneticEnabled`；QML 不读取 Project、
-  不判断主轨身份、不持久化状态。
-- 主轨磁性拖入/换序与跨轨磁性 Move 的落点边界由 app `movix.app.magnetic.magnetic_boundary` 唯一计算。adapter 通过
+- 轨头 `MAIN` 标识只消费该投影；每条 MEDIA Track 的磁性按钮消费 adapter 的 session-only 逐轨状态（`magneticDisabledTracks` opaque 映射），SUBTITLE Track 不显示。QML 不读取 Project、不判断主轨身份、不持久化状态。
+- 主轨磁性拖入/换序、跨轨磁性 Move 与逐轨磁性插入的落点边界由 app `movix.app.magnetic` 唯一计算。adapter 通过
   `set_magnetic_snap(callback)` 调用该 app 回调（不是重新实现），拖入 ghost、拖动期几何与释放后的
-  `EDIT_INSERT`/`plan_magnetic_move` 使用同一 app 规则；磁性拖入的 ghost 合法性跳过碰撞检查，因为
-  内容将由既有 `InsertClipsEdit` 位移而非覆盖。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
-  有效目标为主轨时 ghost 吸附最近主轨边界（换序/移入），移出主轨时只压缩主轨下游及其 linked companion，目标轨和其它轨不因 `sync_locked` 参与源压缩；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙 `magnetic_move_out_bounds` 钳制，精确时间重叠时结构化拒绝；
+  `EDIT_INSERT`/`plan_magnetic_move` 使用同一 app 规则；目标 MEDIA Track 磁性开启且非空时 ghost 吸附其最近边界，空轨保持精确 pointer 时间。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
+  同一磁性轨内 Move 压缩源区间后按边界重插，副轨移入另一磁性轨时源留 gap、目标后续右移，从主轨移出时只压缩主轨下游及其 linked companion；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙钳制，精确时间重叠时结构化拒绝；
   释放统一经 `plan_magnetic_move` 的 final-state batch 与既有 `MoveClipsEdit` 单事务提交，adapter
   不重算位移集合、不静默回退普通精确 move。
+- 拖动期磁性插入预演：adapter 从同一个 app candidate 的 `MoveClipsEdit` 直接派生被推动 Clip 的 presentation-only 几何（`magnetic_push` overlay），不复制碰撞/边界/位移算法；主轨拖离时只预演目标轨位移，不预演源主轨压缩（两阶段反馈例外）。ghost 与预演在 release 后与提交逐值一致；Esc/离开轨道/stale/失败清除全部预演且零副作用。QML 只对 `magnetic_push` 用 160ms OutCubic 表达因果，拖动 ghost 直接跟随 pointer。
 - 磁性 Delete/Trim 不在 adapter 生成第二算法：Delete 由 app `_timeline_edit_request` 构造
   `plan_magnetic_delete` 请求，端部 Trim 由 app drag binding 路由到既有 ripple 编辑。
 - 所有边界仍使用精确 `Time`/`FrameRate`/`TimeRange`；cancelled/stale/切标签/renderer failure 清除 ghost 且零副作用。
 - 自动证据见 `tests/ui/test_qt_main_track_magnetic_semantic.py` 与 `tests/app/test_magnetic_main_track.py`；
   正式 Windows 物理 GUI 验收 `DEFERRED`。
+
+### 11.1 Track 视觉层级与卡片资源布局
+
+- 每个 Track 的显示高度由纯 Python ViewModel/render projection 按 `TrackKind` 与内容推导，QML 不读取 Core、不自行扫描 Element：以调用方标准轨高（默认 64 logical px）为基准，主 MEDIA Track `+16`、含 Video Element 的副 MEDIA Track `+0`、audio-only 或空的副 MEDIA Track `-8`、SUBTITLE Track `-16`。基准 64 时得到 80/64/56/48。
+- 推导结果同时驱动每轨 `y`、`content_height`、卡片几何、轨头、ghost、预演与命中区域，因此 Track 内容变化（例如 Detach 掉最后一个 Audio Element）导致层级变化时重新投影完整一致，不出现卡片与命中错位。不新增 Project/schema/history 字段。
+- 卡片资源布局：含 Video Element 且有 Audio Element 的卡保持上部约 65% filmstrip、下部 35% 音频区；video-only（含 video + subtitle）或 audio-only 卡使用整卡高度。投影在 immutable card 上输出 `has_audio`，QML 只据此选择区域，不扫描 Element。
+- 波形幅度保持真实归一化 `min`/`max`，不做每 Clip 或每 lane 峰值归一化；满幅信号在垂直方向使用几乎全部 lane 高度（仅保留 1–2px 边界），低电平仍如实显示较低。规则由 [Timeline Waveform Sampling](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) 拥有。
 
 ## 12. 复合 Clip / Element 的单卡投影与分离菜单（`OPEN-087`，技术契约已收口）
 

@@ -74,7 +74,11 @@ from movix.ui import (
 )
 from movix.ui.viewmodel import TimelineViewModel
 
-from .magnetic import MagneticPlanRejection, plan_magnetic_move
+from .magnetic import (
+    MagneticPlanCode,
+    MagneticPlanRejection,
+    plan_magnetic_move,
+)
 from .project_session import ProjectSession, ProjectSessionObservation
 from .target_patch import MediaDropNewTrack
 
@@ -365,6 +369,7 @@ class TimelineEditCoordinator:
         new_start: Time,
         expected: ProjectEditVersion,
         magnetic_main_track_id: EntityId | None = None,
+        magnetic_track_ids: frozenset[EntityId] | None = None,
     ) -> _TimelineBatchMoveCandidate | None:
         """Evaluate one exact release candidate on the hovered Track.
 
@@ -389,6 +394,7 @@ class TimelineEditCoordinator:
             target_track_id=target_track_id,
             new_start=new_start,
             magnetic_main_track_id=magnetic_main_track_id,
+            magnetic_track_ids=magnetic_track_ids,
         )
     def _composite_batch_move_plan_at(
         self,
@@ -463,6 +469,7 @@ class TimelineEditCoordinator:
         target_track_id: EntityId | None,
         new_start: Time,
         magnetic_main_track_id: EntityId | None = None,
+        magnetic_track_ids: frozenset[EntityId] | None = None,
     ) -> _TimelineBatchMoveCandidate | None:
         """Evaluate one exact composite release candidate on the hovered Track.
 
@@ -502,13 +509,26 @@ class TimelineEditCoordinator:
             return _TimelineBatchMoveCandidate(None, "track_locked")
         if new_start < Time.zero():
             return _TimelineBatchMoveCandidate(None, "invalid_time")
-        if magnetic_main_track_id is not None and (
-            plan.primary_track_id == magnetic_main_track_id
-            or effective_target == magnetic_main_track_id
+        resolved_magnetic_track_ids = (
+            magnetic_track_ids
+            if magnetic_track_ids is not None
+            else (
+                frozenset()
+                if magnetic_main_track_id is None
+                else frozenset({magnetic_main_track_id})
+            )
+        )
+        if resolved_magnetic_track_ids or (
+            magnetic_main_track_id is not None
+            and (
+                plan.primary_track_id == magnetic_main_track_id
+                or effective_target == magnetic_main_track_id
+            )
         ):
             magnetic = plan_magnetic_move(
                 timeline=timeline,
                 main_track_id=magnetic_main_track_id,
+                magnetic_track_ids=resolved_magnetic_track_ids,
                 primary_clip_id=plan.primary_clip_id,
                 selected_clip_ids=tuple(
                     member.clip_id for member in plan.members
@@ -517,18 +537,25 @@ class TimelineEditCoordinator:
                 at=new_start,
             )
             if isinstance(magnetic, MagneticPlanRejection):
-                return _TimelineBatchMoveCandidate(None, magnetic.code.value)
-            operation = tuple(
-                entry
-                for entry in magnetic
-                if isinstance(entry, MoveClipsEdit)
-            )
-            if not operation:
-                return _TimelineBatchMoveCandidate(None, None)
-            return _TimelineBatchMoveCandidate(
-                operation=operation[0],
-                blocker=_composite_move_blocker(timeline, operation[0]),
-            )
+                if magnetic.code is MagneticPlanCode.MOVE_NOT_MAGNETIC:
+                    # The target Track is not magnetic: fall back to the plain
+                    # exact Move below so a collision is a structured refusal
+                    # instead of an automatic gap search.
+                    pass
+                else:
+                    return _TimelineBatchMoveCandidate(None, magnetic.code.value)
+            else:
+                operation = tuple(
+                    entry
+                    for entry in magnetic
+                    if isinstance(entry, MoveClipsEdit)
+                )
+                if not operation:
+                    return _TimelineBatchMoveCandidate(None, None)
+                return _TimelineBatchMoveCandidate(
+                    operation=operation[0],
+                    blocker=_composite_move_blocker(timeline, operation[0]),
+                )
         operation = _batch_move_operation(
             plan,
             target_track_id=effective_target,

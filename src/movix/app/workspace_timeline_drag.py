@@ -6,6 +6,7 @@ from threading import Lock
 from movix.core import EntityId, Time
 from movix.core._timeline import Track
 from movix.app.magnetic import (
+    MagneticPlanCode,
     MagneticPlanRejection,
     plan_magnetic_move,
 )
@@ -144,6 +145,7 @@ class _WorkspaceTimelineDragBinding:
             new_start=new_start,
             expected=self._correlation.editing_version,
             magnetic_main_track_id=self._main_media_track_id(),
+            magnetic_track_ids=self._correlation.magnetic_track_ids,
         )
 
     def cancel(self) -> _WorkspaceTimelineDragResult:
@@ -309,8 +311,6 @@ class _WorkspaceTimelineDragBinding:
 
     def _main_media_track_id(self) -> EntityId | None:
         correlation = self._correlation
-        if not correlation.magnetic_enabled:
-            return None
         if correlation.main_media_track_id is None:
             return None
         observation = self._coordinator.observe()
@@ -343,7 +343,8 @@ class _WorkspaceTimelineDragBinding:
         """
 
         main_track_id = self._main_media_track_id()
-        if main_track_id is None:
+        magnetic_track_ids = self._correlation.magnetic_track_ids
+        if main_track_id is None and not magnetic_track_ids:
             return None
         observation = self._coordinator.observe()
         if observation.project is None:
@@ -357,6 +358,7 @@ class _WorkspaceTimelineDragBinding:
         if (
             primary_track_id != main_track_id
             and target_track_id != main_track_id
+            and target_track_id not in magnetic_track_ids
         ):
             return None
         observation = self._coordinator.observe()
@@ -365,12 +367,18 @@ class _WorkspaceTimelineDragBinding:
         plan = plan_magnetic_move(
             timeline=observation.project.timeline,
             main_track_id=main_track_id,
+            magnetic_track_ids=magnetic_track_ids,
             primary_clip_id=intent.clip_id,
             selected_clip_ids=self._correlation.selected_clip_ids,
             target_track_id=intent.target_track_id,
             at=intent.new_start,
         )
         if isinstance(plan, MagneticPlanRejection):
+            if plan.code is MagneticPlanCode.MOVE_NOT_MAGNETIC:
+                # The target Track is not magnetic: keep the plain exact Move
+                # so a collision is a structured refusal, not an automatic gap
+                # search.
+                return None
             # ``TE-REQ-107``: an unsupported magnetic combination is a
             # structured refusal, not an exception. The typed magnetic reason
             # rides on ``cause_code`` so the existing drag rejection feedback

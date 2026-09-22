@@ -556,6 +556,7 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 | `TE-SC-042` 副轨显式创建与放置边界 | 通过轨头菜单显式创建第二 Video/Audio 轨 → 从 Media Panel 将兼容素材拖到指定副轨 → 在副轨之间上下切换 → 拖到轨道外新建区域 | 已有副轨保持精确目标放置；新建区域按 §22 创建副轨，不把已有轨道内的 gap 当作建轨请求；副轨独立磁性开关、字幕轨新增入口与依附模型不出现伪入口 | `TE-REQ-016`、`TE-REQ-019`、`TE-REQ-021A`、`TE-REQ-114`–`TE-REQ-119` |
 | `TE-SC-049` 跨轨 Move 三态与源轨清理 | V2/V3/V4 均有 Clip，从 V2 拖一个 Clip 视觉连续经过 V3 到 V4，在合法 V4 松手；V3 改为与落点碰撞后重复；V3 为空时松手到 V3；V2 仍有其他 Clip 时移出一个；保持一个原本为空且未参与的轨道；Undo/Redo | 按住时 primary card 连续跟随鼠标 X/Y，经过 V3 时视觉真实经过；hovered lane 为 V3（碰撞/不兼容/locked）时显示既有 rejection 且 commit candidate 为空，release 整体拒绝回到原位、零副作用、不改投 V4；合法 V4 松手一次精确/磁性 move；跨轨移出后变空的 V2 在同一事务、同一 history 内删除，仍有 Clip 的 V2、目标轨与原本为空的未参与轨保留；Undo 恢复精确轨道 identity/顺序/主轨身份/Clip 原位置，Redo 再次移动与清理；linked、多选、main-track、locked、selection 与 Save/Reopen 回归保持 | `TE-REQ-056`、`TE-REQ-104`、`TE-REQ-107`、`TE-REQ-124` |
 | `TE-SC-050` 新建第 5 轨的纵向 reveal | 正好 4 条轨道填满 Timeline body 且无垂直滚动条 → Media Panel 拖入素材保持在画布底边触发自动滚动 → 松手一次 atom 建第 5 轨并落卡 → Undo/Redo；Esc 取消；移回第 4 轨松手 | release 后纵向视口不按旧 4 轨高度钳回顶部；成功提交并接受含第 5 轨的新 envelope 后才按新 `content_height` 钳制并确保第 5 轨及 Clip 可见；横向位置不回零、zoom/playhead/selection 不变；Undo 回到 4 轨安全钳制为 0，Redo 后第 5 轨仍可到达；Esc/拒绝/失焦/revoke 撤销新建带并按原内容安全钳制，零 Project/history 副作用 | `TE-REQ-115`–`TE-REQ-119` |
+| `TE-SC-053` 逐轨磁性插入与两阶段反馈 | V1（主轨）`A[0,3) B[3,7) C[7,9)`，V2 磁性开启含 `X1[7,9)` → 把 A 拖入 V2 的 `t=7s`，观察拖动期 ghost 与 X1 右移预演；再把 A 拖回主轨；对 V2 关闭磁性后拖入碰撞位置；再从主轨拖出并在 release 前观察源轨 | 目标轨磁性开启时 A 按最近边界 `7` 插入，X1 右移 2，拖动期即显示 X1 的 presentation-only 右移预览；release 后一次 transaction/一个 history entry，预览与提交几何逐值一致；主轨拖离时拖动期源主轨保持原布局、不显示压缩预演，目标轨仍显示插入与让位，release 后同一事务压缩主轨源区间；目标轨磁性关闭时精确落点，碰撞结构化拒绝且零副作用；Esc/离开轨道/stale 撤销全部预览且零 Project/history/dirty/revision 副作用；逐轨开关互不影响、不 dirty，Save/Reopen 恢复默认开启 | `TE-REQ-099`–`TE-REQ-100`、`TE-REQ-104A`、`TE-REQ-104B`、`TE-REQ-107` |
 
 ## 19. 当前来源冲突与产品缺口
 
@@ -593,7 +594,7 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 用户在战略确认中锁定方案 A：第一代提供一个明确的视频主轨道身份与可关闭的磁性剪辑行为，让导入视频后容易顺序组织成故事线，同时保留其他轨道的自由编辑能力。本节新增 `TE-REQ-095`–`TE-REQ-112` 与 `TE-SC-033`–`TE-SC-036`，并在 21.6 显式 supersede 受影响条款。
 
-**首版范围**：主视频轨身份；每标签磁性开关；主轨拖入/Delete/换序/Trim 的磁性整理；主轨标识与开关呈现。**明确非目标**：主音频轨；B-roll/字幕/配音的依附、连接或 group 模型；副轨独立磁性排列开关；跨标签拖放；多选非连续磁性批量操作；把 Insert 的单一增量规则套用到所有操作；用磁性识别素材“属于哪个主轨 Clip”。
+**首版范围**：主视频轨身份；每条 MEDIA Track 的独立 session-only 磁性开关；主轨拖入/Delete/换序/Trim 的磁性整理；逐轨磁性插入与拖动期让位预演；主轨标识与逐轨开关呈现。**明确非目标**：主音频轨；B-roll/字幕/配音的依附、连接或 group 模型；跨标签拖放；多选非连续磁性批量操作；把 Insert 的单一增量规则套用到所有操作；用磁性识别素材“属于哪个主轨 Clip”。
 
 | 选项 | 行为 | 差异 | 架构影响 |
 | --- | --- | --- | --- |
@@ -610,8 +611,8 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 ### 21.3 磁性开关与会话状态
 
-- `TE-REQ-099`：磁性开关是每标签 session-only 状态，默认开启；不进入 Project JSON、history、dirty 或 revision。切标签保留，关闭重开恢复默认。它与 Snap（`TE-REQ-061`）是两个独立控制：Snap 对齐边缘，磁性整理编辑后的内容；两者状态、名称与行为不混用。
-- `TE-REQ-100`：磁性只在存在主视频轨且开关开启时对主视频轨内容编辑生效。普通副轨、字幕轨与音频轨不因磁性开关改变已有行为；它们是否参与时间位移继续由各自 `sync_locked`（`TE-REQ-020`、`TE-REQ-053`）决定。副轨首版不新增独立磁性排列开关。
+- `TE-REQ-099`：每条 MEDIA Track 拥有独立的磁性开关，属于每标签 session-only 状态，默认开启；不进入 Project JSON、history、dirty 或 revision。切标签保留，关闭重开恢复默认。它与 Snap（`TE-REQ-061`）是两个独立控制：Snap 对齐边缘，磁性整理编辑后的内容；两者状态、名称与行为不混用。SUBTITLE Track 不显示也不消费该开关。
+- `TE-REQ-100`：磁性按目标 Track 独立生效。开关开启且该 MEDIA Track 有内容时，进入该 Track 的 Move 解析为最近边界插入并让该 Track 起点不早于插入边界的项右移；同一 Track 内 Move 压缩源区间后按边界重新插入。开关关闭时按 `TE-REQ-056` 精确 Move，碰撞结构化拒绝，不自动寻找空位。主视频轨仍保留 `TE-REQ-101`–`TE-REQ-105` 的主轨规则；副轨不再只是被动参与，而是拥有各自的磁性插入。字幕轨不参与磁性位移，其参与仍只由 `sync_locked` 决定。
 
 ### 21.4 精确规则
 
@@ -623,10 +624,12 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
   - **跨轨移出主轨**（源在主轨、目标为其他同类轨）：源区间只在主轨内按 `TE-REQ-103` 压缩；主轨中起点不早于源区间 end 的后续 Clip 左移，且这些 Clip 的 linked companion 同步左移。被移动的 Clip 集按 pointer 精确帧时间放到目标轨，pointer primary 换到目标轨；被移动 linked pair 的 Audio companion 按目标 Video 轨的显式持久配对（§25）移到其配对音频轨，两成员共享同一精确时间增量。目标 Video 轨没有显式配对时 companion 保持当前 Audio Track，不按序号、名称、相邻位置、`AVClipLink` 或历史顺序猜测，不拒绝、不另建轨。目标轨、其它 Video/Audio/字幕轨及其内容都保持绝对时间，不因 `sync_locked=True` 参与本次压缩；被移动集合从位移集合中排除，任一参与项只位移一次。拖动 ghost 连续跟随 pointer 精确时间（不因目标轨单空隙硬停），release 与提交使用同一 final-state 磁性计划与 Core collision owner；精确时间重叠或无法合法完成时整体结构化拒绝，不自动改投最近空隙或相邻轨。
   - **跨轨移入主轨**（源在非主轨、目标为主轨）：目标边界按 `TE-REQ-102` 取落点最近的主轨边界；被移动的 Clip 集按该边界插入，只将主轨起点不早于该边界的项及这些项的 linked companion 右移插入跨度。源副轨及其它轨的无关内容保持绝对时间，不因 `sync_locked=True` 参与本次位移；源轨不压缩，按其精确 move 留下 gap。被拖 linked pair 仍按同一增量移动；companion 目标是主视频轨的显式持久配对（§25），未配对时保持原轨；其 final-state collision 不得以移动无关内容绕过。
   - 磁性关闭、或源与目标都在非主轨时，按 `TE-REQ-056` 精确 move，无 ripple。跨轨磁性 Move 的坐标基准、求值顺序、linked companion、selection 边界、Snap 优先级与 gap 保留细则见 21.7。
+- `TE-REQ-104A`（逐轨磁性插入与拖动期预演，2026-09-30 用户决定）：启用磁性的目标 MEDIA Track 在 pointer 进入其两个 Clip 之间、或进入某 Clip 前/后半部且意图可解析为相邻插入边界时，解析为磁性插入：dragged Clip/selection 占据预览槽位，目标轨插入边界及其后的 Clip 在拖动期显示右移后的 presentation-only 预览；释放成功后用同一个 final-state 计划在单次手势、单个 `ProjectSession` transaction、单个 history entry 内原子提交，预览不修改 Project/history/dirty/revision。同一磁性轨内 Move 压缩原位置并在目标边界重新插入形成换序；从副轨移入另一条磁性轨时源副轨留下 gap、目标轨后续 Clip 右移；移入主轨继续复用 `TE-REQ-104` 主轨规则；目标轨磁性关闭时保持 `TE-REQ-056` 精确 Move，碰撞结构化拒绝。
+- `TE-REQ-104B`（主轨拖离的两阶段反馈例外，2026-09-30 用户决定）：从主轨拖离时，拖动尚未提交期间源主轨保持原布局和空位，不显示源轨压缩预演；目标轨若磁性开启，仍显示目标插入与后续内容让位预演。释放成功后在同一事务内压缩主轨源区间并完成目标插入。该例外只影响拖动期反馈，不改变最终提交的原子性与几何一致性；文档与 UI 不得宣称源轨拖动预览与提交完全一致。
 - `TE-REQ-105`（主轨 Trim）：磁性开启时，主轨 Clip 的 end 边缘 trim 使参与轨上起点不早于该 Clip 原 end 的项同步位移同一精确增量；start 边缘 trim 采用既有 ripple start 语义：左边缘既能够向右缩短，也能够在 source handle 允许范围内向左恢复，覆盖同一次手势往返以及松手后再次拖动恢复；首个 Clip 位于 Timeline 0 时同样可恢复，不得将有效恢复误当成工程负时间而拒绝。最小时长、source handle、collision 与 locked 边界不变。`Ctrl`+边缘的显式 ripple/roll（`TE-REQ-057`）保持独立，显式高级 trim 不再额外叠加磁性位移。磁性关闭时按 `TE-REQ-057` 精确 trim。
 - `TE-REQ-106`（与显式编辑的关系）：显式 Insert（`TE-REQ-053`）与 Source/Record 三点四点编辑的 ripple 语义不因磁性关闭而改变；Overwrite 不位移、不受磁性影响。一次用户操作只执行一次位移规则，不得把磁性位移与既有 ripple 位移重复执行。
 - `TE-REQ-107`（原子性与拒绝）：每个磁性操作是一个 `ProjectSession` 事务、一个 history entry；任一参与 Clip/Track 的 locked、link 完整性、source handle、collision、越界或 stale 导致整个操作结构化拒绝，Project/history/revision/dirty/selection/playhead 零副作用。linked A/V 任一成员失败即整体失败。不支持的组合（非连续多选、混合轨多选、非主轨成员混入磁性 Delete/换序）明确拒绝，不部分提交。
-- `TE-REQ-108`（呈现与入口）：主轨道轨头必须有明确“主轨”标识；磁性开关位于主轨轨头区域、开启时高亮、hover 说明用途，且不与名称、`⋮` 菜单、lock/mute/solo 等控件重叠。`⋮` 菜单提供“设为主轨道”与“取消主轨道”。这些反馈只消费 owner 投影，不拥有第二套磁性算法或 Project。
+- `TE-REQ-108`（呈现与入口）：每条 MEDIA Track 的轨头必须有独立磁性开关，开启时高亮、hover 说明用途，且不与名称、`⋮` 菜单、lock/mute/solo 等控件重叠；主轨同时保留非颜色的明确“主轨”标识。SUBTITLE Track 不显示磁性开关。`⋮` 菜单提供“设为主轨道”与“取消主轨道”。这些反馈只消费 owner 投影，不拥有第二套磁性算法或 Project。
 - `TE-REQ-109`（禁止隐式修改）：打开/保存/重开工程、指定/更换/取消主轨道、开关磁性、滚动/缩放/选择/hover、显示预览与 ghost 都不移动、不删除、不合并既有内容或 gap。只有用户明确提交的编辑才改变内容。
 - `TE-REQ-110`（音频）：独立音频工程与纯音频 Project 不因本能力自动获得主轨道；主音频轨不作（`FRONTIER`）。linked 音画保持原子。
 - `TE-REQ-111`（标签与 stale）：命令只作用发起标签；切换标签后旧 ghost、旧 intent 或迟到结果不得提交给另一标签。

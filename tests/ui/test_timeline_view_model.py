@@ -39,18 +39,36 @@ class TimelineViewModelContractTests(TestCase):
             ruler_height=24,
         )
 
+        # Stable visual hierarchy (offsets from the 40px baseline): empty
+        # secondary Media tracks are shorter, an audio-only secondary Media
+        # track shares that height, and Subtitle is the shortest lane. Y is the
+        # cumulative sum of each lane's own height plus the ruler and gaps.
         self.assertEqual(
             [(track.id, track.index, track.y, track.height) for track in view_model.tracks],
             [
-                ("track-v1", 0, Fraction(24, 1), 40),
-                ("track-a1", 1, Fraction(72, 1), 40),
-                ("track-s1", 2, Fraction(120, 1), 40),
+                ("track-v1", 0, Fraction(24, 1), 32),
+                ("track-a1", 1, Fraction(64, 1), 32),
+                ("track-s1", 2, Fraction(104, 1), 24),
             ],
         )
         self.assertEqual(
             [track.kind for track in view_model.tracks],
             [TrackKind.MEDIA, TrackKind.MEDIA, TrackKind.SUBTITLE],
         )
+        self.assertEqual(view_model.content_height, Fraction(128, 1))
+
+    def test_main_media_track_is_the_tallest_lane(self) -> None:
+        scenario = make_scenario()
+        view_model = TimelineViewModel.from_timeline(
+            scenario.editor.timeline,
+            edit_rate=scenario.project.sequence.program_settings.edit_rate,
+            track_height=64,
+            main_media_track_id=scenario.video_track.id,
+        )
+        by_id = {track.id: track for track in view_model.tracks}
+        self.assertEqual(by_id[scenario.video_track.id].height, 80)
+        self.assertEqual(by_id[scenario.audio_track.id].height, 56)
+        self.assertEqual(by_id[scenario.subtitle_track.id].height, 48)
 
     def test_clip_rectangles_are_derived_from_timeline_ranges(self) -> None:
         scenario = make_scenario()

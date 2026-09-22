@@ -367,7 +367,9 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
 
         assert _session(window).observe().project.sequence.main_media_track_id is None
         assert timeline.main_badge_visible(0) is False
-        assert timeline.magnetic_button_visible(0) is False
+        # Every MEDIA Track carries its own magnetic switch, independent of the
+        # main identity, so V1 shows it before a main Track is designated.
+        assert timeline.magnetic_button_visible(0) is True
 
         timeline.set_main_track(0)
         workspace.wait_for(
@@ -380,7 +382,7 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
         )
         assert timeline.main_badge_text(0) in {"MAIN", "主轨"}
         assert timeline.magnetic_button_visible(0) is True
-        assert timeline.magnetic_button_visible(1) is False
+        assert timeline.magnetic_button_visible(1) is True
         assert timeline.magnetic_enabled() is True
 
         timeline.click_undo()
@@ -815,7 +817,7 @@ def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
         _dispose(window, qt_application)
 
 
-def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
+def test_semantic_magnetic_move_out_inserts_and_pushes_target(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -829,11 +831,10 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
         session = _session(window)
         pixels_per_second = timeline.pixels_per_second()
 
-        # ``TE-REQ-056`` free drag visual: dragging past the compacted gap
-        # keeps the overlay at the exact pointer time instead of hard-stopping
-        # at [0,1]. The final-state magnetic plan decides at release, so the
-        # overlapping candidate is a structured rejection with zero side
-        # effects rather than a silent snap to the nearest boundary.
+        # V2 is a magnetic MEDIA Track by default. Dragging clip-a off the main
+        # Track and into V2 resolves to the nearest V2 boundary (7s), previews
+        # the displaced overlay, and commits the single final-state plan: the
+        # main source compacts and V2's later Clip shifts right by the run.
         _begin_body_move(
             workspace,
             timeline,
@@ -842,46 +843,24 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
             dx=7 * pixels_per_second,
         )
         clip_key = timeline.card_key_for_clip("clip-a")
-        ghost = next(
-            item
-            for item in timeline.drag_overlay_geometries()
-            if item[0] == clip_key
-        )
-        base_x = timeline.rendered_card_geometry(clip_key)["x"]
-        assert abs(ghost[1] - (base_x + 7 * pixels_per_second)) <= 1
-        assert timeline.root._commit_target_track_id is None
-        assert timeline.root._rejection_visual is not None
-        assert timeline.root._rejection_visual["code"] == "clip_overlap"
-        timeline.release_drag_pointer()
-        workspace.wait_for(
-            lambda: timeline.root.has_active_drag is False,
-            description="rejected magnetic move-out to finish",
-        )
-        assert _starts(window, "track-v2").get("clip-a") is None
-        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
-        assert _starts(window, "track-v1").get("clip-a") == _seconds(0)
-        assert _starts(window, "track-v1").get("clip-b") == _seconds(3)
-        assert _starts(window, "track-v1").get("clip-c") == _seconds(7)
-        assert session.observe().editing.history.entry_count == 0
-
-        # A legal exact pointer time in the same lane commits the single
-        # final-state magnetic plan and its one history entry.
-        _begin_body_move(
-            workspace,
-            timeline,
-            "clip-a",
-            target_index=timeline.track_index("track-v2"),
-            dx=pixels_per_second,
-        )
+        overlay_key = timeline.card_key_for_clip("overlay-downstream")
+        ghost = {
+            key: x for key, x, _width in timeline.drag_overlay_geometries()
+        }
+        assert abs(ghost[clip_key] - 7 * pixels_per_second) <= 1
+        # Presentation-only preview: the pushed Clip already shows its final
+        # target-Track position before release.
+        assert abs(ghost[overlay_key] - 10 * pixels_per_second) <= 1
         assert timeline.root._commit_target_track_id == "track-v2"
+        assert timeline.root._rejection_visual is None
         timeline.release_drag_pointer()
         workspace.wait_for(
-            lambda: _starts(window, "track-v2").get("clip-a") == _seconds(1),
-            description="clip-a lands on the legal V2 time",
+            lambda: _starts(window, "track-v2").get("clip-a") == _seconds(7),
+            description="clip-a inserts at the V2 boundary",
             observe=lambda: _starts(window, "track-v2"),
             timeout_ms=15_000,
         )
-        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
+        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(10)
         assert _starts(window, "track-v1").get("clip-b") == _seconds(0)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(4)
         assert session.observe().editing.history.entry_count == 1
@@ -899,8 +878,8 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
             item.id: item.timeline_range.start
             for item in persisted.timeline.get_track("track-v2").items
         }
-        assert persisted_v2["clip-a"] == _seconds(1)
-        assert persisted_v2["overlay-downstream"] == _seconds(7)
+        assert persisted_v2["clip-a"] == _seconds(7)
+        assert persisted_v2["overlay-downstream"] == _seconds(10)
 
         timeline.click_undo()
         workspace.wait_for(
@@ -991,7 +970,9 @@ def test_semantic_magnetic_move_out_clip_keeps_elements(
             "linked-video",
             target_index=timeline.track_index("track-v2"),
         )
-        assert len(timeline.drag_overlay_visual_keys()) == 1
+        # One dragged ghost plus a presentation-only preview of every V2 Clip
+        # the magnetic insert displaces (overlay-downstream and secondary-video).
+        assert len(timeline.drag_overlay_visual_keys()) == 3
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _starts(window, "track-v2").get("linked-video")
@@ -1001,8 +982,9 @@ def test_semantic_magnetic_move_out_clip_keeps_elements(
             timeout_ms=15_000,
         )
         # ADR-0008: the whole composite Clip (Video + Audio Elements) moves as
-        # one card; unrelated V2 content keeps its time.
-        assert _starts(window, "track-v2").get("secondary-video") == _seconds(20)
+        # one card; V2's magnetic insert pushes its later content right.
+        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(9)
+        assert _starts(window, "track-v2").get("secondary-video") == _seconds(22)
         assert _starts(window, "track-v1").get("clip-b") == _seconds(1)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(5)
         project = session.observe().project
@@ -1072,7 +1054,7 @@ def test_semantic_magnetic_linked_pair_round_trip_restores_main_pair(
             timeout_ms=15_000,
         )
         assert _starts(window, "track-v1").get("main-tail-video") == _seconds(3)
-        assert _starts(window, "track-v2").get("secondary-video") == _seconds(20)
+        assert _starts(window, "track-v2").get("secondary-video") == _seconds(22)
         assert session.observe().editing.history.entry_count == 2
     finally:
         _dispose(window, qt_application)
@@ -1171,11 +1153,25 @@ def test_semantic_magnetic_off_cross_track_stays_exact(
         workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
 
+        # Turn magnetic off on both the source main Track and the target V2 so
+        # the gesture is a plain exact Move: no source compaction, no target
+        # insert/push, and a collision would be a structured refusal.
         timeline.toggle_magnetic(0)
         workspace.wait_for(
             lambda: timeline.magnetic_enabled() is False,
-            description="magnetic toggle turns off",
+            description="main-track magnetic toggle turns off",
             observe=timeline.magnetic_enabled,
+        )
+        timeline.toggle_magnetic(timeline.track_index("track-v2"))
+        workspace.wait_for(
+            lambda: timeline.magnetic_button_active(
+                timeline.track_index("track-v2")
+            )
+            is False,
+            description="V2 magnetic toggle turns off",
+            observe=lambda: timeline.magnetic_button_active(
+                timeline.track_index("track-v2")
+            ),
         )
         _begin_body_move(
             workspace,
@@ -1607,5 +1603,259 @@ def test_semantic_second_drag_after_success_clears_feedback_and_undo_redo(
             observe=lambda: _starts(window, "track-v3"),
         )
         assert session.observe().editing.history.cursor == 2
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_per_track_magnetic_toggles_are_independent(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+        v1_index = timeline.track_index("track-v1")
+        v2_index = timeline.track_index("track-v2")
+        revision = session.observe().state.project_revision
+        entries = session.observe().editing.history.entry_count
+
+        assert timeline.magnetic_button_active(v1_index) is True
+        assert timeline.magnetic_button_active(v2_index) is True
+        timeline.toggle_magnetic(v2_index)
+        workspace.wait_for(
+            lambda: timeline.magnetic_button_active(v2_index) is False,
+            description="V2 magnetic switch turns off",
+            observe=lambda: timeline.magnetic_button_active(v2_index),
+        )
+        # The main Track's switch is independent and untouched.
+        assert timeline.magnetic_button_active(v1_index) is True
+        assert timeline.magnetic_enabled() is True
+        # Session-only: never a Project edit, dirty or revision change.
+        assert session.observe().state.project_revision == revision
+        assert session.observe().editing.history.entry_count == entries
+
+        timeline.toggle_magnetic(v2_index)
+        workspace.wait_for(
+            lambda: timeline.magnetic_button_active(v2_index) is True,
+            description="V2 magnetic switch turns back on",
+            observe=lambda: timeline.magnetic_button_active(v2_index),
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_secondary_track_magnetic_reorder(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path, secondary_pair=True)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        pixels_per_second = timeline.pixels_per_second()
+
+        # V2 owns secondary-head (3-7) and overlay-downstream (7-9). A magnetic
+        # reorder inside the secondary Track compacts the source and reinserts.
+        _begin_body_move(
+            workspace,
+            timeline,
+            "overlay-downstream",
+            target_index=timeline.track_index("track-v2"),
+            dx=-4 * pixels_per_second,
+        )
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v2").get("overlay-downstream")
+            == _seconds(3),
+            description="overlay reorders to the front of V2",
+            observe=lambda: _starts(window, "track-v2"),
+            timeout_ms=15_000,
+        )
+        assert _starts(window, "track-v2").get("secondary-head") == _seconds(5)
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_target_magnetic_off_collision_is_rejected(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+        v2_index = timeline.track_index("track-v2")
+        timeline.toggle_magnetic(v2_index)
+        workspace.wait_for(
+            lambda: timeline.magnetic_button_active(v2_index) is False,
+            description="V2 magnetic switch turns off",
+            observe=lambda: timeline.magnetic_button_active(v2_index),
+        )
+
+        # V2 magnetic off keeps a plain exact Move, so an occupied drop time is
+        # a structured collision refusal with zero side effects.
+        _begin_body_move(
+            workspace,
+            timeline,
+            "clip-a",
+            target_index=v2_index,
+            dx=7 * timeline.pixels_per_second(),
+        )
+        assert timeline.root._commit_target_track_id is None
+        assert timeline.root._rejection_visual is not None
+        assert timeline.root._rejection_visual["code"] == "clip_overlap"
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: timeline.root.has_active_drag is False,
+            description="rejected exact move finishes",
+        )
+        assert _starts(window, "track-v2").get("clip-a") is None
+        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(7)
+        assert _starts(window, "track-v1").get("clip-a") == _seconds(0)
+        assert session.observe().editing.history.entry_count == 0
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_main_drag_out_keeps_source_layout_until_commit(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+        pixels_per_second = timeline.pixels_per_second()
+
+        # Two-phase feedback exception: dragging off the main Track shows the
+        # target insert/push preview, but never a source-Track compaction
+        # preview. The source compacts only in the commit transaction.
+        _begin_body_move(
+            workspace,
+            timeline,
+            "clip-a",
+            target_index=timeline.track_index("track-v2"),
+            dx=7 * pixels_per_second,
+        )
+        overlay = timeline.root._input_envelope().drag_overlay.clips
+        modes = {item.visual_key: item.mode for item in overlay}
+        assert modes[timeline.card_key_for_clip("overlay-downstream")] == (
+            "magnetic_push"
+        )
+        assert timeline.card_key_for_clip("clip-b") not in modes
+        assert timeline.card_key_for_clip("clip-c") not in modes
+        timeline.release_drag_pointer()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v2").get("clip-a") == _seconds(7),
+            description="clip-a inserts into V2",
+            observe=lambda: _starts(window, "track-v2"),
+            timeout_ms=15_000,
+        )
+        # Only after release does the main source compact.
+        assert _starts(window, "track-v1").get("clip-b") == _seconds(0)
+        assert _starts(window, "track-v1").get("clip-c") == _seconds(4)
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_semantic_magnetic_toggle_resets_on_save_close_reopen(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A per-Track magnetic switch is session-only across Save/Close/Reopen.
+
+    Opening a multi-MEDIA-Track project and switching off one secondary Track's
+    magnetic preference must not touch Project truth, history, dirty or
+    revision. After Save, a real tab close and reopening the same file, the
+    switch is back to the default on while every other project value is
+    unchanged.
+    """
+
+    from movix.core import create_project_semantic_snapshot
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path, secondary_pair=True)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        session = _session(window)
+        v1_index = timeline.track_index("track-v1")
+        v2_index = timeline.track_index("track-v2")
+        before = session.observe()
+        before_project = create_project_semantic_snapshot(before.project)
+        before_revision = before.state.project_revision
+        before_dirty = before.state.is_dirty
+        before_entries = before.editing.history.entry_count
+        assert timeline.magnetic_button_active(v2_index) is True
+
+        # 1. Open a project with several MEDIA Tracks and switch one secondary
+        # Track's magnetic preference off through the real track-header button.
+        timeline.toggle_magnetic(v2_index)
+        workspace.wait_for(
+            lambda: timeline.magnetic_button_active(v2_index) is False,
+            description="V2 magnetic switch turns off",
+            observe=lambda: timeline.magnetic_button_active(v2_index),
+        )
+
+        # 2. The switch is session-only: Project/history/dirty/revision are
+        # untouched, and a sibling MEDIA Track keeps its own preference.
+        after = session.observe()
+        assert create_project_semantic_snapshot(after.project) == before_project
+        assert after.state.project_revision == before_revision
+        assert after.state.is_dirty is before_dirty
+        assert after.editing.history.entry_count == before_entries
+        assert timeline.magnetic_button_active(v1_index) is True
+
+        # 3. Save, then close the tab through the real close control and reopen
+        # the same project file.
+        window._actions["save"].trigger()
+        workspace.process_events()
+        saved_project = create_project_semantic_snapshot(
+            session.observe().project
+        )
+        workspace.close_tab(0)
+        workspace.process_events()
+
+        reopened = window.open_project(project_file)
+        assert reopened is not None and reopened.status.value == "committed"
+        window.show()
+        qt_application.processEvents()
+        reopened_workspace = WorkspaceDriver(
+            window, application=qt_application
+        )
+        reopened_timeline = reopened_workspace.timeline()
+        reopened_workspace.wait_for(
+            lambda: reopened_timeline.track_count() == 3,
+            description="reopened MEDIA Tracks render",
+            observe=reopened_timeline.track_count,
+        )
+        reopened_session = _session(window)
+
+        # 4. The switch is back to the default on and the Project content is
+        # identical to the saved file.
+        assert reopened_timeline.magnetic_button_active(
+            reopened_timeline.track_index("track-v2")
+        ) is True
+        assert create_project_semantic_snapshot(
+            reopened_session.observe().project
+        ) == saved_project
     finally:
         _dispose(window, qt_application)

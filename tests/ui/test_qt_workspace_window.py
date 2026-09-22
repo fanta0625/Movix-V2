@@ -5622,6 +5622,17 @@ def test_timeline_drag_overlay_release_commits_once_after_visual_clear(
     before_dirty = before.state.is_dirty
     emitted: list[MoveClipIntent] = []
     adapter.move_intent_created.connect(emitted.append)
+    # This test owns the exact Move release path, so turn off every MEDIA
+    # Track's session-only magnetic switch; magnetic insert/reorder is covered
+    # by the magnetic suites.
+    envelope = adapter._input_envelope()
+    if envelope is not None:
+        for track in envelope.snapshot.tracks:
+            if track.track_kind != "media":
+                continue
+            track_id = adapter._track_track_id(envelope, track)
+            if track_id is not None and adapter.magnetic_track_enabled(track_id):
+                adapter.set_magnetic_track_enabled(track_id, False)
     point = _timeline_card_point(runtime, "clip-v1-001")
 
     assert adapter.handle_mouse_press(point)

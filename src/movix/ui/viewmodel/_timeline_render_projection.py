@@ -61,6 +61,7 @@ _PLAYHEAD_TEMPORAL_TOKENS: Final[frozenset[str]] = frozenset(
 _DRAG_OVERLAY_MODE_TOKENS: Final[frozenset[str]] = frozenset(
     {
         "move",
+        "magnetic_push",
         "trim_start",
         "trim_end",
         "ripple_trim_start",
@@ -197,6 +198,7 @@ class _TimelineRenderClip:
     visual_key: str
     z_order: int
     muted: bool = False
+    has_audio: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +238,7 @@ class _TimelineRenderCard:
     role: str
     z_order: int
     muted: bool = False
+    has_audio: bool = False
 
     def __post_init__(self) -> None:
         _identity(self.visual_key, "card visual_key")
@@ -244,6 +247,8 @@ class _TimelineRenderCard:
         _identity(self.theme_token, "card theme_token")
         if self.role not in {"video", "audio"}:
             raise ValueError("card role is not supported")
+        if type(self.has_audio) is not bool:
+            raise TypeError("card has_audio must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -671,10 +676,16 @@ class _TimelineDragOverlay:
         if len(set(visual_keys)) != len(visual_keys):
             raise ValueError("drag overlay clips must not duplicate visual keys")
         if self.clips:
-            modes = {item.mode for item in self.clips}
             states = {item.state for item in self.clips}
             z_orders = {item.z_order for item in self.clips}
-            if len(modes) != 1 or len(states) != 1 or len(z_orders) != 1:
+            if len(states) != 1 or len(z_orders) != 1:
+                raise ValueError(
+                    "drag overlay clips must share state and z_order"
+                )
+            modes = {item.mode for item in self.clips}
+            # A magnetic move may carry presentation-only pushed-Clip previews
+            # alongside the dragged ghost; both share one state and z_order.
+            if len(modes) != 1 and modes != {"move", "magnetic_push"}:
                 raise ValueError(
                     "drag overlay clips must share mode, state, and z_order"
                 )
@@ -1802,6 +1813,7 @@ class _TimelineRenderProjection:
                     visual_key=visual_key,
                     z_order=_CLIP_Z_ORDER,
                     muted=clip.muted,
+                    has_audio=clip.has_audio,
                 )
             )
 
@@ -1816,6 +1828,7 @@ class _TimelineRenderProjection:
                 ),
                 z_order=clip.z_order,
                 muted=clip.muted,
+                has_audio=clip.has_audio,
             )
             for clip in clips
         ]

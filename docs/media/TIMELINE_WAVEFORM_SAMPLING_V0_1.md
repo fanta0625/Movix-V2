@@ -247,8 +247,10 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
 
 一个复合 Clip 始终是 **一张 Timeline 卡、一个选择/命中/拖动实体**。
 
-- 含 Video Element 的卡片：上部约 65% 为 filmstrip，底部约 35% 为固定音频区。
+- 含 Video Element **且有 Audio Element** 的卡片：上部约 65% 为 filmstrip，底部约 35% 为固定音频区。
+- 不含 Audio Element 的卡片（video-only，或 video + subtitle）：filmstrip 铺满整张卡，不保留音频区；Detach 掉全部 Audio/Subtitle Element 后立即切到全高。
 - Audio-only Clip：整张卡用于波形（`layout = full`）。
+- 波形使用真实归一化 `min`/`max`，**不做每 Clip 或每 lane 峰值归一化**；满幅信号在垂直方向使用几乎全部 lane 高度（仅保留 1–2px 边界），低电平仍如实显示较低，不伪装成满幅。
 - 多个 Audio Element 在音频区内按 `Clip.elements` 稳定顺序分层显示独立波形（`lane_index` 为 0-based 顺序）。
 - 不计算、不显示混合输出波形；不只显示第一路音频。
 - 波形层使用真实 `element_id` 与各自时间映射，但**不成为独立可点击 Timeline 卡**；不新增命中面、独立拖动把手或第二选择 owner。
