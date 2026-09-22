@@ -4821,3 +4821,236 @@ def test_qquickview_runtime_observations_use_the_injected_runtime_observer(
         adapter.close()
         _process_events(qt_application)
         runtime.close()
+
+
+def _publish_playhead(owner: object, adapter: object, playhead: object):
+    """Publish one accepted selection envelope carrying an exact playhead."""
+
+    current = adapter._accepted_render_envelope
+    assert current is not None
+    envelope = owner.publish_selection(
+        playhead=playhead,
+        tab_id=current.tab_id,
+        session_id=current.session_id,
+        runtime_id=current.runtime_id,
+        runtime_generation=current.runtime_generation,
+        tab_revision=current.tab_revision,
+        session_revision=current.session_revision,
+        project_revision=current.project_revision,
+        runtime_revision=current.runtime_revision + 1,
+        selection_correlation=current.selection_correlation,
+        selected_clip_ids=("clip-video-left",),
+        primary_clip_id="clip-video-left",
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert envelope is not None
+    assert adapter._set_render_envelope(envelope)
+    return envelope
+
+
+def _playhead_fraction(adapter: object) -> float:
+    envelope = adapter._accepted_render_envelope
+    layout = adapter._scrollbar_layout
+    inset = float(adapter._viewport_framing_inset(envelope))
+    body_left = float(TIMELINE_GUTTER_WIDTH) + inset
+    canvas = (
+        float(layout.inner_width) - float(TIMELINE_GUTTER_WIDTH) - 2 * inset
+    )
+    center = float(adapter._playhead_window_x(envelope))
+    return (center - body_left) / canvas
+
+
+def _follow_trigger_time(owner: object, adapter: object, *, fraction):
+    from movix.core import Time
+
+    envelope = adapter._accepted_render_envelope
+    layout = adapter._scrollbar_layout
+    inset = adapter._viewport_framing_inset(envelope)
+    canvas = (
+        layout.inner_width - TIMELINE_GUTTER_WIDTH - 2 * inset
+    )
+    visible = canvas / envelope.viewport.horizontal_scale
+    pps = owner.projection._pixels_per_second
+    return Time.seconds(
+        (envelope.viewport.offset_x + fraction * visible) / pps
+    )
+
+
+def _run_follow_animation(adapter: object, application: object) -> None:
+    """Pump Qt events until the smoothed follow pan settles."""
+
+    import time
+
+    deadline = time.monotonic() + 5.0
+    while adapter.playhead_follow_animating:
+        if time.monotonic() >= deadline:
+            raise AssertionError("playhead follow animation did not settle")
+        _process_events(application)
+        time.sleep(0.005)
+    _process_events(application)
+
+
+def test_playhead_follow_pan_returns_past_trigger_to_reset_fraction(
+    qt_application: object,
+) -> None:
+    owner, adapter, proposals, accept = _ready_scrollbar_adapter(qt_application)
+    try:
+        initial = adapter._accepted_render_envelope
+        assert initial is not None
+        _publish_playhead(
+            owner,
+            adapter,
+            _follow_trigger_time(owner, adapter, fraction=Fraction(4, 5)),
+        )
+        assert _playhead_fraction(adapter) > 0.75
+        adapter.arm_playhead_follow()
+        assert adapter.playhead_follow_armed is True
+        proposals.clear()
+
+        assert adapter.apply_playhead_follow() is True
+        assert adapter.playhead_follow_animating is True
+        _run_follow_animation(adapter, qt_application)
+        # The offset moves through a bounded sequence of exact proposals
+        # instead of a single jump, monotonically toward the target.
+        assert len(proposals) >= 2
+        offsets = [proposal.payload.offset_x for proposal in proposals]
+        assert offsets == sorted(offsets)
+        updated = adapter._accepted_render_envelope
+        assert updated is not None
+        # Only the horizontal offset moved: zoom, vertical offset and the
+        # navigation tail stay untouched.
+        assert updated.viewport.offset_x > initial.viewport.offset_x
+        assert updated.viewport.offset_y == initial.viewport.offset_y
+        assert (
+            updated.viewport.horizontal_scale
+            == initial.viewport.horizontal_scale
+        )
+        assert abs(_playhead_fraction(adapter) - 0.35) < 0.02
+        # A second evaluation at 35% is a no-op.
+        proposals.clear()
+        assert adapter.apply_playhead_follow() is False
+        assert proposals == []
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_playhead_follow_is_noop_below_trigger(qt_application: object) -> None:
+    owner, adapter, proposals, accept = _ready_scrollbar_adapter(qt_application)
+    try:
+        _publish_playhead(
+            owner,
+            adapter,
+            _follow_trigger_time(owner, adapter, fraction=Fraction(1, 2)),
+        )
+        assert 0.45 < _playhead_fraction(adapter) < 0.55
+        adapter.arm_playhead_follow()
+        proposals.clear()
+        assert adapter.apply_playhead_follow() is False
+        assert proposals == []
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_playhead_follow_uses_current_zoom_and_reset_fraction(
+    qt_application: object,
+) -> None:
+    owner, adapter, proposals, accept = _ready_scrollbar_adapter(qt_application)
+    try:
+        # Manual zoom leaves follow-ready, so re-arm after the accepted zoom.
+        assert adapter._propose_horizontal_scale(Fraction(2, 1))
+        assert adapter.playhead_follow_armed is False
+        _publish_playhead(
+            owner,
+            adapter,
+            _follow_trigger_time(owner, adapter, fraction=Fraction(4, 5)),
+        )
+        adapter.arm_playhead_follow()
+        proposals.clear()
+        assert adapter.apply_playhead_follow() is True
+        _run_follow_animation(adapter, qt_application)
+        assert len(proposals) >= 2
+        assert abs(_playhead_fraction(adapter) - 0.35) < 0.02
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_manual_navigation_mid_pan_stops_the_follow_animation(
+    qt_application: object,
+) -> None:
+    import time
+
+    owner, adapter, proposals, accept = _ready_scrollbar_adapter(qt_application)
+    try:
+        _publish_playhead(
+            owner,
+            adapter,
+            _follow_trigger_time(owner, adapter, fraction=Fraction(4, 5)),
+        )
+        adapter.arm_playhead_follow()
+        proposals.clear()
+        assert adapter.apply_playhead_follow() is True
+        deadline = time.monotonic() + 5.0
+        while not proposals and adapter.playhead_follow_animating:
+            assert time.monotonic() < deadline
+            _process_events(qt_application)
+            time.sleep(0.005)
+        assert proposals
+        offset_after_first = (
+            adapter._accepted_render_envelope.viewport.offset_x
+        )
+        # Manual navigation disarms and stops the remaining pan immediately.
+        adapter.disarm_playhead_follow()
+        assert adapter.playhead_follow_animating is False
+        settled = len(proposals)
+        for _ in range(20):
+            _process_events(qt_application)
+            time.sleep(0.005)
+        assert len(proposals) == settled
+        assert (
+            adapter._accepted_render_envelope.viewport.offset_x
+            == offset_after_first
+        )
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_manual_navigation_disarms_playhead_follow(qt_application: object) -> None:
+    owner, adapter, proposals, accept = _ready_scrollbar_adapter(qt_application)
+    try:
+        adapter.arm_playhead_follow()
+        assert adapter.playhead_follow_armed is True
+        assert adapter._propose_scroll(Fraction(40, 1), Fraction(0))
+        assert adapter.playhead_follow_armed is False
+        _publish_playhead(
+            owner,
+            adapter,
+            _follow_trigger_time(owner, adapter, fraction=Fraction(4, 5)),
+        )
+        proposals.clear()
+        assert adapter.apply_playhead_follow() is False
+        assert proposals == []
+    finally:
+        adapter.close()
+        _process_events(qt_application)
+
+
+def test_explicit_arm_restores_playhead_follow_ready(
+    qt_application: object,
+) -> None:
+    owner, adapter, proposals, accept = _ready_scrollbar_adapter(qt_application)
+    try:
+        assert adapter.playhead_follow_armed is False
+        adapter.arm_playhead_follow()
+        assert adapter.playhead_follow_armed is True
+        adapter.disarm_playhead_follow()
+        assert adapter.playhead_follow_armed is False
+        adapter.arm_playhead_follow()
+        assert adapter.playhead_follow_armed is True
+    finally:
+        adapter.close()
+        _process_events(qt_application)

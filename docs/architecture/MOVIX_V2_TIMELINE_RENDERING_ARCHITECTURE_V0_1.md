@@ -518,6 +518,17 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 - shell 在 drop gesture 终态调用 `finish_media_drop_reveal`：接受含新建轨的新 envelope 后清除冻结，按新 `content_height` 钳制并把新建轨滚动到可见区域；取消/拒绝/过期/失焦/revoke 仍按原内容安全钳制。冻结与 reveal 只改 adapter viewport 状态与 viewport proposal，不改 zoom、横向 offset、playhead、selection、Project 或 history。
 - overlay、rejection、placement ghost 仍为 opaque visual；QML 不持有冻结、轨道 ID 或 reveal 真相。
 
+#### 5.7f 播放头输入与 Program transport follow（`TE-REQ-035`–`TE-REQ-040`、`TE-REQ-039A`）
+
+本能力把 Timeline 标尺/播放头接入既有 Program Preview transport，不新增第二条 transport、clock、decoder 或 collision 算法：
+
+- 输入：标尺 band（含播放头 handle，`gutter` 与 marker 命中优先）由 adapter 把 pointer x 映射为精确、帧对齐的 `Time`。release 未越过 `QApplication.startDragDistance()` 时发出 `playhead_seek_requested(time)`；越过后发出 `playhead_scrub_started/updated/released`，并由 shell 转发到既有 per-tab `_WorkspacePreviewRuntime` 的 `start_scrub/update_scrub/release_scrub`。`Esc`、失焦、切标签、renderer revoke 只撤销 presentation gesture，`Project/history/dirty/revision/selection` 不变。
+- 观察回投：`_WorkspacePreviewRuntime` 是唯一的 seek/scrub/playback 状态 observer。`QtAVPreviewController.state_observed` 在每次 `display_state` 后通知 runtime，runtime 以 coalesced Qt `singleShot` 分别转发 (a) transport position（任何 accepted position 变化，不限于 `PLAYING`）与 (b) 一般 observation（状态/命令可用性）。`WorkspaceWindow` 只在 current tab/session/runtime/generation 与 ready 状态全部匹配时，把 accepted Program position 写入既有 Command Router interaction 并重发 Timeline envelope。一般 observation 不移动 Timeline playhead，避免覆盖 blade split 等 Timeline-side playhead 变更。
+- 手势/模态期间与补投：pending header intent、modal/IME、活动 pointer gesture 或（仅 `PLAYING`）打开的 Timeline action menu 期间不把播放进度写入 interaction revision，以免 stale 冻结 correlation；被屏蔽的最新 accepted position 记为 `pending_program_playhead`，在 gesture 结束、modal/menu 关闭、Pause/Play 或 scrub release 时经 `_flush_pending_program_playhead` 补投。连续播放头 scrub 不受屏蔽，实时跟随。
+- 失败语义：真正失败的 seek/admission（非 `media_observation_pending` 的 blocked/`ERROR`）不移动 Timeline playhead、不触发 follow，并保持最近稳定位置；只有被接受的离散 seek 与显式 Play/Resume/Replay 重新 arm follow-ready。瞬时 pending admission 窗口不是失败，其 seek 目标在 admission 完成后继续生效。
+- 跟随：`TE-REQ-039A` 的 follow-ready 为每标签 session-only 状态，存于 adapter。pause、手动 wheel/scroll、scrollbar、zoom/pinch 或 continuous scrub 立即 disarm 且不回拉；`Esc`/失焦/切标签/renderer revoke 同样零副作用。playhead 在最终 gutter、framing inset 与当前 `scale_x` 后的可见编辑画布到达 `75%` 时，adapter 启动一个短促（约 8×16ms）、以 smoothstep 插值的水平 pan，每步经既有 exact viewport proposal/acceptance 发布并每步重读当前 accepted playhead 以收敛到约 `35%`；只改变水平 `offset_x`，不插值 playhead，不改 zoom、tail、vertical offset 或 playhead。已在进行中的 pan 不因后续播放帧重启；不可表达、非 current-tab、stale、revoke、拖拽中或失败均零副作用。
+- 边界：QML 仍只绘制 immutable projection 与 handle；offset pan 由 Python adapter 的 presentation-only `QTimer` 驱动（不推进 playhead，不是 QML timer），且不新增第二 transport/clock/owner。Core、Project JSON、history、公共 API、schema、导出面均不变。证据见 `tests/ui/test_qt_timeline_playhead_transport_semantic.py` 与 `tests/ui/test_qt_timeline_quick_adapter.py` 的 follow 用例。
+
 ## 6. 正常、失败、取消、降级与隐私矩阵
 
 | 状态 | renderer 行为 | 业务不变量 | Diagnostics/隐私 |

@@ -28,6 +28,10 @@ class QtAVPreviewController(QObject):
     """Qt composition glue; AVPreviewCoordinator remains the only state owner."""
 
     _error_observed = Signal()
+    # Emitted after every coordinator state display so the per-tab Preview
+    # runtime can forward the owner's accepted position onward. The signal
+    # never advances state itself; the QTimer above stays the only scheduler.
+    state_observed = Signal(object)
 
     def __init__(
         self,
@@ -185,6 +189,7 @@ class QtAVPreviewController(QObject):
             self._timer.start()
         else:
             self._timer.stop()
+        self.state_observed.emit(state)
 
     def _disconnect_panel_transport(self) -> None:
         """Let a product composition route discrete transport through its Router."""

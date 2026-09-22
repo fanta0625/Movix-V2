@@ -2550,6 +2550,93 @@ class TimelineDriver(QtSemanticDriver):
         lane = self._timeline_track_lane_center(track_index)
         return QPointF(8.0, float(lane.y()))
 
+    def click_ruler(self, time: Any) -> None:
+        """Click the real ruler band at one exact time (discrete Program seek)."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self.ruler_window_point(time)
+        self._timeline_drag_pointer = None
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(round(point.x()), round(point.y())),
+        )
+        self.process_events()
+
+    def press_ruler(self, time: Any) -> None:
+        """Press the real ruler band at one exact time."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self.ruler_window_point(time)
+        self._timeline_drag_pointer = QPoint(
+            round(point.x()),
+            round(point.y()),
+        )
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._timeline_drag_pointer,
+        )
+        self.process_events()
+
+    def move_ruler_pointer_to(self, time: Any) -> None:
+        """Move the held ruler pointer to one exact time (continuous scrub)."""
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        if self._timeline_drag_pointer is None:
+            raise AssertionError("Timeline has no active semantic ruler press")
+        point = self.ruler_window_point(time)
+        target = QPoint(round(point.x()), round(point.y()))
+        self._timeline_drag_pointer = target
+        QTest.mouseMove(self.quick_view, target)
+        self.process_events()
+
+    def release_ruler_pointer(self) -> None:
+        self.release_drag_pointer()
+
+    def playhead_window_fraction(self) -> float:
+        """Return the accepted playhead position as a fraction of the body.
+
+        ``0.0`` is the left edge of the visible editing canvas after the fixed
+        gutter and framing inset; ``1.0`` is its right edge. It reads the exact
+        accepted viewport and projection, never a pixel guess.
+        """
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        layout = adapter._scrollbar_layout
+        if envelope is None or layout is None:
+            raise AssertionError("Timeline has no active render envelope")
+        from movix.ui.viewmodel._timeline_render_projection import (
+            TIMELINE_GUTTER_WIDTH,
+        )
+
+        inset = float(adapter._viewport_framing_inset(envelope))
+        body_left = float(TIMELINE_GUTTER_WIDTH) + inset
+        canvas_width = (
+            float(layout.inner_width) - float(TIMELINE_GUTTER_WIDTH) - 2 * inset
+        )
+        if canvas_width <= 0:
+            raise AssertionError("Timeline has no visible editing canvas")
+        center = float(adapter._playhead_window_x(envelope))
+        return (center - body_left) / canvas_width
+
+    def viewport_offset_x(self) -> Any:
+        """Return the accepted horizontal viewport offset (session-only)."""
+
+        envelope = self.root._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return envelope.viewport.offset_x
+
     def release_drag_pointer(
         self,
         dx: float = 0.0,

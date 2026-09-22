@@ -73,6 +73,7 @@ from movix.app import (
     ProjectTabStatus,
     ProjectTabState,
     ProjectSessionErrorCode,
+    PlaybackStatus,
     RecordRange,
     RecolorMarkerCommandPayload,
     RemoveTrackCommandPayload,
@@ -514,6 +515,10 @@ class _TabRuntime:
     playback_arbiter: PlaybackExclusionArbiter | None = None
     drag_binding: _WorkspaceTimelineDragBinding | None = None
     viewport_acceptance_open: bool = False
+    # Latest accepted Program position dropped by a live gate (pending header
+    # intent, modal/IME owner, Timeline gesture or action menu). It is routed
+    # once the gate clears so a pause or EOS during the gate is not lost.
+    pending_program_playhead: Time | None = None
     # ``TE-REQ-113`` per-tab session-only sequential-append context: the id of
     # the main video Track an empty-Timeline Media Panel drop created. While it
     # still matches the Sequence main video Track, Media Panel drops append at
@@ -571,6 +576,13 @@ class WorkspaceWindow(QMainWindow):
             self._command_router,
         )
         self._tabs_by_id: dict[str, _TabRuntime] = {}
+        # True while a Track-header dispatch may hold a modal rename dialog; a
+        # pending frozen intent must not be staled by playback progress.
+        self._timeline_header_intent_pending = False
+        # Last (playback_status, requested_playing) published per tab so a
+        # position-only playback observation does not rebuild every command
+        # state on each scheduler tick.
+        self._preview_status_keys: dict[str, tuple[object, object]] = {}
         self._media_drop_states: dict[str, _MediaDropGestureState] = {}
         self._media_drop_gestures: dict[str, str] = {}
         self._media_drop_serial = 0
@@ -2088,6 +2100,7 @@ class WorkspaceWindow(QMainWindow):
                     previous_runtime.source_runtime.handle_tab_switch_away()
                 if previous_runtime.preview_runtime is not None:
                     previous_runtime.preview_runtime.pause_for_foreground_loss()
+                previous_runtime.timeline.disarm_playhead_follow()
                 previous_runtime.timeline._suspend_renderer()
             if current_runtime is not None:
                 if current_runtime.source_runtime is not None:
@@ -2443,6 +2456,10 @@ class WorkspaceWindow(QMainWindow):
             ),
             seek_callback=lambda at: self._dispatch_preview_seek(runtime, at),
             observation_callback=self._accept_preview_runtime_observation,
+            transport_position_callback=self._accept_preview_transport_position,
+            scrub_callback=lambda active, owned=runtime: (
+                self._on_preview_scrub_active(owned, active)
+            ),
             observation_owner=self._workspace.media_observation_owner,
             diagnostics_observer=self._diagnostics_observer,
             playback_arbiter=playback_arbiter,
@@ -2509,6 +2526,20 @@ class WorkspaceWindow(QMainWindow):
         )
         timeline.split_intent_created.connect(
             lambda intent, owned=runtime: self._dispatch_blade_split(owned, intent)
+        )
+        timeline.playhead_seek_requested.connect(
+            lambda at, owned=runtime: self._on_timeline_playhead_seek(owned, at)
+        )
+        timeline.playhead_scrub_started.connect(
+            lambda owned=runtime: self._on_timeline_playhead_scrub_started(owned)
+        )
+        timeline.playhead_scrub_updated.connect(
+            lambda at, owned=runtime: self._on_timeline_playhead_scrub_updated(
+                owned, at
+            )
+        )
+        timeline.playhead_scrub_released.connect(
+            lambda owned=runtime: self._on_timeline_playhead_scrub_released(owned)
         )
         timeline.move_marker_intent_created.connect(
             lambda intent, owned=runtime: self._apply_marker_intent(owned, intent)
@@ -2813,7 +2844,51 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         self._accept_command_result(result)
+        if (
+            result.status is CommandResultStatus.EXECUTED
+            and runtime.preview_runtime is not None
+        ):
+            self._refresh_playhead_follow_after_transport(runtime, command_id)
         return result
+
+    def _refresh_playhead_follow_after_transport(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+    ) -> None:
+        """Arm or disarm ``TE-REQ-039A`` follow on an accepted transport action.
+
+        An explicit Program Play/Resume/Replay (and Go to Start) restores
+        follow-ready; an accepted Pause immediately leaves it, without moving
+        the viewport back toward the playhead.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None:
+            return
+        if command_id is CommandId.PLAYBACK_TOGGLE:
+            if preview_runtime.observe_preview().requested_playing:
+                runtime.timeline.arm_playhead_follow()
+            else:
+                runtime.timeline.disarm_playhead_follow()
+            self._route_preview_playhead(
+                runtime,
+                preview_runtime.observe_preview(),
+                follow=False,
+            )
+        elif command_id in (
+            CommandId.PLAYBACK_BEGIN,
+            CommandId.PLAYBACK_RETRY,
+        ):
+            runtime.timeline.arm_playhead_follow()
+            self._route_preview_playhead(
+                runtime,
+                preview_runtime.observe_preview(),
+                follow=False,
+            )
+        self._flush_pending_program_playhead(runtime)
 
     def _dispatch_preview_seek(self, runtime: _TabRuntime, at: Time) -> None:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
@@ -2836,6 +2911,18 @@ class WorkspaceWindow(QMainWindow):
             or runtime.preview_runtime is None
         ):
             return
+        # A discrete seek consumes the current position without pausing an
+        # active Program playback intent. Disarm first so the seek result cannot
+        # pan follow, then arm the fresh follow-ready state on acceptance. A
+        # genuine seek failure must not change session state, so the prior
+        # follow-ready state is restored instead.
+        follow_was_armed = runtime.timeline.playhead_follow_armed
+        runtime.timeline.disarm_playhead_follow()
+
+        def _restore_follow_ready() -> None:
+            if follow_was_armed:
+                runtime.timeline.arm_playhead_follow()
+
         observation = runtime.preview_runtime._seek(at)
         state = self._workspace.observe()
         tab = next(
@@ -2850,18 +2937,26 @@ class WorkspaceWindow(QMainWindow):
             None,
         )
         if tab is None or state.current_tab_id != runtime.tab_id:
+            # The tab changed mid-seek; the switch/close path owns follow state
+            # and must not be undone by re-arming a stale runtime.
             return
-        try:
-            target = self._target_for_tab(tab)
-            self._command_router.update_interaction(
-                target=target,
-                playhead=observation.video_time,
-            )
-        except (RuntimeError, ValueError):
+        # Only an accepted (non-failed) seek arms follow-ready; a genuine
+        # admission/decode failure leaves the viewport, the last stable
+        # position and the prior follow-ready state alone. The transient
+        # pending window is not a failure.
+        if (
+            observation.playback_status is PlaybackStatus.ERROR
+            and not runtime.preview_runtime.is_pending_admission
+        ):
+            _restore_follow_ready()
             return
-        self._command_router.publish_preview_observation(observation)
-        self._publish_timeline_render(runtime, tab)
-        self._project_actions(self._command_router.snapshot())
+        if (
+            runtime.preview_runtime.is_blocked
+            and not runtime.preview_runtime.is_pending_admission
+        ):
+            _restore_follow_ready()
+            return
+        runtime.timeline.arm_playhead_follow()
 
     def _dispatch_export_command(
         self,
@@ -3024,8 +3119,230 @@ class WorkspaceWindow(QMainWindow):
         return released
 
     def _accept_preview_runtime_observation(self, observation) -> None:
+        """Publish one accepted Preview observation and settle command state.
+
+        This is the general Preview observation path: validate
+        tab/session/runtime/generation, publish the observation, and refresh
+        command enablement on a transport status change. It deliberately never
+        moves the Timeline playhead; only the transport-position path does, so a
+        refresh re-publication cannot clobber a Timeline-side playhead change.
+        It never changes Project, history, dirty, revision or selection.
+        """
+
+        runtime = self._validated_preview_runtime(observation)
+        if runtime is None or not isValid(self):
+            return
         self._command_router.publish_preview_observation(observation)
-        self._project_actions(self._command_router.snapshot())
+        status_key = (
+            observation.playback_status,
+            observation.requested_playing,
+        )
+        if self._preview_status_keys.get(observation.tab_id) != status_key:
+            self._preview_status_keys[observation.tab_id] = status_key
+            self._project_actions(self._command_router.snapshot())
+
+    def _accept_preview_transport_position(self, observation) -> None:
+        """Feed one advancing/seeked Program position into the Timeline.
+
+        Only the current, exact tab/runtime/generation may update the Timeline
+        playhead or trigger ``TE-REQ-039A`` follow. A refresh or settle state is
+        delivered through the general observation callback instead, so it can
+        never clobber a Timeline-side playhead change with an unchanged
+        re-published Program position.
+        """
+
+        runtime = self._validated_preview_runtime(observation)
+        if runtime is None or not isValid(self):
+            return
+        self._command_router.publish_preview_observation(observation)
+        self._route_preview_playhead(runtime, observation, follow=True)
+        if observation.playback_status is not PlaybackStatus.PLAYING:
+            # A discrete seek/scrub settle refreshes command enablement once;
+            # an advancing playback frame must not rebuild every command state.
+            self._project_actions(self._command_router.snapshot())
+
+    def _validated_preview_runtime(self, observation) -> _TabRuntime | None:
+        """Return the live runtime matching one observation, or ``None``."""
+
+        runtime = self._tabs_by_id.get(observation.tab_id)
+        if runtime is None or runtime.preview_runtime is None:
+            return None
+        if (
+            runtime.session_id != observation.session_id
+            or runtime.runtime_id != observation.runtime_id
+            or runtime.runtime_generation != observation.runtime_generation
+        ):
+            return None
+        return runtime
+
+    def _route_preview_playhead(
+        self,
+        runtime: _TabRuntime,
+        observation,
+        *,
+        follow: bool,
+    ) -> bool:
+        """Feed one accepted Program position into the current Timeline.
+
+        Only the current, exact tab/runtime/generation may update the Timeline
+        playhead or trigger follow. A stale, background or non-ready observation
+        returns ``False`` with zero side effects. A live gate (pending header
+        intent, modal/IME owner, Timeline gesture or action menu) records the
+        latest accepted position as pending instead of dropping it, so a pause
+        or EOS during the gate is caught up once the gate clears.
+        """
+
+        def _block() -> bool:
+            runtime.pending_program_playhead = observation.video_time
+            return False
+
+        state = self._workspace.observe()
+        if (
+            state.status is not WorkspaceStatus.ACTIVE
+            or state.current_tab_id != runtime.tab_id
+        ):
+            runtime.pending_program_playhead = None
+            return False
+        tab = next(
+            (item for item in state.tabs if item.tab_id == runtime.tab_id),
+            None,
+        )
+        if (
+            tab is None
+            or tab.status is not ProjectTabStatus.READY
+            or tab.session_id != runtime.session_id
+            or tab.runtime_id != runtime.runtime_id
+            or tab.runtime_generation != runtime.runtime_generation
+        ):
+            runtime.pending_program_playhead = None
+            return False
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            runtime.pending_program_playhead = None
+            return False
+        if projection is None:
+            runtime.pending_program_playhead = None
+            return False
+        if observation.playback_status is PlaybackStatus.ERROR:
+            if not runtime.preview_runtime.is_pending_admission:
+                # A genuine failed/blocked seek keeps the last stable Program
+                # position; it must never move the Timeline playhead or trigger
+                # follow. The transient pending-admission window is not a
+                # failure and may still navigate.
+                runtime.pending_program_playhead = None
+                return False
+        if self._timeline_header_intent_pending:
+            return _block()
+        # A modal/IME owner means no user gesture can be in flight; the
+        # accepted Program position is still owned by the Preview runtime but
+        # must not advance the Command Router interaction revision and stale a
+        # frozen correlation (a pending Track-header intent or a drag binding).
+        _focus, modal_active, ime_composing = self._interaction_observer.observe()
+        if modal_active or ime_composing:
+            return _block()
+        timeline = runtime.timeline
+        if (
+            timeline.has_active_drag
+            or timeline.has_active_marker_drag
+            or timeline.has_active_blade
+        ):
+            # A live pointer gesture owns the interaction; the latest accepted
+            # Program position is caught up when the gesture ends. A continuous
+            # playhead scrub is intentionally not gated so it follows live.
+            return _block()
+        if (
+            observation.playback_status is PlaybackStatus.PLAYING
+            and timeline._qml_action_menu_open()
+        ):
+            # An open action menu freezes the interaction for its pending
+            # intent; a settled seek/pause is still allowed through.
+            return _block()
+        if projection.playhead != observation.video_time:
+            try:
+                self._command_router.update_interaction(
+                    target=target,
+                    playhead=observation.video_time,
+                )
+            except (RuntimeError, ValueError):
+                return False
+            if not self._publish_timeline_render(runtime, tab):
+                return False
+        runtime.pending_program_playhead = None
+        if (
+            follow
+            and observation.requested_playing
+            and observation.playback_status is PlaybackStatus.PLAYING
+        ):
+            runtime.timeline.apply_playhead_follow()
+        return True
+
+    def _flush_pending_program_playhead(self, runtime: _TabRuntime) -> None:
+        """Route the latest accepted Program position after a gate clears."""
+
+        if runtime.pending_program_playhead is None:
+            return
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is None:
+            runtime.pending_program_playhead = None
+            return
+        observation = preview_runtime.observe_preview()
+        self._route_preview_playhead(runtime, observation, follow=True)
+
+    def _on_preview_scrub_active(
+        self,
+        runtime: _TabRuntime,
+        active: bool,
+    ) -> None:
+        """Leave follow-ready while a continuous Program scrub is underway."""
+
+        if not isinstance(active, bool):
+            return
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if active:
+            runtime.timeline.disarm_playhead_follow()
+        else:
+            self._flush_pending_program_playhead(runtime)
+
+    def _on_timeline_playhead_seek(
+        self,
+        runtime: _TabRuntime,
+        at: object,
+    ) -> None:
+        if not isinstance(at, Time):
+            return
+        self._dispatch_preview_seek(runtime, at)
+
+    def _on_timeline_playhead_scrub_started(self, runtime: _TabRuntime) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if runtime.preview_runtime is None:
+            return
+        runtime.timeline.disarm_playhead_follow()
+        runtime.preview_runtime.start_scrub()
+
+    def _on_timeline_playhead_scrub_updated(
+        self,
+        runtime: _TabRuntime,
+        at: object,
+    ) -> None:
+        if not isinstance(at, Time):
+            return
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if runtime.preview_runtime is None:
+            return
+        runtime.preview_runtime.update_scrub(at)
+
+    def _on_timeline_playhead_scrub_released(self, runtime: _TabRuntime) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if runtime.preview_runtime is None:
+            return
+        runtime.preview_runtime.release_scrub()
+        self._flush_pending_program_playhead(runtime)
 
     def _dispatch_marker_action(
         self,
@@ -3458,6 +3775,12 @@ class WorkspaceWindow(QMainWindow):
             except ValueError:
                 pass
         self._project_actions(self._command_router.snapshot())
+        if target is not None:
+            runtime = self._tabs_by_id.get(target.tab_id)
+            if runtime is not None:
+                # A modal/menu close is observed here; catch up any Program
+                # position that advanced while input was owned elsewhere.
+                self._flush_pending_program_playhead(runtime)
 
     def _prune_deleted_selection(
         self,
@@ -3680,11 +4003,13 @@ class WorkspaceWindow(QMainWindow):
         )
         if tab is None:
             return
-        if runtime.timeline.has_active_blade:
-            # A razor press owns no Timeline edit binding or drag state; only
-            # the Escape arbitration above is needed so it stays cancellable.
+        if runtime.timeline.has_active_blade or runtime.timeline.has_active_playhead_scrub:
+            # A razor press or a ruler/playhead scrub owns no Timeline edit
+            # binding or drag state; only the Escape arbitration above is needed
+            # so it stays cancellable.
             return
         if not active:
+            self._flush_pending_program_playhead(runtime)
             binding = runtime.drag_binding
             if binding is not None:
                 QTimer.singleShot(
@@ -3838,6 +4163,7 @@ class WorkspaceWindow(QMainWindow):
                 runtime.drag_binding is not None
                 or runtime.timeline.has_active_drag
                 or runtime.timeline.has_active_marker_drag
+                or runtime.timeline.has_active_playhead_scrub
                 or runtime.timeline.has_active_blade
             ):
                 self._cancel_runtime_drag(runtime)
@@ -3869,6 +4195,9 @@ class WorkspaceWindow(QMainWindow):
         except (RuntimeError, ValueError):
             return
         self._project_actions(self._command_router.snapshot())
+        # The interaction no longer reports an active drag; catch up any
+        # Program position that advanced while the gesture owned input.
+        self._flush_pending_program_playhead(runtime)
 
     def _refresh_tab_labels(self) -> None:
         state = self._workspace.observe()
@@ -5459,6 +5788,21 @@ class WorkspaceWindow(QMainWindow):
         return result
 
     def _dispatch_track_header_intent(
+        self,
+        runtime: _TabRuntime,
+        intent: object,
+    ) -> WorkspaceCommandResult | None:
+        # A Track-header action can open a modal rename dialog whose nested
+        # event loop pumps playback. Freeze the router interaction for the
+        # whole dispatch so an advancing accepted Program position cannot
+        # stale the frozen intent before it is re-validated after the dialog.
+        self._timeline_header_intent_pending = True
+        try:
+            return self._dispatch_track_header_intent_inner(runtime, intent)
+        finally:
+            self._timeline_header_intent_pending = False
+
+    def _dispatch_track_header_intent_inner(
         self,
         runtime: _TabRuntime,
         intent: object,
@@ -7415,6 +7759,7 @@ class WorkspaceWindow(QMainWindow):
         if current_runtime is not None and current_runtime.preview_runtime is not None:
             observation = current_runtime.preview_runtime.pause_for_foreground_loss()
             self._command_router.publish_preview_observation(observation)
+            current_runtime.timeline.disarm_playhead_follow()
         result = self._workspace.switch_current_tab(
             SwitchCurrentTabRequest(runtime.tab_id, state.workspace_revision)
         )

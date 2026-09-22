@@ -6,13 +6,15 @@ from pathlib import Path
 from typing import Callable
 
 try:
-    from PySide6.QtCore import QObject, Qt, Signal, Slot
+    from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
             "movix.ui.qt requires PySide6. Install PySide6 to use the viewer."
         ) from error
     raise
+
+from shiboken6 import isValid
 
 from movix.app import (
     AVPreviewCoordinator,
@@ -56,6 +58,10 @@ from .real_media import PyAVVideoDecoderAdapter
 
 _PREVIEW_ADMISSION_CATEGORY = "preview_admission_failure"
 _PREVIEW_ADMISSION_ORIGIN = "workspace_preview_runtime"
+# The transient placeholder published while an admission is still in flight.
+# It shares the blocked/ERROR shape with a real failure but is not one: a seek
+# during the pending window keeps its target and is applied after admission.
+_PREVIEW_PENDING_CODE = "media_observation_pending"
 _PREVIEW_ADMISSION_FALLBACK = "preview_admission_unavailable"
 _PREVIEW_ADMISSION_FALLBACK_MESSAGE = "Preview admission is unavailable."
 _PREVIEW_PLAN_CODES = frozenset(
@@ -228,6 +234,10 @@ class _WorkspacePreviewRuntime(QObject):
         seek_callback: Callable[[Time], None],
         observation_callback: Callable[[PreviewCommandObservation], None],
         observation_owner: MediaObservationOwner,
+        transport_position_callback: (
+            Callable[[PreviewCommandObservation], None] | None
+        ) = None,
+        scrub_callback: Callable[[bool], None] | None = None,
         diagnostics_observer: object | None = None,
         playback_arbiter: PlaybackExclusionArbiter | None = None,
     ) -> None:
@@ -248,6 +258,8 @@ class _WorkspacePreviewRuntime(QObject):
         self._transport_callback = transport_callback
         self._seek_callback = seek_callback
         self._observation_callback = observation_callback
+        self._transport_position_callback = transport_position_callback
+        self._scrub_callback = scrub_callback
         self._diagnostics_observer = diagnostics_observer
         self._closed = False
         self._teardown_error: BaseException | None = None
@@ -263,6 +275,10 @@ class _WorkspacePreviewRuntime(QObject):
         self._active_admission: _PreviewAdmission | None = None
         self._scrub_was_playing = False
         self._is_foreground = True
+        self._last_forwarded_observation: PreviewCommandObservation | None = None
+        self._observation_forward_scheduled = False
+        self._transport_position_scheduled = False
+        self._last_transport_position: Time | None = None
         self._edit_rate: FrameRate | None = None
         self._duration: Time = Time.zero()
         self._record_range_session = RecordRangeSession()
@@ -313,6 +329,21 @@ class _WorkspacePreviewRuntime(QObject):
     def project_path(self) -> Path:
         return self._project_path
 
+    @property
+    def is_blocked(self) -> bool:
+        """Return whether admission failed and the runtime holds no Program."""
+
+        return self._blocked_state is not None
+
+    @property
+    def is_pending_admission(self) -> bool:
+        """Return whether the blocked state is the transient pending window."""
+
+        state = self._blocked_state
+        if state is None or state.error is None:
+            return False
+        return state.error.code == _PREVIEW_PENDING_CODE
+
     def observe_preview(self) -> PreviewCommandObservation:
         state = self._state
         return PreviewCommandObservation(
@@ -324,6 +355,82 @@ class _WorkspacePreviewRuntime(QObject):
             state.requested_playing,
             state.video_time,
         )
+
+    def _on_controller_state_observed(self, state: object) -> None:
+        """Route a changed accepted Program position onward to the Timeline.
+
+        The controller emits this after each ``display_state`` call. Any
+        position change is delivered to the transport chain, not only a
+        ``PLAYING`` advance, so a pause or EOS reached while a Timeline gesture
+        owns input is still recorded (and later caught up). A re-published,
+        unchanged position is only forwarded through the general observation
+        callback, so a Timeline-side playhead change cannot be clobbered.
+        """
+
+        if self._closed:
+            return
+        video_time = getattr(state, "video_time", None)
+        if video_time is not None:
+            if self._last_transport_position is None:
+                # The first observed position is the baseline, not an advance;
+                # only a later change may move the Timeline playhead.
+                self._last_transport_position = video_time
+            elif video_time != self._last_transport_position:
+                self._last_transport_position = video_time
+                self._deliver_transport_position()
+        self._forward_observation()
+
+    def _deliver_transport_position(self) -> None:
+        """Schedule one coalesced route of the accepted Program position.
+
+        Deferring keeps the shell's router/Timeline work outside the Preview
+        owner's seek/refresh transaction and off the pointer gesture stack; the
+        delivered value is always the owner's latest accepted position.
+        """
+
+        if self._closed or self._transport_position_scheduled:
+            return
+        self._transport_position_scheduled = True
+        QTimer.singleShot(0, self._flush_transport_position)
+
+    def _flush_transport_position(self) -> None:
+        self._transport_position_scheduled = False
+        if self._closed or not isValid(self):
+            return
+        try:
+            observation = self.observe_preview()
+        except RuntimeError:
+            return
+        if self._transport_position_callback is None:
+            return
+        self._transport_position_callback(observation)
+
+    def _forward_observation(self) -> None:
+        """Schedule one coalesced forward of the accepted Preview observation.
+
+        Only the latest owner state is delivered, and a repeated observation is
+        dropped. Deferring keeps the shell's router/Timeline work outside the
+        Preview owner's own refresh transaction and off the pointer gesture
+        call stack.
+        """
+
+        if self._closed or self._observation_forward_scheduled:
+            return
+        self._observation_forward_scheduled = True
+        QTimer.singleShot(0, self._deliver_observation_forward)
+
+    def _deliver_observation_forward(self) -> None:
+        self._observation_forward_scheduled = False
+        if self._closed or not isValid(self):
+            return
+        try:
+            observation = self.observe_preview()
+        except RuntimeError:
+            return
+        if observation == self._last_forwarded_observation:
+            return
+        self._last_forwarded_observation = observation
+        self._observation_callback(observation)
 
     def invoke_preview(
         self, command_id: CommandId
@@ -421,13 +528,15 @@ class _WorkspacePreviewRuntime(QObject):
             )
             self._panel.set_av_preview_state(self._blocked_state)
             observation = self.observe_preview()
-            self._observation_callback(observation)
+            self._forward_observation()
+            self._deliver_transport_position()
             return observation
 
         if self._coordinator is not None and self._controller is not None:
             self._controller.display_state(self._coordinator.seek(at))
         observation = self.observe_preview()
-        self._observation_callback(observation)
+        self._forward_observation()
+        self._deliver_transport_position()
         return observation
 
     def step_next(self) -> PreviewCommandObservation:
@@ -529,6 +638,8 @@ class _WorkspacePreviewRuntime(QObject):
         if self._closed or self._coordinator is None:
             return
         self._scrub_was_playing = self._coordinator.state.requested_playing
+        if self._scrub_callback is not None:
+            self._scrub_callback(True)
         if self._scrub_was_playing:
             self._coordinator.pause()
             if self._controller is not None:
@@ -550,6 +661,8 @@ class _WorkspacePreviewRuntime(QObject):
             self._coordinator.pause()
         if self._controller is not None:
             self._controller.display_state(self._coordinator.seek(target))
+        self._forward_observation()
+        self._deliver_transport_position()
 
     def release_scrub(self) -> None:
         """Release scrub; restores playing intent if was playing per PM-REQ-026."""
@@ -558,6 +671,8 @@ class _WorkspacePreviewRuntime(QObject):
         was_playing = getattr(self, "_scrub_was_playing", False)
         is_fg = getattr(self, "_is_foreground", True)
         self._scrub_was_playing = False
+        if self._scrub_callback is not None:
+            self._scrub_callback(False)
         if was_playing and is_fg:
             self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
 
@@ -744,7 +859,7 @@ class _WorkspacePreviewRuntime(QObject):
         if not self._is_current_admission(admission):
             return
         self._blocked_state = _blocked_preview_state(
-            ("media_observation_pending", "Waiting for media observation"),
+            (_PREVIEW_PENDING_CODE, "Waiting for media observation"),
             position=self._current_position(),
         )
         self._panel.set_av_preview_state(self._blocked_state)
@@ -1088,7 +1203,7 @@ class _WorkspacePreviewRuntime(QObject):
             position=current_pos,
         )
         self._panel.set_av_preview_state(self._blocked_state)
-        self._observation_callback(self.observe_preview())
+        self._forward_observation()
 
     def _invalidate_batch(self, *, stale: bool) -> None:
         subscription = self._batch_subscription
@@ -1154,7 +1269,7 @@ class _WorkspacePreviewRuntime(QObject):
                     self._playback_arbiter.notify_paused(
                         PlaybackTargetKind.PROGRAM
                     )
-        self._observation_callback(self.observe_preview())
+        self._forward_observation()
 
     def _configure_program(self, program: object) -> None:
         edit_rate, duration, _has_audio = AVPreviewCoordinator.describe_program(program)
@@ -1244,9 +1359,8 @@ class _WorkspacePreviewRuntime(QObject):
             parent=self._owner,
         )
         controller._disconnect_panel_transport()
-        controller._error_observed.connect(
-            lambda: self._observation_callback(self.observe_preview())
-        )
+        controller._error_observed.connect(self._forward_observation)
+        controller.state_observed.connect(self._on_controller_state_observed)
         try:
             self._panel.seek_requested.disconnect(controller.seek)
         except (RuntimeError, TypeError):
@@ -1278,7 +1392,7 @@ class _WorkspacePreviewRuntime(QObject):
                 ),
             )
             controller.display_state(coordinator.state)
-        self._observation_callback(self.observe_preview())
+        self._forward_observation()
 
     def _observe_preview_playback_failure(
         self,

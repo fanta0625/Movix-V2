@@ -28,3 +28,33 @@
 ## 证据边界
 
 - 本清单要求正式物理 Windows console 桌面交互；当前为 SSH 环境，自动测试与离屏测试通过不替代正式桌面人工验收，标记为 `DEFERRED`，待本地物理控制台复验。
+
+## 追加：Timeline 播放头 / Program transport 同步（`TE-REQ-035`–`TE-REQ-040`、`TE-REQ-039A`）
+
+- 状态：`DEFERRED`。自动证据（`tests/ui/test_qt_timeline_playhead_transport_semantic.py`、`tests/ui/test_qt_timeline_quick_adapter.py` 的 follow 用例、`tests/ui/test_qt_workspace_window.py::test_preview_seek_callback_projects_accepted_video_time_to_timeline`）已通过；正式 Windows 物理 console 可见窗口、真实鼠标/hover/焦点、DPI、RHI 与性能验收尚未执行（当前 SSH 环境）。
+- 建议工程：`movix tests/fixtures/media/linked_av_project.movix.json` 或含多 Clip 与 gap 的工程。
+
+| # | 场景 | 精确交互步骤 | 预期可见结果与检查 |
+| --- | --- | --- | --- |
+| P01 | 标尺单击 seek | 暂停状态下在 Timeline 标尺空白处单击若干不同时间 | Program 画面、Preview 时间码、Timeline 播放头同时到达同一帧对齐时间；单击处不选中/取消 Clip；无 traceback。 |
+| P02 | 拖动标尺/播放头连续 scrub | 按住标尺并从左向右连续拖动，跨过 Clip 边缘与 gap，再释放 | drag 期间画面/时间码/播放头按最新位置连续更新且静音；释放后恢复到进入 scrub 前的播放意图（原本暂停则保持暂停）；Project/history/dirty 不变。 |
+| P03 | 播放推进一致 | 按播放，观察 Preview 时间码与 Timeline 播放头 | 播放头持续推进，与 Program 时间码同帧；暂停后停在最近稳定位置。 |
+| P04 | 75%→35% follow | 放大到约 1x 以上，seek 到可见画布约 80% 处，按播放 | 播放头越过可见编辑画布 75% 时，水平 viewport 平滑平移，使同一播放头回到约 35%；zoom、竖直位置、播放头时间不变。 |
+| P05 | 手动操作解除 follow | follow 生效后分别执行鼠标滚轮平移、拖动水平/垂直滚动条、缩放（`+`/`-`）、pinch | 立即停止本轮 follow，viewport 不再被拉回播放头；播放继续但不再自动平移，直到显式 Play/Resume/Replay 或被接受的离散 seek（例如标尺单击）。 |
+| P06 | 边界与 stale | seek 到 gap、节目 EOS、EOS 后合法位置、空 Timeline；切标签后等待旧 seek；关闭标签/窗口 | 显示真实 gap/EOS 状态而非最后一帧；旧标签结果不投影到新标签；切回标签使用其最近稳定 playhead；关闭无 traceback。 |
+| P07 | Esc/取消 | 在标尺拖动 scrub 期间按 Esc | 手势取消，不产生离散 seek；viewport、Project/history/dirty/revision/selection 零副作用，播放意图恢复到进入 scrub 前。 |
+| P08 | 多标签隔离 | 标签 A 播放/seek 时切到标签 B | 仅当前标签的 Timeline playhead 与 follow 更新；标签 B 的 viewport/envelope 不被 A 的结果改写。 |
+
+### 追加检查边界
+
+- 上述均为正式物理 Windows console 桌面交互；offscreen/QTest 通过不替代真实鼠标、DPI、RHI 与窗口生命周期证据。
+- 控制台不得出现任何未捕获 traceback；`movix-debug.log` 不在本任务范围。
+
+### 返修复验补充（跟随平滑、手势补投、失败 seek）
+
+| # | 场景 | 精确交互步骤 | 预期可见结果与检查 |
+| --- | --- | --- | --- |
+| P04A | 跟随平滑过渡 | 放大到约 1x 以上，seek 到可见画布约 80% 处，按播放 | 播放头越过 75% 后 viewport **连续可见地**平移（约 0.1–0.2 秒内分多步完成），不是一次性跳变；全程播放头时间、zoom、竖直位置不变；pan 完成后同一播放头落在约 35%。 |
+| P03A | 手势期间暂停/EOS 后补投 | 播放中按住某个 Clip 或播放头保持拖拽，期间让播放暂停或走到节目 EOS，再松手 | 松手后 Timeline 播放头立即补投到最新已接受的 Program 位置（暂停点或 EOS），不停留在手势开始前的旧位置；Project/history/dirty 不变。 |
+| P06A | 失败/阻塞 seek | 使 Preview 进入媒体缺失/阻塞态（offline/missing），尝试标尺单击或时间输入 seek | 失败目标不得写成已到达：Timeline 播放头保持最近稳定位置，Program 显示明确失败/阻塞状态；失败不重新进入 follow-ready，不自动平移 viewport。 |
+| P06B | 瞬时等待窗口 | 打开工程后立即（admission 仍 pending 时）标尺 seek | 等待窗口的 seek 目标可在媒体就绪后继续生效；不把瞬时"等待媒体观察"当作失败而丢弃。 |

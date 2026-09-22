@@ -186,6 +186,15 @@ _TIMELINE_GUTTER_WIDTH: Final[Fraction] = Fraction(
     1,
 )
 _NAVIGATION_TAIL_MINIMUM: Final[Fraction] = Fraction(10, 1)
+# ``TE-REQ-039A``: pan horizontally once the advancing playhead crosses this
+# fraction of the visible editing canvas, returning it to the reset fraction.
+_PLAYHEAD_FOLLOW_TRIGGER: Final[Fraction] = Fraction(75, 100)
+_PLAYHEAD_FOLLOW_RESET: Final[Fraction] = Fraction(35, 100)
+# ``TE-REQ-039A``: the horizontal pan is a short, continuous sequence of
+# exact viewport proposals rather than one jump. Each tick still travels the
+# existing acceptance path and never advances or interpolates the playhead.
+_PLAYHEAD_FOLLOW_TICK_MS: Final[int] = 16
+_PLAYHEAD_FOLLOW_STEPS: Final[int] = 8
 _WHEEL_SCROLL_STEP: Final[Fraction] = Fraction(40, 1)
 _SCROLLBAR_MAXIMUM: Final[int] = 1_000_000
 _SNAP_THRESHOLD_LOGICAL_PIXELS: Final[Fraction] = Fraction(8, 1)
@@ -393,6 +402,36 @@ class _MarkerPointerState:
     feedback_active: bool = False
 
 
+@dataclass(slots=True)
+class _PlayheadPointerState:
+    """One session-only ruler/playhead press before seek or continuous scrub.
+
+    The press keeps the exact normalized Sequence time resolved at press time;
+    a release that never crossed the drag threshold is a discrete seek, while a
+    crossed press starts continuous Program scrub through the existing Preview
+    owner. It never enters Project, history, schema or selection.
+    """
+
+    press_window_x: Fraction
+    press_time: Time
+    scrub_started: bool = False
+
+
+@dataclass(slots=True)
+class _PlayheadFollowAnimation:
+    """One session-only horizontal pan from a fixed start to a fixed target.
+
+    Only the viewport offset is interpolated; the playhead stays the owner's
+    accepted value. Each step is published as an exact viewport proposal and
+    the animation stops with zero further change on reject, revoke, disarm or
+    an active pointer gesture.
+    """
+
+    start_offset_x: Fraction
+    target_offset_x: Fraction
+    step: int = 0
+
+
 @dataclass(frozen=True, slots=True)
 class _ActiveMoveBounds:
     """Press-frozen Move gesture identity and compatible target Tracks.
@@ -544,6 +583,10 @@ class _TimelineQuickAdapter(QWidget):
     slip_intent_created = Signal(object)
     slide_intent_created = Signal(object)
     split_intent_created = Signal(object)
+    playhead_seek_requested = Signal(object)
+    playhead_scrub_started = Signal()
+    playhead_scrub_updated = Signal(object)
+    playhead_scrub_released = Signal()
     media_drop_requested = Signal(object, object, object)
     media_drop_rejected = Signal(object)
     media_drag_finished = Signal()
@@ -630,6 +673,15 @@ class _TimelineQuickAdapter(QWidget):
         self._needs_owner_envelope = False
         self._pointer_state: _PointerState | None = None
         self._marker_pointer: _MarkerPointerState | None = None
+        self._playhead_pointer: _PlayheadPointerState | None = None
+        # Session-only per-tab follow-ready state for TE-REQ-039A. It is armed
+        # by an accepted discrete seek or explicit Program Play/Resume/Replay
+        # and disarmed by pause, manual navigation, zoom or a continuous scrub.
+        self._playhead_follow_armed = False
+        self._playhead_follow_animation: _PlayheadFollowAnimation | None = None
+        self._playhead_follow_timer = QTimer(self)
+        self._playhead_follow_timer.setInterval(_PLAYHEAD_FOLLOW_TICK_MS)
+        self._playhead_follow_timer.timeout.connect(self._advance_playhead_follow)
         self._selected_marker_id: str | None = None
         self._marker_drag_content_x: Fraction | None = None
         self._selected_clip_id: str | None = None
@@ -736,6 +788,12 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def has_active_marker_drag(self) -> bool:
         return self._marker_pointer is not None
+
+    @property
+    def has_active_playhead_scrub(self) -> bool:
+        """Return whether a ruler/playhead pointer gesture is in progress."""
+
+        return self._playhead_pointer is not None
 
     @property
     def navigation_tail_high_water(self) -> Fraction | None:
@@ -1025,6 +1083,8 @@ class _TimelineQuickAdapter(QWidget):
         ):
             if self._pointer_state is not None:
                 self._cancel_pointer_interaction(publish_overlay=False)
+            if self._playhead_pointer is not None:
+                self._cancel_pointer_interaction(publish_overlay=False)
             return None
         return envelope
 
@@ -1242,6 +1302,22 @@ class _TimelineQuickAdapter(QWidget):
             self._selected_marker_id = None
             self._publish_marker_visual()
             self.marker_selection_changed.emit(None)
+        ruler_time = self._ruler_navigation_time(position, envelope)
+        if ruler_time is not None:
+            # ``TE-REQ-035``/``TE-REQ-036``: the ruler and playhead handle are
+            # the navigation surface. A press never changes selection or
+            # Project state; release resolves it to one discrete seek or a
+            # continuous Program scrub.
+            self._hover_hit = None
+            self._playhead_pointer = _PlayheadPointerState(
+                press_window_x=_fraction_from_float(position.x()),
+                press_time=ruler_time,
+            )
+            self._set_pointer_visual()
+            self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
+            self._capture_pointer()
+            self.drag_active_changed.emit(True)
+            return True
         if self._blade_enabled:
             return self._begin_blade_press(position, envelope)
         hit = self._hit_test_at(position, envelope)
@@ -1348,6 +1424,8 @@ class _TimelineQuickAdapter(QWidget):
             return False
         position = _as_qpointf(window_pos)
         self._last_pointer_window_x = _fraction_from_float(position.x())
+        if self._playhead_pointer is not None:
+            return self._apply_playhead_scrub(position, envelope)
         if self._marker_pointer is not None:
             return self._apply_marker_drag(position, envelope)
         if self._blade_pending is not None:
@@ -1429,6 +1507,9 @@ class _TimelineQuickAdapter(QWidget):
 
         state = self._pointer_state
         envelope = self._input_envelope()
+        if self._playhead_pointer is not None:
+            self._release_playhead_pointer()
+            return None
         if self._blade_pending is not None:
             if envelope is None:
                 self._cancel_blade_gesture()
@@ -3435,6 +3516,266 @@ class _TimelineQuickAdapter(QWidget):
             + visual.pixel_scroll_x
         ) / visual.scale_x
 
+    def _time_for_window_x(
+        self,
+        window_x: Fraction,
+        envelope: _TimelineRenderEnvelope,
+    ) -> Time | None:
+        """Resolve one pointer x to an exact, normalized Sequence time."""
+
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        content_x = max(
+            Fraction(0),
+            self._marker_content_x_for_window_x(window_x, envelope),
+        )
+        return projection._time_for_content_x(content_x)
+
+    def _ruler_navigation_time(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> Time | None:
+        """Return the exact ruler seek time, or ``None`` outside the ruler band."""
+
+        ruler_height = envelope.snapshot.ruler.geometry.height
+        window_y = _fraction_from_float(position.y())
+        if window_y < 0 or window_y > ruler_height:
+            return None
+        window_x = _fraction_from_float(position.x())
+        if window_x < _TIMELINE_GUTTER_WIDTH:
+            return None
+        return self._time_for_window_x(window_x, envelope)
+
+    def _playhead_window_x(self, envelope: _TimelineRenderEnvelope) -> Fraction:
+        """Return the exact playhead center in logical window coordinates."""
+
+        visual = envelope.viewport_visual
+        return (
+            _TIMELINE_GUTTER_WIDTH
+            + visual.framing_inset_x
+            + envelope.snapshot.playhead.line_geometry.x * visual.scale_x
+            - visual.pixel_scroll_x
+        )
+
+    def arm_playhead_follow(self) -> None:
+        """Enter this tab's session-only follow-ready state (``TE-REQ-039A``)."""
+
+        self._playhead_follow_armed = True
+
+    def disarm_playhead_follow(self) -> None:
+        """Leave follow-ready and stop any in-flight pan without moving state."""
+
+        self._playhead_follow_armed = False
+        self._stop_playhead_follow_animation()
+
+    @property
+    def playhead_follow_armed(self) -> bool:
+        return self._playhead_follow_armed
+
+    @property
+    def playhead_follow_animating(self) -> bool:
+        return self._playhead_follow_animation is not None
+
+    def _playhead_follow_gesture_active(self) -> bool:
+        return (
+            self._pointer_state is not None
+            or self._playhead_pointer is not None
+            or self._marker_pointer is not None
+            or self._blade_pending is not None
+            or self._left_press_handled
+        )
+
+    def _stop_playhead_follow_animation(self) -> None:
+        self._playhead_follow_timer.stop()
+        self._playhead_follow_animation = None
+
+    def apply_playhead_follow(self) -> bool:
+        """Start a short horizontal pan that returns a past-75% playhead to 35%.
+
+        The pan publishes a bounded sequence of exact viewport proposals so the
+        offset transitions visibly and continuously; the playhead itself is
+        never interpolated and remains the owner's accepted value. It is a
+        no-op while a pointer gesture is active, when follow is disarmed, when
+        the playhead has not reached the trigger, or when the target offset is
+        not expressible.
+        """
+
+        if not self._playhead_follow_armed:
+            return False
+        if self._playhead_follow_animation is not None:
+            # A pan is already in flight; let it finish rather than restarting
+            # on every advancing frame.
+            return False
+        if self._playhead_follow_gesture_active():
+            return False
+        envelope = self._input_envelope()
+        layout = self._scrollbar_layout
+        projection = self._render_owner.projection
+        if envelope is None or layout is None or projection is None:
+            return False
+        scale = envelope.viewport.horizontal_scale
+        if scale <= 0:
+            return False
+        framing_inset = self._viewport_framing_inset(envelope)
+        canvas_width = (
+            Fraction(layout.inner_width)
+            - _TIMELINE_GUTTER_WIDTH
+            - 2 * framing_inset
+        )
+        if canvas_width <= 0:
+            return False
+        playhead_window_x = self._playhead_window_x(envelope)
+        trigger_x = (
+            _TIMELINE_GUTTER_WIDTH
+            + framing_inset
+            + canvas_width * _PLAYHEAD_FOLLOW_TRIGGER
+        )
+        if playhead_window_x < trigger_x:
+            return False
+        visible_scene_width = canvas_width / scale
+        playhead_scene_x = envelope.snapshot.playhead.line_geometry.x
+        target_offset_x = (
+            playhead_scene_x
+            - visible_scene_width * _PLAYHEAD_FOLLOW_RESET
+        )
+        target_offset_x = min(
+            max(Fraction(0), target_offset_x),
+            layout.horizontal_max_offset,
+        )
+        current_offset_x = envelope.viewport.offset_x
+        if target_offset_x == current_offset_x:
+            self._stop_playhead_follow_animation()
+            return False
+        # Validate the target before starting so an inexpressible goal leaves
+        # the viewport untouched with no animation state.
+        if (
+            self._viewport_payload_from_qt(
+                offset=(target_offset_x, envelope.viewport.offset_y),
+                logical_viewport_size=(
+                    Fraction(layout.inner_width),
+                    Fraction(layout.inner_height),
+                ),
+                framing_inset_x=framing_inset,
+                navigation_end_scene_x=layout.navigation_end_scene_x,
+            )
+            is None
+        ):
+            return False
+        self._playhead_follow_animation = _PlayheadFollowAnimation(
+            start_offset_x=current_offset_x,
+            target_offset_x=target_offset_x,
+        )
+        self._playhead_follow_timer.start()
+        return True
+
+    def _advance_playhead_follow(self) -> None:
+        animation = self._playhead_follow_animation
+        if animation is None:
+            self._playhead_follow_timer.stop()
+            return
+        if not self._playhead_follow_armed or self._playhead_follow_gesture_active():
+            self._stop_playhead_follow_animation()
+            return
+        envelope = self._input_envelope()
+        layout = self._scrollbar_layout
+        if envelope is None or layout is None:
+            self._stop_playhead_follow_animation()
+            return
+        animation.step += 1
+        fraction = min(Fraction(1), Fraction(animation.step, _PLAYHEAD_FOLLOW_STEPS))
+        eased = _smoothstep(fraction)
+        # Track the playhead as it advances: the target is recomputed from the
+        # current accepted position so the pan converges to the reset fraction
+        # instead of a stale trigger-time target.
+        scale = envelope.viewport.horizontal_scale
+        if scale > 0:
+            framing_inset = self._viewport_framing_inset(envelope)
+            canvas_width = (
+                Fraction(layout.inner_width)
+                - _TIMELINE_GUTTER_WIDTH
+                - 2 * framing_inset
+            )
+            if canvas_width > 0:
+                target_offset_x = (
+                    envelope.snapshot.playhead.line_geometry.x
+                    - (canvas_width / scale) * _PLAYHEAD_FOLLOW_RESET
+                )
+                animation.target_offset_x = min(
+                    max(Fraction(0), target_offset_x),
+                    layout.horizontal_max_offset,
+                )
+        offset_x = (
+            animation.start_offset_x
+            + (animation.target_offset_x - animation.start_offset_x) * eased
+        )
+        offset_x = min(
+            max(Fraction(0), offset_x),
+            layout.horizontal_max_offset,
+        )
+        payload = self._viewport_payload_from_qt(
+            offset=(offset_x, envelope.viewport.offset_y),
+            logical_viewport_size=(
+                Fraction(layout.inner_width),
+                Fraction(layout.inner_height),
+            ),
+            framing_inset_x=self._viewport_framing_inset(envelope),
+            navigation_end_scene_x=layout.navigation_end_scene_x,
+        )
+        if payload is None:
+            self._stop_playhead_follow_animation()
+            return
+        if not self._emit_viewport_proposal(payload, requires_focus=False):
+            self._stop_playhead_follow_animation()
+            return
+        accepted = self._accepted_render_envelope
+        if accepted is None or accepted.viewport != payload:
+            # Exact acceptance did not keep this step (stale, revoke or a
+            # rejected proposal): stop with zero further change.
+            self._stop_playhead_follow_animation()
+            return
+        if animation.step >= _PLAYHEAD_FOLLOW_STEPS:
+            self._stop_playhead_follow_animation()
+
+    def _apply_playhead_scrub(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        pointer = self._playhead_pointer
+        if pointer is None:
+            return False
+        current_x = _fraction_from_float(position.x())
+        if not pointer.scrub_started:
+            if (
+                abs(current_x - pointer.press_window_x)
+                < QApplication.startDragDistance()
+            ):
+                return True
+            pointer.scrub_started = True
+            self.playhead_scrub_started.emit()
+        time = self._time_for_window_x(current_x, envelope)
+        if time is not None:
+            self.playhead_scrub_updated.emit(time)
+        return True
+
+    def _release_playhead_pointer(self) -> None:
+        pointer = self._playhead_pointer
+        if pointer is None:
+            return
+        self._playhead_pointer = None
+        self._left_press_handled = False
+        self._hover_hit = None
+        self._release_pointer_capture()
+        self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        self._set_pointer_visual()
+        if pointer.scrub_started:
+            self.playhead_scrub_released.emit()
+        else:
+            self.playhead_seek_requested.emit(pointer.press_time)
+        self.drag_active_changed.emit(False)
+
     def _hit_test_at(
         self,
         window_pos: QPointF,
@@ -4627,6 +4968,13 @@ class _TimelineQuickAdapter(QWidget):
         *,
         publish_overlay: bool = True,
     ) -> None:
+        if self._playhead_pointer is not None:
+            pointer = self._playhead_pointer
+            self._playhead_pointer = None
+            self._left_press_handled = False
+            if pointer.scrub_started:
+                self.playhead_scrub_released.emit()
+            self.drag_active_changed.emit(False)
         if self._marker_pointer is not None:
             self._marker_pointer = None
             self._marker_drag_content_x = None
@@ -5214,6 +5562,7 @@ class _TimelineQuickAdapter(QWidget):
     def _on_scrollbar_value_changed(self, axis: str, value: int) -> None:
         if self._scrollbar_syncing:
             return
+        self.disarm_playhead_follow()
         envelope = self._input_envelope()
         layout = self._scrollbar_layout
         if envelope is None or layout is None:
@@ -5771,6 +6120,7 @@ class _TimelineQuickAdapter(QWidget):
         anchor_x: Fraction | None = None,
         requires_focus: bool = True,
     ) -> bool:
+        self.disarm_playhead_follow()
         envelope = self._input_envelope()
         if envelope is None:
             return False
@@ -6036,6 +6386,7 @@ class _TimelineQuickAdapter(QWidget):
         self,
         command_id: CommandId,
     ) -> _TimelineViewportProposal | None:
+        self.disarm_playhead_follow()
         envelope = self._input_envelope()
         if envelope is None:
             return None
@@ -6143,6 +6494,7 @@ class _TimelineQuickAdapter(QWidget):
         delta_x: Fraction,
         delta_y: Fraction,
     ) -> bool:
+        self.disarm_playhead_follow()
         envelope = self._input_envelope()
         if envelope is None:
             return False
@@ -7835,6 +8187,7 @@ class _TimelineQuickAdapter(QWidget):
         if self._closed:
             return
         self._closed = True
+        self._stop_playhead_follow_animation()
         self._revoke_acceptance(clear_projection=True)
         self._renderer_failure_code = None
         self._set_renderer_state("closed")
@@ -7985,6 +8338,13 @@ def _as_qpointf(value: object) -> QPointF:
 
 def _fraction_from_float(value: float) -> Fraction:
     return Fraction(str(value)).limit_denominator(1_000_000)
+
+
+def _smoothstep(value: Fraction) -> Fraction:
+    """Return the ease-in-out fraction for one ``[0, 1]`` follow step."""
+
+    clamped = min(Fraction(1), max(Fraction(0), value))
+    return clamped * clamped * (3 - 2 * clamped)
 
 
 def _pointer_drag_distance(state: _PointerState, position: QPointF) -> float:

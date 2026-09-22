@@ -186,6 +186,7 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 - `TE-REQ-037`：快速连续导航以最新仍有效意图为准。迟到 frame、gap、error 或 finished 只有同时匹配发起标签、Sequence、Project/Preview generation 与最新 seek intent 才可显示。
 - `TE-REQ-038`：切换或关闭标签后，旧 Timeline seek 结果不能投影到新标签或复活旧标签；切回原标签时使用其最近稳定 playhead 与当前 fresh 请求。
 - `TE-REQ-039`：program playback 期间用户移动 playhead 后是暂停、继续播放还是进入 scrub，继续由 `OPEN-005` 的 Preview 详细需求决定；R1c 不把当前“seek 后暂停”实现提升为产品决定。
+- `TE-REQ-039A`（播放头边缘跟随，2026-09-22 用户决定）：Timeline 在每标签 session-only 的 follow-ready 状态下观察当前 Program playback 的已接受 playhead；当 playback 正在推进且播放头到达最终可见编辑画布时间宽度的 `75%` 时，Timeline 平滑平移**水平**视口，使同一播放头回到该宽度的约 `35%`。跟随只改变当前标签 viewport offset，不改变 playhead、Project、history、dirty、revision、selection、zoom、navigation tail 或节目 EOS；不得由 QML timer、像素或第二 transport 真相推进播放头。暂停、用户主动滚动、缩放或开始 continuous scrub 时立即解除本轮 follow，且不把用户视口拉回播放头；下一次明确 Program Play/Resume/Replay 或被接受的离散 seek 重新进入 follow-ready。切换/关闭标签、stale Preview 结果、seek/scrub 失败、renderer revoke 或不可表达的 viewport proposal 一律不滚动、不改变其它会话状态；只有匹配当前标签、Sequence、runtime、Preview generation 与已接受 Program position 的推进结果可触发跟随。
 - `TE-REQ-040`：逐帧、Source/Program timecode、VFR/gap/无可见帧表达和 Source range 深度继续依赖 `OPEN-030`；Timeline 必须消费最终节目位置，不越权选择 Source/Preview 算法。
 
 ## 7. Timeline 滚动与缩放 — `OPEN-007`
@@ -210,6 +211,7 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 - 固定标尺与滚动内容：标尺在 inner viewport 顶部纵向固定，横向随时间 offset 滚动；轨道、card 和 tick 位于标尺下方的 body layer，受 body clip 裁剪并随垂直 offset 滚动。
 - 播放头线连续覆盖：播放头指示头（handle）位于标尺层，播放头线（line）从指示头下端连续延伸至可见编辑画布底部；标尺与 body 交界处不出现断口；无论无轨、单轨、多轨垂直滚动或轨道下方存在空白，指针线均连续覆盖整个可见编辑画布高度，不随垂直内容滚走；水平滚动时与同一时间映射对齐；resize、轨道增删、缩放与滚动条显隐后均正确；不延伸到工具栏、轨头或 scrollbar，不拦截 Clip、拉手、菜单与滚动操作；不增加第二个播放头状态 owner。
 - 最终尺寸重算：Fit、resize、zoom 和 navigation tail extension 都必须使用最终 gutter 后的 inner W/H 重新计算；既有两侧各 `32 logical px` 的 framing inset 保持不变，不能被 scrollbar gutter 取代或重复计算。
+- 播放头边缘跟随：`TE-REQ-039A` 的 `75%` 触发线与约 `35%` 回置点均在最终 gutter、framing inset 和当前时间密度确定后的可见编辑画布内计算。视口平移消费既有 exact viewport proposal/acceptance 路径；“平滑”只描述连续、可见的 offset 过渡，不允许插值出未接受的 playhead 或绕过 current-tab/stale 校验。手动 navigation 或 scrub 解除 follow 后，现有 viewport 保持用户最后确认的位置。
 - 输入映射：普通 wheel 保持二维 navigation，横向 delta 作用于时间轴、纵向 delta 作用于轨道；只有纵向 delta 时，Shift 将其映射到横向 navigation，原生横向 delta 始终作用于横向 navigation。Ctrl/Meta wheel 与 pinch 只改变连续时间密度并按既有 pointer anchor 计算；thumb drag 使用同一私有映射提交 viewport proposal；track click 使用向点击方向的一次 page-step，不跳到未接受的任意位置。
 - Exact acceptance：bar 的整数位置不是 viewport 真相，必须使用单调且端点精确的私有映射（最小值对应左/上边界，最大值对应各自最大 offset）。bar action 在同一事件处理内以 exact current-tab acceptance 验证成功后才保留新值；失败、stale、revoke 或撤销时立即恢复最后 accepted 值，不建立延迟纠正路线。scrollbar pointer press 先进入 Timeline focus scope，不能产生 `FOCUS_OUTSIDE_SCOPE`；keyboard 与 accessibility 路径继续 `DEFERRED`。
 - 以上 scrollbar、gutter、ruler 与 viewport 状态均不新增公开 API、Project/schema、history、dirty、selection、playhead、第二 renderer、第二 owner、第二 media feed 或 fallback。
