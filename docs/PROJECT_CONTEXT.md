@@ -45,7 +45,7 @@ Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing hi
 
 当前剩余 i18n 人工项：在本地物理 Windows console、真实系统 locale 为非 `zh_CN` 时，从正式 `movix` 与 `movix tests/fixtures/media/linked_av_project.movix.json` 进入 Welcome/Workspace，检查 Widgets/QML 静态 English、用户名称与路径不变、窗口可操作且无 traceback。自动 English fallback、环境变量模拟 locale 或 offscreen 结果不能替代该证据。
 
-当前提交只作为复合 Clip 集成 checkpoint：自动门已通过，但正式 Windows GUI 验收仍为 `DEFERRED`，因此集成尚未完成，不得合并或发布。
+复合 Clip 集成的自动门已通过，用户已授权合入 `main` 并采用后续开发中发现问题即回报、修复的滚动人工验证方式。正式 Windows GUI 与物理声音验收仍为 `DEFERRED`；本次合入不代表完整产品验收或发布资格。
 
 ## 4. 后续产品缺口
 
