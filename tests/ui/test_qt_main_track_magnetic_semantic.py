@@ -18,18 +18,27 @@ from typing import Any
 import pytest
 
 from movix.core import (
+    AudioStream,
+    ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     ProjectDocumentContext,
+    StreamKind,
     Time,
     TimeRange,
     TrackKind,
-    target_project_from_v04_bytes,
-    target_project_to_v04_bytes,
+    VideoStream,
+)
+from movix.core import Project
+from movix.core._project_codec import (
+    project_from_bytes,
+    project_to_bytes,
 )
 
+from tests.ui.support.composite import audio_clip, av_clip, video_clip
 from tests.ui.support.semantic import WorkspaceDriver
 
 
@@ -69,135 +78,158 @@ def _make_project_file(
     secondary_pair: bool = False,
     paired_secondary: bool = False,
     paired_main_tail: bool = False,
+    subtitle_track: bool = False,
     filename: str = "magnetic.movix.json",
 ) -> Path:
-    fixture = _FIXTURES / "av_sync_preview_project.movix.json"
+    """Build a v0.5 composite project with the requested magnetic shapes."""
+
+    media_path = tmp_path / "av_sync_preview.mp4"
     shutil.copy2(
         (_FIXTURES / "av_sync_preview.mp4").resolve(),
-        tmp_path / "av_sync_preview.mp4",
+        media_path,
     )
-    source_context = ProjectDocumentContext(
-        _flavor(), str(fixture.resolve()).replace("\\", "/")
+    project = Project.create(
+        name="magnetic",
+        sequence_name="Main",
+        timeline_name="Timeline",
+        program_settings=ProgramSettings(
+            edit_rate=_RATE,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        ),
     )
-    project = target_project_from_v04_bytes(
-        fixture.read_bytes(), source_context=source_context
+    project.add_asset(
+        asset_id="sync-asset",
+        name="A/V sync preview",
+        semantic_media_target=LocalSemanticMediaTarget(
+            _flavor(),
+            str(media_path.resolve()).replace("\\", "/"),
+        ),
+        streams=(
+            VideoStream(
+                id="video-stream-0",
+                duration=_seconds(20),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream(
+                id="audio-stream-1",
+                duration=_seconds(20),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+        ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    for link in tuple(project.timeline.av_clip_links):
-        editor.delete_linked_av(link.id)
-    for track in tuple(project.timeline.tracks):
-        for item in tuple(track.items):
-            editor.delete_clip(item.id)
-    for track in tuple(project.timeline.tracks):
-        editor.remove_track(track.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
     if extra_video_track:
-        editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+        editor.add_track(name="V3", kind=TrackKind.MEDIA, track_id="track-v3")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    if subtitle_track:
+        editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
     if paired_secondary:
-        # ``test01``-like secondary pair so a linked main Clip moved onto V2 can
-        # resolve the really paired Audio Track A2 from the live ``AVClipLink``.
-        editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-        editor.insert_linked_av_clips(
-            video_track_id="track-v2",
-            audio_track_id="track-a2",
-            asset_id="sync-asset",
-            video_stream_id="video-stream-0",
-            audio_stream_id="audio-stream-1",
-            at=_seconds(20),
-            asset_source_range=TimeRange(_seconds(0), _seconds(2)),
-            video_clip_id="secondary-video",
-            audio_clip_id="secondary-audio",
-            link_id="link-secondary",
+        editor.add_track(name="A2", kind=TrackKind.MEDIA, track_id="track-a2")
+        editor.insert_clip(
+            "track-v2",
+            av_clip(
+                "secondary-video",
+                "sync-asset",
+                "video-stream-0",
+                "audio-stream-1",
+                duration=_seconds(2),
+                timeline_start=_seconds(20),
+            ),
         )
     if linked:
-        editor.insert_linked_av_clips(
-            video_track_id="track-v1",
-            audio_track_id="track-a1",
-            asset_id="sync-asset",
-            video_stream_id="video-stream-0",
-            audio_stream_id="audio-stream-1",
-            at=_seconds(0),
-            asset_source_range=TimeRange(_seconds(0), _seconds(2)),
-            video_clip_id="linked-video",
-            audio_clip_id="linked-audio",
-            link_id="link-magnetic",
+        editor.insert_clip(
+            "track-v1",
+            av_clip(
+                "linked-video",
+                "sync-asset",
+                "video-stream-0",
+                "audio-stream-1",
+                duration=_seconds(2),
+                timeline_start=_seconds(0),
+            ),
         )
     else:
-        editor.insert_media_clip(
-            track_id="track-v1",
-            asset_id="sync-asset",
-            stream_id="video-stream-0",
-            at=_seconds(0),
-            source_range=TimeRange(_seconds(0), _seconds(3)),
-            clip_id="clip-a",
+        editor.insert_clip(
+            "track-v1",
+            video_clip(
+                "clip-a",
+                "sync-asset",
+                "video-stream-0",
+                duration=_seconds(3),
+                timeline_start=_seconds(0),
+            ),
         )
     for clip_id, start, duration in (
         ("clip-b", 3, 4),
         ("clip-c", 7, 2),
     ):
         if paired_main_tail and clip_id == "clip-b":
-            editor.insert_linked_av_clips(
-                video_track_id="track-v1",
-                audio_track_id="track-a1",
-                asset_id="sync-asset",
-                video_stream_id="video-stream-0",
-                audio_stream_id="audio-stream-1",
-                at=_seconds(start),
-                asset_source_range=TimeRange(_seconds(0), _seconds(duration)),
-                video_clip_id="main-tail-video",
-                audio_clip_id="main-tail-audio",
-                link_id="main-tail-link",
+            editor.insert_clip(
+                "track-v1",
+                av_clip(
+                    "main-tail-video",
+                    "sync-asset",
+                    "video-stream-0",
+                    "audio-stream-1",
+                    duration=_seconds(duration),
+                    timeline_start=_seconds(start),
+                ),
             )
             continue
-        editor.insert_media_clip(
-            track_id="track-v1",
-            asset_id="sync-asset",
-            stream_id="video-stream-0",
-            at=_seconds(start),
-            source_range=TimeRange(_seconds(0), _seconds(duration)),
-            clip_id=clip_id,
+        editor.insert_clip(
+            "track-v1",
+            video_clip(
+                clip_id,
+                "sync-asset",
+                "video-stream-0",
+                duration=_seconds(duration),
+                timeline_start=_seconds(start),
+            ),
         )
     if overlay:
-        editor.insert_media_clip(
-            track_id="track-v2",
-            asset_id="sync-asset",
-            stream_id="video-stream-0",
-            at=_seconds(7),
-            source_range=TimeRange(_seconds(0), _seconds(2)),
-            clip_id="overlay-downstream",
+        editor.insert_clip(
+            "track-v2",
+            video_clip(
+                "overlay-downstream",
+                "sync-asset",
+                "video-stream-0",
+                duration=_seconds(2),
+                timeline_start=_seconds(7),
+            ),
         )
     if secondary_pair:
-        # Two Clips on one secondary Video Track so a cross-Track move into the
-        # main Track leaves a source Clip behind (``TE-REQ-104``/``TE-REQ-124``).
-        editor.insert_media_clip(
-            track_id="track-v2",
-            asset_id="sync-asset",
-            stream_id="video-stream-0",
-            at=_seconds(3),
-            source_range=TimeRange(_seconds(0), _seconds(4)),
-            clip_id="secondary-head",
+        editor.insert_clip(
+            "track-v2",
+            video_clip(
+                "secondary-head",
+                "sync-asset",
+                "video-stream-0",
+                duration=_seconds(4),
+                timeline_start=_seconds(3),
+            ),
         )
     if straddling_audio:
-        # A companion-track item crossing the magnetic boundary cannot be
-        # displaced by the insert, so the drop must report its collision.
-        editor.insert_media_clip(
-            track_id="track-a1",
-            asset_id="sync-asset",
-            stream_id="audio-stream-1",
-            at=_seconds(6),
-            source_range=TimeRange(_seconds(0), _seconds(3)),
-            clip_id="straddling-audio",
+        editor.insert_clip(
+            "track-a1",
+            audio_clip(
+                "straddling-audio",
+                "sync-asset",
+                "audio-stream-1",
+                duration=_seconds(3),
+                timeline_start=_seconds(6),
+            ),
         )
     if main_track:
-        editor.set_main_video_track("track-v1")
+        editor.set_main_media_track("track-v1")
     path = tmp_path / filename
     target_context = ProjectDocumentContext(
         _flavor(), str(path.resolve()).replace("\\", "/")
     )
     path.write_bytes(
-        target_project_to_v04_bytes(project, target_context=target_context)
+        project_to_bytes(project, target_context=target_context)
     )
     return path
 
@@ -284,7 +316,7 @@ def _begin_body_move(
 
 def _inserted_duration(window: Any, clip_id: str) -> Time:
     project = _session(window).observe().project
-    item = project.timeline.get_item(clip_id)
+    item = project.timeline.get_clip(clip_id)
     return item.timeline_range.duration
 
 
@@ -333,7 +365,7 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
         timeline = workspace.timeline()
         session = _session(window)
 
-        assert _session(window).observe().project.sequence.main_video_track_id is None
+        assert _session(window).observe().project.sequence.main_media_track_id is None
         assert timeline.main_badge_visible(0) is False
         assert timeline.magnetic_button_visible(0) is False
 
@@ -343,7 +375,7 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
             description="main badge appears",
             observe=lambda: timeline.main_badge_visible(0),
         )
-        assert _session(window).observe().project.sequence.main_video_track_id == (
+        assert _session(window).observe().project.sequence.main_media_track_id == (
             "track-v1"
         )
         assert timeline.main_badge_text(0) in {"MAIN", "主轨"}
@@ -357,7 +389,7 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
             description="undo clears main badge",
             observe=lambda: timeline.main_badge_visible(0),
         )
-        assert _session(window).observe().project.sequence.main_video_track_id is None
+        assert _session(window).observe().project.sequence.main_media_track_id is None
 
         timeline.click_redo()
         workspace.wait_for(
@@ -371,11 +403,11 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
         context = ProjectDocumentContext(
             _flavor(), str(project_file.resolve()).replace("\\", "/")
         )
-        persisted = target_project_from_v04_bytes(
+        persisted = project_from_bytes(
             project_file.read_bytes(),
             source_context=context,
         )
-        assert persisted.sequence.main_video_track_id == "track-v1"
+        assert persisted.sequence.main_media_track_id == "track-v1"
 
         timeline.clear_main_track(0)
         workspace.wait_for(
@@ -383,7 +415,7 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
             description="clear main track removes badge",
             observe=lambda: timeline.main_badge_visible(0),
         )
-        assert _session(window).observe().project.sequence.main_video_track_id is None
+        assert _session(window).observe().project.sequence.main_media_track_id is None
     finally:
         _dispose(window, qt_application)
 
@@ -489,7 +521,7 @@ def test_semantic_delete_last_clip_clears_all_tracks_and_main_identity(
         assert len(_starts(window, "track-v1")) == 1
         assert timeline.track_count() == 3
         assert (
-            session.observe().project.sequence.main_video_track_id == "track-v1"
+            session.observe().project.sequence.main_media_track_id == "track-v1"
         )
 
         timeline.select_clip("clip-c")
@@ -501,7 +533,7 @@ def test_semantic_delete_last_clip_clears_all_tracks_and_main_identity(
         )
         state = session.observe()
         assert state.project.timeline.tracks == ()
-        assert state.project.sequence.main_video_track_id is None
+        assert state.project.sequence.main_media_track_id is None
         assert len(timeline.rendered_card_keys()) == 0
         # One history entry for the single delete that cleared the Tracks.
         assert state.editing.history.next_undo is not None
@@ -518,7 +550,7 @@ def test_semantic_delete_last_clip_clears_all_tracks_and_main_identity(
             "track-v2",
             "track-a1",
         ]
-        assert restored.sequence.main_video_track_id == "track-v1"
+        assert restored.sequence.main_media_track_id == "track-v1"
         assert list(_starts(window, "track-v1")) == ["clip-c"]
 
         timeline.click_redo()
@@ -528,7 +560,7 @@ def test_semantic_delete_last_clip_clears_all_tracks_and_main_identity(
             observe=timeline.track_count,
         )
         assert session.observe().project.timeline.tracks == ()
-        assert session.observe().project.sequence.main_video_track_id is None
+        assert session.observe().project.sequence.main_media_track_id is None
     finally:
         _dispose(window, qt_application)
 
@@ -648,13 +680,12 @@ def test_semantic_magnetic_media_drop_inserts_at_boundary(
         _dispose(window, qt_application)
 
 
-def test_semantic_magnetic_media_drop_creates_only_its_audio_companion(
+def test_semantic_magnetic_media_drop_creates_one_clip(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """``TE-REQ-126``: a magnetic main-Track drop that must create its Audio
-    companion still inserts at the snapped boundary and one Undo removes both
-    the Clips and the created Track."""
+    """``TE-REQ-126``/ADR-0008: a magnetic main-Track drop lands one composite
+    Clip at the snapped boundary and one Undo removes it."""
 
     from movix.ui.qt import WorkspaceWindow
 
@@ -670,8 +701,7 @@ def test_semantic_magnetic_media_drop_creates_only_its_audio_companion(
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True
         assert ghost.get("valid") is True
-        assert ghost.get("companionNewTrack") is True
-        assert timeline.placement_ghost_new_companion_hint_visible() is True
+        assert ghost.get("trackKind") == "media"
 
         workspace.release_media_drag_at(point)
         session = _session(window)
@@ -682,18 +712,17 @@ def test_semantic_magnetic_media_drop_creates_only_its_audio_companion(
                 .items
             )
             == 4,
-            description="magnetic drop with a new companion committed",
+            description="magnetic composite drop committed",
             timeout_ms=15_000,
         )
         state = session.observe()
         assert state.editing.history.entry_count == 1
-        companion_id = next(
-            track.id
-            for track in state.project.timeline.tracks
-            if track.kind is TrackKind.AUDIO and track.id != "track-a1"
-        )
-        audio_items = state.project.timeline.get_track(companion_id).items
-        assert len(audio_items) == 1
+        # ADR-0008: no companion Track is created.
+        assert [track.id for track in state.project.timeline.tracks] == [
+            "track-v1",
+            "track-v2",
+            "track-a1",
+        ]
         starts = _starts(window, "track-v1")
         inserted = next(
             clip_id
@@ -702,18 +731,13 @@ def test_semantic_magnetic_media_drop_creates_only_its_audio_companion(
         )
         duration = _inserted_duration(window, inserted)
         assert starts[inserted] == _seconds(3)
-        assert audio_items[0].timeline_range.start == _seconds(3)
-        assert audio_items[0].timeline_range.duration == duration
-        # The magnetic insert still displaced downstream content, so the new
-        # companion did not bypass the main-Track insert semantics.
+        clip = state.project.timeline.get_clip(inserted)
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
         assert starts["clip-b"] == _seconds(3) + duration
         assert starts["clip-c"] == _seconds(7) + duration
-        assert [track.id for track in state.project.timeline.tracks] == [
-            "track-v1",
-            "track-v2",
-            "track-a1",
-            companion_id,
-        ]
 
         timeline.click_undo()
         workspace.wait_for(
@@ -723,11 +747,9 @@ def test_semantic_magnetic_media_drop_creates_only_its_audio_companion(
                 .items
             )
             == 3,
-            description="undo removes the pair and the companion Track",
+            description="undo removes the composite Clip",
             timeout_ms=15_000,
         )
-        undone = session.observe().project.timeline
-        assert companion_id not in [track.id for track in undone.tracks]
         assert set(_starts(window, "track-v1")) == {
             "clip-a",
             "clip-b",
@@ -751,12 +773,10 @@ def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
 
     from movix.ui.qt import WorkspaceWindow
 
-    # V1 holds a real linked pair whose Audio member lives on A1, and A1 also
-    # holds [6, 9); a 7s main-track drop snaps to boundary 7, so the linked
-    # audio companion cannot land at [7, 7+D) without colliding.
-    project_file = _make_project_file(
-        tmp_path, straddling_audio=True, linked=True
-    )
+    # V1 holds the main content and A1 (sync-locked) holds [6, 9); a 7s
+    # main-Track drop snaps to boundary 7, so the sync-locked item crossing 7
+    # cannot be displaced and the ghost must report the collision.
+    project_file = _make_project_file(tmp_path, straddling_audio=True)
     window = WorkspaceWindow()
     try:
         workspace = _open(window, qt_application, project_file)
@@ -774,17 +794,16 @@ def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
         workspace.release_media_drag_at(point)
         workspace.process_events()
         assert set(_starts(window, "track-v1")) == {
-            "linked-video",
+            "clip-a",
             "clip-b",
             "clip-c",
         }
         assert _starts(window, "track-a1") == {
-            "linked-audio": _seconds(0),
             "straddling-audio": _seconds(6),
         }
         assert _session(window).observe().editing.history.entry_count == 0
 
-        # The same companion item starts at 6, so an insert at the earlier
+        # The same sync-locked item starts at 6, so an insert at the earlier
         # boundary 3 will displace it and the ghost may promise the drop.
         earlier = timeline.lane_global_point(0, _seconds(4))
         media.drag_asset_over(asset_id, (earlier,))
@@ -872,7 +891,7 @@ def test_semantic_magnetic_move_out_compacts_target_and_places_exactly(
         context = ProjectDocumentContext(
             _flavor(), str(project_file.resolve()).replace("\\", "/")
         )
-        persisted = target_project_from_v04_bytes(
+        persisted = project_from_bytes(
             project_file.read_bytes(),
             source_context=context,
         )
@@ -946,7 +965,7 @@ def test_semantic_magnetic_move_in_inserts_at_boundary(
         _dispose(window, qt_application)
 
 
-def test_semantic_magnetic_move_out_linked_pair_takes_paired_companion(
+def test_semantic_magnetic_move_out_clip_keeps_elements(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -957,12 +976,11 @@ def test_semantic_magnetic_move_out_linked_pair_takes_paired_companion(
     )
     window = WorkspaceWindow()
     try:
-        # A linked-only Audio Track is not separately rendered (TE-REQ-026B).
         workspace = _open(
             window,
             qt_application,
             project_file,
-            expected_tracks=2,
+            expected_tracks=4,
         )
         timeline = workspace.timeline()
         session = _session(window)
@@ -978,22 +996,21 @@ def test_semantic_magnetic_move_out_linked_pair_takes_paired_companion(
         workspace.wait_for(
             lambda: _starts(window, "track-v2").get("linked-video")
             == _seconds(0),
-            description="linked video primary lands on V2",
+            description="composite Clip lands on V2",
             observe=lambda: _starts(window, "track-v2"),
             timeout_ms=15_000,
         )
-        # The Audio companion follows the Video primary to the really paired
-        # secondary Audio Track; unrelated V2/A2 content keeps its time.
-        assert _starts(window, "track-a2").get("linked-audio") == _seconds(0)
-        assert _starts(window, "track-a2").get("secondary-audio") == _seconds(20)
+        # ADR-0008: the whole composite Clip (Video + Audio Elements) moves as
+        # one card; unrelated V2 content keeps its time.
         assert _starts(window, "track-v2").get("secondary-video") == _seconds(20)
         assert _starts(window, "track-v1").get("clip-b") == _seconds(1)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(5)
         project = session.observe().project
-        video = project.timeline.get_item("linked-video")
-        audio = project.timeline.get_item("linked-audio")
-        assert video.timeline_range == audio.timeline_range
-        assert project.timeline.find_av_clip_link_for_clip("linked-video") is not None
+        clip = project.timeline.get_clip("linked-video")
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
         assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -1019,7 +1036,7 @@ def test_semantic_magnetic_linked_pair_round_trip_restores_main_pair(
             window,
             qt_application,
             project_file,
-            expected_tracks=2,
+            expected_tracks=4,
         )
         timeline = workspace.timeline()
         session = _session(window)
@@ -1034,13 +1051,11 @@ def test_semantic_magnetic_linked_pair_round_trip_restores_main_pair(
         workspace.wait_for(
             lambda: _starts(window, "track-v2").get("linked-video")
             == _seconds(0),
-            description="linked pair lands on V2/A2",
+            description="composite Clip lands on V2",
             observe=lambda: _starts(window, "track-v2"),
             timeout_ms=15_000,
         )
-        assert _starts(window, "track-a2").get("linked-audio") == _seconds(0)
         assert _starts(window, "track-v1").get("main-tail-video") == _seconds(1)
-        assert _starts(window, "track-a1").get("main-tail-audio") == _seconds(1)
 
         _begin_body_move(
             workspace,
@@ -1052,21 +1067,18 @@ def test_semantic_magnetic_linked_pair_round_trip_restores_main_pair(
         workspace.wait_for(
             lambda: _starts(window, "track-v1").get("linked-video")
             == _seconds(0),
-            description="linked pair returns to V1/A1",
+            description="composite Clip returns to V1",
             observe=lambda: _starts(window, "track-v1"),
             timeout_ms=15_000,
         )
-        assert _starts(window, "track-a1").get("linked-audio") == _seconds(0)
         assert _starts(window, "track-v1").get("main-tail-video") == _seconds(3)
-        assert _starts(window, "track-a1").get("main-tail-audio") == _seconds(3)
         assert _starts(window, "track-v2").get("secondary-video") == _seconds(20)
-        assert _starts(window, "track-a2").get("secondary-audio") == _seconds(20)
         assert session.observe().editing.history.entry_count == 2
     finally:
         _dispose(window, qt_application)
 
 
-def test_semantic_magnetic_move_out_without_paired_audio_rejects(
+def test_semantic_magnetic_move_out_clip_never_drops_audio(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -1075,9 +1087,7 @@ def test_semantic_magnetic_move_out_without_paired_audio_rejects(
     project_file = _make_project_file(tmp_path, linked=True)
     window = WorkspaceWindow()
     try:
-        workspace = _open(
-            window, qt_application, project_file, expected_tracks=2
-        )
+        workspace = _open(window, qt_application, project_file)
         timeline = workspace.timeline()
         session = _session(window)
 
@@ -1088,16 +1098,21 @@ def test_semantic_magnetic_move_out_without_paired_audio_rejects(
             target_index=timeline.track_index("track-v2"),
         )
         timeline.release_drag_pointer()
-        qt_application.processEvents()
-        assert session.observe().editing.history.entry_count == 0
-        assert _starts(window, "track-v1").get("linked-video") == _seconds(0)
-        assert _starts(window, "track-a1").get("linked-audio") == _seconds(0)
-        # ``TE-REQ-107``: the missing companion pairing is a typed magnetic
-        # refusal, not a swallowed exception.
-        assert timeline.root._rejection_visual is not None
-        assert timeline.root._rejection_visual["code"] == (
-            "move_companion_target_missing"
+        workspace.wait_for(
+            lambda: _starts(window, "track-v2").get("linked-video")
+            == _seconds(0),
+            description="composite Clip moves with its Audio Element",
+            observe=lambda: _starts(window, "track-v2"),
+            timeout_ms=15_000,
         )
+        assert session.observe().editing.history.entry_count == 1
+        clip = session.observe().project.timeline.get_clip("linked-video")
+        # ADR-0008: the Video and Audio Elements are one Clip, so a cross-Track
+        # Move can never leave the Audio behind.
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
     finally:
         _dispose(window, qt_application)
 
@@ -1270,8 +1285,8 @@ def test_semantic_magnetic_cross_track_stale_release_is_zero_side_effect(
 ) -> None:
     from movix.editing import (
         ProjectEditRequest,
-        ReplaceProgramSettingsEdit,
     )
+    from movix.editing.project_edits import ReplaceProgramSettingsEdit
     from movix.ui.qt import WorkspaceWindow
 
     project_file = _make_project_file(tmp_path)
@@ -1327,10 +1342,15 @@ def test_semantic_magnetic_incompatible_target_rejection_is_structured(
 
     from movix.ui.qt import WorkspaceWindow
 
-    project_file = _make_project_file(tmp_path)
+    project_file = _make_project_file(tmp_path, subtitle_track=True)
     window = WorkspaceWindow()
     try:
-        workspace = _open(window, qt_application, project_file)
+        workspace = _open(
+            window,
+            qt_application,
+            project_file,
+            expected_tracks=4,
+        )
         timeline = workspace.timeline()
         session = _session(window)
         before = session.observe()
@@ -1339,7 +1359,7 @@ def test_semantic_magnetic_incompatible_target_rejection_is_structured(
             workspace,
             timeline,
             "clip-b",
-            target_index=timeline.track_index("track-a1"),
+            target_index=timeline.track_index("track-s1"),
         )
         timeline.release_drag_pointer()
         workspace.wait_for(
@@ -1359,7 +1379,7 @@ def test_semantic_magnetic_incompatible_target_rejection_is_structured(
         assert after.state.project_revision == before.state.project_revision
         assert after.state.is_dirty is before.state.is_dirty
         assert _starts(window, "track-v1")["clip-b"] == _seconds(3)
-        assert _starts(window, "track-a1") == {}
+        assert _starts(window, "track-s1") == {}
     finally:
         _dispose(window, qt_application)
 
@@ -1478,11 +1498,13 @@ def test_semantic_second_drag_after_success_clears_feedback_and_undo_redo(
 
     from movix.ui.qt import WorkspaceWindow
 
-    project_file = _make_project_file(tmp_path, extra_video_track=True)
+    project_file = _make_project_file(
+        tmp_path, extra_video_track=True, subtitle_track=True
+    )
     window = WorkspaceWindow()
     try:
         workspace = _open(
-            window, qt_application, project_file, expected_tracks=4
+            window, qt_application, project_file, expected_tracks=5
         )
         timeline = workspace.timeline()
         session = _session(window)
@@ -1515,7 +1537,7 @@ def test_semantic_second_drag_after_success_clears_feedback_and_undo_redo(
             workspace,
             timeline,
             "overlay-downstream",
-            target_index=timeline.track_index("track-a1"),
+            target_index=timeline.track_index("track-s1"),
         )
         timeline.release_drag_pointer()
         workspace.wait_for(

@@ -22,7 +22,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineWaveformVisual,
 )
 
-from tests.core.support import local_media_target, make_empty_project
+from tests.core.support import local_media_target, make_empty_project, insert_av_clip, insert_media_clip
 
 
 pytestmark = pytest.mark.skipif(
@@ -55,12 +55,12 @@ def _waveform_project():
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
-    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
+    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
     second_audio = editor.add_track(
-        track_id="track-a2", name="A2", kind=TrackKind.AUDIO
+        track_id="track-a2", name="A2", kind=TrackKind.MEDIA
     )
-    editor.insert_linked_av_clips(
+    insert_av_clip(editor,
         video_track_id=video.id,
         audio_track_id=audio.id,
         asset_id="asset-av",
@@ -69,10 +69,10 @@ def _waveform_project():
         at=Time.seconds(1),
         asset_source_range=TimeRange(Time.seconds(2), Time.seconds(4)),
         video_clip_id="clip-linked-v",
-        audio_clip_id="clip-linked-a",
+        audio_clip_id="clip-linked-v",
         link_id="link-1",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         clip_id="clip-audio",
         track_id=second_audio.id,
         asset_id="asset-av",
@@ -130,7 +130,7 @@ def test_waveform_plan_covers_linked_card_and_independent_audio_card() -> None:
     audio_key = next(
         key for key, plan in plans.items() if not plan.linked
     )
-    assert plans[linked_key].audio_clip_id == "clip-linked-a"
+    assert plans[linked_key].audio_clip_id == "clip-linked-v"
     assert plans[linked_key].stream_id == "audio-a"
     assert plans[audio_key].audio_clip_id == "clip-audio"
     assert plans[linked_key].asset_id == "asset-av"
@@ -149,8 +149,8 @@ def test_waveform_cells_stay_inside_audio_source_range() -> None:
     projection = _projection(_waveform_project(), scale=Fraction(4, 1))
     plans = projection._waveform_plans
     for plan in plans.values():
-        clip_start = Time.seconds(2) if plan.audio_clip_id == "clip-linked-a" else Time.seconds(3)
-        clip_end = clip_start + Time.seconds(4 if plan.audio_clip_id == "clip-linked-a" else 5)
+        clip_start = Time.seconds(2) if plan.audio_clip_id == "clip-linked-v" else Time.seconds(3)
+        clip_end = clip_start + Time.seconds(4 if plan.audio_clip_id == "clip-linked-v" else 5)
         for cell in plan.cells:
             assert clip_start <= cell.source_start < cell.source_end <= clip_end
             assert cell.local_x >= 0

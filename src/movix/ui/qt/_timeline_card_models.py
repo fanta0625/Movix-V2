@@ -363,14 +363,19 @@ class _TimelineWaveformSamplesModel(_TimelineKeyedRows, QAbstractListModel):
     WidthRole = Qt.ItemDataRole.UserRole + 4
     MinRole = Qt.ItemDataRole.UserRole + 5
     MaxRole = Qt.ItemDataRole.UserRole + 6
+    LaneIndexRole = Qt.ItemDataRole.UserRole + 7
+    LaneCountRole = Qt.ItemDataRole.UserRole + 8
 
     readyChanged = Signal()
     contentChanged = Signal()
+    waveformLayoutChanged = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._rows: list[dict[int, object]] = []
         self._content_serial = 0
+        self._layout = "full"
+        self._mode = "detailed"
 
     def _row_store(self) -> list[dict[int, object]]:
         return self._rows
@@ -386,6 +391,8 @@ class _TimelineWaveformSamplesModel(_TimelineKeyedRows, QAbstractListModel):
             self.WidthRole: b"sampleWidth",
             self.MinRole: b"sampleMin",
             self.MaxRole: b"sampleMax",
+            self.LaneIndexRole: b"sampleLaneIndex",
+            self.LaneCountRole: b"sampleLaneCount",
         }
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
@@ -404,14 +411,31 @@ class _TimelineWaveformSamplesModel(_TimelineKeyedRows, QAbstractListModel):
     def _sample_count(self) -> int:
         return len(self._rows)
 
+    def _lane_count(self) -> int:
+        if not self._rows:
+            return 1
+        return max(
+            int(row.get(self.LaneCountRole, 1)) for row in self._rows
+        )
+
     def _content_serial_value(self) -> int:
         return self._content_serial
 
     hasReady = Property(bool, _has_ready, notify=readyChanged)
     sampleCount = Property(int, _sample_count, notify=contentChanged)
+    laneCount = Property(int, _lane_count, notify=contentChanged)
     contentSerial = Property(
         int, _content_serial_value, notify=contentChanged
     )
+    layout = Property(str, lambda self: self._layout, notify=waveformLayoutChanged)
+    mode = Property(str, lambda self: self._mode, notify=waveformLayoutChanged)
+
+    def set_layout(self, layout: str, mode: str) -> None:
+        if layout == self._layout and mode == self._mode:
+            return
+        self._layout = str(layout)
+        self._mode = str(mode)
+        self.waveformLayoutChanged.emit()
 
     def set_samples(self, samples: object) -> None:
         current = [
@@ -422,6 +446,8 @@ class _TimelineWaveformSamplesModel(_TimelineKeyedRows, QAbstractListModel):
                 self.WidthRole: float(sample.get("width", 0.0)),
                 self.MinRole: float(sample.get("minimum", 0.0)),
                 self.MaxRole: float(sample.get("maximum", 0.0)),
+                self.LaneIndexRole: int(sample.get("laneIndex", 0)),
+                self.LaneCountRole: int(sample.get("laneCount", 1)),
             }
             for sample in samples
         ]

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from threading import Lock
 
 from movix.core import EntityId, Time
+from movix.core._timeline import Track
 from movix.app.magnetic import (
     MagneticPlanRejection,
     plan_magnetic_move,
@@ -16,6 +17,7 @@ from movix.editing import (
     ProjectEditingError,
     ProjectEditingErrorCode,
 )
+from movix.editing.project_edits import AddTrackEdit
 from movix.ui import MoveClipIntent, RippleTrimClipEndIntent, RippleTrimClipStartIntent, RollTrimIntent, SlideClipIntent, SlipClipIntent, TrimClipEndIntent, TrimClipStartIntent
 from movix.ui.viewmodel import TimelineViewModel
 
@@ -141,7 +143,7 @@ class _WorkspaceTimelineDragBinding:
             target_track_id=target_track_id,
             new_start=new_start,
             expected=self._correlation.editing_version,
-            magnetic_main_track_id=self._main_video_track_id(),
+            magnetic_main_track_id=self._main_media_track_id(),
         )
 
     def cancel(self) -> _WorkspaceTimelineDragResult:
@@ -264,11 +266,18 @@ class _WorkspaceTimelineDragBinding:
                     cause_code=code,
                 ),
             )
-        added_tracks = (track,) + (
-            ()
-            if self._move_plan.new_companion_track is None
-            else (self._move_plan.new_companion_track,)
-        )
+        added_tracks = (track,)
+        if isinstance(track, Track):
+            return self._coordinator.execute(
+                AddTrackEdit(
+                    kind=track.kind,
+                    name=track.name,
+                    track_id=track.id,
+                ),
+                candidate.operation,
+                name="Move clip to new track",
+                expected=self._correlation.editing_version,
+            )
         return self._coordinator.execute(
             *(
                 AddTrackEdit(
@@ -298,16 +307,16 @@ class _WorkspaceTimelineDragBinding:
             rejection_code=rejection_code,
         )
 
-    def _main_video_track_id(self) -> EntityId | None:
+    def _main_media_track_id(self) -> EntityId | None:
         correlation = self._correlation
         if not correlation.magnetic_enabled:
             return None
-        if correlation.main_video_track_id is None:
+        if correlation.main_media_track_id is None:
             return None
         observation = self._coordinator.observe()
         if observation.project is None:
             return None
-        return correlation.main_video_track_id
+        return correlation.main_media_track_id
 
     def _track_id_for(self, clip_id: EntityId) -> EntityId | None:
         observation = self._coordinator.observe()
@@ -333,8 +342,11 @@ class _WorkspaceTimelineDragBinding:
         handling is never silently downgraded to a plain exact move.
         """
 
-        main_track_id = self._main_video_track_id()
+        main_track_id = self._main_media_track_id()
         if main_track_id is None:
+            return None
+        observation = self._coordinator.observe()
+        if observation.project is None:
             return None
         primary_track_id = self._track_id_for(intent.clip_id)
         if primary_track_id is None:
@@ -387,7 +399,7 @@ class _WorkspaceTimelineDragBinding:
     def _magnetic_drag_intent(self, intent: _TimelineDragIntent) -> _TimelineDragIntent:
         """Route main-Track edge trims to the app ripple rule when magnetic."""
 
-        main_track_id = self._main_video_track_id()
+        main_track_id = self._main_media_track_id()
         if main_track_id is None:
             return intent
         if self._track_id_for(intent.clip_id) != main_track_id:
@@ -488,8 +500,8 @@ class _WorkspaceTimelineDragOwner:
             return None
         if (
             correlation.magnetic_enabled
-            and correlation.main_video_track_id is not None
-            and move_plan.primary_track_id == correlation.main_video_track_id
+            and correlation.main_media_track_id is not None
+            and move_plan.primary_track_id == correlation.main_media_track_id
             and ripple_trim_bounds is not None
         ):
             trim_bounds = _TimelineTrimBounds(

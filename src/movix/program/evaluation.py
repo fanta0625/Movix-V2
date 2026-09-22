@@ -1,37 +1,47 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Final, TypeAlias
 
 from movix.core import (
-    AVClipLink,
     Asset,
     AudioStream,
     ConformPolicy,
     ContainerStreamBinding,
     CoreError,
     FrameRate,
-    MediaClip,
     ProgramCanvas,
     ProgramSettings,
-    Project,
-    ProjectSemanticSnapshot,
-    ResolvedVideoContent,
-    ResolvedVideoGap,
-    ResolvedVideoOutsideTimeline,
-    Sequence,
     StreamKind,
-    TextClip,
     Time,
-    Timeline,
     TimeRange,
-    Track,
     TrackKind,
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
+)
+from movix.core._clip import (
+    AudioElement,
+    Clip,
+    SubtitleElement,
+    VideoElement,
+    absolute_element_range,
+)
+from movix.core._project import Project, Sequence
+from movix.core._project_snapshot import (
+    ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
-    resolve_video_at,
+)
+from movix.core._timeline import Timeline, Track
+
+from ._element_evaluation import (
+    VisibleVideoElement,
+    collect_boundaries,
+    select_audio_contributions,
+    select_visible_video,
+    subtitle_unsupported_targets,
+    video_contribution,
 )
 
 from .models import (
@@ -122,15 +132,12 @@ class _ProgramEvaluationScope:
 
 @dataclass(frozen=True, slots=True)
 class _ProgramVideoSelection:
-    track: Track
-    clip: MediaClip
+    element: VisibleVideoElement
     asset: Asset
     stream: VideoStream
     frame_time: Time
-    source_time: Time
     sample_time: Time
     source_frame: int | None
-    conform: ConformPolicy
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,8 +204,7 @@ _V0_1_VIDEO_FRAME_RATE_MODES: Final = (
     VideoFrameRateMode.UNKNOWN,
 )
 _V0_1_TRACK_KINDS: Final = (
-    TrackKind.VIDEO,
-    TrackKind.AUDIO,
+    TrackKind.MEDIA,
     TrackKind.SUBTITLE,
 )
 _V0_1_CONFORM_POLICIES: Final = (
@@ -342,26 +348,62 @@ def _collect_program_candidate_boundaries(
 ) -> tuple[Time, ...]:
     if scope.time_range is None:
         return ()
+    return collect_boundaries(admission.project, scope=scope.time_range)
 
-    scope_start = scope.time_range.start
-    scope_end = scope.time_range.end
-    candidates = [scope_start, scope_end, admission.content_end]
-    for track in admission.project.timeline.tracks:
-        if track.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
-            continue
-        for item in track.items:
-            candidates.extend(
-                (item.timeline_range.start, item.timeline_range.end)
+
+def _resolve_video_sample(
+    stream: VideoStream,
+    *,
+    source_time: Time,
+    conform: ConformPolicy,
+) -> tuple[Time, int | None]:
+    """Resolve stream-local source time to the sample time and frame number."""
+
+    if conform is ConformPolicy.NONE:
+        frame_rate = stream.frame_rate
+        if frame_rate is not None and frame_rate.is_aligned(source_time):
+            position = (
+                source_time.to_fraction()
+                * frame_rate.numerator
+                / frame_rate.denominator
             )
-
-    return tuple(
-        sorted(
-            {
-                boundary
-                for boundary in candidates
-                if scope_start <= boundary <= scope_end
-            }
+            return source_time, int(position)
+        return source_time, None
+    if conform is ConformPolicy.NEAREST_FRAME:
+        if stream.frame_rate is None:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_CONFORM,
+                "nearest_frame requires a known source frame_rate",
+                entity_id=stream.id,
+            )
+        rate = stream.frame_rate
+        position = (
+            source_time.to_fraction() * rate.numerator / rate.denominator
         )
+        rounded = int(position + Fraction(1, 2))
+        candidates = sorted({rounded, rounded - 1})
+        valid = [
+            candidate
+            for candidate in candidates
+            if candidate >= 0
+            and (
+                stream.duration is None
+                or Time.frames(candidate, rate) < stream.duration
+            )
+        ]
+        best = min(
+            valid,
+            key=lambda candidate: abs(
+                Time.frames(candidate, rate).to_fraction()
+                - source_time.to_fraction()
+            ),
+        )
+        return Time.frames(best, rate), best
+    raise CoreError(
+        ErrorCode.UNSUPPORTED_CONFORM,
+        "Resolver does not support this conform policy",
+        entity_id=stream.id,
+        details={"conform": repr(conform)},
     )
 
 
@@ -372,48 +414,29 @@ def _select_top_visible_video(
 ) -> _ProgramVideoSelection | None:
     if at >= admission.content_end:
         return None
-
     edit_rate = admission.project.sequence.program_settings.edit_rate
     frame_time = _frame_time_at(at, edit_rate)
-    resolution = resolve_video_at(
-        admission.project,
-        admission.project.timeline.id,
-        frame_time,
-    )
-    if isinstance(resolution, ResolvedVideoGap):
+    selection = select_visible_video(admission.project, at=frame_time)
+    if selection is None:
         return None
-    if isinstance(resolution, ResolvedVideoOutsideTimeline):
+    asset = admission.project.get_asset(selection.key.asset_id)
+    stream = asset.get_stream(selection.key.stream_id)
+    if not isinstance(stream, VideoStream):
         raise RuntimeError(
-            "in-range admitted Program time resolved outside its Timeline"
+            "admitted Core video selection violated selection invariants"
         )
-    if not isinstance(resolution, ResolvedVideoContent):
-        raise RuntimeError("Core returned an unrecognized video resolution")
-
-    layer = resolution.visible
-    timeline = admission.project.timeline
-    track = timeline.get_track(layer.track_id)
-    clip = timeline.get_item(layer.clip_id)
-    asset = admission.project.get_asset(layer.asset_id)
-    stream = asset.get_stream(layer.stream_id)
-    if (
-        track.kind is not TrackKind.VIDEO
-        or not isinstance(clip, MediaClip)
-        or not isinstance(stream, VideoStream)
-    ):
-        raise RuntimeError(
-            "admitted Core video resolution violated selection invariants"
-        )
-
+    sample_time, source_frame = _resolve_video_sample(
+        stream,
+        source_time=selection.source_start,
+        conform=selection.conform,
+    )
     return _ProgramVideoSelection(
-        track=track,
-        clip=clip,
+        element=selection,
         asset=asset,
         stream=stream,
         frame_time=frame_time,
-        source_time=layer.source_time,
-        sample_time=layer.sample_time,
-        source_frame=layer.source_frame,
-        conform=layer.conform,
+        sample_time=sample_time,
+        source_frame=source_frame,
     )
 
 
@@ -429,20 +452,17 @@ def _select_video_intervals(
     intervals: list[_ProgramVideoIntervalSelection] = []
     for start, end in zip(boundaries, boundaries[1:]):
         timeline_range = TimeRange.from_start_end(start, end)
-        video = _select_top_visible_video(admission, at=start)
+        selection = _select_top_visible_video(admission, at=start)
         source_range = None
-        if video is not None:
-            source_range = TimeRange(
-                start=(
-                    video.clip.source_range.start
-                    + (start - video.clip.timeline_range.start)
-                ),
-                duration=timeline_range.duration,
-            )
+        if selection is not None:
+            source_range = video_contribution(
+                selection.element,
+                timeline_range=timeline_range,
+            ).source_range
         intervals.append(
             _ProgramVideoIntervalSelection(
                 timeline_range=timeline_range,
-                video=video,
+                video=selection,
                 source_range=source_range,
             )
         )
@@ -461,50 +481,24 @@ def _select_audio_contributions_for_interval(
         raise RuntimeError("Program audio interval must stay within Program EOS")
 
     contributions: list[ProgramAudioSpan] = []
-    solo_active = _audio_solo_active(admission.project.timeline)
-    for track in admission.project.timeline.tracks:
-        if track.kind is not TrackKind.AUDIO:
-            continue
-        if not _audio_track_is_audible(track, solo_active=solo_active):
-            continue
-        for item in track.items:
-            if not isinstance(item, MediaClip):
-                continue
-            if item.muted:
-                continue
-            if (
-                item.timeline_range.start > timeline_range.start
-                or item.timeline_range.end < timeline_range.end
-            ):
-                continue
-            asset = admission.project.get_asset(item.asset_id)
-            stream = asset.get_stream(item.stream_id)
-            if not isinstance(stream, AudioStream):
-                raise RuntimeError(
-                    "admitted Audio Track item did not resolve to AudioStream"
-                )
-            if item.conform is not ConformPolicy.NONE:
-                raise RuntimeError(
-                    "admitted audio contribution requires ConformPolicy.NONE"
-                )
-            contributions.append(
-                ProgramAudioSpan(
-                    track_id=track.id,
-                    clip_id=item.id,
-                    source=_program_source_key(asset, stream),
-                    timeline_range=timeline_range,
-                    source_range=TimeRange(
-                        start=(
-                            item.source_range.start
-                            + (
-                                timeline_range.start
-                                - item.timeline_range.start
-                            )
-                        ),
-                        duration=timeline_range.duration,
-                    ),
-                )
+    for contribution in select_audio_contributions(
+        admission.project,
+        timeline_range=timeline_range,
+    ):
+        contributions.append(
+            ProgramAudioSpan(
+                track_id=contribution.key.track_id,
+                clip_id=contribution.key.clip_id,
+                element_id=contribution.key.element_id,
+                source=ProgramSourceKey(
+                    asset_id=contribution.key.asset_id,
+                    stream_id=contribution.key.stream_id,
+                    kind=StreamKind.AUDIO,
+                ),
+                timeline_range=timeline_range,
+                source_range=contribution.source_range,
             )
+        )
     return tuple(contributions)
 
 
@@ -519,78 +513,41 @@ def _select_instant_audio(
         return ()
 
     contributions: list[ProgramInstantAudio] = []
-    solo_active = _audio_solo_active(admission.project.timeline)
+    solo_active = any(
+        track.kind is TrackKind.MEDIA and track.soloed
+        for track in admission.project.timeline.tracks
+    )
     for track in admission.project.timeline.tracks:
-        if track.kind is not TrackKind.AUDIO:
+        if track.kind is not TrackKind.MEDIA:
             continue
-        if not _audio_track_is_audible(track, solo_active=solo_active):
+        if track.muted or (solo_active and not track.soloed):
             continue
         for item in track.items:
-            if not isinstance(item, MediaClip) or not item.timeline_range.contains(at):
-                continue
-            if item.muted:
-                continue
-            asset = admission.project.get_asset(item.asset_id)
-            stream = asset.get_stream(item.stream_id)
-            if not isinstance(stream, AudioStream):
-                raise RuntimeError(
-                    "admitted Audio Track item did not resolve to AudioStream"
+            for element in item.elements:
+                if not isinstance(element, AudioElement):
+                    continue
+                if element.muted:
+                    continue
+                absolute = absolute_element_range(item, element)
+                if not absolute.contains(at):
+                    continue
+                contributions.append(
+                    ProgramInstantAudio(
+                        track_id=track.id,
+                        clip_id=item.id,
+                        element_id=element.id,
+                        source=ProgramSourceKey(
+                            asset_id=element.asset_id,
+                            stream_id=element.stream_id,
+                            kind=StreamKind.AUDIO,
+                        ),
+                        program_time=at,
+                        source_time=(
+                            element.source_range.start + (at - absolute.start)
+                        ),
+                    )
                 )
-            if item.conform is not ConformPolicy.NONE:
-                raise RuntimeError(
-                    "admitted audio contribution requires ConformPolicy.NONE"
-                )
-            contributions.append(
-                ProgramInstantAudio(
-                    track_id=track.id,
-                    clip_id=item.id,
-                    source=_program_source_key(asset, stream),
-                    program_time=at,
-                    source_time=(
-                        item.source_range.start + (at - item.timeline_range.start)
-                    ),
-                )
-            )
     return tuple(contributions)
-
-
-def _audio_solo_active(timeline: Timeline) -> bool:
-    """Return whether any Audio Track in the Sequence is soloed.
-
-    Solo scope is every Audio Track of the current Sequence, including empty
-    Tracks, and is not limited to the query range or visible lanes.
-    """
-
-    return any(
-        track.kind is TrackKind.AUDIO and track.soloed
-        for track in timeline.tracks
-    )
-
-
-def _audio_track_is_audible(track: Track, *, solo_active: bool) -> bool:
-    """Apply persistent Track mute/solo to one Audio Track.
-
-    Track mute always wins over solo; solo only filters when at least one
-    Audio Track is soloed. Both persistent flags stay untouched because this
-    is a derived Program view, never a Project mutation.
-    """
-
-    if track.muted:
-        return False
-    if solo_active and not track.soloed:
-        return False
-    return True
-
-
-def _program_source_key(
-    asset: Asset,
-    stream: VideoStream | AudioStream,
-) -> ProgramSourceKey:
-    return ProgramSourceKey(
-        asset_id=asset.id,
-        stream_id=stream.id,
-        kind=stream.kind,
-    )
 
 
 def _build_program_segment(
@@ -614,16 +571,19 @@ def _build_program_segment(
             raise RuntimeError(
                 "selected Program video interval must contain a source range"
             )
+        key = video_selection.element.key
         video_span = _ProgramVideoSpan(
-            track_id=video_selection.track.id,
-            clip_id=video_selection.clip.id,
-            source=_program_source_key(
-                video_selection.asset,
-                video_selection.stream,
+            track_id=key.track_id,
+            clip_id=key.clip_id,
+            element_id=key.element_id,
+            source=ProgramSourceKey(
+                asset_id=key.asset_id,
+                stream_id=key.stream_id,
+                kind=StreamKind.VIDEO,
             ),
             timeline_range=timeline_range,
             source_range=video_interval.source_range,
-            conform=video_selection.conform,
+            conform=video_selection.element.conform,
         )
 
     content_kind = (
@@ -668,6 +628,7 @@ def _program_video_spans_can_merge(
     return (
         left.track_id == right.track_id
         and left.clip_id == right.clip_id
+        and left.element_id == right.element_id
         and left.source == right.source
         and left.conform is right.conform
         and left.source_range.end == right.source_range.start
@@ -681,6 +642,7 @@ def _program_audio_contributions_can_merge(
     return len(left) == len(right) and all(
         left_item.track_id == right_item.track_id
         and left_item.clip_id == right_item.clip_id
+        and left_item.element_id == right_item.element_id
         and left_item.source == right_item.source
         and left_item.source_range.end == right_item.source_range.start
         for left_item, right_item in zip(left, right)
@@ -703,6 +665,7 @@ def _merge_program_segments(
         video = _ProgramVideoSpan(
             track_id=left.video.track_id,
             clip_id=left.video.clip_id,
+            element_id=left.video.element_id,
             source=left.video.source,
             timeline_range=timeline_range,
             source_range=TimeRange.from_start_end(
@@ -716,6 +679,7 @@ def _merge_program_segments(
         ProgramAudioSpan(
             track_id=left_item.track_id,
             clip_id=left_item.clip_id,
+            element_id=left_item.element_id,
             source=left_item.source,
             timeline_range=timeline_range,
             source_range=TimeRange.from_start_end(
@@ -871,18 +835,21 @@ def _build_instant_program_semantics(
 
     video = None
     if video_selection is not None:
+        key = video_selection.element.key
         video = ProgramInstantVideo(
-            track_id=video_selection.track.id,
-            clip_id=video_selection.clip.id,
-            source=_program_source_key(
-                video_selection.asset,
-                video_selection.stream,
+            track_id=key.track_id,
+            clip_id=key.clip_id,
+            element_id=key.element_id,
+            source=ProgramSourceKey(
+                asset_id=key.asset_id,
+                stream_id=key.stream_id,
+                kind=StreamKind.VIDEO,
             ),
             frame_time=video_selection.frame_time,
-            source_time=video_selection.source_time,
+            source_time=video_selection.element.source_start,
             sample_time=video_selection.sample_time,
             source_frame=video_selection.source_frame,
-            conform=video_selection.conform,
+            conform=video_selection.element.conform,
         )
     if audio_contributions and video_selection is not None:
         content_kind = ProgramContentKind.VIDEO_AUDIO
@@ -966,19 +933,29 @@ def _segments_have_hard_cut(
         left_video = (
             None
             if left.video is None
-            else (left.video.clip_id, left.video.source)
+            else (left.video.clip_id, left.video.element_id, left.video.source)
         )
         right_video = (
             None
             if right.video is None
-            else (right.video.clip_id, right.video.source)
+            else (right.video.clip_id, right.video.element_id, right.video.source)
         )
         left_audio = tuple(
-            (contribution.track_id, contribution.clip_id, contribution.source)
+            (
+                contribution.track_id,
+                contribution.clip_id,
+                contribution.element_id,
+                contribution.source,
+            )
             for contribution in left.audio_contributions
         )
         right_audio = tuple(
-            (contribution.track_id, contribution.clip_id, contribution.source)
+            (
+                contribution.track_id,
+                contribution.clip_id,
+                contribution.element_id,
+                contribution.source,
+            )
             for contribution in right.audio_contributions
         )
         if left_video != right_video or left_audio != right_audio:
@@ -1520,7 +1497,7 @@ def _scan_program_unknowns(
             _append_unknown_object(
                 issues,
                 value=item,
-                expected_types=(MediaClip, TextClip),
+                expected_types=(Clip,),
                 path=item_path,
                 entity_id=item.id,
                 related_entity_ids=(track.id,),
@@ -1531,23 +1508,13 @@ def _scan_program_unknowns(
                 path=item_path,
                 track_id=track.id,
             )
-
-    for link in timeline.av_clip_links:
-        _append_unknown_object(
-            issues,
-            value=link,
-            expected_types=(AVClipLink,),
-            path=f"{timeline_path}.av_clip_links.{link.id}",
-            entity_id=link.id,
-            related_entity_ids=(link.video_clip_id, link.audio_clip_id),
-        )
     return tuple(issues)
 
 
 def _scan_item_value_objects(
     issues: list[ProgramEvaluationIssue],
     *,
-    item: MediaClip | TextClip,
+    item: Clip,
     path: str,
     track_id: str,
 ) -> None:
@@ -1558,23 +1525,32 @@ def _scan_item_value_objects(
         entity_id=item.id,
         related_entity_ids=(track_id,),
     )
-    if isinstance(item, MediaClip):
+    for element in item.elements:
+        element_path = f"{path}.elements.{element.id}"
         _scan_time_range(
             issues,
-            value=item.source_range,
-            path=f"{path}.source_range",
-            entity_id=item.id,
-            related_entity_ids=(track_id,),
+            value=element.clip_range,
+            path=f"{element_path}.clip_range",
+            entity_id=element.id,
+            related_entity_ids=(track_id, item.id),
         )
-        _append_unknown_enum(
-            issues,
-            value=item.conform,
-            expected_type=ConformPolicy,
-            known_members=_V0_1_CONFORM_POLICIES,
-            path=f"{path}.conform",
-            entity_id=item.id,
-            related_entity_ids=(track_id,),
-        )
+        if isinstance(element, (VideoElement, AudioElement)):
+            _scan_time_range(
+                issues,
+                value=element.source_range,
+                path=f"{element_path}.source_range",
+                entity_id=element.id,
+                related_entity_ids=(track_id, item.id),
+            )
+            _append_unknown_enum(
+                issues,
+                value=element.conform,
+                expected_type=ConformPolicy,
+                known_members=_V0_1_CONFORM_POLICIES,
+                path=f"{element_path}.conform",
+                entity_id=element.id,
+                related_entity_ids=(track_id, item.id),
+            )
 
 
 def _scan_time_range(
@@ -1661,20 +1637,16 @@ def _scan_program_unsupported(
 ) -> tuple[ProgramEvaluationIssue, ...]:
     timeline = project.timeline
     timeline_path = f"timelines.{timeline.id}"
-    text_clips: list[tuple[Track, TextClip]] = []
-
-    for track in timeline.tracks:
-        for item in track.items:
-            if isinstance(item, TextClip):
-                text_clips.append((track, item))
-
     issues: list[ProgramEvaluationIssue] = []
-    for track, clip in text_clips:
+    for track_id, clip_id, element_id in subtitle_unsupported_targets(project):
         issues.append(
             ProgramEvaluationIssue(
                 code=ProgramUnsupportedCode.TEXT_CLIP,
-                path=f"{timeline_path}.tracks.{track.id}.items.{clip.id}",
-                entity_id=clip.id,
+                path=(
+                    f"{timeline_path}.tracks.{track_id}.items.{clip_id}"
+                    f".elements.{element_id}"
+                ),
+                entity_id=element_id,
             )
         )
     return tuple(issues)

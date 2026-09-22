@@ -1,0 +1,722 @@
+"""Composite ``Clip`` / ``Element`` production foundation (``OPEN-087``).
+
+Owner: ``movix.core``. This module owns the domain value objects for the
+``Timeline -> Track -> Clip -> Element`` model described by
+[Sequence / Program Model §15] and the accepted long-term aggregate decision in
+ADR-0008.
+
+Status: **production owner.** ``movix.core`` exposes these names from its public
+``__all__``; the v0.4 ``MediaClip``/``TextClip``/``AVClipLink`` model and
+reader/writer are deleted. No compatibility reader, dual writer or fallback
+exists.
+
+Production consumers:
+
+* the v0.5 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
+  ``movix.program`` evaluation, the semantic snapshot and the Qt projection;
+* ``Clip`` is ``Track.items`` membership; the v0.4 linked-A/V types no
+  longer exist.
+
+Scope of this foundation: value objects, single ownership, ``primary``,
+precise local (``clip_range``) and source mapping, the settled element level
+alignment rules, and the P1 capacity rule (at most one video element per Clip).
+The production consumers listed above build on exactly these invariants, so a
+Clip built by the v0.5 reader, by an editing primitive or by a placement plan
+is validated once, here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import TYPE_CHECKING, TypeAlias
+
+from ._types import EntityId, JSONValue, Metadata
+from ._validation import (
+    metadata_snapshot,
+    validate_entity_id,
+    validate_entity_time_range,
+    validate_metadata,
+)
+from .enums import ConformPolicy, ElementKind, TrackKind
+from .errors import CoreError, ErrorCode
+from .time import FrameRate, TimeRange
+
+if TYPE_CHECKING:
+    from .models import Asset, AudioStream, VideoStream
+
+__all__ = (
+    "AudioElement",
+    "Clip",
+    "ClipElement",
+    "MediaElement",
+    "SubtitleElement",
+    "VideoElement",
+    "absolute_element_range",
+    "validate_clip_media_bindings",
+)
+
+
+def _require_text(value: object, *, field_name: str, message: str) -> str:
+    if not isinstance(value, str):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            message,
+            path=field_name,
+            details={"value": repr(value)},
+        )
+    return value
+
+
+def _validate_conform(conform: object, *, element_id: EntityId) -> ConformPolicy:
+    if not isinstance(conform, ConformPolicy):
+        raise CoreError(
+            ErrorCode.UNSUPPORTED_CONFORM,
+            "Element conform must be a ConformPolicy",
+            entity_id=element_id,
+            details={"conform": repr(conform)},
+        )
+    return conform
+
+
+def _validate_bool(value: object, *, field_name: str, element_id: EntityId) -> bool:
+    if not isinstance(value, bool):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            f"{field_name} must be a boolean",
+            entity_id=element_id,
+            path=field_name,
+            details={"value": repr(value)},
+        )
+    return value
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class VideoElement:
+    """A video element inside a composite ``Clip``.
+
+    ``clip_range`` is the element's local valid range relative to the Clip
+    start. ``source_range`` is the media window it maps onto and must have the
+    same duration. Video elements never carry ``muted``: clip level audio
+    muting lives on :class:`AudioElement` only.
+    """
+
+    id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    source_range: TimeRange
+    clip_range: TimeRange
+    conform: ConformPolicy
+
+    def __init__(
+        self,
+        id: EntityId,
+        asset_id: EntityId,
+        stream_id: EntityId,
+        source_range: TimeRange,
+        clip_range: TimeRange,
+        conform: ConformPolicy = ConformPolicy.NONE,
+    ) -> None:
+        element_id = validate_entity_id(id)
+        resolved_asset_id = validate_entity_id(asset_id)
+        resolved_stream_id = validate_entity_id(stream_id)
+        source = validate_entity_time_range(
+            source_range,
+            field="source_range",
+            entity_id=element_id,
+        )
+        local = validate_entity_time_range(
+            clip_range,
+            field="clip_range",
+            entity_id=element_id,
+        )
+        if source.duration != local.duration:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Element source_range and clip_range durations must be equal",
+                entity_id=element_id,
+                details={
+                    "source_duration": repr(source.duration),
+                    "clip_duration": repr(local.duration),
+                },
+            )
+        object.__setattr__(self, "id", element_id)
+        object.__setattr__(self, "asset_id", resolved_asset_id)
+        object.__setattr__(self, "stream_id", resolved_stream_id)
+        object.__setattr__(self, "source_range", source)
+        object.__setattr__(self, "clip_range", local)
+        object.__setattr__(self, "conform", _validate_conform(conform, element_id=element_id))
+
+    @property
+    def kind(self) -> ElementKind:
+        return ElementKind.VIDEO
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class AudioElement:
+    """An audio element inside a composite ``Clip``.
+
+    Audio elements carry the clip level ``muted`` state. Their ``clip_range``
+    and ``source_range`` are **not** required to align to the project edit rate
+    or to a sample grid: Core keeps exact continuous audio logical time.
+    """
+
+    id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    source_range: TimeRange
+    clip_range: TimeRange
+    conform: ConformPolicy
+    muted: bool
+
+    def __init__(
+        self,
+        id: EntityId,
+        asset_id: EntityId,
+        stream_id: EntityId,
+        source_range: TimeRange,
+        clip_range: TimeRange,
+        conform: ConformPolicy = ConformPolicy.NONE,
+        *,
+        muted: bool = False,
+    ) -> None:
+        element_id = validate_entity_id(id)
+        resolved_asset_id = validate_entity_id(asset_id)
+        resolved_stream_id = validate_entity_id(stream_id)
+        source = validate_entity_time_range(
+            source_range,
+            field="source_range",
+            entity_id=element_id,
+        )
+        local = validate_entity_time_range(
+            clip_range,
+            field="clip_range",
+            entity_id=element_id,
+        )
+        if source.duration != local.duration:
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Element source_range and clip_range durations must be equal",
+                entity_id=element_id,
+                details={
+                    "source_duration": repr(source.duration),
+                    "clip_duration": repr(local.duration),
+                },
+            )
+        object.__setattr__(self, "id", element_id)
+        object.__setattr__(self, "asset_id", resolved_asset_id)
+        object.__setattr__(self, "stream_id", resolved_stream_id)
+        object.__setattr__(self, "source_range", source)
+        object.__setattr__(self, "clip_range", local)
+        object.__setattr__(self, "conform", _validate_conform(conform, element_id=element_id))
+        object.__setattr__(
+            self,
+            "muted",
+            _validate_bool(muted, field_name="muted", element_id=element_id),
+        )
+
+    @property
+    def kind(self) -> ElementKind:
+        return ElementKind.AUDIO
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class SubtitleElement:
+    """A text cue element inside a composite ``Clip``.
+
+    It has no ``Asset``/``Stream`` and no source mapping. ``clip_range`` is the
+    cue's local valid range; outside it the element contributes nothing. The
+    first release can store, edit, split and detach subtitle elements but has no
+    Program/preflight/Preview/Export consumer for them.
+    """
+
+    id: EntityId
+    text: str
+    clip_range: TimeRange
+
+    def __init__(self, id: EntityId, text: str, clip_range: TimeRange) -> None:
+        element_id = validate_entity_id(id)
+        resolved_text = _require_text(
+            text,
+            field_name="text",
+            message="Subtitle element text must be a string",
+        )
+        local = validate_entity_time_range(
+            clip_range,
+            field="clip_range",
+            entity_id=element_id,
+        )
+        object.__setattr__(self, "id", element_id)
+        object.__setattr__(self, "text", resolved_text)
+        object.__setattr__(self, "clip_range", local)
+
+    @property
+    def kind(self) -> ElementKind:
+        return ElementKind.SUBTITLE
+
+
+MediaElement: TypeAlias = VideoElement | AudioElement
+ClipElement: TypeAlias = VideoElement | AudioElement | SubtitleElement
+
+_ELEMENT_TYPES = (VideoElement, AudioElement, SubtitleElement)
+
+
+def absolute_element_range(clip: Clip, element: ClipElement) -> TimeRange:
+    """Return the element's absolute program range inside ``clip``.
+
+    ``TimeRange`` requires a positive duration, so element validity is
+    expressed as the half-open interval
+    ``[clip.start + clip_range.start, clip.start + clip_range.end)``.
+    """
+
+    if not isinstance(clip, Clip):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "clip must be a Clip",
+            details={"clip_type": type(clip).__name__},
+        )
+    if not isinstance(element, _ELEMENT_TYPES):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "element must be a Clip element",
+            details={"element_type": type(element).__name__},
+        )
+    return TimeRange(
+        start=clip.timeline_range.start + element.clip_range.start,
+        duration=element.clip_range.duration,
+    )
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Clip:
+    """The single Timeline editing entity: a container of ordered elements.
+
+    A ``Clip`` belongs to exactly one ``Track`` and owns one public
+    ``timeline_range`` plus an ordered, non-empty ``elements`` tuple and a
+    ``primary_element_id`` that must resolve inside the container.
+    """
+
+    id: EntityId
+    name: str
+    timeline_range: TimeRange
+    elements: tuple[ClipElement, ...]
+    primary_element_id: EntityId
+    _metadata: dict[str, JSONValue] = field(repr=False)
+
+    def __init__(
+        self,
+        id: EntityId,
+        name: str,
+        timeline_range: TimeRange,
+        elements: Sequence[ClipElement],
+        *,
+        primary_element_id: EntityId,
+        metadata: Metadata | None = None,
+    ) -> None:
+        clip_id = validate_entity_id(id)
+        resolved_name = _require_text(
+            name,
+            field_name="name",
+            message="Clip name must be a string",
+        )
+        timeline = validate_entity_time_range(
+            timeline_range,
+            field="timeline_range",
+            entity_id=clip_id,
+        )
+        primary_id = validate_entity_id(primary_element_id)
+        try:
+            element_values = tuple(elements)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip elements must be a sequence",
+                entity_id=clip_id,
+            ) from error
+        if not element_values:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip elements must not be empty",
+                entity_id=clip_id,
+                path="elements",
+            )
+
+        element_ids: set[EntityId] = set()
+        first_video_element_id: EntityId | None = None
+        for index, element in enumerate(element_values):
+            if not isinstance(element, _ELEMENT_TYPES):
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Clip elements must be VideoElement, AudioElement or SubtitleElement values",
+                    entity_id=clip_id,
+                    path=f"elements[{index}]",
+                    details={"value_type": type(element).__name__},
+                )
+            validate_entity_id(element.id)
+            if element.id == clip_id:
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Element ID must not collide with its own Clip ID",
+                    entity_id=clip_id,
+                    path=f"elements[{index}]",
+                    details={"element_id": element.id},
+                )
+            if element.id in element_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Element IDs must be unique within a Clip",
+                    entity_id=element.id,
+                    path=f"elements.{element.id}",
+                )
+            element_ids.add(element.id)
+            if isinstance(element, VideoElement):
+                if first_video_element_id is None:
+                    first_video_element_id = element.id
+                else:
+                    raise CoreError(
+                        ErrorCode.INVALID_CLIP,
+                        "Clip may contain at most one video element",
+                        entity_id=clip_id,
+                        path=f"elements[{index}]",
+                        details={
+                            "element_id": element.id,
+                            "first_video_element_id": first_video_element_id,
+                        },
+                    )
+            if element.clip_range.end > timeline.duration:
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "Element clip_range must stay inside the Clip duration",
+                    entity_id=element.id,
+                    path=f"elements.{element.id}.clip_range",
+                    details={
+                        "clip_end": repr(element.clip_range.end),
+                        "clip_duration": repr(timeline.duration),
+                    },
+                )
+
+        if primary_id not in element_ids:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "primary_element_id must resolve to one of the Clip elements",
+                entity_id=clip_id,
+                path="primary_element_id",
+                details={"primary_element_id": primary_id},
+            )
+
+        object.__setattr__(self, "id", clip_id)
+        object.__setattr__(self, "name", resolved_name)
+        object.__setattr__(self, "timeline_range", timeline)
+        object.__setattr__(self, "elements", element_values)
+        object.__setattr__(self, "primary_element_id", primary_id)
+        object.__setattr__(self, "_metadata", validate_metadata(metadata))
+
+    @property
+    def metadata(self) -> Metadata:
+        return metadata_snapshot(self._metadata)
+
+    @property
+    def primary_element(self) -> ClipElement:
+        return self.element(self.primary_element_id)
+
+    @property
+    def video_elements(self) -> tuple[VideoElement, ...]:
+        return tuple(
+            element
+            for element in self.elements
+            if isinstance(element, VideoElement)
+        )
+
+    @property
+    def audio_elements(self) -> tuple[AudioElement, ...]:
+        return tuple(
+            element
+            for element in self.elements
+            if isinstance(element, AudioElement)
+        )
+
+    @property
+    def subtitle_elements(self) -> tuple[SubtitleElement, ...]:
+        return tuple(
+            element
+            for element in self.elements
+            if isinstance(element, SubtitleElement)
+        )
+
+    @property
+    def has_visual_elements(self) -> bool:
+        return any(isinstance(element, VideoElement) for element in self.elements)
+
+    @property
+    def has_subtitle_elements(self) -> bool:
+        return any(
+            isinstance(element, SubtitleElement) for element in self.elements
+        )
+
+    @property
+    def is_subtitle_only(self) -> bool:
+        """Whether every element is a Subtitle element.
+
+        The target ``TrackKind`` of this Clip is ``SUBTITLE`` when this is
+        ``True`` and ``MEDIA`` otherwise. The enum itself is switched in the
+        atomic cutover; this predicate is the stable domain fact.
+        """
+
+        return all(
+            isinstance(element, SubtitleElement) for element in self.elements
+        )
+
+    @property
+    def track_kind(self) -> TrackKind:
+        """Target ``TrackKind`` this Clip requires.
+
+        Subtitle-only Clips require a Subtitle Track; everything else requires
+        a Media Track. The predicate is the stable domain fact behind
+        ``TE-REQ-142``.
+        """
+
+        return (
+            TrackKind.SUBTITLE
+            if self.is_subtitle_only
+            else TrackKind.MEDIA
+        )
+
+    def element(self, element_id: EntityId) -> ClipElement:
+        requested_id = validate_entity_id(element_id)
+        for element in self.elements:
+            if element.id == requested_id:
+                return element
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Clip element was not found",
+            entity_id=requested_id,
+            path=f"clips.{self.id}.elements.{requested_id}",
+            details={"entity_type": "clip_element"},
+        )
+
+    def has_element(self, element_id: EntityId) -> bool:
+        requested_id = validate_entity_id(element_id)
+        return any(element.id == requested_id for element in self.elements)
+
+    def absolute_range_of(self, element: ClipElement) -> TimeRange:
+        if not self.has_element(element.id):
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Clip does not own this element",
+                entity_id=element.id,
+                path=f"clips.{self.id}.elements.{element.id}",
+            )
+        return absolute_element_range(self, element)
+
+
+def validate_clip_media_bindings(
+    clip: Clip,
+    *,
+    timeline_id: EntityId,
+    edit_rate: FrameRate,
+    assets: Mapping[EntityId, Asset],
+) -> None:
+    """Validate media element / stream compatibility and time alignment.
+
+    Applies the element level rules of [Sequence / Program Model §15.5] that
+    need the Project assets and the project edit rate:
+
+    * all assets and streams resolve, and each stream kind matches the element
+      kind (video element -> ``VideoStream``, audio element -> ``AudioStream``);
+    * media ``source_range`` stays inside the known stream duration;
+    * conform rules: audio must be ``ConformPolicy.NONE``; video with unknown
+      source frame rate must be ``NONE``; video with a known frame rate forces
+      ``NONE`` to require a compatible source rate and frame aligned source
+      boundaries;
+    * video and subtitle absolute boundaries align to ``edit_rate``, and a Clip
+      containing a video or subtitle element has an aligned ``timeline_range``;
+    * **audio elements are never required to align** to ``edit_rate`` or to a
+      sample grid (continuous audio logical time).
+    """
+
+    resolved_timeline_id = validate_entity_id(timeline_id)
+    if not isinstance(edit_rate, FrameRate):
+        raise CoreError(
+            ErrorCode.INVALID_TIME,
+            "edit_rate must be a FrameRate",
+            entity_id=resolved_timeline_id,
+            details={"edit_rate": repr(edit_rate)},
+        )
+    path_prefix = f"timelines.{resolved_timeline_id}.clips.{clip.id}"
+
+    if not clip.has_element(clip.primary_element_id):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Clip primary_element_id must hit one of its elements",
+            entity_id=clip.id,
+            path=f"{path_prefix}.primary_element_id",
+            details={"primary_element_id": clip.primary_element_id},
+        )
+
+    if clip.has_visual_elements or clip.has_subtitle_elements:
+        if not edit_rate.is_aligned(
+            clip.timeline_range.start
+        ) or not edit_rate.is_aligned(clip.timeline_range.end):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Clip with video or subtitle elements must align to edit_rate",
+                entity_id=clip.id,
+                path=f"{path_prefix}.timeline_range",
+            )
+
+    for element in clip.elements:
+        if isinstance(element, SubtitleElement):
+            absolute = absolute_element_range(clip, element)
+            if not edit_rate.is_aligned(
+                absolute.start
+            ) or not edit_rate.is_aligned(absolute.end):
+                raise CoreError(
+                    ErrorCode.FRAME_MISALIGNED,
+                    "Subtitle element boundaries must align to edit_rate",
+                    entity_id=element.id,
+                    path=f"{path_prefix}.elements.{element.id}.clip_range",
+                )
+            continue
+
+        asset = assets.get(element.asset_id)
+        if asset is None:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Element asset was not found in the Project",
+                entity_id=element.asset_id,
+                path=f"{path_prefix}.elements.{element.id}.asset_id",
+                details={"entity_type": "asset"},
+            )
+        stream = asset.get_stream(element.stream_id)
+        if isinstance(element, VideoElement):
+            _validate_video_element(
+                element,
+                clip=clip,
+                stream=stream,
+                edit_rate=edit_rate,
+                path_prefix=path_prefix,
+            )
+        else:
+            _validate_audio_element(
+                element,
+                stream=stream,
+                path_prefix=path_prefix,
+            )
+
+
+def _validate_video_element(
+    element: VideoElement,
+    *,
+    clip: Clip,
+    stream: VideoStream,
+    edit_rate: FrameRate,
+    path_prefix: str,
+) -> None:
+    from .models import VideoStream
+
+    element_path = f"{path_prefix}.elements.{element.id}"
+    if not isinstance(stream, VideoStream):
+        raise CoreError(
+            ErrorCode.TRACK_TYPE_MISMATCH,
+            "Video element must reference a VideoStream",
+            entity_id=element.id,
+            path=f"{element_path}.stream_id",
+            details={"stream_id": element.stream_id},
+        )
+    absolute = absolute_element_range(clip, element)
+    if not edit_rate.is_aligned(
+        absolute.start
+    ) or not edit_rate.is_aligned(absolute.end):
+        raise CoreError(
+            ErrorCode.FRAME_MISALIGNED,
+            "Video element boundaries must align to edit_rate",
+            entity_id=element.id,
+            path=f"{element_path}.clip_range",
+        )
+    if stream.frame_rate is None:
+        if element.conform is not ConformPolicy.NONE:
+            raise CoreError(
+                ErrorCode.UNSUPPORTED_CONFORM,
+                "nearest_frame requires a known source frame_rate",
+                entity_id=element.id,
+                path=f"{element_path}.conform",
+            )
+    elif element.conform is ConformPolicy.NONE:
+        if not stream.frame_rate.is_compatible_with(edit_rate):
+            raise CoreError(
+                ErrorCode.CONFORM_REQUIRED,
+                "Incompatible source and Timeline frame rates require conform",
+                entity_id=element.id,
+                path=f"{element_path}.conform",
+                details={
+                    "source_rate": repr(stream.frame_rate),
+                    "edit_rate": repr(edit_rate),
+                },
+            )
+        if not stream.frame_rate.is_aligned(
+            element.source_range.start
+        ) or not stream.frame_rate.is_aligned(element.source_range.end):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Video element source boundaries must align to source frames",
+                entity_id=element.id,
+                path=f"{element_path}.source_range",
+            )
+    _validate_source_bounds(
+        element,
+        stream=stream,
+        element_path=element_path,
+    )
+
+
+def _validate_audio_element(
+    element: AudioElement,
+    *,
+    stream: AudioStream,
+    path_prefix: str,
+) -> None:
+    from .models import AudioStream
+
+    element_path = f"{path_prefix}.elements.{element.id}"
+    if not isinstance(stream, AudioStream):
+        raise CoreError(
+            ErrorCode.TRACK_TYPE_MISMATCH,
+            "Audio element must reference an AudioStream",
+            entity_id=element.id,
+            path=f"{element_path}.stream_id",
+            details={"stream_id": element.stream_id},
+        )
+    if element.conform is not ConformPolicy.NONE:
+        raise CoreError(
+            ErrorCode.UNSUPPORTED_CONFORM,
+            "Audio element does not support conform",
+            entity_id=element.id,
+            path=f"{element_path}.conform",
+        )
+    # Continuous audio logical time: no edit rate or sample grid alignment is
+    # required for the element range, its absolute range or its source range.
+    _validate_source_bounds(
+        element,
+        stream=stream,
+        element_path=element_path,
+    )
+
+
+def _validate_source_bounds(
+    element: MediaElement,
+    *,
+    stream: VideoStream | AudioStream,
+    element_path: str,
+) -> None:
+    if (
+        stream.duration is not None
+        and element.source_range.end > stream.duration
+    ):
+        raise CoreError(
+            ErrorCode.SOURCE_OUT_OF_BOUNDS,
+            "Element source_range exceeds the source stream duration",
+            entity_id=element.id,
+            path=f"{element_path}.source_range",
+            details={"stream_duration": repr(stream.duration)},
+        )

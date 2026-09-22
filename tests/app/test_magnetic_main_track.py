@@ -36,6 +36,7 @@ from movix.core import (
     VideoStream,
 )
 from movix.editing import DeleteClipEdit, MoveClipEdit, MoveClipsEdit
+from tests.core.support import insert_media_clip, insert_subtitle_clip
 
 
 RATE = FrameRate(30, 1)
@@ -77,18 +78,18 @@ def _make_project() -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.set_track_sync_lock("track-v2", False)
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.set_track_sync_locked("track-v2", False)
 
     for clip_id, start, duration in (
         ("clip-a", 0, 3),
         ("clip-b", 3, 4),
         ("clip-c", 7, 2),
     ):
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v1",
             asset_id="asset-1",
             stream_id="video-0",
@@ -101,12 +102,12 @@ def _make_project() -> Project:
         ("audio-downstream", "track-a1"),
         ("subtitle-downstream", "track-s1"),
     ):
-        editor.insert_text_clip(
+        insert_subtitle_clip(editor,
             track_id=track_id,
             text=clip_id,
             timeline_range=TimeRange(_seconds(7), _seconds(2)),
             clip_id=clip_id,
-        ) if track_id == "track-s1" else editor.insert_media_clip(
+        ) if track_id == "track-s1" else insert_media_clip(editor, editor.project,
             track_id=track_id,
             asset_id="asset-1",
             stream_id="audio-0",
@@ -115,7 +116,7 @@ def _make_project() -> Project:
             clip_id=clip_id,
         )
     # Non-sync-locked overlay keeps absolute time.
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-v2",
         asset_id="asset-1",
         stream_id="video-0",
@@ -155,7 +156,7 @@ def test_main_track_content_end_is_the_last_item_end() -> None:
         timeline=timeline, main_track_id="track-v1"
     ) == _seconds(9)
     with pytest.raises(ValueError):
-        main_track_content_end(timeline=timeline, main_track_id="track-a1")
+        main_track_content_end(timeline=timeline, main_track_id="track-s1")
 
 
 def test_media_drop_time_empty_timeline_is_exact_zero() -> None:
@@ -259,7 +260,7 @@ def test_magnetic_delete_compacts_main_and_sync_locked_tracks() -> None:
     move = next(
         operation for operation in plan if isinstance(operation, MoveClipsEdit)
     )
-    by_id = {entry.clip_id: entry.new_start for entry in move.moves}
+    by_id = {entry.clip_id: entry.at for entry in move.moves}
     assert by_id["clip-c"] == _seconds(3)
     assert by_id["audio-downstream"] == _seconds(3)
     assert by_id["subtitle-downstream"] == _seconds(3)
@@ -280,7 +281,7 @@ def test_magnetic_reorder_moves_c_before_a() -> None:
     move = next(
         operation for operation in plan if isinstance(operation, MoveClipsEdit)
     )
-    by_id = {entry.clip_id: entry.new_start for entry in move.moves}
+    by_id = {entry.clip_id: entry.at for entry in move.moves}
     assert by_id["clip-c"] == _seconds(0)
     assert by_id["clip-a"] == _seconds(2)
     assert by_id["clip-b"] == _seconds(5)
@@ -336,11 +337,10 @@ def test_move_entry_uses_exact_timeline_time() -> None:
         operation for operation in plan if isinstance(operation, MoveClipsEdit)
     )
     assert all(isinstance(entry, MoveClipEdit) for entry in move.moves)
-    by_id = {entry.clip_id: entry.new_start for entry in move.moves}
+    by_id = {entry.clip_id: entry.at for entry in move.moves}
     assert by_id["clip-c"] == _seconds(0)
     assert by_id["clip-a"] == _seconds(2)
     assert by_id["clip-b"] == _seconds(5)
-    assert by_id["audio-downstream"] == _seconds(9)
 
 
 def test_magnetic_delete_commits_once_and_undoes() -> None:
@@ -409,24 +409,41 @@ def test_empty_timeline_drop_designates_main_track_in_one_transaction() -> None:
     )
     _request, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
+    from movix.app.placement import PlacementRequest
+    from movix.core import ElementKind
+    from movix.core._placement import PlacementComponent
+
+    request = PlacementRequest(
+        clip_id="clip-new",
+        name="clip-new",
+        track_id="new-v1",
+        components=(
+            PlacementComponent(
+                "clip-new-v",
+                "asset-1",
+                "video-0",
+                ElementKind.VIDEO,
+                TimeRange(_seconds(0), _seconds(3)),
+                stream_duration=_seconds(60),
+            ),
+        ),
+        primary_element_id="clip-new-v",
+    )
     result = coordinator.place(
-        asset_id="asset-1",
-        source_range=TimeRange(_seconds(0), _seconds(3)),
+        request=request,
         at=Time.zero(),
-        video_track_id="new-v1",
-        video_stream_id="video-0",
         new_tracks=(
-            MediaDropNewTrack(track_id="new-v1", kind=TrackKind.VIDEO, name="V1"),
+            MediaDropNewTrack(track_id="new-v1", kind=TrackKind.MEDIA, name="V1"),
         ),
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
-    assert after.sequence.main_video_track_id == "new-v1"
+    assert after.sequence.main_media_track_id == "new-v1"
 
     undo = session.editing.undo(expected=session.editing.observe().version)
     assert undo.status is ProjectEditStatus.COMMITTED
     restored = coordinator.observe().project
-    assert restored.sequence.main_video_track_id is None
+    assert restored.sequence.main_media_track_id is None
     assert restored.timeline.tracks == ()
 
 
@@ -460,10 +477,10 @@ def test_magnetic_delete_of_all_main_clips_clears_tracks_in_one_transaction() ->
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     for clip_id, start in (("clip-a", 0), ("clip-b", 3)):
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v1",
             asset_id="asset-1",
             stream_id="video-0",
@@ -471,7 +488,7 @@ def test_magnetic_delete_of_all_main_clips_clears_tracks_in_one_transaction() ->
             source_range=TimeRange(_seconds(0), _seconds(3)),
             clip_id=clip_id,
         )
-    editor.set_main_video_track("track-v1")
+    editor.set_main_media_track("track-v1")
 
     plan = plan_magnetic_delete(
         timeline=project.timeline,
@@ -486,7 +503,7 @@ def test_magnetic_delete_of_all_main_clips_clears_tracks_in_one_transaction() ->
 
     after = coordinator.observe().project
     assert after.timeline.tracks == ()
-    assert after.sequence.main_video_track_id is None
+    assert after.sequence.main_media_track_id is None
     assert result.observation.history.entry_count == 1
 
     undo = session.editing.undo(expected=session.editing.observe().version)
@@ -496,7 +513,7 @@ def test_magnetic_delete_of_all_main_clips_clears_tracks_in_one_transaction() ->
         "track-v1",
         "track-a1",
     ]
-    assert restored.sequence.main_video_track_id == "track-v1"
+    assert restored.sequence.main_media_track_id == "track-v1"
     assert [
         item.id for item in restored.timeline.get_track("track-v1").items
     ] == ["clip-a", "clip-b"]

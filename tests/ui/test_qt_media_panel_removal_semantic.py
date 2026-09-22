@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 
 from movix.core import Time, TimeRange, TrackKind, VideoStream
+from movix.core._clip import Clip, VideoElement
+from movix.core import Project
 from movix.ui.qt import WorkspaceWindow
 
 from tests.ui.support.semantic import WorkspaceDriver
@@ -54,8 +56,8 @@ def _project_with_reference(
         )
     if referenced_asset_id is not None:
         editor = project.edit_timeline(project.timeline.id)
-        track = editor.add_track(
-            track_id="v1", name="V1", kind=TrackKind.VIDEO
+        editor.add_track(
+            track_id="v1", name="V1", kind=TrackKind.MEDIA
         )
         referenced = next(
             asset
@@ -67,13 +69,24 @@ def _project_with_reference(
             for value in referenced.streams
             if isinstance(value, VideoStream)
         )
-        editor.insert_media_clip(
-            track_id=track.id,
-            clip_id=clip_id,
-            asset_id=referenced.id,
-            stream_id=stream.id,
-            at=Time.zero(),
-            source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        range_value = TimeRange(Time.zero(), Time.seconds(1))
+        editor.insert_clip(
+            "v1",
+            Clip(
+                id=clip_id,
+                name=clip_id,
+                timeline_range=range_value,
+                elements=(
+                    VideoElement(
+                        f"{clip_id}-video",
+                        referenced.id,
+                        stream.id,
+                        range_value,
+                        range_value,
+                    ),
+                ),
+                primary_element_id=f"{clip_id}-video",
+            ),
         )
     project.save_json(path)
     return path

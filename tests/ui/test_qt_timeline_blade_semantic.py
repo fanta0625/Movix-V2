@@ -28,193 +28,138 @@ pytestmark = pytest.mark.skipif(
 )
 
 from movix.core import (
+    MediaPathFlavor,
     ProjectDocumentContext,
     Time,
     TimeRange,
-    target_project_from_v04_bytes,
+    TrackKind,
 )
+from movix.core._project_codec import (
+    project_from_bytes,
+    project_to_bytes,
+)
+
+from tests.ui.support.composite import audio_clip, av_clip, video_clip
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
 _MEDIA = "av_sync_preview.mp4"
 
 
-def _flavor() -> str:
-    return "windows" if os.name == "nt" else "posix"
+def _flavor() -> MediaPathFlavor:
+    return MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
 
 
-def _seconds(value: int) -> dict[str, int]:
-    return {"value": value, "timescale": 1}
-
-
-def _media_item(
-    clip_id: str,
-    stream_id: str,
-    *,
-    source_start: int,
-    duration: int,
-    timeline_start: int,
-) -> dict[str, object]:
-    return {
-        "type": "media",
-        "id": clip_id,
-        "name": "",
-        "asset_id": "sync-asset",
-        "stream_id": stream_id,
-        "source_range": {
-            "start": _seconds(source_start),
-            "duration": _seconds(duration),
-        },
-        "timeline_range": {
-            "start": _seconds(timeline_start),
-            "duration": _seconds(duration),
-        },
-        "conform": "none",
-        "muted": False,
-        "metadata": {},
-    }
-
-
-def _write_fixture_project(
-    path: Path,
-    *,
-    video_items: list[dict[str, object]],
-    audio_items: list[dict[str, object]],
-    links: list[dict[str, str]],
-) -> Path:
+def _base_project(path: Path):
     shutil.copy2((_FIXTURES / _MEDIA).resolve(), path.parent / _MEDIA)
-    data = json.loads(
-        (_FIXTURES / "av_sync_preview_project.movix.json").read_text(
-            encoding="utf-8"
-        )
+    source_context = ProjectDocumentContext(
+        _flavor(),
+        str((_FIXTURES / "av_sync_preview_project.movix.json").resolve()).replace(
+            "\\", "/"
+        ),
     )
-    data["timeline"]["tracks"][0]["items"] = video_items
-    data["timeline"]["tracks"][1]["items"] = audio_items
-    data["timeline"]["av_clip_links"] = links
-    path.write_text(json.dumps(data), encoding="utf-8")
+    project = project_from_bytes(
+        (_FIXTURES / "av_sync_preview_project.movix.json").read_bytes(),
+        source_context=source_context,
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    for track in tuple(project.timeline.tracks):
+        for item in tuple(track.items):
+            editor.remove_clip(item.id)
+        editor.remove_track(track.id)
+    return project
+
+
+def _write_project(path: Path, project) -> Path:
+    target_context = ProjectDocumentContext(
+        _flavor(), str(path.resolve()).replace("\\", "/")
+    )
+    path.write_bytes(
+        project_to_bytes(project, target_context=target_context)
+    )
     return path
 
 
 def _video_project_file(path: Path, *, with_neighbor: bool = False) -> Path:
-    video_items = [
-        _media_item(
+    project = _base_project(path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="v1")
+    editor.insert_clip(
+        "v1",
+        video_clip(
             "clip-v1",
+            "sync-asset",
             "video-stream-0",
-            source_start=1,
-            duration=4,
-            timeline_start=1,
-        )
-    ]
-    if with_neighbor:
-        video_items.append(
-            _media_item(
-                "clip-v2",
-                "video-stream-0",
-                source_start=10,
-                duration=2,
-                timeline_start=7,
-            )
-        )
-    return _write_fixture_project(
-        path,
-        video_items=video_items,
-        audio_items=[],
-        links=[],
+            duration=Time.seconds(4),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
+    if with_neighbor:
+        editor.insert_clip(
+            "v1",
+            video_clip(
+                "clip-v2",
+                "sync-asset",
+                "video-stream-0",
+                duration=Time.seconds(2),
+                timeline_start=Time.seconds(7),
+                source_start=Time.seconds(10),
+            ),
+        )
+    return _write_project(path, project)
 
 
 def _linked_project_file(path: Path) -> Path:
-    return _write_fixture_project(
-        path,
-        video_items=[
-            _media_item(
-                "clip-v1",
-                "video-stream-0",
-                source_start=1,
-                duration=3,
-                timeline_start=1,
-            )
-        ],
-        audio_items=[
-            _media_item(
-                "clip-a1",
-                "audio-stream-1",
-                source_start=1,
-                duration=3,
-                timeline_start=1,
-            )
-        ],
-        links=[
-            {
-                "id": "link-1",
-                "video_clip_id": "clip-v1",
-                "audio_clip_id": "clip-a1",
-            }
-        ],
+    project = _base_project(path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="v1")
+    editor.insert_clip(
+        "v1",
+        av_clip(
+            "clip-v1",
+            "sync-asset",
+            "video-stream-0",
+            "audio-stream-1",
+            duration=Time.seconds(3),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
+    return _write_project(path, project)
 
 
 def _multi_companion_project_file(path: Path) -> Path:
-    """Build V1 with two hidden linked audio companions A1 and A2."""
+    """Two independent composite Clips, each on its own Media Track."""
 
-    shutil.copy2((_FIXTURES / _MEDIA).resolve(), path.parent / _MEDIA)
-    data = json.loads(
-        (_FIXTURES / "av_sync_preview_project.movix.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    tracks = data["timeline"]["tracks"]
-    tracks[0]["items"] = [
-        _media_item(
+    project = _base_project(path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="v1")
+    editor.add_track(name="A2", kind=TrackKind.MEDIA, track_id="a2")
+    editor.insert_clip(
+        "v1",
+        av_clip(
             "clip-v1",
+            "sync-asset",
             "video-stream-0",
-            source_start=1,
-            duration=2,
-            timeline_start=1,
-        ),
-        _media_item(
-            "clip-v2",
-            "video-stream-0",
-            source_start=5,
-            duration=2,
-            timeline_start=5,
-        ),
-    ]
-    tracks[1]["items"] = [
-        _media_item(
-            "clip-a1",
             "audio-stream-1",
-            source_start=1,
-            duration=2,
-            timeline_start=1,
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
         ),
-    ]
-    tracks.append(
-        {
-            "id": "a2",
-            "name": "A2",
-            "kind": "audio",
-            "locked": False,
-            "sync_locked": True,
-            "muted": False,
-            "soloed": False,
-            "metadata": {},
-            "items": [
-                _media_item(
-                    "clip-a2",
-                    "audio-stream-1",
-                    source_start=5,
-                    duration=2,
-                    timeline_start=5,
-                ),
-            ],
-        }
     )
-    data["timeline"]["av_clip_links"] = [
-        {"id": "link-1", "video_clip_id": "clip-v1", "audio_clip_id": "clip-a1"},
-        {"id": "link-2", "video_clip_id": "clip-v2", "audio_clip_id": "clip-a2"},
-    ]
-    path.write_text(json.dumps(data), encoding="utf-8")
-    return path
+    editor.insert_clip(
+        "a2",
+        av_clip(
+            "clip-v2",
+            "sync-asset",
+            "video-stream-0",
+            "audio-stream-1",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(5),
+            source_start=Time.seconds(5),
+        ),
+    )
+    return _write_project(path, project)
 
 
 def _current_session(window: object) -> object:
@@ -239,6 +184,7 @@ def _open(window: object, application: object, path: Path):
         description="rendered tracks to appear",
         observe=timeline.visible_track_count,
     )
+    timeline.use_horizontal_scale_1x()
     runtime = window._current_runtime()
     workspace.wait_for(
         lambda: runtime.preview_runtime._edit_rate is not None,
@@ -311,7 +257,7 @@ def test_blade_single_clip_click_splits_at_the_hit_frame(
 
         after = session.observe()
         timeline_after = after.project.timeline
-        left = timeline_after.get_item("clip-v1")
+        left = timeline_after.get_clip("clip-v1")
         right = _right_sibling(timeline_after, "clip-v1", Time.seconds(3))
         assert left.timeline_range == TimeRange(
             Time.seconds(1),
@@ -394,29 +340,24 @@ def test_blade_linked_composite_card_splits_the_pair_once(
         timeline.click_clip_frame("clip-v1", 0.5)
 
         timeline_after = session.observe().project.timeline
-        assert len(timeline_after.av_clip_links) == 2
-        left_link = timeline_after.find_av_clip_link_for_clip("clip-v1")
-        assert left_link is not None and left_link.id == "link-1"
-        right_link = next(
-            link for link in timeline_after.av_clip_links if link.id != "link-1"
-        )
-        video = timeline_after.get_item(right_link.video_clip_id)
-        audio = timeline_after.get_item(right_link.audio_clip_id)
-        at = video.timeline_range.start
-        assert video.timeline_range == audio.timeline_range
-        assert video.timeline_range == TimeRange(at, Time.seconds(4) - at)
+        clips = timeline_after.clips
+        assert len(clips) == 2
+        right = next(clip for clip in clips if clip.id != "clip-v1")
+        assert {element.kind.value for element in right.elements} == {
+            "video",
+            "audio",
+        }
+        at = right.timeline_range.start
+        assert right.timeline_range == TimeRange(at, Time.seconds(4) - at)
         # One card per side: the linked companion never becomes a second card.
         assert len(timeline.rendered_card_keys()) == 2
         assert session.observe().editing.history.entry_count == 1
-        assert timeline.root._selected_clip_ids == (
-            "clip-v1",
-            right_link.video_clip_id,
-        )
+        assert timeline.root._selected_clip_ids == ("clip-v1", right.id)
         tokens = timeline.selected_card_tokens()
         assert tokens[timeline.card_key_for_clip("clip-v1")] == frozenset(
             {"selected", "primary"}
         )
-        assert tokens[timeline.card_key_for_clip(right_link.video_clip_id)] == (
+        assert tokens[timeline.card_key_for_clip(right.id)] == (
             frozenset({"selected"})
         )
     finally:
@@ -504,8 +445,10 @@ def test_blade_rejects_locked_clip_without_selection_change(
         assert after.editing.history.entry_count == before.editing.history.entry_count
         assert after.state.project_revision == before.state.project_revision
         assert after.state.is_dirty == before.state.is_dirty
-        assert len(after.project.timeline.av_clip_links) == 1
-        assert after.project.timeline.get_item("clip-v1").timeline_range == (
+        assert len(after.project.timeline.clips) == len(
+            before.project.timeline.clips
+        )
+        assert after.project.timeline.get_clip("clip-v1").timeline_range == (
             TimeRange(Time.seconds(1), Time.seconds(3))
         )
         # Locked razor targets do not disturb the last legal selection.
@@ -528,15 +471,11 @@ def test_blade_rejects_locked_audio_companion_without_mutation(
             _linked_project_file(tmp_path / "locked-companion.movix"),
         )
         timeline.select_clip("clip-v1")
-        video_index = timeline.track_index("v1")
-        timeline.toggle_track_audio_lock(video_index, companion_index=0)
+        timeline.toggle_track_lock(timeline.track_index("v1"))
         workspace.wait_for(
-            lambda: timeline.track_audio_lock_active(
-                timeline.track_index("v1"),
-                companion_index=0,
-            )
+            lambda: session.observe().project.timeline.get_track("v1").locked
             is True,
-            description="A1 companion to become locked",
+            description="M1 to become locked",
         )
         timeline.toggle_blade()
         before = session.observe()
@@ -546,7 +485,9 @@ def test_blade_rejects_locked_audio_companion_without_mutation(
         after = session.observe()
         assert after.editing.history.entry_count == before.editing.history.entry_count
         assert after.state.project_revision == before.state.project_revision
-        assert len(after.project.timeline.av_clip_links) == 1
+        assert len(after.project.timeline.clips) == len(
+            before.project.timeline.clips
+        )
         assert timeline.root._selected_clip_ids == ("clip-v1",)
     finally:
         _dispose(window, qt_application)
@@ -648,15 +589,15 @@ def test_blade_does_not_split_the_playhead_or_duplicate_the_audio_card(
         after = session.observe()
         assert after.editing.history.entry_count == 1
         timeline_after = after.project.timeline
-        assert len(timeline_after.av_clip_links) == 2
+        assert len(timeline_after.clips) == 2
         # Exactly one split of the pair, never a second Audio-only card.
         assert len(timeline.rendered_card_keys()) == 2
         selected = timeline.root._selected_clip_ids
         assert len(selected) == 2
         assert selected[0] == "clip-v1"
         video_card_keys = {
-            timeline.card_key_for_clip(link.video_clip_id)
-            for link in timeline_after.av_clip_links
+            timeline.card_key_for_clip(clip.id)
+            for clip in timeline_after.clips
         }
         assert set(timeline.rendered_card_keys()) == video_card_keys
     finally:
@@ -711,13 +652,10 @@ def test_blade_matches_the_ctrl_b_split_result(
         assert blade_after.editing.history.entry_count == 1
         assert menu_after.editing.history.entry_count == 1
         # The generated right-side identities differ, but the resulting
-        # Timeline shape and linked pairing must be identical.
+        # Timeline shape and Element sets must be identical.
         assert _shape(blade_session) == _shape(menu_session)
-        assert (
-            len(blade_after.project.timeline.av_clip_links)
-            == len(menu_after.project.timeline.av_clip_links)
-            == 2
-        )
+        assert len(blade_after.project.timeline.clips) == 2
+        assert len(menu_after.project.timeline.clips) == 2
         assert blade_timeline.playhead() == menu_timeline.playhead()
     finally:
         _dispose(blade_window, qt_application)
@@ -740,22 +678,22 @@ def test_blade_undo_redo_and_save_reopen(
             lambda: session.observe().editing.history.entry_count == 1,
             description="blade commit before save",
         )
-        right_link_id = next(
-            link.id
-            for link in session.observe().project.timeline.av_clip_links
-            if link.id != "link-1"
+        right_clip_id = next(
+            clip.id
+            for clip in session.observe().project.timeline.clips
+            if clip.id != "clip-v1"
         )
-        at = session.observe().project.timeline.get_item("clip-v1").timeline_range.end
+        at = session.observe().project.timeline.get_clip("clip-v1").timeline_range.end
 
         timeline.click_undo()
         workspace.wait_for(
-            lambda: len(session.observe().project.timeline.av_clip_links) == 1,
+            lambda: len(session.observe().project.timeline.clips) == 1,
             description="undo collapses the blade split",
         )
         assert session.observe().state.is_dirty is False
         timeline.click_redo()
         workspace.wait_for(
-            lambda: len(session.observe().project.timeline.av_clip_links) == 2,
+            lambda: len(session.observe().project.timeline.clips) == 2,
             description="redo restores the blade split",
         )
 
@@ -767,14 +705,16 @@ def test_blade_undo_redo_and_save_reopen(
             _flavor(),
             str(path.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             path.read_bytes(),
             source_context=context,
         )
-        assert reopened.timeline.get_av_clip_link(right_link_id) is not None
-        left_link = reopened.timeline.find_av_clip_link_for_clip("clip-v1")
-        assert left_link is not None and left_link.id == "link-1"
-        assert reopened.timeline.get_item("clip-v1").timeline_range == (
+        right = reopened.timeline.get_clip(right_clip_id)
+        assert {element.kind.value for element in right.elements} == {
+            "video",
+            "audio",
+        }
+        assert reopened.timeline.get_clip("clip-v1").timeline_range == (
             TimeRange(Time.seconds(1), at - Time.seconds(1))
         )
     finally:
@@ -937,7 +877,7 @@ def test_blade_revision_change_before_release_is_zero_effect(
         playhead_before = timeline.playhead()
         selection_before = timeline.root._selected_clip_ids
         history_before_edit = session.observe().editing.history.entry_count
-        links_before = len(session.observe().project.timeline.av_clip_links)
+        clips_before = len(session.observe().project.timeline.clips)
 
         # A real Project mutation lands on the other companion track through the
         # unique router while the razor is still held; the target card stays
@@ -975,7 +915,7 @@ def test_blade_revision_change_before_release_is_zero_effect(
         assert timeline.playhead() == playhead_before
         assert timeline.root._selected_clip_ids == selection_before
         assert timeline.root.has_active_blade is False
-        assert len(after.project.timeline.av_clip_links) == links_before
+        assert len(after.project.timeline.clips) == clips_before
         assert timeline.drag_overlay_geometries() == ()
     finally:
         _dispose(window, qt_application)
@@ -994,32 +934,27 @@ def test_blade_second_companion_lock_is_independent(
             qt_application,
             _multi_companion_project_file(tmp_path / "companions.movix"),
         )
-        # A1 (first companion) carries the left pair; A2 (second companion)
-        # carries the right pair. Lock only A2.
-        video_index = timeline.track_index("v1")
+        # M1 carries the left Clip; A2 carries the right Clip. Lock only A2.
         assert len(timeline.rendered_card_keys()) == 2
-        timeline.toggle_track_audio_lock(video_index, companion_index=1)
+        timeline.toggle_track_lock(timeline.track_index("a2"))
         workspace.wait_for(
-            lambda: timeline.track_audio_lock_active(
-                timeline.track_index("v1"),
-                companion_index=1,
-            )
+            lambda: session.observe().project.timeline.get_track("a2").locked
             is True,
-            description="A2 companion to become locked",
+            description="A2 to become locked",
         )
         timeline.toggle_blade()
         after_lock = session.observe()
 
-        # The A1 pair still splits through its unlocked companion.
+        # The first Clip still splits on its own unlocked Media Track.
         timeline.click_clip_frame("clip-v1", 0.5)
         after_split = session.observe()
         assert after_split.editing.history.entry_count == (
             after_lock.editing.history.entry_count + 1
         )
-        assert len(after_split.project.timeline.av_clip_links) == 3
+        assert len(after_split.project.timeline.clips) == 3
         selection_after_split = timeline.root._selected_clip_ids
 
-        # The A2 pair is a razor no-op even though it is the second companion.
+        # The second, locked Clip is a razor no-op.
         timeline.click_clip_frame("clip-v2", 0.5)
         after_locked = session.observe()
         assert (
@@ -1031,7 +966,7 @@ def test_blade_second_companion_lock_is_independent(
             == after_split.state.project_revision
         )
         assert timeline.root._selected_clip_ids == selection_after_split
-        assert after_locked.project.timeline.get_item("clip-v2").timeline_range == (
+        assert after_locked.project.timeline.get_clip("clip-v2").timeline_range == (
             TimeRange(Time.seconds(5), Time.seconds(2))
         )
     finally:

@@ -32,6 +32,7 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.app import AppendCommandPayload, InsertCommandPayload, OverwriteCommandPayload
+from movix.app.placement import plan_source_placement_request
 from movix.app.playback import (
     PlaybackStatus,
 )
@@ -67,6 +68,7 @@ from movix.core import (
     Asset,
     AudioStream,
     ContainerStreamBinding,
+    CoreError,
     FrameRate,
     LocalSemanticMediaTarget,
     Project,
@@ -478,6 +480,9 @@ class _WorkspaceSourceRuntime(QObject):
         self._panel.step_next_requested.connect(self._on_step_requested)
         self._panel.step_prev_requested.connect(self._on_step_requested)
         self._adapter.projection_changed.connect(self._on_projection_changed)
+        self._adapter.viewed_stream_changed.connect(
+            self._on_viewed_audio_stream_changed
+        )
 
         # Register Source pause callback with the mutual playback exclusion arbiter
         self._playback_arbiter.register_source(self._on_arbiter_pause)
@@ -529,6 +534,11 @@ class _WorkspaceSourceRuntime(QObject):
         self.cancel_drop_admission()
         self._current_asset = asset
         self._current_stream = stream
+        if isinstance(stream, AudioStream):
+            # Q1-A: the loaded stream is the viewed/edited stream; the ordered
+            # placement selection and the legacy scalar patch stream are
+            # separate and are never changed here.
+            self._target_patch.set_viewed_audio_stream(asset.id, stream.id)
         self._cancel_all_decode_tasks()
 
         # 1. Request owner-issued media observation
@@ -701,41 +711,21 @@ class _WorkspaceSourceRuntime(QObject):
 
         The Source runtime owns the patch-to-track/stream mapping, so the Qt
         composition root never reinterprets source selection or range policy.
+        The Q1-A ordered audio selection is resolved into the frozen composite
+        placement request here, so the commit consumes the same app plan the
+        ghost/projection promised.
         """
         if not evaluation.is_ready or evaluation.effective_range is None:
             return None
-        video_patch = next(
-            (
-                patch
-                for patch in evaluation.patches
-                if patch.component is PatchComponent.VIDEO and patch.enabled
-            ),
-            None,
+        asset = self._current_asset
+        if asset is None or asset.id != evaluation.asset_id:
+            return None
+        request = self._build_placement_request(
+            asset, at=Time.zero()
         )
-        audio_patch = next(
-            (
-                patch
-                for patch in evaluation.patches
-                if patch.component is PatchComponent.AUDIO and patch.enabled
-            ),
-            None,
-        )
-        return AppendCommandPayload(
-            asset_id=evaluation.asset_id,
-            source_range=evaluation.effective_range,
-            video_track_id=(
-                video_patch.target_track_id if video_patch is not None else None
-            ),
-            video_stream_id=(
-                video_patch.stream_id if video_patch is not None else None
-            ),
-            audio_track_id=(
-                audio_patch.target_track_id if audio_patch is not None else None
-            ),
-            audio_stream_id=(
-                audio_patch.stream_id if audio_patch is not None else None
-            ),
-        )
+        if request is None:
+            return None
+        return AppendCommandPayload(request=request)
 
     def build_insert_payload(
         self, evaluation: TargetPatchEvaluation, record_time: Time
@@ -743,38 +733,17 @@ class _WorkspaceSourceRuntime(QObject):
         """Translate one ready patch evaluation into the Insert command payload."""
         if not evaluation.is_ready or evaluation.effective_range is None:
             return None
-        video_patch = next(
-            (
-                patch
-                for patch in evaluation.patches
-                if patch.component is PatchComponent.VIDEO and patch.enabled
-            ),
-            None,
+        asset = self._current_asset
+        if asset is None or asset.id != evaluation.asset_id:
+            return None
+        request = self._build_placement_request(
+            asset, at=record_time
         )
-        audio_patch = next(
-            (
-                patch
-                for patch in evaluation.patches
-                if patch.component is PatchComponent.AUDIO and patch.enabled
-            ),
-            None,
-        )
+        if request is None:
+            return None
         return InsertCommandPayload(
-            asset_id=evaluation.asset_id,
-            source_range=evaluation.effective_range,
             record_time=record_time,
-            video_track_id=(
-                video_patch.target_track_id if video_patch is not None else None
-            ),
-            video_stream_id=(
-                video_patch.stream_id if video_patch is not None else None
-            ),
-            audio_track_id=(
-                audio_patch.target_track_id if audio_patch is not None else None
-            ),
-            audio_stream_id=(
-                audio_patch.stream_id if audio_patch is not None else None
-            ),
+            request=request,
         )
 
     def build_overwrite_payload(
@@ -783,46 +752,68 @@ class _WorkspaceSourceRuntime(QObject):
         """Translate one ready patch evaluation into the Overwrite command payload."""
         if not evaluation.is_ready or evaluation.effective_range is None:
             return None
-        video_patch = next(
-            (
-                patch
-                for patch in evaluation.patches
-                if patch.component is PatchComponent.VIDEO and patch.enabled
-            ),
-            None,
+        asset = self._current_asset
+        if asset is None or asset.id != evaluation.asset_id:
+            return None
+        request = self._build_placement_request(
+            asset, at=record_time
         )
-        audio_patch = next(
-            (
-                patch
-                for patch in evaluation.patches
-                if patch.component is PatchComponent.AUDIO and patch.enabled
-            ),
-            None,
-        )
+        if request is None:
+            return None
         return OverwriteCommandPayload(
-            asset_id=evaluation.asset_id,
-            source_range=evaluation.effective_range,
             record_time=record_time,
-            video_track_id=(
-                video_patch.target_track_id if video_patch is not None else None
-            ),
-            video_stream_id=(
-                video_patch.stream_id if video_patch is not None else None
-            ),
-            audio_track_id=(
-                audio_patch.target_track_id if audio_patch is not None else None
-            ),
-            audio_stream_id=(
-                audio_patch.stream_id if audio_patch is not None else None
-            ),
+            request=request,
+        )
+
+    def _build_placement_request(self, asset: Asset, *, at: Time):
+        """Resolve the Q1-A ordered placement into the frozen app request.
+
+        The request carries the single target Media Track, the ordered
+        components (video + selected audio) and the app-allocated identity. A
+        whole-request rejection (invalid selection, out-of-bounds per-stream
+        In/Out, two patches targeting different Tracks, or no provable target)
+        is surfaced as a structured blocker and never shrunk to a subset.
+        """
+
+        availability = self._build_availability(asset)
+        try:
+            return plan_source_placement_request(
+                session=self._target_patch,
+                asset=asset,
+                availability=availability,
+                range_session=self._range_session,
+                at=at,
+                name=asset.name,
+            )
+        except CoreError as error:
+            self.show_blocker_hint(self._blocker_for_placement_error(error))
+            return None
+
+    @staticmethod
+    def _blocker_for_placement_error(error: CoreError) -> TargetPatchBlocker:
+        from movix.core import ErrorCode
+
+        reason = error.details.get("reason")
+        if reason in {"patch_target_missing", "component_track_mismatch"}:
+            return TargetPatchBlocker.build(
+                TargetPatchBlockerCode.PATCH_TARGET_MISSING
+            )
+        if error.code in {
+            ErrorCode.SOURCE_OUT_OF_BOUNDS,
+            ErrorCode.INVALID_TIME_RANGE,
+        }:
+            return TargetPatchBlocker.build(
+                TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
+            )
+        return TargetPatchBlocker.build(
+            TargetPatchBlockerCode.COMPONENT_UNAVAILABLE
         )
 
     def _target_track_views(self) -> tuple[TargetTrackView, ...]:
-        """Return the app-owned Track and linked-companion projection.
+        """Return the app-owned Track projection.
 
         ``movix.app.target_patch.target_track_views`` is the single owner of the
-        Track view and of the real ``AVClipLink`` companion projection it
-        carries; the Qt runtime never scans Clips or decides an A/V pairing.
+        Track view; the Qt runtime never scans Clips.
         """
 
         return target_track_views(self._project)
@@ -889,6 +880,22 @@ class _WorkspaceSourceRuntime(QObject):
                 if (existing_patch is not None and existing_patch.stream_id in audio_ids)
                 else (current_id if current_id in audio_ids else None)
             )
+            if selected is None and self._target_patch.has_explicit_audio_selection(
+                asset.id
+            ):
+                # Q1-A: the ordered placement selection resolves the ambiguity
+                # for evaluation/readiness; the full ordered set is still read
+                # straight from the session by the placement plan.
+                selected = next(
+                    (
+                        sid
+                        for sid in self._target_patch.audio_selected_stream_ids(
+                            asset.id
+                        )
+                        if sid in audio_ids
+                    ),
+                    None,
+                )
             components.append(
                 SourceComponent(PatchComponent.AUDIO, audio_ids, selected, ready)
             )
@@ -903,17 +910,35 @@ class _WorkspaceSourceRuntime(QObject):
             p = self._target_patch.patch(asset.id, comp)
             if p is not None:
                 has_explicit_patches = True
-                if p.enabled:
-                    target_stream_id = p.stream_id or (
-                        stream_group[0].id if len(stream_group) == 1 else None
-                    )
-                    if target_stream_id is not None:
+                if not p.enabled:
+                    continue
+                if (
+                    comp is PatchComponent.AUDIO
+                    and self._target_patch.has_explicit_audio_selection(asset.id)
+                ):
+                    # Q1-A: every selected audio stream participates in the
+                    # default common range so a stream without its own In/Out
+                    # never receives an out-of-bounds default.
+                    for sid in self._target_patch.audio_selected_stream_ids(
+                        asset.id
+                    ):
                         matched = next(
-                            (s for s in stream_group if s.id == target_stream_id),
+                            (s for s in stream_group if s.id == sid),
                             None,
                         )
                         if matched is not None:
                             enabled_streams.append(matched)
+                    continue
+                target_stream_id = p.stream_id or (
+                    stream_group[0].id if len(stream_group) == 1 else None
+                )
+                if target_stream_id is not None:
+                    matched = next(
+                        (s for s in stream_group if s.id == target_stream_id),
+                        None,
+                    )
+                    if matched is not None:
+                        enabled_streams.append(matched)
 
         if has_explicit_patches:
             calc_streams = tuple(enabled_streams)
@@ -952,6 +977,10 @@ class _WorkspaceSourceRuntime(QObject):
             common_range=_common_presentation_range(calc_streams),
             source_range=active_source_range,
             stream_ranges=tuple(stream_ranges_list),
+            # Bind the owning Project's edit rate so the derived placement
+            # window is resolved onto the same grid the commit validates
+            # (the ghost, admission and commit share ``effective_range``).
+            edit_rate=self._project.sequence.program_settings.edit_rate,
         )
 
     def build_media_drag_identity(
@@ -980,7 +1009,6 @@ class _WorkspaceSourceRuntime(QObject):
             tab_id=tab_id,
             patch=self._target_patch,
             availability=availability,
-            tracks=self._target_track_views(),
         )
 
     def _evaluate_media_status(self, asset: Asset) -> str:
@@ -1764,6 +1792,34 @@ class _WorkspaceSourceRuntime(QObject):
             and self._coordinator is not None
         ):
             self._dispatch_decode_request(projection.position)
+
+    def _on_viewed_audio_stream_changed(self, stream_id: str) -> None:
+        """Retarget the Source edit target after a Q1-A view action.
+
+        Reuses the existing coordinator/range owner: loading the stream makes
+        playback/positioning and In/Out target that stream. The ordered placement
+        selection and the legacy scalar patch stream are untouched.
+        """
+
+        if self._closed or self._current_asset is None:
+            return
+        if (
+            self._current_stream is not None
+            and self._current_stream.id == stream_id
+        ):
+            return
+        asset = self._current_asset
+        stream = next(
+            (
+                item
+                for item in asset.streams
+                if item.id == stream_id and isinstance(item, AudioStream)
+            ),
+            None,
+        )
+        if stream is None:
+            return
+        self.load_asset_stream(asset, stream)
 
     def _dispatch_decode_request(self, position: Time) -> None:
         if (

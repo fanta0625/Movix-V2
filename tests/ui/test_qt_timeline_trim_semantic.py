@@ -22,15 +22,20 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core import Project
+from movix.core._project_codec import (
+    project_from_bytes,
+    project_to_bytes,
+)
+
+from tests.ui.support.composite import audio_clip, av_clip, video_clip
 
 _PIXELS_PER_SECOND = 100
 
@@ -78,30 +83,36 @@ def _write(path: Path, project: Project) -> Path:
         _flavor(),
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
 def _video_project_file(path: Path, *, with_neighbor: bool = False) -> Path:
     project = _base_project("Trim Video", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        clip_id="clip-v1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
     if with_neighbor:
-        editor.insert_media_clip(
-            track_id="track-v1",
-            asset_id="asset-1",
-            stream_id="video-0",
-            at=Time.seconds(4),
-            source_range=TimeRange(Time.seconds(1), Time.seconds(1)),
-            clip_id="clip-v2",
+        editor.insert_clip(
+            "track-v1",
+            video_clip(
+                "clip-v2",
+                "asset-1",
+                "video-0",
+                duration=Time.seconds(1),
+                timeline_start=Time.seconds(4),
+                source_start=Time.seconds(1),
+            ),
         )
     return _write(path, project)
 
@@ -113,28 +124,30 @@ def _linked_project_file(
 ) -> Path:
     project = _base_project("Trim Linked", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(1),
-        asset_source_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.insert_clip(
+        "track-v1",
+        av_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            "audio-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
     if with_independent_audio:
-        editor.insert_media_clip(
-            track_id="track-a1",
-            asset_id="asset-1",
-            stream_id="audio-0",
-            at=Time.seconds(8),
-            source_range=TimeRange(Time.seconds(1), Time.seconds(1)),
-            clip_id="clip-a2",
+        editor.insert_clip(
+            "track-v1",
+            audio_clip(
+                "clip-a2",
+                "asset-1",
+                "audio-0",
+                duration=Time.seconds(1),
+                timeline_start=Time.seconds(8),
+                source_start=Time.seconds(1),
+            ),
         )
     return _write(path, project)
 
@@ -142,16 +155,19 @@ def _linked_project_file(
 def _audio_project_file(path: Path) -> Path:
     project = _base_project("Trim Audio", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_media_clip(
-        track_id="track-a1",
-        asset_id="asset-1",
-        stream_id="audio-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        clip_id="clip-a1",
+    editor.add_track(name="M1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    editor.add_track(name="A2", kind=TrackKind.MEDIA, track_id="track-a2")
+    editor.insert_clip(
+        "track-a1",
+        audio_clip(
+            "clip-a1",
+            "asset-1",
+            "audio-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
@@ -166,7 +182,11 @@ def _current_session(window: object) -> object:
 
 
 def _item(session: object, clip_id: str):
-    return session.observe().project.timeline.get_item(clip_id)
+    return session.observe().project.timeline.get_clip(clip_id)
+
+
+def _element(clip: object, kind: str):
+    return next(element for element in clip.elements if element.kind.value == kind)
 
 
 def _open(window: object, application: object, path: Path):
@@ -182,6 +202,7 @@ def _open(window: object, application: object, path: Path):
         description="rendered tracks to appear",
         observe=timeline.visible_track_count,
     )
+    timeline.use_horizontal_scale_1x()
     return workspace, timeline, _current_session(window)
 
 
@@ -225,7 +246,7 @@ def test_semantic_trim_end_inward_is_one_transaction(
         item = _item(session, "clip-v1")
         assert item.timeline_range == TimeRange(Time.seconds(1), Time(51, 30))
         # Trimming the end never changes the source start.
-        assert item.source_range == TimeRange(Time.seconds(1), Time(51, 30))
+        assert _element(item, "video").source_range == TimeRange(Time.seconds(1), Time(51, 30))
         assert after.editing.history.entry_count == 1
         assert after.editing.history.cursor == 1
         assert after.state.project_revision == before.state.project_revision + 1
@@ -263,7 +284,7 @@ def test_semantic_trim_start_inward_keeps_source_mapping(
         )
         item = _item(session, "clip-v1")
         assert item.timeline_range == TimeRange(Time(39, 30), Time(51, 30))
-        assert item.source_range == TimeRange(Time(39, 30), Time(51, 30))
+        assert _element(item, "video").source_range == TimeRange(Time(39, 30), Time(51, 30))
         assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -302,7 +323,7 @@ def test_semantic_trim_start_outward_hard_stops_and_commits_boundary(
         )
         item = _item(session, "clip-v1")
         assert item.timeline_range == TimeRange(Time.zero(), Time.seconds(3))
-        assert item.source_range == TimeRange(Time.zero(), Time.seconds(3))
+        assert _element(item, "video").source_range == TimeRange(Time.zero(), Time.seconds(3))
         assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -333,7 +354,7 @@ def test_semantic_trim_release_only_beyond_boundary_uses_same_boundary(
         )
         item = _item(session, "clip-v1")
         assert item.timeline_range == TimeRange(Time.seconds(1), Time.seconds(19))
-        assert item.source_range.end == Time.seconds(20)
+        assert _element(item, "video").source_range.end == Time.seconds(20)
         assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -477,12 +498,12 @@ def test_semantic_linked_trim_keeps_one_card_link_and_common_range(
             observe=lambda: _item(session, "clip-v1").timeline_range,
         )
         video = _item(session, "clip-v1")
-        audio = _item(session, "clip-a1")
-        assert video.timeline_range == audio.timeline_range
-        assert video.source_range == audio.source_range
-        assert session.observe().project.timeline.find_av_clip_link_for_clip(
-            "clip-v1"
-        ) is not None
+        assert video.timeline_range == TimeRange(
+            Time.seconds(1), Time(51, 30)
+        )
+        assert _element(video, "video").source_range == _element(
+            video, "audio"
+        ).source_range
         assert len(timeline.rendered_card_keys()) == 1
         assert session.observe().editing.history.entry_count == 1
     finally:
@@ -505,14 +526,14 @@ def test_semantic_linked_trim_rejects_locked_companion_without_mutation(
                 with_independent_audio=True,
             ),
         )
-        timeline.toggle_track_lock(timeline.track_index("track-a1"))
+        timeline.toggle_track_lock(timeline.track_index("track-v1"))
         workspace.wait_for(
             lambda: session.observe().project.timeline.get_track(
-                "track-a1"
+                "track-v1"
             ).locked is True,
-            description="A1 to become locked",
+            description="M1 to become locked",
             observe=lambda: session.observe().project.timeline.get_track(
-                "track-a1"
+                "track-v1"
             ).locked,
         )
         before = session.observe()
@@ -522,11 +543,8 @@ def test_semantic_linked_trim_rejects_locked_companion_without_mutation(
 
         after = session.observe()
         assert after.editing.history.entry_count == before.editing.history.entry_count
-        assert after.project.timeline.get_item("clip-v1").timeline_range == (
-            before.project.timeline.get_item("clip-v1").timeline_range
-        )
-        assert after.project.timeline.get_item("clip-a1").timeline_range == (
-            before.project.timeline.get_item("clip-a1").timeline_range
+        assert after.project.timeline.get_clip("clip-v1").timeline_range == (
+            before.project.timeline.get_clip("clip-v1").timeline_range
         )
         assert after.state.project_revision == before.state.project_revision
         assert timeline.root.has_active_drag is False
@@ -585,7 +603,7 @@ def test_semantic_trim_save_reopen_round_trip(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    from movix.core import target_project_from_v04_bytes
+    from movix.core._project_codec import project_from_bytes
     from movix.ui.qt import WorkspaceWindow
 
     path = _linked_project_file(tmp_path / "save.movix")
@@ -607,15 +625,16 @@ def test_semantic_trim_save_reopen_round_trip(
             _flavor(),
             str(path.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             path.read_bytes(),
             source_context=context,
         )
-        video = reopened.timeline.get_item("clip-v1")
-        audio = reopened.timeline.get_item("clip-a1")
-        assert video.timeline_range == audio.timeline_range
+        video = reopened.timeline.get_clip("clip-v1")
         assert video.timeline_range == TimeRange(Time.seconds(1), Time(51, 30))
-        assert reopened.timeline.find_av_clip_link_for_clip("clip-v1") is not None
+        assert {element.kind.value for element in video.elements} == {
+            "video",
+            "audio",
+        }
     finally:
         _dispose(window, qt_application)
 
@@ -693,7 +712,8 @@ def test_semantic_trim_stale_revision_rejects_without_mutation(
     tmp_path: Path,
 ) -> None:
     from movix.core import ProgramCanvas, ProgramSettings
-    from movix.editing import ProjectEditRequest, ReplaceProgramSettingsEdit
+    from movix.editing import ProjectEditRequest
+    from movix.editing.project_edits import ReplaceProgramSettingsEdit
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -706,7 +726,7 @@ def test_semantic_trim_stale_revision_rejects_without_mutation(
         timeline.press_clip_edge("clip-v1", "end")
         timeline.move_drag_pointer(dx=-30)
         observation = session.observe()
-        session.editing.execute(
+        competing = session.editing.execute(
             ProjectEditRequest(
                 expected=observation.editing.version,
                 operations=(
@@ -720,6 +740,7 @@ def test_semantic_trim_stale_revision_rejects_without_mutation(
                 name="Competing edit",
             )
         )
+        assert competing.status.value == "committed"
         timeline.release_drag_pointer()
         qt_application.processEvents()
         after = session.observe()

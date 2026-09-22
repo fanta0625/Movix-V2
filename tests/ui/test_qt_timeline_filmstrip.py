@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.core.support import insert_media_clip
+
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None
@@ -36,7 +38,7 @@ def _real_filmstrip_project():
         import_probed_asset,
         probe_local_media,
     )
-    from tests.core.support import make_empty_project
+    from tests.core.support import make_empty_project, insert_media_clip
 
     media_path = (MEDIA_ROOT / "preview_25fps.mp4").resolve()
     flavor = (
@@ -74,8 +76,8 @@ def _real_filmstrip_project():
         if isinstance(value, VideoStream) and value.binding is not None
     )
     editor = project.edit_timeline(project.timeline.id)
-    track = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
+    track = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-film",
         track_id=track.id,
         asset_id=asset.id,
@@ -269,7 +271,7 @@ def test_real_filmstrip_samples_reach_the_qml_leaf(qt_application: object) -> No
             project.timeline.tracks[0].items[0].timeline_range.end
         )
         from movix.core import Time
-        assert project.timeline.tracks[0].items[0].source_range.start == Time.zero()
+        assert project.timeline.tracks[0].items[0].elements[0].source_range.start == Time.zero()
     finally:
         runtime.close()
         _close_filmstrip_owner(filmstrip_owner)
@@ -1176,9 +1178,9 @@ def test_selection_and_unrelated_move_keep_card_and_sample_delegates(
     project = _real_filmstrip_project()
     editor = project.edit_timeline(project.timeline.id)
     second_track = editor.add_track(
-        track_id="track-v2", name="V2", kind=TrackKind.VIDEO
+        track_id="track-v2", name="V2", kind=TrackKind.MEDIA
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         clip_id="clip-two",
         track_id=second_track.id,
         asset_id="asset-film",
@@ -1239,7 +1241,7 @@ def test_selection_and_unrelated_move_keep_card_and_sample_delegates(
 
     # Editing (moving) an unrelated Clip changes its geometry only; the card
     # records and the source-anchored sample arrays stay identical.
-    editor.move("clip-two", new_start=Time.seconds(1))
+    editor.move_clip("clip-two", target_track_id="track-v2", at=Time.seconds(1))
     republished = _publish_view_model(
         render_owner, project, runtime_revision=3
     )
@@ -1316,8 +1318,8 @@ def _add_second_asset(project, editor):
         for value in asset.streams
         if isinstance(value, VideoStream) and value.binding is not None
     )
-    track = editor.add_track(track_id="track-v2", name="V2", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
+    track = editor.add_track(track_id="track-v2", name="V2", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-two",
         track_id=track.id,
         asset_id="asset-two",
@@ -1393,7 +1395,7 @@ def test_unrelated_move_keeps_unaffected_clip_images_without_redecode(
 
         # Move the unrelated second Clip: its source mapping is unchanged, but
         # the untouched first Clip must not reload or lose its pixels.
-        editor.move("clip-two", new_start=Time.seconds(1))
+        editor.move_clip("clip-two", target_track_id="track-v2", at=Time.seconds(1))
         republished = _publish_view_model(
             render_owner, project, runtime_revision=1
         )
@@ -1566,9 +1568,9 @@ def test_inserting_a_card_does_not_recreate_existing_delegates(
     # Simulate the card set change produced by placing an additional Clip.
     editor = project.edit_timeline(project.timeline.id)
     second = editor.add_track(
-        track_id="track-v2", name="V2", kind=TrackKind.VIDEO
+        track_id="track-v2", name="V2", kind=TrackKind.MEDIA
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         clip_id="clip-second",
         track_id=second.id,
         asset_id="asset-film",
@@ -1678,9 +1680,9 @@ def test_removing_a_card_keeps_the_remaining_card_and_sample_delegates(
     project = _real_filmstrip_project()
     editor = project.edit_timeline(project.timeline.id)
     second = editor.add_track(
-        track_id="track-v2", name="V2", kind=TrackKind.VIDEO
+        track_id="track-v2", name="V2", kind=TrackKind.MEDIA
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         clip_id="clip-second",
         track_id=second.id,
         asset_id="asset-film",
@@ -1710,7 +1712,7 @@ def test_removing_a_card_keeps_the_remaining_card_and_sample_delegates(
     before_samples = _qml_map(root.property("renderedFilmstripDelegateSerials"))
     assert len(before_cards) >= 2 and before_samples
 
-    editor.delete_clip("clip-second")
+    editor.remove_clip("clip-second")
     republished = _publish_view_model(render_owner, project, runtime_revision=6)
     assert republished is not None
     assert adapter._set_render_envelope(republished)

@@ -383,7 +383,10 @@ class _WorkspacePreviewRuntime(QObject):
             raise ValueError("project_path must be an absolute Path")
         if project.id != self._project_id:
             raise ValueError("preview Project identity cannot change")
-        project.get_timeline(project.sequence.timeline_id)
+        if not hasattr(project, "get_timeline"):
+            project.timeline
+        else:
+            project.get_timeline(project.sequence.timeline_id)
         if project_revision is None:
             project_revision = self._session.observe().state.project_revision
 

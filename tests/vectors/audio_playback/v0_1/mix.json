@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.4",
+    "schema": "movix.project.v0.5",
     "id": "multi-audio-project",
     "name": "Movix Multi-audio Acceptance",
     "metadata": {},
@@ -59,7 +59,7 @@
         }
       },
       "markers": [],
-      "main_video_track_id": null
+      "main_media_track_id": null
     },
     "timeline": {
       "id": "multi-audio-timeline",
@@ -69,7 +69,7 @@
         {
           "id": "multi-audio-a1",
           "name": "A1",
-          "kind": "audio",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
@@ -77,21 +77,10 @@
           "metadata": {},
           "items": [
             {
-              "type": "media",
+              "type": "clip",
               "id": "multi-audio-clip-a1",
               "name": "First audio contribution",
-              "asset_id": "multi-audio-asset",
-              "stream_id": "multi-audio-stream",
-              "source_range": {
-                "start": {
-                  "value": 0,
-                  "timescale": 1
-                },
-                "duration": {
-                  "value": 4,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "multi-audio-clip-a1-element",
               "timeline_range": {
                 "start": {
                   "value": 0,
@@ -102,8 +91,36 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "audio",
+                  "id": "multi-audio-clip-a1-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 4,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "multi-audio-asset",
+                  "stream_id": "multi-audio-stream",
+                  "source_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 4,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none",
+                  "muted": false
+                }
+              ],
               "metadata": {}
             }
           ]
@@ -111,7 +128,7 @@
         {
           "id": "multi-audio-a2",
           "name": "A2",
-          "kind": "audio",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
@@ -119,21 +136,10 @@
           "metadata": {},
           "items": [
             {
-              "type": "media",
+              "type": "clip",
               "id": "multi-audio-clip-a2",
               "name": "Second audio contribution",
-              "asset_id": "multi-audio-asset",
-              "stream_id": "multi-audio-stream",
-              "source_range": {
-                "start": {
-                  "value": 9,
-                  "timescale": 2
-                },
-                "duration": {
-                  "value": 3,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "multi-audio-clip-a2-element",
               "timeline_range": {
                 "start": {
                   "value": 2,
@@ -144,14 +150,41 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "audio",
+                  "id": "multi-audio-clip-a2-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 3,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "multi-audio-asset",
+                  "stream_id": "multi-audio-stream",
+                  "source_range": {
+                    "start": {
+                      "value": 9,
+                      "timescale": 2
+                    },
+                    "duration": {
+                      "value": 3,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none",
+                  "muted": false
+                }
+              ],
               "metadata": {}
             }
           ]
         }
-      ],
-      "av_clip_links": []
+      ]
     }
   },
   "cases": [

@@ -13,7 +13,11 @@ from movix.app import (
     AVPreviewCoordinator,
     PlaybackStatus,
 )
-from movix.core import Project, Time, create_project_semantic_snapshot
+from movix.core import Time
+from movix.core import Project
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
 from movix.program import (
     ProgramEvaluationSuccess,
     ProgramInputCorrelation,
@@ -33,7 +37,9 @@ class _MonotonicClock:
 DEFAULT_PROJECT_PATH = Path(__file__).with_name("av_sync_preview_project.movix.json")
 
 
-def _load_program(project_path: Path) -> tuple[Project, ProgramEvaluationSuccess]:
+def _load_program(
+    project_path: Path,
+) -> tuple[Project, ProgramEvaluationSuccess]:
     project = Project.load_json(project_path)
     program = evaluate_full_program(
         project,
@@ -285,7 +291,7 @@ def main() -> int:
         "--project",
         type=Path,
         default=DEFAULT_PROJECT_PATH,
-        help="current v0.4 Project JSON",
+        help="current v0.5 Project JSON",
     )
     parser.add_argument(
         "--validate",

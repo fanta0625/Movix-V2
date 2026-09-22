@@ -1,0 +1,132 @@
+"""Canonical semantic snapshot for the sole composite ``Project`` model.
+
+Owner: ``movix.core``. The snapshot is the canonical Core-owned semantic
+representation used for revision/freshness comparison. It covers every fact a
+consumer may depend on, so it includes:
+
+* Asset facts (semantic target, baseline, confirmed streams, stream facts);
+* Sequence facts including ``main_media_track_id``;
+* the whole composite Timeline document, i.e. Track kind and control state and,
+  per Clip, its ``timeline_range``, name, ``primary_element_id``, container
+  metadata, and for every Element its ID, kind, ``clip_range``, ``source_range``,
+  ``conform``, ``muted`` and text, **in element order**.
+
+Comparing only Clip-level fields would miss an Element edit, a reordering, a
+``clip_range`` change or a mute toggle.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+
+from ._expected_media_baseline_codec import encode_expected_media_baseline
+from ._media_target import LocalSemanticMediaTarget
+from ._project import Project
+from ._project_document_fields import (
+    _marker_document,
+    _metadata_document,
+    _program_settings_document,
+    _stream_document,
+)
+from ._timeline_codec import timeline_document
+from ._types import JSONValue
+from .models import Asset
+
+__all__ = (
+    "PROJECT_SEMANTIC_SNAPSHOT_SCHEMA",
+    "ProjectSemanticSnapshot",
+    "create_project_semantic_snapshot",
+)
+
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.5"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectSemanticSnapshot:
+    """Canonical bytes plus digest of one composite Project state."""
+
+    schema: str
+    normalized_bytes: bytes
+    sha256: str
+
+    def __post_init__(self) -> None:
+        if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
+            raise ValueError("schema must be movix.project.v0.5")
+        if not isinstance(self.normalized_bytes, bytes):
+            raise TypeError("normalized_bytes must be bytes")
+        if not isinstance(self.sha256, str):
+            raise TypeError("sha256 must be a string")
+        expected = hashlib.sha256(self.normalized_bytes).hexdigest()
+        if self.sha256 != expected:
+            raise ValueError("sha256 must match normalized_bytes")
+
+
+def create_project_semantic_snapshot(
+    project: Project,
+) -> ProjectSemanticSnapshot:
+    """Validate ``project`` and return its canonical semantic snapshot."""
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    project.validate()
+    normalized_bytes = json.dumps(
+        _semantic_document(project),
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return ProjectSemanticSnapshot(
+        schema=PROJECT_SEMANTIC_SNAPSHOT_SCHEMA,
+        normalized_bytes=normalized_bytes,
+        sha256=hashlib.sha256(normalized_bytes).hexdigest(),
+    )
+
+
+def _semantic_document(project: Project) -> dict[str, JSONValue]:
+    sequence = project.sequence
+    return {
+        "schema": PROJECT_SEMANTIC_SNAPSHOT_SCHEMA,
+        "id": project.id,
+        "name": project.name,
+        "metadata": _metadata_document(project.metadata),
+        "assets": [_semantic_asset_document(asset) for asset in project.assets],
+        "sequence": {
+            "id": sequence.id,
+            "name": sequence.name,
+            "timeline_id": sequence.timeline_id,
+            "program_settings": _program_settings_document(
+                sequence.program_settings
+            ),
+            "markers": [
+                _marker_document(marker) for marker in sequence.markers
+            ],
+            "main_media_track_id": sequence.main_media_track_id,
+        },
+        "timeline": timeline_document(project.timeline),
+    }
+
+
+def _semantic_asset_document(asset: Asset) -> dict[str, JSONValue]:
+    target = asset.semantic_media_target
+    if not isinstance(target, LocalSemanticMediaTarget):
+        raise TypeError("Asset contains an unsupported semantic media target")
+    return {
+        "id": asset.id,
+        "name": asset.name,
+        "semantic_media_target": {
+            "kind": "local",
+            "path_flavor": target.path_flavor.value,
+            "normalized_absolute_path": target.normalized_absolute_path,
+        },
+        "expected_media_baseline": (
+            None
+            if asset.expected_media_baseline is None
+            else encode_expected_media_baseline(asset.expected_media_baseline)
+        ),
+        "confirmed_stream_ids": list(asset.confirmed_stream_ids),
+        "metadata": _metadata_document(asset.metadata),
+        "streams": [_stream_document(stream) for stream in asset.streams],
+    }

@@ -13,13 +13,13 @@ from movix.core import (
     ContainerStreamBinding,
     ExpectedMediaBaseline,
     LocalSemanticMediaTarget,
-    MediaClip,
     Project,
     StreamKind,
     TimeRange,
     TrackKind,
     VideoStream,
 )
+from movix.core._clip import AudioElement, VideoElement
 from movix.media import (
     AssetObservedMedia,
     ExpectedAssetMediaBaselineView,
@@ -278,7 +278,6 @@ def evaluate_media_stream_reselect_candidate(
         reselected_streams,
         set(canonical_confirmed),
     )
-    av_reasons = _av_link_reasons(project, asset, reselected_streams)
     baseline_reasons = (
         (MediaStreamReselectReasonCode.BASELINE_CHANGED,)
         if isinstance(comparison, MediaBaselineChanged)
@@ -291,7 +290,6 @@ def evaluate_media_stream_reselect_candidate(
                 *selection_reasons,
                 *confirmed_reasons,
                 *clip_reasons,
-                *av_reasons,
             )
         )
     )
@@ -476,136 +474,80 @@ def _clip_reasons(
     clip_ids: list[str] = []
     edit_rate = project.sequence.program_settings.edit_rate
     for track in project.timeline.tracks:
-        for item in track.items:
-            if not isinstance(item, MediaClip) or item.asset_id != asset.id:
-                continue
-            clip_ids.append(item.id)
-            if item.stream_id not in confirmed_stream_ids:
-                _append_once(
-                    reasons,
-                    MediaStreamReselectReasonCode.CONFIRMED_STREAM_REFERENCED,
-                )
-            stream = by_id.get(item.stream_id)
-            if stream is None:
-                _append_once(
-                    reasons,
-                    MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
-                )
-                continue
-            if isinstance(stream, VideoStream):
-                if track.kind is not TrackKind.VIDEO:
+        for clip in track.items:
+            for element in clip.elements:
+                if not isinstance(element, (VideoElement, AudioElement)):
+                    continue
+                if element.asset_id != asset.id:
+                    continue
+                clip_ids.append(clip.id)
+                if element.stream_id not in confirmed_stream_ids:
+                    _append_once(
+                        reasons,
+                        MediaStreamReselectReasonCode.CONFIRMED_STREAM_REFERENCED,
+                    )
+                stream = by_id.get(element.stream_id)
+                if stream is None:
                     _append_once(
                         reasons,
                         MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
                     )
-                if not edit_rate.is_aligned(
-                    item.timeline_range.start
-                ) or not edit_rate.is_aligned(item.timeline_range.end):
+                    continue
+                absolute_start = (
+                    clip.timeline_range.start + element.clip_range.start
+                )
+                absolute_end = absolute_start + element.clip_range.duration
+                if isinstance(stream, VideoStream):
+                    if track.kind is not TrackKind.MEDIA:
+                        _append_once(
+                            reasons,
+                            MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
+                        )
+                    if not edit_rate.is_aligned(
+                        absolute_start
+                    ) or not edit_rate.is_aligned(absolute_end):
+                        _append_once(
+                            reasons,
+                            MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
+                        )
+                    if stream.frame_rate is None:
+                        if element.conform is not ConformPolicy.NONE:
+                            _append_once(
+                                reasons,
+                                MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
+                            )
+                    elif element.conform is ConformPolicy.NONE:
+                        if not stream.frame_rate.is_compatible_with(edit_rate):
+                            _append_once(
+                                reasons,
+                                MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
+                            )
+                        if not stream.frame_rate.is_aligned(
+                            element.source_range.start
+                        ) or not stream.frame_rate.is_aligned(
+                            element.source_range.end
+                        ):
+                            _append_once(
+                                reasons,
+                                MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
+                            )
+                elif (
+                    track.kind is not TrackKind.MEDIA
+                    or element.conform is not ConformPolicy.NONE
+                ):
                     _append_once(
                         reasons,
                         MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
                     )
-                if stream.frame_rate is None:
-                    if item.conform is not ConformPolicy.NONE:
-                        _append_once(
-                            reasons,
-                            MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
-                        )
-                elif item.conform is ConformPolicy.NONE:
-                    if not stream.frame_rate.is_compatible_with(edit_rate):
-                        _append_once(
-                            reasons,
-                            MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
-                        )
-                    if not stream.frame_rate.is_aligned(
-                        item.source_range.start
-                    ) or not stream.frame_rate.is_aligned(item.source_range.end):
-                        _append_once(
-                            reasons,
-                            MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
-                        )
-            elif (
-                track.kind is not TrackKind.AUDIO
-                or item.conform is not ConformPolicy.NONE
-            ):
-                _append_once(
-                    reasons,
-                    MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
-                )
-            if stream.duration is None or item.source_range.end > stream.duration:
-                _append_once(
-                    reasons,
-                    MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
-                )
+                if (
+                    stream.duration is None
+                    or element.source_range.end > stream.duration
+                ):
+                    _append_once(
+                        reasons,
+                        MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
+                    )
     return tuple(reasons), tuple(sorted(clip_ids))
-
-
-def _av_link_reasons(
-    project: Project,
-    asset: Asset,
-    streams: tuple[AssetStream, ...],
-) -> tuple[MediaStreamReselectReasonCode, ...]:
-    replacement_by_id = {stream.id: stream for stream in streams}
-    reasons: list[MediaStreamReselectReasonCode] = []
-    for link in project.timeline.av_clip_links:
-        video_clip = project.timeline.get_item(link.video_clip_id)
-        audio_clip = project.timeline.get_item(link.audio_clip_id)
-        if not isinstance(video_clip, MediaClip) or not isinstance(
-            audio_clip,
-            MediaClip,
-        ):
-            continue
-        if video_clip.asset_id != asset.id and audio_clip.asset_id != asset.id:
-            continue
-        video_stream = _stream_for_clip(
-            project,
-            video_clip,
-            asset,
-            replacement_by_id,
-        )
-        audio_stream = _stream_for_clip(
-            project,
-            audio_clip,
-            asset,
-            replacement_by_id,
-        )
-        if not isinstance(video_stream, VideoStream) or not isinstance(
-            audio_stream,
-            AudioStream,
-        ):
-            _append_once(
-                reasons,
-                MediaStreamReselectReasonCode.AV_LINK_MISMATCH,
-            )
-            continue
-        video_range = TimeRange(
-            start=video_stream.presentation_offset + video_clip.source_range.start,
-            duration=video_clip.source_range.duration,
-        )
-        audio_range = TimeRange(
-            start=audio_stream.presentation_offset + audio_clip.source_range.start,
-            duration=audio_clip.source_range.duration,
-        )
-        if video_range != audio_range:
-            _append_once(
-                reasons,
-                MediaStreamReselectReasonCode.AV_LINK_MISMATCH,
-            )
-    return tuple(reasons)
-
-
-def _stream_for_clip(
-    project: Project,
-    clip: MediaClip,
-    reselected_asset: Asset,
-    reselected_by_id: dict[str, AssetStream],
-) -> AssetStream:
-    if clip.asset_id == reselected_asset.id:
-        stream = reselected_by_id.get(clip.stream_id)
-        if stream is not None:
-            return stream
-    asset = next(value for value in project.assets if value.id == clip.asset_id)
-    return asset.get_stream(clip.stream_id)
 
 
 def _baseline_view(asset: Asset) -> ExpectedAssetMediaBaselineView | None:

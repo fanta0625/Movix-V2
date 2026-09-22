@@ -101,24 +101,23 @@ def _rendered_envelope(*, playhead=None, two_video_tracks: bool = False):
     from movix.ui.viewmodel._timeline_render_projection import (
         _TimelineRenderProjectionOwner,
     )
-    from tests.core.support import make_linked_av_scenario
+    from tests.core.support import make_av_clip_scenario, insert_av_clip, move_av_clip
 
-    scenario = make_linked_av_scenario()
+    scenario = make_av_clip_scenario()
     view_model = TimelineViewModel.from_timeline(
         scenario.editor.timeline,
         edit_rate=scenario.project.sequence.program_settings.edit_rate,
     )
     if two_video_tracks:
-        video_track, audio_track = view_model.tracks
+        video_track = view_model.tracks[0]
         view_model = replace(
             view_model,
             tracks=(
                 video_track,
-                audio_track,
                 TrackView(
                     id="track-video-two",
                     name="Second video",
-                    kind=TrackKind.VIDEO,
+                    kind=TrackKind.MEDIA,
                     index=2,
                     y=Fraction(168),
                     height=video_track.height,
@@ -220,14 +219,14 @@ def _snap_rendered_envelope():
     from movix.ui.viewmodel._timeline_render_projection import (
         _TimelineRenderProjectionOwner,
     )
-    from tests.core.support import make_linked_av_scenario
+    from tests.core.support import make_av_clip_scenario
 
-    scenario = make_linked_av_scenario(duration=Time.seconds(1))
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario = make_av_clip_scenario(duration=Time.seconds(1))
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time.seconds(1),
     )
-    scenario.editor.insert_linked_av_clips(
+    scenario.editor.insert_av_clip(
         video_track_id=scenario.video_track.id,
         audio_track_id=scenario.audio_track.id,
         asset_id=scenario.asset.id,
@@ -297,17 +296,17 @@ def _snap_trim_envelope():
     from movix.ui.viewmodel._timeline_render_projection import (
         _TimelineRenderProjectionOwner,
     )
-    from tests.core.support import make_linked_av_scenario
+    from tests.core.support import make_av_clip_scenario
 
-    scenario = make_linked_av_scenario(duration=Time.seconds(1))
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario = make_av_clip_scenario(duration=Time.seconds(1))
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time.seconds(1),
     )
     scenario.editor.add_track(
         track_id="track-v2",
         name="V2",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
     scenario.editor.insert_media_clip(
         track_id="track-v2",
@@ -561,7 +560,7 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
         "clip-00000000:primary+selected"
     )
     assert root.property("renderedResourceTokenSummary") == (
-        "clip-00000000:V:pending|clip-00000001:A:pending"
+        "clip-00000000:V:pending"
     )
     assert root.property("renderedViewportScale") == 1.0
     assert root.property("renderedViewportScrollX") == 0.0
@@ -666,7 +665,7 @@ def test_qquickview_container_consumes_the_complete_visual_envelope(
     assert header.height() == pytest.approx(lane.height())
     assert header.width() == pytest.approx(float(TIMELINE_GUTTER_WIDTH))
     assert label.property("text") == "V1"
-    assert kind.property("text") == "VIDEO 1"
+    assert kind.property("text") == "MEDIA 1"
 
     image = adapter._quick_view.grabWindow()
     assert image.width() == 640
@@ -707,7 +706,7 @@ def test_track_header_intents_resolve_only_from_current_opaque_envelope(
     root = adapter._quick_view.rootObject()
     assert root is not None
     assert root.findChild(QObject, "timelineTrackActionsMenu") is not None
-    first, second = envelope.snapshot.tracks
+    first, second = envelope.snapshot.tracks[0], envelope.snapshot.tracks[1]
     first_qml = _qml_track(first)
     assert first_qml["canMoveUp"] is False
     assert first_qml["canMoveDown"] is True
@@ -747,6 +746,61 @@ def test_track_header_intents_resolve_only_from_current_opaque_envelope(
     adapter._on_track_header_action_requested(first.visual_key, "rename")
     assert len(intents) == before_revoke
     adapter.close()
+
+
+def test_track_header_intent_survives_async_resource_publish(
+    qt_application: object,
+) -> None:
+    from movix.ui.qt._timeline_quick_adapter import (
+        _TimelineQuickAdapter,
+        _TrackHeaderAction,
+    )
+    from movix.ui.viewmodel._timeline_render_projection import (
+        _make_timeline_resource_visual,
+    )
+
+    owner, envelope = _rendered_envelope(two_video_tracks=True)
+    adapter = _TimelineQuickAdapter(owner)
+    adapter.resize(640, 360)
+    adapter.show()
+    _process_events(qt_application)
+    assert adapter._set_render_envelope(envelope)
+    _process_events(qt_application)
+
+    first = envelope.snapshot.tracks[0]
+    intents: list[object] = []
+    adapter.track_header_intent_created.connect(intents.append)
+    adapter._on_track_header_action_requested(first.visual_key, "rename")
+    assert len(intents) == 1
+    rename_intent = intents[-1]
+    assert rename_intent.action is _TrackHeaderAction.RENAME
+    assert adapter._track_header_intent_is_current(rename_intent)
+
+    # A filmstrip/waveform/status resource publish advances the accepted
+    # envelope generation without changing content or selection, exactly as
+    # it does while a modal Rename dialog pumps events. It must not invalidate
+    # the pending intent.
+    resources = tuple(
+        _make_timeline_resource_visual(
+            visual.visual_key,
+            token="match",
+            status_text="Media verified",
+        )
+        for visual in envelope.snapshot.resource_visuals
+    )
+    refreshed = owner.publish_resource_visuals(
+        resources,
+        expected_renderer_epoch=owner.renderer_epoch,
+        expected_render_generation=owner.render_generation,
+    )
+    assert refreshed is not None and refreshed is not envelope
+    assert refreshed.project_revision == envelope.project_revision
+    assert refreshed.runtime_revision == envelope.runtime_revision
+    assert adapter._set_render_envelope(refreshed)
+    assert adapter._track_header_intent_is_current(rename_intent)
+
+    adapter.close()
+    _process_events(qt_application)
 
 
 def test_track_header_action_menu_accepts_real_mouse_clicks(
@@ -1192,7 +1246,7 @@ def test_qquickview_leaf_consumes_owner_resource_drag_and_viewport_updates(
     root = adapter._quick_view.rootObject()
     assert root is not None
     assert root.property("renderedResourceTokenSummary") == (
-        "clip-00000000:V:match|clip-00000001:A:unverified"
+        "clip-00000000:V:match"
     )
     assert root.property("renderedDragSummary") == (
         "clip-00000000:move:active"
@@ -1915,15 +1969,13 @@ def test_qquickview_adapter_snaps_body_move_to_visible_target(
     projection = owner.projection
     assert projection is not None
     active_key = projection._resolve_visual_key("clip-video-left")
-    active_audio_key = projection._resolve_visual_key("clip-audio-left")
     active = next(
         card
         for card in envelope.snapshot.cards
         if card.visual_key == active_key
     )
-    assert active.primary_visual_key == active_key
-    assert active.companion_visual_key == active_audio_key
-    assert active.member_visual_keys == (active_key, active_audio_key)
+    # A composite Clip is one card: there is no second Audio member card.
+    assert active.visual_key == active_key
     x, y, width, height = adapter._card_window_geometry(active, envelope)
     point = QPointF(float(x + width / 2), float(y + height / 2))
     root = adapter._quick_view.rootObject()
@@ -2493,16 +2545,16 @@ def _multi_companion_envelope():
     from movix.ui.viewmodel._timeline_render_projection import (
         _TimelineRenderProjectionOwner,
     )
-    from tests.core.support import make_linked_av_scenario
+    from tests.core.support import make_av_clip_scenario
 
-    scenario = make_linked_av_scenario()
+    scenario = make_av_clip_scenario()
     audio_two = scenario.editor.add_track(
         track_id="track-a2",
         name="A2",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
-    scenario.editor.insert_linked_av_clips(
-        video_track_id=scenario.video_track.id,
+    scenario.editor.insert_av_clip(
+        video_track_id=audio_two.id,
         audio_track_id=audio_two.id,
         asset_id=scenario.asset.id,
         video_stream_id="video-0",
@@ -2513,7 +2565,7 @@ def _multi_companion_envelope():
         audio_clip_id="clip-audio-right",
         link_id="link-right",
     )
-    scenario.editor.set_track_lock(audio_two.id, True)
+    scenario.editor.set_track_locked(audio_two.id, True)
     view_model = TimelineViewModel.from_timeline(
         scenario.editor.timeline,
         edit_rate=scenario.project.sequence.program_settings.edit_rate,

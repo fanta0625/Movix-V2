@@ -23,9 +23,8 @@ from movix.core import (
     TrackKind,
     VideoStream,
     create_project_semantic_snapshot,
-    target_project_from_v04_bytes,
-    target_project_to_v04_bytes,
 )
+from movix.core._project_codec import project_from_bytes, project_to_bytes
 from movix.editing import (
     ProjectEditingErrorCode,
     ProjectEditRequest,
@@ -34,7 +33,7 @@ from movix.editing import (
 )
 
 from tests.app.test_track_add_remove import stage_session
-from tests.core.support import make_empty_project
+from tests.core.support import insert_media_clip, make_empty_project
 
 
 def _project_with_assets(*asset_ids: str):
@@ -117,10 +116,12 @@ def test_remove_referenced_asset_is_rejected_without_side_effects() -> None:
     video_track = editor.add_track(
         track_id="track-v1",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
-    editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_media_clip(
+    editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
+    insert_media_clip(
+        editor,
+        project,
         track_id=video_track.id,
         clip_id="clip-v1",
         asset_id="used",
@@ -160,7 +161,7 @@ def test_remove_missing_asset_is_rejected() -> None:
     )
 
 
-def test_remove_asset_survives_v04_round_trip(tmp_path: Path) -> None:
+def test_remove_asset_survives_v05_round_trip(tmp_path: Path) -> None:
     _, session = stage_session(project=_project_with_assets("a", "b", "c"))
     assert _remove(session, "b").status is ProjectEditStatus.COMMITTED
     committed = session.observe().project
@@ -170,9 +171,9 @@ def test_remove_asset_survives_v04_round_trip(tmp_path: Path) -> None:
         str(path).replace("\\", "/"),
     )
     path.write_bytes(
-        target_project_to_v04_bytes(committed, target_context=context)
+        project_to_bytes(committed, target_context=context)
     )
-    reread = target_project_from_v04_bytes(
+    reread = project_from_bytes(
         path.read_bytes(),
         source_context=context,
     )

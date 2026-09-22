@@ -1,6 +1,7 @@
 """Integration and regression tests for persistent Track Lock / Sync Lock."""
 
 from __future__ import annotations
+from tests.core.support import insert_av_clip
 
 from fractions import Fraction
 from pathlib import Path
@@ -82,9 +83,9 @@ def make_linked_project() -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_linked_av_clips(
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    insert_av_clip(editor,
         video_track_id="track-v1",
         audio_track_id="track-a1",
         asset_id="asset-1",
@@ -120,7 +121,7 @@ def _assert_rejected_atomically(
 
 
 def _lock(coordinator: TimelineEditCoordinator, track_id: str) -> None:
-    result = coordinator.set_track_lock(track_id, True)
+    result = coordinator.set_track_locked(track_id, True)
     assert result.status is ProjectEditStatus.COMMITTED
 
 
@@ -132,7 +133,7 @@ def test_coordinator_lock_and_sync_lock_are_single_transactions() -> None:
     assert initial.project.timeline.get_track("track-v1").sync_locked is True
     initial_revision = initial.state.project_revision
 
-    lock_result = coordinator.set_track_lock("track-v1", True)
+    lock_result = coordinator.set_track_locked("track-v1", True)
     assert lock_result.status is ProjectEditStatus.COMMITTED
     after_lock = coordinator.observe()
     assert after_lock.project.timeline.get_track("track-v1").locked is True
@@ -142,11 +143,11 @@ def test_coordinator_lock_and_sync_lock_are_single_transactions() -> None:
     assert after_lock.editing.history.cursor == 1
 
     # An identical explicit value is a no-op, not a second history entry.
-    noop = coordinator.set_track_lock("track-v1", True)
+    noop = coordinator.set_track_locked("track-v1", True)
     assert noop.status is ProjectEditStatus.NO_OP
     assert coordinator.observe().editing.history.entry_count == 1
 
-    sync_result = coordinator.set_track_sync_lock("track-a1", False)
+    sync_result = coordinator.set_track_sync_locked("track-a1", False)
     assert sync_result.status is ProjectEditStatus.COMMITTED
     after_sync = coordinator.observe()
     assert after_sync.project.timeline.get_track("track-a1").sync_locked is False
@@ -179,10 +180,10 @@ def test_locked_track_blocks_clip_edits_atomically() -> None:
     before = coordinator.observe()
 
     operations = (
-        MoveClipEdit(clip_id="clip-v1", new_start=Time.seconds(3)),
+        MoveClipEdit("clip-v1", "track-v1", Time.seconds(3)),
         TrimClipStartEdit("clip-v1", Time.seconds(0)),
         TrimClipEndEdit("clip-v1", Time.seconds(1)),
-        SplitClipEdit("clip-v1", Time.seconds(1)),
+        SplitClipEdit("clip-v1", Time.seconds(1), "clip-v1-right", ("clip-v1-element-v-r", "clip-v1-element-a-r")),
         DeleteClipEdit("clip-v1"),
     )
     for operation in operations:
@@ -194,24 +195,22 @@ def test_locked_track_blocks_clip_edits_atomically() -> None:
         _assert_rejected_atomically(coordinator, result, before=before)
 
 
-def test_locked_companion_track_blocks_linked_edit_atomically() -> None:
+def test_locked_unrelated_track_does_not_block_a_media_clip_edit() -> None:
     _, session = stage_session(project=make_linked_project())
     coordinator = TimelineEditCoordinator(project_session=session)
+    # ``track-a1`` is an empty, unrelated Media Track. Locking it must not
+    # contaminate an edit of the composite Clip that lives on ``track-v1``.
     _lock(coordinator, "track-a1")
-    before = coordinator.observe()
 
-    for operation in (
-        MoveClipEdit(clip_id="clip-v1", new_start=Time.seconds(3)),
-        TrimClipEndEdit("clip-v1", Time.seconds(1)),
-        SplitClipEdit("clip-v1", Time.seconds(1)),
-        DeleteClipEdit("clip-v1"),
-    ):
-        result = coordinator.execute(
-            operation,
-            name="Locked linked edit",
-            impact_summary=("clip-v1",),
-        )
-        _assert_rejected_atomically(coordinator, result, before=before)
+    result = coordinator.execute(
+        MoveClipEdit("clip-v1", "track-v1", Time.seconds(3)),
+        name="Move composite clip",
+        impact_summary=("clip-v1",),
+    )
+    assert result.status is ProjectEditStatus.COMMITTED
+    moved = coordinator.observe().project.timeline
+    assert moved.get_clip("clip-v1").timeline_range.start == Time.seconds(3)
+    assert moved.get_track("track-a1").locked is True
 
 
 def test_locked_track_rejects_remove_but_allows_rename_and_reorder() -> None:
@@ -243,17 +242,14 @@ def test_sync_lock_persists_without_insert_or_ripple_behaviour() -> None:
     coordinator = TimelineEditCoordinator(project_session=session)
     before = coordinator.observe()
 
-    result = coordinator.set_track_sync_lock("track-v1", False)
+    result = coordinator.set_track_sync_locked("track-v1", False)
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe()
     assert after.project.timeline.get_track("track-v1").sync_locked is False
     assert after.state.is_dirty is True
     # No ripple/insert mutation was fabricated: content and time are unchanged.
-    assert after.project.timeline.get_item("clip-v1").timeline_range == (
-        before.project.timeline.get_item("clip-v1").timeline_range
-    )
-    assert after.project.timeline.get_item("clip-a1").timeline_range == (
-        before.project.timeline.get_item("clip-a1").timeline_range
+    assert after.project.timeline.get_clip("clip-v1").timeline_range == (
+        before.project.timeline.get_clip("clip-v1").timeline_range
     )
 
 
@@ -262,15 +258,15 @@ def test_lock_toggle_rejects_invalid_track_and_stale_revision() -> None:
     coordinator = TimelineEditCoordinator(project_session=session)
     initial_version = coordinator.observe().editing.version
 
-    missing = coordinator.set_track_lock("missing-track", True)
+    missing = coordinator.set_track_locked("missing-track", True)
     assert missing.status is ProjectEditStatus.REJECTED
     assert missing.error is not None
     assert missing.error.cause_code == "entity_not_found"
 
-    assert coordinator.set_track_lock("track-v1", True).status is (
+    assert coordinator.set_track_locked("track-v1", True).status is (
         ProjectEditStatus.COMMITTED
     )
-    stale = coordinator.set_track_sync_lock(
+    stale = coordinator.set_track_sync_locked(
         "track-a1",
         False,
         expected=initial_version,
@@ -294,8 +290,8 @@ def test_router_dispatches_lock_and_sync_lock_commands(tmp_path: Path) -> None:
         session_id=target.session_id,
     )
     coordinator = TimelineEditCoordinator(project_session=session)
-    coordinator.add_track(TrackKind.VIDEO, name="V1", track_id="track-v1")
-    coordinator.add_track(TrackKind.AUDIO, name="A1", track_id="track-a1")
+    coordinator.add_track(TrackKind.MEDIA, name="V1", track_id="track-v1")
+    coordinator.add_track(TrackKind.MEDIA, name="A1", track_id="track-a1")
     fresh_target = router.snapshot().current_target
     assert fresh_target is not None
     target = fresh_target
@@ -344,12 +340,12 @@ def test_lock_and_sync_lock_survive_save_and_reopen(tmp_path: Path) -> None:
         session_id=tab.session_id,
     )
     coordinator = TimelineEditCoordinator(project_session=session)
-    coordinator.add_track(TrackKind.VIDEO, name="V1", track_id="track-v1")
-    coordinator.add_track(TrackKind.AUDIO, name="A1", track_id="track-a1")
-    assert coordinator.set_track_lock("track-v1", True).status is (
+    coordinator.add_track(TrackKind.MEDIA, name="V1", track_id="track-v1")
+    coordinator.add_track(TrackKind.MEDIA, name="A1", track_id="track-a1")
+    assert coordinator.set_track_locked("track-v1", True).status is (
         ProjectEditStatus.COMMITTED
     )
-    assert coordinator.set_track_sync_lock("track-a1", False).status is (
+    assert coordinator.set_track_sync_locked("track-a1", False).status is (
         ProjectEditStatus.COMMITTED
     )
 

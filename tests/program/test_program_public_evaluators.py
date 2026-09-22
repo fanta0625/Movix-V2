@@ -24,7 +24,7 @@ from ._evaluation_support import (
 def test_public_evaluators_return_exact_audio_only_semantics_for_all_scopes() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",
@@ -54,7 +54,7 @@ def test_public_evaluators_return_exact_audio_only_semantics_for_all_scopes() ->
 def test_public_time_evaluator_keeps_gap_and_eos_distinct_from_audio_only() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",

@@ -5,7 +5,9 @@ from dataclasses import replace
 import pytest
 
 import movix.export.preflight as export_preflight
-from movix.core import create_project_semantic_snapshot
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
 from movix.media import (
     AssetUnavailableMedia,
     AssetUnresolvedMedia,

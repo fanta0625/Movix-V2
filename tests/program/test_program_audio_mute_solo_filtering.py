@@ -12,10 +12,13 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     Time,
     TimeRange,
     TrackKind,
+)
+from movix.core._clip import AudioElement, Clip
+from movix.core import Project
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.program import (
@@ -63,7 +66,7 @@ def _add_audio_track(project: Project, track_id: str, *, soloed: bool = False) -
     project.edit_timeline(project.timeline.id).add_track(
         track_id=track_id,
         name=track_id,
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
         soloed=soloed,
     )
 
@@ -77,16 +80,23 @@ def _add_audio_clip(
     at: Time = Time.zero(),
     duration: Time = Time.seconds(2),
 ) -> None:
-    project.edit_timeline(project.timeline.id).insert_media_clip(
-        track_id=track_id,
-        asset_id="asset-1",
-        stream_id="audio-1",
-        at=at,
-        source_range=TimeRange(Time.zero(), duration),
-        conform=ConformPolicy.NONE,
-        clip_id=clip_id,
+    element = AudioElement(
+        f"{clip_id}-element",
+        "asset-1",
+        "audio-1",
+        TimeRange(Time.zero(), duration),
+        TimeRange(Time.zero(), duration),
+        ConformPolicy.NONE,
         muted=muted,
     )
+    clip = Clip(
+        clip_id,
+        clip_id,
+        TimeRange(at, duration),
+        (element,),
+        primary_element_id=element.id,
+    )
+    project.edit_timeline(project.timeline.id).insert_clip(track_id, clip)
 
 
 def _correlation(project: Project) -> ProgramInputCorrelation:
@@ -133,7 +143,7 @@ def test_clip_mute_filters_only_that_clip() -> None:
     assert result.status.value == "success"
     assert _contributions(result) == (("clip-1",), ("clip-2",))
 
-    project.edit_timeline(project.timeline.id).set_clip_mute("clip-1", True)
+    project.edit_timeline(project.timeline.id).set_element_muted("clip-1", "clip-1-element", True)
     muted = _full(project)
     assert muted.status.value == "success"
     assert _contributions(muted) == ((), ("clip-2",))
@@ -144,7 +154,7 @@ def test_track_mute_filters_the_whole_track() -> None:
     _add_audio_track(project, "a1")
     _add_audio_clip(project, track_id="a1", clip_id="clip-1")
 
-    project.edit_timeline(project.timeline.id).set_track_mute("a1", True)
+    project.edit_timeline(project.timeline.id).set_track_muted("a1", True)
     result = _full(project)
     assert result.status.value == "success"
     assert _contributions(result) == ((),)
@@ -184,7 +194,7 @@ def test_mute_wins_over_solo_and_clip_mute_still_applies() -> None:
     _add_audio_track(project, "a2", soloed=True)
     _add_audio_clip(project, track_id="a1", clip_id="clip-1", muted=True)
     _add_audio_clip(project, track_id="a2", clip_id="clip-2")
-    project.edit_timeline(project.timeline.id).set_track_mute("a1", True)
+    project.edit_timeline(project.timeline.id).set_track_muted("a1", True)
 
     result = _full(project)
     assert result.status.value == "success"
@@ -192,7 +202,10 @@ def test_mute_wins_over_solo_and_clip_mute_still_applies() -> None:
     track = project.timeline.get_track("a1")
     assert track.muted is True
     assert track.soloed is True
-    assert project.timeline.get_item("clip-1").muted is True
+    assert (
+        project.timeline.get_clip("clip-1").element("clip-1-element").muted
+        is True
+    )
 
 
 def test_empty_solo_track_filters_every_other_audio_track() -> None:
@@ -241,18 +254,18 @@ def test_multi_contribution_blocking_and_recovery() -> None:
     two = _full(project)
     assert _has_kind(two, ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX)
 
-    editor.set_track_mute("a1", True)
+    editor.set_track_muted("a1", True)
     one = _full(project)
     assert _contributions(one) == (("clip-2",),)
     assert not _has_kind(one, ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX)
 
-    editor.set_track_mute("a2", True)
+    editor.set_track_muted("a2", True)
     zero = _full(project)
     assert _contributions(zero) == ((),)
     assert _has_kind(zero, ProgramCapabilityKind.CANONICAL_SILENCE)
 
-    editor.set_track_mute("a1", False)
-    editor.set_track_mute("a2", False)
+    editor.set_track_muted("a1", False)
+    editor.set_track_muted("a2", False)
     restored = _full(project)
     assert _contributions(restored) == (("clip-1", "clip-2"),)
 

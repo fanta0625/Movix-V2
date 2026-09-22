@@ -1,3 +1,10 @@
+"""Composite-Project builders for the Program evaluator tests (``OPEN-087``).
+
+Program evaluation now consumes the composite Project; these helpers build
+single/multi-Element Clips with the real ``assemble_clip`` primitive so the
+evaluator produces Element-keyed spans from genuine Core values.
+"""
+
 from __future__ import annotations
 
 from fractions import Fraction
@@ -11,7 +18,6 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     SemanticMediaTarget,
     StreamKind,
     Time,
@@ -20,6 +26,11 @@ from movix.core import (
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
+)
+from movix.core._clip import ElementKind
+from movix.core._placement import PlacementComponent, assemble_clip
+from movix.core import Project
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.program import ProgramInputCorrelation
@@ -102,15 +113,63 @@ def add_asset(
             or local_target(f"/program/media/{asset_id}.mov")
         ),
         streams=tuple(streams),
+        confirmed_stream_ids=tuple(stream.id for stream in streams),
     )
 
 
 def add_track(project: Project, track_id: str, kind: TrackKind) -> None:
+    # The composite model classifies by content compatibility; the v0.1 test
+    # call sites still pass VIDEO/AUDIO and both map to a Media Track.
+    resolved = TrackKind.SUBTITLE if kind is TrackKind.SUBTITLE else TrackKind.MEDIA
     project.edit_timeline(project.timeline.id).add_track(
         track_id=track_id,
         name=track_id,
-        kind=kind,
+        kind=resolved,
     )
+
+
+def _media_component(
+    project: Project,
+    *,
+    element_id: str,
+    asset_id: str,
+    stream_id: str,
+    kind: ElementKind,
+    source_start: Time,
+    duration: Time,
+    conform: ConformPolicy = ConformPolicy.NONE,
+) -> PlacementComponent:
+    asset = project.get_asset(asset_id)
+    stream = asset.get_stream(stream_id)
+    offset = getattr(stream, "presentation_offset", Time.zero())
+    return PlacementComponent(
+        element_id,
+        asset_id,
+        stream_id,
+        kind,
+        TimeRange(source_start + offset, duration),
+        presentation_offset=offset,
+        stream_duration=stream.duration,
+        conform=conform,
+    )
+
+
+def _insert(
+    project: Project,
+    *,
+    track_id: str,
+    clip_id: str,
+    at: Time,
+    components: tuple[PlacementComponent, ...],
+) -> None:
+    clip = assemble_clip(
+        clip_id=clip_id,
+        name=clip_id,
+        at=at,
+        components=components,
+        primary_element_id=components[0].element_id,
+    )
+    project.edit_timeline(project.timeline.id).insert_clip(track_id, clip)
 
 
 def insert_video(
@@ -124,16 +183,19 @@ def insert_video(
     duration: Time,
     source_start: Time = Time.zero(),
     conform: ConformPolicy = ConformPolicy.NONE,
+    element_id: str | None = None,
 ) -> None:
-    project.edit_timeline(project.timeline.id).insert_media_clip(
-        track_id=track_id,
+    component = _media_component(
+        project,
+        element_id=element_id or f"{clip_id}-element-v",
         asset_id=asset_id,
         stream_id=stream_id,
-        at=at,
-        source_range=TimeRange(source_start, duration),
+        kind=ElementKind.VIDEO,
+        source_start=source_start,
+        duration=duration,
         conform=conform,
-        clip_id=clip_id,
     )
+    _insert(project, track_id=track_id, clip_id=clip_id, at=at, components=(component,))
 
 
 def insert_audio(
@@ -146,15 +208,18 @@ def insert_audio(
     at: Time,
     duration: Time,
     source_start: Time = Time.zero(),
+    element_id: str | None = None,
 ) -> None:
-    project.edit_timeline(project.timeline.id).insert_media_clip(
-        track_id=track_id,
+    component = _media_component(
+        project,
+        element_id=element_id or f"{clip_id}-element-a",
         asset_id=asset_id,
         stream_id=stream_id,
-        at=at,
-        source_range=TimeRange(source_start, duration),
-        clip_id=clip_id,
+        kind=ElementKind.AUDIO,
+        source_start=source_start,
+        duration=duration,
     )
+    _insert(project, track_id=track_id, clip_id=clip_id, at=at, components=(component,))
 
 
 def insert_linked_av(
@@ -172,19 +237,40 @@ def insert_linked_av(
     duration: Time,
     source_start: Time = Time.zero(),
     conform: ConformPolicy = ConformPolicy.NONE,
+    element_id: str | None = None,
 ) -> None:
-    project.edit_timeline(project.timeline.id).insert_linked_av_clips(
-        video_track_id=video_track_id,
-        audio_track_id=audio_track_id,
+    """Insert one composite Clip with a Video and an Audio Element.
+
+    The composite single-card model keeps both elements on one Media Track, so
+    the caller's video Track holds the Clip and ``audio_track_id``/``link_id``
+    are accepted only for call-site compatibility with the v0.1 helpers.
+    """
+
+    component = _media_component(
+        project,
+        element_id=element_id or f"{video_clip_id}-element-v",
         asset_id=asset_id,
-        video_stream_id=video_stream_id,
-        audio_stream_id=audio_stream_id,
+        stream_id=video_stream_id,
+        kind=ElementKind.VIDEO,
+        source_start=source_start,
+        duration=duration,
+        conform=conform,
+    )
+    audio_component = _media_component(
+        project,
+        element_id=f"{video_clip_id}-element-a",
+        asset_id=asset_id,
+        stream_id=audio_stream_id,
+        kind=ElementKind.AUDIO,
+        source_start=source_start,
+        duration=duration,
+    )
+    _insert(
+        project,
+        track_id=video_track_id,
+        clip_id=video_clip_id,
         at=at,
-        asset_source_range=TimeRange(source_start, duration),
-        video_clip_id=video_clip_id,
-        audio_clip_id=audio_clip_id,
-        link_id=link_id,
-        video_conform=conform,
+        components=(component, audio_component),
     )
 
 

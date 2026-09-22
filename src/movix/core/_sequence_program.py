@@ -6,7 +6,6 @@ from fractions import Fraction
 
 from ._sequence_marker import SequenceMarker
 from ._types import EntityId, JSONValue
-from ._validation import validate_entity_id
 from .errors import CoreError, ErrorCode
 from .time import FrameRate
 
@@ -30,24 +29,6 @@ def _model_error(
         path=path,
         details=error_details,
     )
-
-
-def _require_ordered_sequence(
-    value: SequenceCollection[object],
-    *,
-    field_name: str,
-) -> tuple[object, ...]:
-    if isinstance(value, (str, bytes, bytearray)) or not isinstance(
-        value, SequenceCollection
-    ):
-        raise _model_error(
-            ErrorCode.INVALID_PROJECT,
-            "invalid_sequence",
-            f"{field_name} must be an ordered non-string Sequence",
-            path=field_name,
-            details={"value_type": type(value).__name__},
-        )
-    return tuple(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,56 +90,6 @@ class ProgramSettings:
             )
 
 
-@dataclass(frozen=True, slots=True)
-class Sequence:
-    id: EntityId
-    name: str
-    timeline_id: EntityId
-    program_settings: ProgramSettings
-    markers: tuple[SequenceMarker, ...] = ()
-    main_video_track_id: EntityId | None = None
-
-    def __post_init__(self) -> None:
-        sequence_id = validate_entity_id(self.id)
-        timeline_id = validate_entity_id(self.timeline_id)
-        if not isinstance(self.name, str):
-            raise _model_error(
-                ErrorCode.INVALID_PROJECT,
-                "invalid_sequence",
-                "Sequence name must be a string",
-                entity_id=sequence_id,
-                path=f"sequences.{sequence_id}.name",
-                details={"name": repr(self.name)},
-            )
-        if not isinstance(self.program_settings, ProgramSettings):
-            raise _model_error(
-                ErrorCode.INVALID_PROJECT,
-                "invalid_sequence",
-                "Sequence program_settings must be ProgramSettings",
-                entity_id=sequence_id,
-                path=f"sequences.{sequence_id}.program_settings",
-                details={"program_settings": repr(self.program_settings)},
-            )
-
-        object.__setattr__(self, "id", sequence_id)
-        object.__setattr__(self, "timeline_id", timeline_id)
-        if self.main_video_track_id is not None:
-            object.__setattr__(
-                self,
-                "main_video_track_id",
-                validate_entity_id(self.main_video_track_id),
-            )
-        object.__setattr__(
-            self,
-            "markers",
-            _validate_sequence_markers(
-                sequence_id=sequence_id,
-                markers=self.markers,
-                program_settings=self.program_settings,
-            ),
-        )
-
-
 def _validate_sequence_markers(
     *,
     sequence_id: EntityId,
@@ -209,126 +140,3 @@ def _validate_sequence_markers(
             )
 
     return tuple(sorted(marker_values, key=lambda marker: (marker.time, marker.id)))
-
-
-@dataclass(frozen=True, slots=True, init=False)
-class SequenceProgramModel:
-    sequences: tuple[Sequence, ...]
-    timeline_graph_ids: tuple[EntityId, ...]
-
-    def __init__(
-        self,
-        *,
-        sequences: SequenceCollection[Sequence],
-        timeline_graph_ids: SequenceCollection[EntityId],
-    ) -> None:
-        sequence_values = _require_ordered_sequence(
-            sequences,
-            field_name="sequences",
-        )
-        graph_ids = _require_ordered_sequence(
-            timeline_graph_ids,
-            field_name="timeline_graph_ids",
-        )
-
-        for index, sequence in enumerate(sequence_values):
-            if not isinstance(sequence, Sequence):
-                raise _model_error(
-                    ErrorCode.INVALID_PROJECT,
-                    "invalid_sequence",
-                    "SequenceProgramModel sequences must contain Sequence values",
-                    path=f"sequences[{index}]",
-                    details={"value_type": type(sequence).__name__},
-                )
-
-        validated_graph_ids: list[EntityId] = []
-        for index, graph_id in enumerate(graph_ids):
-            try:
-                validated_graph_ids.append(validate_entity_id(graph_id))
-            except CoreError as error:
-                raise CoreError(
-                    error.code,
-                    error.message,
-                    entity_id=error.entity_id,
-                    path=f"timeline_graph_ids[{index}]",
-                    details=error.details,
-                ) from error
-
-        object.__setattr__(self, "sequences", sequence_values)
-        object.__setattr__(self, "timeline_graph_ids", tuple(validated_graph_ids))
-        validate_sequence_program_model(self)
-
-
-def validate_sequence_program_model(model: SequenceProgramModel) -> None:
-    if not isinstance(model, SequenceProgramModel):
-        raise _model_error(
-            ErrorCode.INVALID_PROJECT,
-            "invalid_sequence",
-            "model must be a SequenceProgramModel",
-            details={"value_type": type(model).__name__},
-        )
-
-    graph_ids = set(model.timeline_graph_ids)
-    if len(graph_ids) != len(model.timeline_graph_ids):
-        raise _model_error(
-            ErrorCode.DUPLICATE_ID,
-            "invalid_sequence",
-            "Timeline graph IDs must be unique in the target model",
-            path="timeline_graph_ids",
-        )
-
-    if len(model.timeline_graph_ids) != 1:
-        raise _model_error(
-            ErrorCode.INVALID_PROJECT,
-            "sequence_graph_count_mismatch",
-            "The first target model must contain exactly one Timeline graph",
-            path="timeline_graph_ids",
-            details={"timeline_graph_count": len(model.timeline_graph_ids)},
-        )
-
-    sequence_ids: set[EntityId] = set()
-    graph_owners: dict[EntityId, EntityId] = {}
-    for sequence in model.sequences:
-        if sequence.id in sequence_ids:
-            raise _model_error(
-                ErrorCode.DUPLICATE_ID,
-                "invalid_sequence",
-                "Sequence IDs must be unique in the target model",
-                entity_id=sequence.id,
-                path=f"sequences.{sequence.id}",
-            )
-        sequence_ids.add(sequence.id)
-
-        if sequence.timeline_id not in graph_ids:
-            raise _model_error(
-                ErrorCode.ENTITY_NOT_FOUND,
-                "sequence_graph_missing",
-                "Sequence references a Timeline graph that is not in the target model",
-                entity_id=sequence.timeline_id,
-                path=f"sequences.{sequence.id}.timeline_id",
-                details={"sequence_id": sequence.id},
-            )
-
-        previous_owner = graph_owners.get(sequence.timeline_id)
-        if previous_owner is not None:
-            raise _model_error(
-                ErrorCode.INVALID_PROJECT,
-                "graph_owner_conflict",
-                "A mutable Timeline graph can have at most one Sequence owner",
-                entity_id=sequence.timeline_id,
-                path=f"timeline_graph_ids.{sequence.timeline_id}",
-                details={
-                    "first_sequence_id": previous_owner,
-                    "conflicting_sequence_id": sequence.id,
-                },
-            )
-        graph_owners[sequence.timeline_id] = sequence.id
-
-    if len(model.sequences) != 1:
-        raise _model_error(
-            ErrorCode.INVALID_PROJECT,
-            "sequence_count_mismatch",
-            "The first target model must contain exactly one Sequence",
-            path="sequences",
-            details={"sequence_count": len(model.sequences)},
-        )

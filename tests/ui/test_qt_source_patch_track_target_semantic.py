@@ -60,9 +60,27 @@ def _activate_source(
 def _track_options(source, kind: str) -> tuple[str, ...]:
     projection = source.patch_projection()
     assert projection is not None
+    # ADR-0008: a v0.5 ``MEDIA`` Track accepts both components, so a request
+    # for the legacy "video"/"audio" kind also matches ``media`` options.
+    matches = {kind, "media"} if kind in ("video", "audio") else {kind}
     return tuple(
-        option.track_id for option in projection.track_options if option.kind == kind
+        option.track_id
+        for option in projection.track_options
+        if option.kind in matches
     )
+
+
+def _select_shared_target(driver, source, track_id: str) -> None:
+    """Map every enabled component to one shared Media Track target."""
+
+    for component in ("video", "audio"):
+        if not source.patch_enabled(component):
+            continue
+        if source.patch_target_track(component) == track_id:
+            continue
+        if track_id in source.patch_target_options(component):
+            source.select_patch_target(component, track_id)
+    driver.process_events()
 
 
 def test_linked_av_default_patch_is_ready(
@@ -76,19 +94,25 @@ def test_linked_av_default_patch_is_ready(
     _activate_source(window, driver, project)
     source = driver.source_monitor()
 
-    # Default patches derive only after genuine owner-issued admission
+    # Default patches derive only after genuine owner-issued admission.
     driver.wait_for(
-        lambda: source.patch_is_ready(),
-        description="default linked A/V patch ready",
+        lambda: source.patch_enabled("audio"),
+        description="default linked A/V patch enabled",
     )
 
-    # TE-REQ-021A: single video/audio pair with a common range defaults both on.
+    # TE-REQ-021A / §28.4: two unlocked Media Tracks with no main Track do not
+    # auto-pick; both patches stay incomplete until one shared target is chosen.
     assert source.patch_enabled("video") is True
     assert source.patch_enabled("audio") is True
+    assert source.patch_target_track("video") is None
+    assert "patch_target_missing" in source.patch_blocker_codes()
+    assert source.patch_is_ready() is False
+
+    _select_shared_target(driver, source, "v1")
+    assert source.patch_target_track("video") == "v1"
+    assert source.patch_target_track("audio") == "v1"
     assert source.patch_is_ready() is True
     assert source.patch_blocker_codes() == ()
-    assert source.patch_target_track("video") == "v1"
-    assert source.patch_target_track("audio") == "a1"
     assert source.patch_hint_text() == ""
 
     window.close()
@@ -141,13 +165,15 @@ def test_video_only_patch_after_disabling_audio(
     # TE-REQ-021A: the user can explicitly close a patch to place a single Clip.
     assert source.patch_enabled("audio") is False
     assert source.patch_enabled("video") is True
+    _select_shared_target(driver, source, "v1")
     assert source.patch_is_ready() is True
 
-    # Re-enabling with exactly one compatible target resolves it.
+    # Re-enabling with an explicit shared target resolves it.
     source.toggle_source_patch("audio")
     driver.process_events()
+    _select_shared_target(driver, source, "v1")
     assert source.patch_enabled("audio") is True
-    assert source.patch_target_track("audio") == "a1"
+    assert source.patch_target_track("audio") == "v1"
 
     window.close()
     driver.process_events()
@@ -175,15 +201,6 @@ def test_multiple_compatible_video_targets_and_remap(
     driver.process_events()
     assert source.patch_target_track("video") == "track-v2"
     assert source.patch_is_ready() is True
-
-    # Multi-select target toggle is a distinct control from track lock.
-    source.toggle_track_target("track-v1")
-    driver.process_events()
-    assert source.track_target_active("track-v1") is True
-    assert "Track target" in source.track_target_accessible_name("track-v1")
-    source.toggle_track_target("track-v1")
-    driver.process_events()
-    assert source.track_target_active("track-v1") is False
 
     window.close()
     driver.process_events()
@@ -238,10 +255,11 @@ def test_multi_stream_requires_explicit_selection_and_recovers(
     assert source.patch_enabled("audio") is False
     assert source.patch_is_ready() is False
 
-    # Enabling video patch connects it to compatible track-v1.
+    # Enabling video patch keeps an explicit compatible target.
     source.toggle_source_patch("video")
     driver.process_events()
     assert source.patch_enabled("video") is True
+    _select_shared_target(driver, source, "track-v1")
     assert source.patch_target_track("video") == "track-v1"
     assert source.patch_is_ready() is True  # video-only is ready
 
@@ -253,27 +271,30 @@ def test_multi_stream_requires_explicit_selection_and_recovers(
     assert source.patch_is_ready() is False
     assert "explicitly" in source.patch_hint_text()
 
-    # The stream selector combo is visible with the candidate audio streams.
-    stream_options = source.patch_stream_options("audio")
+    # The Q1-A multi-select exposes the candidate audio streams.
+    projection = source.patch_projection()
+    assert projection is not None
+    stream_options = tuple(
+        option.stream_id for option in projection.audio_stream_options
+    )
     assert set(stream_options) == {"audio-stream-1", "audio-stream-3"}
 
-    # User explicitly selects audio-stream-1 via the combo control.
-    source.select_patch_stream("audio", "audio-stream-1")
+    # User explicitly selects audio-stream-1 through the Q1-A multi-select.
+    source.toggle_patch_audio_stream("audio-stream-1")
     driver.process_events()
+    _select_shared_target(driver, source, "track-v1")
 
     # Stream identity is set, STREAM_AMBIGUOUS blocker is cleared, and patch is ready!
-    assert source.patch_stream_id("audio") == "audio-stream-1"
+    assert source.patch_audio_selected_stream_ids() == ("audio-stream-1",)
     assert "stream_ambiguous" not in source.patch_blocker_codes()
     assert source.patch_is_ready() is True
 
     # Switching away from this tab and returning preserves the explicit stream choice.
     runtime = window._current_runtime()
     assert runtime is not None
-    saved_patch = runtime.source_runtime.target_patch.patch(
-        "asset-main", PatchComponent.AUDIO
-    )
-    assert saved_patch is not None
-    assert saved_patch.stream_id == "audio-stream-1"
+    assert runtime.source_runtime.target_patch.audio_selected_stream_ids(
+        "asset-main"
+    ) == ("audio-stream-1",)
 
     window.close()
     driver.process_events()
@@ -290,9 +311,10 @@ def test_locked_target_reports_structured_blocker(
     _activate_source(window, driver, project)
     source = driver.source_monitor()
     driver.wait_for(
-        lambda: source.patch_is_ready(),
-        description="patch ready after admission",
+        lambda: source.patch_enabled("audio"),
+        description="default patches derived after admission",
     )
+    _select_shared_target(driver, source, "v1")
     assert source.patch_is_ready() is True
 
     # Lock V1 through the real Timeline track head (index 0).
@@ -476,7 +498,7 @@ def test_ui_projection_matches_session_state(
     session = runtime.source_runtime.target_patch
     assert projection is not None
     # The immutable UI projection mirrors the owner session exactly.
-    assert session.track_target_ids(TrackKind.VIDEO) == ("track-v2",)
+    assert session.track_target_ids(TrackKind.MEDIA) == ("track-v2",)
     assert projection.track_options
     assert any(
         option.track_id == "track-v2" and option.is_target
@@ -508,6 +530,7 @@ def test_source_range_marks_feed_into_patch_evaluation(
     # Initially uses the common range (start=0, duration=32)
     assert initial_projection.effective_range is not None
     assert initial_projection.effective_range.duration.value == 32
+    _select_shared_target(driver, source, "v1")
 
     # User steps and marks In and Out
     source.step_next_frame()
@@ -558,9 +581,8 @@ def test_stream_switching_and_range_linkage_with_real_controls(
             stream["duration"] = {"value": 3, "timescale": 1}
             stream["presentation_offset"] = {"value": 15, "timescale": 1}
 
-    # Clear initial timeline clips and links so target track options remain selectable
+    # Clear initial timeline clips so target track options remain selectable
     # without preexisting timeline clips imposing legacy constraints.
-    doc["timeline"]["av_clip_links"] = []
     for track in doc["timeline"]["tracks"]:
         track["items"] = []
 
@@ -577,10 +599,11 @@ def test_stream_switching_and_range_linkage_with_real_controls(
     source = driver.source_monitor()
 
     # 1. Initially, video and audio patches are disabled due to ambiguous audio streams.
-    # Enable video patch -> mapped to track-v1.
+    # Enable video patch and choose the shared Media target explicitly.
     source.toggle_source_patch("video")
     driver.process_events()
     assert source.patch_enabled("video") is True
+    _select_shared_target(driver, source, "track-v1")
     assert source.patch_target_track("video") == "track-v1"
 
     # Enable audio patch -> ambiguous, reports stream_ambiguous.
@@ -591,22 +614,24 @@ def test_stream_switching_and_range_linkage_with_real_controls(
     assert source.patch_is_ready() is False
     assert source.patch_effective_range() is None
 
-    # 2. Select audio-stream-1 (shorter audio: 0-4s) via real combo interaction.
-    source.select_patch_stream("audio", "audio-stream-1")
+    # 2. Select audio-stream-1 (shorter audio: 0-4s) via the Q1-A multi-select.
+    source.toggle_patch_audio_stream("audio-stream-1")
     driver.process_events()
+    _select_shared_target(driver, source, "track-v1")
 
     expected_range_4s = TimeRange.from_start_end(Time(0, 1), Time(4, 1))
-    assert source.patch_stream_id("audio") == "audio-stream-1"
+    assert source.patch_audio_selected_stream_ids() == ("audio-stream-1",)
     assert source.patch_blocker_codes() == ()
     assert source.patch_is_ready() is True
     # Range is dynamically recomputed based on enabled patches & chosen streams:
     assert source.patch_effective_range() == expected_range_4s
 
-    # 3. Switch audio stream to audio-stream-3 (disjoint: 15-18s) via real combo.
-    source.select_patch_stream("audio", "audio-stream-3")
+    # 3. Switch the audio selection to audio-stream-3 (disjoint: 15-18s).
+    source.toggle_patch_audio_stream("audio-stream-1")
+    source.toggle_patch_audio_stream("audio-stream-3")
     driver.process_events()
 
-    assert source.patch_stream_id("audio") == "audio-stream-3"
+    assert source.patch_audio_selected_stream_ids() == ("audio-stream-3",)
     # No common range between video (0-10s) and audio-3 (15-18s) -> blocker reported!
     assert "source_range_unavailable" in source.patch_blocker_codes()
     assert source.patch_is_ready() is False

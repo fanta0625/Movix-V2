@@ -10,7 +10,6 @@ from movix.core import (
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    Project,
     ProgramCanvas,
     ProgramSettings,
     StreamKind,
@@ -21,6 +20,8 @@ from movix.core import (
     VideoFrameRateMode,
     VideoStream,
 )
+from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core import Project
 from movix.export import (
     ExportBackendRequest,
     EncoderProfileFamily,
@@ -51,7 +52,7 @@ def make_backend_project(
     transform: VideoDisplayTransform = VideoDisplayTransform(),
     canvas: ProgramCanvas = ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
     bound: bool = True,
-) -> tuple[Project, str]:
+ ) -> tuple[Project, str]:
     project = Project.create(
         name="Backend",
         sequence_name="Program",
@@ -106,37 +107,45 @@ def make_backend_project(
     )
     timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
-    video_track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    audio_track = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
+    media_track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
     conform = (
         ConformPolicy.NONE
         if source_rate is None or source_rate == edit_rate
         else ConformPolicy.NEAREST_FRAME
     )
-    if audio_index is None:
-        editor.insert_media_clip(
-            track_id=video_track.id,
-            asset_id=asset.id,
-            stream_id="video-selected",
-            at=Time.zero(),
-            source_range=TimeRange(source_start, duration),
-            clip_id="video-left",
-            conform=conform,
+    source_range = TimeRange(source_start, duration)
+    local_range = TimeRange(Time.zero(), duration)
+    elements = [
+        VideoElement(
+            "video-left-element",
+            asset.id,
+            "video-selected",
+            source_range,
+            local_range,
+            conform,
         )
-    else:
-        editor.insert_linked_av_clips(
-            video_track_id=video_track.id,
-            audio_track_id=audio_track.id,
-            asset_id=asset.id,
-            video_stream_id="video-selected",
-            audio_stream_id="audio-selected",
-            at=Time.zero(),
-            asset_source_range=TimeRange(source_start, duration),
-            video_clip_id="video-left",
-            audio_clip_id="audio-left",
-            link_id="link-left",
-            video_conform=conform,
+    ]
+    if audio_index is not None:
+        elements.append(
+            AudioElement(
+                "audio-left-element",
+                asset.id,
+                "audio-selected",
+                source_range,
+                local_range,
+                ConformPolicy.NONE,
+            )
         )
+    editor.insert_clip(
+        media_track.id,
+        Clip(
+            "video-left",
+            "video-left",
+            TimeRange(Time.zero(), duration),
+            tuple(elements),
+            primary_element_id="video-left-element",
+        ),
+    )
     return project, timeline.id
 
 

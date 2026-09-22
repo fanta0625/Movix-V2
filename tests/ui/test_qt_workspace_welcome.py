@@ -33,6 +33,27 @@ def _app():
     return application
 
 
+def _wait_until(predicate, *, timeout_ms: int = 1000) -> bool:
+    """Process events until ``predicate`` holds, with a bounded deadline.
+
+    Animation-driven intermediate progress is timing-sensitive under load, so
+    the assertion waits for an observable intermediate state instead of
+    assuming a fixed ``qWait`` produced one.
+    """
+
+    from PySide6.QtCore import QElapsedTimer
+    from PySide6.QtTest import QTest
+
+    timer = QElapsedTimer()
+    timer.start()
+    while timer.elapsed() < timeout_ms:
+        _app().processEvents()
+        if predicate():
+            return True
+        QTest.qWait(5)
+    return predicate()
+
+
 def _assert_welcome_empty(window):
     state = window.workspace.observe()
     assert state.tabs == ()
@@ -121,7 +142,7 @@ def test_welcome_buttons_share_visual_layer_and_reverse_without_geometry_motion(
     assert new_size.height() >= new_visual._MINIMUM_HEIGHT
 
     QTest.mouseMove(new_visual.button, QPoint(4, 4))
-    QTest.qWait(60)
+    assert _wait_until(lambda: 0.0 < new_visual._hover_progress < 1.0)
     assert 0.0 < new_visual._hover_progress < 1.0
     QTest.qWait(new_visual._ANIMATION_MS + 40)
     assert new_visual._hover_progress == 1.0
@@ -135,7 +156,7 @@ def test_welcome_buttons_share_visual_layer_and_reverse_without_geometry_motion(
     stable_overlay_geometry = new_visual._hover_overlay.geometry()
     new_visual._start_hover_animation(False)
     assert new_visual._hover_animation.startValue() == pytest.approx(0.63)
-    QTest.qWait(40)
+    assert _wait_until(lambda: 0.0 < new_visual._hover_progress < 0.63)
     assert 0.0 < new_visual._hover_progress < 0.63
     QTest.qWait(new_visual._ANIMATION_MS + 40)
     assert new_visual._hover_progress == 0.0

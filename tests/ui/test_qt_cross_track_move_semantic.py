@@ -22,17 +22,22 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_from_v04_bytes,
-    target_project_to_v04_bytes,
 )
-from movix.editing import ProjectEditRequest, ReplaceProgramSettingsEdit
+from movix.core import Project
+from movix.core._project_codec import (
+    project_from_bytes,
+    project_to_bytes,
+)
+
+from tests.ui.support.composite import audio_clip, av_clip, video_clip
+from movix.editing import ProjectEditRequest
+from movix.editing.project_edits import ReplaceProgramSettingsEdit
 
 
 def _flavor() -> MediaPathFlavor:
@@ -78,22 +83,24 @@ def _write(path: Path, project: Project) -> Path:
         _flavor(),
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
 def _video_project_file(path: Path) -> Path:
     project = _base_project("Cross Track Video", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        clip_id="clip-v1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
@@ -101,16 +108,18 @@ def _video_project_file(path: Path) -> Path:
 def _audio_project_file(path: Path) -> Path:
     project = _base_project("Cross Track Audio", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_media_clip(
-        track_id="track-a1",
-        asset_id="asset-1",
-        stream_id="audio-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        clip_id="clip-a1",
+    editor.add_track(name="M1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    editor.add_track(name="A2", kind=TrackKind.MEDIA, track_id="track-a2")
+    editor.insert_clip(
+        "track-a1",
+        audio_clip(
+            "clip-a1",
+            "asset-1",
+            "audio-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
@@ -118,52 +127,50 @@ def _audio_project_file(path: Path) -> Path:
 def _linked_project_file(path: Path) -> Path:
     project = _base_project("Cross Track Linked", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(1),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
+    editor.add_track(name="M1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="M2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.insert_clip(
+        "track-v1",
+        av_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            "audio-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
 
-def _multi_project_file(path: Path) -> Path:
+def _multi_project_file(path: Path, *, lock_v3: bool = False) -> Path:
     project = _base_project("Cross Track Multi", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(1),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
+    editor.add_track(name="M1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="M2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.add_track(name="M3", kind=TrackKind.MEDIA, track_id="track-v3")
+    if lock_v3:
+        editor.set_track_locked("track-v3", True)
+    editor.insert_clip(
+        "track-v1",
+        av_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            "audio-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+        ),
     )
-    editor.insert_media_clip(
-        track_id="track-v2",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(5),
-        source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        clip_id="clip-v2",
+    editor.insert_clip(
+        "track-v2",
+        video_clip(
+            "clip-v2",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(5),
+        ),
     )
     return _write(path, project)
 
@@ -243,9 +250,11 @@ def test_semantic_video_move_cross_track_is_one_transaction(
         assert after.editing.history.cursor == 1
         assert after.state.project_revision == before.state.project_revision + 1
         assert after.state.is_dirty is True
-        assert after.project.timeline.get_item(
+        assert after.project.timeline.get_clip(
             "clip-v1"
-        ).source_range == before.project.timeline.get_item("clip-v1").source_range
+        ).elements[0].source_range == before.project.timeline.get_clip(
+            "clip-v1"
+        ).elements[0].source_range
         assert timeline.root._selected_clip_ids == ("clip-v1",)
         assert timeline.root.has_active_drag is False
         assert timeline.drag_overlay_visual_keys() == ()
@@ -310,17 +319,18 @@ def test_semantic_linked_composite_keeps_audio_companion_and_one_card(
 
         workspace.wait_for(
             lambda: _track_ids(session, "track-v2") == ("clip-v1",),
-            description="linked video primary to land on V2",
+            description="linked composite Clip to land on M2",
             observe=lambda: _track_ids(session, "track-v2"),
         )
-        assert _track_ids(session, "track-a1") == ("clip-a1",)
         assert len(timeline.rendered_card_keys()) == 1
         after = session.observe()
         assert after.editing.history.entry_count == 1
-        video = after.project.timeline.get_item("clip-v1")
-        audio = after.project.timeline.get_item("clip-a1")
-        assert video.timeline_range == audio.timeline_range
-        assert after.project.timeline.find_av_clip_link_for_clip("clip-v1") is not None
+        moved = after.project.timeline.get_clip("clip-v1")
+        assert {element.kind.value for element in moved.elements} == {
+            "video",
+            "audio",
+        }
+        assert len(after.project.timeline.clips) == 1
     finally:
         _dispose(window, qt_application)
 
@@ -356,15 +366,19 @@ def test_semantic_multi_selection_shares_delta_and_keeps_other_tracks(
         # Non-primary members keep their original Track and the same relative
         # offsets; only the pointer primary changes Track.
         assert _track_ids(session, "track-v2") == ("clip-v2",)
-        assert _track_ids(session, "track-a1") == ("clip-a1",)
+        moved = after.project.timeline.get_clip("clip-v1")
+        assert {element.kind.value for element in moved.elements} == {
+            "video",
+            "audio",
+        }
         assert all(
             track.id != "track-v1"
             for track in after.project.timeline.tracks
         )
-        assert after.project.timeline.get_item(
+        assert after.project.timeline.get_clip(
             "clip-v1"
         ).timeline_range.start == Time.seconds(1)
-        assert after.project.timeline.get_item(
+        assert after.project.timeline.get_clip(
             "clip-v2"
         ).timeline_range.start == Time.seconds(5)
         assert after.editing.history.entry_count == 1
@@ -383,17 +397,14 @@ def test_semantic_hovered_lane_and_commit_candidate_are_separate(
         workspace, timeline, session = _open(
             window,
             qt_application,
-            _multi_project_file(tmp_path / "illegal.movix"),
+            _multi_project_file(tmp_path / "illegal.movix", lock_v3=True),
         )
         timeline.press_clip_body("clip-v1")
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v3"))
         assert timeline.root._hovered_track_id == "track-v3"
-        assert timeline.root._commit_target_track_id == "track-v3"
-        # An incompatible Audio lane is hovered and rejected, but the hovered
-        # lane never silently falls back to the previous legal lane.
-        timeline.move_drag_pointer_to_track(timeline.track_index("track-a2"))
-        assert timeline.root._hovered_track_id == "track-a2"
         assert timeline.root._commit_target_track_id is None
+        # A locked lane is hovered and rejected, but the pointer's last
+        # position never silently falls back to the previous legal lane.
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
         assert timeline.root._hovered_track_id == "track-v2"
         assert timeline.root._commit_target_track_id == "track-v2"
@@ -438,7 +449,7 @@ def test_semantic_negative_time_hard_stops_and_keeps_cross_track(
             description="clip-v1 to land on V2",
             observe=lambda: _track_ids(session, "track-v2"),
         )
-        assert session.observe().project.timeline.get_item(
+        assert session.observe().project.timeline.get_clip(
             "clip-v1"
         ).timeline_range.start == Time.zero()
         assert session.observe().editing.history.entry_count == 1
@@ -591,7 +602,7 @@ def test_semantic_stale_revision_and_tab_switch_cancel_without_mutation(
         timeline.press_clip_body("clip-v1")
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
         observation = session.observe()
-        session.editing.execute(
+        competing = session.editing.execute(
             ProjectEditRequest(
                 expected=observation.editing.version,
                 operations=(
@@ -605,6 +616,7 @@ def test_semantic_stale_revision_and_tab_switch_cancel_without_mutation(
                 name="Competing edit",
             )
         )
+        assert competing.status.value == "committed"
         timeline.release_drag_pointer()
         qt_application.processEvents()
         assert _track_ids(session, "track-v1") == ("clip-v1",)
@@ -641,28 +653,32 @@ def _lanes_project_file(
 
     project = _base_project("Cross Track Lanes", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
-    editor.add_track(name="V4", kind=TrackKind.VIDEO, track_id="track-v4")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.add_track(name="V3", kind=TrackKind.MEDIA, track_id="track-v3")
+    editor.add_track(name="V4", kind=TrackKind.MEDIA, track_id="track-v4")
     for track_id, clips in (("track-v1", v1_clips), ("track-v2", v2_clips)):
         for clip_id, start in clips:
-            editor.insert_media_clip(
-                track_id=track_id,
-                asset_id="asset-1",
-                stream_id="video-0",
-                at=Time.seconds(start),
-                source_range=TimeRange(Time.zero(), Time.seconds(2)),
-                clip_id=clip_id,
+            editor.insert_clip(
+                track_id,
+                video_clip(
+                    clip_id,
+                    "asset-1",
+                    "video-0",
+                    duration=Time.seconds(2),
+                    timeline_start=Time.seconds(start),
+                ),
             )
     if v3_clip_start is not None:
-        editor.insert_media_clip(
-            track_id="track-v3",
-            asset_id="asset-1",
-            stream_id="video-0",
-            at=Time.seconds(v3_clip_start),
-            source_range=TimeRange(Time.zero(), Time.seconds(2)),
-            clip_id="clip-v3",
+        editor.insert_clip(
+            "track-v3",
+            video_clip(
+                "clip-v3",
+                "asset-1",
+                "video-0",
+                duration=Time.seconds(2),
+                timeline_start=Time.seconds(v3_clip_start),
+            ),
         )
     return _write(path, project)
 
@@ -825,7 +841,7 @@ def test_semantic_emptied_source_track_is_removed_with_the_move(
         # Save/Reopen persists the cleaned source Track and the moved Clip.
         window._actions["save"].trigger()
         qt_application.processEvents()
-        persisted = target_project_from_v04_bytes(
+        persisted = project_from_bytes(
             (tmp_path / "cleanup.movix").read_bytes(),
             source_context=ProjectDocumentContext(
                 _flavor(),
@@ -918,12 +934,12 @@ def test_middle_clip_free_drag_crosses_neighbours_to_later_gap(
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: session.observe()
-            .project.timeline.get_item("clip-b")
+            .project.timeline.get_clip("clip-b")
             .timeline_range.start
             == Time.seconds(8),
             description="clip-b to land in the later gap at 8s",
         )
-        assert session.observe().project.timeline.get_item(
+        assert session.observe().project.timeline.get_clip(
             "clip-b"
         ).timeline_range.start == Time.seconds(8)
         assert _track_ids(session, "track-v1") == (
@@ -980,7 +996,7 @@ def test_middle_clip_release_over_neighbour_rejects_without_snap(
             "clip-b",
             "clip-c",
         )
-        assert after.project.timeline.get_item(
+        assert after.project.timeline.get_clip(
             "clip-b"
         ).timeline_range.start == Time.seconds(2)
         assert overlap_x > timeline.rendered_card_geometry(key)["x"]
@@ -1039,7 +1055,7 @@ def test_cross_track_drag_crosses_occupied_ranges_to_distant_gap(
             ),
             description="clip-src to land in the distant V2 gap",
         )
-        assert session.observe().project.timeline.get_item(
+        assert session.observe().project.timeline.get_clip(
             "clip-src"
         ).timeline_range.start == Time.seconds(9)
         # The emptied source Track is removed in the same transaction.
@@ -1085,7 +1101,7 @@ def test_cross_track_release_on_occupied_time_rejects_without_fallback(
         assert _track_ids(session, "track-v1") == ("clip-src",)
         assert _track_ids(session, "track-v2") == ("clip-x",)
         assert "track-v3" in _track_id_set(session)
-        assert after.project.timeline.get_item(
+        assert after.project.timeline.get_clip(
             "clip-src"
         ).timeline_range.start == Time.zero()
     finally:
@@ -1118,7 +1134,7 @@ def test_cross_track_free_drag_lands_on_empty_track_at_exact_time(
             lambda: _track_ids(session, "track-v3") == ("clip-src",),
             description="clip-src to land on the empty V3",
         )
-        assert session.observe().project.timeline.get_item(
+        assert session.observe().project.timeline.get_clip(
             "clip-src"
         ).timeline_range.start == Time.seconds(7)
         assert session.observe().editing.history.entry_count == 1
@@ -1269,7 +1285,7 @@ def test_free_drag_reentering_legal_lane_commits_at_exact_time(
             ),
             description="clip-src to commit after re-entering V2",
         )
-        assert session.observe().project.timeline.get_item(
+        assert session.observe().project.timeline.get_clip(
             "clip-src"
         ).timeline_range.start == Time.seconds(6)
         assert session.observe().editing.history.entry_count == 1
@@ -1332,7 +1348,7 @@ def test_free_drag_release_on_blank_canvas_creates_track(
         window._actions["save"].trigger()
         qt_application.processEvents()
         path = tmp_path / "blank-canvas.movix"
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             path.read_bytes(),
             source_context=ProjectDocumentContext(
                 _flavor(), str(path.resolve()).replace("\\", "/")
@@ -1358,17 +1374,19 @@ def test_first_main_clip_moves_to_new_track_with_second_clip_remaining(
 
     project = _base_project("Two main clips", tmp_path / "media")
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="main")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="secondary")
-    project._replace_main_video_track("main")
+    editor.add_track(name="M1", kind=TrackKind.MEDIA, track_id="main")
+    editor.add_track(name="M2", kind=TrackKind.MEDIA, track_id="secondary")
+    project._replace_main_media_track("main")
     for clip_id, start in (("clip-1", 0), ("clip-2", 2)):
-        editor.insert_media_clip(
-            track_id="main",
-            asset_id="asset-1",
-            stream_id="video-0",
-            at=Time.seconds(start),
-            source_range=TimeRange(Time.zero(), Time.seconds(2)),
-            clip_id=clip_id,
+        editor.insert_clip(
+            "main",
+            video_clip(
+                clip_id,
+                "asset-1",
+                "video-0",
+                duration=Time.seconds(2),
+                timeline_start=Time.seconds(start),
+            ),
         )
     window = WorkspaceWindow()
     try:
@@ -1389,11 +1407,11 @@ def test_first_main_clip_moves_to_new_track_with_second_clip_remaining(
             description="first main Clip moves to a fresh secondary Track",
         )
         after = session.observe().project
-        assert after.sequence.main_video_track_id == "main"
+        assert after.sequence.main_media_track_id == "main"
         assert _track_ids(session, "main") == ("clip-2",)
-        assert after.timeline.get_item("clip-2").timeline_range.start == Time.zero()
+        assert after.timeline.get_clip("clip-2").timeline_range.start == Time.zero()
         assert _track_ids(session, new_track_id) == ("clip-1",)
-        assert after.timeline.get_item("clip-1").timeline_range.start == (
+        assert after.timeline.get_clip("clip-1").timeline_range.start == (
             expected_start
         )
         timeline.click_undo()
@@ -1413,22 +1431,20 @@ def test_first_linked_main_clip_moves_to_new_tracks_without_audio_collision(
 
     project = _base_project("Two linked main clips", tmp_path / "media")
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="main")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="secondary")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="audio")
-    project._replace_main_video_track("main")
+    editor.add_track(name="M1", kind=TrackKind.MEDIA, track_id="main")
+    editor.add_track(name="M2", kind=TrackKind.MEDIA, track_id="secondary")
+    project._replace_main_media_track("main")
     for suffix, start in (("1", 0), ("2", 2)):
-        editor.insert_linked_av_clips(
-            video_track_id="main",
-            audio_track_id="audio",
-            asset_id="asset-1",
-            video_stream_id="video-0",
-            audio_stream_id="audio-0",
-            at=Time.seconds(start),
-            asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-            video_clip_id=f"clip-{suffix}",
-            audio_clip_id=f"audio-{suffix}",
-            link_id=f"link-{suffix}",
+        editor.insert_clip(
+            "main",
+            av_clip(
+                f"clip-{suffix}",
+                "asset-1",
+                "video-0",
+                "audio-0",
+                duration=Time.seconds(2),
+                timeline_start=Time.seconds(start),
+            ),
         )
     window = WorkspaceWindow()
     try:
@@ -1448,21 +1464,17 @@ def test_first_linked_main_clip_moves_to_new_tracks_without_audio_collision(
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: session.observe().editing.history.entry_count == 1,
-            description="linked main Clip moves to fresh companion Tracks",
+            description="linked main Clip moves to a fresh Media Track",
         )
         after = session.observe().project
-        new_audio_track = next(
-            track
-            for track in after.timeline.tracks
-            if track.kind is TrackKind.AUDIO
-            and tuple(item.id for item in track.items) == ("audio-1",)
-        )
         assert _track_ids(session, new_video_track_id) == ("clip-1",)
-        assert new_audio_track.id != "audio"
         assert _track_ids(session, "main") == ("clip-2",)
-        assert _track_ids(session, "audio") == ("audio-2",)
-        assert after.timeline.get_item("clip-2").timeline_range.start == Time.zero()
-        assert after.timeline.get_item("audio-2").timeline_range.start == Time.zero()
+        moved = after.timeline.get_clip("clip-1")
+        assert {element.kind.value for element in moved.elements} == {
+            "video",
+            "audio",
+        }
+        assert after.timeline.get_clip("clip-2").timeline_range.start == Time.zero()
         timeline.click_undo()
         workspace.wait_for(
             lambda: session.observe().project.timeline == before.timeline,
@@ -1484,17 +1496,19 @@ def test_three_clip_secondary_move_to_new_track_preserves_other_clips(
     try:
         project = _base_project("Three secondary clips", tmp_path / "media")
         editor = project.edit_timeline(project.timeline.id)
-        editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="main")
-        editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="secondary")
-        project._replace_main_video_track("main")
+        editor.add_track(name="M1", kind=TrackKind.MEDIA, track_id="main")
+        editor.add_track(name="M2", kind=TrackKind.MEDIA, track_id="secondary")
+        project._replace_main_media_track("main")
         for item_id, start in (("head", 0), ("middle", 3), ("tail", 6)):
-            editor.insert_media_clip(
-                track_id="secondary",
-                asset_id="asset-1",
-                stream_id="video-0",
-                at=Time.seconds(start),
-                source_range=TimeRange(Time.zero(), Time.seconds(2)),
-                clip_id=item_id,
+            editor.insert_clip(
+                "secondary",
+                video_clip(
+                    item_id,
+                    "asset-1",
+                    "video-0",
+                    duration=Time.seconds(2),
+                    timeline_start=Time.seconds(start),
+                ),
             )
         workspace, timeline, session = _open(
             window, qt_application, _write(tmp_path / "three.movix", project)
@@ -1512,7 +1526,7 @@ def test_three_clip_secondary_move_to_new_track_preserves_other_clips(
             description="one Clip moves to a fresh secondary Track",
         )
         after = session.observe().project
-        assert after.sequence.main_video_track_id == "main"
+        assert after.sequence.main_media_track_id == "main"
         assert _track_ids(session, new_track_id) == (clip_id,)
         assert after.timeline.get_track("secondary").items == tuple(
             item for item in before.timeline.get_track("secondary").items
@@ -1590,17 +1604,19 @@ def test_clip_move_new_track_band_remains_reachable_in_a_full_viewport(
     editor = project.edit_timeline(project.timeline.id)
     for index in range(12):
         editor.add_track(
-            name=f"V{index + 1}",
-            kind=TrackKind.VIDEO,
+            name=f"M{index + 1}",
+            kind=TrackKind.MEDIA,
             track_id=f"v{index}",
         )
-    editor.insert_media_clip(
-        track_id="v0",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        clip_id="clip",
+    editor.insert_clip(
+        "v0",
+        video_clip(
+            "clip",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+        ),
     )
     window = WorkspaceWindow()
     try:

@@ -35,7 +35,7 @@ def _program(project: object) -> ProgramEvaluationSuccess:
 def test_preview_resolves_one_independent_audio_contribution_without_link_fields() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",
@@ -68,7 +68,7 @@ def test_preview_resolves_one_independent_audio_contribution_without_link_fields
 def test_preview_zero_contribution_is_canonical_silence_and_outside_is_distinct() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",
@@ -91,8 +91,8 @@ def test_preview_projection_resolves_ordered_multi_contribution_mix() -> None:
     project = make_project()
     add_asset(project, asset_id="first", audio_id="first-stream")
     add_asset(project, asset_id="second", audio_id="second-stream")
-    add_track(project, "a1", TrackKind.AUDIO)
-    add_track(project, "a2", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
+    add_track(project, "a2", TrackKind.MEDIA)
     for track_id, asset_id, stream_id, clip_id in (
         ("a1", "first", "first-stream", "first-clip"),
         ("a2", "second", "second-stream", "second-clip"),

@@ -3110,6 +3110,18 @@ def test_media_drop_lifecycle_projects_closed_rows_and_rejects_forgery(
         assert "scale=200" in file_text
         assert "at=50/25" in file_text
 
+        # A dispatch failure keeps the concrete stable editing/Core code instead
+        # of a generic placeholder, and the mirrored Application Entry grammar
+        # accepts the same identities.
+        for stable_code in ("conform_required", "frame_misaligned", "clip_overlap"):
+            assert observer._observe_media_drop_lifecycle(
+                **_media_drop_fields(
+                    code="media_drop_dispatch_failed",
+                    reason=stable_code,
+                )
+            ), stable_code
+            assert entry_module._is_debug_projection(terminal.projections[-1])
+
         before = runtime.active_log_path.read_bytes()
         for forged in (
             _media_drop_fields(code="forged_code"),
@@ -3123,6 +3135,14 @@ def test_media_drop_lifecycle_projects_closed_rows_and_rejects_forgery(
             _media_drop_fields(late_discarded="false"),
             _media_drop_fields(reason="escape"),
             _media_drop_fields(code="media_drop_placement_blocked", reason="-"),
+            _media_drop_fields(
+                code="media_drop_dispatch_failed",
+                reason=r"C:\Users\alice\private\evil.mp4",
+            ),
+            _media_drop_fields(
+                code="media_drop_dispatch_failed",
+                reason="unexpected free text",
+            ),
             _media_drop_fields(at_value=None),
             _media_drop_fields(at_timescale=0),
             _media_drop_fields(scale_percent=0),

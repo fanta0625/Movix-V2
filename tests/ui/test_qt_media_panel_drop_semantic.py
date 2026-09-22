@@ -26,12 +26,13 @@ from typing import Any
 import pytest
 
 from movix.core import (
+    ConformPolicy,
     MediaPathFlavor,
     ProjectDocumentContext,
     Time,
     TrackKind,
-    target_project_from_v04_bytes,
 )
+from movix.core._project_codec import project_from_bytes
 from movix.ui.qt import WorkspaceWindow
 
 from tests.ui.support.semantic import WorkspaceDriver
@@ -107,7 +108,6 @@ def _empty_sequence_project(
         data = json.load(handle)
     for track in data["timeline"]["tracks"]:
         track["items"] = []
-    data["timeline"]["av_clip_links"] = []
     with open(target, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
     return target
@@ -151,7 +151,6 @@ def _empty_timeline_from_fixture(
     with open(_FIXTURES / project, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     data["timeline"]["tracks"] = []
-    data["timeline"]["av_clip_links"] = []
     with open(target, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
     return target
@@ -171,6 +170,37 @@ def _empty_timeline_project(
         media,
         filename,
     )
+
+
+def _rate_incompatible_timeline_project(
+    tmp_path: Path,
+    filename: str = "drop-rate-incompatible.movix.json",
+    *,
+    media: str = "av_sync_preview.mp4",
+    edit_rate: int = 30,
+) -> Path:
+    """A zero-Track 30 fps project whose only Asset is a 25 fps clip.
+
+    Reproduces the real product case: the New-project Program Settings force a
+    30 fps edit rate while Media Import brings in media recorded at another
+    rate, so the placement candidate must conform instead of rejecting.
+    """
+
+    shutil.copy2((_FIXTURES / media).resolve(), tmp_path / media)
+    target = tmp_path / filename
+    with open(
+        _FIXTURES / "av_sync_preview_project.movix.json",
+        "r",
+        encoding="utf-8",
+    ) as handle:
+        data = json.load(handle)
+    data["timeline"]["tracks"] = []
+    frame_rate = data["sequence"]["program_settings"]["edit_rate"]
+    frame_rate["numerator"] = edit_rate
+    frame_rate["denominator"] = 1
+    with open(target, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    return target
 
 
 def _empty_timeline_lane_project(
@@ -198,7 +228,6 @@ def _empty_timeline_lane_project(
     ) as handle:
         data = json.load(handle)
     data["timeline"]["tracks"] = []
-    data["timeline"]["av_clip_links"] = []
     for asset in data["assets"]:
         removed_ids = {
             stream["id"]
@@ -241,7 +270,6 @@ def _empty_timeline_two_asset_project(
     ) as handle:
         data = json.load(handle)
     data["timeline"]["tracks"] = []
-    data["timeline"]["av_clip_links"] = []
     original = data["assets"][0]
     video_only = json.loads(json.dumps(original))
     video_only["id"] = "asset-video-only"
@@ -309,7 +337,6 @@ def _subtitle_only_project(
             "items": [],
         }
     ]
-    data["timeline"]["av_clip_links"] = []
     with open(target, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
     return target
@@ -413,9 +440,9 @@ def test_drop_on_empty_timeline_creates_tracks_and_places_at_zero(
         assert ghost.get("valid") is True
         projection = timeline.root._render_owner.projection
         assert int(ghost["x"]) == 0
-        # The ghost promises the created Tracks; nothing is mutated yet.
-        assert "V1" in str(ghost.get("label"))
-        assert "A1" in str(ghost.get("label"))
+        # The ghost promises the created Track; nothing is mutated yet.
+        assert "M1" in str(ghost.get("label"))
+        assert ghost.get("trackKind") == "media"
         assert _session(window).observe().editing.history.entry_count == 0
         assert len(_session(window).observe().project.timeline.tracks) == 0
 
@@ -429,21 +456,15 @@ def test_drop_on_empty_timeline_creates_tracks_and_places_at_zero(
         state = session.observe()
         assert state.editing.history.entry_count == 1
         tracks = state.project.timeline.tracks
-        assert [track.kind for track in tracks] == [
-            TrackKind.VIDEO,
-            TrackKind.AUDIO,
-        ]
-        assert [track.name for track in tracks] == ["V1", "A1"]
-        video_items = tuple(tracks[0].items)
-        audio_items = tuple(tracks[1].items)
-        assert len(video_items) == 1 and len(audio_items) == 1
-        assert video_items[0].timeline_range.start == Time.zero()
-        assert audio_items[0].timeline_range.start == Time.zero()
-        assert (
-            state.project.timeline.find_av_clip_link_for_clip(video_items[0].id)
-            is not None
-        )
-        video_clip_id = video_items[0].id
+        assert len(tracks) == 1
+        assert tracks[0].kind is TrackKind.MEDIA
+        assert [track.name for track in tracks] == ["M1"]
+        clip = tracks[0].items[0]
+        assert clip.timeline_range.start == Time.zero()
+        kinds = [element.kind.value for element in clip.elements]
+        assert kinds[0] == "video"
+        assert "audio" in kinds
+        video_clip_id = clip.id
         assert timeline.root.selected_clip_id == video_clip_id
         assert driver.preview().position() == Time.zero()
         assert (
@@ -465,7 +486,7 @@ def test_drop_on_empty_timeline_creates_tracks_and_places_at_zero(
             description="redo restores the created Tracks and content",
         )
         redone = session.observe().project.timeline
-        assert [track.name for track in redone.tracks] == ["V1", "A1"]
+        assert [track.name for track in redone.tracks] == ["M1"]
         assert redone.get_track(redone.tracks[0].id).items[0].id == video_clip_id
 
         # Save/Reopen keeps the created Tracks and the link.
@@ -475,18 +496,101 @@ def test_drop_on_empty_timeline_creates_tracks_and_places_at_zero(
             _flavor(),
             str(project_file.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             project_file.read_bytes(),
             source_context=context,
         )
-        assert [track.name for track in reopened.timeline.tracks] == ["V1", "A1"]
-        reopened_video = tuple(reopened.timeline.tracks[0].items)
-        assert len(reopened_video) == 1
-        assert reopened_video[0].timeline_range.start == Time.zero()
-        assert (
-            reopened.timeline.find_av_clip_link_for_clip(reopened_video[0].id)
-            is not None
+        assert [track.name for track in reopened.timeline.tracks] == ["M1"]
+        reopened_clip = reopened.timeline.tracks[0].items[0]
+        assert reopened_clip.id == video_clip_id
+        assert reopened_clip.timeline_range.start == Time.zero()
+        assert {element.kind.value for element in reopened_clip.elements} == {
+            "video",
+            "audio",
+        }
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_drop_on_empty_timeline_conforms_a_rate_incompatible_asset(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A 25 fps Media Panel Asset dropped into a 30 fps New project commits.
+
+    Regression for the real Windows smoke failure: the composite cutover lost
+    the auto nearest-frame conform rule, so Core rejected the whole drop with
+    ``conform_required`` and the product entry showed only a generic operation
+    failure. The drop must still create one MEDIA Track and one composite Clip
+    as one history entry, and keep the conform through undo/redo and Save/
+    Reopen.
+    """
+
+    project_file = _rate_incompatible_timeline_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        assert len(timeline.rendered_tracks()) == 0
+
+        target = timeline.canvas_global_point(Time.seconds(3))
+        media.drag_asset_over(asset_id, (target,))
+        ghost = timeline.placement_ghost()
+        assert ghost.get("valid") is True
+        assert ghost.get("trackKind") == "media"
+
+        media.release_asset_drag(target)
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="rate-incompatible drop committed",
         )
+        session = _session(window)
+        state = session.observe()
+        assert state.editing.history.entry_count == 1
+        tracks = state.project.timeline.tracks
+        assert [track.kind for track in tracks] == [TrackKind.MEDIA]
+        clip = tracks[0].items[0]
+        assert clip.timeline_range.start == Time.zero()
+        assert clip.elements[0].conform is ConformPolicy.NEAREST_FRAME
+        assert clip.elements[1].conform is ConformPolicy.NONE
+        clip_id = clip.id
+
+        timeline.click_undo()
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 0,
+            description="undo removes the created Track and Clip",
+        )
+        assert session.observe().project.timeline.tracks == ()
+        timeline.click_redo()
+        _wait_cards(
+            driver,
+            lambda: len(timeline.rendered_card_keys()) == 1,
+            description="redo restores the created Track and Clip",
+        )
+        redone = session.observe().project.timeline
+        assert redone.tracks[0].items[0].id == clip_id
+        assert (
+            redone.tracks[0].items[0].elements[0].conform
+            is ConformPolicy.NEAREST_FRAME
+        )
+
+        window._actions["save"].trigger()
+        driver.process_events()
+        context = ProjectDocumentContext(
+            _flavor(),
+            str(project_file.resolve()).replace("\\", "/"),
+        )
+        reopened = project_from_bytes(
+            project_file.read_bytes(),
+            source_context=context,
+        )
+        reopened_clip = reopened.timeline.tracks[0].items[0]
+        assert reopened_clip.id == clip_id
+        assert reopened_clip.elements[0].conform is ConformPolicy.NEAREST_FRAME
     finally:
         _dispose(window, qt_application)
 
@@ -593,17 +697,15 @@ def test_empty_timeline_drop_keeps_a_real_visible_card_without_a_ghost(
         session = _session(window)
         state = session.observe()
         tracks = state.project.timeline.tracks
-        assert [track.kind for track in tracks] == [
-            TrackKind.VIDEO,
-            TrackKind.AUDIO,
-        ]
-        video_clip = tracks[0].items[0]
-        assert state.project.sequence.main_video_track_id == tracks[0].id
-        assert video_clip.timeline_range.start == Time.zero()
-        assert (
-            state.project.timeline.find_av_clip_link_for_clip(video_clip.id)
-            is not None
-        )
+        assert len(tracks) == 1
+        assert tracks[0].kind is TrackKind.MEDIA
+        clip = tracks[0].items[0]
+        assert state.project.sequence.main_media_track_id == tracks[0].id
+        assert clip.timeline_range.start == Time.zero()
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
         assert state.editing.history.entry_count == 1
 
         # The real QML card renders; the preview did not replace or cover it.
@@ -636,12 +738,11 @@ def test_drop_linked_av_at_non_zero_time_is_one_atomic_history_entry(
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True
         assert ghost.get("valid") is True
-        # The real Video Track is the lane, but the drop also creates its Audio
-        # companion, so the ghost must say so without claiming a new Video Track.
+        # ADR-0008: one composite Clip lands on the hovered Media Track; there
+        # is no Audio companion and no second Track to create.
         assert ghost.get("emptyTimeline") is False
-        assert ghost.get("companionNewTrack") is True
+        assert ghost.get("trackKind") == "media"
         assert timeline.placement_ghost_new_track_hint_visible() is False
-        assert timeline.placement_ghost_new_companion_hint_visible() is True
         projection = timeline.root._render_owner.projection
         assert int(ghost["x"]) == 2 * projection._pixels_per_second
         assert int(ghost["y"]) == 32
@@ -658,36 +759,17 @@ def test_drop_linked_av_at_non_zero_time_is_one_atomic_history_entry(
         session = _session(window)
         state = session.observe()
         assert state.editing.history.entry_count == 1
-        video_items = _track_items(window, "v1")
-        companion_id = next(
-            track.id
-            for track in state.project.timeline.tracks
-            if track.kind is TrackKind.AUDIO and track.id != "a1"
-        )
-        audio_items = _track_items(window, companion_id)
-        assert len(video_items) == 1 and len(audio_items) == 1
-        # V1 had no linked Clip, so exactly one Audio companion was created and
-        # the pre-existing A1 stays untouched.
+        items = _track_items(window, "v1")
+        assert len(items) == 1
+        clip = items[0]
+        assert clip.timeline_range.start == Time.seconds(2)
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
+        # No companion Track is created and the pre-existing A1 stays empty.
         assert _track_items(window, "a1") == ()
-        assert (
-            len(
-                [
-                    track
-                    for track in state.project.timeline.tracks
-                    if track.kind is TrackKind.AUDIO
-                ]
-            )
-            == 2
-        )
-        video_clip = video_items[0]
-        audio_clip = audio_items[0]
-        assert video_clip.timeline_range.start == Time.seconds(2)
-        assert audio_clip.timeline_range.start == Time.seconds(2)
-        assert video_clip.timeline_range == audio_clip.timeline_range
-        assert (
-            state.project.timeline.find_av_clip_link_for_clip(video_clip.id)
-            is not None
-        )
+        assert len(state.project.timeline.tracks) == 2
 
         # Ghost and committed geometry use the same exact placement.
         projection = timeline.root._render_owner.projection
@@ -695,14 +777,14 @@ def test_drop_linked_av_at_non_zero_time_is_one_atomic_history_entry(
         card = next(
             item
             for item in envelope.snapshot.cards
-            if item.primary_visual_key
-            == projection._resolve_visual_key(video_clip.id)
+            if item.visual_key
+            == projection._resolve_visual_key(clip.id)
         )
         assert float(card.geometry.x) == float(ghost["x"])
         assert float(card.geometry.y) == float(ghost["y"])
 
-        # Selection is the new Video primary; playhead and zoom are unchanged.
-        assert timeline.root.selected_clip_id == video_clip.id
+        # Selection is the new composite Clip; playhead and zoom are unchanged.
+        assert timeline.root.selected_clip_id == clip.id
         assert driver.preview().position() == Time.zero()
         assert (
             timeline.root._input_envelope().viewport_visual.scale_x == zoom_before
@@ -717,10 +799,8 @@ def test_drop_linked_av_at_non_zero_time_is_one_atomic_history_entry(
         )
         assert session.observe().editing.history.entry_count == 1
         assert len(_track_items(window, "v1")) == 0
-        # One Undo also removes the Audio companion Track this drop created.
-        assert companion_id not in [
-            track.id for track in session.observe().project.timeline.tracks
-        ]
+        # Undo removes only the Clip; the pre-existing Tracks remain.
+        assert len(session.observe().project.timeline.tracks) == 2
         timeline.click_redo()
         _wait_cards(
             driver,
@@ -736,17 +816,17 @@ def test_drop_linked_av_at_non_zero_time_is_one_atomic_history_entry(
             _flavor(),
             str(project_file.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             project_file.read_bytes(),
             source_context=context,
         )
-        reopened_video = tuple(reopened.timeline.get_track("v1").items)
-        assert len(reopened_video) == 1
-        assert reopened_video[0].timeline_range.start == Time.seconds(2)
-        assert (
-            reopened.timeline.find_av_clip_link_for_clip(reopened_video[0].id)
-            is not None
-        )
+        reopened_items = tuple(reopened.timeline.get_track("v1").items)
+        assert len(reopened_items) == 1
+        assert reopened_items[0].timeline_range.start == Time.seconds(2)
+        assert {element.kind.value for element in reopened_items[0].elements} == {
+            "video",
+            "audio",
+        }
     finally:
         _dispose(window, qt_application)
 
@@ -765,6 +845,17 @@ def test_drop_video_only_after_explicit_audio_patch_off(
         media.double_click_asset(asset_id)
         driver.process_events()
         source = driver.source_monitor()
+        # TE-REQ-052A: two Media Tracks with no main Track is ambiguous, so the
+        # user picks the target explicitly instead of the app guessing one.
+        driver.wait_for(
+            lambda: source.patch_enabled("video"),
+            description="video source patch enabled",
+        )
+        source.select_patch_target("video", "v1")
+        driver.process_events()
+        if "a1" in source.patch_target_options("audio"):
+            source.select_patch_target("audio", "a1")
+            driver.process_events()
         driver.wait_for(
             lambda: source.patch_is_ready(),
             description="source patch ready",
@@ -785,7 +876,7 @@ def test_drop_video_only_after_explicit_audio_patch_off(
         assert items[0].timeline_range.start == Time.seconds(1)
         assert len(_track_items(window, "a1")) == 0
         envelope = timeline.root._input_envelope()
-        assert envelope.snapshot.cards[0].companion_role is None
+        assert len(envelope.snapshot.cards) == 1
     finally:
         _dispose(window, qt_application)
 
@@ -802,22 +893,24 @@ def test_drop_audio_only_and_audio_primary_companion(
         timeline = driver.timeline()
         asset_id = media.root.projections[0].asset_id
 
-        # Dropping the unique A/V Asset on the audio lane keeps audio as the
-        # directly placed component and resolves the video companion through the
-        # single target owner.
+        # ADR-0008: the whole composite Clip lands on the hovered Media Track
+        # (here the second one); there is no audio-primary companion pair.
         audio_target = timeline.lane_global_point(1, Time.seconds(3))
         media.drag_asset_to(asset_id, audio_target)
         _wait_cards(
             driver,
             lambda: len(timeline.rendered_card_keys()) == 1,
-            description="companion-resolution drop committed",
+            description="second-lane composite drop committed",
         )
-        assert len(_track_items(window, "a1")) == 1
-        assert len(_track_items(window, "v1")) == 1
-        assert _track_items(window, "a1")[0].timeline_range.start == Time.seconds(3)
-        assert _track_items(window, "v1")[0].timeline_range.start == Time.seconds(3)
-        # A linked pair always selects the Video primary (TE-REQ-051).
-        assert timeline.root.selected_clip_id == _track_items(window, "v1")[0].id
+        items = _track_items(window, "a1")
+        assert len(items) == 1
+        assert _track_items(window, "v1") == ()
+        assert items[0].timeline_range.start == Time.seconds(3)
+        assert {element.kind.value for element in items[0].elements} == {
+            "video",
+            "audio",
+        }
+        assert timeline.root.selected_clip_id == items[0].id
     finally:
         _dispose(window, qt_application)
 
@@ -1009,9 +1102,22 @@ def test_drop_multi_stream_requires_explicit_selection(
             lambda: "stream_ambiguous" in source.patch_blocker_codes(),
             description="multi-stream ambiguity blocker",
         )
-        audio_options = source.patch_stream_options("audio")
+        audio_options = tuple(
+            option.stream_id
+            for option in source.patch_projection().audio_stream_options
+        )
         assert len(audio_options) >= 2
-        source.select_patch_stream("audio", audio_options[0])
+        already = set(source.patch_audio_selected_stream_ids())
+        source.toggle_patch_audio_stream(
+            next(stream_id for stream_id in audio_options if stream_id not in already)
+        )
+        driver.process_events()
+        # TE-REQ-052A: the two Media Tracks have no main Track, so the user
+        # selects the video and audio targets explicitly.
+        if "track-v1" in source.patch_target_options("video"):
+            source.select_patch_target("video", "track-v1")
+        if "track-a1" in source.patch_target_options("audio"):
+            source.select_patch_target("audio", "track-a1")
         driver.process_events()
         driver.wait_for(
             lambda: source.can_append(),
@@ -1052,6 +1158,15 @@ def test_drop_explicit_source_range_is_consumed(
         media.double_click_asset(asset_id)
         driver.process_events()
         source = driver.source_monitor()
+        driver.wait_for(
+            lambda: source.patch_enabled("video"),
+            description="video source patch enabled",
+        )
+        source.select_patch_target("video", "v1")
+        driver.process_events()
+        if "a1" in source.patch_target_options("audio"):
+            source.select_patch_target("audio", "a1")
+            driver.process_events()
         driver.wait_for(
             lambda: source.patch_is_ready(),
             description="source patch ready",
@@ -1337,16 +1452,13 @@ def test_drop_through_embedded_quick_window_boundary(
         assert _session(window).observe().editing.history.entry_count == 1
         video_items = _track_items(window, "v1")
         assert len(video_items) == 1
-        companion_id = next(
-            track.id
-            for track in _session(window).observe().project.timeline.tracks
-            if track.kind is TrackKind.AUDIO and track.id != "a1"
-        )
-        audio_items = _track_items(window, companion_id)
-        assert len(audio_items) == 1
-        assert video_items[0].timeline_range.start == Time.seconds(2)
-        assert audio_items[0].timeline_range == video_items[0].timeline_range
-        assert timeline.root.selected_clip_id == video_items[0].id
+        clip = video_items[0]
+        assert clip.timeline_range.start == Time.seconds(2)
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
+        assert timeline.root.selected_clip_id == clip.id
     finally:
         _dispose(window, qt_application)
 
@@ -1428,7 +1540,6 @@ def _video_only_asset_project(
     )
     for track in data["timeline"]["tracks"]:
         track["items"] = []
-    data["timeline"]["av_clip_links"] = []
     for asset in data["assets"]:
         audio_ids = {
             stream["id"]
@@ -1514,9 +1625,13 @@ def test_drop_on_incompatible_lane_reports_blocker(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """Dropping a video-only Asset on an audio lane explains the mismatch."""
+    """Dropping a video-only Asset on a Subtitle lane explains the mismatch."""
 
-    project_file = _video_only_asset_project(tmp_path)
+    project_file = _multi_track_project(
+        tmp_path,
+        (("v1", "V1", "video", False), ("s1", "S1", "subtitle", False)),
+        video_only=True,
+    )
     window = WorkspaceWindow()
     try:
         driver = _open(window, project_file)
@@ -1525,10 +1640,11 @@ def test_drop_on_incompatible_lane_reports_blocker(
         source = driver.source_monitor()
         asset_id = media.root.projections[0].asset_id
 
-        audio_lane = timeline.lane_global_point(1, Time.seconds(2))
-        media.drag_asset_over(asset_id, (audio_lane,))
+        # ADR-0008: a SUBTITLE lane cannot host a video Element.
+        subtitle_lane = timeline.lane_global_point(1, Time.seconds(2))
+        media.drag_asset_over(asset_id, (subtitle_lane,))
         assert timeline.placement_ghost().get("valid") is False
-        media.release_asset_drag(audio_lane)
+        media.release_asset_drag(subtitle_lane)
         driver.process_events()
         hint = source.patch_hint_text()
         assert "no component for this track type" in hint.lower()
@@ -1640,6 +1756,94 @@ def test_media_drop_diagnostics_trace_success_changes_nothing(
         assert "gesture=" in file_text
         assert "Asset-" in file_text
         assert "Media drop diagnostics" in runtime._product_snapshot().errors[0]
+    finally:
+        _dispose(window, qt_application)
+        runtime.close()
+
+
+def test_media_drop_diagnostics_records_dispatch_owner_rejection(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A real dispatch-time editing refusal keeps its stable code, corrupts nothing.
+
+    Regression for the Diagnostics gap: before this fix every non-EXECUTED drop
+    recorded the literal ``dispatch_failed`` and the product entry showed only
+    ``Workspace operation failed``. A drop that passes fresh admission but is
+    refused by the editing owner must now keep the concrete Core code (here
+    ``frame_misaligned``) in the status summary and the local file log, with no
+    Project, history, dirty or Track side effect and no path leak.
+
+    The *derived* full-material window is now resolved onto the edit grid, so
+    the refusal is exercised with an **explicit** Source Monitor In/Out whose
+    source-frame aligned duration is not a whole number of edit frames. The
+    user's exact range is never re-quantized and Core still refuses it.
+    """
+
+    project_file = _rate_incompatible_timeline_project(
+        tmp_path,
+        "drop-dispatch-failure.movix.json",
+    )
+    terminal = _DropDiagnosticsTerminal()
+    runtime = _diagnostics_runtime(terminal)
+    window = WorkspaceWindow(_diagnostics_runtime=runtime)
+    try:
+        driver = _open_with_drop_diagnostics(window, project_file, terminal)
+        media = driver.media_panel()
+        timeline = driver.timeline()
+        asset_id = media.root.projections[0].asset_id
+        media.double_click_asset(asset_id)
+        driver.process_events()
+        source = driver.source_monitor()
+        driver.wait_for(
+            lambda: source.patch_enabled("video"),
+            description="video source patch enabled",
+        )
+        # One source frame at 25 fps is 1/25 s: source-frame aligned but not a
+        # whole number of 30 fps edit frames.
+        source.mark_in()
+        source.step_next_frame()
+        source.mark_out()
+        driver.process_events()
+        explicit = source.source_range()
+        assert explicit is not None and explicit.duration == Time(1, 25)
+
+        target = timeline.canvas_global_point(Time.seconds(2))
+        media.drag_asset_over(asset_id, (target,))
+        assert timeline.placement_ghost().get("valid") is True
+
+        media.release_asset_drag(target)
+        driver.wait_for(
+            lambda: any(
+                row["code"] == "media_drop_dispatch_failed"
+                for row in _drop_rows(terminal)
+            ),
+            description="dispatch failure diagnostic",
+            timeout_ms=15_000,
+        )
+        failed = [
+            row
+            for row in _drop_rows(terminal)
+            if row["code"] == "media_drop_dispatch_failed"
+        ]
+        assert len(failed) == 1
+        assert failed[0]["reason"] == "frame_misaligned"
+        assert failed[0]["phase"] == "dispatch"
+        assert failed[0]["lifecycle"] == "failed"
+
+        session = _session(window)
+        state = session.observe()
+        assert state.editing.history.entry_count == 0
+        assert tuple(state.project.timeline.tracks) == ()
+        assert state.project.sequence.main_media_track_id is None
+        assert state.state.is_dirty is False
+
+        file_text = runtime.active_log_path.read_text(encoding="ascii")
+        assert "reason=frame_misaligned" in file_text
+        assert str(tmp_path) not in file_text
+        summary = runtime._product_snapshot().errors[0]
+        assert "reason=frame_misaligned" in summary
+        assert str(tmp_path) not in summary
     finally:
         _dispose(window, qt_application)
         runtime.close()
@@ -1868,7 +2072,7 @@ def test_drop_on_empty_timeline_creates_only_the_video_track_for_a_video_asset(
         media.drag_asset_over(asset_id, (target,))
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is True
-        assert "V1" in str(ghost.get("label"))
+        assert "M1" in str(ghost.get("label"))
         assert "A1" not in str(ghost.get("label"))
 
         media.release_asset_drag(target)
@@ -1878,7 +2082,7 @@ def test_drop_on_empty_timeline_creates_only_the_video_track_for_a_video_asset(
             description="empty-Timeline video-only drop committed",
         )
         tracks = _session(window).observe().project.timeline.tracks
-        assert [track.kind for track in tracks] == [TrackKind.VIDEO]
+        assert [track.kind for track in tracks] == [TrackKind.MEDIA]
         assert len(tracks[0].items) == 1
         assert tracks[0].items[0].timeline_range.start == Time.zero()
     finally:
@@ -1905,7 +2109,7 @@ def test_drop_on_empty_timeline_creates_only_the_audio_track_for_an_audio_asset(
         media.drag_asset_over(asset_id, (target,))
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is True
-        assert "A1" in str(ghost.get("label"))
+        assert "M1" in str(ghost.get("label"))
         assert "V1" not in str(ghost.get("label"))
 
         media.release_asset_drag(target)
@@ -1915,7 +2119,7 @@ def test_drop_on_empty_timeline_creates_only_the_audio_track_for_an_audio_asset(
             description="empty-Timeline audio-only drop committed",
         )
         tracks = _session(window).observe().project.timeline.tracks
-        assert [track.kind for track in tracks] == [TrackKind.AUDIO]
+        assert [track.kind for track in tracks] == [TrackKind.MEDIA]
         assert tracks[0].items[0].timeline_range.start == Time.zero()
     finally:
         _dispose(window, qt_application)
@@ -1969,7 +2173,7 @@ def test_second_drop_reuses_existing_tracks_without_creating_more(
             description="first empty-Timeline drop committed",
         )
         tracks = _session(window).observe().project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1"]
+        assert [track.name for track in tracks] == ["M1"]
         first_clip = tracks[0].items[0]
         assert first_clip.timeline_range.start == Time.zero()
         first_end = first_clip.timeline_range.end
@@ -1990,7 +2194,7 @@ def test_second_drop_reuses_existing_tracks_without_creating_more(
         state = _session(window).observe()
         assert state.editing.history.entry_count == 2
         tracks = state.project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1"]
+        assert [track.name for track in tracks] == ["M1"]
         assert len(tracks[0].items) == 2
         starts = sorted(
             item.timeline_range.start for item in tracks[0].items
@@ -2030,7 +2234,7 @@ def test_empty_timeline_sequential_drops_append_at_main_content_end(
         )
         session = _session(window)
         tracks = session.observe().project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1", "A1"]
+        assert [track.name for track in tracks] == ["M1"]
         duration = tracks[0].items[0].timeline_range.duration
         first_end = tracks[0].items[0].timeline_range.end
         projection = timeline.root._render_owner.projection
@@ -2052,12 +2256,10 @@ def test_empty_timeline_sequential_drops_append_at_main_content_end(
         state = session.observe()
         assert state.editing.history.entry_count == 2
         tracks = state.project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1", "A1"]
-        assert len(tracks[0].items) == 2 and len(tracks[1].items) == 2
+        assert [track.name for track in tracks] == ["M1"]
+        assert len(tracks[0].items) == 2
         starts = sorted(item.timeline_range.start for item in tracks[0].items)
         assert starts == [Time.zero(), first_end]
-        audio_starts = sorted(item.timeline_range.start for item in tracks[1].items)
-        assert audio_starts == [Time.zero(), first_end]
         second_end = first_end + duration
 
         # The committed append revealed the new Clip, so the next real pointer
@@ -2084,7 +2286,7 @@ def test_empty_timeline_sequential_drops_append_at_main_content_end(
         state = session.observe()
         assert state.editing.history.entry_count == 3
         tracks = state.project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1", "A1"]
+        assert [track.name for track in tracks] == ["M1"]
         starts = sorted(item.timeline_range.start for item in tracks[0].items)
         assert starts == [Time.zero(), first_end, second_end]
 
@@ -2095,7 +2297,7 @@ def test_empty_timeline_sequential_drops_append_at_main_content_end(
             lambda: len(timeline.rendered_card_keys()) == 2,
             description="undo removes the last appended Clip",
         )
-        assert len(session.observe().project.timeline.tracks) == 2
+        assert len(session.observe().project.timeline.tracks) == 1
     finally:
         _dispose(window, qt_application)
 
@@ -2129,8 +2331,8 @@ def test_sequential_append_context_does_not_override_a_secondary_track(
         )
         session = _session(window)
         tracks = session.observe().project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1"]
-        main_id = session.observe().project.sequence.main_video_track_id
+        assert [track.name for track in tracks] == ["M1"]
+        main_id = session.observe().project.sequence.main_media_track_id
         assert main_id == tracks[0].id
         current = driver.root._command_router.snapshot().current_target
         assert current is not None
@@ -2155,7 +2357,7 @@ def test_sequential_append_context_does_not_override_a_secondary_track(
         driver.drag_media_asset_over_timeline(asset_id, target)
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is True, ghost
-        assert ghost["trackKind"] == "video"
+        assert ghost["trackKind"] == "media"
         assert float(ghost["y"]) == float(
             rendered[secondary_index].geometry.y
         )
@@ -2221,17 +2423,20 @@ def test_linked_av_drop_on_secondary_track_after_sequential_append(
             description="video-only empty-Timeline drop committed",
         )
         session = _session(window)
-        main_id = session.observe().project.sequence.main_video_track_id
+        main_id = session.observe().project.sequence.main_media_track_id
         assert main_id is not None
 
         timeline.add_audio_track(0)
         driver.process_events()
         timeline.add_video_track(0)
         driver.process_events()
+        all_tracks = session.observe().project.timeline.tracks
+        # ADR-0008: both added Tracks are Media Tracks; the drop targets the
+        # explicitly added empty lane, never the main Track's content EOS.
         secondary_id = next(
             track.id
-            for track in session.observe().project.timeline.tracks
-            if track.kind is TrackKind.VIDEO and track.id != main_id
+            for track in all_tracks
+            if track.id != main_id and not track.items
         )
         secondary_index = timeline.track_index(secondary_id)
 
@@ -2240,7 +2445,7 @@ def test_linked_av_drop_on_secondary_track_after_sequential_append(
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is True, ghost
         assert ghost["linked"] is True
-        assert ghost["trackKind"] == "video"
+        assert ghost["trackKind"] == "media"
         assert int(ghost["x"]) == int(
             2 * timeline.root._render_owner.projection._pixels_per_second
         )
@@ -2249,29 +2454,15 @@ def test_linked_av_drop_on_secondary_track_after_sequential_append(
         _wait_cards(
             driver,
             lambda: len(_track_items(window, secondary_id)) == 1,
-            description="linked pair placed on the second video Track",
+            description="linked Clip placed on the second Media Track",
         )
-        video_items = _track_items(window, secondary_id)
-        audio_tracks = [
-            track
-            for track in session.observe().project.timeline.tracks
-            if track.kind is TrackKind.AUDIO
-        ]
-        # The second Video Track had no linked Clip, so the drop creates one new
-        # Audio companion Track and the explicitly added empty Audio Track stays
-        # empty.
-        assert len(audio_tracks) == 2
-        assert sum(len(track.items) for track in audio_tracks) == 1
-        companion = next(track for track in audio_tracks if track.items)
-        audio_items = tuple(companion.items)
-        assert len(audio_items) == 1
-        assert video_items[0].timeline_range == audio_items[0].timeline_range
-        assert video_items[0].timeline_range.start == Time.seconds(2)
-        assert (
-            session.observe()
-            .project.timeline.find_av_clip_link_for_clip(video_items[0].id)
-            is not None
-        )
+        items = _track_items(window, secondary_id)
+        assert len(items) == 1
+        assert items[0].timeline_range.start == Time.seconds(2)
+        assert {element.kind.value for element in items[0].elements} == {
+            "video",
+            "audio",
+        }
         assert len(_track_items(window, main_id)) == 1
     finally:
         _dispose(window, qt_application)
@@ -2414,7 +2605,7 @@ def test_pending_empty_timeline_drop_is_rejected_when_a_track_is_added(
                 CommandId.EDIT_ADD_TRACK,
                 snapshot.workspace_revision,
                 target=invocation_target,
-                payload=AddTrackCommandPayload(kind=TrackKind.VIDEO, name="V1"),
+                payload=AddTrackCommandPayload(kind=TrackKind.MEDIA, name="M1"),
             )
         )
         assert added.status is CommandResultStatus.EXECUTED
@@ -2429,7 +2620,7 @@ def test_pending_empty_timeline_drop_is_rejected_when_a_track_is_added(
         state = _session(window).observe()
         assert state.editing.history.entry_count == 1
         tracks = state.project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1"]
+        assert [track.name for track in tracks] == ["M1"]
         assert len(tracks[0].items) == 0
         assert len(timeline.rendered_card_keys()) == 0
     finally:
@@ -2481,9 +2672,13 @@ def test_empty_timeline_ghost_and_commit_use_the_explicit_source_range(
             description="explicit-range empty-Timeline drop committed",
         )
         tracks = _session(window).observe().project.timeline.tracks
-        assert [track.name for track in tracks] == ["V1", "A1"]
-        assert tracks[0].items[0].timeline_range.duration == explicit.duration
-        assert tracks[1].items[0].timeline_range.duration == explicit.duration
+        assert [track.name for track in tracks] == ["M1"]
+        clip = tracks[0].items[0]
+        assert clip.timeline_range.duration == explicit.duration
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
     finally:
         _dispose(window, qt_application)
 
@@ -2799,7 +2994,7 @@ def test_drag_region_switches_pointer_card_and_clip_ghost(
         assert ghost.get("valid") is True
         assert ghost.get("themeToken") == "video_clip"
         assert ghost.get("linked") is True
-        assert ghost.get("trackKind") == "video"
+        assert ghost.get("trackKind") == "media"
         assert ghost.get("emptyTimeline") is False
         assert timeline.placement_ghost_count() == 1
 
@@ -2875,7 +3070,7 @@ def test_drag_region_audio_lane_linked_ghost_uses_composite_theme(
         driver.move_media_drag_over_timeline(target)
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is True
-        assert ghost.get("trackKind") == "audio"
+        assert ghost.get("trackKind") == "media"
         assert ghost.get("linked") is True
         assert ghost.get("themeToken") == "video_clip"
         assert timeline.placement_ghost_geometry()["themeToken"] == "video_clip"
@@ -2890,7 +3085,6 @@ def test_drag_region_audio_lane_linked_ghost_uses_composite_theme(
         assert _session(window).observe().editing.history.entry_count == 1
         envelope = timeline.root._input_envelope()
         assert len(envelope.snapshot.cards) == 1
-        assert envelope.snapshot.cards[0].companion_role == "audio"
     finally:
         _dispose(window, qt_application)
 
@@ -2990,8 +3184,8 @@ def test_drag_region_empty_timeline_reuses_auto_create_ghost(
         assert ghost.get("emptyTimeline") is True
         assert ghost.get("themeToken") == "video_clip"
         assert ghost.get("linked") is True
-        assert "V1" in str(ghost.get("label"))
-        assert "A1" in str(ghost.get("label"))
+        assert "M1" in str(ghost.get("label"))
+        assert "A1" not in str(ghost.get("label"))
         assert timeline.placement_ghost_count() == 1
         # Still no real Track or Clip while dragging.
         assert not _session(window).observe().project.timeline.tracks
@@ -3017,8 +3211,7 @@ def test_drag_region_empty_timeline_reuses_auto_create_ghost(
         state = _session(window).observe()
         assert state.editing.history.entry_count == 1
         assert [track.name for track in state.project.timeline.tracks] == [
-            "V1",
-            "A1",
+            "M1",
         ]
         assert media.drag_preview_visible() is False
     finally:
@@ -3120,7 +3313,9 @@ def _multi_track_project(
         {
             "id": track_id,
             "name": name,
-            "kind": kind,
+            # ADR-0008: v0.5 has one ``MEDIA`` TrackKind that hosts both video
+            # and audio Elements, so every lane built here is a Media Track.
+            "kind": "media" if kind != "subtitle" else kind,
             "locked": locked,
             "sync_locked": True,
             "muted": False,
@@ -3130,7 +3325,6 @@ def _multi_track_project(
         }
         for track_id, name, kind, locked in tracks
     ]
-    data["timeline"]["av_clip_links"] = []
     dropped_kind = (
         "audio" if video_only else "video" if audio_only else None
     )
@@ -3164,94 +3358,6 @@ _TWO_VIDEO_ONE_AUDIO = (
 )
 
 
-def _linked_video_track_project(
-    tmp_path: Path,
-    tracks: tuple[tuple[str, str, str, bool], ...],
-    *,
-    linked_video_track_id: str,
-    companion_audio_track_id: str,
-    extra_companion_ranges: tuple[tuple[int, int], ...] = (),
-    filename: str = "drop-linked-track.movix.json",
-) -> Path:
-    """Build a project with one real linked A/V pair on a chosen Video Track.
-
-    The pair's Audio member lives on ``companion_audio_track_id``, so a drop on
-    ``linked_video_track_id`` resolves that Audio Track through the real
-    ``AVClipLink`` relation and never through track order, name or adjacency.
-    ``extra_companion_ranges`` adds unlinked Audio clips on that same companion
-    Track at the given second ranges, so a drop that misses the Video member can
-    still prove a companion-only collision.
-    """
-
-    shutil.copy2(
-        (_FIXTURES / "av_sync_preview.mp4").resolve(),
-        tmp_path / "av_sync_preview.mp4",
-    )
-    with open(
-        _FIXTURES / "av_sync_preview_project.movix.json",
-        "r",
-        encoding="utf-8",
-    ) as handle:
-        data = json.load(handle)
-    source = {
-        track["kind"]: track
-        for track in data["timeline"]["tracks"]
-    }
-    video_item = json.loads(json.dumps(source["video"]["items"][0]))
-    audio_item = json.loads(json.dumps(source["audio"]["items"][0]))
-    zero_range = {
-        "start": {"value": 0, "timescale": 1},
-        "duration": {"value": 10, "timescale": 1},
-    }
-    video_item["timeline_range"] = json.loads(json.dumps(zero_range))
-    audio_item["timeline_range"] = json.loads(json.dumps(zero_range))
-    companion_items = [json.loads(json.dumps(audio_item))]
-    for index, (start, end) in enumerate(extra_companion_ranges):
-        extra = json.loads(json.dumps(audio_item))
-        extra["id"] = f"audio-extra-{index}"
-        extra["source_range"] = {
-            "start": {"value": 0, "timescale": 1},
-            "duration": {"value": end - start, "timescale": 1},
-        }
-        extra["timeline_range"] = {
-            "start": {"value": start, "timescale": 1},
-            "duration": {"value": end - start, "timescale": 1},
-        }
-        companion_items.append(extra)
-    built: list[dict[str, Any]] = []
-    for track_id, name, kind, locked in tracks:
-        items: list[dict[str, Any]] = []
-        if track_id == linked_video_track_id:
-            items = [json.loads(json.dumps(video_item))]
-        elif track_id == companion_audio_track_id:
-            items = companion_items
-        built.append(
-            {
-                "id": track_id,
-                "name": name,
-                "kind": kind,
-                "locked": locked,
-                "sync_locked": True,
-                "muted": False,
-                "soloed": False,
-                "metadata": {},
-                "items": items,
-            }
-        )
-    data["timeline"]["tracks"] = built
-    data["timeline"]["av_clip_links"] = [
-        {
-            "id": "link-a",
-            "video_clip_id": video_item["id"],
-            "audio_clip_id": audio_item["id"],
-        }
-    ]
-    target = tmp_path / filename
-    with open(target, "w", encoding="utf-8") as handle:
-        json.dump(data, handle)
-    return target
-
-
 def test_multi_track_ghost_moves_across_video_tracks_and_commits_on_target(
     qt_application: object,
     tmp_path: Path,
@@ -3276,7 +3382,7 @@ def test_multi_track_ghost_moves_across_video_tracks_and_commits_on_target(
         tracks = timeline.rendered_tracks()
         ghost_first = timeline.placement_ghost()
         assert ghost_first["valid"] is True
-        assert ghost_first["trackKind"] == "video"
+        assert ghost_first["trackKind"] == "media"
         assert float(ghost_first["y"]) == float(tracks[0].geometry.y)
         assert float(ghost_first["height"]) == float(tracks[0].geometry.height)
 
@@ -3306,67 +3412,11 @@ def test_multi_track_ghost_moves_across_video_tracks_and_commits_on_target(
         _dispose(window, qt_application)
 
 
-def test_linked_av_drop_on_second_video_track_creates_its_companion(
+def test_multi_track_vertical_switch_commits_on_the_hovered_media_track(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """``TE-REQ-125``: V2 has no linked Clip, so the pair creates its companion."""
-
-    project_file = _multi_track_project(tmp_path, _TWO_VIDEO_ONE_AUDIO)
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-
-        target = timeline.lane_global_point(
-            timeline.track_index("v2"), Time.seconds(3)
-        )
-        first = timeline.lane_global_point(
-            timeline.track_index("v1"), Time.seconds(3)
-        )
-        driver.drag_media_asset_over_timeline(asset_id, first)
-        driver.move_media_drag_over_timeline(target)
-        ghost = timeline.placement_ghost()
-        assert ghost["valid"] is True
-        assert ghost["companionNewTrack"] is True
-        driver.release_media_drag_at(target)
-        _wait_cards(
-            driver,
-            lambda: len(_track_items(window, "v2")) == 1,
-            description="linked pair placed on the second video Track",
-        )
-        session = _session(window)
-        state = session.observe()
-        video_items = _track_items(window, "v2")
-        companion_id = next(
-            track.id
-            for track in state.project.timeline.tracks
-            if track.kind is TrackKind.AUDIO and track.id != "a1"
-        )
-        audio_items = _track_items(window, companion_id)
-        assert len(video_items) == 1 and len(audio_items) == 1
-        # V2 had no linked Clip, so A1 is not reused and the drop is still one
-        # atomic history entry with the pair.
-        assert _track_items(window, "a1") == ()
-        assert state.editing.history.entry_count == 1
-        assert video_items[0].timeline_range == audio_items[0].timeline_range
-        assert (
-            state.project.timeline.find_av_clip_link_for_clip(video_items[0].id)
-            is not None
-        )
-        assert len(_track_items(window, "v1")) == 0
-        assert timeline.root.selected_clip_id == video_items[0].id
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_multi_track_vertical_switch_between_video_and_audio_lanes(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """The direct component follows the lane; the companion reuses its target."""
+    """ADR-0008: the hovered MEDIA Track is the single composite drop target."""
 
     project_file = _multi_track_project(
         tmp_path,
@@ -3378,131 +3428,44 @@ def test_multi_track_vertical_switch_between_video_and_audio_lanes(
         media = driver.media_panel()
         timeline = driver.timeline()
         asset_id = media.root.projections[0].asset_id
+        tracks = timeline.rendered_tracks()
 
-        video_lane = timeline.lane_global_point(0, Time.seconds(2))
-        audio_lane = timeline.lane_global_point(1, Time.seconds(2))
-        driver.drag_media_asset_over_timeline(asset_id, video_lane)
-        assert timeline.placement_ghost()["trackKind"] == "video"
-        driver.move_media_drag_over_timeline(audio_lane)
+        first = timeline.lane_global_point(0, Time.seconds(2))
+        second = timeline.lane_global_point(1, Time.seconds(5))
+        driver.drag_media_asset_over_timeline(asset_id, first)
+        first_ghost = timeline.placement_ghost()
+        assert first_ghost["valid"] is True
+        assert first_ghost["trackKind"] == "media"
+        assert float(first_ghost["y"]) == float(tracks[0].geometry.y)
+
+        driver.move_media_drag_over_timeline(second)
         ghost = timeline.placement_ghost()
         assert ghost["valid"] is True
-        assert ghost["trackKind"] == "audio"
-        # A linked pair commits as one Video-primary composite card, so the
-        # ghost keeps the composite ``video_clip`` token even on the audio lane.
+        assert ghost["trackKind"] == "media"
         assert ghost["linked"] is True
-        assert ghost["themeToken"] == "video_clip"
+        assert float(ghost["y"]) == float(tracks[1].geometry.y)
+        assert ghost["timeLabel"] == "5s"
+        assert _session(window).observe().editing.history.entry_count == 0
 
-        driver.release_media_drag_at(audio_lane)
+        driver.release_media_drag_at(second)
         _wait_cards(
             driver,
             lambda: len(_track_items(window, "a1")) == 1,
-            description="audio-primary drop committed",
+            description="drop committed on the second Media Track",
         )
-        assert len(_track_items(window, "v1")) == 1
-        assert len(_track_items(window, "a1")) == 1
-        assert (
-            _track_items(window, "v1")[0].timeline_range
-            == _track_items(window, "a1")[0].timeline_range
-        )
+        assert _track_items(window, "v1") == ()
+        clip = _track_items(window, "a1")[0]
+        assert clip.timeline_range.start == Time.seconds(5)
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
+        assert _session(window).observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
 
 
-def test_video_lane_creates_a_companion_while_the_audio_lane_blocks(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """``TE-REQ-125``: a Video lane creates its companion; two Video candidates
-    make the Audio lane's video companion ambiguous, so that lane blocks."""
-
-    project_file = _multi_track_project(
-        tmp_path,
-        (
-            ("v1", "V1", "video", False),
-            ("v2", "V2", "video", False),
-            ("a1", "A1", "audio", False),
-            ("a2", "A2", "audio", False),
-        ),
-    )
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-
-        video_lane = timeline.lane_global_point(0, Time.seconds(2))
-        audio_lane = timeline.lane_global_point(2, Time.seconds(2))
-        driver.drag_media_asset_over_timeline(asset_id, video_lane)
-        video_ghost = timeline.placement_ghost()
-        assert video_ghost["valid"] is True
-        assert video_ghost["companionNewTrack"] is True
-        assert timeline.placement_ghost_new_companion_hint_visible() is True
-
-        driver.move_media_drag_over_timeline(audio_lane)
-        audio_ghost = timeline.placement_ghost()
-        assert audio_ghost["valid"] is False
-        assert audio_ghost["blockerCode"] == "patch_target_missing"
-
-        driver.release_media_drag_at(audio_lane)
-        driver.process_events()
-        for _ in range(20):
-            driver.process_events()
-        assert _session(window).observe().editing.history.entry_count == 0
-        for track_id in ("v1", "v2", "a1", "a2"):
-            assert len(_track_items(window, track_id)) == 0
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_unique_video_lane_is_legal_while_ambiguous_audio_lane_blocks(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """A vertical move can change legality when only one companion is unique."""
-
-    project_file = _multi_track_project(tmp_path, _TWO_VIDEO_ONE_AUDIO)
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-
-        video_lane = timeline.lane_global_point(0, Time.seconds(2))
-        audio_lane = timeline.lane_global_point(2, Time.seconds(2))
-        driver.drag_media_asset_over_timeline(asset_id, video_lane)
-        video_ghost = timeline.placement_ghost()
-        assert video_ghost["valid"] is True
-        assert video_ghost["companionNewTrack"] is True
-        driver.move_media_drag_over_timeline(audio_lane)
-        blocked = timeline.placement_ghost()
-        assert blocked["valid"] is False
-        assert blocked["blockerCode"] == "patch_target_missing"
-        driver.move_media_drag_over_timeline(video_lane)
-        assert timeline.placement_ghost()["valid"] is True
-
-        driver.release_media_drag_at(video_lane)
-        _wait_cards(
-            driver,
-            lambda: len(_track_items(window, "v1")) == 1,
-            description="legal video lane committed",
-        )
-        session = _session(window)
-        state = session.observe()
-        companion_id = next(
-            track.id
-            for track in state.project.timeline.tracks
-            if track.kind is TrackKind.AUDIO and track.id != "a1"
-        )
-        assert len(_track_items(window, companion_id)) == 1
-        assert _track_items(window, "a1") == ()
-        assert state.editing.history.entry_count == 1
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_disabled_patch_blocks_its_lane_across_video_and_audio(
+def test_disabled_patch_blocks_its_lane_across_media_tracks(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -3522,32 +3485,45 @@ def test_disabled_patch_blocks_its_lane_across_video_and_audio(
         media.double_click_asset(asset_id)
         driver.process_events()
         driver.wait_for(
+            lambda: source.patch_enabled("video"),
+            description="video source patch enabled",
+        )
+        source.select_patch_target("video", "v1")
+        driver.wait_for(
+            lambda: source.patch_enabled("audio"),
+            description="audio source patch enabled",
+        )
+        source.select_patch_target("audio", "a1")
+        driver.wait_for(
             lambda: source.patch_is_ready(),
             description="source patch ready",
         )
-        source.toggle_source_patch("video")
+        source.toggle_source_patch("audio")
         driver.process_events()
-        assert not source.patch_enabled("video")
+        assert not source.patch_enabled("audio")
 
-        video_lane = timeline.lane_global_point(0, Time.seconds(2))
-        audio_lane = timeline.lane_global_point(1, Time.seconds(2))
-        driver.drag_media_asset_over_timeline(asset_id, video_lane)
-        video_ghost = timeline.placement_ghost()
-        assert video_ghost["valid"] is False
-        assert video_ghost["blockerCode"] == "drop_target_incompatible"
+        # An explicitly disabled Audio component is never promised: the ghost
+        # is a legal Video-only composite Clip on the hovered Media lane.
+        target = timeline.lane_global_point(0, Time.seconds(2))
+        driver.drag_media_asset_over_timeline(asset_id, target)
+        ghost = timeline.placement_ghost()
+        assert ghost["valid"] is True
+        assert ghost["linked"] is False
+        assert ghost["trackKind"] == "media"
 
-        driver.move_media_drag_over_timeline(audio_lane)
-        audio_ghost = timeline.placement_ghost()
-        assert audio_ghost["valid"] is True
-        assert audio_ghost["linked"] is False
-
-        driver.release_media_drag_at(video_lane)
-        driver.process_events()
-        for _ in range(20):
-            driver.process_events()
-        assert _session(window).observe().editing.history.entry_count == 0
-        assert len(_track_items(window, "v1")) == 0
-        assert len(_track_items(window, "a1")) == 0
+        driver.release_media_drag_at(target)
+        _wait_cards(
+            driver,
+            lambda: len(_track_items(window, "v1")) == 1,
+            description="video-only composite drop committed",
+        )
+        assert _session(window).observe().editing.history.entry_count == 1
+        items = _track_items(window, "v1")
+        assert len(items) == 1
+        assert {element.kind.value for element in items[0].elements} == {
+            "video"
+        }
+        assert _track_items(window, "a1") == ()
     finally:
         _dispose(window, qt_application)
 
@@ -3687,7 +3663,7 @@ def test_multi_track_drop_undo_redo_and_save_reopen_keep_the_target(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """A cross-Track linked drop is one undoable, persisted transaction."""
+    """A cross-Track composite drop is one undoable, persisted transaction."""
 
     project_file = _multi_track_project(tmp_path, _TWO_VIDEO_ONE_AUDIO)
     window = WorkspaceWindow()
@@ -3696,6 +3672,7 @@ def test_multi_track_drop_undo_redo_and_save_reopen_keep_the_target(
         media = driver.media_panel()
         timeline = driver.timeline()
         asset_id = media.root.projections[0].asset_id
+        session = _session(window)
 
         target = timeline.lane_global_point(
             timeline.track_index("v2"), Time.seconds(3)
@@ -3704,35 +3681,31 @@ def test_multi_track_drop_undo_redo_and_save_reopen_keep_the_target(
         _wait_cards(
             driver,
             lambda: len(_track_items(window, "v2")) == 1,
-            description="linked pair placed on V2",
+            description="composite Clip placed on V2",
         )
-        video_clip_id = _track_items(window, "v2")[0].id
-        session = _session(window)
-        companion_id = next(
-            track.id
-            for track in session.observe().project.timeline.tracks
-            if track.kind is TrackKind.AUDIO and track.id != "a1"
+        clip_id = _track_items(window, "v2")[0].id
+        assert _track_items(window, "v2")[0].timeline_range.start == (
+            Time.seconds(3)
         )
-        audio_clip_id = _track_items(window, companion_id)[0].id
 
         timeline.click_undo()
         _wait_cards(
             driver,
             lambda: len(_track_items(window, "v2")) == 0,
-            description="undo removes the cross-Track pair",
+            description="undo removes the cross-Track clip",
         )
-        # One Undo also removes the Audio companion Track this drop created.
-        assert companion_id not in [
+        # A pre-existing Track is never removed by a Clip-only Undo.
+        assert tuple(
             track.id for track in session.observe().project.timeline.tracks
-        ]
+        ) == ("v1", "v2", "a1")
+
         timeline.click_redo()
         _wait_cards(
             driver,
             lambda: len(_track_items(window, "v2")) == 1,
-            description="redo restores the cross-Track pair",
+            description="redo restores the composite clip",
         )
-        assert _track_items(window, "v2")[0].id == video_clip_id
-        assert _track_items(window, companion_id)[0].id == audio_clip_id
+        assert _track_items(window, "v2")[0].id == clip_id
 
         window._actions["save"].trigger()
         driver.process_events()
@@ -3740,7 +3713,7 @@ def test_multi_track_drop_undo_redo_and_save_reopen_keep_the_target(
             _flavor(),
             str(project_file.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             project_file.read_bytes(),
             source_context=context,
         )
@@ -3748,418 +3721,23 @@ def test_multi_track_drop_undo_redo_and_save_reopen_keep_the_target(
             "V1",
             "V2",
             "A1",
-            "A2",
         ]
         reopened_video = tuple(reopened.timeline.get_track("v2").items)
-        assert [item.id for item in reopened_video] == [video_clip_id]
+        assert [item.id for item in reopened_video] == [clip_id]
         assert reopened_video[0].timeline_range.start == Time.seconds(3)
-        assert (
-            reopened.timeline.find_av_clip_link_for_clip(video_clip_id)
-            is not None
-        )
-        reopened_audio = tuple(reopened.timeline.get_track(companion_id).items)
-        assert [item.id for item in reopened_audio] == [audio_clip_id]
+        assert {element.kind.value for element in reopened_video[0].elements} == {
+            "video",
+            "audio",
+        }
     finally:
         _dispose(window, qt_application)
 
 
-def test_linked_companion_collision_blocks_a_free_video_lane(
+def test_audio_only_asset_switches_between_two_media_tracks(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """``TE-REQ-125``: a reused linked companion must not collide invisibly.
-
-    V2 carries a real linked pair whose Audio member lives on A1. A1 also holds
-    an unlinked Audio clip at [20, 30), and the drop lands on V2 at 25 s where
-    the Video member is free. Only the resolved companion exposes the real
-    collision, and the release must stay a zero-side-effect rejection.
-    """
-
-    project_file = _linked_video_track_project(
-        tmp_path,
-        (
-            ("v1", "V1", "video", False),
-            ("v2", "V2", "video", False),
-            ("a1", "A1", "audio", False),
-        ),
-        linked_video_track_id="v2",
-        companion_audio_track_id="a1",
-        extra_companion_ranges=((11, 16),),
-        filename="drop-companion-collision.movix.json",
-    )
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-        # A1 keeps a standalone lane for its unlinked extra Audio clip, but the
-        # drop still resolves it as V2's linked companion.
-        assert "a1" in timeline.visible_track_ids()
-
-        target = timeline.lane_global_point(
-            timeline.track_index("v2"), Time.seconds(12)
-        )
-        driver.drag_media_asset_over_timeline(asset_id, target)
-        ghost = timeline.placement_ghost()
-        assert ghost["valid"] is False
-        assert ghost["blockerCode"] == "target_collision"
-
-        history_before = _session(window).observe().editing.history.entry_count
-        driver.release_media_drag_at(target)
-        driver.process_events()
-        for _ in range(20):
-            driver.process_events()
-        assert (
-            _session(window).observe().editing.history.entry_count
-            == history_before
-        )
-        assert len(_track_items(window, "v2")) == 1
-        assert len(_track_items(window, "a1")) == 2
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_locked_companion_track_blocks_the_drop_with_zero_side_effect(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """``TE-REQ-125``: a locked derived companion rejects, never re-targets."""
-
-    project_file = _linked_video_track_project(
-        tmp_path,
-        (
-            ("v1", "V1", "video", False),
-            ("v2", "V2", "video", False),
-            ("a1", "A1", "audio", True),
-        ),
-        linked_video_track_id="v1",
-        companion_audio_track_id="a1",
-        filename="drop-locked-companion.movix.json",
-    )
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-
-        # V1's Video member is free at 12 s, so only the resolved companion's
-        # locked state decides the lane.
-        target = timeline.lane_global_point(
-            timeline.track_index("v1"), Time.seconds(12)
-        )
-        driver.drag_media_asset_over_timeline(asset_id, target)
-        ghost = timeline.placement_ghost()
-        assert ghost["valid"] is False
-        assert ghost["blockerCode"] == "target_locked"
-
-        driver.release_media_drag_at(target)
-        driver.process_events()
-        for _ in range(20):
-            driver.process_events()
-        assert _session(window).observe().editing.history.entry_count == 0
-        assert len(_track_items(window, "v1")) == 1
-        assert len(_track_items(window, "a1")) == 1
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_drop_on_a_linked_secondary_video_track_reuses_its_audio_companion(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """``TE-REQ-125``: an existing linked Clip decides the companion Track.
-
-    V2 holds a linked pair whose Audio member is on A1, and the Project also has
-    an A2. A second linked A/V drop into V2's own gap must reuse A1 through the
-    real ``AVClipLink`` relation, never guess A1/A2 by order, and one Undo must
-    remove only the two new Clips because no Track was created.
-    """
-
-    project_file = _linked_video_track_project(
-        tmp_path,
-        (
-            ("v1", "V1", "video", False),
-            ("v2", "V2", "video", False),
-            ("a1", "A1", "audio", False),
-            ("a2", "A2", "audio", False),
-        ),
-        linked_video_track_id="v2",
-        companion_audio_track_id="a1",
-        filename="drop-reuse-companion.movix.json",
-    )
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-        session = _session(window)
-        track_ids = tuple(
-            track.id for track in session.observe().project.timeline.tracks
-        )
-        assert track_ids == ("v1", "v2", "a1", "a2")
-
-        target = timeline.lane_global_point(
-            timeline.track_index("v2"), Time.seconds(12)
-        )
-        driver.drag_media_asset_over_timeline(asset_id, target)
-        ghost = timeline.placement_ghost()
-        assert ghost["valid"] is True
-        assert ghost["linked"] is True
-        assert ghost["companionNewTrack"] is False
-        assert timeline.placement_ghost_new_companion_hint_visible() is False
-
-        driver.release_media_drag_at(target)
-        _wait_cards(
-            driver,
-            lambda: len(_track_items(window, "v2")) == 2,
-            description="second linked pair placed on V2",
-        )
-        video_items = _track_items(window, "v2")
-        audio_items = _track_items(window, "a1")
-        assert len(video_items) == 2 and len(audio_items) == 2
-        newest = max(video_items, key=lambda item: item.timeline_range.start)
-        assert newest.timeline_range.start == Time.seconds(12)
-        paired = next(
-            item
-            for item in audio_items
-            if item.timeline_range == newest.timeline_range
-        )
-        assert (
-            session.observe()
-            .project.timeline.find_av_clip_link_for_clip(newest.id)
-            is not None
-        )
-        assert paired.id != newest.id
-        # No Track was created and A2 was never guessed.
-        assert _track_items(window, "a2") == ()
-        assert tuple(
-            track.id for track in session.observe().project.timeline.tracks
-        ) == track_ids
-        assert session.observe().editing.history.entry_count == 1
-
-        # One Undo removes only the two new Clips: the reused A1 Track stays.
-        timeline.click_undo()
-        _wait_cards(
-            driver,
-            lambda: len(_track_items(window, "v2")) == 1,
-            description="undo removes only the new pair",
-        )
-        assert len(_track_items(window, "a1")) == 1
-        assert tuple(
-            track.id for track in session.observe().project.timeline.tracks
-        ) == track_ids
-        timeline.click_redo()
-        _wait_cards(
-            driver,
-            lambda: len(_track_items(window, "v2")) == 2,
-            description="redo restores the new pair",
-        )
-
-        window._actions["save"].trigger()
-        driver.process_events()
-        context = ProjectDocumentContext(
-            _flavor(),
-            str(project_file.resolve()).replace("\\", "/"),
-        )
-        reopened = target_project_from_v04_bytes(
-            project_file.read_bytes(),
-            source_context=context,
-        )
-        assert [track.id for track in reopened.timeline.tracks] == list(
-            track_ids
-        )
-        assert len(reopened.timeline.get_track("v2").items) == 2
-        assert len(reopened.timeline.get_track("a1").items) == 2
-        assert reopened.timeline.get_track("a2").items == ()
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_companion_resolution_follows_the_hovered_video_track(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """``TE-REQ-125``: moving to another Video Track re-resolves the companion.
-
-    V2 holds a linked pair with its Audio member on A1, and V3 has no linked
-    Clip, so the ghost must reuse A1 on V2 and promise a new Audio Track on V3.
-    The release lands the pair on the Track it promised.
-    """
-
-    project_file = _linked_video_track_project(
-        tmp_path,
-        (
-            ("v1", "V1", "video", False),
-            ("v2", "V2", "video", False),
-            ("v3", "V3", "video", False),
-            ("a1", "A1", "audio", False),
-            ("a2", "A2", "audio", False),
-        ),
-        linked_video_track_id="v2",
-        companion_audio_track_id="a1",
-        filename="drop-hover-companion.movix.json",
-    )
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-        session = _session(window)
-
-        first = timeline.lane_global_point(
-            timeline.track_index("v2"), Time.seconds(12)
-        )
-        second = timeline.lane_global_point(
-            timeline.track_index("v3"), Time.seconds(12)
-        )
-        driver.drag_media_asset_over_timeline(asset_id, first)
-        reused = timeline.placement_ghost()
-        assert reused["valid"] is True
-        assert reused["companionNewTrack"] is False
-
-        driver.move_media_drag_over_timeline(second)
-        created = timeline.placement_ghost()
-        assert created["valid"] is True
-        assert created["companionNewTrack"] is True
-        assert timeline.placement_ghost_new_companion_hint_visible() is True
-        assert session.observe().editing.history.entry_count == 0
-
-        driver.release_media_drag_at(second)
-        _wait_cards(
-            driver,
-            lambda: len(_track_items(window, "v3")) == 1,
-            description="pair placed on the third video Track",
-        )
-        video_items = _track_items(window, "v3")
-        state = session.observe()
-        companion_id = next(
-            track.id
-            for track in state.project.timeline.tracks
-            if track.kind is TrackKind.AUDIO
-            and track.id not in ("a1", "a2")
-        )
-        audio_items = _track_items(window, companion_id)
-        assert len(video_items) == 1 and len(audio_items) == 1
-        assert video_items[0].timeline_range == audio_items[0].timeline_range
-        # The V2 pair and its reused A1 companion are untouched, and A2 was
-        # never guessed.
-        assert len(_track_items(window, "v2")) == 1
-        assert len(_track_items(window, "a1")) == 1
-        assert _track_items(window, "a2") == ()
-        assert state.editing.history.entry_count == 1
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_companion_drop_pending_track_change_rejects_the_stale_plan(
-    qt_application: object,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``TE-REQ-125``: a Track added while admission is pending kills the plan."""
-
-    from movix.app import (
-        AddTrackCommandPayload,
-        CommandId as AppCommandId,
-        CommandResultStatus,
-        WorkspaceCommandInvocation,
-    )
-
-    project_file = _linked_video_track_project(
-        tmp_path,
-        (
-            ("v1", "V1", "video", False),
-            ("v2", "V2", "video", False),
-            ("a1", "A1", "audio", False),
-            ("a2", "A2", "audio", False),
-        ),
-        linked_video_track_id="v2",
-        companion_audio_track_id="a1",
-        filename="drop-pending-companion.movix.json",
-    )
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-        session = _session(window)
-
-        owner = window.workspace.media_observation_owner
-        original = owner.subscribe_batch
-        held: list[tuple[Any, Any]] = []
-
-        def controlled_subscribe(request, callback):  # noqa: ANN001
-            def delayed(delivery):
-                held.append((callback, delivery))
-
-            return original(request, delayed)
-
-        monkeypatch.setattr(owner, "subscribe_batch", controlled_subscribe)
-
-        target = timeline.lane_global_point(
-            timeline.track_index("v2"), Time.seconds(12)
-        )
-        driver.drag_media_asset_over_timeline(asset_id, target)
-        assert timeline.placement_ghost()["valid"] is True
-        driver.release_media_drag_at(target)
-        driver.process_events()
-        runtime = window._tabs_by_id[
-            window.workspace.observe().tabs[0].tab_id
-        ].source_runtime
-        assert runtime.drop_admission_is_pending() is True
-        driver.wait_for(
-            lambda: bool(held),
-            description="companion drop probe delivered while pending",
-        )
-
-        snapshot = window._command_router.snapshot()
-        invocation_target = snapshot.current_target
-        assert invocation_target is not None
-        added = window._command_router.dispatch(
-            WorkspaceCommandInvocation(
-                "add-track-while-companion-pending",
-                AppCommandId.EDIT_ADD_TRACK,
-                snapshot.workspace_revision,
-                target=invocation_target,
-                payload=AddTrackCommandPayload(kind=TrackKind.AUDIO, name="A9"),
-            )
-        )
-        assert added.status is CommandResultStatus.EXECUTED
-
-        pending = list(held)
-        held.clear()
-        before_delivery = session.observe()
-        for callback, delivery in pending:
-            callback(delivery)
-        driver.process_events()
-
-        state = session.observe()
-        # The late delivery is rejected as stale: it adds no history beyond the
-        # Track addition and places no Clip.
-        assert (
-            state.editing.history.entry_count
-            == before_delivery.editing.history.entry_count
-        )
-        assert len(_track_items(window, "v2")) == 1
-        assert len(_track_items(window, "a1")) == 1
-        added_track = next(
-            track for track in state.project.timeline.tracks if track.name == "A9"
-        )
-        assert added_track.items == ()
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_audio_only_asset_switches_between_two_audio_tracks(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """An audio-only Asset follows the hovered Audio lane and only that lane."""
+    """An audio-only Asset follows the hovered MEDIA Track and only that one."""
 
     project_file = _multi_track_project(
         tmp_path,
@@ -4178,42 +3756,46 @@ def test_audio_only_asset_switches_between_two_audio_tracks(
         asset_id = media.root.projections[0].asset_id
         tracks = timeline.rendered_tracks()
 
-        video_lane = timeline.lane_global_point(
+        # ADR-0008: a MEDIA Track accepts any Element mix, so an audio-only
+        # Asset is legal on every MEDIA lane, not just the old Audio lane.
+        first_lane = timeline.lane_global_point(
             timeline.track_index("v1"), Time.seconds(2)
         )
-        driver.drag_media_asset_over_timeline(asset_id, video_lane)
-        incompatible = timeline.placement_ghost()
-        assert incompatible["valid"] is False
-        assert incompatible["blockerCode"] == "drop_target_incompatible"
-
-        first_lane = timeline.lane_global_point(
-            timeline.track_index("a1"), Time.seconds(2)
-        )
-        driver.move_media_drag_over_timeline(first_lane)
+        driver.drag_media_asset_over_timeline(asset_id, first_lane)
         first_ghost = timeline.placement_ghost()
         assert first_ghost["valid"] is True
-        assert first_ghost["trackKind"] == "audio"
-        assert float(first_ghost["y"]) == float(tracks[1].geometry.y)
+        assert first_ghost["trackKind"] == "media"
+        assert float(first_ghost["y"]) == float(tracks[0].geometry.y)
 
         second_lane = timeline.lane_global_point(
-            timeline.track_index("a2"), Time.seconds(5)
+            timeline.track_index("a1"), Time.seconds(2)
         )
         driver.move_media_drag_over_timeline(second_lane)
-        second_ghost = timeline.placement_ghost()
-        assert second_ghost["valid"] is True
-        assert float(second_ghost["y"]) == float(tracks[2].geometry.y)
-        assert second_ghost["timeLabel"] == "5s"
+        middle_ghost = timeline.placement_ghost()
+        assert middle_ghost["valid"] is True
+        assert float(middle_ghost["y"]) == float(tracks[1].geometry.y)
+
+        third_lane = timeline.lane_global_point(
+            timeline.track_index("a2"), Time.seconds(5)
+        )
+        driver.move_media_drag_over_timeline(third_lane)
+        third_ghost = timeline.placement_ghost()
+        assert third_ghost["valid"] is True
+        assert float(third_ghost["y"]) == float(tracks[2].geometry.y)
+        assert third_ghost["timeLabel"] == "5s"
         assert _session(window).observe().editing.history.entry_count == 0
 
-        driver.release_media_drag_at(second_lane)
+        driver.release_media_drag_at(third_lane)
         _wait_cards(
             driver,
             lambda: len(_track_items(window, "a2")) == 1,
-            description="audio-only drop committed on the second Audio lane",
+            description="audio-only drop committed on the third Media lane",
         )
-        assert _track_items(window, "a2")[0].timeline_range.start == Time.seconds(5)
-        assert len(_track_items(window, "a1")) == 0
-        assert len(_track_items(window, "v1")) == 0
+        clip = _track_items(window, "a2")[0]
+        assert clip.timeline_range.start == Time.seconds(5)
+        assert {element.kind.value for element in clip.elements} == {"audio"}
+        assert _track_items(window, "a1") == ()
+        assert _track_items(window, "v1") == ()
         assert _session(window).observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -4250,14 +3832,14 @@ def _main_track_project(
         encoding="utf-8",
     ) as handle:
         data = json.load(handle)
-    data["sequence"]["main_video_track_id"] = main_track_id
+    data["sequence"]["main_media_track_id"] = main_track_id
     if add_secondary_video_track:
         data["timeline"]["tracks"].insert(
             1,
             {
                 "id": "v2",
                 "name": "V2",
-                "kind": "video",
+                "kind": "media",
                 "locked": False,
                 "sync_locked": True,
                 "muted": False,
@@ -4270,7 +3852,6 @@ def _main_track_project(
         for track in data["timeline"]["tracks"]:
             if track["kind"] == "audio":
                 track["items"] = []
-        data["timeline"]["av_clip_links"] = []
     if lock_audio_track:
         for track in data["timeline"]["tracks"]:
             if track["kind"] == "audio":
@@ -4313,31 +3894,6 @@ def _asset_id_named(media: Any, name: str) -> str:
     )
 
 
-def _load_asset_and_declare_audio_target(
-    driver: WorkspaceDriver,
-    asset_id: str,
-    track_id: str,
-) -> None:
-    """Load one Asset into the Source Monitor and pick an Audio target."""
-
-    driver.media_panel().double_click_asset(asset_id)
-    driver.process_events()
-    source = driver.source_monitor()
-    driver.wait_for(
-        lambda: source.patch_projection() is not None,
-        description="source patch projection",
-    )
-    driver.wait_for(
-        lambda: track_id in source.patch_target_options("audio")
-        and source.patch_enabled("audio"),
-        description="enabled declared audio patch target",
-    )
-    source.select_patch_target("audio", track_id)
-    driver.process_events()
-    assert source.patch_target_track("audio") == track_id
-    assert source.patch_enabled("audio")
-
-
 def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
     qt_application: object,
     tmp_path: Path,
@@ -4353,9 +3909,9 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         asset_id = _asset_id_named(media, "Video only")
         session = _session(window)
         zoom_before = timeline.viewport_scale()
-        main_before = session.observe().project.sequence.main_video_track_id
+        main_before = session.observe().project.sequence.main_media_track_id
         assert main_before == "v1"
-        assert timeline.visible_track_ids() == ("v1",)
+        assert timeline.visible_track_ids() == ("v1", "a1")
         video_items_before = _track_items(window, "v1")
 
         target = timeline.new_track_canvas_global_point(Time.seconds(2))
@@ -4365,14 +3921,14 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         assert ghost.get("valid") is True
         assert ghost.get("newTrack") is True
         assert ghost.get("emptyTimeline") is False
-        assert ghost.get("trackKind") == "video"
+        assert ghost.get("trackKind") == "media"
         assert timeline.placement_ghost_new_track_hint_visible() is True
         assert int(ghost["x"]) == 2 * timeline.pixels_per_second()
-        # The ghost marks the real insertion slot (right after the last Video
+        # The ghost marks the real insertion slot (after the last existing
         # Track), never the pointer's y.
         tracks = timeline.rendered_tracks()
-        assert float(ghost["y"]) == float(
-            tracks[0].geometry.y + tracks[0].geometry.height
+        assert float(ghost["y"]) >= float(
+            tracks[-1].geometry.y + tracks[-1].geometry.height
         )
         assert timeline.placement_ghost_count() == 1
         # Hovering writes no Project, history, Clip or Track.
@@ -4389,7 +3945,7 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         state = session.observe()
         assert state.editing.history.entry_count == 1
         # The main Track identity and content are untouched.
-        assert state.project.sequence.main_video_track_id == "v1"
+        assert state.project.sequence.main_media_track_id == "v1"
         assert _track_items(window, "v1") == video_items_before
         created = [
             track
@@ -4398,11 +3954,14 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         ]
         assert len(created) == 1
         new_track = created[0]
-        assert new_track.kind is TrackKind.VIDEO
-        assert new_track.name == "V2"
+        assert new_track.kind is TrackKind.MEDIA
         assert len(new_track.items) == 1
         assert new_track.items[0].timeline_range.start == Time.seconds(2)
-        assert timeline.visible_track_ids() == ("v1", new_track.id)
+        assert timeline.visible_track_ids() == (
+            "v1",
+            "a1",
+            new_track.id,
+        )
         assert timeline.root.selected_clip_id == new_track.items[0].id
         assert timeline.viewport_scale() == zoom_before
         assert timeline.placement_ghost() == {}
@@ -4414,7 +3973,7 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
             lambda: len(_session(window).observe().project.timeline.tracks) == 2,
             description="undo removes the created Track",
         )
-        assert _session(window).observe().project.sequence.main_video_track_id == (
+        assert _session(window).observe().project.sequence.main_media_track_id == (
             "v1"
         )
         timeline.click_redo()
@@ -4423,7 +3982,11 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
             description="redo restores the created Track",
         )
         redone = _session(window).observe().project.timeline
-        assert [track.name for track in redone.tracks] == ["V1", "V2", "A1"]
+        assert [track.name for track in redone.tracks] == [
+            "V1",
+            "A1",
+            new_track.name,
+        ]
         assert redone.get_track(new_track.id).items[0].id == new_track.items[0].id
 
         # Save/Reopen keeps the Track, its order and the Clip time.
@@ -4433,16 +3996,16 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
             _flavor(),
             str(project_file.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             project_file.read_bytes(),
             source_context=context,
         )
         assert [track.name for track in reopened.timeline.tracks] == [
             "V1",
-            "V2",
             "A1",
+            new_track.name,
         ]
-        assert reopened.sequence.main_video_track_id == "v1"
+        assert reopened.sequence.main_media_track_id == "v1"
         assert (
             reopened.timeline.get_track(new_track.id).items[0].timeline_range.start
             == Time.seconds(2)
@@ -4471,7 +4034,7 @@ def test_new_track_canvas_release_keeps_the_published_ghost_time(
         timeline = driver.timeline()
         asset_id = _asset_id_named(media, "Video only")
         session = _session(window)
-        main_before = session.observe().project.sequence.main_video_track_id
+        main_before = session.observe().project.sequence.main_media_track_id
         video_items_before = _track_items(window, "v1")
 
         preview = timeline.new_track_canvas_global_point(Time.seconds(2))
@@ -4494,7 +4057,7 @@ def test_new_track_canvas_release_keeps_the_published_ghost_time(
         )
         state = session.observe()
         assert state.editing.history.entry_count == 1
-        assert state.project.sequence.main_video_track_id == main_before
+        assert state.project.sequence.main_media_track_id == main_before
         assert _track_items(window, "v1") == video_items_before
         created = [
             track
@@ -4511,7 +4074,7 @@ def test_new_track_canvas_linked_av_release_keeps_the_published_ghost_time(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """``TE-SC-044``: the linked A/V pair shares the published ghost time."""
+    """``TE-SC-044``: the composite Clip keeps the published ghost time."""
 
     project_file = _main_track_project(tmp_path)
     window = WorkspaceWindow()
@@ -4533,20 +4096,25 @@ def test_new_track_canvas_linked_av_release_keeps_the_published_ghost_time(
             timeline.new_track_canvas_global_point(Time.zero())
         )
         driver.wait_for(
-            lambda: len(_session(window).observe().project.timeline.tracks) == 4,
-            description="linked new-Track placement committed",
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="composite new-Track placement committed",
         )
         state = session.observe()
         timeline_state = state.project.timeline
-        video_track = timeline_state.tracks[1]
-        audio_track = timeline_state.tracks[3]
-        video_clip = video_track.items[0]
-        audio_clip = audio_track.items[0]
-        assert video_clip.timeline_range.start == Time.seconds(2)
-        assert audio_clip.timeline_range.start == Time.seconds(2)
-        link = timeline_state.find_av_clip_link_for_clip(video_clip.id)
-        assert link is not None and link.audio_clip_id == audio_clip.id
-        assert state.project.sequence.main_video_track_id == "v1"
+        created = [
+            track
+            for track in timeline_state.tracks
+            if track.id not in ("v1", "a1")
+        ]
+        assert len(created) == 1
+        clip = created[0].items[0]
+        # One MEDIA Track and one Clip keep the exact time the ghost published.
+        assert clip.timeline_range.start == Time.seconds(2)
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
+        assert state.project.sequence.main_media_track_id == "v1"
     finally:
         _dispose(window, qt_application)
 
@@ -4655,7 +4223,7 @@ def test_new_track_canvas_release_on_existing_lane_never_creates_a_track(
             "V2",
             "A1",
         ]
-        assert state.project.sequence.main_video_track_id == "v1"
+        assert state.project.sequence.main_media_track_id == "v1"
         assert state.project.timeline.get_track("v2").items[0].timeline_range.start == (
             Time.seconds(4)
         )
@@ -4685,29 +4253,6 @@ def test_new_track_canvas_release_on_forbidden_target_is_rejected(
         tracks_before = before.project.timeline.tracks
         assert timeline.visible_track_ids() == ("v1", "a1")
 
-        # New-Track canvas ghost, then release directly on the incompatible
-        # Audio lane: an illegal target must reject with zero side effect.
-        driver.drag_media_asset_over_timeline(
-            asset_id,
-            timeline.new_track_canvas_global_point(Time.seconds(2)),
-        )
-        assert timeline.placement_ghost().get("newTrack") is True
-        driver.release_media_drag_at(
-            timeline.lane_global_point(1, Time.seconds(4))
-        )
-        # Wait for any asynchronous admission the release could have started, so
-        # the zero-side-effect assertion cannot race an in-flight commit.
-        runtime = window._tabs_by_id[
-            window.workspace.observe().tabs[0].tab_id
-        ].source_runtime
-        driver.wait_for(
-            lambda: not runtime.drop_admission_is_pending(),
-            description="incompatible-target release settled",
-        )
-        state = session.observe()
-        assert state.editing.history.entry_count == 0
-        assert state.project.timeline.tracks == tracks_before
-
         # New-Track canvas ghost, then release on the time ruler: outside the
         # single new-Track accept region, so it cancels instead of building.
         from PySide6.QtCore import QPointF
@@ -4729,6 +4274,23 @@ def test_new_track_canvas_release_on_forbidden_target_is_rejected(
         after = session.observe()
         assert after.editing.history.entry_count == 0
         assert after.project.timeline.tracks == tracks_before
+        assert timeline.media_drag_active() is False
+
+        # New-Track canvas ghost, then release on the Track-header gutter: also
+        # outside the accept region, so it cancels with zero side effect.
+        gutter_point = timeline.global_point_for_window_point(
+            timeline.gutter_window_point(0)
+        )
+        driver.drag_media_asset_over_timeline(
+            asset_id,
+            timeline.new_track_canvas_global_point(Time.seconds(2)),
+        )
+        assert timeline.placement_ghost().get("newTrack") is True
+        driver.release_media_drag_at(gutter_point)
+        driver.process_events()
+        final = session.observe()
+        assert final.editing.history.entry_count == 0
+        assert final.project.timeline.tracks == tracks_before
         assert timeline.media_drag_active() is False
     finally:
         _dispose(window, qt_application)
@@ -4755,50 +4317,46 @@ def test_new_track_canvas_linked_av_drop_creates_a_fresh_pair(
         assert ghost.get("valid") is True
         assert ghost.get("newTrack") is True
         assert ghost.get("linked") is True
-        assert ghost.get("trackKind") == "video"
+        assert ghost.get("trackKind") == "media"
 
         driver.release_media_drag_at(target)
         driver.wait_for(
-            lambda: len(_session(window).observe().project.timeline.tracks) == 4,
-            description="linked new-Track placement committed",
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="linked composite new-Track placement committed",
         )
         state = session.observe()
         assert state.editing.history.entry_count == 1
-        assert state.project.sequence.main_video_track_id == "v1"
+        assert state.project.sequence.main_media_track_id == "v1"
         timeline_state = state.project.timeline
         assert [track.name for track in timeline_state.tracks] == [
             "V1",
-            "V2",
             "A1",
-            "A2",
+            "M1",
         ]
-        video_track = timeline_state.tracks[1]
-        audio_track = timeline_state.tracks[3]
-        assert video_track.kind is TrackKind.VIDEO
-        assert audio_track.kind is TrackKind.AUDIO
-        video_clip = video_track.items[0]
-        audio_clip = audio_track.items[0]
-        assert video_clip.timeline_range.start == Time.seconds(3)
-        assert audio_clip.timeline_range.start == Time.seconds(3)
-        link = timeline_state.find_av_clip_link_for_clip(video_clip.id)
-        assert link is not None and link.audio_clip_id == audio_clip.id
-        # The new companion Audio Track renders inside the linked card.
-        assert timeline.visible_track_ids() == ("v1", video_track.id)
+        new_track = timeline_state.tracks[2]
+        assert new_track.kind is TrackKind.MEDIA
+        clip = new_track.items[0]
+        assert clip.timeline_range.start == Time.seconds(3)
+        assert {element.kind.value for element in clip.elements} == {
+            "video",
+            "audio",
+        }
+        # The new Media Track renders the one composite card alongside the
+        # pre-existing empty A1 Media Track.
+        assert timeline.visible_track_ids() == ("v1", "a1", new_track.id)
 
         timeline.click_undo()
         driver.wait_for(
             lambda: len(_session(window).observe().project.timeline.tracks) == 2,
-            description="undo removes the created pair",
+            description="undo removes the created Track",
         )
         timeline.click_redo()
         driver.wait_for(
-            lambda: len(_session(window).observe().project.timeline.tracks) == 4,
-            description="redo restores the created pair",
+            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
+            description="redo restores the created Track",
         )
         restored = _session(window).observe().project.timeline
-        assert restored.get_track(video_track.id).items[0].id == video_clip.id
-        assert restored.get_track(audio_track.id).items[0].id == audio_clip.id
-        assert restored.find_av_clip_link_for_clip(video_clip.id) is not None
+        assert restored.get_track(new_track.id).items[0].id == clip.id
     finally:
         _dispose(window, qt_application)
 
@@ -4823,149 +4381,28 @@ def test_new_track_canvas_audio_only_drop_creates_an_audio_track(
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is True
         assert ghost.get("newTrack") is True
-        assert ghost.get("trackKind") == "audio"
+        assert ghost.get("trackKind") == "media"
         assert ghost.get("linked") is False
 
         driver.release_media_drag_at(target)
         driver.wait_for(
             lambda: len(_session(window).observe().project.timeline.tracks) == 3,
-            description="new Audio Track committed",
+            description="new Media Track committed",
         )
         state = session.observe()
-        assert state.project.sequence.main_video_track_id == "v1"
+        assert state.project.sequence.main_media_track_id == "v1"
         assert [track.name for track in state.project.timeline.tracks] == [
             "V1",
             "A1",
-            "A2",
+            "M1",
         ]
         created = state.project.timeline.tracks[2]
-        assert created.kind is TrackKind.AUDIO
+        assert created.kind is TrackKind.MEDIA
         assert created.items[0].timeline_range.start == Time.seconds(2)
+        assert {
+            element.kind.value for element in created.items[0].elements
+        } == {"audio"}
         assert _track_items(window, "v1") != ()
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_new_track_canvas_reuses_a_declared_audio_companion_target(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """``TE-SC-044``: an explicit Audio target is used exactly, not guessed."""
-
-    project_file = _main_track_project(tmp_path, clear_audio_items=True)
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-        _load_asset_and_declare_audio_target(driver, asset_id, "a1")
-        session = _session(window)
-
-        target = timeline.new_track_canvas_global_point(Time.seconds(2))
-        driver.drag_media_asset_over_timeline(asset_id, target)
-        ghost = timeline.placement_ghost()
-        assert ghost.get("valid") is True
-        assert ghost.get("newTrack") is True
-
-        driver.release_media_drag_at(target)
-        driver.wait_for(
-            lambda: len(_session(window).observe().project.timeline.tracks) == 3,
-            description="declared companion placement committed",
-        )
-        state = session.observe()
-        assert [track.name for track in state.project.timeline.tracks] == [
-            "V1",
-            "V2",
-            "A1",
-        ]
-        video_track = state.project.timeline.tracks[1]
-        audio_clip = state.project.timeline.get_track("a1").items[0]
-        assert video_track.items[0].timeline_range.start == Time.seconds(2)
-        assert audio_clip.timeline_range.start == Time.seconds(2)
-        link = state.project.timeline.find_av_clip_link_for_clip(
-            video_track.items[0].id
-        )
-        assert link is not None and link.audio_clip_id == audio_clip.id
-        assert state.project.sequence.main_video_track_id == "v1"
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_new_track_canvas_declared_audio_companion_collision_is_rejected(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """``TE-REQ-119``: an explicit companion collision rejects as a whole."""
-
-    project_file = _main_track_project(tmp_path)
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-        _load_asset_and_declare_audio_target(driver, asset_id, "a1")
-        session = _session(window)
-        audio_before = _track_items(window, "a1")
-
-        target = timeline.new_track_canvas_global_point(Time.seconds(2))
-        driver.drag_media_asset_over_timeline(asset_id, target)
-        ghost = timeline.placement_ghost()
-        assert ghost.get("newTrack") is True
-        assert ghost.get("valid") is not True
-        assert ghost.get("blockerCode") == "target_collision"
-        assert session.observe().editing.history.entry_count == 0
-
-        driver.release_media_drag_at(target)
-        driver.process_events()
-        state = session.observe()
-        assert state.editing.history.entry_count == 0
-        assert [track.name for track in state.project.timeline.tracks] == [
-            "V1",
-            "A1",
-        ]
-        assert _track_items(window, "a1") == audio_before
-        assert timeline.media_drag_active() is False
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_new_track_canvas_locked_declared_audio_companion_is_rejected(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    """``TE-REQ-118``/``TE-REQ-119``: a locked declared companion blocks."""
-
-    project_file = _main_track_project(
-        tmp_path,
-        clear_audio_items=True,
-        lock_audio_track=True,
-    )
-    window = WorkspaceWindow()
-    try:
-        driver = _open(window, project_file)
-        media = driver.media_panel()
-        timeline = driver.timeline()
-        asset_id = media.root.projections[0].asset_id
-        _load_asset_and_declare_audio_target(driver, asset_id, "a1")
-        session = _session(window)
-
-        target = timeline.new_track_canvas_global_point(Time.seconds(2))
-        driver.drag_media_asset_over_timeline(asset_id, target)
-        ghost = timeline.placement_ghost()
-        assert ghost.get("newTrack") is True
-        assert ghost.get("valid") is not True
-        assert ghost.get("blockerCode") == "target_locked"
-
-        driver.release_media_drag_at(target)
-        driver.process_events()
-        state = session.observe()
-        assert state.editing.history.entry_count == 0
-        assert [track.name for track in state.project.timeline.tracks] == [
-            "V1",
-            "A1",
-        ]
     finally:
         _dispose(window, qt_application)
 
@@ -4988,7 +4425,7 @@ def test_new_track_canvas_region_switching_stays_single_commit(
         timeline = driver.timeline()
         asset_id = _asset_id_named(media, "Video only")
         session = _session(window)
-        assert timeline.visible_track_ids() == ("v1", "v2")
+        assert timeline.visible_track_ids() == ("v1", "v2", "a1")
 
         main_point = timeline.lane_global_point(0, Time.seconds(4))
         secondary_point = timeline.lane_global_point(1, Time.seconds(4))
@@ -5000,18 +4437,18 @@ def test_new_track_canvas_region_switching_stays_single_commit(
         driver.drag_media_asset_over_timeline(asset_id, main_point)
         on_main = timeline.placement_ghost()
         assert on_main.get("newTrack") is not True
-        assert on_main.get("trackKind") == "video"
+        assert on_main.get("trackKind") == "media"
 
         driver.move_media_drag_over_timeline(secondary_point)
         on_secondary = timeline.placement_ghost()
         assert on_secondary.get("newTrack") is not True
-        assert on_secondary.get("trackKind") == "video"
+        assert on_secondary.get("trackKind") == "media"
         assert on_secondary.get("valid") is True
 
         driver.move_media_drag_over_timeline(canvas_point)
         on_canvas = timeline.placement_ghost()
         assert on_canvas.get("newTrack") is True
-        assert on_canvas.get("trackKind") == "video"
+        assert on_canvas.get("trackKind") == "media"
         assert timeline.placement_ghost_count() == 1
 
         driver.move_media_drag_over_timeline(outside_point)
@@ -5030,10 +4467,10 @@ def test_new_track_canvas_region_switching_stays_single_commit(
         assert [track.name for track in state.project.timeline.tracks] == [
             "V1",
             "V2",
-            "V3",
             "A1",
+            "M1",
         ]
-        assert state.project.sequence.main_video_track_id == "v1"
+        assert state.project.sequence.main_media_track_id == "v1"
         assert timeline.media_drag_active() is False
         assert timeline.placement_ghost() == {}
     finally:
@@ -5141,8 +4578,8 @@ def test_new_track_canvas_pending_track_change_rejects_the_stale_plan(
                 snapshot.workspace_revision,
                 target=invocation_target,
                 payload=AddTrackCommandPayload(
-                    kind=TrackKind.VIDEO,
-                    name="V9",
+                    kind=TrackKind.MEDIA,
+                    name="M9",
                 ),
             )
         )
@@ -5157,21 +4594,21 @@ def test_new_track_canvas_pending_track_change_rejects_the_stale_plan(
 
         state = session.observe()
         assert state.editing.history.entry_count == 1
-        assert state.project.sequence.main_video_track_id == "v1"
+        assert state.project.sequence.main_media_track_id == "v1"
         # Only the real Track Add remains; the stale drop placed no Clip.
         assert [track.name for track in state.project.timeline.tracks] == [
             "V1",
-            "V9",
             "A1",
+            "M9",
         ]
         assert sum(
             len(track.items) for track in state.project.timeline.tracks
-        ) == 6
+        ) == 3
         assert [
             track.name
             for track in state.project.timeline.tracks
             if track.items == ()
-        ] == ["V9"]
+        ] == ["A1", "M9"]
         assert timeline.media_drag_active() is False
     finally:
         _dispose(window, qt_application)
@@ -5281,7 +4718,7 @@ def test_four_tracks_fill_timeline_drag_autoscrolls_and_creates_fifth_track(
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is True
         assert ghost.get("newTrack") is True
-        assert ghost.get("trackKind") == "video"
+        assert ghost.get("trackKind") == "media"
         assert timeline.placement_ghost_new_track_hint_visible() is True
 
         driver.release_media_drag_at(bottom_point)
@@ -5293,14 +4730,11 @@ def test_four_tracks_fill_timeline_drag_autoscrolls_and_creates_fifth_track(
 
         state = session.observe()
         assert state.editing.history.entry_count == 1
-        assert [track.name for track in state.project.timeline.tracks] == [
-            "V1",
-            "V2",
-            "V3",
-            "V4",
-            "V5",
-        ]
+        assert [
+            track.name for track in state.project.timeline.tracks[:4]
+        ] == ["V1", "V2", "V3", "V4"]
         created_track = state.project.timeline.tracks[4]
+        assert created_track.kind is TrackKind.MEDIA
         assert len(created_track.items) == 1
         assert created_track.items[0].timeline_range.start == Time.seconds(2)
 

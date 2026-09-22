@@ -1,3 +1,19 @@
+"""Immutable Timeline projection consumed by the Qt renderer.
+
+Owner: ``movix.ui.viewmodel`` (pure Python, no PySide6). This module projects
+the Core Project graph into an immutable envelope the QML renderer and the
+pure render projection consume: ``Timeline`` -> ``Track`` -> ``Clip`` ->
+``Element``. There is no second model.
+
+For a composite Timeline every ``Clip`` projects to exactly one ``ClipView``
+and therefore to one visible card, regardless of how many Video/Audio/Subtitle
+elements it owns. The projected element identities are carried on the view so
+element-level intents (media sampling, detach) never re-derive them from track
+order, stream identity or clip id.
+
+Project timing stays exact ``Time``/``TimeRange``; no float is introduced.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,12 +23,17 @@ from fractions import Fraction
 from movix.core import (
     EntityId,
     FrameRate,
-    MediaClip,
-    TextClip,
     Time,
     Timeline,
     TrackKind,
 )
+from movix.core._clip import (
+    AudioElement,
+    Clip,
+    SubtitleElement,
+    VideoElement,
+)
+from movix.core.enums import ElementKind
 
 
 class ClipKind(str, Enum):
@@ -35,6 +56,26 @@ class TrackView:
 
 
 @dataclass(frozen=True, slots=True)
+class ClipElementView:
+    """One Clip element identity carried by a projected card.
+
+    This is a private viewmodel envelope, not a second Project owner: it copies
+    the exact element identity and mapping the projection needs for media
+    sampling, hit resolution and element-level intents such as Detach.
+    """
+
+    id: EntityId
+    kind: ElementKind
+    asset_id: EntityId | None
+    stream_id: EntityId | None
+    source_start: Time | None
+    source_duration: Time | None
+    local_start: Time
+    local_duration: Time
+    muted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ClipView:
     id: EntityId
     track_id: EntityId
@@ -49,17 +90,27 @@ class ClipView:
     width: Fraction
     height: int
     color: str
-    av_link_id: EntityId | None
-    linked_partner_clip_id: EntityId | None
-    is_linked: bool
     muted: bool = False
-    # Exact source mapping copied from the Core MediaClip so pure projection
+    # Exact source mapping copied from the Core Clip element so pure projection
     # code can align derived resources without re-reading Core objects. None
     # for text clips.
     asset_id: EntityId | None = None
     stream_id: EntityId | None = None
     source_start: Time | None = None
     source_duration: Time | None = None
+    # Composite element projection. Empty only for a subtitle-only Clip.
+    elements: tuple[ClipElementView, ...] = ()
+    primary_element_id: EntityId | None = None
+    has_video: bool = False
+    has_audio: bool = False
+    audio_asset_id: EntityId | None = None
+    audio_stream_id: EntityId | None = None
+    audio_source_start: Time | None = None
+    audio_source_duration: Time | None = None
+
+    @property
+    def element_ids(self) -> tuple[EntityId, ...]:
+        return tuple(element.id for element in self.elements)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +136,7 @@ class TimelineViewModel:
     ruler_height: int
     content_width: Fraction
     content_height: Fraction
-    main_video_track_id: EntityId | None = None
+    main_media_track_id: EntityId | None = None
 
     @classmethod
     def from_timeline(
@@ -98,32 +149,33 @@ class TimelineViewModel:
         track_gap: int = 4,
         ruler_height: int = 32,
         tick_interval: Time = Time.seconds(1),
-        main_video_track_id: EntityId | None = None,
+        main_media_track_id: EntityId | None = None,
     ) -> TimelineViewModel:
+        """Project one composite Clip to exactly one card.
+
+        ``main_media_track_id`` is the Sequence's main Media Track identity.
+        """
+
         if not isinstance(timeline, Timeline):
             raise TypeError("timeline must be a Timeline")
         if not isinstance(edit_rate, FrameRate):
             raise TypeError("edit_rate must be a FrameRate")
-        resolved_pixels_per_second = _positive_int(
-            pixels_per_second, "pixels_per_second"
+        resolved = _ProjectionParameters.resolve(
+            pixels_per_second=pixels_per_second,
+            track_height=track_height,
+            track_gap=track_gap,
+            ruler_height=ruler_height,
+            tick_interval=tick_interval,
         )
-        resolved_track_height = _positive_int(track_height, "track_height")
-        resolved_track_gap = _non_negative_int(track_gap, "track_gap")
-        resolved_ruler_height = _non_negative_int(ruler_height, "ruler_height")
-        resolved_tick_interval = _positive_time(tick_interval, "tick_interval")
 
         tracks: list[TrackView] = []
         clips: list[ClipView] = []
-        linked_members: dict[EntityId, tuple[EntityId, EntityId]] = {}
-        for link in timeline.av_clip_links:
-            linked_members[link.video_clip_id] = (link.id, link.audio_clip_id)
-            linked_members[link.audio_clip_id] = (link.id, link.video_clip_id)
         for track_index, track in enumerate(timeline.tracks):
             track_y = _track_y(
                 track_index,
-                track_height=resolved_track_height,
-                track_gap=resolved_track_gap,
-                ruler_height=resolved_ruler_height,
+                track_height=resolved.track_height,
+                track_gap=resolved.track_gap,
+                ruler_height=resolved.ruler_height,
             )
             tracks.append(
                 TrackView(
@@ -132,91 +184,206 @@ class TimelineViewModel:
                     kind=track.kind,
                     index=track_index,
                     y=track_y,
-                    height=resolved_track_height,
+                    height=resolved.track_height,
                     locked=track.locked,
                     sync_locked=track.sync_locked,
                     muted=track.muted,
                     soloed=track.soloed,
                 )
             )
-            for item in track.items:
-                linked = linked_members.get(item.id)
+            for clip in track.items:
                 clips.append(
-                    ClipView(
-                        id=item.id,
+                    _clip_view(
+                        clip,
                         track_id=track.id,
                         track_index=track_index,
                         track_kind=track.kind,
-                        kind=_clip_kind(item),
-                        label=_clip_label(item),
-                        start=item.timeline_range.start,
-                        duration=item.timeline_range.duration,
-                        x=_time_to_pixels(
-                            item.timeline_range.start,
-                            resolved_pixels_per_second,
-                        ),
-                        y=track_y,
-                        width=_time_to_pixels(
-                            item.timeline_range.duration,
-                            resolved_pixels_per_second,
-                        ),
-                        height=resolved_track_height,
-                        color=_clip_color(item, track.kind),
-                        av_link_id=None if linked is None else linked[0],
-                        linked_partner_clip_id=(
-                            None if linked is None else linked[1]
-                        ),
-                        is_linked=linked is not None,
-                        muted=isinstance(item, MediaClip) and item.muted,
-                        asset_id=(
-                            item.asset_id
-                            if isinstance(item, MediaClip)
-                            else None
-                        ),
-                        stream_id=(
-                            item.stream_id
-                            if isinstance(item, MediaClip)
-                            else None
-                        ),
-                        source_start=(
-                            item.source_range.start
-                            if isinstance(item, MediaClip)
-                            else None
-                        ),
-                        source_duration=(
-                            item.source_range.duration
-                            if isinstance(item, MediaClip)
-                            else None
-                        ),
+                        track_y=track_y,
+                        parameters=resolved,
                     )
                 )
 
-        duration = timeline.duration
-        return cls(
+        return cls._assemble(
             timeline_id=timeline.id,
             timeline_name=timeline.name,
+            edit_rate=edit_rate,
+            duration=timeline.duration,
+            tracks=tracks,
+            clips=clips,
+            parameters=resolved,
+            main_media_track_id=main_media_track_id,
+        )
+
+    @classmethod
+    def _assemble(
+        cls,
+        *,
+        timeline_id: EntityId,
+        timeline_name: str,
+        edit_rate: FrameRate,
+        duration: Time,
+        tracks: list[TrackView],
+        clips: list[ClipView],
+        parameters: _ProjectionParameters,
+        main_media_track_id: EntityId | None,
+    ) -> TimelineViewModel:
+        return cls(
+            timeline_id=timeline_id,
+            timeline_name=timeline_name,
             edit_rate=edit_rate,
             duration=duration,
             tracks=tuple(tracks),
             clips=tuple(clips),
             ticks=_build_ticks(
                 duration=duration,
-                tick_interval=resolved_tick_interval,
-                pixels_per_second=resolved_pixels_per_second,
+                tick_interval=parameters.tick_interval,
+                pixels_per_second=parameters.pixels_per_second,
             ),
-            pixels_per_second=resolved_pixels_per_second,
-            track_height=resolved_track_height,
-            track_gap=resolved_track_gap,
-            ruler_height=resolved_ruler_height,
-            content_width=_time_to_pixels(duration, resolved_pixels_per_second),
+            pixels_per_second=parameters.pixels_per_second,
+            track_height=parameters.track_height,
+            track_gap=parameters.track_gap,
+            ruler_height=parameters.ruler_height,
+            content_width=_time_to_pixels(
+                duration, parameters.pixels_per_second
+            ),
             content_height=_content_height(
                 track_count=len(tracks),
-                track_height=resolved_track_height,
-                track_gap=resolved_track_gap,
-                ruler_height=resolved_ruler_height,
+                track_height=parameters.track_height,
+                track_gap=parameters.track_gap,
+                ruler_height=parameters.ruler_height,
             ),
-            main_video_track_id=main_video_track_id,
+            main_media_track_id=main_media_track_id,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectionParameters:
+    pixels_per_second: int
+    track_height: int
+    track_gap: int
+    ruler_height: int
+    tick_interval: Time
+
+    @classmethod
+    def resolve(
+        cls,
+        *,
+        pixels_per_second: int,
+        track_height: int,
+        track_gap: int,
+        ruler_height: int,
+        tick_interval: Time,
+    ) -> "_ProjectionParameters":
+        return cls(
+            pixels_per_second=_positive_int(
+                pixels_per_second, "pixels_per_second"
+            ),
+            track_height=_positive_int(track_height, "track_height"),
+            track_gap=_non_negative_int(track_gap, "track_gap"),
+            ruler_height=_non_negative_int(ruler_height, "ruler_height"),
+            tick_interval=_positive_time(tick_interval, "tick_interval"),
+        )
+
+
+def _clip_view(
+    clip: Clip,
+    *,
+    track_id: EntityId,
+    track_index: int,
+    track_kind: TrackKind,
+    track_y: Fraction,
+    parameters: _ProjectionParameters,
+) -> ClipView:
+    elements = tuple(_element_view(element) for element in clip.elements)
+    video_element = next(
+        (element for element in clip.elements if isinstance(element, VideoElement)),
+        None,
+    )
+    audio_element = next(
+        (element for element in clip.elements if isinstance(element, AudioElement)),
+        None,
+    )
+    # The per-card media source mapping remains the video element for visual
+    # sampling and falls back to the first media element for audio-only cards.
+    representative = video_element or audio_element
+    has_audio = audio_element is not None
+    return ClipView(
+        id=clip.id,
+        track_id=track_id,
+        track_index=track_index,
+        track_kind=track_kind,
+        kind=(
+            ClipKind.TEXT
+            if clip.is_subtitle_only
+            else ClipKind.MEDIA
+        ),
+        label=_clip_label(clip),
+        start=clip.timeline_range.start,
+        duration=clip.timeline_range.duration,
+        x=_time_to_pixels(clip.timeline_range.start, parameters.pixels_per_second),
+        y=track_y,
+        width=_time_to_pixels(
+            clip.timeline_range.duration, parameters.pixels_per_second
+        ),
+        height=parameters.track_height,
+        color=_clip_color(clip),
+        muted=has_audio and audio_element.muted,
+        asset_id=None if representative is None else representative.asset_id,
+        stream_id=None if representative is None else representative.stream_id,
+        source_start=(
+            None if representative is None else representative.source_range.start
+        ),
+        source_duration=(
+            None
+            if representative is None
+            else representative.source_range.duration
+        ),
+        elements=elements,
+        primary_element_id=clip.primary_element_id,
+        has_video=video_element is not None,
+        has_audio=has_audio,
+        audio_asset_id=(
+            None if audio_element is None else audio_element.asset_id
+        ),
+        audio_stream_id=(
+            None if audio_element is None else audio_element.stream_id
+        ),
+        audio_source_start=(
+            None if audio_element is None else audio_element.source_range.start
+        ),
+        audio_source_duration=(
+            None if audio_element is None else audio_element.source_range.duration
+        ),
+    )
+
+
+def _element_view(element) -> ClipElementView:
+    if isinstance(element, SubtitleElement):
+        return ClipElementView(
+            id=element.id,
+            kind=ElementKind.SUBTITLE,
+            asset_id=None,
+            stream_id=None,
+            source_start=None,
+            source_duration=None,
+            local_start=element.clip_range.start,
+            local_duration=element.clip_range.duration,
+        )
+    return ClipElementView(
+        id=element.id,
+        kind=(
+            ElementKind.VIDEO
+            if isinstance(element, VideoElement)
+            else ElementKind.AUDIO
+        ),
+        asset_id=element.asset_id,
+        stream_id=element.stream_id,
+        source_start=element.source_range.start,
+        source_duration=element.source_range.duration,
+        local_start=element.clip_range.start,
+        local_duration=element.clip_range.duration,
+        muted=isinstance(element, AudioElement) and element.muted,
+    )
 
 
 def _positive_int(value: int, name: str) -> int:
@@ -266,24 +433,19 @@ def _time_to_pixels(time: Time, pixels_per_second: int) -> Fraction:
     return time.to_fraction() * pixels_per_second
 
 
-def _clip_kind(item: MediaClip | TextClip) -> ClipKind:
-    if isinstance(item, MediaClip):
-        return ClipKind.MEDIA
-    return ClipKind.TEXT
+def _clip_label(clip: Clip) -> str:
+    if clip.name.strip():
+        return clip.name
+    for element in clip.elements:
+        if isinstance(element, SubtitleElement) and element.text.strip():
+            return element.text
+    return clip.id
 
 
-def _clip_label(item: MediaClip | TextClip) -> str:
-    if item.name.strip():
-        return item.name
-    if isinstance(item, TextClip) and item.text.strip():
-        return item.text
-    return item.id
-
-
-def _clip_color(item: MediaClip | TextClip, track_kind: TrackKind) -> str:
-    if isinstance(item, TextClip):
+def _clip_color(clip: Clip) -> str:
+    if clip.is_subtitle_only:
         return "#f59e0b"
-    if track_kind == TrackKind.AUDIO:
+    if not any(isinstance(element, VideoElement) for element in clip.elements):
         return "#10b981"
     return "#3b82f6"
 
@@ -316,6 +478,7 @@ def _format_time_label(time: Time) -> str:
 
 
 __all__ = [
+    "ClipElementView",
     "ClipKind",
     "ClipView",
     "TimeTick",

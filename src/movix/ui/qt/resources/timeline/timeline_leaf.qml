@@ -150,7 +150,7 @@ Item {
             { label: qsTr("Add Audio Track"), action: "add_audio_track", enabled: true },
             { label: qsTr("Delete Track"), action: "delete_track", enabled: true }
         ]
-        if (track.trackKind === "video") {
+        if (track.trackKind === "media") {
             if (track.isMainTrack === true) {
                 rows.push({
                     label: qsTr("Clear Main Track"),
@@ -165,7 +165,7 @@ Item {
                 })
             }
         }
-        if (track.trackKind === "audio") {
+        if (track.trackKind === "media") {
             rows.push({
                 label: track.muted
                     ? qsTr("Unmute Track")
@@ -180,47 +180,6 @@ Item {
                 action: "toggle_solo",
                 enabled: true
             })
-        }
-        if (track.companionAudioTracks) {
-            for (var i = 0; i < track.companionAudioTracks.length; i++) {
-                var cat = track.companionAudioTracks[i]
-                rows.push({
-                    label: cat.muted
-                        ? (qsTr("Unmute audio track") + " (" + cat.name + ")")
-                        : (qsTr("Mute audio track") + " (" + cat.name + ")"),
-                    action: "toggle_audio_mute:" + cat.visualKey,
-                    enabled: true
-                })
-                rows.push({
-                    label: cat.soloed
-                        ? (qsTr("Unsolo audio track") + " (" + cat.name + ")")
-                        : (qsTr("Solo audio track") + " (" + cat.name + ")"),
-                    action: "toggle_audio_solo:" + cat.visualKey,
-                    enabled: true
-                })
-                if (cat.soloFiltered === true) {
-                    rows.push({
-                        label: qsTr("Filtered by another track solo")
-                            + " (" + cat.name + ")",
-                        action: "companion_filtered:" + cat.visualKey,
-                        enabled: false
-                    })
-                }
-                rows.push({
-                    label: cat.locked
-                        ? (qsTr("Unlock audio track") + " (" + cat.name + ")")
-                        : (qsTr("Lock audio track") + " (" + cat.name + ")"),
-                    action: "toggle_audio_lock:" + cat.visualKey,
-                    enabled: true
-                })
-                rows.push({
-                    label: cat.syncLocked
-                        ? (qsTr("Disable audio track sync lock") + " (" + cat.name + ")")
-                        : (qsTr("Enable audio track sync lock") + " (" + cat.name + ")"),
-                    action: "toggle_audio_sync_lock:" + cat.visualKey,
-                    enabled: true
-                })
-            }
         }
         return rows
     }
@@ -527,8 +486,8 @@ Item {
             if (!samples) continue
             if (samples.sampleCount <= 0) continue
             var visual = root.cardVisuals[cardKey] || ({})
-            var twoSided = visual.primaryRole === "audio"
-                && visual.linked !== true
+            var twoSided = samples.layout !== undefined
+                && samples.layout === "full"
             var ready = 0
             var pending = 0
             var failed = 0
@@ -964,6 +923,13 @@ Item {
                     property bool primarySelected: root.selectionHas(cardKey, "primary")
                     property bool filmstripReady: filmstripSamples !== null
                         && filmstripSamples.hasReady === true
+                    // A card that owns a Video Element reserves the upper part
+                    // for the filmstrip and the fixed lower band for every
+                    // Audio Element; an audio-only card keeps the full height.
+                    readonly property real filmstripRegionHeight:
+                        card.visual.role === "video"
+                            ? Math.round(card.height * 0.65)
+                            : card.height
                     property string pointerEdge: pointerState === null
                         ? ""
                         : (pointerState.edge || "")
@@ -995,7 +961,10 @@ Item {
 
                     Item {
                         id: filmstripLayer
-                        anchors.fill: parent
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: card.filmstripRegionHeight
                         clip: true
                         visible: card.filmstripSamples !== null
                             && card.filmstripSamples.count() > 0
@@ -1047,16 +1016,15 @@ Item {
                         }
                     }
 
-                    // Real peaks only: a linked A/V card draws the
-                    // single-sided peak upward from the card's lower ~40%
-                    // baseline (filmstrip stays the full-card background),
-                    // ensuring >=20px peak height on standard 64px tracks,
-                    // while an independent Audio Clip draws the true two-sided
-                    // min/max envelope around the card midline. Both consume
-                    // the same stored min/max, so unlink/Undo never re-decodes
-                    // media. The baseline (linked silence line) sits inside the
-                    // clipped card and border overlay so a genuine zero peak
-                    // stays visible.
+                    // One card can own several Audio Elements. Each Element is
+                    // its own stable lane drawn inside the card's fixed
+                    // waveform region: an audio-only card uses the whole card,
+                    // a card that owns a Video Element uses the fixed lower
+                    // band below the filmstrip. Lanes stay part of the single
+                    // card and never become separate hit/selection owners. The
+                    // same stored min/max serves either the two-sided
+                    // (audio-only) or single-sided (video card) rule, so
+                    // Detach/Undo never re-decodes media.
                     Item {
                         id: waveformLayer
                         objectName: "timelineWaveformLayer"
@@ -1064,52 +1032,47 @@ Item {
                         clip: true
                         visible: card.waveformSamples !== null
                             && card.waveformSamples.count() > 0
-                        readonly property bool twoSided:
-                            card.visual.primaryRole === "audio"
-                            && card.visual.linked !== true
-                        readonly property real waveRegionHeight: twoSided
-                            ? card.height
-                            : (card.height <= 6
-                                ? Math.max(1, card.height - 2)
-                                : Math.max(
-                                    4,
-                                    Math.min(
-                                        card.height - 5,
-                                        card.height >= 56
-                                            ? Math.max(20, Math.round(card.height * 0.40))
-                                            : Math.round(card.height * 0.40)
-                                    )
-                                ))
-                        // Keep the linked silence baseline inside the 1-2px card
-                        // border overlay (z 50) so a genuine zero peak stays
-                        // visible instead of being clipped or overdrawn.
-                        readonly property real baselineY: twoSided
-                            ? waveRegionY + waveRegionHeight / 2
-                            : Math.max(1, card.height - 3)
-                        readonly property real waveRegionY: twoSided
+                        readonly property int laneCount: card.waveformSamples === null
+                            ? 1
+                            : Math.max(1, card.waveformSamples.laneCount)
+                        readonly property bool fullLayout: card.waveformSamples !== null
+                            && card.waveformSamples.layout === "full"
+                        readonly property bool compactMode: card.waveformSamples !== null
+                            && card.waveformSamples.mode === "compact"
+                        readonly property real waveRegionY: fullLayout
                             ? 0
-                            : Math.max(0, baselineY - waveRegionHeight)
+                            : card.filmstripRegionHeight
+                        readonly property real waveRegionHeight: fullLayout
+                            ? card.height
+                            : Math.max(1, card.height - card.filmstripRegionHeight)
+                        readonly property real laneHeight: waveRegionHeight
+                            / Math.max(1, laneCount)
+                        // Lane-0 compatibility aliases for the single-lane
+                        // diagnostic/projection tests; multi-lane consumers use
+                        // the per-sample lane geometry below.
+                        readonly property bool twoSided: fullLayout
+                        readonly property real baselineY: fullLayout
+                            ? waveRegionY + laneHeight / 2
+                            : waveRegionY + laneHeight - 2
+                        // Keep each lane's silence baseline inside the 1-2px
+                        // card border overlay (z 50) so a genuine zero peak
+                        // stays visible instead of being clipped or overdrawn.
 
-                        Rectangle {
-                            objectName: "timelineWaveformMidline"
-                            visible: waveformLayer.twoSided
-                            x: 0
-                            y: waveformLayer.baselineY
-                            width: parent.width
-                            height: 1
-                            color: root.themeColor("waveform")
-                            opacity: 0.5
-                        }
-
-                        Rectangle {
-                            objectName: "timelineWaveformBaseline"
-                            visible: !waveformLayer.twoSided
-                            x: 0
-                            y: waveformLayer.baselineY
-                            width: parent.width
-                            height: 1
-                            color: root.themeColor("waveform")
-                            opacity: 0.5
+                        Repeater {
+                            objectName: "timelineWaveformBaselines"
+                            model: waveformLayer.laneCount
+                            delegate: Rectangle {
+                                required property int index
+                                objectName: "timelineWaveformBaseline"
+                                x: 0
+                                width: waveformLayer.width
+                                height: 1
+                                y: waveformLayer.waveRegionY
+                                    + (index + 1) * waveformLayer.laneHeight
+                                        - (waveformLayer.fullLayout ? 1 : 2)
+                                color: root.themeColor("waveform")
+                                opacity: 0.5
+                            }
                         }
 
                         Repeater {
@@ -1122,8 +1085,19 @@ Item {
                                 required property real sampleWidth
                                 required property real sampleMin
                                 required property real sampleMax
+                                required property int sampleLaneIndex
+                                required property int sampleLaneCount
                                 required property int index
                                 objectName: "timelineWaveformSample"
+                                readonly property real laneTop:
+                                    waveformLayer.waveRegionY
+                                        + sampleLaneIndex * waveformLayer.laneHeight
+                                readonly property real laneBottom: laneTop
+                                    + waveformLayer.laneHeight
+                                readonly property real baselineY:
+                                    waveformLayer.fullLayout
+                                        ? laneTop + waveformLayer.laneHeight / 2
+                                        : laneBottom - 1
                                 property real peakAmplitude: Math.min(
                                     1.0,
                                     Math.max(
@@ -1137,15 +1111,18 @@ Item {
                                 property real highAmplitude: Math.max(
                                     -1.0, Math.min(1.0, sampleMax)
                                 )
+                                readonly property real halfHeight: Math.max(
+                                    1, waveformLayer.laneHeight / 2
+                                )
+                                readonly property real singleSidedMaxHeight:
+                                    Math.max(1, waveformLayer.laneHeight - 2)
                                 property real peakHeight: Math.max(
                                     1,
-                                    peakAmplitude
-                                        * waveformLayer.waveRegionHeight
+                                    peakAmplitude * singleSidedMaxHeight
                                 )
                                 property real twoSidedHeight: Math.max(
                                     1,
-                                    (highAmplitude - lowAmplitude)
-                                        * waveformLayer.waveRegionHeight / 2
+                                    (highAmplitude - lowAmplitude) * halfHeight
                                 )
                                 x: sampleX * card.cardScale
                                 // Ready cells overlap by one pixel so adjacent
@@ -1157,25 +1134,40 @@ Item {
                                     : Math.max(2, sampleWidth * card.cardScale - 2)
                                 height: sampleState !== "ready"
                                     ? 2
-                                    : (waveformLayer.twoSided
+                                    : (waveformLayer.fullLayout
                                         ? twoSidedHeight
                                         : peakHeight)
                                 y: sampleState !== "ready"
-                                    ? waveformLayer.baselineY - 1
-                                    : (waveformLayer.twoSided
-                                        ? waveformLayer.baselineY
-                                            - highAmplitude
-                                            * waveformLayer.waveRegionHeight / 2
-                                        : waveformLayer.baselineY - peakHeight)
+                                    ? baselineY - 1
+                                    : (waveformLayer.fullLayout
+                                        ? baselineY
+                                            - highAmplitude * halfHeight
+                                        : baselineY - peakHeight)
                                 color: sampleState === "failed"
                                     ? root.themeColor("error")
                                     : (sampleState === "ready"
                                         ? root.themeColor("waveform")
                                         : root.themeColor("text_secondary"))
                                 opacity: sampleState === "ready"
-                                    ? (waveformLayer.twoSided ? 0.9 : 0.85)
+                                    ? (waveformLayer.fullLayout ? 0.9 : 0.85)
                                     : (sampleState === "failed" ? 0.7 : 0.6)
                             }
+                        }
+
+                        Text {
+                            objectName: "timelineWaveformLaneCount"
+                            visible: waveformLayer.compactMode
+                            x: Math.max(4, waveformLayer.width - width - 4)
+                            y: Math.max(
+                                waveformLayer.waveRegionY,
+                                waveformLayer.waveRegionY
+                                    + waveformLayer.waveRegionHeight
+                                    - height - 1
+                            )
+                            text: qsTr("%1 audio").arg(waveformLayer.laneCount)
+                            color: root.themeColor("text_primary")
+                            font.pixelSize: 9
+                            elide: Text.ElideRight
                         }
                     }
 
@@ -1189,16 +1181,6 @@ Item {
                         styleColor: "#CC000000"
                         font.pixelSize: 11
                         elide: Text.ElideRight
-                    }
-
-                    Text {
-                        x: 8
-                        y: 21
-                        text: card.visual.linked ? qsTr("LINKED") : ""
-                        color: root.themeColor("warning")
-                        style: card.filmstripReady ? Text.Outline : Text.Normal
-                        styleColor: "#CC000000"
-                        font.pixelSize: 9
                     }
 
                     Text {
@@ -1340,9 +1322,7 @@ Item {
                         anchors.left: parent.left
                         anchors.bottom: parent.top
                         color: root.themeColor("text_primary")
-                        text: root.moveNewTrackVisual.trackKind === "audio"
-                            ? qsTr("New audio track")
-                            : qsTr("New video track")
+                        text: qsTr("New media track")
                     }
                 }
             }
@@ -1383,9 +1363,7 @@ Item {
                 readonly property string ghostNewTrackLabel:
                     root.placementVisual.emptyTimeline === true
                     ? qsTr("New track")
-                    : (root.placementVisual.trackKind === "audio"
-                        ? qsTr("New audio track")
-                        : qsTr("New video track"))
+                    : qsTr("New media track")
                 visible: placementGhost.ghostActive
                 x: (placementGhost.ghostActive === true
                     ? root.placementVisual.x
@@ -1454,19 +1432,6 @@ Item {
                     x: 8
                     y: placementGhost.ghostLinked ? 47 : 34
                     text: placementGhost.ghostNewTrackLabel
-                    color: root.themeColor("accent_violet")
-                    font.pixelSize: 9
-                }
-
-                Text {
-                    objectName: "timelinePlacementGhostNewCompanion"
-                    // The Video lane is a real existing Track, but a release
-                    // also creates the Audio companion Track, so the preview
-                    // must say so instead of promising only the Video clip.
-                    visible: root.placementVisual.companionNewTrack === true
-                    x: 8
-                    y: placementGhost.ghostLinked ? 47 : 34
-                    text: qsTr("New audio track")
                     color: root.themeColor("accent_violet")
                     font.pixelSize: 9
                 }
@@ -1597,14 +1562,9 @@ Item {
                                 objectName: "timelineTrackHeaderLabel-"
                                     + modelData.visualKey
                                 x: 8
-                                y: modelData.hasCompanionAudio ? 6 : 7
-                                width: modelData.hasCompanionAudio
-                                    ? 38
-                                    : Math.max(1, parent.width - 44)
-                                height: modelData.trackKind === "audio"
-                                    && !modelData.hasCompanionAudio
-                                    ? 18
-                                    : 20
+                                y: 7
+                                width: Math.max(1, parent.width - 44)
+                                height: 20
                                 text: root.localizedProjectionLabel(
                                     modelData.label
                                 )
@@ -1617,7 +1577,6 @@ Item {
                             Text {
                                 objectName: "timelineTrackHeaderKind-"
                                     + modelData.visualKey
-                                visible: !modelData.hasCompanionAudio
                                 x: 8
                                 y: parent.height - 24
                                 width: Math.max(
@@ -1638,8 +1597,7 @@ Item {
                             Text {
                                 objectName: "timelineTrackMuteIndicator-"
                                     + modelData.visualKey
-                                visible: modelData.trackKind === "audio"
-                                    && modelData.muted === true
+                                visible: modelData.muted === true
                                 x: 8
                                 y: 25
                                 width: 12
@@ -1656,8 +1614,7 @@ Item {
                             Text {
                                 objectName: "timelineTrackSoloIndicator-"
                                     + modelData.visualKey
-                                visible: modelData.trackKind === "audio"
-                                    && modelData.soloed === true
+                                visible: modelData.soloed === true
                                 x: 22
                                 y: 25
                                 width: 12
@@ -1674,8 +1631,7 @@ Item {
                             Text {
                                 objectName: "timelineTrackSoloFilteredIndicator-"
                                     + modelData.visualKey
-                                visible: modelData.trackKind === "audio"
-                                    && modelData.audioSoloFiltered === true
+                                visible: modelData.audioSoloFiltered === true
                                 x: 38
                                 y: 25
                                 width: Math.max(1, parent.width - 74)
@@ -1686,42 +1642,6 @@ Item {
                                 elide: Text.ElideRight
                                 verticalAlignment: Text.AlignVCenter
                                 Accessible.name: qsTr("Filtered by another track solo")
-                                Accessible.role: Accessible.StaticText
-                            }
-
-                            Text {
-                                objectName: "timelineTrackAudioMuteIndicator-"
-                                    + modelData.visualKey
-                                visible: modelData.hasCompanionAudio === true
-                                    && modelData.companionAudioMuted === true
-                                x: 25
-                                y: 35
-                                width: 10
-                                height: 20
-                                text: qsTr("M")
-                                color: root.themeColor("error")
-                                font.pixelSize: 10
-                                font.bold: true
-                                verticalAlignment: Text.AlignVCenter
-                                Accessible.name: qsTr("Companion audio track muted")
-                                Accessible.role: Accessible.StaticText
-                            }
-
-                            Text {
-                                objectName: "timelineTrackAudioSoloIndicator-"
-                                    + modelData.visualKey
-                                visible: modelData.hasCompanionAudio === true
-                                    && modelData.companionAudioSoloed === true
-                                x: 36
-                                y: 35
-                                width: 10
-                                height: 20
-                                text: qsTr("S")
-                                color: root.themeColor("success")
-                                font.pixelSize: 10
-                                font.bold: true
-                                verticalAlignment: Text.AlignVCenter
-                                Accessible.name: qsTr("Companion audio track soloed")
                                 Accessible.role: Accessible.StaticText
                             }
 
@@ -1816,10 +1736,10 @@ Item {
                                     syncLockActive
                                     ? qsTr("Sync Lock: Enabled (Insert/ripple not yet supported)")
                                     : qsTr("Sync Lock: Disabled (Insert/ripple not yet supported)")
-                                x: modelData.hasCompanionAudio ? 48 : parent.width - 56
-                                y: modelData.hasCompanionAudio ? 6 : parent.height - 26
-                                width: modelData.hasCompanionAudio ? 20 : 22
-                                height: modelData.hasCompanionAudio ? 20 : 22
+                                x: parent.width - 56
+                                y: parent.height - 26
+                                width: 22
+                                height: 22
                                 radius: 2
                                 color: trackSyncLockMouse.containsMouse
                                     ? root.themeColor("hover_overlay")
@@ -1839,7 +1759,7 @@ Item {
                                         : root.themeColor("text_secondary")
                                     opacity: trackHeader.modelData.syncLocked
                                         ? 1 : 0.6
-                                    font.pixelSize: modelData.hasCompanionAudio ? 13 : 14
+                                    font.pixelSize: 14
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
@@ -1872,10 +1792,10 @@ Item {
                                     lockActive
                                     ? qsTr("Track Lock: Locked")
                                     : qsTr("Track Lock: Unlocked")
-                                x: modelData.hasCompanionAudio ? 72 : parent.width - 30
-                                y: modelData.hasCompanionAudio ? 6 : parent.height - 26
-                                width: modelData.hasCompanionAudio ? 20 : 22
-                                height: modelData.hasCompanionAudio ? 20 : 22
+                                x: parent.width - 30
+                                y: parent.height - 26
+                                width: 22
+                                height: 22
                                 radius: 2
                                 color: trackLockMouse.containsMouse
                                     ? root.themeColor("hover_overlay")
@@ -1897,7 +1817,7 @@ Item {
                                         : root.themeColor("text_secondary")
                                     opacity: trackHeader.modelData.locked
                                         ? 1 : 0.6
-                                    font.pixelSize: modelData.hasCompanionAudio ? 11 : 12
+                                    font.pixelSize: 12
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
@@ -1916,203 +1836,14 @@ Item {
                                 }
                             }
 
-                            Text {
-                                id: trackAudioLabel
-                                objectName: "timelineTrackAudioHeaderLabel-"
-                                    + modelData.visualKey
-                                visible: modelData.hasCompanionAudio === true
-                                x: 8
-                                y: 35
-                                width: 16
-                                height: 20
-                                text: modelData.companionAudioLabel || ""
-                                color: root.themeColor("text_secondary")
-                                font.pixelSize: 10
-                                elide: Text.ElideRight
-                                verticalAlignment: Text.AlignVCenter
-                            }
-
-                            Rectangle {
-                                id: trackAudioSyncLockButton
-                                objectName: "timelineTrackAudioSyncLock-"
-                                    + trackHeader.modelData.visualKey
-                                visible: trackHeader.modelData.hasCompanionAudio === true
-                                property bool syncLockActive:
-                                    trackHeader.modelData.companionAudioSyncLocked === true
-                                property string accessibleName:
-                                    syncLockActive
-                                    ? qsTr("Disable audio track sync lock")
-                                    : qsTr("Enable audio track sync lock")
-                                property string tooltipText:
-                                    syncLockActive
-                                    ? qsTr("Audio Sync Lock: Enabled (Insert/ripple not yet supported)")
-                                    : qsTr("Audio Sync Lock: Disabled (Insert/ripple not yet supported)")
-                                x: 48
-                                y: 35
-                                width: 20
-                                height: 20
-                                radius: 2
-                                color: trackAudioSyncLockMouse.containsMouse
-                                    ? root.themeColor("hover_overlay")
-                                    : "transparent"
-                                border.width: trackHeader.modelData.companionAudioSyncLocked
-                                    ? 0 : 1
-                                border.color: root.themeColor("text_secondary")
-                                Accessible.name: trackAudioSyncLockButton.accessibleName
-                                Accessible.role: Accessible.Button
-                                Accessible.checked: trackHeader.modelData.companionAudioSyncLocked === true
-
-                                Text {
-                                    anchors.fill: parent
-                                    text: "\u21BB"
-                                    color: trackHeader.modelData.companionAudioSyncLocked
-                                        ? root.themeColor("success")
-                                        : root.themeColor("text_secondary")
-                                    opacity: trackHeader.modelData.companionAudioSyncLocked
-                                        ? 1 : 0.6
-                                    font.pixelSize: 13
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-
-                                MouseArea {
-                                    id: trackAudioSyncLockMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onEntered: root.showTooltip(parent, parent.tooltipText)
-                                    onExited: root.hideTooltip()
-                                    onClicked: root.requestTrackHeaderAction(
-                                        trackHeader.modelData.visualKey,
-                                        "toggle_audio_sync_lock"
-                                    )
-                                }
-                            }
-
-                            Rectangle {
-                                id: trackAudioLockButton
-                                objectName: "timelineTrackAudioLock-"
-                                    + trackHeader.modelData.visualKey
-                                visible: trackHeader.modelData.hasCompanionAudio === true
-                                property bool lockActive:
-                                    trackHeader.modelData.companionAudioLocked === true
-                                property string accessibleName:
-                                    lockActive
-                                    ? qsTr("Unlock audio track")
-                                    : qsTr("Lock audio track")
-                                property string tooltipText:
-                                    lockActive
-                                    ? qsTr("Audio Track Lock: Locked")
-                                    : qsTr("Audio Track Lock: Unlocked")
-                                x: 72
-                                y: 35
-                                width: 20
-                                height: 20
-                                radius: 2
-                                color: trackAudioLockMouse.containsMouse
-                                    ? root.themeColor("hover_overlay")
-                                    : "transparent"
-                                border.width: trackHeader.modelData.companionAudioLocked
-                                    ? 1 : 0
-                                border.color: root.themeColor("text_secondary")
-                                Accessible.name: trackAudioLockButton.accessibleName
-                                Accessible.role: Accessible.Button
-                                Accessible.checked: trackHeader.modelData.companionAudioLocked === true
-
-                                Text {
-                                    anchors.fill: parent
-                                    text: trackHeader.modelData.companionAudioLocked
-                                        ? "\uD83D\uDD12"
-                                        : "\uD83D\uDD13"
-                                    color: trackHeader.modelData.companionAudioLocked
-                                        ? root.themeColor("accent_violet")
-                                        : root.themeColor("text_secondary")
-                                    opacity: trackHeader.modelData.companionAudioLocked
-                                        ? 1 : 0.6
-                                    font.pixelSize: 11
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-
-                                MouseArea {
-                                    id: trackAudioLockMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onEntered: root.showTooltip(parent, parent.tooltipText)
-                                    onExited: root.hideTooltip()
-                                    onClicked: root.requestTrackHeaderAction(
-                                        trackHeader.modelData.visualKey,
-                                        "toggle_audio_lock"
-                                    )
-                                }
-                            }
-
-                            Rectangle {
-                                id: trackAudioSummaryButton
-                                objectName: "timelineTrackAudioSummary-"
-                                    + trackHeader.modelData.visualKey
-                                visible: trackHeader.modelData.hasCompanionAudio === true
-                                    && (trackHeader.modelData.companionAudioTracks || []).length > 1
-                                property int extraCount: Math.max(
-                                    0,
-                                    (trackHeader.modelData.companionAudioTracks || []).length - 1
-                                )
-                                property string tooltipText: qsTr("More companion audio tracks (%1 total). Open track menu to manage all.").arg(
-                                    (trackHeader.modelData.companionAudioTracks || []).length
-                                )
-                                x: 96
-                                y: 35
-                                width: 26
-                                height: 20
-                                radius: 2
-                                color: trackAudioSummaryMouse.containsMouse
-                                    ? root.themeColor("hover_overlay")
-                                    : "transparent"
-                                border.width: 1
-                                border.color: root.themeColor("text_secondary")
-                                Accessible.name: qsTr("More companion audio tracks")
-                                Accessible.role: Accessible.Button
-
-                                Text {
-                                    anchors.fill: parent
-                                    text: "+" + trackAudioSummaryButton.extraCount
-                                    color: root.themeColor("text_secondary")
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-
-                                MouseArea {
-                                    id: trackAudioSummaryMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onEntered: root.showTooltip(parent, parent.tooltipText)
-                                    onExited: root.hideTooltip()
-                                    onClicked: {
-                                        var point = trackHeader.mapToItem(
-                                            root,
-                                            0,
-                                            trackHeader.height
-                                        )
-                                        root.openTrackActionMenu(
-                                            trackHeader.modelData,
-                                            point.y
-                                        )
-                                    }
-                                }
-                            }
-
                             Item {
                                 id: trackActionsButton
                                 objectName: "timelineTrackActions-"
                                     + trackHeader.modelData.visualKey
                                 x: parent.width - width - 4
-                                y: modelData.hasCompanionAudio ? 6 : 4
-                                width: modelData.hasCompanionAudio ? 24 : 28
-                                height: modelData.hasCompanionAudio ? 24 : 28
+                                y: 4
+                                width: 28
+                                height: 28
                                 Accessible.name: qsTr("Track actions")
                                 Accessible.role: Accessible.Button
 

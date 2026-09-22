@@ -1,47 +1,25 @@
-"""Public API for the native Movix Project model."""
+"""Public API for the native Movix Project model.
 
-from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
-from ._project_json_v04 import (
-    PROJECT_JSON_V04_SCHEMA as PROJECT_JSON_SCHEMA,
-    target_project_from_v04_bytes,
-    target_project_from_v04_dict,
-    target_project_to_v04_bytes,
-    target_project_to_v04_dict,
+The sole production model is the composite
+``Timeline -> Track -> Clip -> Element`` aggregate. ``Project``, ``Sequence``,
+``Timeline``, ``Track``, ``Clip`` and the Element types below are the only
+public graph types; there is no second v0.4 model, reader, writer or alias.
+"""
+
+from ._clip import (
+    AudioElement,
+    Clip,
+    ClipElement,
+    MediaElement,
+    SubtitleElement,
+    VideoElement,
+    absolute_element_range,
+    validate_clip_media_bindings,
 )
-from ._project_semantic_snapshot import (
-    ProjectSemanticSnapshot,
-    create_project_semantic_snapshot,
-)
-from ._sequence_marker import MarkerColor, SequenceMarker
-from ._sequence_program import ProgramCanvas, ProgramSettings, Sequence
-from ._target_project import Project
-from ._target_timeline import Timeline, TimelineEditor
-from ._types import EntityId, JSONValue, Metadata, SecondsValue
-from .editor import (
-    ClipMove,
-    LinkedAVClips,
-    LinkedAVSplitIds,
-    LinkedAVSplitResult,
-    RippleTrimLinkedAVResult,
-    RippleTrimResult,
-    RollTrimLinkedAVResult,
-    RollTrimResult,
-    SlideLinkedAVResult,
-    SlideResult,
-    SlipLinkedAVResult,
-    SlipResult,
-    SplitResult,
-)
-from .enums import ConformPolicy, StreamKind, TrackKind, VideoFrameRateMode
-from .errors import CoreError, ErrorCode
-from .media_time import (
-    ResolvedVideoContent,
-    ResolvedVideoGap,
-    ResolvedVideoLayer,
-    ResolvedVideoOutsideTimeline,
-    VideoTimeResolution,
-    resolve_clip_video_sample,
-    resolve_video_at,
+from ._detach import (
+    DetachResult,
+    OriginalIdOwner,
+    detach_clip_elements,
 )
 from ._expected_media_baseline import (
     ExpectedMediaBaseline,
@@ -57,89 +35,103 @@ from ._media_target import (
     MediaPathFlavor,
     SemanticMediaTarget,
 )
+from ._placement import PlacementComponent, assemble_clip
+from ._project import Project, Sequence
+from ._project_codec import PROJECT_JSON_V05_SCHEMA as PROJECT_JSON_SCHEMA
+from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
+from ._project_snapshot import (
+    ProjectSemanticSnapshot,
+    create_project_semantic_snapshot,
+)
+from ._sampling import (
+    ResolvedElementSample,
+    resolve_element_audio_sample,
+    resolve_element_video_sample,
+)
+from ._sequence_marker import MarkerColor, SequenceMarker
+from ._sequence_program import ProgramCanvas, ProgramSettings
+from ._timeline import Timeline, Track
+from ._timeline_editor import (
+    DetachPlacement,
+    DetachTrackResult,
+    TimelineEditor,
+    crossing_insert_track_ids,
+    participating_track_ids,
+)
+from ._types import EntityId, JSONValue, Metadata, SecondsValue
+from .enums import ConformPolicy, ElementKind, StreamKind, TrackKind, VideoFrameRateMode
+from .errors import CoreError, ErrorCode
 from .models import (
-    AVClipLink,
     Asset,
     AssetStream,
     AudioStream,
     ContainerStreamBinding,
-    MediaClip,
-    TextClip,
-    TimelineItem,
-    Track,
     VideoDisplayTransform,
     VideoStream,
 )
 from .time import FrameRate, Time, TimeRange
 
 __all__ = [
-    "AVClipLink",
     "Asset",
     "AssetStream",
+    "AudioElement",
     "AudioStream",
+    "Clip",
+    "ClipElement",
     "ConformPolicy",
     "ContainerStreamBinding",
-    "ClipMove",
     "CoreError",
+    "DetachPlacement",
+    "DetachResult",
+    "DetachTrackResult",
+    "ElementKind",
     "EntityId",
     "ErrorCode",
+    "ExpectedMediaBaseline",
     "FrameRate",
     "JSONValue",
-    "LinkedAVClips",
-    "LinkedAVSplitIds",
-    "LinkedAVSplitResult",
     "LocalSemanticMediaTarget",
     "MarkerColor",
+    "MediaElement",
     "MediaLocatorCodecError",
     "MediaPathFlavor",
-    "MediaClip",
     "Metadata",
+    "OriginalIdOwner",
+    "PROJECT_JSON_SCHEMA",
     "PhysicalStreamSignature",
-    "RippleTrimLinkedAVResult",
-    "RippleTrimResult",
-    "RollTrimLinkedAVResult",
-    "RollTrimResult",
-    "SlideLinkedAVResult",
-    "SlideResult",
-    "SlipLinkedAVResult",
-    "SlipResult",
+    "PlacementComponent",
     "ProgramCanvas",
     "ProgramSettings",
     "Project",
     "ProjectDocumentContext",
     "ProjectFormatError",
     "ProjectFormatErrorCode",
-    "PROJECT_JSON_SCHEMA",
     "ProjectSemanticSnapshot",
-    "ResolvedVideoContent",
-    "ResolvedVideoGap",
-    "ResolvedVideoLayer",
-    "ResolvedVideoOutsideTimeline",
+    "ResolvedElementSample",
     "SecondsValue",
     "SemanticMediaTarget",
     "Sequence",
     "SequenceMarker",
-    "SplitResult",
     "StreamKind",
-    "TextClip",
+    "SubtitleElement",
     "Time",
+    "TimeRange",
     "Timeline",
     "TimelineEditor",
-    "TimelineItem",
-    "TimeRange",
     "Track",
     "TrackKind",
     "VideoDisplayTransform",
+    "VideoElement",
     "VideoFrameRateMode",
     "VideoStream",
-    "VideoTimeResolution",
+    "absolute_element_range",
+    "assemble_clip",
     "create_project_semantic_snapshot",
+    "crossing_insert_track_ids",
     "decode_local_media_locator",
-    "ExpectedMediaBaseline",
-    "resolve_clip_video_sample",
-    "resolve_video_at",
-    "target_project_from_v04_bytes",
-    "target_project_from_v04_dict",
-    "target_project_to_v04_bytes",
-    "target_project_to_v04_dict",
+    "detach_clip_elements",
+    "participating_track_ids",
+    "resolve_element_audio_sample",
+    "resolve_element_video_sample",
+    "validate_clip_media_bindings",
 ]

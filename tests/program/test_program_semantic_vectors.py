@@ -11,20 +11,19 @@ from typing import Any
 import pytest
 
 from movix.core import (
-    AVClipLink,
     CoreError,
     MediaPathFlavor,
-    MediaClip,
-    Project,
     ProjectDocumentContext,
-    ProjectSemanticSnapshot,
-    TextClip,
     Time,
-    Timeline,
-    Track,
+    TimeRange,
     TrackKind,
+)
+from movix.core._clip import Clip
+from movix.core import Project
+from movix.core._project_codec import project_from_dict
+from movix.core._project_snapshot import (
+    ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
-    target_project_from_v04_dict,
 )
 from movix.program import (
     ProgramCapabilityKind,
@@ -101,7 +100,7 @@ EXPECTED_PSE_MODE_MATRIX = {
 }
 
 
-class _ForwardTextClip(TextClip):
+class _ForwardClip(Clip):
     __slots__ = ()
 
 
@@ -113,8 +112,7 @@ def _future_track_kind() -> TrackKind:
     member._value_ = "future_track_kind"  # type: ignore[attr-defined]
     assert type(member) is TrackKind
     assert all(member is not known for known in (
-        TrackKind.VIDEO,
-        TrackKind.AUDIO,
+        TrackKind.MEDIA,
         TrackKind.SUBTITLE,
     ))
     return member
@@ -125,7 +123,7 @@ def _load_vector_documents() -> tuple[tuple[Path, dict[str, Any]], ...]:
     for path in sorted(VECTOR_ROOT.glob("*.json")):
         document = json.loads(path.read_text(encoding="utf-8"))
         assert document["vector_schema"] == VECTOR_SCHEMA
-        assert document["project"]["schema"] == "movix.project.v0.4"
+        assert document["project"]["schema"] == "movix.project.v0.5"
         assert isinstance(document["cases"], list) and document["cases"]
         for case in document["cases"]:
             assert isinstance(case.get("pse_ids"), list) and case["pse_ids"]
@@ -193,7 +191,7 @@ def _project_from_case(
     project_value = deepcopy(document["project"])
     if case.get("input_variant") == "reverse_metadata_keys":
         project_value = _reverse_metadata_keys(project_value)
-    return target_project_from_v04_dict(
+    return project_from_dict(
         project_value,
         source_context=VECTOR_SOURCE_CONTEXT,
     )
@@ -229,12 +227,18 @@ def _make_correlation(
     return ProgramInputCorrelation(**values)  # type: ignore[arg-type]
 
 
-def _first_media_clip(project: Project) -> MediaClip:
+def _first_media_element(project: Project):
+    for track in project.timeline.tracks:
+        for item in track.items:
+            for element in item.elements:
+                if hasattr(element, "stream_id"):
+                    return element
+    raise AssertionError("vector project has no media Element")
+
+
+def _first_clip(project: Project) -> Clip:
     return next(
-        item
-        for track in project.timeline.tracks
-        for item in track.items
-        if isinstance(item, MediaClip)
+        item for track in project.timeline.tracks for item in track.items
     )
 
 
@@ -245,11 +249,15 @@ def _apply_post_correlation_variant(
     if variant in (None, "reverse_metadata_keys"):
         return
     if variant == "core_corruption_missing_stream":
-        object.__setattr__(_first_media_clip(project), "stream_id", "missing-stream")
+        object.__setattr__(
+            _first_media_element(project), "stream_id", "missing-stream"
+        )
         return
     if variant == "core_corruption_broken_link":
-        link = project.timeline.av_clip_links[0]
-        object.__setattr__(link, "audio_clip_id", "missing-audio-clip")
+        # The composite model has no Clip link; an unknown element reference is
+        # the equivalent invalid aggregate that Core validation must reject.
+        clip = _first_clip(project)
+        object.__setattr__(clip, "primary_element_id", "missing-element")
         return
     if variant == "forward_unknown_object":
         current = project.timeline
@@ -258,36 +266,43 @@ def _apply_post_correlation_variant(
         for track in current.tracks:
             items = []
             for item in track.items:
-                if isinstance(item, TextClip) and not replaced:
-                    items.append(
-                        _ForwardTextClip(
-                            id=item.id,
-                            name=item.name,
-                            text=item.text,
-                            timeline_range=item.timeline_range,
-                            metadata=item.metadata,
+                if not replaced:
+                    forwarded = object.__new__(_ForwardClip)
+                    for name in (
+                        "id",
+                        "name",
+                        "timeline_range",
+                        "elements",
+                        "primary_element_id",
+                        "_metadata",
+                    ):
+                        object.__setattr__(
+                            forwarded, name, getattr(item, name)
                         )
-                    )
+                    items.append(forwarded)
                     replaced = True
                 else:
                     items.append(item)
             replacement_tracks.append(
-                Track(
-                    id=track.id,
-                    name=track.name,
-                    kind=track.kind,
-                    items=tuple(items),
-                    metadata=track.metadata,
+                type(track)(
+                    track.id,
+                    track.name,
+                    track.kind,
+                    tuple(items),
+                    track.metadata,
+                    locked=track.locked,
+                    sync_locked=track.sync_locked,
+                    muted=track.muted,
+                    soloed=track.soloed,
                 )
             )
         assert replaced
         project._replace_timeline(
-            Timeline(
-                id=current.id,
-                name=current.name,
-                tracks=tuple(replacement_tracks),
-                metadata=current.metadata,
-                av_clip_links=current.av_clip_links,
+            type(current)(
+                current.id,
+                current.name,
+                tuple(replacement_tracks),
+                current.metadata,
             )
         )
         return
@@ -339,8 +354,8 @@ def _project_state(project: Project) -> tuple[object, ...]:
         ),
         (
             "core_corruption_broken_link",
-            "audio_clip_id",
-            "oracle-mutated-audio-clip",
+            "primary_element_id",
+            "oracle-mutated-element",
         ),
     ),
 )
@@ -357,9 +372,9 @@ def test_project_state_oracle_detects_nested_in_place_mutation(
     project = _project_from_case(document, case)
     before = _project_state(deepcopy(project))
     target = (
-        _first_media_clip(project)
+        _first_media_element(project)
         if variant == "core_corruption_missing_stream"
-        else project.timeline.av_clip_links[0]
+        else _first_clip(project)
     )
 
     object.__setattr__(target, attribute, value)
@@ -448,7 +463,7 @@ def _assert_case_controls(
     executed_pse_modes: set[str] = set()
 
     for additional in case.get("additional_evaluations", ()):
-        additional_project = target_project_from_v04_dict(
+        additional_project = project_from_dict(
             deepcopy(additional["project"]),
             source_context=VECTOR_SOURCE_CONTEXT,
         )
@@ -533,19 +548,24 @@ def _assert_case_controls(
     if assertion == "frozen_export_correlation":
         current = deepcopy(project)
         editor = current.edit_timeline(current.timeline.id)
-        video_track = next(
-            track for track in current.timeline.tracks if track.kind is TrackKind.VIDEO
+        media_track = next(
+            track for track in current.timeline.tracks if track.kind is TrackKind.MEDIA
         )
-        existing = _first_media_clip(current)
-        editor.insert_media_clip(
-            track_id=video_track.id,
-            asset_id=existing.asset_id,
-            stream_id=existing.stream_id,
-            at=current.timeline.duration,
-            source_range=existing.source_range,
-            conform=existing.conform,
-            clip_id="current-project-new-clip",
+        existing = _first_clip(current)
+        new_element = deepcopy(existing.elements[0])
+        object.__setattr__(new_element, "id", "current-project-new-element")
+        new_clip = type(existing)(
+            id="current-project-new-clip",
+            name=existing.name,
+            timeline_range=TimeRange(
+                current.timeline.duration,
+                existing.timeline_range.duration,
+            ),
+            elements=(new_element,),
+            primary_element_id="current-project-new-element",
+            metadata=existing.metadata,
         )
+        editor.insert_clip(media_track.id, new_clip)
         current_correlation = replace(
             correlation,
             project_revision=correlation.project_revision + 1,
@@ -716,7 +736,7 @@ def test_vector_expected_values_are_complete_ordered_and_float_free() -> None:
             assert "pse_ids" not in case["expected"]
             for additional in case.get("additional_evaluations", ()):
                 assert set(additional) == {"name", "project", "expected"}
-                assert additional["project"]["schema"] == "movix.project.v0.4"
+                assert additional["project"]["schema"] == "movix.project.v0.5"
                 assert "pse_ids" not in additional["project"]
                 assert "pse_ids" not in additional["expected"]
         project_text = json.dumps(document["project"], ensure_ascii=False)

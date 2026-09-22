@@ -30,7 +30,7 @@ def _instant(result: object) -> ProgramInstantSemantics:
 def test_instant_matrix_uses_empty_contributions_for_gap_and_terminal_states() -> None:
     project = make_project()
     add_asset(project, asset_id="video", video_id="stream")
-    add_track(project, "v1", TrackKind.VIDEO)
+    add_track(project, "v1", TrackKind.MEDIA)
     insert_video(
         project,
         track_id="v1",
@@ -62,7 +62,7 @@ def test_instant_matrix_uses_empty_contributions_for_gap_and_terminal_states() -
 def test_instant_audio_uses_exact_query_time_and_audio_only_content() -> None:
     project = make_project(edit_rate=FrameRate(24, 1))
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",

@@ -19,9 +19,11 @@ from movix.app import (
     WorkspaceCommandInvocation,
     WorkspaceCommandRouter,
 )
+from movix.app.placement import PlacementRequest
 from movix.core import (
     AudioStream,
     ContainerStreamBinding,
+    ElementKind,
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
@@ -34,8 +36,9 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core._placement import PlacementComponent
+from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
 
 
@@ -49,7 +52,7 @@ def _open_project(router: WorkspaceCommandRouter, project: Project, path: Path) 
         flavor,
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     before = router.snapshot()
     initial = router.dispatch(
         WorkspaceCommandInvocation(
@@ -79,8 +82,8 @@ def _make_project(name: str = "Overwrite App Project") -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
 
     project.add_asset(
         asset_id="asset-1",
@@ -109,6 +112,37 @@ def _make_project(name: str = "Overwrite App Project") -> Project:
     return project
 
 
+def _request(source: TimeRange, *, clip_id="clip-overwrite", track_id="track-v1", audio=True):
+    components = [
+        PlacementComponent(
+            f"{clip_id}-v",
+            "asset-1",
+            "video-0",
+            ElementKind.VIDEO,
+            source,
+            stream_duration=Time.seconds(30),
+        )
+    ]
+    if audio:
+        components.append(
+            PlacementComponent(
+                f"{clip_id}-a",
+                "asset-1",
+                "audio-0",
+                ElementKind.AUDIO,
+                source,
+                stream_duration=Time.seconds(30),
+            )
+        )
+    return PlacementRequest(
+        clip_id=clip_id,
+        name=clip_id,
+        track_id=track_id,
+        components=tuple(components),
+        primary_element_id=f"{clip_id}-v",
+    )
+
+
 def test_router_dispatch_overwrite_success(tmp_path: Path) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
@@ -119,13 +153,8 @@ def test_router_dispatch_overwrite_success(tmp_path: Path) -> None:
     assert target is not None
 
     payload = OverwriteCommandPayload(
-        asset_id="asset-1",
-        source_range=TimeRange(Time.seconds(2), Time.seconds(5)),
         record_time=Time.seconds(4),
-        video_track_id="track-v1",
-        video_stream_id="video-0",
-        audio_track_id="track-a1",
-        audio_stream_id="audio-0",
+        request=_request(TimeRange(Time.seconds(2), Time.seconds(5))),
     )
 
     result = router.dispatch(
@@ -147,40 +176,26 @@ def test_router_dispatch_overwrite_success(tmp_path: Path) -> None:
         session_id=target.session_id,
     )
     timeline = session.observe().project.timeline
-    assert timeline.get_track("track-v1").items[0].timeline_range == (
-        TimeRange(Time.seconds(4), Time.seconds(5))
+    overwritten = timeline.get_clip("clip-overwrite")
+    assert overwritten.timeline_range == TimeRange(
+        Time.seconds(4), Time.seconds(5)
     )
-    assert timeline.get_track("track-a1").items[0].timeline_range == (
-        TimeRange(Time.seconds(4), Time.seconds(5))
-    )
-    assert len(timeline.av_clip_links) == 1
+    assert len(overwritten.video_elements) == 1
+    assert len(overwritten.audio_elements) == 1
     assert timeline.duration == Time.seconds(9)
 
 
 def test_overwrite_command_payload_validation() -> None:
-    with pytest.raises(ValueError, match="at least one"):
+    with pytest.raises(TypeError, match="request must be a PlacementRequest"):
         OverwriteCommandPayload(
-            asset_id="asset-1",
-            source_range=TimeRange(Time.zero(), Time.seconds(5)),
             record_time=Time.zero(),
-        )
-
-    with pytest.raises(ValueError, match="video_track_id and video_stream_id"):
-        OverwriteCommandPayload(
-            asset_id="asset-1",
-            source_range=TimeRange(Time.zero(), Time.seconds(5)),
-            record_time=Time.zero(),
-            video_track_id="track-v1",
-            video_stream_id=None,
+            request=object(),  # type: ignore[arg-type]
         )
 
     with pytest.raises(TypeError, match="record_time must be a Time"):
         OverwriteCommandPayload(
-            asset_id="asset-1",
-            source_range=TimeRange(Time.zero(), Time.seconds(5)),
             record_time="0",  # type: ignore[arg-type]
-            video_track_id="track-v1",
-            video_stream_id="video-0",
+            request=_request(TimeRange(Time.zero(), Time.seconds(5))),
         )
 
 
@@ -205,11 +220,11 @@ def test_overwrite_multi_tab_isolation(tmp_path: Path) -> None:
     assert target_a is not None and target_a.tab_id == tab_a_id
 
     payload = OverwriteCommandPayload(
-        asset_id="asset-1",
-        source_range=TimeRange(Time.zero(), Time.seconds(4)),
         record_time=Time.zero(),
-        video_track_id="track-v1",
-        video_stream_id="video-0",
+        request=_request(
+            TimeRange(Time.zero(), Time.seconds(4)),
+            audio=False,
+        ),
     )
     result = router.dispatch(
         WorkspaceCommandInvocation(
@@ -241,8 +256,5 @@ def test_overwrite_coordinator_requires_record_time() -> None:
     coordinator = TimelineEditCoordinator(project_session=session)
     with pytest.raises(TypeError):
         coordinator.overwrite(  # type: ignore[call-arg]
-            asset_id="asset-1",
-            source_range=TimeRange(Time.zero(), Time.seconds(4)),
-            video_track_id="track-v1",
-            video_stream_id="video-0",
+            request=_request(TimeRange(Time.zero(), Time.seconds(4))),
         )

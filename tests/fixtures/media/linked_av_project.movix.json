@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.4",
+  "schema": "movix.project.v0.5",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -130,7 +130,7 @@
       }
     },
     "markers": [],
-    "main_video_track_id": null
+    "main_media_track_id": null
   },
   "timeline": {
     "id": "timeline-main",
@@ -140,7 +140,7 @@
       {
         "id": "track-v1",
         "name": "V1",
-        "kind": "video",
+        "kind": "media",
         "locked": false,
         "sync_locked": true,
         "muted": false,
@@ -148,21 +148,10 @@
         "metadata": {},
         "items": [
           {
-            "type": "media",
+            "type": "clip",
             "id": "clip-video-1",
-            "name": "Bound multistream A/V",
-            "asset_id": "asset-main",
-            "stream_id": "video-stream-2",
-            "source_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 1,
-                "timescale": 25
-              }
-            },
+            "name": "clip-video-1",
+            "primary_element_id": "clip-video-1-element-v",
             "timeline_range": {
               "start": {
                 "value": 0,
@@ -173,26 +162,70 @@
                 "timescale": 25
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-video-1-element-v",
+                "asset_id": "asset-main",
+                "stream_id": "video-stream-2",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 1,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 1,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              },
+              {
+                "kind": "audio",
+                "id": "clip-video-1-element-a",
+                "asset_id": "asset-main",
+                "stream_id": "audio-stream-3",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 1,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 1,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none",
+                "muted": false
+              }
+            ],
             "metadata": {}
           },
           {
-            "type": "media",
+            "type": "clip",
             "id": "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
-            "name": "Bound multistream A/V",
-            "asset_id": "asset-main",
-            "stream_id": "video-stream-2",
-            "source_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 3,
-                "timescale": 25
-              }
-            },
+            "name": "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
+            "primary_element_id": "8b8cda5a-0d4a-4416-9b26-483f8c550d51-element-v",
             "timeline_range": {
               "start": {
                 "value": 7,
@@ -203,26 +236,70 @@
                 "timescale": 25
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "8b8cda5a-0d4a-4416-9b26-483f8c550d51-element-v",
+                "asset_id": "asset-main",
+                "stream_id": "video-stream-2",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              },
+              {
+                "kind": "audio",
+                "id": "8b8cda5a-0d4a-4416-9b26-483f8c550d51-element-a",
+                "asset_id": "asset-main",
+                "stream_id": "audio-stream-3",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none",
+                "muted": false
+              }
+            ],
             "metadata": {}
           },
           {
-            "type": "media",
+            "type": "clip",
             "id": "854a3c7a-785c-4936-bfa5-e8122b676357",
-            "name": "Bound multistream A/V",
-            "asset_id": "asset-main",
-            "stream_id": "video-stream-2",
-            "source_range": {
-              "start": {
-                "value": 3,
-                "timescale": 25
-              },
-              "duration": {
-                "value": 8,
-                "timescale": 25
-              }
-            },
+            "name": "854a3c7a-785c-4936-bfa5-e8122b676357",
+            "primary_element_id": "854a3c7a-785c-4936-bfa5-e8122b676357-element-v",
             "timeline_range": {
               "start": {
                 "value": 58,
@@ -233,8 +310,63 @@
                 "timescale": 25
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "854a3c7a-785c-4936-bfa5-e8122b676357-element-v",
+                "asset_id": "asset-main",
+                "stream_id": "video-stream-2",
+                "source_range": {
+                  "start": {
+                    "value": 3,
+                    "timescale": 25
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              },
+              {
+                "kind": "audio",
+                "id": "854a3c7a-785c-4936-bfa5-e8122b676357-element-a",
+                "asset_id": "asset-main",
+                "stream_id": "audio-stream-3",
+                "source_range": {
+                  "start": {
+                    "value": 3,
+                    "timescale": 25
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none",
+                "muted": false
+              }
+            ],
             "metadata": {}
           }
         ]
@@ -242,121 +374,13 @@
       {
         "id": "track-a1",
         "name": "A1",
-        "kind": "audio",
+        "kind": "media",
         "locked": false,
         "sync_locked": true,
         "muted": false,
         "soloed": false,
         "metadata": {},
-        "items": [
-          {
-            "type": "media",
-            "id": "clip-audio-1",
-            "name": "Bound multistream A/V audio",
-            "asset_id": "asset-main",
-            "stream_id": "audio-stream-3",
-            "source_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 1,
-                "timescale": 25
-              }
-            },
-            "timeline_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 1,
-                "timescale": 25
-              }
-            },
-            "conform": "none",
-            "muted": false,
-            "metadata": {}
-          },
-          {
-            "type": "media",
-            "id": "7afdbd21-da46-4a0a-ba13-6a409c9edb37",
-            "name": "Bound multistream A/V audio",
-            "asset_id": "asset-main",
-            "stream_id": "audio-stream-3",
-            "source_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 3,
-                "timescale": 25
-              }
-            },
-            "timeline_range": {
-              "start": {
-                "value": 7,
-                "timescale": 25
-              },
-              "duration": {
-                "value": 3,
-                "timescale": 25
-              }
-            },
-            "conform": "none",
-            "muted": false,
-            "metadata": {}
-          },
-          {
-            "type": "media",
-            "id": "69518469-f991-41b9-9cb3-ad8e35614b29",
-            "name": "Bound multistream A/V audio",
-            "asset_id": "asset-main",
-            "stream_id": "audio-stream-3",
-            "source_range": {
-              "start": {
-                "value": 3,
-                "timescale": 25
-              },
-              "duration": {
-                "value": 8,
-                "timescale": 25
-              }
-            },
-            "timeline_range": {
-              "start": {
-                "value": 58,
-                "timescale": 25
-              },
-              "duration": {
-                "value": 8,
-                "timescale": 25
-              }
-            },
-            "conform": "none",
-            "muted": false,
-            "metadata": {}
-          }
-        ]
-      }
-    ],
-    "av_clip_links": [
-      {
-        "id": "c138e59a-339a-408b-9a97-c97cc11d81fc",
-        "video_clip_id": "8b8cda5a-0d4a-4416-9b26-483f8c550d51",
-        "audio_clip_id": "7afdbd21-da46-4a0a-ba13-6a409c9edb37"
-      },
-      {
-        "id": "db536ea3-e51d-4103-9366-a3c5b52e7d84",
-        "video_clip_id": "854a3c7a-785c-4936-bfa5-e8122b676357",
-        "audio_clip_id": "69518469-f991-41b9-9cb3-ad8e35614b29"
-      },
-      {
-        "id": "link-av-1",
-        "video_clip_id": "clip-video-1",
-        "audio_clip_id": "clip-audio-1"
+        "items": []
       }
     ]
   }

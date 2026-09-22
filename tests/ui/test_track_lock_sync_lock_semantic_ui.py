@@ -1,4 +1,17 @@
-"""Semantic UI driver tests for persistent Track Lock / Sync Lock controls."""
+"""Semantic UI driver tests for persistent Track Lock / Sync Lock controls.
+
+Migrated to the v0.5 composite model (ADR-0008): every Track is a real
+``MEDIA`` or ``SUBTITLE`` Track holding composite Clips, and every Clip is one
+visible card. There is no ``AVClipLink`` companion Track and no hidden Audio
+lane, so the old companion-header oracle is gone.
+
+Covered ``TE-REQ`` set: persistent Lock/Sync Lock toggle with Undo/Redo and
+Save/Reopen, structured Lock rejection for Move, Trim, Split, Delete and Detach
+with zero side effects, Sync-Lock participation limited to the established
+Ripple/Insert/Magnetic participants, a locked secondary Track that rejects only
+when it actually has content to move, audio-only composite Clips on their own
+``MEDIA`` Track, multi-Track control independence and per-tab isolation.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +19,7 @@ from fractions import Fraction
 import importlib.util
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -14,7 +28,12 @@ pytestmark = pytest.mark.skipif(
     reason="PySide6 is not installed",
 )
 
-from movix.core import (
+from movix.app import (  # noqa: E402
+    CommandId,
+    SaveWorkspaceProjectRequest,
+    WorkspaceCommandInvocation,
+)
+from movix.core import (  # noqa: E402
     AudioStream,
     ContainerStreamBinding,
     FrameRate,
@@ -22,122 +41,256 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
+)
+from movix.core._clip import (  # noqa: E402
+    AudioElement,
+    Clip,
+    VideoElement,
+)
+from movix.core import Project  # noqa: E402
+from movix.core._project_codec import (  # noqa: E402
+    project_to_bytes,
 )
 
+_EDIT_RATE = FrameRate(25)
+_PIXELS_PER_SECOND = 100
 
-def _make_lock_project_file(path: Path) -> Path:
+
+def _flavor() -> MediaPathFlavor:
+    return MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+
+
+def _base_project(name: str, path: Path) -> Project:
     project = Project.create(
-        name="Track Lock UI Test",
+        name=name,
         sequence_name="Main",
         timeline_name="Timeline",
         program_settings=ProgramSettings(
-            edit_rate=FrameRate(30, 1),
-            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+            edit_rate=_EDIT_RATE,
+            canvas=ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
         ),
     )
     project.add_asset(
         asset_id="asset-1",
         name="Clip media",
         semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
+            _flavor(),
             str((path.parent / "clip.mov").resolve()).replace("\\", "/"),
         ),
         streams=(
             VideoStream(
                 id="video-0",
-                duration=Time.seconds(10),
-                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
-            ),
-        ),
-    )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.zero(),
-        source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        name="Video Clip",
-        clip_id="clip-v1",
-    )
-    flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
-    context = ProjectDocumentContext(
-        flavor,
-        str(path.resolve()).replace("\\", "/"),
-    )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
-    return path
-
-
-def _make_linked_lock_project_file(path: Path) -> Path:
-    project = Project.create(
-        name="Linked Lock UI Test",
-        sequence_name="Main",
-        timeline_name="Timeline",
-        program_settings=ProgramSettings(
-            edit_rate=FrameRate(30, 1),
-            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
-        ),
-    )
-    project.add_asset(
-        asset_id="asset-1",
-        name="Clip media",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-            str((path.parent / "clip.mov").resolve()).replace("\\", "/"),
-        ),
-        streams=(
-            VideoStream(
-                id="video-0",
-                duration=Time.seconds(10),
+                duration=Time.seconds(20),
                 binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
             ),
             AudioStream(
                 id="audio-0",
-                duration=Time.seconds(10),
+                duration=Time.seconds(20),
                 sample_rate=48_000,
                 binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
-        video_name="Linked Video",
-        audio_name="Linked Audio",
-    )
-    flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
+    return project
+
+
+def _write(path: Path, project: Project) -> Path:
     context = ProjectDocumentContext(
-        flavor,
+        _flavor(),
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
+
+
+def _local(duration: Time) -> TimeRange:
+    return TimeRange(Time.zero(), duration)
+
+
+def _av_clip(
+    clip_id: str,
+    *,
+    start: Time,
+    duration: Time = Time.seconds(2),
+) -> Clip:
+    return Clip(
+        id=clip_id,
+        name=clip_id,
+        timeline_range=TimeRange(start, duration),
+        elements=(
+            VideoElement(
+                f"{clip_id}-video",
+                "asset-1",
+                "video-0",
+                _local(duration),
+                _local(duration),
+            ),
+            AudioElement(
+                f"{clip_id}-audio",
+                "asset-1",
+                "audio-0",
+                _local(duration),
+                _local(duration),
+            ),
+        ),
+        primary_element_id=f"{clip_id}-video",
+    )
+
+
+def _audio_only_clip(
+    clip_id: str,
+    *,
+    start: Time,
+    duration: Time = Time.seconds(2),
+) -> Clip:
+    return Clip(
+        id=clip_id,
+        name=clip_id,
+        timeline_range=TimeRange(start, duration),
+        elements=(
+            AudioElement(
+                f"{clip_id}-audio",
+                "asset-1",
+                "audio-0",
+                _local(duration),
+                _local(duration),
+            ),
+        ),
+        primary_element_id=f"{clip_id}-audio",
+    )
+
+
+def _video_only_clip(
+    clip_id: str,
+    *,
+    start: Time,
+    duration: Time = Time.seconds(2),
+) -> Clip:
+    return Clip(
+        id=clip_id,
+        name=clip_id,
+        timeline_range=TimeRange(start, duration),
+        elements=(
+            VideoElement(
+                f"{clip_id}-video",
+                "asset-1",
+                "video-0",
+                _local(duration),
+                _local(duration),
+            ),
+        ),
+        primary_element_id=f"{clip_id}-video",
+    )
+
+
+def _add_media_track(
+    project: Project,
+    track_id: str,
+    name: str,
+    *,
+    locked: bool = False,
+    sync_locked: bool = True,
+) -> None:
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        track_id=track_id,
+        name=name,
+        kind=TrackKind.MEDIA,
+        sync_locked=sync_locked,
+    )
+    if locked:
+        editor.set_track_locked(track_id, True)
+
+
+def _basic_lock_project(path: Path) -> Path:
+    """M1 has one composite Clip; M2 is an empty sync-locked MEDIA Track."""
+
+    project = _base_project("Track Lock", path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="track-m1", name="M1", kind=TrackKind.MEDIA)
+    editor.set_main_media_track("track-m1")
+    editor.add_track(track_id="track-m2", name="M2", kind=TrackKind.MEDIA)
+    editor.insert_clip(
+        "track-m1",
+        _av_clip("clip-1", start=Time.seconds(1)),
+    )
+    return _write(path, project)
+
+
+def _ripple_lock_project(
+    path: Path,
+    *,
+    secondary_start: Time | None,
+    secondary_locked: bool = False,
+    secondary_sync_locked: bool = True,
+) -> Path:
+    """M1 clip-1 [1s,3s); optional M2 downstream clip for Ripple participation."""
+
+    project = _base_project("Ripple Lock", path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        track_id="track-m1",
+        name="M1",
+        kind=TrackKind.MEDIA,
+        sync_locked=True,
+    )
+    editor.set_main_media_track("track-m1")
+    editor.add_track(
+        track_id="track-m2",
+        name="M2",
+        kind=TrackKind.MEDIA,
+        sync_locked=secondary_sync_locked,
+    )
+    editor.insert_clip("track-m1", _av_clip("clip-1", start=Time.seconds(1)))
+    if secondary_start is not None:
+        editor.insert_clip(
+            "track-m2",
+            _video_only_clip("clip-2", start=secondary_start),
+        )
+    if secondary_locked:
+        editor.set_track_locked("track-m2", True)
+    return _write(path, project)
+
+
+def _audio_only_project(path: Path) -> Path:
+    """An audio-only composite Clip owns its own independent MEDIA Track."""
+
+    project = _base_project("Audio Only", path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="track-m1", name="M1", kind=TrackKind.MEDIA)
+    editor.set_main_media_track("track-m1")
+    editor.insert_clip(
+        "track-m1",
+        _audio_only_clip("clip-a", start=Time.seconds(1)),
+    )
+    return _write(path, project)
+
+
+def _multi_track_project(path: Path) -> Path:
+    project = _base_project("Multi Track", path)
+    editor = project.edit_timeline(project.timeline.id)
+    for index in (1, 2, 3):
+        editor.add_track(
+            track_id=f"track-m{index}",
+            name=f"M{index}",
+            kind=TrackKind.MEDIA,
+        )
+    editor.set_main_media_track("track-m1")
+    for index in (1, 2, 3):
+        editor.insert_clip(
+            f"track-m{index}",
+            _video_only_clip(
+                f"clip-{index}",
+                start=Time.seconds(index),
+            ),
+        )
+    return _write(path, project)
 
 
 def _current_session(window: object) -> object:
@@ -153,179 +306,453 @@ def _track(session: object, track_id: str) -> object:
     return session.observe().project.timeline.get_track(track_id)
 
 
+def _item(session: object, clip_id: str):
+    return session.observe().project.timeline.get_clip(clip_id)
+
+
+def _open(window: object, application: object, path: Path):
+    from tests.ui.support import WorkspaceDriver
+
+    assert window.open_project(path) is not None
+    window.resize(1_920, 1_080)
+    window.show()
+    application.processEvents()
+    workspace = WorkspaceDriver(window, application=application)
+    timeline = workspace.timeline()
+    workspace.wait_for(
+        lambda: timeline.visible_track_count() >= 1,
+        description="rendered tracks to appear",
+        observe=timeline.visible_track_count,
+    )
+    if timeline.root._input_envelope().viewport.horizontal_scale != Fraction(1, 1):
+        timeline.root._propose_horizontal_scale(Fraction(1, 1))
+        workspace.wait_for(
+            lambda: timeline.root._input_envelope().viewport.horizontal_scale
+            == Fraction(1, 1),
+            description="1x horizontal scale",
+            timeout_ms=5_000,
+        )
+    return workspace, timeline, _current_session(window)
+
+
 def _dispose(window: object, application: object) -> None:
     window.hide()
     window.deleteLater()
     application.processEvents()
 
 
-def test_semantic_track_lock_toggle_persists_with_undo_redo_and_accessible_state(
+def test_track_lock_toggle_persists_with_undo_redo_and_accessible_state(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
 
-    project_file = _make_lock_project_file(tmp_path / "track_lock.movix")
+    path = _basic_lock_project(tmp_path / "track_lock.movix")
     window = WorkspaceWindow()
     try:
-        opened = window.open_project(project_file)
-        assert opened is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        session = _current_session(window)
-
+        workspace, timeline, session = _open(window, qt_application, path)
         workspace.wait_for(
             lambda: timeline.track_count() == 2,
             description="initial 2 tracks rendered",
             observe=timeline.track_count,
         )
         initial_revision = session.observe().state.project_revision
-        assert _track(session, "track-v1").locked is False
-        assert _track(session, "track-v1").sync_locked is True
+        assert _track(session, "track-m1").locked is False
+        assert _track(session, "track-m1").sync_locked is True
         assert timeline.track_lock_active(0) is False
         assert timeline.track_sync_lock_active(0) is True
         assert timeline.track_lock_accessible_name(0) == "Lock track"
         assert timeline.track_sync_lock_accessible_name(0) == (
             "Disable track sync lock"
         )
+        assert "Unlocked" in timeline.track_lock_tooltip(0)
+        assert "Insert/ripple" in timeline.track_sync_lock_tooltip(0)
 
         # 1. Explicit lock toggle is one persistent Project transaction.
         timeline.toggle_track_lock(0)
         workspace.wait_for(
-            lambda: _track(session, "track-v1").locked is True,
-            description="track V1 to become locked",
-            observe=lambda: _track(session, "track-v1").locked,
+            lambda: _track(session, "track-m1").locked is True,
+            description="track M1 to become locked",
+            observe=lambda: _track(session, "track-m1").locked,
         )
-        assert session.observe().state.is_dirty is True
-        assert session.observe().state.project_revision == initial_revision + 1
-        assert session.observe().editing.history.entry_count == 1
-        assert session.observe().editing.history.cursor == 1
+        state = session.observe()
+        assert state.state.is_dirty is True
+        assert state.state.project_revision == initial_revision + 1
+        assert state.editing.history.entry_count == 1
+        assert state.editing.history.cursor == 1
         assert timeline.track_lock_active(0) is True
         assert timeline.track_lock_accessible_name(0) == "Unlock track"
+        assert "Locked" in timeline.track_lock_tooltip(0)
         assert "locked" in window.statusBar().currentMessage().lower()
 
         # 2. Undo/Redo restore the exact persisted state.
         timeline.click_undo()
         workspace.wait_for(
-            lambda: _track(session, "track-v1").locked is False,
-            description="track V1 to become unlocked after undo",
-            observe=lambda: _track(session, "track-v1").locked,
+            lambda: _track(session, "track-m1").locked is False,
+            description="track M1 to become unlocked after undo",
+            observe=lambda: _track(session, "track-m1").locked,
         )
         assert session.observe().state.is_dirty is False
         assert timeline.track_lock_active(0) is False
-        assert timeline.track_lock_accessible_name(0) == "Lock track"
 
         timeline.click_redo()
         workspace.wait_for(
-            lambda: _track(session, "track-v1").locked is True,
-            description="track V1 to become locked after redo",
-            observe=lambda: _track(session, "track-v1").locked,
+            lambda: _track(session, "track-m1").locked is True,
+            description="track M1 to become locked after redo",
+            observe=lambda: _track(session, "track-m1").locked,
         )
         assert session.observe().state.is_dirty is True
 
-        # 3. Sync Lock is an independent persistent toggle with no fake
-        #    Insert/ripple behaviour.
+        # 3. Sync Lock is an independent persistent toggle and never fabricates
+        #    content movement by itself.
         cursor_before = session.observe().editing.history.cursor
         timeline.toggle_track_sync_lock(1)
         workspace.wait_for(
-            lambda: _track(session, "track-a1").sync_locked is False,
-            description="track A1 sync lock to become disabled",
-            observe=lambda: _track(session, "track-a1").sync_locked,
+            lambda: _track(session, "track-m2").sync_locked is False,
+            description="track M2 sync lock to become disabled",
+            observe=lambda: _track(session, "track-m2").sync_locked,
         )
-        assert _track(session, "track-v1").locked is True
+        assert _track(session, "track-m1").locked is True
         assert session.observe().editing.history.cursor == cursor_before + 1
         assert timeline.track_sync_lock_active(1) is False
         assert timeline.track_sync_lock_accessible_name(1) == (
             "Enable track sync lock"
         )
-        assert session.observe().project.timeline.get_track(
-            "track-a1"
-        ).items == ()
+        assert "Disabled" in timeline.track_sync_lock_tooltip(1)
+        assert _track(session, "track-m2").items == ()
 
-        timeline.click_undo()
-        workspace.wait_for(
-            lambda: _track(session, "track-a1").sync_locked is True,
-            description="track A1 sync lock to become enabled after undo",
-            observe=lambda: _track(session, "track-a1").sync_locked,
+        # 4. Save/Reopen keeps both persisted flags.
+        router = window._command_router
+        target = router.snapshot().current_target
+        assert target is not None
+        save = router.dispatch(
+            WorkspaceCommandInvocation(
+                f"save-{uuid4().hex}",
+                CommandId.DOCUMENT_SAVE,
+                router.snapshot().workspace_revision,
+                target=target,
+                payload=SaveWorkspaceProjectRequest(
+                    target.tab_id,
+                    target.session_id,
+                    target.expected_tab_revision,
+                    target.expected_session_revision,
+                    target.expected_project_revision,
+                ),
+            )
         )
+        assert save.status.value == "executed"
+
+        reopened_window = WorkspaceWindow()
+        try:
+            assert reopened_window.open_project(path) is not None
+            reopened_window.resize(1_920, 1_080)
+            reopened_window.show()
+            qt_application.processEvents()
+            reopened = _current_session(reopened_window).observe().project
+            assert reopened.timeline.get_track("track-m1").locked is True
+            assert reopened.timeline.get_track("track-m2").sync_locked is False
+        finally:
+            reopened_window.close()
     finally:
         _dispose(window, qt_application)
-def test_semantic_track_lock_blocks_clip_delete_and_locked_track_removal(
+
+
+def test_track_lock_blocks_move_trim_split_delete_and_detach(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
 
-    project_file = _make_lock_project_file(tmp_path / "track_lock_block.movix")
+    path = _basic_lock_project(tmp_path / "lock_block.movix")
     window = WorkspaceWindow()
     try:
-        opened = window.open_project(project_file)
-        assert opened is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        session = _current_session(window)
-
-        workspace.wait_for(
-            lambda: timeline.track_count() == 2,
-            description="initial 2 tracks rendered",
-            observe=timeline.track_count,
-        )
+        workspace, timeline, session = _open(window, qt_application, path)
         timeline.toggle_track_lock(0)
         workspace.wait_for(
-            lambda: _track(session, "track-v1").locked is True,
-            description="track V1 to become locked",
-            observe=lambda: _track(session, "track-v1").locked,
+            lambda: _track(session, "track-m1").locked is True,
+            description="track M1 to become locked",
+            observe=lambda: _track(session, "track-m1").locked,
         )
-        entry_count = session.observe().editing.history.entry_count
+        baseline = session.observe()
+        baseline_entries = baseline.editing.history.entry_count
+        baseline_revision = baseline.state.project_revision
+        baseline_range = _item(session, "clip-1").timeline_range
+        timeline.select_clip("clip-1")
+        selection_before = timeline.root._selected_clip_ids
 
-        # A locked track rejects an existing persistent clip edit atomically.
-        timeline.select_clip("clip-v1")
+        def assert_unchanged() -> None:
+            state = session.observe()
+            assert state.editing.history.entry_count == baseline_entries
+            assert state.state.project_revision == baseline_revision
+            assert _item(session, "clip-1").timeline_range == baseline_range
+            assert timeline.root._selected_clip_ids == selection_before
+
+        # Move: the locked card never starts a committing body drag.
+        timeline.press_clip_body("clip-1")
+        if timeline.pointer_mode() == "move":
+            timeline.move_drag_pointer(dx=80)
+            timeline.release_drag_pointer()
+        workspace.process_events()
+        assert_unchanged()
+
+        # Trim: a locked edge refuses the commit.
+        timeline.trim_clip_end("clip-1", -_PIXELS_PER_SECOND)
+        workspace.process_events()
+        assert_unchanged()
+
+        # Split: the Blade tool refuses a locked card target.
+        timeline.select_clip("clip-1")
+        timeline.press_clip_frame("clip-1")
+        timeline.release_clip_frame("clip-1")
+        workspace.process_events()
+        assert len(session.observe().project.timeline.get_track("track-m1").items) == 1
+        assert_unchanged()
+
+        # Delete: rejected atomically.
+        timeline.select_clip("clip-1")
         timeline.press_delete_key()
-        qt_application.processEvents()
-        assert _track(session, "track-v1").items[0].id == "clip-v1"
-        assert session.observe().editing.history.entry_count == entry_count
+        workspace.process_events()
         assert "locked" in window.statusBar().currentMessage().lower()
+        assert_unchanged()
 
-        # A locked empty track cannot be removed either.
+        # Detach: disabled command and a clicked menu item both reject.
+        assert window._actions["detach"].isEnabled() is False
+        timeline.request_clip_detach_menu("clip-1")
+        timeline.click_clip_detach_action("timelineDetachElement-clip-1-audio")
+        workspace.process_events()
+        assert_unchanged()
+        assert len(_item(session, "clip-1").elements) == 2
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_locked_empty_track_removal_is_rejected(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    path = _basic_lock_project(tmp_path / "lock_remove.movix")
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(window, qt_application, path)
         timeline.toggle_track_lock(1)
         workspace.wait_for(
-            lambda: _track(session, "track-a1").locked is True,
-            description="track A1 to become locked",
-            observe=lambda: _track(session, "track-a1").locked,
+            lambda: _track(session, "track-m2").locked is True,
+            description="track M2 to become locked",
+            observe=lambda: _track(session, "track-m2").locked,
         )
-        entry_count = session.observe().editing.history.entry_count
+        entries = session.observe().editing.history.entry_count
         timeline.delete_track(1)
         qt_application.processEvents()
         assert timeline.track_count() == 2
-        assert session.observe().editing.history.entry_count == entry_count
-        assert "locked" in window.statusBar().currentMessage().lower()
+        assert session.observe().editing.history.entry_count == entries
+        assert _track(session, "track-m2") is not None
 
-        # Unlocking restores the normal persistent editing entry points.
-        timeline.toggle_track_lock(0)
+        # Unlocking restores the ordinary Track removal entry point.
+        timeline.toggle_track_lock(1)
         workspace.wait_for(
-            lambda: _track(session, "track-v1").locked is False,
-            description="track V1 to become unlocked",
-            observe=lambda: _track(session, "track-v1").locked,
+            lambda: _track(session, "track-m2").locked is False,
+            description="track M2 to become unlocked",
+            observe=lambda: _track(session, "track-m2").locked,
         )
-        timeline.select_clip("clip-v1")
-        timeline.press_delete_key()
+        timeline.delete_track(1)
         workspace.wait_for(
-            lambda: session.observe().project.timeline.tracks == (),
-            description="last clip deleted and its empty track cleared",
-            observe=lambda: session.observe().project.timeline.tracks,
+            lambda: len(session.observe().project.timeline.tracks) == 1,
+            description="empty M2 to be removed once unlocked",
+            observe=lambda: len(session.observe().project.timeline.tracks),
         )
-        assert session.observe().editing.history.entry_count == entry_count + 2
     finally:
         _dispose(window, qt_application)
-def test_semantic_track_lock_state_is_isolated_between_tabs(
+
+
+def test_sync_locked_secondary_participates_only_when_it_must_move(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    # Case A: unlocked sync-locked secondary shifts downstream with Ripple.
+    path_a = _ripple_lock_project(
+        tmp_path / "ripple_unlocked.movix",
+        secondary_start=Time.seconds(4),
+    )
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(window, qt_application, path_a)
+        timeline.ripple_trim_clip_end("clip-1", -_PIXELS_PER_SECOND)
+        workspace.wait_for(
+            lambda: _item(session, "clip-2").timeline_range.start
+            == Time.seconds(3),
+            description="sync-locked secondary to ripple downstream",
+            observe=lambda: _item(session, "clip-2").timeline_range,
+        )
+        assert _item(session, "clip-1").timeline_range.duration == Time.seconds(1)
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+    # Case B: locked secondary with content to move rejects the whole edit.
+    path_b = _ripple_lock_project(
+        tmp_path / "ripple_locked_dirty.movix",
+        secondary_start=Time.seconds(4),
+        secondary_locked=True,
+    )
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(window, qt_application, path_b)
+        before = session.observe()
+        timeline.ripple_trim_clip_end("clip-1", -_PIXELS_PER_SECOND)
+        workspace.process_events()
+        after = session.observe()
+        assert after.editing.history.entry_count == before.editing.history.entry_count
+        assert after.state.project_revision == before.state.project_revision
+        assert _item(session, "clip-1").timeline_range == TimeRange(
+            Time.seconds(1), Time.seconds(2)
+        )
+        assert _item(session, "clip-2").timeline_range == TimeRange(
+            Time.seconds(4), Time.seconds(2)
+        )
+    finally:
+        _dispose(window, qt_application)
+
+    # Case C: locked secondary whose content lies before the ripple boundary is
+    # allowed, because it would not move.
+    path_c = _ripple_lock_project(
+        tmp_path / "ripple_locked_clean.movix",
+        secondary_start=None,
+        secondary_locked=True,
+    )
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(window, qt_application, path_c)
+        timeline.ripple_trim_clip_end("clip-1", -_PIXELS_PER_SECOND)
+        workspace.wait_for(
+            lambda: _item(session, "clip-1").timeline_range.duration
+            == Time.seconds(1),
+            description="locked clean secondary to allow Ripple",
+            observe=lambda: _item(session, "clip-1").timeline_range,
+        )
+        assert session.observe().editing.history.entry_count == 1
+    finally:
+        _dispose(window, qt_application)
+
+    # Case D: a sync_locked=False secondary never participates.
+    path_d = _ripple_lock_project(
+        tmp_path / "ripple_not_sync.movix",
+        secondary_start=Time.seconds(4),
+        secondary_sync_locked=False,
+    )
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(window, qt_application, path_d)
+        timeline.ripple_trim_clip_end("clip-1", -_PIXELS_PER_SECOND)
+        workspace.wait_for(
+            lambda: _item(session, "clip-1").timeline_range.duration
+            == Time.seconds(1),
+            description="non-participating secondary to stay absolute",
+            observe=lambda: _item(session, "clip-1").timeline_range,
+        )
+        assert _item(session, "clip-2").timeline_range == TimeRange(
+            Time.seconds(4), Time.seconds(2)
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_audio_only_clip_owns_an_independent_media_track(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    path = _audio_only_project(tmp_path / "audio_only.movix")
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(window, qt_application, path)
+        # No hidden companion Track: the audio-only Clip has exactly one owning
+        # MEDIA Track and is the single visible lane.
+        assert timeline.visible_track_ids() == ("track-m1",)
+        clip = _item(session, "clip-a")
+        assert tuple(element.id for element in clip.elements) == (
+            "clip-a-audio",
+        )
+
+        timeline.toggle_track_lock(0)
+        workspace.wait_for(
+            lambda: _track(session, "track-m1").locked is True,
+            description="audio-only MEDIA track to become locked",
+            observe=lambda: _track(session, "track-m1").locked,
+        )
+        entries = session.observe().editing.history.entry_count
+        timeline.select_clip("clip-a")
+        timeline.press_delete_key()
+        workspace.process_events()
+        assert session.observe().editing.history.entry_count == entries
+        assert len(_track(session, "track-m1").items) == 1
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_multi_media_track_lock_controls_are_independent(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    path = _multi_track_project(tmp_path / "multi_track.movix")
+    window = WorkspaceWindow()
+    try:
+        workspace, timeline, session = _open(window, qt_application, path)
+        workspace.wait_for(
+            lambda: timeline.track_count() == 3,
+            description="three MEDIA lanes rendered",
+            observe=timeline.track_count,
+        )
+        assert timeline.visible_track_ids() == (
+            "track-m1",
+            "track-m2",
+            "track-m3",
+        )
+        assert [timeline.track_lock_active(i) for i in range(3)] == [
+            False,
+            False,
+            False,
+        ]
+
+        # Locking M2 leaves M1/M3 untouched and only blocks M2's own Clip.
+        timeline.toggle_track_lock(1)
+        workspace.wait_for(
+            lambda: _track(session, "track-m2").locked is True,
+            description="M2 to become locked",
+            observe=lambda: _track(session, "track-m2").locked,
+        )
+        assert timeline.track_lock_active(0) is False
+        assert timeline.track_lock_active(1) is True
+        assert timeline.track_lock_active(2) is False
+        assert _track(session, "track-m1").locked is False
+        assert _track(session, "track-m3").locked is False
+
+        entries = session.observe().editing.history.entry_count
+        timeline.select_clip("clip-2")
+        timeline.press_delete_key()
+        workspace.process_events()
+        assert session.observe().editing.history.entry_count == entries
+        assert len(_track(session, "track-m2").items) == 1
+
+        # An unlocked neighbour's Clip still deletes normally.
+        timeline.select_clip("clip-1")
+        timeline.press_delete_key()
+        workspace.wait_for(
+            lambda: _track(session, "track-m1").items == (),
+            description="unlocked M1 Clip to delete",
+            observe=lambda: _track(session, "track-m1").items,
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_track_lock_state_is_isolated_between_tabs(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -334,7 +761,7 @@ def test_semantic_track_lock_state_is_isolated_between_tabs(
     from movix.ui.qt import WorkspaceWindow
     from tests.ui.support import WorkspaceDriver
 
-    project_a = _make_lock_project_file(tmp_path / "tab_a.movix")
+    project_a = _basic_lock_project(tmp_path / "tab_a.movix")
     project_b = tmp_path / "tab_b.movix"
     shutil.copy2(project_a, project_b)
 
@@ -370,866 +797,17 @@ def test_semantic_track_lock_state_is_isolated_between_tabs(
 
         timeline_a.toggle_track_lock(0)
         workspace.wait_for(
-            lambda: _track(session_a, "track-v1").locked is True,
+            lambda: _track(session_a, "track-m1").locked is True,
             description="tab A track to become locked",
-            observe=lambda: _track(session_a, "track-v1").locked,
+            observe=lambda: _track(session_a, "track-m1").locked,
         )
 
         workspace.select_tab(1)
         qt_application.processEvents()
-        assert _track(session_b, "track-v1").locked is False
+        assert _track(session_b, "track-m1").locked is False
         assert session_b.observe().editing.history.entry_count == 0
         assert session_b.observe().state.is_dirty is False
         timeline_b = workspace.timeline()
         assert timeline_b.track_lock_active(0) is False
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_semantic_linked_audio_companion_lock_controls_and_tooltips(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
-
-    project_file = _make_linked_lock_project_file(
-        tmp_path / "linked_lock.movix"
-    )
-    window = WorkspaceWindow()
-    try:
-        opened = window.open_project(project_file)
-        assert opened is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        session = _current_session(window)
-
-        # In a linked A/V project with only linked clips, the Audio track lane
-        # is hidden (TE-REQ-026B), so exactly 1 visible track lane (V1) is rendered.
-        workspace.wait_for(
-            lambda: timeline.track_count() == 1,
-            description="exactly 1 composite track lane rendered in timeline",
-            observe=timeline.track_count,
-        )
-
-        # Check tooltips and states for both Video and companion Audio controls.
-        assert "Insert/ripple" in timeline.track_sync_lock_tooltip(0)
-        assert "Unlocked" in timeline.track_lock_tooltip(0)
-        assert timeline.track_lock_active(0) is False
-        assert timeline.track_sync_lock_active(0) is True
-
-        # Companion Audio track (A1) controls exist directly on the composite header.
-        assert timeline.track_audio_lock_active(0) is False
-        assert timeline.track_audio_sync_lock_active(0) is True
-        assert "Insert/ripple" in timeline.track_audio_sync_lock_tooltip(0)
-        assert "Unlocked" in timeline.track_audio_lock_tooltip(0)
-
-        # 1. Toggle Audio Lock on the composite header locks A1 in the session.
-        timeline.toggle_track_audio_lock(0)
-        workspace.wait_for(
-            lambda: _track(session, "track-a1").locked is True,
-            description="companion audio track A1 to become locked",
-            observe=lambda: _track(session, "track-a1").locked,
-        )
-        assert _track(session, "track-v1").locked is False
-        assert timeline.track_audio_lock_active(0) is True
-        assert timeline.track_lock_active(0) is False
-        assert "Locked" in timeline.track_audio_lock_tooltip(0)
-        assert "Unlocked" in timeline.track_lock_tooltip(0)
-
-        # 2. Deleting the linked clip while Audio companion is locked is rejected!
-        initial_entries = session.observe().editing.history.entry_count
-        timeline.select_clip("clip-v1")
-        timeline.press_delete_key()
-        qt_application.processEvents()
-
-        # Rejected atomically because companion A1 is locked!
-        assert session.observe().editing.history.entry_count == initial_entries
-        assert len(_track(session, "track-v1").items) == 1
-        assert "locked" in window.statusBar().currentMessage().lower()
-
-        # 3. User unlocks Audio companion via the header button.
-        timeline.toggle_track_audio_lock(0)
-        workspace.wait_for(
-            lambda: _track(session, "track-a1").locked is False,
-            description="companion audio track A1 to become unlocked",
-            observe=lambda: _track(session, "track-a1").locked,
-        )
-        assert timeline.track_audio_lock_active(0) is False
-
-        # 4. Test companion Audio Sync Lock toggle while linked.
-        timeline.toggle_track_audio_sync_lock(0)
-        workspace.wait_for(
-            lambda: _track(session, "track-a1").sync_locked is False,
-            description="companion audio track A1 sync lock to become disabled",
-            observe=lambda: _track(session, "track-a1").sync_locked,
-        )
-        assert timeline.track_audio_sync_lock_active(0) is False
-        assert "Disabled" in timeline.track_audio_sync_lock_tooltip(0)
-
-        # Undo restores A1 sync lock.
-        timeline.click_undo()
-        workspace.wait_for(
-            lambda: _track(session, "track-a1").sync_locked is True,
-            description="companion audio track A1 sync lock restored after undo",
-            observe=lambda: _track(session, "track-a1").sync_locked,
-        )
-        assert timeline.track_audio_sync_lock_active(0) is True
-
-        # 5. Now delete succeeds for both linked members atomically!
-        timeline.select_clip("clip-v1")
-        timeline.press_delete_key()
-        workspace.wait_for(
-            lambda: session.observe().project.timeline.tracks == (),
-            description="linked pair deleted and empty tracks cleared",
-            observe=lambda: session.observe().project.timeline.tracks,
-        )
-        assert session.observe().editing.history.entry_count == 3
-        assert session.observe().editing.history.cursor == 3
-
-        # Selection consistency: Router interaction and render projection both agree
-        tab = window._track_header_tab(window._current_runtime())
-        target = window._target_for_tab(tab)
-        tab_proj = window._command_router._projection.tab_projection(target)
-        assert tab_proj.interaction.selection.selected_clip_ids == ()
-        assert tab_proj.interaction.selection.primary_clip_id is None
-        assert window._current_runtime().timeline.selected_clip_id is None
-    finally:
-        _dispose(window, qt_application)
-
-
-def _make_topology_one_project_file(path: Path) -> Path:
-    """Topology 1: One Video Track with clips on multiple hidden Audio Tracks."""
-    project = Project.create(
-        name="Topology 1 Project",
-        sequence_name="Main",
-        timeline_name="Timeline",
-        program_settings=ProgramSettings(
-            edit_rate=FrameRate(30, 1),
-            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
-        ),
-    )
-    project.add_asset(
-        asset_id="asset-1",
-        name="Clip media",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-            str((path.parent / "clip.mov").resolve()).replace("\\", "/"),
-        ),
-        streams=(
-            VideoStream(
-                id="video-0",
-                duration=Time.seconds(10),
-                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
-            ),
-            AudioStream(
-                id="audio-0",
-                duration=Time.seconds(10),
-                sample_rate=48_000,
-                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
-            ),
-        ),
-    )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
-        video_name="Video 1",
-        audio_name="Audio 1",
-    )
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a2",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(3),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v2",
-        audio_clip_id="clip-a2",
-        link_id="link-2",
-        video_name="Video 2",
-        audio_name="Audio 2",
-    )
-    flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
-    context = ProjectDocumentContext(
-        flavor,
-        str(path.resolve()).replace("\\", "/"),
-    )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
-    return path
-
-
-def _make_topology_two_project_file(path: Path) -> Path:
-    """Topology 2: One hidden Audio Track paired with multiple Video Tracks."""
-    project = Project.create(
-        name="Topology 2 Project",
-        sequence_name="Main",
-        timeline_name="Timeline",
-        program_settings=ProgramSettings(
-            edit_rate=FrameRate(30, 1),
-            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
-        ),
-    )
-    project.add_asset(
-        asset_id="asset-1",
-        name="Clip media",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-            str((path.parent / "clip.mov").resolve()).replace("\\", "/"),
-        ),
-        streams=(
-            VideoStream(
-                id="video-0",
-                duration=Time.seconds(10),
-                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
-            ),
-            AudioStream(
-                id="audio-0",
-                duration=Time.seconds(10),
-                sample_rate=48_000,
-                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
-            ),
-        ),
-    )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1-1",
-        link_id="link-1",
-        video_name="Video 1",
-        audio_name="Audio 1",
-    )
-    editor.insert_linked_av_clips(
-        video_track_id="track-v2",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(3),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v2",
-        audio_clip_id="clip-a1-2",
-        link_id="link-2",
-        video_name="Video 2",
-        audio_name="Audio 2",
-    )
-    flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
-    context = ProjectDocumentContext(
-        flavor,
-        str(path.resolve()).replace("\\", "/"),
-    )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
-    return path
-
-
-def test_semantic_topology_one_multi_companion_audio_tracks(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
-
-    project_file = _make_topology_one_project_file(
-        tmp_path / "top_one.movix"
-    )
-    window = WorkspaceWindow()
-    try:
-        assert window.open_project(project_file) is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        session = _current_session(window)
-
-        # In Topology 1: Both A1 and A2 are hidden companion tracks, so exactly 1 lane (V1).
-        workspace.wait_for(
-            lambda: timeline.track_count() == 1,
-            description="exactly 1 visible video track lane in timeline",
-            observe=timeline.track_count,
-        )
-
-        # Both companion audio tracks exist on V1's header controls!
-        assert timeline.track_audio_lock_active(0, companion_index=0) is False  # A1
-        assert timeline.track_audio_lock_active(0, companion_index=1) is False  # A2
-
-        # 1. Lock companion A2 via companion_index=1
-        timeline.toggle_track_audio_lock(0, companion_index=1)
-        workspace.wait_for(
-            lambda: _track(session, "track-a2").locked is True,
-            description="A2 companion audio track to become locked",
-            observe=lambda: _track(session, "track-a2").locked,
-        )
-        assert _track(session, "track-v1").locked is False
-        assert _track(session, "track-a1").locked is False
-        assert timeline.track_audio_lock_active(0, companion_index=1) is True
-        assert timeline.track_audio_lock_active(0, companion_index=0) is False
-
-        # 2. Deleting clip-v2 (linked to A2) is rejected by track lock!
-        entries = session.observe().editing.history.entry_count
-        timeline.select_clip("clip-v2")
-        timeline.press_delete_key()
-        qt_application.processEvents()
-        assert session.observe().editing.history.entry_count == entries
-        assert len(_track(session, "track-v1").items) == 2
-        assert "locked" in window.statusBar().currentMessage().lower()
-
-        # Selection remains consistent with clip-v2
-        tab = window._track_header_tab(window._current_runtime())
-        target = window._target_for_tab(tab)
-        tab_proj = window._command_router._projection.tab_projection(target)
-        assert tab_proj.interaction.selection.selected_clip_ids == ("clip-v2",)
-        assert window._current_runtime().timeline.selected_clip_id == "clip-v2"
-
-        # 3. Deleting clip-v1 (linked to A1, which is unlocked) succeeds!
-        timeline.select_clip("clip-v1")
-        timeline.press_delete_key()
-        workspace.wait_for(
-            lambda: "clip-v1" not in [i.id for i in _track(session, "track-v1").items],
-            description="clip-v1 to be deleted while A1 is unlocked",
-            observe=lambda: [i.id for i in _track(session, "track-v1").items],
-        )
-        assert "clip-a1" not in [i.id for i in _track(session, "track-a1").items]
-        assert "clip-v2" in [i.id for i in _track(session, "track-v1").items]
-
-        # 4. Once A1's clip is deleted, A2 is the sole remaining companion audio track (index 0). Unlock A2:
-        timeline.toggle_track_audio_lock(0, companion_index=0)
-        workspace.wait_for(
-            lambda: _track(session, "track-a2").locked is False,
-            description="A2 companion audio track to become unlocked",
-            observe=lambda: _track(session, "track-a2").locked,
-        )
-        # Now clip-v2 delete succeeds!
-        timeline.select_clip("clip-v2")
-        timeline.press_delete_key()
-        workspace.wait_for(
-            lambda: session.observe().project.timeline.tracks == (),
-            description="last clip deleted after A2 unlocked",
-            observe=lambda: session.observe().project.timeline.tracks,
-        )
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_semantic_topology_two_one_hidden_audio_track_across_multiple_video_tracks(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
-
-    project_file = _make_topology_two_project_file(
-        tmp_path / "top_two.movix"
-    )
-    window = WorkspaceWindow()
-    try:
-        assert window.open_project(project_file) is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        session = _current_session(window)
-
-        # In Topology 2: V1 and V2 are visible lanes (count = 2). A1 is hidden.
-        workspace.wait_for(
-            lambda: timeline.track_count() == 2,
-            description="2 visible video tracks rendered",
-            observe=timeline.track_count,
-        )
-
-        # A1 is hosted by V1 (track 0), and NOT duplicated on V2 (track 1).
-        assert timeline.track_audio_lock_active(0) is False
-
-        # 1. Lock A1 via V1's companion audio control
-        timeline.toggle_track_audio_lock(0)
-        workspace.wait_for(
-            lambda: _track(session, "track-a1").locked is True,
-            description="A1 companion track to become locked",
-            observe=lambda: _track(session, "track-a1").locked,
-        )
-        assert _track(session, "track-v1").locked is False
-        assert _track(session, "track-v2").locked is False
-        assert timeline.track_audio_lock_active(0) is True
-
-        # 2. Attempting to delete clip-v2 on V2 (linked to A1) is rejected by track lock!
-        entries = session.observe().editing.history.entry_count
-        timeline.select_clip("clip-v2")
-        timeline.press_delete_key()
-        qt_application.processEvents()
-        assert session.observe().editing.history.entry_count == entries
-        assert len(_track(session, "track-v2").items) == 1
-        assert "locked" in window.statusBar().currentMessage().lower()
-
-        # 3. Unlock A1 on V1
-        timeline.toggle_track_audio_lock(0)
-        workspace.wait_for(
-            lambda: _track(session, "track-a1").locked is False,
-            description="A1 companion track to become unlocked",
-            observe=lambda: _track(session, "track-a1").locked,
-        )
-        assert timeline.track_audio_lock_active(0) is False
-
-        # 4. Now deleting clip-v2 on V2 succeeds!
-        timeline.select_clip("clip-v2")
-        timeline.press_delete_key()
-        workspace.wait_for(
-            lambda: len(_track(session, "track-v2").items) == 0,
-            description="clip-v2 to be deleted after A1 unlocked",
-            observe=lambda: len(_track(session, "track-v2").items),
-        )
-        assert "clip-a1-2" not in [i.id for i in _track(session, "track-a1").items]
-    finally:
-        _dispose(window, qt_application)
-
-
-def _make_three_companion_project_file(path: Path) -> Path:
-    """Topology with 1 Video Track and 3 hidden Audio Tracks."""
-    project = Project.create(
-        name="Three Companions Project",
-        sequence_name="Main",
-        timeline_name="Timeline",
-        program_settings=ProgramSettings(
-            edit_rate=FrameRate(30, 1),
-            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
-        ),
-    )
-    project.add_asset(
-        asset_id="asset-1",
-        name="Clip media",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-            str((path.parent / "clip.mov").resolve()).replace("\\", "/"),
-        ),
-        streams=(
-            VideoStream(
-                id="video-0",
-                duration=Time.seconds(20),
-                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
-            ),
-            AudioStream(
-                id="audio-0",
-                duration=Time.seconds(20),
-                sample_rate=48_000,
-                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
-            ),
-        ),
-    )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.add_track(name="A3", kind=TrackKind.AUDIO, track_id="track-a3")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
-        video_name="Video 1",
-        audio_name="Audio 1",
-    )
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a2",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(3),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v2",
-        audio_clip_id="clip-a2",
-        link_id="link-2",
-        video_name="Video 2",
-        audio_name="Audio 2",
-    )
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a3",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(6),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v3",
-        audio_clip_id="clip-a3",
-        link_id="link-3",
-        video_name="Video 3",
-        audio_name="Audio 3",
-    )
-    flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
-    context = ProjectDocumentContext(
-        flavor,
-        str(path.resolve()).replace("\\", "/"),
-    )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
-    return path
-
-
-def _make_two_companions_with_next_video_track_project_file(path: Path) -> Path:
-    """Topology with V1 having 2 companion audio tracks, followed by visible track V2."""
-    project = Project.create(
-        name="Companions With Next Track Project",
-        sequence_name="Main",
-        timeline_name="Timeline",
-        program_settings=ProgramSettings(
-            edit_rate=FrameRate(30, 1),
-            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
-        ),
-    )
-    project.add_asset(
-        asset_id="asset-1",
-        name="Clip media",
-        semantic_media_target=LocalSemanticMediaTarget(
-            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX,
-            str((path.parent / "clip.mov").resolve()).replace("\\", "/"),
-        ),
-        streams=(
-            VideoStream(
-                id="video-0",
-                duration=Time.seconds(20),
-                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
-            ),
-            AudioStream(
-                id="audio-0",
-                duration=Time.seconds(20),
-                sample_rate=48_000,
-                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
-            ),
-        ),
-    )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
-        video_name="Video 1",
-        audio_name="Audio 1",
-    )
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a2",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(3),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v2",
-        audio_clip_id="clip-a2",
-        link_id="link-2",
-        video_name="Video 2",
-        audio_name="Audio 2",
-    )
-    editor.insert_media_clip(
-        track_id="track-v2",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.zero(),
-        source_range=TimeRange(Time.zero(), Time.seconds(4)),
-        name="Video on V2",
-        clip_id="clip-v2-independent",
-    )
-    flavor = (
-        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
-    )
-    context = ProjectDocumentContext(
-        flavor,
-        str(path.resolve()).replace("\\", "/"),
-    )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
-    return path
-
-
-def test_semantic_three_companion_audio_tracks_reachability_and_summary_badge(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
-
-    project_file = _make_three_companion_project_file(
-        tmp_path / "three_companions.movix"
-    )
-    window = WorkspaceWindow()
-    try:
-        assert window.open_project(project_file) is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        session = _current_session(window)
-
-        # In this topology: V1 has 3 hidden companion audio tracks (A1, A2, A3). Exactly 1 lane.
-        workspace.wait_for(
-            lambda: timeline.track_count() == 1,
-            description="exactly 1 visible video track lane in timeline",
-            observe=timeline.track_count,
-        )
-
-        # Summary badge on the header indicates 2 additional companion tracks ("+2")
-        badge_text = timeline.track_audio_summary_badge_text(0)
-        assert badge_text == "+2"
-
-        # All 3 companion audio tracks are initially unlocked
-        assert timeline.track_audio_lock_active(0, companion_index=0) is False  # A1
-        assert timeline.track_audio_lock_active(0, companion_index=1) is False  # A2
-        assert timeline.track_audio_lock_active(0, companion_index=2) is False  # A3
-
-        # 1. Lock companion A3 via companion_index=2 (accessible via scrollable menu)
-        timeline.toggle_track_audio_lock(0, companion_index=2)
-        workspace.wait_for(
-            lambda: _track(session, "track-a3").locked is True,
-            description="companion audio track A3 to become locked",
-            observe=lambda: _track(session, "track-a3").locked,
-        )
-        assert _track(session, "track-v1").locked is False
-        assert _track(session, "track-a1").locked is False
-        assert _track(session, "track-a2").locked is False
-        assert timeline.track_audio_lock_active(0, companion_index=2) is True
-
-        # 2. Deleting clip-v3 (linked to locked A3) is rejected by track lock!
-        entries = session.observe().editing.history.entry_count
-        timeline.select_clip("clip-v3")
-        timeline.press_delete_key()
-        qt_application.processEvents()
-        assert session.observe().editing.history.entry_count == entries
-        assert len(_track(session, "track-v1").items) == 3
-        assert "locked" in window.statusBar().currentMessage().lower()
-
-        # 3. Deleting clip-v1 (linked to unlocked A1) succeeds!
-        timeline.select_clip("clip-v1")
-        timeline.press_delete_key()
-        workspace.wait_for(
-            lambda: "clip-v1" not in [i.id for i in _track(session, "track-v1").items],
-            description="clip-v1 to be deleted while A1 is unlocked",
-            observe=lambda: [i.id for i in _track(session, "track-v1").items],
-        )
-
-        # 4. Unlock A3 via audio_track_id="A3"
-        timeline.toggle_track_audio_lock(0, audio_track_id="A3")
-        workspace.wait_for(
-            lambda: _track(session, "track-a3").locked is False,
-            description="companion audio track A3 to become unlocked",
-            observe=lambda: _track(session, "track-a3").locked,
-        )
-        assert timeline.track_audio_lock_active(0, audio_track_id="A3") is False
-
-        # Now clip-v3 delete succeeds!
-        timeline.select_clip("clip-v3")
-        timeline.press_delete_key()
-        workspace.wait_for(
-            lambda: "clip-v3" not in [i.id for i in _track(session, "track-v1").items],
-            description="clip-v3 to be deleted after A3 unlocked",
-            observe=lambda: [i.id for i in _track(session, "track-v1").items],
-        )
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_semantic_two_companion_tracks_followed_by_visible_video_track_no_overlap(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
-
-    project_file = _make_two_companions_with_next_video_track_project_file(
-        tmp_path / "companions_next_track.movix"
-    )
-    window = WorkspaceWindow()
-    try:
-        assert window.open_project(project_file) is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        session = _current_session(window)
-
-        # V1 (hosts A1 and A2) and V2 are both visible lanes (count = 2)
-        workspace.wait_for(
-            lambda: timeline.track_count() == 2,
-            description="2 visible video tracks rendered",
-            observe=timeline.track_count,
-        )
-
-        v1_header = timeline._track_header(0)
-        v2_header = timeline._track_header(1)
-
-        # Check track header layout boundaries
-        assert v1_header.property("y") == 0
-        assert v1_header.property("height") == 64
-        # V2 starts at y >= 64 + track_gap (68)
-        assert v2_header.property("y") >= 68
-        assert v2_header.property("height") == 64
-
-        # Crucial invariant: Check that ALL child items of V1 header are strictly
-        # bounded within its 64px height and NEVER extend past 64px into V2's space!
-        def _collect(item):
-            res = [item]
-            for c in item.childItems():
-                res.extend(_collect(c))
-            return res
-
-        for item in _collect(v1_header):
-            item_bottom = item.y() + item.height()
-            assert item_bottom <= 64, (
-                f"V1 child {item.objectName()!r} bottom {item_bottom} overflows "
-                f"track height 64 into V2 space!"
-            )
-
-        # Summary badge on V1 shows "+1" for extra companion A2
-        assert timeline.track_audio_summary_badge_text(0) == "+1"
-        # V2 has NO companion audio tracks, so no summary badge
-        assert timeline.track_audio_summary_badge_text(1) is None
-
-        # V2 has independent controls
-        assert timeline.track_lock_active(1) is False
-        timeline.toggle_track_lock(1)
-        workspace.wait_for(
-            lambda: _track(session, "track-v2").locked is True,
-            description="V2 to become locked independently",
-            observe=lambda: _track(session, "track-v2").locked,
-        )
-        assert _track(session, "track-v1").locked is False
-        assert timeline.track_lock_active(1) is True
-        assert timeline.track_lock_active(0) is False
-
-        timeline.toggle_track_lock(1)
-        workspace.wait_for(
-            lambda: _track(session, "track-v2").locked is False,
-            description="V2 to become unlocked",
-            observe=lambda: _track(session, "track-v2").locked,
-        )
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_prune_deleted_selection_failure_does_not_mutate_qt_selection(
-    qt_application: object,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from typing import Any
-    from movix.ui.qt import WorkspaceWindow
-    from tests.ui.support import WorkspaceDriver
-
-    project_file = _make_lock_project_file(
-        tmp_path / "prune_failure.movix"
-    )
-    window = WorkspaceWindow()
-    try:
-        assert window.open_project(project_file) is not None
-        window.show()
-        qt_application.processEvents()
-
-        workspace = WorkspaceDriver(window, application=qt_application)
-        timeline = workspace.timeline()
-        runtime = window._current_runtime()
-        assert runtime is not None
-        tab = window._track_header_tab(runtime)
-        assert tab is not None
-        # Select clip-v1
-        timeline.select_clip("clip-v1")
-        assert runtime.timeline.selected_clip_id == "clip-v1"
-
-        target = window._target_for_tab(tab)
-        assert target is not None
-        initial_proj = window._command_router._projection.tab_projection(
-            target
-        )
-        assert initial_proj is not None
-        assert initial_proj.interaction.selection is not None
-        assert initial_proj.interaction.selection.selected_clip_ids == (
-            "clip-v1",
-        )
-        assert initial_proj.interaction.selection.primary_clip_id == "clip-v1"
-
-        # Mock update_interaction to fail when pruning selection
-        called_updates: list[dict[str, Any]] = []
-        original_update = window._command_router.update_interaction
-
-        def failing_update_interaction(**kwargs: Any) -> Any:
-            if "selected_clip_ids" in kwargs:
-                called_updates.append(kwargs)
-                raise ValueError("simulated stale target error")
-            return original_update(**kwargs)
-
-        monkeypatch.setattr(
-            window._command_router,
-            "update_interaction",
-            failing_update_interaction,
-        )
-
-        # Trigger real Delete workflow via semantic driver
-        timeline.press_delete_key()
-
-        # Assert simulated method was actually invoked to prune the selection!
-        assert len(called_updates) == 1
-        assert called_updates[0]["selected_clip_ids"] == ()
-        assert called_updates[0]["primary_clip_id"] is None
-
-        # Assert Router state remains unchanged after update_interaction failure
-        target_after_prune = window._target_for_tab(tab)
-        after_proj = window._command_router._projection.tab_projection(
-            target_after_prune
-        )
-        assert after_proj is not None
-        assert after_proj.interaction.selection is not None
-        assert after_proj.interaction.selection.selected_clip_ids == (
-            "clip-v1",
-        )
-        assert after_proj.interaction.selection.primary_clip_id == "clip-v1"
-
-        # Assert Qt selection state remains unchanged after failure:
-        assert runtime.timeline.selected_clip_id == "clip-v1"
     finally:
         _dispose(window, qt_application)

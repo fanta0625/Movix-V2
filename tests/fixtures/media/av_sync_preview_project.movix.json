@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.4",
+  "schema": "movix.project.v0.5",
   "id": "sync-project",
   "name": "v0.10 A/V sync preview",
   "metadata": {},
@@ -86,7 +86,7 @@
       }
     },
     "markers": [],
-    "main_video_track_id": null
+    "main_media_track_id": null
   },
   "timeline": {
     "id": "sync-timeline",
@@ -96,7 +96,7 @@
       {
         "id": "v1",
         "name": "V1",
-        "kind": "video",
+        "kind": "media",
         "locked": false,
         "sync_locked": true,
         "muted": false,
@@ -104,21 +104,10 @@
         "metadata": {},
         "items": [
           {
-            "type": "media",
+            "type": "clip",
             "id": "video-a",
-            "name": "",
-            "asset_id": "sync-asset",
-            "stream_id": "video-stream-0",
-            "source_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 10,
-                "timescale": 1
-              }
-            },
+            "name": "video-a",
+            "primary_element_id": "video-a-element-v",
             "timeline_range": {
               "start": {
                 "value": 0,
@@ -129,26 +118,70 @@
                 "timescale": 1
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "video-a-element-v",
+                "asset_id": "sync-asset",
+                "stream_id": "video-stream-0",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none"
+              },
+              {
+                "kind": "audio",
+                "id": "video-a-element-a",
+                "asset_id": "sync-asset",
+                "stream_id": "audio-stream-1",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none",
+                "muted": false
+              }
+            ],
             "metadata": {}
           },
           {
-            "type": "media",
+            "type": "clip",
             "id": "video-b",
-            "name": "",
-            "asset_id": "sync-asset",
-            "stream_id": "video-stream-0",
-            "source_range": {
-              "start": {
-                "value": 10,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 10,
-                "timescale": 1
-              }
-            },
+            "name": "video-b",
+            "primary_element_id": "video-b-element-v",
             "timeline_range": {
               "start": {
                 "value": 262,
@@ -159,26 +192,70 @@
                 "timescale": 1
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "video-b-element-v",
+                "asset_id": "sync-asset",
+                "stream_id": "video-stream-0",
+                "source_range": {
+                  "start": {
+                    "value": 10,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none"
+              },
+              {
+                "kind": "audio",
+                "id": "video-b-element-a",
+                "asset_id": "sync-asset",
+                "stream_id": "audio-stream-1",
+                "source_range": {
+                  "start": {
+                    "value": 10,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none",
+                "muted": false
+              }
+            ],
             "metadata": {}
           },
           {
-            "type": "media",
+            "type": "clip",
             "id": "video-c",
-            "name": "",
-            "asset_id": "sync-asset",
-            "stream_id": "video-stream-0",
-            "source_range": {
-              "start": {
-                "value": 22,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 238,
-                "timescale": 25
-              }
-            },
+            "name": "video-c",
+            "primary_element_id": "video-c-element-v",
             "timeline_range": {
               "start": {
                 "value": 512,
@@ -189,8 +266,63 @@
                 "timescale": 25
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "video-c-element-v",
+                "asset_id": "sync-asset",
+                "stream_id": "video-stream-0",
+                "source_range": {
+                  "start": {
+                    "value": 22,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 238,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 238,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              },
+              {
+                "kind": "audio",
+                "id": "video-c-element-a",
+                "asset_id": "sync-asset",
+                "stream_id": "audio-stream-1",
+                "source_range": {
+                  "start": {
+                    "value": 22,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 238,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 238,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none",
+                "muted": false
+              }
+            ],
             "metadata": {}
           }
         ]
@@ -198,121 +330,13 @@
       {
         "id": "a1",
         "name": "A1",
-        "kind": "audio",
+        "kind": "media",
         "locked": false,
         "sync_locked": true,
         "muted": false,
         "soloed": false,
         "metadata": {},
-        "items": [
-          {
-            "type": "media",
-            "id": "audio-a",
-            "name": "",
-            "asset_id": "sync-asset",
-            "stream_id": "audio-stream-1",
-            "source_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 10,
-                "timescale": 1
-              }
-            },
-            "timeline_range": {
-              "start": {
-                "value": 0,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 10,
-                "timescale": 1
-              }
-            },
-            "conform": "none",
-            "muted": false,
-            "metadata": {}
-          },
-          {
-            "type": "media",
-            "id": "audio-b",
-            "name": "",
-            "asset_id": "sync-asset",
-            "stream_id": "audio-stream-1",
-            "source_range": {
-              "start": {
-                "value": 10,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 10,
-                "timescale": 1
-              }
-            },
-            "timeline_range": {
-              "start": {
-                "value": 262,
-                "timescale": 25
-              },
-              "duration": {
-                "value": 10,
-                "timescale": 1
-              }
-            },
-            "conform": "none",
-            "muted": false,
-            "metadata": {}
-          },
-          {
-            "type": "media",
-            "id": "audio-c",
-            "name": "",
-            "asset_id": "sync-asset",
-            "stream_id": "audio-stream-1",
-            "source_range": {
-              "start": {
-                "value": 22,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 238,
-                "timescale": 25
-              }
-            },
-            "timeline_range": {
-              "start": {
-                "value": 512,
-                "timescale": 25
-              },
-              "duration": {
-                "value": 238,
-                "timescale": 25
-              }
-            },
-            "conform": "none",
-            "muted": false,
-            "metadata": {}
-          }
-        ]
-      }
-    ],
-    "av_clip_links": [
-      {
-        "id": "link-a",
-        "video_clip_id": "video-a",
-        "audio_clip_id": "audio-a"
-      },
-      {
-        "id": "link-b",
-        "video_clip_id": "video-b",
-        "audio_clip_id": "audio-b"
-      },
-      {
-        "id": "link-c",
-        "video_clip_id": "video-c",
-        "audio_clip_id": "audio-c"
+        "items": []
       }
     ]
   }

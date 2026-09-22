@@ -1556,6 +1556,16 @@ No visible video; canonical silence</source>
         <source>New video track</source>
         <translation>新建视频轨道</translation>
     </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="975"/>
+        <source>New media track</source>
+        <translation>新建媒体轨道</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/resources/timeline/timeline_leaf.qml" line="1196"/>
+        <source>%1 audio</source>
+        <translation>%1 路音频</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceMediaPanel</name>

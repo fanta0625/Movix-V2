@@ -27,98 +27,85 @@ pytestmark = pytest.mark.skipif(
 )
 
 from movix.core import (
+    MediaPathFlavor,
     ProjectDocumentContext,
     Time,
     TimeRange,
-    target_project_from_v04_bytes,
+    TrackKind,
 )
+from movix.core._project_codec import (
+    project_from_bytes,
+    project_to_bytes,
+)
+
+from tests.ui.support.composite import audio_clip, av_clip, video_clip
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
 _MEDIA = "av_sync_preview.mp4"
 
 
-def _flavor() -> str:
-    return "windows" if os.name == "nt" else "posix"
+def _flavor() -> MediaPathFlavor:
+    return MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
 
 
-def _seconds(value: int) -> dict[str, int]:
-    return {"value": value, "timescale": 1}
-
-
-def _media_item(
-    clip_id: str,
-    stream_id: str,
-    *,
-    source_start: int,
-    duration: int,
-    timeline_start: int,
-) -> dict[str, object]:
-    return {
-        "type": "media",
-        "id": clip_id,
-        "name": "",
-        "asset_id": "sync-asset",
-        "stream_id": stream_id,
-        "source_range": {
-            "start": _seconds(source_start),
-            "duration": _seconds(duration),
-        },
-        "timeline_range": {
-            "start": _seconds(timeline_start),
-            "duration": _seconds(duration),
-        },
-        "conform": "none",
-        "muted": False,
-        "metadata": {},
-    }
-
-
-def _write_fixture_project(
-    path: Path,
-    *,
-    video_items: list[dict[str, object]],
-    audio_items: list[dict[str, object]],
-    links: list[dict[str, str]],
-) -> Path:
+def _base_project(path: Path):
     shutil.copy2((_FIXTURES / _MEDIA).resolve(), path.parent / _MEDIA)
-    data = json.loads(
-        (_FIXTURES / "av_sync_preview_project.movix.json").read_text(
-            encoding="utf-8"
-        )
+    source_context = ProjectDocumentContext(
+        _flavor(),
+        str((_FIXTURES / "av_sync_preview_project.movix.json").resolve()).replace(
+            "\\", "/"
+        ),
     )
-    data["timeline"]["tracks"][0]["items"] = video_items
-    data["timeline"]["tracks"][1]["items"] = audio_items
-    data["timeline"]["av_clip_links"] = links
-    path.write_text(json.dumps(data), encoding="utf-8")
+    project = project_from_bytes(
+        (_FIXTURES / "av_sync_preview_project.movix.json").read_bytes(),
+        source_context=source_context,
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    for track in tuple(project.timeline.tracks):
+        for item in tuple(track.items):
+            editor.remove_clip(item.id)
+        editor.remove_track(track.id)
+    return project
+
+
+def _write_project(path: Path, project) -> Path:
+    target_context = ProjectDocumentContext(
+        _flavor(), str(path.resolve()).replace("\\", "/")
+    )
+    path.write_bytes(
+        project_to_bytes(project, target_context=target_context)
+    )
     return path
 
 
 def _video_project_file(path: Path, *, with_neighbor: bool = False) -> Path:
-    video_items = [
-        _media_item(
+    project = _base_project(path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="v1")
+    editor.insert_clip(
+        "v1",
+        video_clip(
             "clip-v1",
+            "sync-asset",
             "video-stream-0",
-            source_start=1,
-            duration=4,
-            timeline_start=1,
-        )
-    ]
-    if with_neighbor:
-        video_items.append(
-            _media_item(
-                "clip-v2",
-                "video-stream-0",
-                source_start=10,
-                duration=2,
-                timeline_start=7,
-            )
-        )
-    return _write_fixture_project(
-        path,
-        video_items=video_items,
-        audio_items=[],
-        links=[],
+            duration=Time.seconds(4),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
+    if with_neighbor:
+        editor.insert_clip(
+            "v1",
+            video_clip(
+                "clip-v2",
+                "sync-asset",
+                "video-stream-0",
+                duration=Time.seconds(2),
+                timeline_start=Time.seconds(7),
+                source_start=Time.seconds(10),
+            ),
+        )
+    return _write_project(path, project)
 
 
 def _linked_project_file(
@@ -126,41 +113,35 @@ def _linked_project_file(
     *,
     with_independent_audio: bool = False,
 ) -> Path:
-    audio_items = [
-        _media_item(
-            "clip-a1",
+    project = _base_project(path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="v1")
+    editor.insert_clip(
+        "v1",
+        av_clip(
+            "clip-v1",
+            "sync-asset",
+            "video-stream-0",
             "audio-stream-1",
-            source_start=1,
-            duration=3,
-            timeline_start=1,
-        )
-    ]
-    if with_independent_audio:
-        audio_items.append(
-            _media_item(
-                "clip-a2",
-                "audio-stream-1",
-                source_start=10,
-                duration=2,
-                timeline_start=7,
-            )
-        )
-    return _write_fixture_project(
-        path,
-        video_items=[
-            _media_item(
-                "clip-v1",
-                "video-stream-0",
-                source_start=1,
-                duration=3,
-                timeline_start=1,
-            )
-        ],
-        audio_items=audio_items,
-        links=[
-            {"id": "link-1", "video_clip_id": "clip-v1", "audio_clip_id": "clip-a1"}
-        ],
+            duration=Time.seconds(3),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
+    if with_independent_audio:
+        editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="a1")
+        editor.insert_clip(
+            "a1",
+            audio_clip(
+                "clip-a2",
+                "sync-asset",
+                "audio-stream-1",
+                duration=Time.seconds(2),
+                timeline_start=Time.seconds(7),
+                source_start=Time.seconds(10),
+            ),
+        )
+    return _write_project(path, project)
 
 
 def _current_session(window: object) -> object:
@@ -173,7 +154,7 @@ def _current_session(window: object) -> object:
 
 
 def _item(session: object, clip_id: str):
-    return session.observe().project.timeline.get_item(clip_id)
+    return session.observe().project.timeline.get_clip(clip_id)
 
 
 def _open(window: object, application: object, path: Path):
@@ -248,7 +229,7 @@ def test_semantic_single_clip_split_is_one_transaction(
 
         after = session.observe()
         timeline_after = after.project.timeline
-        left = timeline_after.get_item("clip-v1")
+        left = timeline_after.get_clip("clip-v1")
         right = next(
             item
             for item in timeline_after.get_track("v1").items
@@ -341,29 +322,24 @@ def test_semantic_linked_card_split_keeps_both_sides_linked(
         timeline.split_from_product_menu()
 
         timeline_after = session.observe().project.timeline
-        assert len(timeline_after.av_clip_links) == 2
-        left_link = timeline_after.find_av_clip_link_for_clip("clip-v1")
-        assert left_link is not None and left_link.id == "link-1"
-        right_link = next(
-            link for link in timeline_after.av_clip_links if link.id != "link-1"
-        )
-        video = timeline_after.get_item(right_link.video_clip_id)
-        audio = timeline_after.get_item(right_link.audio_clip_id)
-        assert video.timeline_range == audio.timeline_range == TimeRange(
-            at,
-            Time.seconds(4) - at,
+        clips = timeline_after.clips
+        assert len(clips) == 2
+        right = next(clip for clip in clips if clip.id != "clip-v1")
+        assert {element.kind.value for element in right.elements} == {
+            "video",
+            "audio",
+        }
+        assert right.timeline_range == TimeRange(
+            at, Time.seconds(4) - at
         )
         assert session.observe().editing.history.entry_count == 1
-        # A linked pair still projects exactly one composite card per side, and
-        # both cards are selected with the original left pair as primary.
+        # A split linked Clip still projects exactly one composite card per
+        # side, and both cards are selected with the original left as primary.
         assert len(timeline.rendered_card_keys()) == 2
-        assert timeline.root._selected_clip_ids == (
-            "clip-v1",
-            right_link.video_clip_id,
-        )
+        assert timeline.root._selected_clip_ids == ("clip-v1", right.id)
         tokens = timeline.selected_card_tokens()
         left_key = timeline.card_key_for_clip("clip-v1")
-        right_key = timeline.card_key_for_clip(right_link.video_clip_id)
+        right_key = timeline.card_key_for_clip(right.id)
         assert set(tokens) == {left_key, right_key}
         assert tokens[left_key] == frozenset({"selected", "primary"})
         assert tokens[right_key] == frozenset({"selected"})
@@ -436,10 +412,10 @@ def test_semantic_split_rejects_locked_companion_without_mutation(
                 with_independent_audio=True,
             ),
         )
-        timeline.toggle_track_lock(timeline.track_index("a1"))
+        timeline.toggle_track_lock(timeline.track_index("v1"))
         workspace.wait_for(
-            lambda: session.observe().project.timeline.get_track("a1").locked is True,
-            description="A1 to become locked",
+            lambda: session.observe().project.timeline.get_track("v1").locked is True,
+            description="M1 to become locked",
         )
         timeline.select_clip("clip-v1")
         before = session.observe()
@@ -450,10 +426,12 @@ def test_semantic_split_rejects_locked_companion_without_mutation(
         after = session.observe()
         assert after.editing.history.entry_count == before.editing.history.entry_count
         assert after.state.project_revision == before.state.project_revision
-        assert after.project.timeline.get_item("clip-v1").timeline_range == (
+        assert after.project.timeline.get_clip("clip-v1").timeline_range == (
             TimeRange(Time.seconds(1), Time.seconds(3))
         )
-        assert len(after.project.timeline.av_clip_links) == 1
+        assert len(after.project.timeline.clips) == len(
+            before.project.timeline.clips
+        )
     finally:
         _dispose(window, qt_application)
 
@@ -588,21 +566,21 @@ def test_semantic_split_undo_redo_and_save_reopen(
             lambda: session.observe().editing.history.entry_count == 1,
             description="split commit before save",
         )
-        right_link_id = next(
-            link.id
-            for link in session.observe().project.timeline.av_clip_links
-            if link.id != "link-1"
+        right_clip_id = next(
+            clip.id
+            for clip in session.observe().project.timeline.clips
+            if clip.id != "clip-v1"
         )
 
         timeline.click_undo()
         workspace.wait_for(
-            lambda: len(session.observe().project.timeline.av_clip_links) == 1,
+            lambda: len(session.observe().project.timeline.clips) == 1,
             description="undo collapses the split",
         )
         assert session.observe().state.is_dirty is False
         timeline.click_redo()
         workspace.wait_for(
-            lambda: len(session.observe().project.timeline.av_clip_links) == 2,
+            lambda: len(session.observe().project.timeline.clips) == 2,
             description="redo restores the split",
         )
 
@@ -614,14 +592,16 @@ def test_semantic_split_undo_redo_and_save_reopen(
             _flavor(),
             str(path.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             path.read_bytes(),
             source_context=context,
         )
-        assert reopened.timeline.get_av_clip_link(right_link_id) is not None
-        left_link = reopened.timeline.find_av_clip_link_for_clip("clip-v1")
-        assert left_link is not None and left_link.id == "link-1"
-        assert reopened.timeline.get_item("clip-v1").timeline_range == (
+        right = reopened.timeline.get_clip(right_clip_id)
+        assert {element.kind.value for element in right.elements} == {
+            "video",
+            "audio",
+        }
+        assert reopened.timeline.get_clip("clip-v1").timeline_range == (
             TimeRange(Time.seconds(1), at - Time.seconds(1))
         )
     finally:

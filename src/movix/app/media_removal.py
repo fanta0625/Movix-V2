@@ -13,7 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from movix.core import MediaClip, Project, Time
+from movix.core import Project, Time
+from movix.core._clip import AudioElement, VideoElement
 
 
 class MediaAssetRemovalReasonCode(str, Enum):
@@ -120,17 +121,20 @@ def evaluate_media_asset_removal(
     references: list[MediaAssetRemovalReference] = []
     for track in project.timeline.tracks:
         for item in track.items:
-            if not isinstance(item, MediaClip) or item.asset_id != asset.id:
-                continue
-            references.append(
-                MediaAssetRemovalReference(
-                    clip_id=item.id,
-                    track_id=track.id,
-                    track_name=track.name,
-                    stream_id=item.stream_id,
-                    timeline_start=item.timeline_range.start,
+            for element in item.elements:
+                if not isinstance(element, (VideoElement, AudioElement)):
+                    continue
+                if element.asset_id != asset.id:
+                    continue
+                references.append(
+                    MediaAssetRemovalReference(
+                        clip_id=item.id,
+                        track_id=track.id,
+                        track_name=track.name,
+                        stream_id=element.stream_id,
+                        timeline_start=item.timeline_range.start,
+                    )
                 )
-            )
     if references:
         return MediaAssetRemovalCheck(
             asset_id=asset.id,

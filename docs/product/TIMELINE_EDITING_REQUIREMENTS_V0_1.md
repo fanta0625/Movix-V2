@@ -805,7 +805,18 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 ### 26.1 目标、状态与范围
 
-状态：**产品规则已确定（2026-09-19），待技术契约收口与实现**。用户在 Timeline 直接选择、拖动、裁剪和删除的最小实体始终是 Clip。Video、Audio、Image、Subtitle 是 Clip 内的组成元素；多元素 Clip 具有一份公共节目位置，表现为一张卡片。元素只有被分离为独立 Clip 后，才获得独立的 Timeline 编辑生命周期。
+状态：**产品方向已确定（2026-09-19）；已按 [ADR-0008](../adr/0008-composite-clip-element-aggregate.md) 原子实现并切换为 v0.5 生产模型（Core/JSON/editing/app/Qt/Program 均只消费 `Timeline → Track → Clip → Element`）**。各 owner 技术契约已收口，见 [ADR-0008](../adr/0008-composite-clip-element-aggregate.md) 及 [Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[Program §27](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Workspace §29](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Rendering §12](../architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)、[Filmstrip §12](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Waveform §12](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)。首版每 Clip 至多一个 Video Element（P1 = A），多视频输入的 Detach 层序等价不在首版范围（Core/reader 拒绝）。用户在 Timeline 直接选择、拖动、裁剪和删除的最小实体始终是 Clip。
+
+### 26.1.1 首版支持范围决定（2026-09-19，用户确认）
+
+首版每个 Clip **至多包含一个 Video Element**，允许零个或多个 Audio Element 与 Subtitle Element。该不变量由 Core 统一校验，构造、编辑与 JSON reader 复用同一不变量，不在 codec 或 app 放置 gate 单独限制；容器仍为稳定有序 `elements`，不为未来多视频建立额外持久层序字段、空枚举或预留 API。
+
+因此：
+
+- `TE-REQ-150`“多个结果按原元素顺序排列”在首版只会在“一个 Video 结果 + 一个或多个 Audio/Subtitle 结果”上发生；**不存在多视频结果，也不存在“全部分离多个视频结果后画面必然不变”的承诺**。该推论在层序模型下不成立（同一 Track 的全部 Element 在全局层序中是连续一段，移到另一条 Track 必然改变相对顺序），因此不得作为验收预期或等价性证据。
+- **多音频 Element 的真实创建入口属于本次实施范围**（当前不存在：四个放置 edit 与 Source patch 均为单 video/单 audio 标量）。用户已确认 **Q1-A（2026-09-19）**：复用现有 Source patch 区 AUDIO 流选择器改为多选，候选为该 Asset 已确认的音频流，默认保持现有单流行为，选中集合按稳定候选流顺序排列，不新增第二份选择状态；关闭 AUDIO patch 时不放置音频 Element。精确换算与拒绝边界见 [Core §15.12](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md) 与 [Workspace Lifecycle §29.8](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。不允许用手写 fixture 或直接构造 Core 对象冒充用户路径。
+- 多视频合成、图片 Element、文字/字幕内部属性编辑与真实渲染属后续任务；重开条件与分层见 [Core §15.11–15.12](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)。
+- 已存在的 Text/Subtitle 存储、编辑与分离能力保留并迁移，不因本轮聚焦 A/V 而删除；但在出现真实字幕渲染 consumer 之前，其画面等价验收保持未完成，不能用“同为 unsupported”代替真正的字幕渲染验收。Video、Audio、Image、Subtitle 是 Clip 内的组成元素；多元素 Clip 具有一份公共节目位置，表现为一张卡片。元素只有被分离为独立 Clip 后，才获得独立的 Timeline 编辑生命周期。
 
 ```text
 Timeline
@@ -876,7 +887,7 @@ Timeline
 
 ### 26.7 明确替代范围
 
-本节是目标产品语义；当前代码仍按切换前模型运行。以下替代在同一个最终产品切换中生效，旧实现测试只证明旧行为，不作为新行为的 oracle。
+本节是目标产品语义，已在 v0.5 原子切换中生效；旧 `AVClipLink`/“两 Clip + link”路线已整体删除。下表保留替代范围以供对照，旧实现测试只证明旧行为，不作为新行为的 oracle。
 
 | 旧条款/路线 | 目标行为 |
 | --- | --- |
@@ -893,7 +904,7 @@ Timeline
 
 ### 26.8 实现入口、受影响 owner 与技术收口
 
-下一实施任务以本节为产品输入，先在现有 owner 文档完成下表契约，再切换生产模型；可在同一个实施任务内完成，不再实现 OPEN-086。PRD 中 `elements`、`clip_range`、`primary_element_id` 为语义设计名，不是已公开 Python API 或最终 JSON 编码示例。
+各 owner 契约已按本节完成收口并切换到生产模型；本节不再实现 OPEN-086。PRD 中 `elements`、`clip_range`、`primary_element_id` 为语义设计名，不是已公开 Python API 或最终 JSON 编码示例。
 
 | owner / 来源 | 必须明确的内容及真实 consumer |
 | --- | --- |
@@ -904,7 +915,7 @@ Timeline
 | [Program](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Sequence Architecture](../architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | 多视觉元素层序、多 Audio 贡献、字幕有效期；分离跨轨后的层序、Track mute/solo 与 Element 参数如何保持输出等价；preflight、Preview、Export 共用同一解释，不各自拼装 |
 | [Filmstrip](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Waveform](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) | Clip/Element/source sample identity、局部范围、缓存与迟到接受；分离不能把旧结果贴给错误元素 |
 
-上述尚未给出精确字段/算法的项目是技术契约收口清单，不能在本 PRD 中标成已验证。它们若引出本节之外的新用户结果，才需要针对该结果作产品选择；普通命名和算法由 owner 决定。新模型的正式支持矩阵必须说明多视频/多音频/字幕/图片哪些已有真实 consumer，哪些能力延期及重开条件，不增加只为未来准备的生产空壳。
+上表列出的字段/算法收口已完成，见本节开头列出的各 owner 章节；本 PRD 不重复它们。首版支持矩阵：视频、音频、字幕 Element 已有真实生产 consumer（字幕在第一版只做保存/移动/分离保真，不进入 Program/Preview/Export）；图片 Element 与多视频合成明确延期，重开条件是出现真实导入路径与对应 consumer（`TE-REQ-150` 的混排仍按 Media/Subtitle 两类轨执行）。
 
 ### 26.9 可观察验收与交付门
 
@@ -920,4 +931,6 @@ Timeline
 
 自动门：Core/JSON round-trip 和非法输入、editing 单事务及时间映射、app 最终计划、现有 Qt 语义 Driver 真菜单/拖拽回归、Program/Preview/Export 等价、公共导入面、旧路线删除扫描及完整 pytest。新增候选公共名仅在实现并导出后进入 API Map。
 
-人工门当前为 **DEFERRED（尚未实现）**。实现后在本地 Windows 正式入口 `movix PATH_TO_PROJECT` 打开按最终 schema 位于 `tests/` 的验收 fixture，逐项执行 `TE-SC-056`–`062`：检查单卡、右键菜单、紧邻新轨、纯垂直分离、真实拖动、波形/影片带、Undo/Redo/Save-Reopen，并实际听看 `TE-SC-060` 的输出、核对 Export 和控制台无 traceback。fixture 精确路径及执行结果由实现交付登记；offscreen 仅为自动回归证据，不代替这些人工结果。多批次硬切换按根规则使用 integration 分支或独立 worktree，最终 consumer/schema 原子接线并删除旧路线后才可关闭功能门。
+首版范围边界（`26.1.1`）：等价性用例只在“每 Clip 至多一个视频 Element”的合法输入上验证；多视频输入由 Core/reader 拒绝。多音频 Element 的“多个 Audio 结果”可按元素级等价验证，其创建入口为正式 Source patch AUDIO 有序多选与四类 placement（[Workspace §29.8](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)、[Timeline Requirements §26.1.1](#2611-首版支持范围决定2026-09-19用户确认)），已接线；不得用手写 fixture 冒充用户路径并宣称产品完成。
+
+人工门当前为 **DEFERRED（已实现，待正式 Windows GUI 验收）**。需在本地 Windows 正式入口 `movix PATH_TO_PROJECT` 打开按最终 schema 位于 `tests/` 的验收 fixture，逐项执行 `TE-SC-056`–`062`：检查单卡、右键菜单、紧邻新轨、纯垂直分离、真实拖动、波形/影片带、Undo/Redo/Save-Reopen，并实际听看 `TE-SC-060` 的输出、核对 Export 和控制台无 traceback。fixture 精确路径及执行结果由实现交付登记；offscreen 仅为自动回归证据，不代替这些人工结果。多批次硬切换按根规则使用 integration 分支或独立 worktree，最终 consumer/schema 原子接线并删除旧路线后才可关闭功能门。

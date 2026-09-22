@@ -965,3 +965,84 @@ M1–M3、H1–H3及后继private批次按各自时间点审核接受；它们�
 - Project revision从每个新per-tab session的0开始；当前调用方始终携带session identity，后继也不能比较裸revision或改投current tab。
 
 2026-07-27至2026-07-30的Accepted设计与private实施审核链继续作为历史真实来源；`DEC-PROJECT-EDIT-001`撤回compatibility adapter并选择直接迁移的决定已经在当前代码实现。累计NPE-CUT已完成原生Project editing公共面、真实调用方切换与旧owner删除，结果已提交为`21c54e4`；`integration/expected-media-v04`尚未合并或发布。Program Semantic Evaluation仍是独立后继门，不因本次状态同步而完成。
+
+## 18. 复合 Clip / Element 运行时的原子编辑与分离（`OPEN-087`，技术契约已收口）
+
+本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md) 的模型收口为 `movix.editing` 的公开 operation、事务与回放语义。状态：**已实现并接线**。多视频 Element 合法性见 [Core §15.11 待决项 P1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)。旧 `MediaClip`/`TextClip` + `AVClipLink` 为目标的所有 operation 已在本切换中删除，不存在并行 operation 或兼容入口。
+
+### 18.1 operation 变化
+
+| 现有名称 | 目标 |
+| --- | --- |
+| `UnlinkAVClipsEdit` | **删除**，由 `DetachClipElementsEdit` 取代 |
+| `SplitClipEdit` | 保留，对 Element 容器分割（§15.6） |
+| `SetClipMuteEdit` | 由 `SetElementMuteEdit` 取代，作用于音频 Element |
+| `SetMainVideoTrackEdit` | 由 `SetMainMediaTrackEdit` 取代，作用于 Media Track |
+| `PlaceClipsEdit` / `InsertClipsEdit` / `OverwriteClipsEdit` / `AppendClipsEdit` | 保留名称，payload 从 “一组 Clip + companion 轨” 改为 “一个 Clip + 其全部 Element + 单目标 Media/Subtitle 轨” |
+| `MoveClipEdit` / `MoveClipsEdit` / `TrimClipStartEdit` / `TrimClipEndEdit` / `RippleTrimClip*Edit` / `RollTrimEdit` / `SlipClipEdit` / `SlideClipEdit` / `DeleteClipEdit` | 保留名称与语义，实现改按 Clip 容器读写、按 Element 重算局部/源范围 |
+
+新增：
+
+- `DetachClipElementsEdit`：唯一分离 operation。payload 是 `(target Track/Clip identity, element_ids: tuple[EntityId, ...] | None)`，`None` 表示全部分离（`Detach All`），显式元组表示部分分离且必须按 `elements` 稳定顺序给出的非空子集。
+- `SetElementMuteEdit`：设置单个音频 Element 的 `muted`。对视频/字幕 Element 结构化拒绝。
+
+不新增 `SetPrimaryElement`、element 重排或 element 增删 operation：首版的 primary 变化只来源于 §15.7 的隐式重选与 §15.8 的 Detach，element 顺序只由 Detach/Split 派生，没有任何产品入口显式重排或插入 Element。
+
+### 18.2 Detach 事务
+
+一次 `DetachClipElementsEdit` 在唯一 `ProjectSession` transaction 内完成：
+
+1. 校验 request 的目标 Track/Clip/Element identity、expected revision、Track `locked` 与 element 子集合法性；
+2. 计算剩余容器、拆出结果、`primary_element_id` 重选与结果顺序（§15.8）；
+3. 由 app 提供的放置计划决定源轨保留、需要为剩余容器迁出的兼容轨、以及每个拆出结果的新兼容轨与插入顺序；editing 只消费该计划并校验其可表达性，不在 Core/editing 内硬编码 UI 新轨搜索策略；
+4. 构造完整候选 Timeline（含新增 Track 与位置），一次替换并发布；
+5. 成功只产生一个 history entry、一次 revision 推进与一次 dirty 更新。
+
+不变量：
+
+- 源 Track 永不被本 operation 删除，即使分离后变空；`main_media_track_id` 不因 Detach 改变。
+- 普通 Move 的空源轨清理（`TE-REQ-124`）与 Detach 无关，不得复用该清理路径。
+- 同一 request 的元素集合必须来自同一 Clip；跨 Clip 或跨 Track 的 element_ids 结构化拒绝。
+- 菜单打开后元素集合变化（元素数量/ID/顺序与 request 不符）时按陈旧 request 拒绝：不得按旧序号分离另一个元素（`TE-REQ-154`）。
+
+### 18.3 失败、取消与 stale
+
+Detach 与全部 Element 化 operation 继续遵守 §9：源轨 locked、Clip/Element 不存在、空结果、非法局部时间、非法媒体引用、目标不兼容、最终 collision、expected revision 不符、取消、切标签与 renderer revoke 均不发布半分离状态、不遗留孤立 Element、不遗留占位新轨。失败保留 Project、history、cursor、dirty、revision、selection 与 playhead 逐值不变。
+
+### 18.4 selection 与结果投影
+
+- 成功 commit 后，session 的 selection 投影到本次操作的**结果 Clip** 上：部分分离时选中原容器（保留原 Clip ID）；全部分离时选中原 primary 对应的结果（继承原 Clip ID）。不按本次新建 Track 或 pointer 位置推断选中项。
+- 被分离出的其它结果保持未选中；hover/press 等 transient 状态清除。
+- 分离结果之间不写入任何 group、link、轨道绑定或联动反向引用；`Undo`/`Redo` 保存的 before/after 状态不构成联动关系（`TE-REQ-149`）。
+
+### 18.5 回放
+
+- `Undo` 一次恢复原 Clip（含原 `elements` 顺序、`primary_element_id`、全部 `clip_range`/`source_range`/`muted`/文本）、原 Track 集合与顺序、以及被迁出/新建轨道的消失。
+- `Redo` 恢复本次生成的**相同** Clip/Track/Element ID、相同元素顺序、相同 primary 与相同新轨顺序。
+- Save/Reopen 保留 Track/Clip/Element ID、kind、元素顺序、primary、全部精确时间与内容属性；分离结果保存重开后完全独立。
+
+### 18.6 其余编辑 operation 的 Element 义务
+
+Move、Trim、Split、Slip、Slide、Delete 与全部放置/覆盖/追加 primitive 都必须以 Clip 为冲突与时间单位、以 Element 为映射单位，遵守 §15.5–§15.7；任一 operation 都不得产生零长 Element、空 `elements` 或非帧对齐的 `clip_range`。linked-only 的 `move_linked_av`/`trim_linked_av_*`/`split_linked_av`/`merge_linked_av_split`/`ripple_trim_linked_av_*`/`roll_trim_linked_av`/`slip_linked_av`/`slide_linked_av` 与对应 operation 在同一切换中删除，不保留第二路线。
+
+### 18.7 反向检查
+
+- `movix.editing` 公开面不含 `UnlinkAVClipsEdit`、`SetClipMuteEdit`、`SetMainVideoTrackEdit` 或任何 `*LinkedAV*` operation。
+- 扫描确认无 `AVClipLink`、`av_clip_links`、`linked_groups`、`clip_groups` 引用。
+- Detach 单事务、零副作用与 Undo/Redo exact identity 由聚焦 Core/editing 测试覆盖。
+
+### 18.8 当前实现证据（同一 history owner，2026-09-19 起）
+
+复合模型的 operation/transaction/history 已在**同一 history owner**（`movix.editing`）内实现，并已接入正式 `movix.app.project_session.ProjectSession` 的工程编辑与保存链：
+
+- `CompositeTimelineChange` 加入 `ProjectChangeSet` closed family（`_project_history.py`），使 `ProjectMutationTransaction`/`ProjectHistoryEntry`/`ProjectHistoryState` 无需第二套 history state 即可记录复合图的 before/after。
+- 既有 `_project_history_engine.prepare_project_execute/undo/redo` 原地泛化为接受 `_TargetProject | CompositeProject`，`_apply_change` 新增 `CompositeTimelineChange` 分支；复合图与 v0.4 图共用同一 prepare/replay/correlation/reject 路径。本轮曾新增的 `_composite_history_engine.py` 已删除，不存在第二套 engine。语义逐条对齐：no-op 不产生 entry、stale/correlation 结构化拒绝、失败零副作用、恰好一个 entry 与一次 revision 推进。
+- `build_composite_transaction` 与全部复合 operation（`_composite_edits.py`）：放置族 `CompositeAppendEdit`/`CompositePlaceEdit`/`CompositeInsertEdit`/`CompositeOverwriteEdit`、`CompositeDetachEdit`，以及时间编辑族 `CompositeMoveEdit`/`CompositeTrimStartEdit`/`CompositeTrimEndEdit`/`CompositeSlipEdit`/`CompositeSlideEdit`/`CompositeSplitEdit`/`CompositeDeleteEdit`，均复用 Core 元素代数和 `_composite_operations` 候选，返回单事务。
+- 本轮曾新增的 `_composite_session.py` 与 `movix.app.composite_placement_execution` 已删除：Project/history/saved baseline/dirty/revision 由**既有 app `ProjectSession`**（`movix.app.project_session`）唯一拥有；该 session 现同时承载复合 Project（`_clone_project`/`_project_snapshot` 分派），editing 只承担 operation/transaction/history。
+- 正式产品链：`timeline_editing.TimelineEditCoordinator` 新增 `place_composite_plan`/`move_composite_clip`/`detach_composite_clip`，`project_edits._build_project_mutation_transaction` 对 composite 候选/复合 operation 走 `build_composite_transaction_for_operations`（多 operation 单事务）。`ProjectStorage` 对 composite 使用 v0.5 round-trip。
+
+已通过聚焦测试：引擎层 `tests/editing/test_composite_history.py`、`test_composite_edit_operations.py`、`test_composite_track_operations.py`、`test_composite_sequence_operations.py`；**正式 session 层** `tests/app/test_composite_project_session.py`：Q1-A 计划→Video+两路 Audio 单卡、Move、指定 Element Detach 各一个 history entry，Undo/Redo 逐值恢复，编辑后 Undo 回保存内容时 `is_dirty` 恢复 False、revision 推进。
+
+**保存证据范围（准确登记）**：上述 Save/Save As 验证覆盖的是 session 保存流程（`_prepare_save`/`_prepare_save_as`/`_complete_save`）+ `ProjectStorage` 发布 + 私有 v0.5 codec round-trip；**正式 Workspace 的 Open/Reopen 入口尚未接通 v0.5**，因此它不是完整的产品打开/重开证据。最终切换时补真实打开入口验证。
+
+**仍未完成**：`movix.program` element_id DTO/求值、`movix.ui` 单卡投影/Qt、`movix.media` Element 取样、`movix.compiler`，以及 app `WorkspaceCommandRouter`/拖放/Q1-A 控件/`magnetic` 仍走 v0.4 图；产品 reader/writer 仍为 v0.4；selection 成功投影（§18.4）与 `TE-SC-061` 的 UI/人工部分未完成。`_composite_operations`/`_composite_edits` 仍为私有模块。“正式 session 已证明”仅指上段实际证据，不代表完整产品切换或全仓通过。

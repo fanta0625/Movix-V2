@@ -845,8 +845,6 @@ class TimelineDriver(QtSemanticDriver):
         object_prefix: str,
         description: str,
         action: Any,
-        *,
-        companion_index: int | None = None,
     ) -> Any:
         from PySide6.QtQuick import QQuickItem
 
@@ -872,13 +870,7 @@ class TimelineDriver(QtSemanticDriver):
                     for item in _collect_visual_items(header)
                     if item.objectName().startswith(object_prefix)
                 ]
-                if companion_index is not None:
-                    if companion_index < len(all_buttons):
-                        buttons = [all_buttons[companion_index]]
-                    else:
-                        buttons = []
-                else:
-                    buttons = all_buttons[:1] if all_buttons else []
+                buttons = all_buttons[:1] if all_buttons else []
                 if len(buttons) != 1:
                     raise AssertionError(
                         f"track {index} has {len(buttons)} rendered "
@@ -1032,207 +1024,11 @@ class TimelineDriver(QtSemanticDriver):
             )
         )
 
-    def toggle_track_audio_lock(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> None:
-        header = self._track_header(index)
-        model_data = header.property("modelData")
-        companions = model_data.get("companionAudioTracks", [])
-        if audio_track_id is not None:
-            match = next(
-                (
-                    i
-                    for i, cat in enumerate(companions)
-                    if cat.get("trackId") == audio_track_id
-                    or cat.get("name") == audio_track_id
-                ),
-                None,
-            )
-            if match is None:
-                raise IndexError(
-                    f"no companion audio track {audio_track_id!r} on track {index}"
-                )
-            resolved_index = match
-        else:
-            resolved_index = companion_index
 
-        if resolved_index == 0:
-            def click(button: Any) -> None:
-                self._click_quick_item(
-                    button,
-                    description=f"track {index} audio lock toggle",
-                )
 
-            self._with_live_track_control(
-                index,
-                "timelineTrackAudioLock-",
-                "audio lock",
-                click,
-            )
-            self.process_events()
-            return
 
-        if resolved_index >= len(companions):
-            raise IndexError(
-                f"companion_index {resolved_index} out of range ({len(companions)})"
-            )
-        cat = companions[resolved_index]
-        self._open_track_menu(index)
-        self._click_track_action(f"toggle_audio_lock:{cat['visualKey']}")
-        self.process_events()
 
-    def toggle_track_audio_sync_lock(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> None:
-        header = self._track_header(index)
-        model_data = header.property("modelData")
-        companions = model_data.get("companionAudioTracks", [])
-        if audio_track_id is not None:
-            match = next(
-                (
-                    i
-                    for i, cat in enumerate(companions)
-                    if cat.get("trackId") == audio_track_id
-                    or cat.get("name") == audio_track_id
-                ),
-                None,
-            )
-            if match is None:
-                raise IndexError(
-                    f"no companion audio track {audio_track_id!r} on track {index}"
-                )
-            resolved_index = match
-        else:
-            resolved_index = companion_index
 
-        if resolved_index == 0:
-            def click(button: Any) -> None:
-                self._click_quick_item(
-                    button,
-                    description=f"track {index} audio sync lock toggle",
-                )
-
-            self._with_live_track_control(
-                index,
-                "timelineTrackAudioSyncLock-",
-                "audio sync lock",
-                click,
-            )
-            self.process_events()
-            return
-
-        if resolved_index >= len(companions):
-            raise IndexError(
-                f"companion_index {resolved_index} out of range ({len(companions)})"
-            )
-        cat = companions[resolved_index]
-        self._open_track_menu(index)
-        self._click_track_action(f"toggle_audio_sync_lock:{cat['visualKey']}")
-        self.process_events()
-
-    def track_audio_lock_active(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> bool:
-        header = self._track_header(index)
-        model_data = header.property("modelData")
-        companions = model_data.get("companionAudioTracks", [])
-        if audio_track_id is not None:
-            for cat in companions:
-                if (
-                    cat.get("trackId") == audio_track_id
-                    or cat.get("name") == audio_track_id
-                ):
-                    return bool(cat.get("locked"))
-            raise IndexError(
-                f"no companion audio track {audio_track_id!r} on track {index}"
-            )
-        if companion_index == 0:
-            return bool(
-                self._with_live_track_control(
-                    index,
-                    "timelineTrackAudioLock-",
-                    "audio lock",
-                    lambda button: button.property("lockActive"),
-                )
-            )
-        if companion_index >= len(companions):
-            raise IndexError(
-                f"companion_index {companion_index} out of range ({len(companions)})"
-            )
-        return bool(companions[companion_index].get("locked"))
-
-    def track_audio_sync_lock_active(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> bool:
-        header = self._track_header(index)
-        model_data = header.property("modelData")
-        companions = model_data.get("companionAudioTracks", [])
-        if audio_track_id is not None:
-            for cat in companions:
-                if (
-                    cat.get("trackId") == audio_track_id
-                    or cat.get("name") == audio_track_id
-                ):
-                    return bool(cat.get("syncLocked"))
-            raise IndexError(
-                f"no companion audio track {audio_track_id!r} on track {index}"
-            )
-        if companion_index == 0:
-            return bool(
-                self._with_live_track_control(
-                    index,
-                    "timelineTrackAudioSyncLock-",
-                    "audio sync lock",
-                    lambda button: button.property("syncLockActive"),
-                )
-            )
-        if companion_index >= len(companions):
-            raise IndexError(
-                f"companion_index {companion_index} out of range ({len(companions)})"
-            )
-        return bool(companions[companion_index].get("syncLocked"))
-
-    def track_audio_lock_accessible_name(
-        self, index: int, companion_index: int = 0
-    ) -> str:
-        return str(
-            self._with_live_track_control(
-                index,
-                "timelineTrackAudioLock-",
-                "audio lock",
-                lambda button: button.property("accessibleName"),
-                companion_index=companion_index,
-            )
-        )
-
-    def track_audio_sync_lock_accessible_name(
-        self, index: int, companion_index: int = 0
-    ) -> str:
-        return str(
-            self._with_live_track_control(
-                index,
-                "timelineTrackAudioSyncLock-",
-                "audio sync lock",
-                lambda button: button.property("accessibleName"),
-                companion_index=companion_index,
-            )
-        )
 
     def track_lock_tooltip(self, index: int) -> str:
         return str(
@@ -1254,49 +1050,8 @@ class TimelineDriver(QtSemanticDriver):
             )
         )
 
-    def track_audio_lock_tooltip(
-        self, index: int, companion_index: int = 0
-    ) -> str:
-        return str(
-            self._with_live_track_control(
-                index,
-                "timelineTrackAudioLock-",
-                "audio lock",
-                lambda button: button.property("tooltipText"),
-                companion_index=companion_index,
-            )
-        )
 
-    def track_audio_sync_lock_tooltip(
-        self, index: int, companion_index: int = 0
-    ) -> str:
-        return str(
-            self._with_live_track_control(
-                index,
-                "timelineTrackAudioSyncLock-",
-                "audio sync lock",
-                lambda button: button.property("tooltipText"),
-                companion_index=companion_index,
-            )
-        )
 
-    def track_audio_summary_badge_text(self, index: int) -> str | None:
-        from PySide6.QtQuick import QQuickItem
-
-        header = self._track_header(index)
-        buttons = [
-            item
-            for item in header.findChildren(QQuickItem)
-            if item.objectName().startswith("timelineTrackAudioSummary-")
-        ]
-        if not buttons or not buttons[0].isVisible():
-            return None
-        text_children = buttons[0].findChildren(QQuickItem)
-        for child in text_children:
-            text = child.property("text")
-            if text is not None and str(text).strip():
-                return str(text).strip()
-        return None
 
     def _track_model_data(self, index: int) -> dict[str, Any]:
         header = self._track_header(index)
@@ -1350,6 +1105,20 @@ class TimelineDriver(QtSemanticDriver):
         ]
         return bool(items) and items[0].isVisible()
 
+    def track_action_names(self, index: int) -> tuple[str, ...]:
+        """Open the real Track action menu and list its action identifiers."""
+
+        self._open_track_menu(index)
+        raw_rows = self.qml_root.property("trackActionRows") or []
+        rows = raw_rows.toVariant() if hasattr(raw_rows, "toVariant") else raw_rows
+        names = tuple(
+            str(row.get("action"))
+            for row in rows
+            if isinstance(row, dict)
+        )
+        self.dismiss_action_menus()
+        return names
+
     def track_header_indicator_geometry(
         self, index: int
     ) -> dict[str, tuple[float, float, float, float, bool]]:
@@ -1362,8 +1131,6 @@ class TimelineDriver(QtSemanticDriver):
             ("timelineTrackMuteIndicator-", "mute"),
             ("timelineTrackSoloIndicator-", "solo"),
             ("timelineTrackSoloFilteredIndicator-", "filtered"),
-            ("timelineTrackAudioMuteIndicator-", "companionMute"),
-            ("timelineTrackAudioSoloIndicator-", "companionSolo"),
             ("timelineTrackActions-", "menu"),
         )
         geometry: dict[str, tuple[float, float, float, float, bool]] = {}
@@ -1380,133 +1147,12 @@ class TimelineDriver(QtSemanticDriver):
                     break
         return geometry
 
-    def _resolve_companion(self, index: int, companion_index, audio_track_id):
-        companions = self._track_model_data(index).get(
-            "companionAudioTracks", []
-        )
-        if audio_track_id is not None:
-            for companion in companions:
-                if (
-                    companion.get("trackId") == audio_track_id
-                    or companion.get("name") == audio_track_id
-                ):
-                    return companion
-            raise IndexError(
-                f"no companion audio track {audio_track_id!r} on track {index}"
-            )
-        if companion_index >= len(companions):
-            raise IndexError(
-                f"companion_index {companion_index} out of range "
-                f"({len(companions)})"
-            )
-        return companions[companion_index]
 
-    def toggle_track_audio_mute(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> None:
-        companion = self._resolve_companion(
-            index, companion_index, audio_track_id
-        )
-        self._open_track_menu(index)
-        self._click_track_action(
-            f"toggle_audio_mute:{companion['visualKey']}"
-        )
-        self.process_events()
 
-    def toggle_track_audio_solo(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> None:
-        companion = self._resolve_companion(
-            index, companion_index, audio_track_id
-        )
-        self._open_track_menu(index)
-        self._click_track_action(
-            f"toggle_audio_solo:{companion['visualKey']}"
-        )
-        self.process_events()
 
-    def track_audio_mute_active(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> bool:
-        companion = self._resolve_companion(
-            index, companion_index, audio_track_id
-        )
-        return bool(companion.get("muted"))
 
-    def track_audio_solo_active(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> bool:
-        companion = self._resolve_companion(
-            index, companion_index, audio_track_id
-        )
-        return bool(companion.get("soloed"))
 
-    def track_audio_solo_filtered_state(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> bool:
-        companion = self._resolve_companion(
-            index, companion_index, audio_track_id
-        )
-        return bool(companion.get("soloFiltered"))
 
-    def track_menu_audio_filtered_present(
-        self,
-        index: int,
-        companion_index: int = 0,
-        *,
-        audio_track_id: str | None = None,
-    ) -> bool:
-        """Open the track menu and report a per-companion filtered row."""
-        from PySide6.QtCore import QMetaObject, QObject, Qt
-
-        companion = self._resolve_companion(
-            index, companion_index, audio_track_id
-        )
-        target = (
-            "timelineTrackAction-companion_filtered:"
-            + str(companion["visualKey"])
-        )
-        self._open_track_menu(index)
-        try:
-            menu = self._quick_item("timelineTrackActionsMenu")
-            repeater = menu.findChild(QObject, "timelineTrackActionRows")
-            if repeater is None:
-                raise AssertionError(
-                    "track action menu has no action repeater"
-                )
-            count = repeater.property("count")
-            for item_index in range(count):
-                item = self._repeater_item(repeater, item_index)
-                if item is not None and item.objectName() == target:
-                    return True
-            return False
-        finally:
-            QMetaObject.invokeMethod(
-                self.qml_root,
-                "closeTrackActionMenu",
-                Qt.ConnectionType.DirectConnection,
-            )
-            self.process_events()
 
     def toggle_clip_mute(self) -> None:
         self.open_product_edit_menu()
@@ -2007,6 +1653,65 @@ class TimelineDriver(QtSemanticDriver):
         )
         self.process_events()
 
+    def request_clip_detach_menu(self, clip_id: str) -> None:
+        """Right-click one Clip card to open the real per-Element Detach menu."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self._card_edge_point(clip_id)
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.RightButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(round(point.x()), round(point.y())),
+        )
+        self.process_events()
+
+    def clip_detach_menu(self) -> Any:
+        from PySide6.QtWidgets import QMenu
+
+        menu = self._control_root.findChild(
+            QMenu,
+            "timelineClipDetachMenu",
+        )
+        if menu is None:
+            raise AssertionError("Timeline has no clip Detach menu")
+        return menu
+
+    def clip_detach_action_names(self) -> tuple[str, ...]:
+        return tuple(
+            action.objectName()
+            for action in self.clip_detach_menu().actions()
+            if not action.isSeparator()
+        )
+
+    def click_clip_detach_action(self, object_name: str) -> None:
+        """Trigger one Detach item with a real mouse click on the open menu."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        menu = self.clip_detach_menu()
+        action = next(
+            (
+                item
+                for item in menu.actions()
+                if item.objectName() == object_name
+            ),
+            None,
+        )
+        if action is None:
+            raise AssertionError(f"Detach menu has no action {object_name!r}")
+        center = menu.actionGeometry(action).center()
+        QTest.mouseClick(
+            menu,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(center.x(), center.y()),
+        )
+        self.process_events()
+
     def blade_button(self) -> Any:
         from PySide6.QtWidgets import QToolButton
 
@@ -2378,17 +2083,7 @@ class TimelineDriver(QtSemanticDriver):
         item = self._quick_item("timelinePlacementGhostNewTrack")
         return str(item.property("text") or "")
 
-    def placement_ghost_new_companion_hint_visible(self) -> bool:
-        """Whether a real lane says its release also creates an Audio Track."""
 
-        item = self._quick_item("timelinePlacementGhostNewCompanion")
-        return bool(item.isVisible())
-
-    def placement_ghost_new_companion_hint_text(self) -> str:
-        """The localized new-companion hint the ghost currently shows."""
-
-        item = self._quick_item("timelinePlacementGhostNewCompanion")
-        return str(item.property("text") or "")
 
     def media_drag_active(self) -> bool:
         return bool(self.root.media_drag_active)
@@ -2691,10 +2386,10 @@ class TimelineDriver(QtSemanticDriver):
 
         self.click_edit_menu_action("split")
 
-    def click_unlink_menu_action(self) -> None:
-        """Click the Unlink action with real pointer input in the open menu."""
+    def click_detach_menu_action(self) -> None:
+        """Click the Detach All Elements action with real pointer input."""
 
-        self.click_edit_menu_action("unlink")
+        self.click_edit_menu_action("detach")
 
     def dismiss_product_menu(self) -> None:
         """Exit an open Product/Edit menu with real Escape keys."""
@@ -2729,11 +2424,11 @@ class TimelineDriver(QtSemanticDriver):
         self.click_split_menu_action()
         self.dismiss_product_menu()
 
-    def unlink_from_product_menu(self) -> None:
-        """Open the real Product > Edit menu and click the Unlink action."""
+    def detach_from_product_menu(self) -> None:
+        """Open the real Product > Edit menu and click Detach All Elements."""
 
         self.open_product_edit_menu()
-        self.click_unlink_menu_action()
+        self.click_detach_menu_action()
         self.dismiss_product_menu()
 
     def press_clip_body(self, clip_id: str) -> None:
@@ -4592,6 +4287,82 @@ class SourceMonitorDriver(QtSemanticDriver):
     def patch_projection(self) -> Any:
         proj = self.projection
         return proj.target_patch if proj is not None else None
+
+    def patch_audio_selected_stream_ids(self) -> tuple[str, ...]:
+        """Q1-A ordered audio placement selection from the projection."""
+
+        proj = self.patch_projection()
+        if proj is None:
+            return ()
+        return tuple(proj.selected_stream_ids_for("audio"))
+
+    def patch_audio_viewed_stream_id(self) -> str | None:
+        proj = self.patch_projection()
+        return proj.audio_viewed_stream_id if proj is not None else None
+
+    def patch_audio_count_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(
+            QLabel,
+            "movix-source-patch-audio-count",
+            semantic="selected audio stream count",
+        )
+        return label.text() if label.isVisible() else ""
+
+    def select_audio_viewed_stream(self, stream_id: str) -> None:
+        """Change the viewed audio stream through the real view selector."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.find_child(
+            QComboBox,
+            "movix-source-patch-audio-view",
+            semantic="viewed audio stream selector",
+        )
+        if not combo.isVisible() or not combo.isEnabled():
+            raise AssertionError(
+                "viewed audio stream selector is not visible/interactive"
+            )
+        target_index = next(
+            (
+                index
+                for index in range(combo.count())
+                if combo.itemData(index) == stream_id
+            ),
+            None,
+        )
+        if target_index is None:
+            raise AssertionError(
+                f"viewed audio stream {stream_id!r} is not an available option"
+            )
+        combo.setFocus()
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target_index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def toggle_patch_audio_stream(self, stream_id: str) -> None:
+        """Toggle one audio stream's placement check through the real button."""
+
+        from PySide6.QtWidgets import QPushButton
+
+        button = self.find_child(
+            QPushButton,
+            f"movix-source-patch-audio-select-{stream_id}",
+            semantic=f"audio placement selection for {stream_id}",
+        )
+        if not button.isVisible() or not button.isEnabled():
+            raise AssertionError(
+                f"audio placement selection {stream_id!r} is not interactive"
+            )
+        self._click_widget(
+            button,
+            description=f"audio placement selection for {stream_id}",
+        )
 
     def patch_enabled(self, component: str) -> bool:
         proj = self.patch_projection()

@@ -1,4 +1,9 @@
-"""Native Project editing tests for atomic bidirectional clip trim."""
+"""Native Project editing tests for atomic bidirectional clip trim.
+
+Migrated to the sole composite ``Clip -> Element`` model: a linked audio/video
+edit is one Clip with two Elements, so trimming trims every Element of that
+single container in one history entry.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,7 @@ import pytest
 from movix.core import (
     AudioStream,
     ContainerStreamBinding,
+    ElementKind,
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
@@ -21,9 +27,9 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_from_v04_bytes,
-    target_project_to_v04_bytes,
 )
+from movix.core._placement import PlacementComponent, assemble_clip
+from movix.core._project_codec import project_from_bytes, project_to_bytes
 from movix.editing import (
     ProjectEditRequest,
     ProjectEditStatus,
@@ -66,33 +72,42 @@ def _make_project(*, linked: bool) -> Project:
                 binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
             ),
         ),
+        confirmed_stream_ids=("video-0", "audio-0"),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     source_range = TimeRange(Time.seconds(3), Time.seconds(2))
+    components = [
+        PlacementComponent(
+            "clip-v1-element",
+            "asset-1",
+            "video-0",
+            ElementKind.VIDEO,
+            source_range,
+            presentation_offset=Time.seconds(1),
+            stream_duration=Time.seconds(10),
+        )
+    ]
     if linked:
-        editor.insert_linked_av_clips(
-            video_track_id="track-v1",
-            audio_track_id="track-a1",
-            asset_id="asset-1",
-            video_stream_id="video-0",
-            audio_stream_id="audio-0",
-            at=Time.seconds(2),
-            asset_source_range=source_range,
-            video_clip_id="clip-v1",
-            audio_clip_id="clip-a1",
-            link_id="link-1",
+        components.append(
+            PlacementComponent(
+                "clip-a1-element",
+                "asset-1",
+                "audio-0",
+                ElementKind.AUDIO,
+                source_range,
+                presentation_offset=Time.seconds(1),
+                stream_duration=Time.seconds(10),
+            )
         )
-    else:
-        editor.insert_media_clip(
-            track_id="track-v1",
-            asset_id="asset-1",
-            stream_id="video-0",
-            at=Time.seconds(2),
-            source_range=source_range,
-            clip_id="clip-v1",
-        )
+    clip = assemble_clip(
+        clip_id="clip-v1",
+        name="clip-v1",
+        at=Time.seconds(2),
+        components=tuple(components),
+    )
+    editor.insert_clip("track-v1", clip)
     return project
 
 
@@ -112,70 +127,73 @@ def test_trim_start_edit_expands_to_linked_pair_once() -> None:
     result = _execute(session, TrimClipStartEdit("clip-v1", Time(75, 30)))
 
     assert result.status is ProjectEditStatus.COMMITTED
-    timeline = session.observe().project.timeline
-    video = timeline.get_item("clip-v1")
-    audio = timeline.get_item("clip-a1")
-    assert video.timeline_range == audio.timeline_range
-    assert video.timeline_range == TimeRange(Time(75, 30), Time(45, 30))
+    clip = session.observe().project.timeline.get_clip("clip-v1")
+    assert clip.timeline_range == TimeRange(Time(75, 30), Time(45, 30))
+    video, audio = clip.elements
+    assert video.id == "clip-v1-element"
+    assert audio.id == "clip-a1-element"
+    # Both members of the single container advance their source window together.
     assert video.source_range == TimeRange(Time(75, 30), Time(45, 30))
     assert audio.source_range == video.source_range
-    assert timeline.find_av_clip_link_for_clip("clip-v1") is not None
     assert result.observation.history.entry_count == 1
 
 
 def test_trim_end_edit_expands_to_linked_pair_once() -> None:
     _, session = stage_session(project=_make_project(linked=True))
-    result = _execute(session, TrimClipEndEdit("clip-a1", Time.seconds(3)))
+    result = _execute(session, TrimClipEndEdit("clip-v1", Time.seconds(3)))
 
     assert result.status is ProjectEditStatus.COMMITTED
-    timeline = session.observe().project.timeline
-    video = timeline.get_item("clip-v1")
-    audio = timeline.get_item("clip-a1")
-    assert video.timeline_range == audio.timeline_range
-    assert video.timeline_range == TimeRange(Time.seconds(2), Time.seconds(1))
+    clip = session.observe().project.timeline.get_clip("clip-v1")
+    assert clip.timeline_range == TimeRange(Time.seconds(2), Time.seconds(1))
+    video, audio = clip.elements
     assert video.source_range == TimeRange(Time.seconds(2), Time.seconds(1))
+    assert audio.source_range == video.source_range
     assert result.observation.history.entry_count == 1
 
 
 def test_trim_edit_updates_only_the_addressed_unlinked_clip() -> None:
     project = _make_project(linked=False)
     editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(6),
-        source_range=TimeRange(Time.seconds(3), Time.seconds(1)),
+    second = assemble_clip(
         clip_id="clip-v2",
+        name="clip-v2",
+        at=Time.seconds(6),
+        components=(
+            PlacementComponent(
+                "clip-v2-element",
+                "asset-1",
+                "video-0",
+                ElementKind.VIDEO,
+                TimeRange(Time.seconds(3), Time.seconds(1)),
+                presentation_offset=Time.seconds(1),
+                stream_duration=Time.seconds(10),
+            ),
+        ),
     )
+    editor.insert_clip("track-v1", second)
     _, session = stage_session(project=project)
     result = _execute(session, TrimClipEndEdit("clip-v1", Time.seconds(3)))
 
     assert result.status is ProjectEditStatus.COMMITTED
     timeline = session.observe().project.timeline
-    assert timeline.get_item("clip-v1").timeline_range == (
+    assert timeline.get_clip("clip-v1").timeline_range == (
         TimeRange(Time.seconds(2), Time.seconds(1))
     )
-    assert timeline.get_item("clip-v2").timeline_range == (
+    assert timeline.get_clip("clip-v2").timeline_range == (
         TimeRange(Time.seconds(6), Time.seconds(1))
     )
 
 
-def test_trim_edit_rejects_locked_companion_track_atomically() -> None:
+def test_trim_edit_rejects_locked_track_atomically() -> None:
     _, session = stage_session(project=_make_project(linked=True))
-    locked = _execute(session, SetTrackLockEdit("track-a1", True))
+    locked = _execute(session, SetTrackLockEdit("track-v1", True))
     assert locked.status is ProjectEditStatus.COMMITTED
 
     result = _execute(session, TrimClipEndEdit("clip-v1", Time.seconds(3)))
 
     assert result.status is ProjectEditStatus.REJECTED
-    timeline = session.observe().project.timeline
-    assert timeline.get_item("clip-v1").timeline_range == (
-        TimeRange(Time.seconds(2), Time.seconds(2))
-    )
-    assert timeline.get_item("clip-a1").timeline_range == (
-        TimeRange(Time.seconds(2), Time.seconds(2))
-    )
+    clip = session.observe().project.timeline.get_clip("clip-v1")
+    assert clip.timeline_range == TimeRange(Time.seconds(2), Time.seconds(2))
     assert result.observation.history.entry_count == 1
 
 
@@ -203,7 +221,7 @@ def test_trim_edit_rejects_stale_expected_and_zero_length() -> None:
         )
     )
     assert rejected.status is ProjectEditStatus.REJECTED
-    assert session.observe().project.timeline.get_item("clip-v1").timeline_range == (
+    assert session.observe().project.timeline.get_clip("clip-v1").timeline_range == (
         TimeRange(Time.seconds(2), Time.seconds(2))
     )
 
@@ -221,7 +239,7 @@ def test_trim_edit_rejects_zero_length_clip(operation) -> None:
 
 @pytest.mark.parametrize("operation", [
     TrimClipStartEdit("clip-v1", Time(75, 30)),
-    TrimClipEndEdit("clip-a1", Time.seconds(3)),
+    TrimClipEndEdit("clip-v1", Time.seconds(3)),
 ])
 def test_trim_edit_save_reopen_round_trip(operation) -> None:
     _, session = stage_session(project=_make_project(linked=True))
@@ -229,15 +247,17 @@ def test_trim_edit_save_reopen_round_trip(operation) -> None:
     assert result.status is ProjectEditStatus.COMMITTED
 
     context = ProjectDocumentContext(MediaPathFlavor.POSIX, "/trim.movix")
-    reopened = target_project_from_v04_bytes(
-        target_project_to_v04_bytes(
+    reopened = project_from_bytes(
+        project_to_bytes(
             session.observe().project,
             target_context=context,
         ),
         source_context=context,
     )
-    video = reopened.timeline.get_item("clip-v1")
-    audio = reopened.timeline.get_item("clip-a1")
-    assert video.timeline_range == audio.timeline_range
+    clip = reopened.timeline.get_clip("clip-v1")
+    assert [element.id for element in clip.elements] == [
+        "clip-v1-element",
+        "clip-a1-element",
+    ]
+    video, audio = clip.elements
     assert video.source_range == audio.source_range
-    assert reopened.timeline.find_av_clip_link_for_clip("clip-v1") is not None

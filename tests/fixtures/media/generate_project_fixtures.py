@@ -1,6 +1,7 @@
-"""Generate the current v0.4 media Project fixtures without encoding media."""
+"""Generate the current v0.5 media Project fixtures without encoding media."""
 
 from __future__ import annotations
+from tests.core.support import insert_av_clip, insert_media_clip
 
 import argparse
 from fractions import Fraction
@@ -16,13 +17,15 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
 )
+from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core import Project
+from movix.core.enums import ConformPolicy
 
 
 DEFAULT_OUTPUT_DIRECTORY = Path(__file__).parent
@@ -30,6 +33,43 @@ _LANDSCAPE_SETTINGS = ProgramSettings(
     FrameRate(25, 1),
     ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
 )
+
+
+class _Editor:
+    """Fixture-local wrapper mapping fixture verbs onto the real editor.
+
+    It intentionally owns no graph-building algebra: every Clip and Element is
+    assembled by the official ``tests.core.support`` helpers / Core
+    ``TimelineEditor`` so fixtures cannot drift from production semantics.
+    """
+
+    def __init__(self, project: Project) -> None:
+        self.project = project
+        self._editor = project.edit_timeline(project.timeline.id)
+
+    @property
+    def timeline(self):
+        return self._editor.timeline
+
+    def insert_clip(self, track_id, clip):
+        return self._editor.insert_clip(track_id, clip)
+
+    def remove_clip(self, clip_id):
+        return self._editor.remove_clip(clip_id)
+
+    def add_track(self, *, track_id, name, kind, **kwargs):
+        resolved = (
+            TrackKind.SUBTITLE if kind is TrackKind.SUBTITLE else TrackKind.MEDIA
+        )
+        return self._editor.add_track(
+            track_id=track_id, name=name, kind=resolved, **kwargs
+        )
+
+    def insert_media_clip(self, **kwargs):
+        return insert_media_clip(self._editor, self.project, **kwargs)
+
+    def insert_av_clip(self, **kwargs):
+        return insert_av_clip(self._editor, **kwargs)
 
 
 def _local_target(path: Path) -> LocalSemanticMediaTarget:
@@ -77,19 +117,19 @@ def build_preview_project(media_path: Path) -> Project:
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
-    base = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
+    editor = _Editor(project)
+    base = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
     overlay = editor.add_track(
         track_id="track-v2",
         name="V2 visible overlay",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
     for clip_id, name, at, source_start, duration in (
         ("clip-base-a", "Base crop A", Time.zero(), Time(1, 5), Time(3, 5)),
         ("clip-base-b", "Base crop B", Time.seconds(1), Time.seconds(1), Time(2, 5)),
         ("clip-base-c", "Adjacent crop C", Time(7, 5), Time(3, 5), Time(2, 5)),
     ):
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id=base.id,
             asset_id="asset-preview",
             stream_id="video-preview",
@@ -98,7 +138,7 @@ def build_preview_project(media_path: Path) -> Project:
             name=name,
             clip_id=clip_id,
         )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=overlay.id,
         asset_id="asset-preview",
         stream_id="video-preview",
@@ -147,9 +187,9 @@ def build_linked_av_project(media_path: Path) -> Project:
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
-    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
+    editor = _Editor(project)
+    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
     for video_id, audio_id, link_id, at, source_start, duration in (
         (
             "clip-video-1",
@@ -176,7 +216,7 @@ def build_linked_av_project(media_path: Path) -> Project:
             Time(8, 25),
         ),
     ):
-        editor.insert_linked_av_clips(
+        insert_av_clip(editor,
             video_track_id=video.id,
             audio_track_id=audio.id,
             asset_id="asset-main",
@@ -214,10 +254,10 @@ def build_linked_av_unbound_project(media_path: Path) -> Project:
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
-    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_linked_av_clips(
+    editor = _Editor(project)
+    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
+    insert_av_clip(editor,
         video_track_id=video.id,
         audio_track_id=audio.id,
         asset_id="asset-main",
@@ -265,9 +305,9 @@ def build_av_sync_project(
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    audio = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
+    editor = _Editor(project)
+    video = editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    audio = editor.add_track(track_id="a1", name="A1", kind=TrackKind.MEDIA)
     for suffix, at, source_start, duration in (
         ("a", Time.zero(), Time.zero(), Time.seconds(10)),
         ("b", Time(262, 25), Time.seconds(10), Time.seconds(10)),
@@ -275,7 +315,7 @@ def build_av_sync_project(
     ):
         source_range = TimeRange(source_start, duration)
         if include_links:
-            editor.insert_linked_av_clips(
+            insert_av_clip(editor,
                 video_track_id=video.id,
                 audio_track_id=audio.id,
                 asset_id="sync-asset",
@@ -288,7 +328,7 @@ def build_av_sync_project(
                 link_id=f"link-{suffix}",
             )
         else:
-            editor.insert_media_clip(
+            insert_media_clip(editor, editor.project,
                 track_id=video.id,
                 asset_id="sync-asset",
                 stream_id="video-stream-0",
@@ -296,7 +336,7 @@ def build_av_sync_project(
                 source_range=source_range,
                 clip_id=f"video-{suffix}",
             )
-            editor.insert_media_clip(
+            insert_media_clip(editor, editor.project,
                 track_id=audio.id,
                 asset_id="sync-asset",
                 stream_id="audio-stream-1",
@@ -328,13 +368,13 @@ def build_audio_only_project(media_path: Path) -> Project:
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
+    editor = _Editor(project)
     audio = editor.add_track(
         track_id="audio-only-a1",
         name="A1",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=audio.id,
         asset_id="audio-only-asset",
         stream_id="audio-only-stream",
@@ -373,19 +413,19 @@ def build_independent_audio_project(media_path: Path) -> Project:
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
+    editor = _Editor(project)
     video = editor.add_track(
         track_id="independent-v1",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
     audio = editor.add_track(
         track_id="independent-a1",
         name="A1",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
     program_range = TimeRange(Time.zero(), Time.seconds(10))
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=video.id,
         asset_id="independent-audio-asset",
         stream_id="independent-video-stream",
@@ -394,7 +434,7 @@ def build_independent_audio_project(media_path: Path) -> Project:
         name="Independent video program",
         clip_id="independent-video-clip",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=audio.id,
         asset_id="independent-audio-asset",
         stream_id="independent-audio-stream",
@@ -427,18 +467,18 @@ def build_multi_audio_project(media_path: Path) -> Project:
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
+    editor = _Editor(project)
     first = editor.add_track(
         track_id="multi-audio-a1",
         name="A1",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
     second = editor.add_track(
         track_id="multi-audio-a2",
         name="A2",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=first.id,
         asset_id="multi-audio-asset",
         stream_id="multi-audio-stream",
@@ -447,7 +487,7 @@ def build_multi_audio_project(media_path: Path) -> Project:
         name="First audio contribution",
         clip_id="multi-audio-clip-a1",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=second.id,
         asset_id="multi-audio-asset",
         stream_id="multi-audio-stream",
@@ -491,23 +531,23 @@ def build_smoke_b_project(media_path: Path) -> Project:
             ),
         ),
     )
-    editor = project.edit_timeline(project.timeline.id)
+    editor = _Editor(project)
     video = editor.add_track(
         track_id="smoke-b-v1",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
     audio = editor.add_track(
         track_id="smoke-b-a1",
         name="A1",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
     for suffix, at, source_start in (
         ("1", Time.zero(), Time.zero()),
         ("2", Time.seconds(10), Time.seconds(10)),
         ("3", Time.seconds(18), Time.seconds(22)),
     ):
-        editor.insert_linked_av_clips(
+        insert_av_clip(editor,
             video_track_id=video.id,
             audio_track_id=audio.id,
             asset_id="smoke-b-asset",

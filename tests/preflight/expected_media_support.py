@@ -32,7 +32,7 @@ from movix.media import (
     MediaUriKind,
 )
 
-from tests.core.support import local_media_target, make_empty_project
+from tests.core.support import local_media_target
 
 
 def expected_media_baseline() -> ExpectedMediaBaseline:
@@ -67,7 +67,21 @@ def project_with_video(
     project_id: str,
     expected_baseline: ExpectedMediaBaseline | None,
 ):
-    project = make_empty_project(name="Program preflight", project_id=project_id)
+    from movix.core import ProgramCanvas, ProgramSettings
+    from movix.core._clip import Clip, VideoElement
+    from movix.core import Project
+
+    project = Project.create(
+        name="Program preflight",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            FrameRate(25, 1), ProgramCanvas(1_920, 1_080, Fraction(1, 1))
+        ),
+        project_id=project_id,
+        sequence_id="sequence-1",
+        timeline_id="timeline-1",
+    )
     asset = project.add_asset(
         asset_id="asset-1",
         name="Camera",
@@ -83,14 +97,23 @@ def project_with_video(
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
-        track_id=track.id,
-        clip_id="video-clip-1",
-        asset_id=asset.id,
-        stream_id=asset.streams[0].id,
-        at=Time.zero(),
-        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+    track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    element = VideoElement(
+        "video-clip-1-element",
+        asset.id,
+        asset.streams[0].id,
+        TimeRange(Time.zero(), Time.seconds(1)),
+        TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    editor.insert_clip(
+        track.id,
+        Clip(
+            "video-clip-1",
+            "video-clip-1",
+            TimeRange(Time.zero(), Time.seconds(1)),
+            (element,),
+            primary_element_id=element.id,
+        ),
     )
     return project, asset
 

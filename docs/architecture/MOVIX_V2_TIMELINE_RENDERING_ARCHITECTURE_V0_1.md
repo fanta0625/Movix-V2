@@ -214,6 +214,8 @@ Clip→source presentation time 由 Core `resolve_clip_video_sample` 提供；�
 
 ### 5.4 linked A/V single-card projection（006S与006S1，Accepted）
 
+> **已被 §12 复合 Clip 单卡投影取代（composite cutover）**：本节记录的 private projection 曾从两个底层 Clip、两个 Track 与 `AVClipLink` 建立 pair，并发行 `primary`/`companion`/`member` 投影与 `linked` 卡面标记。复合单模型落地后，`AVClipLink`、双模型、pair 投影与 companion/linked 卡面路径已从生产代码整体删除；timeline render projection 的当前权威为本文件第 12 节。本节其余文字为形成时历史。
+
 本登记复验006R，并显式`REOPEN TE-REQ-026A`、`REOPEN TE-REQ-026B`、`REOPEN TE-SC-003`、
 `REOPEN TE-SC-007`、`REOPEN TE-SC-008`、`REOPEN TE-SC-009`、`REOPEN TE-SC-010`。它
 `SUPERSEDE two visible members / two hit regions / cross-track shared frame / direct Video-or-Audio primary /
@@ -669,3 +671,123 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
 - 所有边界仍使用精确 `Time`/`FrameRate`/`TimeRange`；cancelled/stale/切标签/renderer failure 清除 ghost 且零副作用。
 - 自动证据见 `tests/ui/test_qt_main_track_magnetic_semantic.py` 与 `tests/app/test_magnetic_main_track.py`；
   正式 Windows 物理 GUI 验收 `DEFERRED`。
+
+## 12. 复合 Clip / Element 的单卡投影与分离菜单（`OPEN-087`，技术契约已收口）
+
+本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md) 与 [Workspace Lifecycle §29](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 收口为 Timeline renderer 的投影、命中与菜单边界。状态：**单卡投影与分离菜单已收口；多音频波形布局的完整规则由 [Timeline Waveform Sampling §12](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) 唯一拥有，本节只链接**。既有第 5 节投影合同、输入/viewport/资源边界与 [ADR-0007](../adr/0007-widgets-shell-qt-quick-timeline-renderer.md) 的 owner 边界不变。
+
+### 12.1 投影
+
+- Timeline 上一张卡严格对应一个 Core `Clip`。投影为每个 Clip 输出一个不可变 envelope：`clip_id`、公共 `timeline_range`、名称、Track identity、`primary_element_id`、以及只读的 element 摘要列表（`element_id`、kind、`clip_range`、只读媒体/文本摘要）。摘要列表顺序等于 Core `elements` 顺序。
+- 删除 `LINKED` composite 卡面语义与 “primary/companion 两成员” 投影；不再有 `linked` 标记、companion 隐藏成员、第二命中面或 `single`/`double` 波形成员推导。独立 Audio 与复合 Clip 内音频 Element 都从同一 element 摘要读取。
+- QML 只消费 envelope，不拥有 Project、Clip、Element 或编辑真相，不重新排序元素、不推断层序、不计算碰撞或落轨。
+- 卡片内容选择：`primary_element_id` 命中视频 Element 时使用其 filmstrip；命中音频 Element 时使用其 waveform；命中字幕 Element 时使用文字呈现。**不要求** 为纯音频/字幕 Clip 伪造视频缩略图（`TE-REQ-141`）。
+- 多音频布局（含 Video Element 的卡上部 65% filmstrip / 底部 35% 音频区、audio-only 整卡、多 lane 叠加、固定卡高与紧凑概览）由 [Timeline Waveform Sampling §12](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) 唯一拥有；本节不复制这些规则。
+
+### 12.1.1 多音频波形分层
+
+- 一个卡片可在固定音频区内按 `Clip.elements` 顺序携带多个独立 Audio Element lane；lane 只属于这一张卡，不成为第二命中面、独立选择/拖动实体或第二张可见卡。
+- 投影为每张卡输出 `layout`（`full`/`band`）、`mode`（`detailed`/`compact`）、`lane_count` 与逐 sample 的 `lane_index`/`lane_count`；leaf 只消费这些值定位 lane，不重排元素、不计算媒体映射。
+- Track/Card 高度不因 lane 数量变化；空间不足时 leaf 显示压缩 lane 概览与路数文本，不隐藏 lane、不伪造混合波形。
+
+### 12.2 命中与输入
+
+- 单一卡面命中区域即 Clip 容器；Element 不拥有独立命中区域、独立拖动把手或独立选择状态（`TE-REQ-139`）。
+- Move/Trim/Blade/Slip/Slide/Delete 的 pointer intent 继续以 Clip 为对象；渲染层不把 Element 作为意图载荷，只有分离菜单携带 Element ID。
+- 轨道纵向落点解析从 “兼容 Video/Audio 轨” 改为 “兼容 Media/Subtitle 轨”：以 Core Track kind 与目标 Clip 的元素构成判定，不允许渲染层按 y 坐标或相邻轨名推断。
+- 既有 press-time correlation 冻结、revision/stale 逐值校验、Escape/切标签/renderer failure 零副作用与 transient overlay 规则全部保留。
+
+### 12.3 分离菜单
+
+- 右键菜单由渲染层从 envelope 生成意图，不在 QML 内直接修改 Project：单元素 Clip 不显示分离入口；多元素 Clip 显示 “分离 / Detach” 子菜单与 “全部分离 / Detach All”。
+- 子项按 envelope 的 element 顺序列出，标签使用本地化的类型名 + 用户可区分的名称（同类重名追加稳定显示序号）；子项载荷是 Element ID，不是序号或 index。
+- 点击子项发送 `EDIT_DETACH` intent 到唯一 Router；渲染层不计算新轨、不预览新轨位置以外的 Project 状态、不缓存将被分离的元素作为可写状态。
+- 菜单打开期间收到新的 Project envelope 时，菜单必须按新 envelope 重建或关闭；不得用旧 envelope 的序号提交。
+- 静态文案（“分离”“全部分离”、类型名、禁用原因）走既有 Qt i18n 路径；媒体名称与文本不翻译。
+
+### 12.4 资源与生命周期
+
+- filmstrip/waveform 的请求 identity 从 Clip 改为 Element（见 [Timeline Filmstrip Sampling §12](../media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Timeline Waveform Sampling §12](../media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)）；渲染层只按 element 摘要请求与接受样本。
+- 分离后旧 Clip 不再存在，其迟到样本必须被丢弃且不得贴到任何结果 Element；同一 Element ID 在新 Clip 中继续有效时，若其 `source_range`/`clip_range`/`stream_id` 逐值未变，可继续复用已接受样本。
+- Media/Subtitle 混排后轨道头投影只显示 `MEDIA`/`SUBTITLE` kind 与既有控制（main、lock、sync lock、mute/solo、target/patch）；`muted`/`soloed` 在 Subtitle 轨上不可编辑（Core/JSON 已拒绝 `true`）。
+
+### 12.5 反向检查
+
+- 投影与 QML 中不存在 `linked`/`companion`/`AVClipLink`/`Unlink` 路径、第二命中面或按元素独立拖动。
+- 单元素 Clip 不产生分离菜单节点；多元素 Clip 产生且只产生一条 `EDIT_DETACH` intent。
+- offscreen 回归继续只作为自动证据；可见窗口、真实鼠标/hover/焦点、DPI、RHI 与声音人工验收按 PRD §26.9 `TE-SC-056`–`TE-SC-062` 记录。
+
+### 7.1 基线可复现的 `tests/ui` 失败登记（2026-09-19）
+
+本登记只记录一次可复现的观测事实、命令与环境，**不断言根因**，也不把失败说成产品缺陷或已修复。
+
+```text
+branch/HEAD : integration/composite-clip-elements / d6e3f10（登记时该分支只新增了
+              Core 私有 foundation 与文档，未修改任何 ui/app/editing/program 代码）
+环境        : Windows、SSH 会话；Python 3.13；PySide6 6.11.1；QT_QPA_PLATFORM=offscreen
+命令        : QT_QPA_PLATFORM=offscreen python -m pytest tests/ui -q --tb=no -rf \
+                --basetemp=tests/.tmp/<task>/pytest
+```
+
+同一分支、同一命令的两次完整运行结果不同，说明该失败集合在本环境下不稳定：
+
+| 运行 | 结果 |
+| --- | --- |
+| 第 1 次 | 18 failed / 1249 passed；成员包含 `test_qt_workspace_window.py::test_program_preview_stays_inside_its_pane_across_dock_states[1024-680]` |
+| 第 2 次 | 17 failed / 1250 passed；上表成员不再失败，改为出现 blade/marker/refresh 用例 |
+
+**两次都失败的稳定子集（9 项）**：
+
+```text
+tests/ui/test_qt_timeline_trim_semantic.py::test_semantic_trim_end_inward_is_one_transaction
+tests/ui/test_qt_timeline_trim_semantic.py::test_semantic_trim_start_inward_keeps_source_mapping
+tests/ui/test_qt_timeline_trim_semantic.py::test_semantic_trim_multi_step_hard_stop_then_recovers
+tests/ui/test_qt_timeline_trim_semantic.py::test_semantic_linked_trim_keeps_one_card_link_and_common_range
+tests/ui/test_qt_timeline_trim_semantic.py::test_semantic_trim_escape_cancel_and_undo_redo
+tests/ui/test_qt_timeline_trim_semantic.py::test_semantic_trim_save_reopen_round_trip
+tests/ui/test_qt_workspace_commands.py::test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus
+tests/ui/test_qt_workspace_commands.py::test_real_move_path_updates_qml_right_edge_and_natural_ticks
+tests/ui/test_qt_workspace_window.py::test_timeline_viewport_effect_uses_exact_origin_after_current_switch
+```
+
+**只在第 2 次失败的可变子集（8 项）**：
+
+```text
+tests/ui/test_program_monitor_refresh.py::test_program_monitor_refresh_audio_only_real_edit_and_invariants
+tests/ui/test_qt_sequence_marker_semantic.py::test_semantic_marker_add_select_move_recolor_delete
+tests/ui/test_qt_sequence_marker_semantic.py::test_semantic_marker_drag_cancels_with_escape
+tests/ui/test_qt_timeline_blade_semantic.py::test_blade_single_clip_click_splits_at_the_hit_frame
+tests/ui/test_qt_timeline_blade_semantic.py::test_blade_click_normalizes_the_hit_position_to_the_nearest_edit_frame
+tests/ui/test_qt_timeline_blade_semantic.py::test_blade_drag_cancels_the_razor_without_history
+tests/ui/test_qt_timeline_blade_semantic.py::test_blade_does_not_split_the_playhead_or_duplicate_the_audio_card
+tests/ui/test_qt_timeline_blade_semantic.py::test_blade_razor_matches_the_normalized_split_point
+```
+
+**基线复现证据（只覆盖下列 3 项）**：在 `tests/.tmp/<task>/baseline` 用 `git worktree add ... d6e3f10` 建立干净基线，并以 `PYTHONPATH=<worktree>/src` 运行（已确认 `movix.__file__` 落在 worktree），下列三项**同样失败**：
+
+```text
+tests/ui/test_qt_timeline_trim_semantic.py::test_semantic_trim_end_inward_is_one_transaction
+tests/ui/test_qt_workspace_commands.py::test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus
+tests/ui/test_qt_workspace_window.py::test_timeline_viewport_effect_uses_exact_origin_after_current_switch
+```
+
+因此只有这 3 项可以称为“在干净基线上可复现”，且它们同时属于上表的稳定子集。**不得**把该结论推广到其余 14–15 项：它们只登记为“本机在该次运行中失败”，未做基线对照，既不能称为基线可复现，也不能称为本分支引入的回归。三项的 `_composite_clip` / `ElementKind` 零引用事实只用于说明本分支未引入这些失败，不构成根因结论。
+
+**已观察到的断言形态**：多项失败落在 `_TimelineViewportPayload.horizontal_scale` 一类由真实控件几何决定的值上（例如 `251/6250` 与期望 `6/5`），不是领域逻辑断言。部分用例单独重跑会通过、部分仍失败。
+
+**对验收的影响**：本环境下 `tests/ui` **不是全绿**。上表两次完整运行的原始结果（18 failed / 1249 passed、17 failed / 1250 passed）必须如实引用；**排除或忽略失败后的运行不得称为“完整 pytest 通过”或“全量通过”**。这些失败不阻塞 owner 边界独立、无 Qt 依赖的实现与验证，也不构成关闭 Timeline/Workspace 正式 GUI 门的证据。正式可见窗口、物理鼠标/hover/焦点、DPI、RHI/backend/device 与声音的人工验收仍按 Product 要求保持 `DEFERRED`。本登记不把任何一项称为“环境缺陷”“SSH 根因”或“已解决”，也不在缺少证据时重新跑整套 UI；应在相关 consumer 接线后按影响范围重新验证并更新本表。
+
+### 12.6 Source patch AUDIO 多选控件（Q1-A，2026-09-19）
+
+用户已确认 **Q1-A**：复用现有 Source patch 区的 AUDIO 流选择器，改为多选；**不新增**“附加音频流”面板、对话框或第二份选择状态。精确时间换算与拒绝边界由 [Workspace Lifecycle §29.8](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 拥有。
+
+- **候选**：当前 Asset 的已确认音频流（`confirmed_stream_ids` 中的 Audio 流），按 Asset 的 Stream 物理顺序排列。
+- **默认**：与今天逐值相同（无歧义时即那一条；有歧义时仍要求显式选择，不猜测）。
+- **选中集合语义**：有序，按稳定候选流顺序排列，**不按点击先后排序**；`AUDIO` patch 关闭时解析为空集合并且不放置任何音频 Element。
+- **呈现**：选择器必须显示已选数量，并让每条流可辨认（技术标识/流序号等用户数据不翻译）。
+- **两个状态必须分离**：`参与放置的选中集合` 与 `当前查看/编辑 In/Out 的那一条流` 是两个独立状态；切换查看对象**不得**丢失或改写选中集合，也不得把选中集合收敛为单选。
+- **逐流 In/Out**：每条选中流使用其在 `SourceRangeLibrary` 中自己的 In/Out；UI 只指向该既有 owner，不建立第二份范围缓存。
+- **投影而不是真相**：选择器状态是 per-tab session state（与既有 patch/target 同类），不进入 Project、history、dirty 或 revision；Timeline 仍是单卡，不因选中多条音频流而变成多卡或多命中面。
+- **不在本轮扩展**：多音频的逐流独立落轨、逐流独立轨道音量/声道路由、以及“先 Detach 才能编辑元素属性”要求均不引入。
+- **控件形态（已选定，已接正式面板）**：`movix.ui.qt._source_audio_selection.SourceAudioSelectionControl` 用标准 `QComboBox`（viewed stream）+ 逐流 checkable `QPushButton`（放置集合）+ 已选数量 `QLabel`。“切换查看流”与“修改放置集合”是两个独立 intent（`set_viewed_audio_stream` / `set_audio_stream_selected`），查看不修改放置默认 stream，也不得把集合收敛为单选。控件已接入正式 `SourceMonitorPanel`，旧标量单选 combo 已删除；不新增 feature flag、兼容模式或第二套面板。查看流 → 实际 Source 编辑目标的运行时重定向（复用既有 coordinator/`SourceRangeSession`，不改参与放置集合）已接入。完整“用户选择查看流 → 设置 In/Out → 多音频放置”语义证据见 `tests/ui/test_qt_source_composite_creation_semantic.py`。
+- **`QComboBox` 弹层驱动的 access violation（已登记，限定结论）**：环境为 `QT_QPA_PLATFORM=offscreen`、Windows、Python 3.13 + PySide6；已复现的具体控件是 checkable `QComboBox`，具体事件路径是向 `combo.view()`（弹层 view）发送 QTest 鼠标/键盘事件（`QTest.mouseClick(view.viewport(), …)` / `QTest.keyClick(view, …)`），表现为 access violation（进程崩溃，非断言失败）。结论**仅**限定为“该具体控件 + 该具体事件路径在当前 offscreen 环境下不可驱动”，**不**推广为“整个平台都不能驱动 combo 弹层”，也不推广为“offscreen 不可用”或“控件在真实平台不可用”。本次选用无弹层组合只是规避该已复现路径，未使用直接设值或测试后门。

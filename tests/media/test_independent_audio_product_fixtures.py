@@ -20,13 +20,15 @@ from movix.core import (
     ExpectedMediaBaseline,
     FrameRate,
     PhysicalStreamSignature,
-    Project,
     StreamKind,
     Time,
     TimeRange,
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
+)
+from movix.core import Project
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.export import evaluate_export_program_preflight
@@ -65,16 +67,16 @@ PROJECT_NAMES = (
 )
 EXISTING_PROJECT_HASHES = {
     "preview_project.movix.json": (
-        "a2e82dff6f342d71c55fd1fd84973d79e1c86d39fd9da2d66a6429352d775161"
+        "b731ce0cae5f86bfdd7b469a5676ea2a6365f0e5290985427d6141341685e395"
     ),
     "linked_av_project.movix.json": (
-        "8d5bc315719180f33a558e31768e40d6612a35104e3a8abdf852d97f78b96718"
+        "849890db8223cd63b987b8e53f10ceb8ede93baa0a03a2d5fc64ca6c2aac1141"
     ),
     "linked_av_unbound_project.movix.json": (
-        "9ca88c07731ecd1bfab0a73789782629b81162dfc8ec67e83cfb29a7b4b4d4b6"
+        "d2864f730b519205f8277ce4d7ff4668c9ed316f82b6d88c17e4877f97e02981"
     ),
     "av_sync_preview_project.movix.json": (
-        "c4181c41a5e65a4c64b997836d86f8c788d363fc4db4b0b14e63fe61e9dc8317"
+        "edf22c5771f32a92198a60d780f25eae82414fe08434412cc50e463acbaa7ad6"
     ),
 }
 
@@ -103,10 +105,10 @@ def test_project_fixture_generation_is_stable_and_round_trips(
         assert generated[name].read_bytes() == before_round_trip
 
 
-def test_project_fixtures_are_v04_relative_and_baseline_free() -> None:
+def test_project_fixtures_are_v05_relative_and_baseline_free() -> None:
     for name in PROJECT_NAMES:
         document = json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
-        assert document["schema"] == "movix.project.v0.4"
+        assert document["schema"] == "movix.project.v0.5"
         assert document["assets"]
         assert all(
             asset["uri_kind"] == "project_relative"
@@ -184,7 +186,8 @@ def test_program_fixture_matrix_covers_zero_one_independent_and_multi_audio(
 
     independent_project = _load("independent_audio_project.movix.json")
     independent = _program(independent_project)
-    assert independent_project.timeline.av_clip_links == ()
+    # Independent audio is a separate single-Element Clip, not a link.
+    assert all(len(clip.elements) == 1 for clip in independent_project.timeline.clips)
     assert len(independent.semantics.segments) == 1
     independent_segment = independent.semantics.segments[0]
     assert independent_segment.content_kind is ProgramContentKind.VIDEO_AUDIO
@@ -215,16 +218,43 @@ def test_linked_and_unlinked_sync_fixtures_have_equal_program_audio_results(
             encoding="utf-8"
         )
     )
-    assert linked_document["timeline"]["av_clip_links"]
-    assert unlinked_document["timeline"]["av_clip_links"] == []
-    linked_document["timeline"]["av_clip_links"] = []
-    assert unlinked_document == linked_document
+    # The composite linked fixture holds one Clip with a Video and an Audio
+    # Element; the unlinked fixture holds two single-Element Clips.
+    def _multi_element(document: dict) -> bool:
+        return any(
+            len(clip["elements"]) > 1
+            for track in document["timeline"]["tracks"]
+            for clip in track["items"]
+        )
+
+    assert _multi_element(linked_document)
+    assert not _multi_element(unlinked_document)
 
     linked = _program(_load("av_sync_preview_project.movix.json"))
     unlinked = _program(_load("av_sync_unlinked_project.movix.json"))
-    assert linked.semantics == unlinked.semantics
+    # Container identity differs by design; the user-visible program output
+    # (per-segment video/audio source mapping) must be identical.
+    assert _program_output(linked) == _program_output(unlinked)
     assert linked.source_dependencies == unlinked.source_dependencies
     assert linked.capability_requirements == unlinked.capability_requirements
+
+
+def _program_output(result: ProgramEvaluationSuccess):
+    return tuple(
+        (
+            segment.timeline_range,
+            segment.content_kind,
+            (
+                None
+                if segment.video is None
+                else (segment.video.source, segment.video.source_range)
+            ),
+            tuple(
+                (c.source, c.source_range) for c in segment.audio_contributions
+            ),
+        )
+        for segment in result.semantics.segments
+    )
 
 
 def _synthetic_observation(

@@ -1,9 +1,12 @@
 """Editing-level tests for the ``TE-REQ-017`` empty-Project cleanup.
 
 A confirmed Clip delete that leaves the Project with no Clip at all must clear
-every now-empty Track and the main video Track identity in the same
+every now-empty Track and the main Media Track identity in the same
 ``ProjectSession`` transaction, with one history entry. Undo restores the
-Clips, links, Track set/order and main identity together; Redo clears again.
+Clips, Track set/order and main identity together; Redo clears again.
+
+Migrated to the sole composite ``Clip -> Element`` model: a linked pair is one
+Clip with two Elements, so deleting it deletes the whole container.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from movix.app import TimelineEditCoordinator
 from movix.core import (
     AudioStream,
     ContainerStreamBinding,
+    ElementKind,
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
@@ -26,14 +30,16 @@ from movix.core import (
     TrackKind,
     VideoStream,
 )
+from movix.core._placement import PlacementComponent, assemble_clip
+from movix.core._project_codec import project_from_bytes, project_to_bytes
 from movix.editing import (
     DeleteClipEdit,
     ProjectEditStatus,
-    SetMainVideoTrackEdit,
+    SetMainMediaTrackEdit,
     SetTrackLockEdit,
 )
 from tests.app.test_track_add_remove import stage_session
-
+from tests.core.support import insert_media_clip, insert_subtitle_clip
 
 RATE = FrameRate(30, 1)
 
@@ -76,13 +82,55 @@ def _make_project(*, subtitle: bool = True) -> Project:
         confirmed_stream_ids=("video-0", "audio-0"),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     if subtitle:
         editor.add_track(
             name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1"
         )
     return project
+
+
+def _insert_media(project, *, clip_id, stream_id="video-0", track_id="track-v1") -> None:
+    editor = project.edit_timeline(project.timeline.id)
+    insert_media_clip(
+        editor,
+        project,
+        track_id=track_id,
+        clip_id=clip_id,
+        asset_id="asset-1",
+        stream_id=stream_id,
+        at=_seconds(0),
+        source_range=TimeRange(_seconds(0), _seconds(3)),
+    )
+
+
+def _insert_linked_pair(project, *, clip_id: str) -> None:
+    editor = project.edit_timeline(project.timeline.id)
+    clip = assemble_clip(
+        clip_id=clip_id,
+        name=clip_id,
+        at=_seconds(0),
+        components=(
+            PlacementComponent(
+                f"{clip_id}-v",
+                "asset-1",
+                "video-0",
+                ElementKind.VIDEO,
+                TimeRange(_seconds(0), _seconds(3)),
+                stream_duration=_seconds(60),
+            ),
+            PlacementComponent(
+                f"{clip_id}-a",
+                "asset-1",
+                "audio-0",
+                ElementKind.AUDIO,
+                TimeRange(_seconds(0), _seconds(3)),
+                stream_duration=_seconds(60),
+            ),
+        ),
+    )
+    editor.insert_clip("track-v1", clip)
 
 
 def _delete(project: Project, clip_id: str):
@@ -97,27 +145,14 @@ def _delete(project: Project, clip_id: str):
 
 def test_delete_last_linked_pair_clears_all_tracks_and_main_identity() -> None:
     project = _make_project()
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=_seconds(0),
-        asset_source_range=TimeRange(_seconds(0), _seconds(3)),
-        video_clip_id="video-clip",
-        audio_clip_id="audio-clip",
-        link_id="link-1",
-    )
-    editor.set_main_video_track("track-v1")
+    _insert_linked_pair(project, clip_id="video-clip")
+    project.edit_timeline(project.timeline.id).set_main_media_track("track-v1")
 
     coordinator, session, result = _delete(project, "video-clip")
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
     assert after.timeline.tracks == ()
-    assert after.sequence.main_video_track_id is None
-    assert after.timeline.av_clip_links == ()
+    assert after.sequence.main_media_track_id is None
     assert result.observation.history.entry_count == 1
 
     undo = session.editing.undo(expected=session.editing.observe().version)
@@ -128,62 +163,49 @@ def test_delete_last_linked_pair_clears_all_tracks_and_main_identity() -> None:
         "track-a1",
         "track-s1",
     ]
-    assert restored.sequence.main_video_track_id == "track-v1"
-    assert restored.timeline.get_track("track-v1").items[0].id == "video-clip"
-    assert restored.timeline.get_track("track-a1").items[0].id == "audio-clip"
-    link = restored.timeline.find_av_clip_link_for_clip("video-clip")
-    assert link is not None and link.id == "link-1"
+    assert restored.sequence.main_media_track_id == "track-v1"
+    restored_clip = restored.timeline.get_track("track-v1").items[0]
+    assert restored_clip.id == "video-clip"
+    assert [element.id for element in restored_clip.elements] == [
+        "video-clip-v",
+        "video-clip-a",
+    ]
 
     redo = session.editing.redo(expected=session.editing.observe().version)
     assert redo.status is ProjectEditStatus.COMMITTED
     redone = coordinator.observe().project
     assert redone.timeline.tracks == ()
-    assert redone.sequence.main_video_track_id is None
+    assert redone.sequence.main_media_track_id is None
 
 
 def test_delete_last_video_clip_clears_empty_audio_and_subtitle_tracks() -> None:
     project = _make_project()
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(0), _seconds(3)),
-        clip_id="video-clip",
-    )
-    editor.set_main_video_track("track-v1")
+    _insert_media(project, clip_id="video-clip")
+    project.edit_timeline(project.timeline.id).set_main_media_track("track-v1")
 
     coordinator, _session, result = _delete(project, "video-clip")
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
     assert after.timeline.tracks == ()
-    assert after.sequence.main_video_track_id is None
+    assert after.sequence.main_media_track_id is None
 
 
 def test_delete_last_audio_clip_clears_all_tracks() -> None:
     project = _make_project()
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-a1",
-        asset_id="asset-1",
-        stream_id="audio-0",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(0), _seconds(3)),
-        clip_id="audio-clip",
-    )
+    _insert_media(project, clip_id="audio-clip", stream_id="audio-0", track_id="track-a1")
 
     coordinator, _session, result = _delete(project, "audio-clip")
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
     assert after.timeline.tracks == ()
-    assert after.sequence.main_video_track_id is None
+    assert after.sequence.main_media_track_id is None
 
 
 def test_delete_last_text_clip_clears_all_tracks() -> None:
     project = _make_project()
     editor = project.edit_timeline(project.timeline.id)
-    editor.insert_text_clip(
+    insert_subtitle_clip(
+        editor,
         track_id="track-s1",
         text="caption",
         timeline_range=TimeRange(_seconds(0), _seconds(2)),
@@ -200,15 +222,17 @@ def test_delete_with_remaining_clips_keeps_content_tracks_and_empty_tracks() -> 
     project = _make_project()
     editor = project.edit_timeline(project.timeline.id)
     for clip_id, start in (("clip-a", 0), ("clip-b", 3)):
-        editor.insert_media_clip(
+        insert_media_clip(
+            editor,
+            project,
             track_id="track-v1",
+            clip_id=clip_id,
             asset_id="asset-1",
             stream_id="video-0",
             at=_seconds(start),
             source_range=TimeRange(_seconds(0), _seconds(3)),
-            clip_id=clip_id,
         )
-    editor.set_main_video_track("track-v1")
+    editor.set_main_media_track("track-v1")
 
     coordinator, _session, result = _delete(project, "clip-a")
     assert result.status is ProjectEditStatus.COMMITTED
@@ -221,21 +245,13 @@ def test_delete_with_remaining_clips_keeps_content_tracks_and_empty_tracks() -> 
     assert [item.id for item in after.timeline.get_track("track-v1").items] == [
         "clip-b"
     ]
-    assert after.sequence.main_video_track_id == "track-v1"
+    assert after.sequence.main_media_track_id == "track-v1"
 
 
 def test_delete_locked_clip_is_rejected_with_zero_side_effect() -> None:
     project = _make_project()
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(0), _seconds(3)),
-        clip_id="video-clip",
-    )
-    editor.set_main_video_track("track-v1")
+    _insert_media(project, clip_id="video-clip")
+    project.edit_timeline(project.timeline.id).set_main_media_track("track-v1")
 
     _request, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
@@ -264,25 +280,17 @@ def test_set_main_track_then_delete_clears_identity() -> None:
     """The main identity is cleared with the Tracks even when set explicitly."""
 
     project = _make_project(subtitle=False)
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(0), _seconds(3)),
-        clip_id="video-clip",
-    )
+    _insert_media(project, clip_id="video-clip")
 
     _request, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     designated = coordinator.execute(
-        SetMainVideoTrackEdit("track-v1"),
+        SetMainMediaTrackEdit("track-v1"),
         name="Set main track",
     )
     assert designated.status is ProjectEditStatus.COMMITTED
     assert (
-        coordinator.observe().project.sequence.main_video_track_id == "track-v1"
+        coordinator.observe().project.sequence.main_media_track_id == "track-v1"
     )
 
     result = coordinator.execute(
@@ -292,7 +300,7 @@ def test_set_main_track_then_delete_clears_identity() -> None:
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
     assert after.timeline.tracks == ()
-    assert after.sequence.main_video_track_id is None
+    assert after.sequence.main_media_track_id is None
 
 
 def test_delete_last_clip_also_clears_an_empty_locked_track() -> None:
@@ -304,17 +312,10 @@ def test_delete_last_clip_also_clears_an_empty_locked_track() -> None:
     """
 
     project = _make_project(subtitle=False)
+    _insert_media(project, clip_id="video-clip")
     editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(0), _seconds(3)),
-        clip_id="video-clip",
-    )
-    editor.set_main_video_track("track-v1")
-    editor.set_track_lock("track-a1", True)
+    editor.set_main_media_track("track-v1")
+    editor.set_track_locked("track-a1", True)
 
     coordinator, session, result = _delete(project, "video-clip")
     assert result.status is ProjectEditStatus.COMMITTED
@@ -329,23 +330,11 @@ def test_delete_last_clip_also_clears_an_empty_locked_track() -> None:
 
 
 def test_cleared_tracks_survive_save_and_reopen() -> None:
-    from movix.core import (
-        ProjectDocumentContext,
-        target_project_from_v04_bytes,
-        target_project_to_v04_bytes,
-    )
+    from movix.core import ProjectDocumentContext
 
     project = _make_project()
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(0), _seconds(3)),
-        clip_id="video-clip",
-    )
-    editor.set_main_video_track("track-v1")
+    _insert_media(project, clip_id="video-clip")
+    project.edit_timeline(project.timeline.id).set_main_media_track("track-v1")
 
     coordinator, session, result = _delete(project, "video-clip")
     assert result.status is ProjectEditStatus.COMMITTED
@@ -354,18 +343,18 @@ def test_cleared_tracks_survive_save_and_reopen() -> None:
     context = ProjectDocumentContext(
         MediaPathFlavor.POSIX, "/media/cleanup.movix.json"
     )
-    reloaded = target_project_from_v04_bytes(
-        target_project_to_v04_bytes(cleared, target_context=context),
+    reloaded = project_from_bytes(
+        project_to_bytes(cleared, target_context=context),
         source_context=context,
     )
     assert reloaded.timeline.tracks == ()
-    assert reloaded.sequence.main_video_track_id is None
+    assert reloaded.sequence.main_media_track_id is None
 
     undo = session.editing.undo(expected=session.editing.observe().version)
     assert undo.status is ProjectEditStatus.COMMITTED
     restored = coordinator.observe().project
-    restored_reload = target_project_from_v04_bytes(
-        target_project_to_v04_bytes(restored, target_context=context),
+    restored_reload = project_from_bytes(
+        project_to_bytes(restored, target_context=context),
         source_context=context,
     )
     assert [track.id for track in restored_reload.timeline.tracks] == [
@@ -373,7 +362,7 @@ def test_cleared_tracks_survive_save_and_reopen() -> None:
         "track-a1",
         "track-s1",
     ]
-    assert restored_reload.sequence.main_video_track_id == "track-v1"
+    assert restored_reload.sequence.main_media_track_id == "track-v1"
 
 
 def test_delete_missing_clip_fails_without_side_effect() -> None:

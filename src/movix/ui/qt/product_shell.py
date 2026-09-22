@@ -27,6 +27,7 @@ try:
         QInputDialog,
         QLineEdit,
         QMainWindow,
+        QMenu,
         QMessageBox,
         QStackedWidget,
         QStatusBar,
@@ -80,7 +81,8 @@ from movix.app import (
     ReorderTrackCommandPayload,
     SelectionSummary,
     SetClipMuteCommandPayload,
-    SetMainVideoTrackCommandPayload,
+    DetachClipCommandPayload,
+    SetMainMediaTrackCommandPayload,
     SetTrackLockCommandPayload,
     SetTrackMuteCommandPayload,
     SetTrackSoloCommandPayload,
@@ -113,9 +115,14 @@ from movix.app.playback_exclusion import (
     PlaybackTargetKind,
 )
 from movix.app.media_removal import evaluate_media_asset_removal
-from movix.app.magnetic import magnetic_boundary, media_drop_time
+from movix.app.magnetic import (
+    magnetic_boundary,
+    magnetic_insert_conflict,
+    media_drop_time,
+)
 from movix.core import (
     AudioStream,
+    CoreError,
     FrameRate,
     MarkerColor,
     Time,
@@ -199,11 +206,55 @@ from movix.app.workspace_timeline_drag import (
 )
 
 
+def _project_main_track_id(project: object) -> str | None:
+    """Return the persistent main Media Track identity."""
+
+    sequence = getattr(project, "sequence", None)
+    return getattr(sequence, "main_media_track_id", None)
+
+
+def _timeline_clip(project: object, clip_id: str) -> object | None:
+    """Look up a Clip on either Project model without a v0.4-only API."""
+
+    if project is None:
+        return None
+    timeline = getattr(project, "timeline", None)
+    getter = getattr(timeline, "get_clip", None) or getattr(
+        timeline, "get_item", None
+    )
+    if getter is None:
+        return None
+    try:
+        return getter(clip_id)
+    except Exception:
+        return None
+
+
+def _detach_element_label(window: object, element: object) -> str:
+    """Stable, translatable Detach submenu label for one Clip element."""
+
+    kind = getattr(getattr(element, "kind", None), "value", "element")
+    if kind == "subtitle":
+        text = getattr(element, "text", "")
+        if isinstance(text, str) and text.strip():
+            return window.tr("Detach subtitle: {text}").format(text=text)
+    return window.tr("Detach {kind}").format(kind=kind)
+
+
 def _timeline_clip_muted(project: object, clip_id: str) -> bool:
     if project is None:
         return False
     try:
         item = project.timeline.get_item(clip_id)
+    except AttributeError:
+        try:
+            clip = project.timeline.get_clip(clip_id)
+        except CoreError:
+            return False
+        return any(
+            bool(getattr(element, "muted", False))
+            for element in clip.elements
+        )
     except CoreError:
         return False
     return bool(getattr(item, "muted", False))
@@ -220,6 +271,38 @@ def _product_owner_error_text(error: object) -> str:
                 phase if isinstance(phase, str) else "",
             )
     return _workspace_owner_error_text(error)
+
+
+def _media_drop_dispatch_failure_reason(result: WorkspaceCommandResult) -> str:
+    """Return one bounded stable code for a non-executed Media drop dispatch.
+
+    A drop that passed fresh admission can still be refused by the command gate,
+    by the editing/Core owner or by an otherwise-unexpected result. Those
+    classes stay distinguishable because their codes come from disjoint owners.
+    Only stable identifiers leave this helper; the Diagnostics family keeps a
+    mirrored closed set, and a caller that still cannot record the row falls
+    back to ``dispatch_failed`` instead of losing it.
+    """
+
+    rejection = result.command_rejection
+    if rejection is not None:
+        return rejection.code.value
+    owner_error = result.owner_error
+    if owner_error is not None:
+        for key, value in owner_error.details:
+            if key == "cause_code" and isinstance(value, str) and value:
+                return value
+        if isinstance(owner_error.code, str) and owner_error.code:
+            return owner_error.code
+    edit = result.project_edit_result
+    if edit is not None and edit.error is not None:
+        cause = edit.error.cause_code or edit.error.details.get("core_code")
+        if isinstance(cause, str) and cause:
+            return cause
+        code = edit.error.code
+        value = getattr(code, "value", None)
+        return value if isinstance(value, str) and value else str(code)
+    return "dispatch_failed"
 
 
 def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | None:
@@ -319,6 +402,10 @@ _COMMAND_REASON_USER_TEXT: dict[CommandReasonCode, str] = {
     CommandReasonCode.NOT_LINKED: QT_TRANSLATE_NOOP(
         "WorkspaceWindow",
         "Select a linked audio/video clip first.",
+    ),
+    CommandReasonCode.NOT_DETACHABLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Select a multi-element clip first.",
     ),
     CommandReasonCode.NOTHING_TO_UNDO: QT_TRANSLATE_NOOP(
         "WorkspaceWindow",
@@ -1673,11 +1760,11 @@ class WorkspaceWindow(QMainWindow):
                 self._split_current_at_playhead,
             ),
             (
-                "unlink",
-                CommandId.EDIT_UNLINK,
-                self.tr("&Unlink Audio and Video"),
+                "detach",
+                CommandId.EDIT_DETACH,
+                self.tr("Detach &All Elements"),
                 QKeySequence(),
-                self._unlink_current,
+                self._detach_current,
             ),
             (
                 "mute_audio",
@@ -1759,7 +1846,7 @@ class WorkspaceWindow(QMainWindow):
             if command_id in {
                 CommandId.EDIT_DELETE,
                 CommandId.EDIT_SPLIT,
-                CommandId.EDIT_UNLINK,
+                CommandId.EDIT_DETACH,
                 CommandId.EDIT_SET_CLIP_MUTE,
             }:
                 action.setAutoRepeat(False)
@@ -2447,6 +2534,11 @@ class WorkspaceWindow(QMainWindow):
                 intent,
             )
         )
+        timeline.clip_detach_menu_requested.connect(
+            lambda clip_id, anchor, owned=runtime: (
+                self._open_clip_detach_menu(owned, clip_id, anchor)
+            )
+        )
         timeline.set_magnetic_snap(
             lambda raw, owned=runtime: self._magnetic_boundary_time(
                 owned, None, raw
@@ -2455,6 +2547,11 @@ class WorkspaceWindow(QMainWindow):
         timeline.set_media_drop_time(
             lambda raw, target_track_id, new_track, owned=runtime: (
                 self._media_drop_time(owned, target_track_id, raw, new_track)
+            )
+        )
+        timeline.set_media_drop_insert_conflict(
+            lambda target_track_id, at, owned=runtime: (
+                self._media_drop_insert_conflict(owned, target_track_id, at)
             )
         )
         timeline.set_move_candidate(
@@ -3532,12 +3629,8 @@ class WorkspaceWindow(QMainWindow):
             projection = runtime.render_owner.projection
             if projection is not None:
                 try:
-                    selected = tuple(
-                        dict.fromkeys(
-                            projection._pointer_primary_clip_id(clip_id)
-                            for clip_id in selected
-                        )
-                    )
+                    for clip_id in selected:
+                        projection._resolve_visual_key(clip_id)
                 except (KeyError, TypeError):
                     return
         try:
@@ -3911,9 +4004,8 @@ class WorkspaceWindow(QMainWindow):
         if command_id not in {
             CommandId.EDIT_DELETE,
             CommandId.EDIT_SPLIT,
-            CommandId.EDIT_UNLINK,
         }:
-            raise ValueError("Timeline local command is not Delete, Split or Unlink")
+            raise ValueError("Timeline local command is not Delete or Split")
         tab = next(
             (item for item in self._workspace.observe().tabs if item.tab_id == runtime.tab_id),
             None,
@@ -4091,7 +4183,7 @@ class WorkspaceWindow(QMainWindow):
                 )
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
-                primary_clip = proj.timeline.get_item(primary_clip_id)
+                primary_clip = _timeline_clip(proj, primary_clip_id)
                 if primary_clip is not None:
                     runtime.timeline.ensure_time_range_visible(
                         primary_clip.timeline_range
@@ -4275,7 +4367,7 @@ class WorkspaceWindow(QMainWindow):
                 )
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
-                primary_clip = proj.timeline.get_item(primary_clip_id)
+                primary_clip = _timeline_clip(proj, primary_clip_id)
                 if primary_clip is not None:
                     runtime.timeline.ensure_time_range_visible(
                         primary_clip.timeline_range
@@ -4452,7 +4544,7 @@ class WorkspaceWindow(QMainWindow):
                 )
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
-                primary_clip = proj.timeline.get_item(primary_clip_id)
+                primary_clip = _timeline_clip(proj, primary_clip_id)
                 if primary_clip is not None:
                     runtime.timeline.ensure_time_range_visible(
                         primary_clip.timeline_range
@@ -4506,50 +4598,55 @@ class WorkspaceWindow(QMainWindow):
         track_id: str | None = None,
         at: Time | None = None,
         late_discarded: bool = False,
-    ) -> None:
+    ) -> bool:
         """Forward one bounded drop stage to the single Diagnostics observer.
 
         This is a pure read-only projection: without a Diagnostics runtime it
-        returns immediately, and any observer failure is swallowed so a
-        diagnostic can never change the drag, the Project or history.
+        returns ``False``, and any observer failure is swallowed so a
+        diagnostic can never change the drag, the Project or history. The
+        return value reports whether the closed family actually recorded the
+        row, so a caller carrying a newly introduced stable code can fall back
+        to ``dispatch_failed`` instead of losing the row entirely.
         """
 
         observer = self._diagnostics_observer
         if observer is None:
-            return
+            return False
         state = self._media_drop_states.get(runtime.tab_id)
         if state is None:
             if asset_id is None:
-                return
+                return False
             self._mint_media_drop_gesture(runtime, asset_id)
             state = self._media_drop_states.get(runtime.tab_id)
         if state is None:
-            return
+            return False
         if asset_id is None:
             asset_id = state.asset_id
         observe = getattr(observer, "_observe_media_drop_lifecycle", None)
         if not callable(observe):
-            return
+            return False
         width, height, scale = self._media_drop_window_facts()
         try:
-            observe(
-                source="media_drop",
-                category="media_drop_lifecycle",
-                origin="timeline_media_drop",
-                gesture_id=state.gesture_id,
-                asset_id=asset_id,
-                code=code,
-                reason=reason,
-                late_discarded=late_discarded,
-                track_id=track_id,
-                at_value=None if at is None else int(at.value),
-                at_timescale=None if at is None else int(at.timescale),
-                window_width=width,
-                window_height=height,
-                scale_percent=scale,
+            return bool(
+                observe(
+                    source="media_drop",
+                    category="media_drop_lifecycle",
+                    origin="timeline_media_drop",
+                    gesture_id=state.gesture_id,
+                    asset_id=asset_id,
+                    code=code,
+                    reason=reason,
+                    late_discarded=late_discarded,
+                    track_id=track_id,
+                    at_value=None if at is None else int(at.value),
+                    at_timescale=None if at is None else int(at.timescale),
+                    window_width=width,
+                    window_height=height,
+                    scale_percent=scale,
+                )
             )
         except BaseException:
-            return
+            return False
 
     def _media_panel_drag_context(
         self,
@@ -4927,7 +5024,7 @@ class WorkspaceWindow(QMainWindow):
         project = self._session_project(runtime)
         if project is None:
             return raw
-        main_track_id = project.sequence.main_video_track_id
+        main_track_id = _project_main_track_id(project)
         if main_track_id is None:
             return raw
         if target_track_id is not None and target_track_id != main_track_id:
@@ -4986,7 +5083,7 @@ class WorkspaceWindow(QMainWindow):
         project = self._session_project(runtime)
         if project is None:
             return raw
-        main_track_id = project.sequence.main_video_track_id
+        main_track_id = _project_main_track_id(project)
         sequential_append = (
             main_track_id is not None
             and runtime.sequential_append_main_track_id == main_track_id
@@ -5003,6 +5100,42 @@ class WorkspaceWindow(QMainWindow):
             )
         except (ValueError, TypeError):
             return raw
+
+    def _media_drop_insert_conflict(
+        self,
+        runtime: _TabRuntime,
+        target_track_id: str | None,
+        at: object,
+    ) -> TargetPatchBlockerCode | None:
+        """Project one magnetic composite insert conflict for the drag ghost.
+
+        ``TE-REQ-102``: the ghost and the committed ``EDIT_INSERT`` must agree
+        about which participating Track (the main Media Track or any
+        ``sync_locked`` Track) has a Clip crossing the snapped insert boundary.
+        The single crossing rule lives in the app magnetic plan, which delegates
+        to the same editing candidate the commit runs, so the preview can never
+        promise an insert the final Core candidate would reject.
+        """
+
+        if not isinstance(target_track_id, str) or not isinstance(at, Time):
+            return None
+        project = self._session_project(runtime)
+        if project is None:
+            return None
+        main_track_id = _project_main_track_id(project)
+        if main_track_id is None or target_track_id != main_track_id:
+            return None
+        try:
+            conflict = magnetic_insert_conflict(
+                project=project,
+                main_track_id=main_track_id,
+                at=at,
+            )
+        except (TypeError, ValueError):
+            return None
+        return (
+            TargetPatchBlockerCode.TARGET_COLLISION if conflict else None
+        )
 
     def _dispatch_media_drop(
         self,
@@ -5180,9 +5313,7 @@ class WorkspaceWindow(QMainWindow):
                 8_000,
             )
             return None
-        if plan.at != token.at or (
-            plan.video_track_id is None and plan.audio_track_id is None
-        ):
+        if plan.at != token.at:
             self._media_drop_observe(
                 runtime,
                 "media_drop_admission_failed",
@@ -5195,32 +5326,22 @@ class WorkspaceWindow(QMainWindow):
         magnetic_main = (
             runtime.timeline.magnetic_enabled
             and token.target_track_id is not None
-            and plan.video_track_id is not None
-            and plan.video_track_id
-            == session.observe().project.sequence.main_video_track_id
-            and all(track.kind is TrackKind.AUDIO for track in plan.new_tracks)
+            and plan.track_id
+            == _project_main_track_id(session.observe().project)
+            and all(track.kind is TrackKind.MEDIA for track in plan.new_tracks)
         )
         if magnetic_main:
             drop_command_id = CommandId.EDIT_INSERT
             payload: object = InsertCommandPayload(
-                asset_id=plan.asset_id,
-                source_range=plan.source_range,
                 record_time=plan.at,
-                video_track_id=plan.video_track_id,
-                video_stream_id=plan.video_stream_id,
-                audio_track_id=plan.audio_track_id,
-                audio_stream_id=plan.audio_stream_id,
+                request=plan.request,
                 new_tracks=plan.new_tracks,
             )
         else:
             drop_command_id = CommandId.EDIT_PLACE
             payload = place_payload_from_drop_plan(plan)
 
-        primary_track_id = (
-            plan.video_track_id
-            if plan.video_track_id is not None
-            else plan.audio_track_id
-        )
+        primary_track_id = plan.track_id
         self._media_drop_observe(
             runtime,
             "media_drop_admission_accepted",
@@ -5252,37 +5373,44 @@ class WorkspaceWindow(QMainWindow):
                 at=plan.at,
             )
         else:
-            self._media_drop_observe(
+            failure_reason = _media_drop_dispatch_failure_reason(result)
+            if not self._media_drop_observe(
                 runtime,
                 "media_drop_dispatch_failed",
-                reason="dispatch_failed",
+                reason=failure_reason,
                 asset_id=token.asset_id,
                 track_id=primary_track_id,
                 at=plan.at,
-            )
+            ):
+                self._media_drop_observe(
+                    runtime,
+                    "media_drop_dispatch_failed",
+                    reason="dispatch_failed",
+                    asset_id=token.asset_id,
+                    track_id=primary_track_id,
+                    at=plan.at,
+                )
         self._end_media_drop_gesture(runtime)
         if (
             result.status is CommandResultStatus.EXECUTED
             and result.project_edit_result is not None
         ):
-            if plan.new_tracks and plan.video_track_id is not None and any(
-                track.kind is TrackKind.VIDEO
-                and track.track_id == plan.video_track_id
+            if plan.new_tracks and any(
+                track.kind is TrackKind.MEDIA
+                and track.track_id == plan.track_id
                 for track in plan.new_tracks
             ):
                 # ``TE-REQ-113``: the zero-Track first drop just auto-created
-                # and designated the main video Track, so this tab now has the
+                # and designated the main Track, so this tab now has the
                 # sequential-append context for that main Track. A new
-                # secondary Video Track never becomes main (``TE-REQ-117``), so
+                # secondary Track never becomes main (``TE-REQ-117``), so
                 # this context must not change for the new-Track canvas of an
                 # existing Timeline.
-                main_track_id = (
-                    session.observe().project.sequence.main_video_track_id
+                main_track_id = _project_main_track_id(
+                    session.observe().project
                 )
-                if main_track_id == plan.video_track_id:
-                    runtime.sequential_append_main_track_id = (
-                        plan.video_track_id
-                    )
+                if main_track_id == plan.track_id:
+                    runtime.sequential_append_main_track_id = plan.track_id
             edit_res = result.project_edit_result
             next_undo = edit_res.observation.history.next_undo
             new_clip_ids = (
@@ -5299,7 +5427,7 @@ class WorkspaceWindow(QMainWindow):
                 )
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
-                primary_clip = proj.timeline.get_item(primary_clip_id)
+                primary_clip = _timeline_clip(proj, primary_clip_id)
                 if primary_clip is not None:
                     runtime.timeline.ensure_time_range_visible(
                         primary_clip.timeline_range
@@ -5346,25 +5474,13 @@ class WorkspaceWindow(QMainWindow):
             command_id = CommandId.EDIT_ADD_TRACK
         elif intent.action is _TrackHeaderAction.DELETE_TRACK:
             command_id = CommandId.EDIT_REMOVE_TRACK
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
-        ):
+        elif intent.action is _TrackHeaderAction.TOGGLE_LOCK:
             command_id = CommandId.EDIT_SET_TRACK_LOCK
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_SYNC_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
-        ):
+        elif intent.action is _TrackHeaderAction.TOGGLE_SYNC_LOCK:
             command_id = CommandId.EDIT_SET_TRACK_SYNC_LOCK
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_MUTE,
-            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
-        ):
+        elif intent.action is _TrackHeaderAction.TOGGLE_MUTE:
             command_id = CommandId.EDIT_SET_TRACK_MUTE
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_SOLO,
-            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
-        ):
+        elif intent.action is _TrackHeaderAction.TOGGLE_SOLO:
             command_id = CommandId.EDIT_SET_TRACK_SOLO
         else:
             return None
@@ -5425,43 +5541,33 @@ class WorkspaceWindow(QMainWindow):
                 intent.target_ordinal,
             )
         elif intent.action is _TrackHeaderAction.ADD_VIDEO_TRACK:
-            payload = AddTrackCommandPayload(kind=TrackKind.VIDEO)
+            # ADR-0008: a Media Track carries the whole composite Clip, so the
+            # two Track-Add entries both create a Media Track.
+            payload = AddTrackCommandPayload(kind=TrackKind.MEDIA)
         elif intent.action is _TrackHeaderAction.ADD_AUDIO_TRACK:
-            payload = AddTrackCommandPayload(kind=TrackKind.AUDIO)
+            payload = AddTrackCommandPayload(kind=TrackKind.MEDIA)
         elif intent.action is _TrackHeaderAction.DELETE_TRACK:
             payload = RemoveTrackCommandPayload(track_id=intent.track_id)
         elif intent.action is _TrackHeaderAction.SET_MAIN_TRACK:
-            payload = SetMainVideoTrackCommandPayload(intent.track_id)
+            payload = SetMainMediaTrackCommandPayload(intent.track_id)
         elif intent.action is _TrackHeaderAction.CLEAR_MAIN_TRACK:
-            payload = SetMainVideoTrackCommandPayload(None)
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
-        ):
+            payload = SetMainMediaTrackCommandPayload(None)
+        elif intent.action is _TrackHeaderAction.TOGGLE_LOCK:
             payload = SetTrackLockCommandPayload(
                 intent.track_id,
                 not intent.locked,
             )
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_SYNC_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
-        ):
+        elif intent.action is _TrackHeaderAction.TOGGLE_SYNC_LOCK:
             payload = SetTrackSyncLockCommandPayload(
                 intent.track_id,
                 not intent.sync_locked,
             )
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_MUTE,
-            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
-        ):
+        elif intent.action is _TrackHeaderAction.TOGGLE_MUTE:
             payload = SetTrackMuteCommandPayload(
                 intent.track_id,
                 not intent.muted,
             )
-        elif intent.action in (
-            _TrackHeaderAction.TOGGLE_SOLO,
-            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
-        ):
+        elif intent.action is _TrackHeaderAction.TOGGLE_SOLO:
             payload = SetTrackSoloCommandPayload(
                 intent.track_id,
                 not intent.soloed,
@@ -5485,10 +5591,7 @@ class WorkspaceWindow(QMainWindow):
         )
         self._accept_command_result(result)
         if (
-            intent.action in (
-                _TrackHeaderAction.TOGGLE_LOCK,
-                _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
-            )
+            intent.action is _TrackHeaderAction.TOGGLE_LOCK
             and result.status is CommandResultStatus.EXECUTED
         ):
             self.statusBar().showMessage(
@@ -5498,10 +5601,7 @@ class WorkspaceWindow(QMainWindow):
                 5_000,
             )
         elif (
-            intent.action in (
-                _TrackHeaderAction.TOGGLE_SYNC_LOCK,
-                _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
-            )
+            intent.action is _TrackHeaderAction.TOGGLE_SYNC_LOCK
             and result.status is CommandResultStatus.EXECUTED
         ):
             self.statusBar().showMessage(
@@ -5511,10 +5611,7 @@ class WorkspaceWindow(QMainWindow):
                 5_000,
             )
         elif (
-            intent.action in (
-                _TrackHeaderAction.TOGGLE_MUTE,
-                _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
-            )
+            intent.action is _TrackHeaderAction.TOGGLE_MUTE
             and result.status is CommandResultStatus.EXECUTED
         ):
             self.statusBar().showMessage(
@@ -5524,10 +5621,7 @@ class WorkspaceWindow(QMainWindow):
                 5_000,
             )
         elif (
-            intent.action in (
-                _TrackHeaderAction.TOGGLE_SOLO,
-                _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
-            )
+            intent.action is _TrackHeaderAction.TOGGLE_SOLO
             and result.status is CommandResultStatus.EXECUTED
         ):
             self.statusBar().showMessage(
@@ -5610,11 +5704,143 @@ class WorkspaceWindow(QMainWindow):
             runtime, CommandId.EDIT_DELETE, None
         )
 
-    def _unlink_current(self) -> WorkspaceCommandResult | None:
+    def _detach_current(self) -> WorkspaceCommandResult | None:
+        """Detach every Element of the current primary composite Clip.
+
+        Partial detach is expressed through the same ``EDIT_DETACH`` command
+        with an explicit ``element_ids`` payload; any future element submenu
+        reuses this path instead of a second commit owner.
+        """
+
         runtime = self._current_runtime()
-        return None if runtime is None else self._dispatch_timeline_command(
-            runtime, CommandId.EDIT_UNLINK, None
+        if runtime is None:
+            return None
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
         )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+        try:
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            return None
+        if projection is None or projection.interaction.timeline_drag_active:
+            return None
+        selection = projection.interaction.selection
+        if selection is None or selection.primary_clip_id is None:
+            return None
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-detach-command-{uuid4().hex}",
+                CommandId.EDIT_DETACH,
+                snapshot.workspace_revision,
+                target=target,
+                payload=DetachClipCommandPayload(
+                    selection.primary_clip_id,
+                    None,
+                ),
+            )
+        )
+        self._accept_command_result(result)
+        if result.status is CommandResultStatus.EXECUTED:
+            self.statusBar().showMessage(
+                self.tr("Clip elements detached"),
+                5_000,
+            )
+        return result
+
+    def _open_clip_detach_menu(
+        self,
+        runtime: _TabRuntime,
+        clip_id: str,
+        anchor: object,
+    ) -> None:
+        """Show the real per-Element Detach menu for one composite Clip.
+
+        The menu lists every Element in stable order plus ``Detach All``; a
+        single-element Clip has no Detach entry at all (``TE-REQ-146``).
+        Selecting an item dispatches the same ``EDIT_DETACH`` command the static
+        Product > Edit action uses, so there is one commit owner.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+            ),
+            None,
+        )
+        if tab is None:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+        )
+        project = session.observe().project
+        if project is None:
+            return
+        try:
+            clip = project.timeline.get_clip(clip_id)
+        except (AttributeError, CoreError):
+            return
+        elements = tuple(getattr(clip, "elements", ()))
+        if len(elements) < 2:
+            return
+        target = self._target_for_tab(tab)
+        menu = QMenu(getattr(runtime, "page", self))
+        menu.setObjectName("timelineClipDetachMenu")
+        actions: dict[object, tuple[str, ...] | None] = {}
+        for element in elements:
+            action = menu.addAction(_detach_element_label(self, element))
+            action.setObjectName(f"timelineDetachElement-{element.id}")
+            actions[action] = (element.id,)
+        menu.addSeparator()
+        detach_all = menu.addAction(self.tr("Detach All Elements"))
+        detach_all.setObjectName("timelineDetachAll")
+        actions[detach_all] = None
+
+        def _triggered(action: object) -> None:
+            element_ids = actions.get(action)
+            self._dispatch_detach_command(target, clip_id, element_ids)
+
+        menu.triggered.connect(_triggered)
+        self._clip_detach_menu = menu
+        menu.popup(anchor)
+
+    def _dispatch_detach_command(
+        self,
+        origin: object,
+        clip_id: str,
+        element_ids: tuple[str, ...] | None,
+    ) -> WorkspaceCommandResult | None:
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-clip-detach-{uuid4().hex}",
+                CommandId.EDIT_DETACH,
+                self._workspace.observe().workspace_revision,
+                target=origin,
+                payload=DetachClipCommandPayload(clip_id, element_ids),
+            )
+        )
+        self._accept_command_result(result)
+        if result.status is CommandResultStatus.EXECUTED:
+            self.statusBar().showMessage(
+                self.tr("Clip elements detached"),
+                5_000,
+            )
+        return result
 
     def _toggle_clip_mute_current(self) -> WorkspaceCommandResult | None:
         """Unified Clip mute toggle for the current Audio Clip scope."""

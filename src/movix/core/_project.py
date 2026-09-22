@@ -1,0 +1,529 @@
+"""Target composite ``Project`` aggregate (``OPEN-087``).
+
+Owner: ``movix.core``. This module owns the staged target Project aggregate:
+one ``Sequence`` referencing exactly one ``Timeline`` graph,
+plus the Asset set both the linked-A/V and the composite model share. It is the
+assembly point that makes the composite Clip/graph/codec usable as a Project
+instead of loose value objects, and it is where the three validations that need
+the whole aggregate meet:
+
+* ``sequence.timeline_id`` resolves to the exact graph;
+* ``sequence.main_media_track_id`` resolves to a Media Track of that graph;
+* every media Element resolves to an existing Asset/Stream and satisfies the
+  per-element source bounds, conform and frame-alignment rules
+  (:func:`~movix.core._clip.validate_clip_media_bindings`).
+
+Status: **production aggregate.** ``movix.core`` exposes this ``Project`` as
+the sole product aggregate; the v0.4 ``Project``, the ``TrackKind`` switch and
+the ``MediaClip``/``TextClip``/``AVClipLink`` model are deleted.
+
+Wiring chain: this module is the production consumer of
+``_timeline`` and ``_timeline_codec``; its consumers are ``_timeline_editor``
+(Core edit primitives), ``movix.editing``, the semantic snapshot and the
+product reader/writer.
+
+``ProgramSettings``, ``ProgramCanvas``, ``SequenceMarker`` and ``Asset`` are
+model-independent and are reused verbatim: edit rate, canvas, markers and media
+facts do not change with the Clip/Element cutover, so there is no second owner
+for them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from ._clip import validate_clip_media_bindings
+from ._timeline import Timeline
+from ._sequence_marker import SequenceMarker
+from ._sequence_program import (
+    ProgramSettings,
+    _validate_sequence_markers,
+)
+from ._types import EntityId, Metadata
+from ._validation import metadata_snapshot, validate_entity_id, validate_metadata
+from .errors import CoreError, ErrorCode
+from .models import Asset
+
+if TYPE_CHECKING:
+    from ._timeline_editor import TimelineEditor
+
+__all__ = (
+    "Project",
+    "Sequence",
+)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Sequence:
+    """Product Sequence owning ``main_media_track_id``."""
+
+    id: EntityId
+    name: str
+    timeline_id: EntityId
+    program_settings: ProgramSettings
+    markers: tuple[SequenceMarker, ...]
+    main_media_track_id: EntityId | None
+
+    def __init__(
+        self,
+        id: EntityId,
+        name: str,
+        timeline_id: EntityId,
+        program_settings: ProgramSettings,
+        markers: Sequence[SequenceMarker] = (),
+        main_media_track_id: EntityId | None = None,
+    ) -> None:
+        sequence_id = validate_entity_id(id)
+        resolved_timeline_id = validate_entity_id(timeline_id)
+        if not isinstance(name, str):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Sequence name must be a string",
+                entity_id=sequence_id,
+                path=f"sequences.{sequence_id}.name",
+                details={"name": repr(name)},
+            )
+        if not isinstance(program_settings, ProgramSettings):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Sequence program_settings must be ProgramSettings",
+                entity_id=sequence_id,
+                path=f"sequences.{sequence_id}.program_settings",
+                details={"program_settings": repr(program_settings)},
+            )
+        object.__setattr__(self, "id", sequence_id)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "timeline_id", resolved_timeline_id)
+        object.__setattr__(self, "program_settings", program_settings)
+        if main_media_track_id is not None:
+            main_media_track_id = validate_entity_id(main_media_track_id)
+        object.__setattr__(self, "main_media_track_id", main_media_track_id)
+        object.__setattr__(
+            self,
+            "markers",
+            _validate_sequence_markers(
+                sequence_id=sequence_id,
+                markers=tuple(markers),
+                program_settings=program_settings,
+            ),
+        )
+
+
+class Project:
+    """One Sequence, one composite Timeline graph and the shared Asset set."""
+
+    def __init__(
+        self,
+        *,
+        id: EntityId,
+        name: str,
+        sequence: Sequence,
+        timeline: Timeline,
+        metadata: Metadata | None = None,
+    ) -> None:
+        project_id = validate_entity_id(id)
+        if not isinstance(name, str):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Project name must be a string",
+                entity_id=project_id,
+                details={"name": repr(name)},
+            )
+        if not isinstance(sequence, Sequence):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Project sequence must be a Sequence",
+                entity_id=project_id,
+            )
+        if not isinstance(timeline, Timeline):
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Project timeline must be a Timeline",
+                entity_id=project_id,
+            )
+        self._id = project_id
+        self._name = name
+        self._assets: tuple[Asset, ...] = ()
+        self._sequence = sequence
+        self._timeline = timeline
+        self._metadata = validate_metadata(metadata)
+        self.validate()
+
+    @property
+    def id(self) -> EntityId:
+        return self._id
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def metadata(self) -> Metadata:
+        return metadata_snapshot(self._metadata)
+
+    @property
+    def assets(self) -> tuple[Asset, ...]:
+        return self._assets
+
+    @property
+    def sequence(self) -> Sequence:
+        return self._sequence
+
+    @property
+    def timeline(self) -> Timeline:
+        return self._timeline
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        name: str,
+        sequence_name: str,
+        timeline_name: str,
+        program_settings: ProgramSettings,
+        project_id: EntityId | None = None,
+        sequence_id: EntityId | None = None,
+        timeline_id: EntityId | None = None,
+        metadata: Metadata | None = None,
+        markers: Sequence[SequenceMarker] = (),
+    ) -> Project:
+        from uuid import uuid4
+
+        resolved_project_id = project_id or f"project-{uuid4().hex}"
+        resolved_sequence_id = sequence_id or f"sequence-{uuid4().hex}"
+        resolved_timeline_id = timeline_id or f"timeline-{uuid4().hex}"
+        return cls(
+            id=resolved_project_id,
+            name=name,
+            sequence=Sequence(
+                resolved_sequence_id,
+                sequence_name,
+                resolved_timeline_id,
+                program_settings,
+                tuple(markers),
+            ),
+            timeline=Timeline(resolved_timeline_id, timeline_name),
+            metadata=metadata,
+        )
+
+    def add_asset(
+        self,
+        *,
+        asset_id: EntityId,
+        name: str,
+        semantic_media_target: object,
+        streams: Sequence[object],
+        expected_media_baseline: object | None = None,
+        confirmed_stream_ids: Sequence[EntityId] | None = None,
+        metadata: Metadata | None = None,
+    ) -> Asset:
+        asset = Asset(
+            id=asset_id,
+            name=name,
+            semantic_media_target=semantic_media_target,
+            streams=tuple(streams),
+            expected_media_baseline=expected_media_baseline,
+            confirmed_stream_ids=confirmed_stream_ids,
+            metadata=metadata,
+        )
+        if any(existing.id == asset.id for existing in self._assets):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Asset ID already exists in this Project",
+                entity_id=asset.id,
+                path=f"assets.{asset.id}",
+            )
+        self._replace_assets((*self._assets, asset))
+        return asset
+
+    def get_asset(self, asset_id: EntityId) -> Asset:
+        requested_id = validate_entity_id(asset_id)
+        for asset in self._assets:
+            if asset.id == requested_id:
+                return asset
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Project Asset was not found",
+            entity_id=requested_id,
+            path=f"assets.{requested_id}",
+            details={"entity_type": "asset"},
+        )
+
+    def edit_timeline(self, timeline_id: EntityId) -> "TimelineEditor":
+        from ._timeline_editor import TimelineEditor
+
+        return TimelineEditor(self, timeline_id)
+
+    def validate(self) -> None:
+        """Validate the whole aggregate or raise a typed ``CoreError``."""
+
+        if self._sequence.timeline_id != self._timeline.id:
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Sequence must own the exact Project Timeline graph",
+                entity_id=self._sequence.id,
+                path="sequence.timeline_id",
+                details={
+                    "sequence_timeline_id": self._sequence.timeline_id,
+                    "timeline_id": self._timeline.id,
+                },
+            )
+        self._timeline.validate_main_media_track_id(
+            self._sequence.main_media_track_id
+        )
+        assets = {asset.id: asset for asset in self._assets}
+        if len(assets) != len(self._assets):
+            seen: set[EntityId] = set()
+            duplicate: EntityId | None = None
+            for asset in self._assets:
+                if asset.id in seen:
+                    duplicate = asset.id
+                    break
+                seen.add(asset.id)
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Project Asset IDs must be unique",
+                entity_id=duplicate,
+                path=f"assets.{duplicate}",
+            )
+        edit_rate = self._sequence.program_settings.edit_rate
+        for clip in self._timeline.clips:
+            validate_clip_media_bindings(
+                clip,
+                timeline_id=self._timeline.id,
+                edit_rate=edit_rate,
+                assets=assets,
+            )
+
+    def _clone_for_edit(self) -> "Project":
+        """Return an independent aggregate that shares immutable sub-objects.
+
+        The clone is created without re-validation because the aggregate is
+        already valid; the editing engine mutates only the Timeline and the
+        main Media Track identity and re-validates after every change. This is
+        the composite analogue of ``clone_target_project`` and keeps the
+        Assets and all value objects immutable.
+        """
+
+        clone = object.__new__(Project)
+        clone._id = self._id
+        clone._name = self._name
+        clone._assets = self._assets
+        clone._sequence = self._sequence
+        clone._timeline = self._timeline
+        clone._metadata = self._metadata
+        return clone
+
+    def _replace_assets(self, assets: Sequence[Asset]) -> None:
+        previous = self._assets
+        self._assets = tuple(assets)
+        try:
+            self.validate()
+        except CoreError:
+            self._assets = previous
+            raise
+
+    def _replace_timeline(self, timeline: Timeline) -> None:
+        previous = self._timeline
+        self._timeline = timeline
+        try:
+            self.validate()
+        except CoreError:
+            self._timeline = previous
+            raise
+
+    def _replace_sequence(self, sequence: Sequence) -> None:
+        previous = self._sequence
+        self._sequence = sequence
+        try:
+            self.validate()
+        except CoreError:
+            self._sequence = previous
+            raise
+
+    def _replace_program_settings(self, program_settings: ProgramSettings) -> None:
+        self._replace_sequence(
+            Sequence(
+                self._sequence.id,
+                self._sequence.name,
+                self._sequence.timeline_id,
+                program_settings,
+                self._sequence.markers,
+                self._sequence.main_media_track_id,
+            )
+        )
+
+    def _replace_sequence_markers(
+        self, markers: Sequence[SequenceMarker]
+    ) -> None:
+        self._replace_sequence(
+            Sequence(
+                self._sequence.id,
+                self._sequence.name,
+                self._sequence.timeline_id,
+                self._sequence.program_settings,
+                tuple(markers),
+                self._sequence.main_media_track_id,
+            )
+        )
+
+    def _replace_main_media_track(self, track_id: EntityId | None) -> None:
+        self._replace_sequence(
+            Sequence(
+                self._sequence.id,
+                self._sequence.name,
+                self._sequence.timeline_id,
+                self._sequence.program_settings,
+                self._sequence.markers,
+                track_id,
+            )
+        )
+
+    def _replace_timeline_and_main_media_track(
+        self,
+        timeline: Timeline,
+        track_id: EntityId | None,
+    ) -> None:
+        """Publish a new graph and main Media Track identity as one candidate.
+
+        Removing the main Media Track must not be visible as two intermediate
+        states (graph without the Track, then a cleared identity), so both
+        changes are assigned together, validated once and rolled back together.
+        Validation is never disabled for either half.
+
+        The candidate Sequence is constructed **before** any state is touched:
+        a malformed ``track_id`` (for example an empty string) must be rejected
+        without leaving the already-modified graph behind.
+        """
+
+        previous_timeline = self._timeline
+        previous_sequence = self._sequence
+        candidate_sequence = Sequence(
+            previous_sequence.id,
+            previous_sequence.name,
+            previous_sequence.timeline_id,
+            previous_sequence.program_settings,
+            previous_sequence.markers,
+            track_id,
+        )
+        self._timeline = timeline
+        self._sequence = candidate_sequence
+        try:
+            self.validate()
+        except CoreError:
+            self._timeline = previous_timeline
+            self._sequence = previous_sequence
+            raise
+
+    def remove_asset(self, asset_id: EntityId) -> Asset:
+        """Remove one unreferenced Asset; reject if any Element references it."""
+
+        asset = self.get_asset(asset_id)
+        for clip in self._timeline.clips:
+            for element in clip.elements:
+                if getattr(element, "asset_id", None) == asset.id:
+                    raise CoreError(
+                        ErrorCode.ENTITY_IN_USE,
+                        "Asset is referenced by a Clip Element",
+                        entity_id=asset.id,
+                        path=f"assets.{asset.id}",
+                        details={"clip_id": clip.id, "element_id": element.id},
+                    )
+        self._assets = tuple(
+            value for value in self._assets if value.id != asset.id
+        )
+        return asset
+
+    def _replace_asset(
+        self,
+        *,
+        asset_id: EntityId,
+        replacement: Asset,
+    ) -> None:
+        """Replace one Asset in place, preserving order and identity."""
+
+        current = self.get_asset(asset_id)
+        if replacement.id != current.id:
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Replacement Asset must keep the original Asset ID",
+                entity_id=current.id,
+                path=f"assets.{current.id}",
+                details={"replacement_id": replacement.id},
+            )
+        previous = self._assets
+        self._assets = tuple(
+            replacement if value.id == asset_id else value
+            for value in self._assets
+        )
+        try:
+            self.validate()
+        except CoreError:
+            self._assets = previous
+            raise
+
+    def to_dict(
+        self,
+        *,
+        target_context: object,
+    ) -> dict[str, object]:
+        """Encode the Project using the sole v0.5 document format."""
+        from ._project_codec import project_to_dict
+
+        return project_to_dict(self, target_context=target_context)
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: object,
+        *,
+        source_context: object,
+    ) -> "Project":
+        """Decode only the sole v0.5 document format."""
+        from ._project_codec import project_from_dict
+
+        return project_from_dict(data, source_context=source_context)
+
+    def save_json(self, path: str) -> None:
+        """Write the sole current Project JSON format using the target path context."""
+        import os
+
+        from ._project_codec import project_to_bytes
+        from ._media_locator_codec import ProjectDocumentContext
+        from ._media_target import MediaPathFlavor
+
+        target = _resolve_path(path)
+        flavor = (
+            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+        )
+        context = ProjectDocumentContext(flavor, str(target).replace("\\", "/"))
+        target.write_bytes(
+            project_to_bytes(self, target_context=context)
+        )
+
+    @classmethod
+    def load_json(cls, path: str) -> "Project":
+        """Read only current v0.5 Project JSON using the source path context."""
+        import os
+
+        from ._project_codec import project_from_bytes
+        from ._media_locator_codec import ProjectDocumentContext
+        from ._media_target import MediaPathFlavor
+
+        source = _resolve_path(path)
+        flavor = (
+            MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+        )
+        context = ProjectDocumentContext(flavor, str(source).replace("\\", "/"))
+        return project_from_bytes(
+            source.read_bytes(),
+            source_context=context,
+        )
+
+
+def _resolve_path(path: str):
+    from pathlib import Path
+
+    return Path(path).resolve()

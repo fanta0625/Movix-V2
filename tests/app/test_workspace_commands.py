@@ -74,14 +74,16 @@ from movix.core import (
     ProjectFormatError,
     ProjectFormatErrorCode,
     TrackKind,
-    target_project_to_v04_bytes,
 )
+from movix.core._project_codec import project_to_bytes
 from movix.editing import (
     ProjectEditRequest,
     ProjectEditResult,
     ProjectEditStatus,
     ProjectMutationOrigin,
-    ReplaceProgramSettingsEdit,
+)
+from movix.editing._edits import (
+    ReplaceProgramSettingsEdit as ReplaceProgramSettingsEdit,
 )
 from movix.compiler import compile_simple_plan
 from movix.core import Time
@@ -125,8 +127,9 @@ COMMAND_PUBLIC_API = (
     "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
+    "DetachClipCommandPayload",
     "SetClipMuteCommandPayload",
-    "SetMainVideoTrackCommandPayload",
+    "SetMainMediaTrackCommandPayload",
     "SetTrackLockCommandPayload",
     "SetTrackMuteCommandPayload",
     "SetTrackSoloCommandPayload",
@@ -238,7 +241,7 @@ def _open_compiled(router: WorkspaceCommandRouter, target: Path) -> None:
         program_settings=_settings(),
         project_document_context=context,
     )
-    target.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    target.write_bytes(project_to_bytes(project, target_context=context))
     before = router.snapshot()
     initial = router.dispatch(
         WorkspaceCommandInvocation(
@@ -276,7 +279,7 @@ def _open_two_video_tracks(
         project_document_context=context,
     )
     target.write_bytes(
-        target_project_to_v04_bytes(project, target_context=context)
+        project_to_bytes(project, target_context=context)
     )
     _open_existing(router, target)
 
@@ -300,7 +303,7 @@ def _open_existing(router: WorkspaceCommandRouter, target: Path) -> None:
     assert result.status is CommandResultStatus.EXECUTED
 
 
-def _compiled_v04_bytes(target: Path) -> bytes:
+def _compiled_v05_bytes(target: Path) -> bytes:
     context = ProjectDocumentContext(
         MediaPathFlavor.WINDOWS,
         str(target.resolve()).replace("\\", "/"),
@@ -312,7 +315,7 @@ def _compiled_v04_bytes(target: Path) -> bytes:
         program_settings=_settings(),
         project_document_context=context,
     )
-    return target_project_to_v04_bytes(project, target_context=context)
+    return project_to_bytes(project, target_context=context)
 
 
 def _project_format_open_content(target: Path, case_name: str) -> str:
@@ -320,7 +323,7 @@ def _project_format_open_content(target: Path, case_name: str) -> str:
         "legacy_v0.1": "movix.project.v0.1",
         "legacy_v0.2": "movix.project.v0.2",
         "legacy_v0.3": "movix.project.v0.3",
-        "future_v0.5": "movix.project.v0.5",
+        "legacy_v0.4": "movix.project.v0.4",
     }
     if case_name in schemas:
         return json.dumps({"schema": schemas[case_name]})
@@ -331,7 +334,7 @@ def _project_format_open_content(target: Path, case_name: str) -> str:
     if case_name == "schema_type":
         return json.dumps({"schema": 42})
 
-    document = json.loads(_compiled_v04_bytes(target))
+    document = json.loads(_compiled_v05_bytes(target))
     if case_name == "unknown_field":
         document["unexpected"] = True
     elif case_name == "reference_error":
@@ -1067,7 +1070,7 @@ def test_background_active_export_does_not_block_other_tab_close(
             ),
         ),
         (
-            "69518469-f991-41b9-9cb3-ad8e35614b29",
+            "854a3c7a-785c-4936-bfa5-e8122b676357",
             (
                 Fraction(11, 5),
                 Fraction(13, 5),
@@ -1151,7 +1154,7 @@ def test_opaque_timeline_drag_freezes_move_plan_and_exact_candidate(
     assert original.operation is not None
     assert (
         next(
-            move.new_start
+            move.at
             for move in original.operation.moves
             if move.clip_id == clip_id
         )
@@ -1169,7 +1172,7 @@ def test_opaque_timeline_drag_freezes_move_plan_and_exact_candidate(
     assert _history_cursor(workspace, target) == 0
 
 
-def test_opaque_timeline_drag_linked_candidate_validates_both_members(
+def test_opaque_timeline_drag_candidate_validates_target_collision(
     tmp_path: Path,
 ) -> None:
     document = json.loads(
@@ -1177,20 +1180,22 @@ def test_opaque_timeline_drag_linked_candidate_validates_both_members(
             encoding="utf-8"
         )
     )
-    audio_items = document["timeline"]["tracks"][1]["items"]
-    successor = copy.deepcopy(audio_items[0])
-    successor["id"] = "independent-audio-successor"
-    successor["name"] = "Independent audio successor"
+    secondary_items = document["timeline"]["tracks"][1]["items"]
+    successor = copy.deepcopy(
+        document["timeline"]["tracks"][0]["items"][0]
+    )
+    successor["id"] = "independent-successor"
+    successor["name"] = "Independent successor"
+    successor["primary_element_id"] = "independent-successor-element-v"
     successor["timeline_range"] = {
         "start": {"value": 15, "timescale": 25},
         "duration": {"value": 1, "timescale": 25},
     }
-    successor["source_range"] = {
-        "start": {"value": 0, "timescale": 1},
-        "duration": {"value": 1, "timescale": 25},
-    }
-    audio_items.append(successor)
-    target_path = tmp_path / "linked-move-intersection.movix.json"
+    for element in successor["elements"]:
+        suffix = element["id"].rsplit("-", 1)[-1]
+        element["id"] = f"independent-successor-element-{suffix}"
+    secondary_items.append(successor)
+    target_path = tmp_path / "composite-target-collision.movix.json"
     target_path.write_text(json.dumps(document), encoding="utf-8")
 
     workspace = Workspace()
@@ -1204,16 +1209,16 @@ def test_opaque_timeline_drag_linked_candidate_validates_both_members(
 
     plan = binding.move_plan
     legal = binding.move_candidate(
-        plan.primary_track_id,
+        "track-a1",
         Time.seconds(Fraction(1, 25)),
     )
     assert legal is not None
     assert legal.blocker is None
-    # The exact pointer time [0.58,0.62) overlaps the companion's audio
-    # successor [0.6,0.64); the whole batch is rejected, not silently snapped.
+    # The exact pointer time [15/25,18/25) overlaps the secondary Track's
+    # successor [15/25,16/25); the whole candidate is rejected, not snapped.
     blocked = binding.move_candidate(
-        plan.primary_track_id,
-        Time.seconds(Fraction(14, 25)),
+        "track-a1",
+        Time.seconds(Fraction(15, 25)),
     )
     assert blocked is not None
     assert blocked.blocker == "clip_overlap"
@@ -1433,7 +1438,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 200
+    assert len(app.__all__) == len(set(app.__all__)) == 199
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1479,7 +1484,7 @@ def test_project_format_owner_projection_preserves_code_and_safe_text(
         ("legacy_v0.1", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
         ("legacy_v0.2", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
         ("legacy_v0.3", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
-        ("future_v0.5", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
+        ("legacy_v0.4", ProjectFormatErrorCode.UNSUPPORTED_SCHEMA),
         ("invalid_json", ProjectFormatErrorCode.INVALID_JSON),
         ("missing_schema", ProjectFormatErrorCode.MISSING_FIELD),
         ("schema_type", ProjectFormatErrorCode.INVALID_FIELD),
@@ -1637,7 +1642,7 @@ def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
         registry[CommandId.DOCUMENT_NEW] = definitions[0]
     assert len(CommandReasonCode) == len(
         {item.value for item in CommandReasonCode}
-    ) == 32
+    ) == 33
     assert len(WorkspaceCommandPendingKind) == 3
 
 
@@ -1941,7 +1946,7 @@ def test_program_settings_command_definition_and_order_are_exact() -> None:
 def test_track_commands_are_exact_local_product_project_edits() -> None:
     command_ids = tuple(CommandId)
     rename_index = command_ids.index(CommandId.EDIT_RENAME_TRACK)
-    assert command_ids[rename_index - 1] is CommandId.EDIT_UNLINK
+    assert command_ids[rename_index - 1] is CommandId.EDIT_DETACH
     assert command_ids[rename_index - 2] is CommandId.EDIT_DELETE
     assert command_ids[rename_index + 1] is CommandId.EDIT_REORDER_TRACK
     assert command_ids[rename_index + 2] is CommandId.EDIT_ADD_TRACK
@@ -1975,12 +1980,12 @@ def test_track_commands_are_exact_local_product_project_edits() -> None:
         (
             CommandId.EDIT_SET_TRACK_LOCK,
             SetTrackLockCommandPayload,
-            "editing.set_track_lock",
+            "editing.set_track_locked",
         ),
         (
             CommandId.EDIT_SET_TRACK_SYNC_LOCK,
             SetTrackSyncLockCommandPayload,
-            "editing.set_track_sync_lock",
+            "editing.set_track_sync_locked",
         ),
         (
             CommandId.EDIT_SET_TRACK_MUTE,
@@ -2017,8 +2022,8 @@ def test_track_command_payloads_validate_closed_shapes() -> None:
     assert ReorderTrackCommandPayload("track-v1", 0) == (
         ReorderTrackCommandPayload("track-v1", 0)
     )
-    assert AddTrackCommandPayload(TrackKind.VIDEO, "V2") == (
-        AddTrackCommandPayload(TrackKind.VIDEO, "V2")
+    assert AddTrackCommandPayload(TrackKind.MEDIA, "V2") == (
+        AddTrackCommandPayload(TrackKind.MEDIA, "V2")
     )
     assert RemoveTrackCommandPayload("track-v1") == (
         RemoveTrackCommandPayload("track-v1")
@@ -2055,7 +2060,7 @@ def test_track_command_payloads_validate_closed_shapes() -> None:
     with pytest.raises(TypeError):
         AddTrackCommandPayload("video")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
-        AddTrackCommandPayload(TrackKind.VIDEO, "")
+        AddTrackCommandPayload(TrackKind.MEDIA, "")
     with pytest.raises(ValueError):
         RemoveTrackCommandPayload("")
 
@@ -2117,8 +2122,8 @@ def test_track_router_rename_reorder_noop_rejection_and_stale_are_atomic(
     assert tuple(
         track.id
         for track in after_reorder.project.timeline.tracks
-        if track.kind.value == "video"
-    ) == ("track-v2", "track-v1")
+        if track.kind.value == "media"
+    ) == ("track-v2", "track-v1", "track-a1")
     assert after_reorder.state.project_revision == (
         after_rename.state.project_revision + 1
     )
@@ -2194,7 +2199,7 @@ def test_track_router_add_remove_and_cause_code_details_are_exact(
     # 1. Successful Add Video Track
     added = dispatch(
         CommandId.EDIT_ADD_TRACK,
-        AddTrackCommandPayload(kind=TrackKind.VIDEO, name="V3"),
+        AddTrackCommandPayload(kind=TrackKind.MEDIA, name="V3"),
     )
     assert added.status is CommandResultStatus.EXECUTED
     assert added.project_edit_result is not None

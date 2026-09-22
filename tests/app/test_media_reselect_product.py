@@ -36,8 +36,8 @@ from movix.core import (
     TrackKind,
     VideoStream,
     ProjectDocumentContext,
-    target_project_to_v04_bytes,
 )
+from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
 from movix.media import (
     AssetObservedMedia,
@@ -47,7 +47,11 @@ from movix.media import (
     MediaUriKind,
 )
 
-from tests.core.support import local_media_target, make_empty_project
+from tests.core.support import (
+    insert_media_clip,
+    local_media_target,
+    make_empty_project,
+)
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
     media_batch,
@@ -601,7 +605,9 @@ def test_reselect_confirmation_isolated_from_another_tab(
 def test_referenced_reselect_rejects_partial_confirmed_set_atomically(
     tmp_path: Path,
 ) -> None:
-    project = make_empty_project(name="Referenced", project_id="reselect-ref")
+    project = make_empty_project(
+        name="Referenced", project_id="reselect-ref"
+    )
     asset = project.add_asset(
         asset_id="asset-reselect",
         name="Referenced Camera",
@@ -623,18 +629,20 @@ def test_referenced_reselect_rejects_partial_confirmed_set_atomically(
         ),
         confirmed_stream_ids=("video-1", "audio-1"),
     )
-    video_track = project.edit_timeline(project.timeline.id).add_track(
+    editor = project.edit_timeline(project.timeline.id)
+    video_track = editor.add_track(
         track_id="video-track",
         name="Video",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
-    audio_track = project.edit_timeline(project.timeline.id).add_track(
+    audio_track = editor.add_track(
         track_id="audio-track",
         name="Audio",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
+    insert_media_clip(
+        editor,
+        project,
         track_id=video_track.id,
         clip_id="video-clip",
         asset_id=asset.id,
@@ -642,7 +650,9 @@ def test_referenced_reselect_rejects_partial_confirmed_set_atomically(
         at=Time.zero(),
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
-    editor.insert_media_clip(
+    insert_media_clip(
+        editor,
+        project,
         track_id=audio_track.id,
         clip_id="audio-clip",
         asset_id=asset.id,
@@ -652,7 +662,7 @@ def test_referenced_reselect_rejects_partial_confirmed_set_atomically(
     )
     project_path = (tmp_path / "referenced.movix").resolve()
     project_path.write_bytes(
-        target_project_to_v04_bytes(
+        project_to_bytes(
             project,
             target_context=ProjectDocumentContext(
                 MediaPathFlavor.WINDOWS,

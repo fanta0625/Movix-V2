@@ -100,6 +100,10 @@ def test_non_zh_cn_locales_keep_english_source_text(qt_application: object) -> N
             QCoreApplication.translate("timeline_leaf", "New audio track")
             == "New audio track"
         )
+        assert (
+            QCoreApplication.translate("timeline_leaf", "New media track")
+            == "New media track"
+        )
     finally:
         owner.close()
 
@@ -313,6 +317,10 @@ def test_zh_cn_installs_one_catalogue_shared_by_widgets_and_qml(
         assert (
             QCoreApplication.translate("timeline_leaf", "New audio track")
             == "新建音频轨道"
+        )
+        assert (
+            QCoreApplication.translate("timeline_leaf", "New media track")
+            == "新建媒体轨道"
         )
 
         engine = QQmlEngine()
@@ -546,49 +554,6 @@ def test_zh_cn_blade_tool_button_tooltip_and_accessible_name(
         assert fallback_layout.timeline_blade_button.toolTip() == "Blade"
         assert fallback_layout.timeline_blade_button.statusTip() == "Blade"
         assert fallback_layout.timeline_blade_button.accessibleName() == "Blade"
-    finally:
-        fallback_window.hide()
-        fallback_window.deleteLater()
-        qt_application.processEvents()
-        fallback.close()
-
-
-def test_zh_cn_unlink_action_and_reason_use_runtime_catalogue(
-    qt_application: object,
-) -> None:
-    from PySide6.QtGui import QAction
-
-    from movix.app.workspace_commands import CommandReasonCode
-    from movix.ui.qt import WorkspaceWindow
-    from movix.ui.qt.product_shell import (
-        _COMMAND_REASON_USER_TEXT,
-        _command_feedback_text,
-    )
-
-    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
-    window = WorkspaceWindow()
-    try:
-        assert window._actions["unlink"].text() == "解除&音画关联"
-        assert _COMMAND_REASON_USER_TEXT[CommandReasonCode.NOT_LINKED] == (
-            "Select a linked audio/video clip first."
-        )
-        assert _command_feedback_text(
-            QAction("Unlink Audio and Video"),
-            CommandReasonCode.NOT_LINKED,
-        ) == "Unlink Audio and Video - 请先选择一个已关联音画的片段。"
-    finally:
-        window.hide()
-        window.deleteLater()
-        qt_application.processEvents()
-        owner.close()
-
-    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
-    fallback_window = WorkspaceWindow()
-    try:
-        assert (
-            fallback_window._actions["unlink"].text()
-            == "&Unlink Audio and Video"
-        )
     finally:
         fallback_window.hide()
         fallback_window.deleteLater()

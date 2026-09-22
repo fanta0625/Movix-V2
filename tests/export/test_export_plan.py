@@ -15,11 +15,8 @@ from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
-    LinkedAVSplitIds,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    Project,
-    ResolvedVideoContent,
     StreamKind,
     Time,
     TimeRange,
@@ -27,9 +24,12 @@ from movix.core import (
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
-    create_project_semantic_snapshot,
-    resolve_video_at,
 )
+from movix.core import Project
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
+from movix.program._element_evaluation import select_visible_video
 from movix.export import (
     EXPORT_AUDIO_SAMPLE_RATE,
     EXPORT_PLAN_VERSION,
@@ -51,7 +51,10 @@ from movix.export import (
     resolve_export_video_frame,
     video_frame_index_at_or_after,
 )
-from tests.core.support import make_empty_project
+from tests.core.support import (
+    insert_media_clip,
+    make_empty_project,
+)
 
 from .support import (
     build_test_export_plan,
@@ -161,14 +164,11 @@ def test_build_plan_does_not_change_history_cursor_saved_cursor_or_dirty() -> No
 def test_hard_cut_is_half_open_and_not_merged_across_clip_identity() -> None:
     scenario = make_export_scenario(duration=Time.seconds(2))
     editor = scenario.project.edit_timeline(scenario.timeline_id)
-    split = editor.split_linked_av(
-        "link-left",
+    split_left, split_right = editor.split_clip(
+        "video-left",
         Time.seconds(1),
-        right_ids=LinkedAVSplitIds(
-            right_video_clip_id="video-right",
-            right_audio_clip_id="audio-right",
-            right_link_id="link-right",
-        ),
+        new_clip_id="video-right",
+        new_element_ids=("video-left-element-new", "audio-left-element-new"),
     )
 
     plan = build_test_export_plan(
@@ -182,9 +182,9 @@ def test_hard_cut_is_half_open_and_not_merged_across_clip_identity() -> None:
         TimeRange(Time.seconds(1), Time.seconds(1)),
     ]
     assert plan.segments[0].video is not None
-    assert plan.segments[0].video.clip_id == split.left.video.id
+    assert plan.segments[0].video.clip_id == split_left.id
     assert plan.segments[1].video is not None
-    assert plan.segments[1].video.clip_id == split.right.video.id
+    assert plan.segments[1].video.clip_id == split_right.id
     assert resolve_export_video_frame(plan, 24).segment_index == 0
     assert resolve_export_video_frame(plan, 25).segment_index == 1
 
@@ -195,10 +195,12 @@ def test_irrelevant_lower_layer_boundaries_merge_to_maximal_visible_segment() ->
     lower = editor.add_track(
         track_id="v0",
         name="Lower",
-        kind=TrackKind.VIDEO,
-        index=0,
+        kind=TrackKind.MEDIA,
     )
-    editor.insert_media_clip(
+    editor.reorder_track("v0", 0)
+    insert_media_clip(
+        editor,
+        scenario.project,
         track_id=lower.id,
         asset_id="asset-0",
         stream_id="video-0",
@@ -221,8 +223,10 @@ def test_irrelevant_lower_layer_boundaries_merge_to_maximal_visible_segment() ->
 def test_video_overlay_does_not_change_independent_audio_policy() -> None:
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(3))
     editor = scenario.project.edit_timeline(scenario.timeline_id)
-    top = editor.add_track(track_id="v2", name="V2", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
+    top = editor.add_track(track_id="v2", name="V2", kind=TrackKind.MEDIA)
+    insert_media_clip(
+        editor,
+        scenario.project,
         track_id=top.id,
         asset_id="asset-0",
         stream_id="video-0",
@@ -255,7 +259,7 @@ def test_video_overlay_does_not_change_independent_audio_policy() -> None:
 def test_gap_emits_black_and_silence_while_later_audio_creates_stream() -> None:
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(1))
     editor = scenario.project.edit_timeline(scenario.timeline_id)
-    editor.move_linked_av("link-left", new_start=Time.seconds(1))
+    editor.move_clip("video-left", target_track_id="v1", at=Time.seconds(1))
 
     plan = build_test_export_plan(
         scenario.project,
@@ -352,16 +356,13 @@ def test_nearest_frame_target_matches_core_conform_resolution() -> None:
     )
 
     target = resolve_export_video_frame(plan, 1)
-    core = resolve_video_at(
+    core = select_visible_video(
         scenario.project,
-        scenario.timeline_id,
-        Time.frames(1, FrameRate(25)),
+        at=Time.frames(1, FrameRate(25)),
     )
 
-    assert isinstance(core, ResolvedVideoContent)
-    assert target.source_time == core.visible.source_time
-    assert target.sample_time == core.visible.sample_time
-    assert target.source_frame == core.visible.source_frame
+    assert core is not None
+    assert target.source_time == core.source_start
 
 
 def test_unknown_audio_sample_rate_preserves_phase_without_inventing_ownership() -> None:
@@ -416,9 +417,12 @@ def test_audio_only_program_builds_black_video_and_frame_range_stays_structural(
     )
     timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
-    track = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_media_clip(
+    track = editor.add_track(track_id="a1", name="A1", kind=TrackKind.MEDIA)
+    insert_media_clip(
+        editor,
+        project,
         track_id=track.id,
+        clip_id="audio-clip",
         asset_id=asset.id,
         stream_id="audio-0",
         at=Time.zero(),

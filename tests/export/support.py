@@ -10,7 +10,6 @@ from movix.core import (
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    Project,
     ProgramCanvas,
     ProgramSettings,
     StreamKind,
@@ -20,6 +19,10 @@ from movix.core import (
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
+)
+from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core import Project
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.program import (
@@ -130,46 +133,91 @@ def make_export_scenario(
     )
     timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
-    video_track = editor.add_track(
+    media_track = editor.add_track(
         track_id="v1",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
-    audio_track = editor.add_track(
-        track_id="a1",
-        name="A1",
-        kind=TrackKind.AUDIO,
+    source_range = TimeRange(source_start, duration)
+    local_range = TimeRange(Time.zero(), duration)
+    conform = (
+        ConformPolicy.NONE
+        if source_rate is None or source_rate == edit_rate
+        else ConformPolicy.NEAREST_FRAME
     )
+    elements = [
+        VideoElement("video-left-element", asset.id, "video-0", source_range, local_range, conform)
+    ]
     if linked:
-        editor.insert_linked_av_clips(
-            video_track_id=video_track.id,
-            audio_track_id=audio_track.id,
-            asset_id=asset.id,
-            video_stream_id="video-0",
-            audio_stream_id="audio-0",
-            at=Time.zero(),
-            asset_source_range=TimeRange(source_start, duration),
-            video_clip_id="video-left",
-            audio_clip_id="audio-left",
-            link_id="link-left",
-            video_conform=(
-                ConformPolicy.NONE
-                if source_rate is None or source_rate == edit_rate
-                else ConformPolicy.NEAREST_FRAME
-            ),
+        elements.append(
+            AudioElement(
+                "audio-left-element",
+                asset.id,
+                "audio-0",
+                source_range,
+                local_range,
+                ConformPolicy.NONE,
+            )
         )
-    else:
-        editor.insert_media_clip(
-            track_id=video_track.id,
-            asset_id=asset.id,
-            stream_id="video-0",
-            at=Time.zero(),
-            source_range=TimeRange(source_start, duration),
-            clip_id="video-left",
-        )
+    editor.insert_clip(
+        media_track.id,
+        Clip(
+            "video-left",
+            "video-left",
+            TimeRange(Time.zero(), duration),
+            tuple(elements),
+            primary_element_id="video-left-element",
+        ),
+    )
     return ExportScenario(
         project=project,
         timeline_id=timeline.id,
-        video_track_id=video_track.id,
-        audio_track_id=audio_track.id,
+        video_track_id=media_track.id,
+        audio_track_id=media_track.id,
+    )
+
+
+def insert_linked_av_composite(
+    editor,
+    project,
+    *,
+    track_id: str,
+    clip_id: str,
+    asset_id: str,
+    video_stream_id: str,
+    audio_stream_id: str,
+    at: Time,
+    source_range: TimeRange,
+    video_conform: ConformPolicy = ConformPolicy.NONE,
+):
+    """Insert one composite Clip carrying a Video and an Audio Element."""
+
+    from movix.core._clip import AudioElement, Clip, VideoElement
+
+    local_range = TimeRange(Time.zero(), source_range.duration)
+    video = VideoElement(
+        f"{clip_id}-element-v",
+        asset_id,
+        video_stream_id,
+        source_range,
+        local_range,
+        video_conform,
+    )
+    audio = AudioElement(
+        f"{clip_id}-element-a",
+        asset_id,
+        audio_stream_id,
+        source_range,
+        local_range,
+        ConformPolicy.NONE,
+    )
+    return editor.insert_clip(
+        track_id,
+        Clip(
+            clip_id,
+            clip_id,
+            TimeRange(at, source_range.duration),
+            (video, audio),
+            primary_element_id=video.id,
+        ),
     )

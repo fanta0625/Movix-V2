@@ -44,6 +44,7 @@ from movix.app.source_playback import SourcePlaybackCoordinator
 from movix.app.source_range import SourceRange
 from movix.core import Time
 
+from ._source_audio_selection import SourceAudioSelectionControl
 from .source_monitor_adapter import (
     BLOCKED_MEDIA_STATUSES,
     SourceMediaStatus,
@@ -380,15 +381,9 @@ class SourceMonitorPanel(QWidget):
         )
         patch_layout.addWidget(self._audio_patch_button)
 
-        self._audio_stream_combo = QComboBox(self)
-        self._audio_stream_combo.setObjectName("movix-source-patch-audio-stream")
-        self._audio_stream_combo.setAccessibleName(self.tr("Audio source stream"))
-        self._audio_stream_combo.setMinimumWidth(80)
-        self._audio_stream_combo.setVisible(False)
-        self._audio_stream_combo.currentIndexChanged.connect(
-            lambda index: self._on_stream_combo_changed("audio", index)
-        )
-        patch_layout.addWidget(self._audio_stream_combo)
+        self._audio_selection_control = SourceAudioSelectionControl(self)
+        self._audio_selection_control.setObjectName("movix-source-audio-selection")
+        patch_layout.addWidget(self._audio_selection_control)
 
         self._audio_target_combo = QComboBox(self)
         self._audio_target_combo.setObjectName("movix-source-patch-audio-target")
@@ -431,6 +426,12 @@ class SourceMonitorPanel(QWidget):
         self.patch_target_changed.connect(adapter.set_patch_target)
         self.patch_stream_changed.connect(adapter.set_patch_stream)
         self.track_target_toggled.connect(adapter.toggle_track_target)
+        self._audio_selection_control.viewed_stream_changed.connect(
+            adapter.set_viewed_audio_stream
+        )
+        self._audio_selection_control.selection_toggled.connect(
+            adapter.set_audio_stream_selected
+        )
 
         adapter.projection_changed.connect(self.display_projection)
         adapter.frame_ready.connect(self.set_frame)
@@ -461,6 +462,12 @@ class SourceMonitorPanel(QWidget):
             self.patch_target_changed.disconnect(adapter.set_patch_target)
             self.patch_stream_changed.disconnect(adapter.set_patch_stream)
             self.track_target_toggled.disconnect(adapter.toggle_track_target)
+            self._audio_selection_control.viewed_stream_changed.disconnect(
+                adapter.set_viewed_audio_stream
+            )
+            self._audio_selection_control.selection_toggled.disconnect(
+                adapter.set_audio_stream_selected
+            )
 
             adapter.projection_changed.disconnect(self.display_projection)
             adapter.frame_ready.disconnect(self.set_frame)
@@ -589,9 +596,9 @@ class SourceMonitorPanel(QWidget):
             self.patch_target_changed.emit(component, track_id)
 
     def _on_stream_combo_changed(self, component: str, index: int) -> None:
-        combo = (
-            self._video_stream_combo if component == "video" else self._audio_stream_combo
-        )
+        if component != "video":
+            return
+        combo = self._video_stream_combo
         if index < 0:
             return
         stream_id = combo.itemData(index)
@@ -607,7 +614,7 @@ class SourceMonitorPanel(QWidget):
             self._populate_target_combo(self._video_target_combo, (), None)
             self._populate_target_combo(self._audio_target_combo, (), None)
             self._populate_stream_combo(self._video_stream_combo, (), None, False)
-            self._populate_stream_combo(self._audio_stream_combo, (), None, False)
+            self._audio_selection_control.set_streams((), (), None, False)
             with QSignalBlocker(self._video_patch_button):
                 self._video_patch_button.setChecked(False)
             with QSignalBlocker(self._audio_patch_button):
@@ -626,10 +633,14 @@ class SourceMonitorPanel(QWidget):
             self._audio_patch_button.setChecked(projection.audio_patch_enabled)
 
         video_options = tuple(
-            option for option in projection.track_options if option.kind == "video"
+            option
+            for option in projection.track_options
+            if option.kind in ("video", "media")
         )
         audio_options = tuple(
-            option for option in projection.track_options if option.kind == "audio"
+            option
+            for option in projection.track_options
+            if option.kind in ("audio", "media")
         )
         self._populate_target_combo(
             self._video_target_combo, video_options, projection.video_target_track_id
@@ -643,11 +654,11 @@ class SourceMonitorPanel(QWidget):
             projection.video_stream_id,
             enabled=projection.video_patch_enabled,
         )
-        self._populate_stream_combo(
-            self._audio_stream_combo,
+        self._audio_selection_control.set_streams(
             projection.audio_stream_options,
-            projection.audio_stream_id,
-            enabled=projection.audio_patch_enabled,
+            projection.audio_selected_stream_ids,
+            projection.audio_viewed_stream_id,
+            projection.audio_patch_enabled,
         )
         self._video_target_combo.setEnabled(projection.video_patch_enabled)
         self._audio_target_combo.setEnabled(projection.audio_patch_enabled)

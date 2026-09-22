@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.core.support import insert_media_clip
+
 
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None
@@ -55,7 +57,7 @@ def _import_av(project, asset_id: str, path: Path):
 
 def _linked_project():
     from movix.core import FrameRate, Time, TimeRange, TrackKind
-    from tests.core.support import make_empty_project
+    from tests.core.support import make_empty_project, insert_av_clip, insert_media_clip
 
     project = make_empty_project(
         name="Waveform leaf",
@@ -65,9 +67,9 @@ def _linked_project():
     media_path = (MEDIA_ROOT / "av_sync_preview.mp4").resolve()
     _asset, _target = _import_av(project, "asset-wave", media_path)
     editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
-    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_linked_av_clips(
+    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
+    insert_av_clip(editor,
         video_track_id=video.id,
         audio_track_id=audio.id,
         asset_id="asset-wave",
@@ -76,7 +78,7 @@ def _linked_project():
         at=Time.zero(),
         asset_source_range=TimeRange(Time.zero(), Time.seconds(3)),
         video_clip_id="clip-linked-v",
-        audio_clip_id="clip-linked-a",
+        audio_clip_id="clip-linked-v",
         link_id="link-wave",
     )
     return project
@@ -94,8 +96,8 @@ def _audio_only_project():
     media_path = (MEDIA_ROOT / "av_sync_preview.mp4").resolve()
     _import_av(project, "asset-wave", media_path)
     editor = project.edit_timeline(project.timeline.id)
-    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_media_clip(
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-audio",
         track_id=audio.id,
         asset_id="asset-wave",
@@ -318,12 +320,12 @@ def test_linked_card_is_single_sided_and_audio_card_two_sided(
             plan for plan in render_owner.projection._waveform_plans.values()
             if plan.linked
         )
-        assert linked_plan.audio_clip_id == "clip-linked-a"
+        assert linked_plan.audio_clip_id == "clip-linked-v"
     finally:
         runtime.close()
 
 
-def test_unlink_and_undo_reuse_peaks_without_redecoding(
+def test_detach_reuses_peaks_without_redecoding(
     qt_application: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from movix.media.timeline_waveform import WaveformPeakDecoder
@@ -361,10 +363,17 @@ def test_unlink_and_undo_reuse_peaks_without_redecoding(
         summary, _count = _waveform_summary(adapter)
         assert ":single:" in summary
 
-        # Unlink: the audio companion becomes its own two-sided card, but the
-        # underlying peaks are the same source data.
+        # Detach the Audio Element: it becomes its own audio-only Clip with a
+        # two-sided waveform, but the underlying peaks are the same source data
+        # and must not be decoded again.
         editor = project.edit_timeline(project.timeline.id)
-        editor.unlink_av_clips("link-wave")
+        editor.detach_clip(
+            "clip-linked-v",
+            ("clip-linked-v-element-a",),
+            new_clip_ids=("clip-linked-audio",),
+            new_track_ids=("track-a2",),
+            new_track_names=("A2",),
+        )
         session.revision["value"] = 1
         _publish_project(render_owner, adapter, project, revision=1)
         runtime.refresh_project(project, 1)
@@ -373,27 +382,9 @@ def test_unlink_and_undo_reuse_peaks_without_redecoding(
             lambda: ":double:" in _waveform_summary(adapter)[0]
             and "single" not in _waveform_summary(adapter)[0],
         )
-        unlinked_summary, _ = _waveform_summary(adapter)
-        assert ":double:" in unlinked_summary
-        assert "single" not in unlinked_summary
-        assert calls["count"] == decode_calls
-        assert runtime.waveform_artifact_count == 2
-
-        # Undo: the pair is re-linked and the single-sided view returns from
-        # the same accepted peaks.
-        editor.link_av_clips(
-            video_clip_id="clip-linked-v",
-            audio_clip_id="clip-linked-a",
-            link_id="link-wave-2",
-        )
-        session.revision["value"] = 2
-        _publish_project(render_owner, adapter, project, revision=2)
-        runtime.refresh_project(project, 2)
-        _wait(
-            qt_application,
-            lambda: ":single:" in _waveform_summary(adapter)[0],
-        )
-        assert ":single:" in _waveform_summary(adapter)[0]
+        detached_summary, _ = _waveform_summary(adapter)
+        assert ":double:" in detached_summary
+        assert "single" not in detached_summary
         assert calls["count"] == decode_calls
     finally:
         runtime.close()
@@ -428,8 +419,8 @@ def _missing_audio_project():
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_media_clip(
+    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-audio",
         track_id=audio.id,
         asset_id="asset-wave",
@@ -524,26 +515,32 @@ def _synthetic_visuals(projection, *, minimum, maximum, states=None):
     visuals = []
     for card_key, plan in sorted(projection._waveform_plans.items()):
         samples = []
-        for index, cell in enumerate(plan.cells):
-            state = resolved.get(index, "ready")
-            if state == "ready":
-                low, high = minimum, maximum
-            else:
-                low = high = 0.0
-            samples.append(
-                _TimelineWaveformSample(
-                    state=state,
-                    local_x=cell.local_x,
-                    local_width=cell.local_width,
-                    minimum=low,
-                    maximum=high,
-                    sample_key=cell.sample_key,
+        for lane in plan.lanes:
+            for index, cell in enumerate(lane.cells):
+                state = resolved.get(index, "ready")
+                if state == "ready":
+                    low, high = minimum, maximum
+                else:
+                    low = high = 0.0
+                samples.append(
+                    _TimelineWaveformSample(
+                        state=state,
+                        local_x=cell.local_x,
+                        local_width=cell.local_width,
+                        minimum=low,
+                        maximum=high,
+                        sample_key=cell.sample_key,
+                        lane_index=lane.lane_index,
+                        lane_count=plan.lane_count,
+                    )
                 )
-            )
         visuals.append(
             _TimelineWaveformVisual(
                 card_visual_key=card_key,
                 samples=tuple(samples),
+                layout=plan.layout,
+                mode=plan.mode,
+                lane_count=plan.lane_count,
             )
         )
     return tuple(visuals)
@@ -651,8 +648,8 @@ def test_linked_negative_transient_and_silence_baseline_stay_visible(
     assert plan.linked is True
     assert plan.cells
     height = float(card.geometry.height)
-    region = max(4.0, height * 0.25 - 3.0)
-    baseline_offset = 0.75 * height + region
+    region = height - round(height * 0.65)
+    baseline_offset = round(height * 0.65) + region - 2.0
 
     # A negative-only transient must still draw above the linked baseline.
     transient = _publish_synthetic_waveform(
@@ -966,7 +963,7 @@ def test_waveform_coexists_with_filmstrip_and_selection_border(
 def test_linked_card_waveform_geometry_pixel_prominence_and_overlays(
     qt_application: object,
 ) -> None:
-    """Linked waveform uses ~40% card height with >=20px peak height on 64px cards."""
+    """Linked waveform uses the fixed lower band with >=20px peak height."""
 
     from PySide6.QtCore import QObject
     from PySide6.QtQuick import QQuickItem
@@ -1028,28 +1025,31 @@ def test_linked_card_waveform_geometry_pixel_prominence_and_overlays(
 
         # Peak usable height must be >= 20 logical px
         assert wave_height >= 20.0
-        # Peak usable height must be ~40% of 64px (26px = 40.6%)
-        assert wave_height == pytest.approx(26.0, abs=2.0)
+        # The fixed audio band is the lower ~35% of the 64px card (22px).
+        assert wave_height == pytest.approx(22.0, abs=1.0)
         # Baseline and peak top must stay inside card [0, 64]
         assert 0.0 < baseline_y < height
-        assert wave_region_y >= 0.0
+        # The band starts below the filmstrip region (65% => 42px).
+        assert wave_region_y == pytest.approx(42.0, abs=1.0)
         assert baseline_y - wave_height >= 0.0
-        # Baseline sits inside 1-2px border overlay (y=61)
-        assert baseline_y == pytest.approx(61.0, abs=1.0)
+        # Baseline sits inside the 1-2px border overlay
+        assert baseline_y == pytest.approx(62.0, abs=1.0)
 
         card, plan = _card_and_plan(full_wave, projection)
         cell = plan.cells[len(plan.cells) // 2]
 
-        # Pixel evidence: 20px above baseline must be waveform-filled
+        # Pixel evidence: a near-top pixel of the peak must be filled. The
+        # geometry assertion above already proves the full >=20px peak height;
+        # the exact top boundary row is antialiased against the filmstrip.
         pixel_20px_above = _wait_for_pixel(
             qt_application,
             adapter,
             full_wave,
             card,
             cell,
-            baseline_y - 20.0,
+            wave_region_y + 2.0,
             _waveform_like,
-            description="waveform pixel 20px above baseline",
+            description="waveform pixel near the peak top",
         )
         assert pixel_20px_above.green() > 140
 

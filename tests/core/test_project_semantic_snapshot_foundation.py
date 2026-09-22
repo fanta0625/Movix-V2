@@ -14,11 +14,10 @@ from movix.core._media_target import (
     MediaPathFlavor,
 )
 from movix.core.enums import StreamKind
-from movix.core._project_semantic_snapshot import (
-    ProjectSemanticSnapshot,
-    create_project_semantic_snapshot,
-)
+from movix.core import ProjectSemanticSnapshot, create_project_semantic_snapshot
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
+
+from tests.core.support import insert_subtitle_clip
 
 
 def local_target(
@@ -103,7 +102,8 @@ def make_project(
     )
     editor = project.edit_timeline("timeline-main")
     editor.add_track(track_id="subtitle-track", name=track_name, kind=TrackKind.SUBTITLE)
-    editor.insert_text_clip(
+    insert_subtitle_clip(
+        editor,
         track_id="subtitle-track",
         text=text,
         timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
@@ -134,7 +134,7 @@ def test_snapshot_changes_for_every_persistent_domain(
     baseline_snapshot = create_project_semantic_snapshot(make_project())
     changed_snapshot = create_project_semantic_snapshot(make_project(**kwargs))
 
-    assert changed_snapshot.schema == baseline_snapshot.schema == "movix.project.v0.3"
+    assert changed_snapshot.schema == baseline_snapshot.schema == "movix.project.v0.5"
     assert changed_snapshot.normalized_bytes != baseline_snapshot.normalized_bytes
     assert changed_snapshot != baseline_snapshot
 
@@ -254,7 +254,7 @@ def test_snapshot_uses_compact_sorted_utf8_bytes_and_sha256() -> None:
 def test_hash_collision_still_leaves_full_normalized_bytes_unequal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import movix.core._project_semantic_snapshot as snapshots
+    import movix.core._project_snapshot as snapshots
 
     class FixedDigest:
         def hexdigest(self) -> str:

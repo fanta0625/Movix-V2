@@ -6,7 +6,7 @@ from unittest import TestCase
 from movix.core import FrameRate, Project, Time, TimeRange, TrackKind
 from movix.ui.viewmodel import ClipKind, TimelineViewModel
 
-from tests.core.support import make_empty_project, make_scenario
+from tests.core.support import make_empty_project, make_scenario, insert_subtitle_clip
 
 
 class TimelineViewModelContractTests(TestCase):
@@ -47,7 +47,10 @@ class TimelineViewModelContractTests(TestCase):
                 ("track-s1", 2, Fraction(120, 1), 40),
             ],
         )
-        self.assertEqual([track.kind for track in view_model.tracks], list(TrackKind))
+        self.assertEqual(
+            [track.kind for track in view_model.tracks],
+            [TrackKind.MEDIA, TrackKind.MEDIA, TrackKind.SUBTITLE],
+        )
 
     def test_clip_rectangles_are_derived_from_timeline_ranges(self) -> None:
         scenario = make_scenario()
@@ -108,7 +111,7 @@ class TimelineViewModelContractTests(TestCase):
             at=Time.seconds(0),
             source_range=TimeRange(Time.seconds(0), Time.seconds(2)),
         )
-        scenario.editor.insert_text_clip(
+        insert_subtitle_clip(scenario.editor,
             clip_id="clip-subtitle",
             track_id=scenario.subtitle_track.id,
             text="Hello",
@@ -147,7 +150,7 @@ class TimelineViewModelContractTests(TestCase):
             at=Time.zero(),
             source_range=TimeRange(Time.zero(), Time.seconds(2)),
         )
-        scenario.editor.insert_text_clip(
+        insert_subtitle_clip(scenario.editor,
             clip_id="clip-subtitle",
             track_id=scenario.subtitle_track.id,
             text="Hello",
@@ -166,13 +169,13 @@ class TimelineViewModelContractTests(TestCase):
         self.assertEqual(clips_by_id["clip-video"].color, "#3b82f6")
         self.assertEqual(clips_by_id["clip-audio"].color, "#10b981")
         self.assertEqual(clips_by_id["clip-subtitle"].color, "#f59e0b")
-        self.assertEqual(_clip_color(video_item, TrackKind.VIDEO), "#3b82f6")
-        self.assertEqual(_clip_color(audio_item, TrackKind.AUDIO), "#10b981")
-        self.assertEqual(_clip_color(subtitle_item, TrackKind.SUBTITLE), "#f59e0b")
+        self.assertEqual(_clip_color(video_item), "#3b82f6")
+        self.assertEqual(_clip_color(audio_item), "#10b981")
+        self.assertEqual(_clip_color(subtitle_item), "#f59e0b")
 
     def test_time_ticks_cover_timeline_duration(self) -> None:
         scenario = make_scenario()
-        scenario.editor.insert_text_clip(
+        insert_subtitle_clip(scenario.editor,
             clip_id="clip-subtitle",
             track_id=scenario.subtitle_track.id,
             text="Late",

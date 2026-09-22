@@ -5,6 +5,9 @@ from enum import Enum
 from fractions import Fraction
 from typing import Final, TypeAlias
 
+from movix.core._project_snapshot import (
+    ProjectSemanticSnapshot,
+)
 from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
@@ -197,7 +200,7 @@ class ProgramInputCorrelation:
     sequence_id: EntityId
     graph_id: EntityId
     project_revision: int
-    project_snapshot: ProjectSemanticSnapshot
+    project_snapshot: ProjectSemanticSnapshot | ProjectSemanticSnapshot
 
     def __post_init__(self) -> None:
         _require_entity_id(self.session_id, field_name="session_id")
@@ -212,8 +215,13 @@ class ProgramInputCorrelation:
             raise ValueError(
                 "project_revision must be a non-bool non-negative integer"
             )
-        if not isinstance(self.project_snapshot, ProjectSemanticSnapshot):
-            raise TypeError("project_snapshot must be a ProjectSemanticSnapshot")
+        if not isinstance(
+            self.project_snapshot,
+            (ProjectSemanticSnapshot, ProjectSemanticSnapshot),
+        ):
+            raise TypeError(
+                "project_snapshot must be a Core semantic snapshot"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,6 +349,7 @@ class ProgramSourceKey:
 class ProgramVideoSpan:
     track_id: EntityId
     clip_id: EntityId
+    element_id: EntityId
     source: ProgramSourceKey
     timeline_range: TimeRange
     source_range: TimeRange
@@ -349,6 +358,7 @@ class ProgramVideoSpan:
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
         _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
         _require_source_key(
             self.source,
             field_name="source",
@@ -373,6 +383,7 @@ class ProgramVideoSpan:
 class ProgramAudioSpan:
     track_id: EntityId
     clip_id: EntityId
+    element_id: EntityId
     source: ProgramSourceKey
     timeline_range: TimeRange
     source_range: TimeRange
@@ -380,6 +391,7 @@ class ProgramAudioSpan:
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
         _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
         _require_source_key(
             self.source,
             field_name="source",
@@ -454,6 +466,7 @@ class ProgramSegment:
 class ProgramInstantVideo:
     track_id: EntityId
     clip_id: EntityId
+    element_id: EntityId
     source: ProgramSourceKey
     frame_time: Time
     source_time: Time
@@ -464,6 +477,7 @@ class ProgramInstantVideo:
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
         _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
         _require_source_key(
             self.source,
             field_name="source",
@@ -500,6 +514,7 @@ class ProgramInstantVideo:
 class ProgramInstantAudio:
     track_id: EntityId
     clip_id: EntityId
+    element_id: EntityId
     source: ProgramSourceKey
     program_time: Time
     source_time: Time
@@ -507,6 +522,7 @@ class ProgramInstantAudio:
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
         _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
         _require_source_key(
             self.source,
             field_name="source",

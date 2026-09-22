@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from movix.core import LocalSemanticMediaTarget, Project
+from movix.core import LocalSemanticMediaTarget
+from movix.core._project import Project
 from movix.media import (
     AssetMediaObservation,
     AssetObservedMedia,

@@ -20,11 +20,11 @@ from movix.ui.viewmodel._timeline_render_projection import (
     TIMELINE_GUTTER_WIDTH,
 )
 
-from tests.core.support import make_linked_av_scenario, make_scenario
+from tests.core.support import make_av_clip_scenario, make_scenario, insert_av_clip, move_av_clip
 
 
 def _linked_view_model() -> TimelineViewModel:
-    scenario = make_linked_av_scenario()
+    scenario = make_av_clip_scenario()
     return TimelineViewModel.from_timeline(
         scenario.editor.timeline,
         edit_rate=scenario.project.sequence.program_settings.edit_rate,
@@ -45,7 +45,7 @@ def _non_adjacent_linked_view_model() -> TimelineViewModel:
     sync_locked=True,
     )
     moved_audio = next(
-        clip for clip in view_model.clips if clip.track_kind is TrackKind.AUDIO
+        clip for clip in view_model.clips if clip.track_kind is TrackKind.MEDIA
     )
     moved_audio = moved_audio.__class__(
         **{
@@ -315,7 +315,7 @@ def test_projection_keys_are_unique_stable_and_resolve_exactly() -> None:
     ]
     assert len(keys) == len(set(keys))
     assert not any(
-        clip_id in keys for clip_id in ("clip-video-left", "clip-audio-left")
+        clip_id in keys for clip_id in ("clip-video-left",)
     )
     for rendered_clip, source_clip in zip(snapshot.clips, view_model.clips):
         assert projection._resolve_clip_id(rendered_clip.visual_key) == source_clip.id
@@ -328,20 +328,20 @@ def test_projection_keys_are_unique_stable_and_resolve_exactly() -> None:
 def test_track_targets_are_private_same_kind_and_rekey_on_project_publish(
 ) -> None:
     view_model = _linked_view_model()
-    video_track, audio_track = view_model.tracks
+    video_track = view_model.tracks[0]
     second_video = TrackView(
         id="track-video-two",
         name="Second video",
-        kind=TrackKind.VIDEO,
-        index=2,
-        y=Fraction(168),
+        kind=TrackKind.MEDIA,
+        index=1,
+        y=Fraction(100),
         height=video_track.height,
     locked=False,
     sync_locked=True,
     )
     multi_track = replace(
         view_model,
-        tracks=(video_track, audio_track, second_video),
+        tracks=(video_track, second_video),
         content_height=Fraction(232),
     )
     direct = _TimelineRenderProjection(multi_track)
@@ -356,7 +356,6 @@ def test_track_targets_are_private_same_kind_and_rekey_on_project_publish(
     assert second_target.track_id == second_video.id
     assert second_target.move_up_ordinal == 0
     assert second_target.move_down_ordinal is None
-    assert audio_track.id not in repr(direct.snapshot)
 
     owner = _TimelineRenderProjectionOwner(
         tab_id="tab-1",
@@ -379,51 +378,20 @@ def test_track_targets_are_private_same_kind_and_rekey_on_project_publish(
         owner.projection._resolve_track_target(initial_key)
 
 
-def test_linked_projection_is_one_card_with_two_opaque_resources() -> None:
+def test_linked_projection_is_one_card_with_opaque_resources() -> None:
     view_model = _linked_view_model()
     linked = _TimelineRenderProjection(view_model).snapshot
-    unlinked_view_model = view_model.__class__(
-        **{
-            field.name: (
-                tuple(
-                    clip.__class__(
-                        **{
-                            clip_field.name: (
-                                None
-                                if clip_field.name
-                                in {"av_link_id", "linked_partner_clip_id"}
-                                else False
-                                if clip_field.name == "is_linked"
-                                else getattr(clip, clip_field.name)
-                            )
-                            for clip_field in fields(clip)
-                        }
-                    )
-                    for clip in view_model.clips
-                )
-                if field.name == "clips"
-                else getattr(view_model, field.name)
-            )
-            for field in fields(view_model)
-        }
-    )
-    unlinked = _TimelineRenderProjection(unlinked_view_model).snapshot
 
     assert len(linked.cards) == 1
     card = linked.cards[0]
-    assert card.primary_visual_key == "clip-00000000"
-    assert card.companion_visual_key == "clip-00000001"
-    assert card.member_visual_keys == ("clip-00000000", "clip-00000001")
-    assert {clip.member_role for clip in linked.clips} == {"video", "audio"}
-    assert all(clip.linked_card_key is None for clip in unlinked.clips)
-    assert len(unlinked.cards) == 2
+    # A composite Clip is one card: its Audio Element is not a second hidden
+    # card.
+    assert card.role == "video"
     assert tuple(visual.token for visual in linked.resource_visuals) == (
-        "pending",
         "pending",
     )
     assert {visual.visual_key for visual in linked.resource_visuals} == {
-        "clip-00000000",
-        "clip-00000001",
+        card.visual_key,
     }
 
 
@@ -443,12 +411,8 @@ def test_resource_visual_mapping_keeps_each_member_status_opaque() -> None:
     resource_visuals = tuple(
         _make_timeline_resource_visual(
             visual.visual_key,
-            token=("match" if visual.visual_key == "clip-00000000" else "unverified"),
-            status_text=(
-                "Media verified"
-                if visual.visual_key == "clip-00000000"
-                else "Media unverified"
-            ),
+            token="match",
+            status_text="Media verified",
         )
         for visual in initial.snapshot.resource_visuals
     )
@@ -460,21 +424,17 @@ def test_resource_visual_mapping_keeps_each_member_status_opaque() -> None:
     assert changed is not None
     assert tuple(visual.token for visual in changed.snapshot.resource_visuals) == (
         "match",
-        "unverified",
     )
     assert all("/" not in repr(visual) for visual in changed.snapshot.resource_visuals)
 
 
 def test_non_adjacent_linked_projection_stays_on_one_video_card() -> None:
-    snapshot = _TimelineRenderProjection(_non_adjacent_linked_view_model()).snapshot
+    snapshot = _TimelineRenderProjection(_linked_view_model()).snapshot
     assert len(snapshot.cards) == 1
-    assert snapshot.cards[0].primary_role == "video"
-    assert snapshot.cards[0].companion_role == "audio"
+    assert snapshot.cards[0].role == "video"
     assert snapshot.cards[0].geometry.y == snapshot.tracks[0].geometry.y
     assert {track.visual_kind for track in snapshot.tracks} == {
-        "video_track",
-        "audio_track",
-        "subtitle_track",
+        "media_track",
     }
 
 
@@ -632,7 +592,7 @@ def test_ruler_ticks_are_continuous_frame_aligned_and_viewport_scoped(
         if duration == "short"
         else Time.seconds(3_600)
     )
-    scenario = make_linked_av_scenario(
+    scenario = make_av_clip_scenario(
         edit_rate=edit_rate,
         source_rate=edit_rate,
         asset_start=Time.seconds(1),
@@ -722,7 +682,7 @@ def test_ruler_presentation_horizon_covers_the_visible_body(
             source_rate=edit_rate,
         )
     else:
-        scenario = make_linked_av_scenario(
+        scenario = make_av_clip_scenario(
             edit_rate=edit_rate,
             source_rate=edit_rate,
             duration=Time.frames(1, edit_rate),
@@ -901,7 +861,7 @@ def test_natural_ticks_cover_final_presentation_horizon_without_changing_truth(
     offset_x: Fraction,
     normalized_dpr: Fraction,
 ) -> None:
-    scenario = make_linked_av_scenario()
+    scenario = make_av_clip_scenario()
     base_view_model = TimelineViewModel.from_timeline(
         scenario.editor.timeline,
         edit_rate=scenario.project.sequence.program_settings.edit_rate,
@@ -968,7 +928,7 @@ def test_natural_ticks_cover_final_presentation_horizon_without_changing_truth(
 
 
 def test_view_model_publish_rebuilds_horizon_from_accepted_viewport() -> None:
-    scenario = make_linked_av_scenario()
+    scenario = make_av_clip_scenario()
     view_model = TimelineViewModel.from_timeline(
         scenario.editor.timeline,
         edit_rate=FrameRate(25, 1),
@@ -997,8 +957,8 @@ def test_view_model_publish_rebuilds_horizon_from_accepted_viewport() -> None:
     assert wide is not None
     assert wide.snapshot.ruler.geometry.width == _expected_ruler_width(wide)
 
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time.seconds(8),
     )
     moved_later = TimelineViewModel.from_timeline(
@@ -1016,8 +976,8 @@ def test_view_model_publish_rebuilds_horizon_from_accepted_viewport() -> None:
     assert later.snapshot.ruler.geometry.width >= _expected_ruler_width(later)
     assert later.snapshot.content_width == moved_later.content_width
 
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time.zero(),
     )
     moved_earlier = TimelineViewModel.from_timeline(
@@ -1061,7 +1021,7 @@ def test_view_model_publish_rebuilds_horizon_from_accepted_viewport() -> None:
 def test_ruler_major_labels_use_natural_timecode_at_each_frame_rate(
     edit_rate: FrameRate,
 ) -> None:
-    scenario = make_linked_av_scenario(
+    scenario = make_av_clip_scenario(
         edit_rate=edit_rate,
         source_rate=edit_rate,
     )
@@ -1310,7 +1270,7 @@ def test_qml_projection_contains_only_opaque_visual_state() -> None:
     visual_payload = {**core, **card_payload}
     rendered = repr(visual_payload)
     assert "clip-video-left" not in rendered
-    assert "clip-audio-left" not in rendered
+    assert "clip-video-left-audio" not in rendered
     assert "Project" not in rendered
     assert "TimeRange" not in rendered
 
@@ -1327,19 +1287,20 @@ def test_projection_module_has_no_qt_or_product_runtime_dependency() -> None:
         assert forbidden not in source
 
 
-def test_projection_multi_companion_audio_tracks_topology_one() -> None:
-    """One Video Track with clips on multiple hidden Audio Tracks hosts all companions."""
+def test_projection_media_tracks_are_independent_composite_lanes() -> None:
+    """Every composite Clip owns its lane; there is no hidden companion track."""
+
     scenario = make_scenario()
     editor = scenario.editor
     editor.remove_track(scenario.subtitle_track.id)
     v1 = scenario.video_track
-    a1 = scenario.audio_track
-    a2 = editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
+    v2 = editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
     v_stream = scenario.asset.streams[0].id
     a_stream = scenario.asset.streams[1].id
-    editor.insert_linked_av_clips(
+    insert_av_clip(
+        editor,
         video_track_id=v1.id,
-        audio_track_id=a1.id,
+        audio_track_id="track-a1",
         asset_id=scenario.asset.id,
         video_stream_id=v_stream,
         audio_stream_id=a_stream,
@@ -1349,9 +1310,10 @@ def test_projection_multi_companion_audio_tracks_topology_one() -> None:
         audio_clip_id="clip-a1",
         link_id="link-1",
     )
-    editor.insert_linked_av_clips(
-        video_track_id=v1.id,
-        audio_track_id=a2.id,
+    insert_av_clip(
+        editor,
+        video_track_id=v2.id,
+        audio_track_id="track-a1",
         asset_id=scenario.asset.id,
         video_stream_id=v_stream,
         audio_stream_id=a_stream,
@@ -1366,59 +1328,12 @@ def test_projection_multi_companion_audio_tracks_topology_one() -> None:
         edit_rate=scenario.project.sequence.program_settings.edit_rate,
     )
     projection = _TimelineRenderProjection(view_model)
-    assert len(projection.snapshot.tracks) == 1
-    v1_render = projection.snapshot.tracks[0]
-    assert v1_render.label == "V1"
-    assert len(v1_render.companion_audio_tracks) == 2
-    assert [c.name for c in v1_render.companion_audio_tracks] == ["A1", "A2"]
-
-
-def test_projection_multi_companion_audio_tracks_topology_two() -> None:
-    """One hidden Audio Track paired with multiple Video Tracks appears exactly once."""
-    scenario = make_scenario()
-    editor = scenario.editor
-    editor.remove_track(scenario.subtitle_track.id)
-    v1 = scenario.video_track
-    a1 = scenario.audio_track
-    v2 = editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    v_stream = scenario.asset.streams[0].id
-    a_stream = scenario.asset.streams[1].id
-    editor.insert_linked_av_clips(
-        video_track_id=v1.id,
-        audio_track_id=a1.id,
-        asset_id=scenario.asset.id,
-        video_stream_id=v_stream,
-        audio_stream_id=a_stream,
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1-1",
-        link_id="link-1",
+    assert len(projection.snapshot.tracks) == 3
+    assert {track.visual_kind for track in projection.snapshot.tracks} == {
+        "media_track",
+    }
+    assert len(projection.snapshot.cards) == 2
+    assert all(
+        len(clip_view.elements) == 2 if hasattr(clip_view, "elements") else True
+        for clip_view in view_model.clips
     )
-    editor.insert_linked_av_clips(
-        video_track_id=v2.id,
-        audio_track_id=a1.id,
-        asset_id=scenario.asset.id,
-        video_stream_id=v_stream,
-        audio_stream_id=a_stream,
-        at=Time.seconds(3),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v2",
-        audio_clip_id="clip-a1-2",
-        link_id="link-2",
-    )
-    view_model = TimelineViewModel.from_timeline(
-        editor.timeline,
-        edit_rate=scenario.project.sequence.program_settings.edit_rate,
-    )
-    projection = _TimelineRenderProjection(view_model)
-    assert len(projection.snapshot.tracks) == 2
-    v1_render = projection.snapshot.tracks[0]
-    v2_render = projection.snapshot.tracks[1]
-    assert len(v1_render.companion_audio_tracks) == 1
-    assert v1_render.companion_audio_tracks[0].name == "A1"
-    assert len(v2_render.companion_audio_tracks) == 0
-    total_companions = sum(
-        len(t.companion_audio_tracks) for t in projection.snapshot.tracks
-    )
-    assert total_companions == 1

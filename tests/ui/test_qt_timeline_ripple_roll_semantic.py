@@ -28,15 +28,17 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core import Project
+from movix.core._project_codec import project_to_bytes
+
+from tests.ui.support.composite import av_clip, video_clip
 
 _PIXELS_PER_SECOND = 100
 
@@ -84,7 +86,7 @@ def _write(path: Path, project: Project) -> Path:
         _flavor(),
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
@@ -103,23 +105,29 @@ def _roll_project(path: Path) -> Path:
 def _clip_project(path: Path, *, second_at: Time) -> Path:
     project = _base_project("Ripple Roll", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        clip_id="clip-v1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=second_at,
-        source_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        clip_id="clip-v2",
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v2",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=second_at,
+            source_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
@@ -127,31 +135,30 @@ def _clip_project(path: Path, *, second_at: Time) -> Path:
 def _linked_project(path: Path) -> Path:
     project = _base_project("Ripple Roll Linked", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(1),
-        asset_source_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.insert_clip(
+        "track-v1",
+        av_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            "audio-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(4),
-        asset_source_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        video_clip_id="clip-v2",
-        audio_clip_id="clip-a2",
-        link_id="link-2",
+    editor.insert_clip(
+        "track-v1",
+        av_clip(
+            "clip-v2",
+            "asset-1",
+            "video-0",
+            "audio-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(4),
+            source_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
@@ -166,7 +173,7 @@ def _current_session(window: object) -> object:
 
 
 def _item(session: object, clip_id: str):
-    return session.observe().project.timeline.get_item(clip_id)
+    return session.observe().project.timeline.get_clip(clip_id)
 
 
 def _open(window: object, application: object, path: Path):
@@ -338,24 +345,28 @@ def test_semantic_ripple_trim_linked_shifts_both_tracks(
         timeline.ripple_trim_clip_end("clip-v1", -_PIXELS_PER_SECOND)
 
         workspace.wait_for(
-            lambda: _item(session, "clip-a2").timeline_range.start
+            lambda: _item(session, "clip-v2").timeline_range.start
             == Time.seconds(3),
             description="Ripple to shift both linked companions",
-            observe=lambda: _item(session, "clip-a2").timeline_range,
+            observe=lambda: _item(session, "clip-v2").timeline_range,
         )
         after = session.observe()
-        assert _item(session, "clip-v1").timeline_range == TimeRange(
+        clip_one = _item(session, "clip-v1")
+        clip_two = _item(session, "clip-v2")
+        assert clip_one.timeline_range == TimeRange(
             Time.seconds(1), Time.seconds(1)
         )
-        assert _item(session, "clip-a1").timeline_range == TimeRange(
-            Time.seconds(1), Time.seconds(1)
-        )
-        assert _item(session, "clip-v2").timeline_range == TimeRange(
+        assert clip_two.timeline_range == TimeRange(
             Time.seconds(3), Time.seconds(2)
         )
-        assert _item(session, "clip-a2").timeline_range == TimeRange(
-            Time.seconds(3), Time.seconds(2)
-        )
+        assert {element.kind.value for element in clip_one.elements} == {
+            "video",
+            "audio",
+        }
+        assert {element.kind.value for element in clip_two.elements} == {
+            "video",
+            "audio",
+        }
         assert after.editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)

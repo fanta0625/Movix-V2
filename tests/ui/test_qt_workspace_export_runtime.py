@@ -27,7 +27,7 @@ from movix.media import (
 from movix.ui.qt import ExportPanel
 from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
 
-from tests.app.test_project_session_foundation import stage_session
+from tests.app.test_track_add_remove import stage_session
 from tests.preflight.expected_media_support import observed, project_with_video
 
 

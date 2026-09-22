@@ -2,7 +2,7 @@
 
 This module owns the single program-audio mixing algorithm. It consumes the
 ordered, already-decided audio contributions produced by ``movix.program`` and
-never inspects the Project, Timeline, ``AVClipLink`` or media controls. Program
+never inspects the Project, Timeline or media controls. Program
 keeps contribution selection, ordering and source mapping; this owner only
 executes the resulting contributions on one exact output sample grid.
 

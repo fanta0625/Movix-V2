@@ -12,10 +12,18 @@ from movix.app.playback_exclusion import PlaybackExclusionArbiter
 from movix.app.playback_fakes import FakePlaybackClock
 from movix.app.source_playback import SourcePlaybackCoordinator
 from movix.app.source_range import SourceRange, SourceRangeSession
+from movix.app.target_patch import (
+    PatchComponent,
+    SourceAvailability,
+    SourceComponent,
+    TargetTrackView,
+)
 from movix.core import (
     AudioStream,
     FrameRate,
     Time,
+    TimeRange,
+    TrackKind,
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
@@ -645,3 +653,62 @@ def test_source_monitor_adapter_blocked_status_hint_clears_on_recovery(
     assert proj.status_hint is None
 
     adapter.close()
+
+
+def _patch_availability() -> "SourceAvailability":
+    return SourceAvailability(
+        asset_id="asset-1",
+        components=(
+            SourceComponent(PatchComponent.VIDEO, ("sv1",), None, True),
+            SourceComponent(PatchComponent.AUDIO, ("sa1", "sa2"), None, True),
+        ),
+        common_range=TimeRange(Time.zero(), Time.seconds(10)),
+        stream_ranges=(
+            ("sv1", TimeRange(Time.zero(), Time.seconds(10))),
+            ("sa1", TimeRange(Time.zero(), Time.seconds(10))),
+            ("sa2", TimeRange(Time.zero(), Time.seconds(10))),
+        ),
+    )
+
+
+def test_source_patch_projection_exposes_ordered_audio_selection(
+    qapp: QApplication,
+) -> None:
+    """Q1-A: the patch projection carries the ordered audio multi-selection."""
+
+    adapter = SourceMonitorAdapter()
+    tracks = (
+        TargetTrackView("v1", TrackKind.MEDIA, 0, False),
+        TargetTrackView("a1", TrackKind.MEDIA, 1, False),
+    )
+    adapter.set_target_patch_context(_patch_availability(), tracks)
+    adapter.set_source_patch("video", True, target_track_id="v1", stream_id="sv1")
+    adapter.set_source_patch("audio", True, target_track_id="a1", stream_id="sa1")
+
+    projection = adapter.target_patch_projection
+    assert projection is not None
+    # Default single-stream behaviour is visible to the control.
+    assert projection.audio_selected_stream_ids == ("sa1",)
+    assert projection.audio_viewed_stream_id is None
+
+    # The adapter forwards the ordered multi-select check states.
+    adapter.set_audio_stream_selected("sa2", True)
+    adapter.set_audio_stream_selected("sa1", True)
+    projection = adapter.target_patch_projection
+    # Stable candidate order, never click order.
+    assert projection.audio_selected_stream_ids == ("sa1", "sa2")
+
+    # Switching the viewed stream never drops the placement selection.
+    adapter.set_patch_stream("audio", "sa2")
+    projection = adapter.target_patch_projection
+    assert projection.audio_viewed_stream_id == "sa2"
+    assert projection.audio_selected_stream_ids == ("sa1", "sa2")
+
+    adapter.set_audio_stream_selected("sa1", False)
+    projection = adapter.target_patch_projection
+    assert projection.audio_selected_stream_ids == ("sa2",)
+
+    adapter.set_source_patch("audio", False)
+    projection = adapter.target_patch_projection
+    assert projection.audio_patch_enabled is False
+    assert projection.audio_selected_stream_ids == ()

@@ -238,3 +238,42 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
 - **多声道展示**：当前只支持 mono/stereo；更多声道布局需要在真实 consumer 与 Audio channel mapping 需求落地后重开。
 - **变速 / speed mapping**：需要 Timeline `OPEN-045` 方案落地后按新映射重新取样。
 - **AI / RAG 上下文**：需要 AI 任务授权与 scope 设计；本轮只提供 identity/时间/来源/失效语义。
+
+## 12. 复合 Clip / Element 下的样本身份与呈现（`OPEN-087`，技术契约已收口）
+
+本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md) 收口为 waveform 的 Element 级映射与卡片呈现，并拥有多音频波形布局的唯一规则。其他文档只链接本节，不复制布局规则。状态：**布局与映射已确认并实现（2026-09-29）**；第 3–9 节的取样网格、逐采样覆盖、逐声道 min/max、固定振幅、缓存、调度、取消/迟到与 leaf 契约不变。
+
+### 12.1 卡片与布局（产品决定，2026-09-29）
+
+一个复合 Clip 始终是 **一张 Timeline 卡、一个选择/命中/拖动实体**。
+
+- 含 Video Element 的卡片：上部约 65% 为 filmstrip，底部约 35% 为固定音频区。
+- Audio-only Clip：整张卡用于波形（`layout = full`）。
+- 多个 Audio Element 在音频区内按 `Clip.elements` 稳定顺序分层显示独立波形（`lane_index` 为 0-based 顺序）。
+- 不计算、不显示混合输出波形；不只显示第一路音频。
+- 波形层使用真实 `element_id` 与各自时间映射，但**不成为独立可点击 Timeline 卡**；不新增命中面、独立拖动把手或第二选择 owner。
+- Clip 边缘、Trim 手柄、名称、选择框与 mute 状态始终绘制在波形/缩略图之上。
+- Track/Card 高度不随音频数量自动变化，避免 Timeline 布局跳动。
+- 空间不足（音频区高度 / 路数低于 `_TIMELINE_WAVEFORM_LANE_MIN_PX`）时，leaf 显示紧凑概览（压缩但仍各自独立的 lanes）与音频路数文本（`mode = compact`）；不隐藏 lanes、不伪造混合波形、不增长卡片。
+- 详细内容以后可通过展开轨高或属性界面增强；本轮不新建第二 Timeline 表面。
+
+### 12.2 Element 级映射
+
+- **请求单位**：一次 waveform plan 以 **卡片** 为单位，内部以 **音频 Element lane** 为单位（`_TimelineWaveformLane`）。lane 携带真实 `element_id`、`source_range`、`local_start`/`local_duration` 与私有 request scope；同一 Clip 的多个音频 Element 各自规划自己的源窗口与请求。
+- **取样窗口**：Element 的绝对有效范围是 `[clip.start + clip_range.start, clip.start + clip_range.end)`；返回的采样窗口由 `element.source_range` 与请求时间映射，边缘夹取规则（第 5 节）不变。延迟、短 Element、内部 gap 由各 lane 的独立 `timeline_start`/`duration` 表达，`presentation_offset` 只应用一次。
+- **identity**：`TimelineWaveformChunkIdentity` 不变（只由 Asset/Stream/media revision/采样窗口决定，Chunk 网格与 Track、Clip、Element 无关）；plan/leaf 侧新增 `element_id` 归属与含 lane 身份、zoom step、绝对源网格 index 的 `sample_key`，仅用于把已接受 artifact 绑定到正确卡片与迟到隔离。同一 Stream 的同一 chunk 在复合 Clip、多 lane 卡片与分离后的独立 Clip 之间继续共享同一 artifact（第 3 节“不同 Clip 共享同一份 artifact”的意图不变）。
+- **呈现模式**：`layout = full`（audio-only 卡）→ **双边**真实 `minimum`/`maximum` 逐 lane 绘制；`layout = band`（含 Video Element 的卡）→ **单边**峰值 `max(|minimum|, |maximum|)` 逐 lane 向上绘制。同一 lane 存储的 min/max 同时服务两种画法，因此 Detach/Undo 从不重新解码。
+- **leaf 契约**：`_TimelineWaveformVisual` 暴露 `layout`/`mode`/`lane_count`；每个 `_TimelineWaveformSample` 携带 `lane_index`/`lane_count`。`_with_waveform_visuals` 逐值校验全部 lane 的 geometry 与 `lane_count`，迟到或错 lane 的接受必须被拒绝。
+- **mute / solo**：Element mute、Track mute/solo 只改变状态指示与 Program 贡献，不改 lane 的源映射，也不让源波形消失。
+- **Subtitle**：不产生 waveform lane。
+
+### 12.3 迟到接受与缓存
+
+- 分离后旧 `(clip_id, element_id)` 组合的迟到结果必须丢弃；Element ID 存续且源窗口逐值未变时可复用 artifact 而不重新解码。
+- 同一媒体源跨两个 Element（或跨卡片）复用同一 chunk artifact；接受仍按卡/投影 generation 与 plan/spec 隔离，迟到结果不能贴错卡。
+- Move/Trim/Split/Slip/Detach、Undo/Redo、切标签与关闭工程后必须拒绝 stale 结果；Split 右侧新 Element ID 不接受左侧旧请求。
+
+### 12.4 反向检查
+
+- plan/leaf 中不存在 `linked`/`companion`/`single` 成员推导；`Unlink`/`Undo` 相关的“只切换绘制方式、不重新解码”测试改为 `Detach`/`Undo` 的等价 oracle。
+- leaf 只消费 envelope 与 per-sample lane 元数据，不计算媒体映射、不重排序元素、不推断层序。

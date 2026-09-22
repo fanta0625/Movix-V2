@@ -36,6 +36,7 @@ from movix.app import (
     evaluate_media_stream_reselect_candidate,
 )
 from movix.core import Asset, ContainerStreamBinding, Project, StreamKind
+from movix.core._project import Project
 from movix.media import (
     AssetObservedMedia,
     MediaLocationObservation,

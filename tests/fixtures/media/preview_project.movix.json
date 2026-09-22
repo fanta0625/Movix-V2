@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.4",
+  "schema": "movix.project.v0.5",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -65,7 +65,7 @@
       }
     },
     "markers": [],
-    "main_video_track_id": null
+    "main_media_track_id": null
   },
   "timeline": {
     "id": "timeline-main",
@@ -75,7 +75,7 @@
       {
         "id": "track-v1",
         "name": "V1",
-        "kind": "video",
+        "kind": "media",
         "locked": false,
         "sync_locked": true,
         "muted": false,
@@ -83,21 +83,10 @@
         "metadata": {},
         "items": [
           {
-            "type": "media",
+            "type": "clip",
             "id": "clip-base-a",
             "name": "Base crop A",
-            "asset_id": "asset-preview",
-            "stream_id": "video-preview",
-            "source_range": {
-              "start": {
-                "value": 1,
-                "timescale": 5
-              },
-              "duration": {
-                "value": 3,
-                "timescale": 5
-              }
-            },
+            "primary_element_id": "clip-base-a-element",
             "timeline_range": {
               "start": {
                 "value": 0,
@@ -108,26 +97,42 @@
                 "timescale": 5
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-base-a-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 1,
+                    "timescale": 5
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 5
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 5
+                  }
+                },
+                "conform": "none"
+              }
+            ],
             "metadata": {}
           },
           {
-            "type": "media",
+            "type": "clip",
             "id": "clip-base-b",
             "name": "Base crop B",
-            "asset_id": "asset-preview",
-            "stream_id": "video-preview",
-            "source_range": {
-              "start": {
-                "value": 1,
-                "timescale": 1
-              },
-              "duration": {
-                "value": 2,
-                "timescale": 5
-              }
-            },
+            "primary_element_id": "clip-base-b-element",
             "timeline_range": {
               "start": {
                 "value": 1,
@@ -138,26 +143,42 @@
                 "timescale": 5
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-base-b-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 1,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "conform": "none"
+              }
+            ],
             "metadata": {}
           },
           {
-            "type": "media",
+            "type": "clip",
             "id": "clip-base-c",
             "name": "Adjacent crop C",
-            "asset_id": "asset-preview",
-            "stream_id": "video-preview",
-            "source_range": {
-              "start": {
-                "value": 3,
-                "timescale": 5
-              },
-              "duration": {
-                "value": 2,
-                "timescale": 5
-              }
-            },
+            "primary_element_id": "clip-base-c-element",
             "timeline_range": {
               "start": {
                 "value": 7,
@@ -168,8 +189,35 @@
                 "timescale": 5
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-base-c-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 3,
+                    "timescale": 5
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "conform": "none"
+              }
+            ],
             "metadata": {}
           }
         ]
@@ -177,7 +225,7 @@
       {
         "id": "track-v2",
         "name": "V2 visible overlay",
-        "kind": "video",
+        "kind": "media",
         "locked": false,
         "sync_locked": true,
         "muted": false,
@@ -185,21 +233,10 @@
         "metadata": {},
         "items": [
           {
-            "type": "media",
+            "type": "clip",
             "id": "clip-overlay",
             "name": "Upper-track crop",
-            "asset_id": "asset-preview",
-            "stream_id": "video-preview",
-            "source_range": {
-              "start": {
-                "value": 7,
-                "timescale": 5
-              },
-              "duration": {
-                "value": 8,
-                "timescale": 25
-              }
-            },
+            "primary_element_id": "clip-overlay-element",
             "timeline_range": {
               "start": {
                 "value": 1,
@@ -210,13 +247,39 @@
                 "timescale": 25
               }
             },
-            "conform": "none",
-            "muted": false,
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-overlay-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 7,
+                    "timescale": 5
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              }
+            ],
             "metadata": {}
           }
         ]
       }
-    ],
-    "av_clip_links": []
+    ]
   }
 }

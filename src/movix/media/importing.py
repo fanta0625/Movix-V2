@@ -13,13 +13,14 @@ from movix.core import (
     SemanticMediaTarget,
     VideoStream,
 )
+from movix.core._project import Project
 
 from .errors import _media_error
 from .probe import MediaProbe, ProbedAudioStream, ProbedVideoStream
 
 
 def import_probed_asset(
-    project: Project,
+    project: Project | Project,
     probe: MediaProbe,
     *,
     asset_id: EntityId,

@@ -1,18 +1,22 @@
-"""Semantic Qt tests for persistent Clip mute / Track mute / Track solo.
+"""Semantic Qt tests for composite Clip mute / MEDIA Track mute / Track solo.
 
-Drives the real Widgets shell, the unique Qt Quick Timeline adapter and the
-unique ``WorkspaceCommandRouter`` through real pointer input: the track action
-menu toggles Track mute/solo, the Product > Edit action toggles Audio Clip
-mute, the header indicators reflect the persisted and derived solo-filtered
-state, and locked targets stay atomic and side-effect free.
+Migrated to the v0.5 composite model (ADR-0008): a ``MEDIA`` Track owns
+``muted``/``soloed``, an ``AudioElement`` inside a composite Clip owns element
+mute, and a ``SUBTITLE`` Track can never be muted or soloed. There is no
+``AVClipLink`` and no hidden companion lane.
+
+The suite drives the real Track action menu and Product > Edit menu through the
+unique Qt Quick adapter and ``WorkspaceCommandRouter``, then checks the
+persisted flags, the rendered header indicators, history/Undo/Redo,
+Save/Reopen and the shared ``movix.program`` contribution filtering.
 """
 
 from __future__ import annotations
 
+from fractions import Fraction
 import importlib.util
-import json
+import os
 from pathlib import Path
-import shutil
 from uuid import uuid4
 
 import pytest
@@ -22,101 +26,179 @@ pytestmark = pytest.mark.skipif(
     reason="PySide6 is not installed",
 )
 
-_FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
-_MEDIA = "av_sync_preview.mp4"
+from movix.app import (  # noqa: E402
+    CommandId,
+    SaveWorkspaceProjectRequest,
+    WorkspaceCommandInvocation,
+)
+from movix.core import (  # noqa: E402
+    AudioStream,
+    ContainerStreamBinding,
+    FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
+    ProgramCanvas,
+    ProgramSettings,
+    ProjectDocumentContext,
+    StreamKind,
+    Time,
+    TimeRange,
+    TrackKind,
+    VideoStream,
+)
+from movix.core._clip import (  # noqa: E402
+    AudioElement,
+    Clip,
+    SubtitleElement,
+    VideoElement,
+)
+from movix.core import Project  # noqa: E402
+from movix.core._project_codec import (  # noqa: E402
+    project_to_bytes,
+)
+from movix.core._project_snapshot import (  # noqa: E402
+    create_project_semantic_snapshot,
+)
+from movix.program import (  # noqa: E402
+    ProgramInputCorrelation,
+    evaluate_full_program,
+)
+
+_EDIT_RATE = FrameRate(25)
 
 
-def _seconds(value: int) -> dict[str, int]:
-    return {"value": value, "timescale": 1}
+def _flavor() -> MediaPathFlavor:
+    return MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
 
 
-def _media_item(
-    clip_id: str,
-    stream_id: str,
+def _base_project(name: str, path: Path) -> Project:
+    project = Project.create(
+        name=name,
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            edit_rate=_EDIT_RATE,
+            canvas=ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id="project-mute",
+        sequence_id="sequence-mute",
+        timeline_id="timeline-mute",
+    )
+    project.add_asset(
+        asset_id="asset-1",
+        name="Clip media",
+        semantic_media_target=LocalSemanticMediaTarget(
+            _flavor(),
+            str((path.parent / "clip.mov").resolve()).replace("\\", "/"),
+        ),
+        streams=(
+            VideoStream(
+                id="video-0",
+                duration=Time.seconds(20),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+            ),
+            AudioStream(
+                id="audio-0",
+                duration=Time.seconds(20),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 2),
+            ),
+            AudioStream(
+                id="audio-1",
+                duration=Time.seconds(20),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(2, StreamKind.AUDIO, 3),
+            ),
+        ),
+    )
+    return project
+
+
+def _local(duration: Time = Time.seconds(2)) -> TimeRange:
+    return TimeRange(Time.zero(), duration)
+
+
+def _av_clip(clip_id: str, *, start: Time = Time.seconds(1)) -> Clip:
+    return Clip(
+        id=clip_id,
+        name=clip_id,
+        timeline_range=TimeRange(start, Time.seconds(2)),
+        elements=(
+            VideoElement(
+                f"{clip_id}-video",
+                "asset-1",
+                "video-0",
+                _local(),
+                _local(),
+            ),
+            AudioElement(
+                f"{clip_id}-audio",
+                "asset-1",
+                "audio-0",
+                _local(),
+                _local(),
+            ),
+        ),
+        primary_element_id=f"{clip_id}-video",
+    )
+
+
+def _audio_only_clip(clip_id: str, *, start: Time = Time.seconds(1)) -> Clip:
+    return Clip(
+        id=clip_id,
+        name=clip_id,
+        timeline_range=TimeRange(start, Time.seconds(2)),
+        elements=(
+            AudioElement(
+                f"{clip_id}-audio",
+                "asset-1",
+                "audio-1",
+                _local(),
+                _local(),
+            ),
+        ),
+        primary_element_id=f"{clip_id}-audio",
+    )
+
+
+def _subtitle_clip(clip_id: str) -> Clip:
+    return Clip(
+        id=clip_id,
+        name=clip_id,
+        timeline_range=TimeRange(Time.seconds(1), Time.seconds(2)),
+        elements=(SubtitleElement(f"{clip_id}-subtitle", "Cue", _local()),),
+        primary_element_id=f"{clip_id}-subtitle",
+    )
+
+
+def _mute_project(
+    path: Path,
     *,
-    source_start: int,
-    duration: int,
-    timeline_start: int,
-) -> dict[str, object]:
-    return {
-        "type": "media",
-        "id": clip_id,
-        "name": "",
-        "asset_id": "sync-asset",
-        "stream_id": stream_id,
-        "source_range": {
-            "start": _seconds(source_start),
-            "duration": _seconds(duration),
-        },
-        "timeline_range": {
-            "start": _seconds(timeline_start),
-            "duration": _seconds(duration),
-        },
-        "conform": "none",
-        "muted": False,
-        "metadata": {},
-    }
+    empty_track: bool = False,
+    subtitle: bool = True,
+) -> Path:
+    project = _base_project("Mute Solo", path)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="track-m1", name="M1", kind=TrackKind.MEDIA)
+    editor.set_main_media_track("track-m1")
+    editor.add_track(track_id="track-m2", name="M2", kind=TrackKind.MEDIA)
+    if subtitle:
+        editor.add_track(track_id="track-s1", name="S1", kind=TrackKind.SUBTITLE)
+    if empty_track:
+        editor.add_track(track_id="track-m3", name="M3", kind=TrackKind.MEDIA)
+    editor.insert_clip("track-m1", _av_clip("clip-av"))
+    editor.insert_clip("track-m2", _audio_only_clip("clip-a2"))
+    if subtitle:
+        editor.insert_clip("track-s1", _subtitle_clip("clip-s1"))
+    return _write(path, project)
 
 
-def _audio_track(track_id: str, name: str, items: list[dict[str, object]]) -> dict:
-    return {
-        "id": track_id,
-        "name": name,
-        "kind": "audio",
-        "locked": False,
-        "sync_locked": True,
-        "muted": False,
-        "soloed": False,
-        "metadata": {},
-        "items": items,
-    }
-
-
-def _write_project(path: Path, *, empty_solo_track: bool = False) -> Path:
-    shutil.copy2((_FIXTURES / _MEDIA).resolve(), path.parent / _MEDIA)
-    data = json.loads(
-        (_FIXTURES / "av_sync_preview_project.movix.json").read_text(
-            encoding="utf-8"
-        )
+def _write(path: Path, project: Project) -> Path:
+    context = ProjectDocumentContext(
+        _flavor(),
+        str(path.resolve()).replace("\\", "/"),
     )
-    tracks = data["timeline"]["tracks"]
-    tracks[0]["items"] = [
-        _media_item(
-            "clip-v1",
-            "video-stream-0",
-            source_start=1,
-            duration=2,
-            timeline_start=1,
-        )
-    ]
-    tracks[1]["items"] = [
-        _media_item(
-            "clip-a1",
-            "audio-stream-1",
-            source_start=1,
-            duration=2,
-            timeline_start=1,
-        )
-    ]
-    tracks.append(
-        _audio_track(
-            "a2",
-            "A2",
-            [
-                _media_item(
-                    "clip-a2",
-                    "audio-stream-1",
-                    source_start=1,
-                    duration=2,
-                    timeline_start=1,
-                )
-            ],
-        )
-    )
-    if empty_solo_track:
-        tracks.append(_audio_track("a3", "A3", []))
-    data["timeline"]["av_clip_links"] = []
-    path.write_text(json.dumps(data), encoding="utf-8")
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
@@ -129,16 +211,15 @@ def _current_session(window: object) -> object:
     )
 
 
-def _open(
-    window: object,
-    application: object,
-    path: Path,
-    *,
-    min_tracks: int = 3,
-):
+def _track(session: object, track_id: str) -> object:
+    return session.observe().project.timeline.get_track(track_id)
+
+
+def _open(window: object, application: object, path: Path, *, min_tracks: int = 2):
     from tests.ui.support import WorkspaceDriver
 
     assert window.open_project(path) is not None
+    window.resize(1_920, 1_080)
     window.show()
     application.processEvents()
     workspace = WorkspaceDriver(window, application=application)
@@ -157,365 +238,244 @@ def _dispose(window: object, application: object) -> None:
     application.processEvents()
 
 
-def _track_index(timeline, track_id: str) -> int:
-    return timeline.track_index(track_id)
-
-
-def _assert_row_rects_do_not_overlap(
-    geometry: dict[str, tuple[float, float, float, float, bool]],
-    keys: tuple[str, ...],
-) -> None:
-    visible = [
-        (key, geometry[key])
-        for key in keys
-        if key in geometry and geometry[key][4]
-    ]
-    for outer in range(len(visible)):
-        for inner in range(outer + 1, len(visible)):
-            key_a, (ax, ay, aw, ah, _) = visible[outer]
-            key_b, (bx, by, bw, bh, _) = visible[inner]
-            vertical_overlap = ay < by + bh and by < ay + ah
-            if vertical_overlap:
-                assert ax + aw <= bx or bx + bw <= ax, (
-                    f"{key_a} and {key_b} overlap: "
-                    f"({ax},{ay},{aw},{ah}) vs ({bx},{by},{bw},{bh})"
-                )
-
-
-def _assert_header_items_are_bounded_and_disjoint(
-    timeline,
-    index: int,
-) -> dict[str, tuple[float, float, float, float, bool]]:
-    from PySide6.QtCore import QMetaObject, Qt
-
-    geometry = timeline.track_header_indicator_geometry(index)
-    header = timeline._track_header(index)
-    header_width = float(header.width())
-    header_height = float(header.height())
-    keys = (
-        "label",
-        "mute",
-        "solo",
-        "filtered",
-        "menu",
-        "companionMute",
-        "companionSolo",
+def _full(project: Project):
+    return evaluate_full_program(
+        project,
+        correlation=ProgramInputCorrelation(
+            session_id="session-mute",
+            project_id=project.id,
+            sequence_id=project.sequence.id,
+            graph_id=project.timeline.id,
+            project_revision=1,
+            project_snapshot=create_project_semantic_snapshot(project),
+        ),
     )
-    visible = [
-        (key, geometry[key])
-        for key in keys
-        if key in geometry and geometry[key][4]
-    ]
-    assert ("label", geometry["label"]) in visible
-    assert ("menu", geometry["menu"]) in visible
-    for key, (x, y, width, height, _) in visible:
-        assert x >= 0.0, f"{key} starts outside the header: {x}"
-        assert y >= 0.0, f"{key} starts above the header: {y}"
-        assert x + width <= header_width, (
-            f"{key} exceeds header width: {x + width} > {header_width}"
+
+
+def _audio_clip_ids(result) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            {
+                contribution.clip_id
+                for segment in result.semantics.segments
+                for contribution in segment.audio_contributions
+            }
         )
-        assert y + height <= header_height, (
-            f"{key} exceeds header height: {y + height} > {header_height}"
-        )
-    _assert_row_rects_do_not_overlap(geometry, keys)
-    return geometry
-
-
-def _close_track_menu(timeline) -> None:
-    from PySide6.QtCore import QMetaObject, Qt
-
-    QMetaObject.invokeMethod(
-        timeline.qml_root,
-        "closeTrackActionMenu",
-        Qt.ConnectionType.DirectConnection,
     )
-    timeline.process_events()
 
 
-def test_audio_track_indicators_do_not_overlap_the_menu_or_title(
+def _video_clip_ids(result) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            {
+                segment.video.clip_id
+                for segment in result.semantics.segments
+                if segment.video is not None
+            }
+        )
+    )
+
+
+def test_media_track_mute_and_solo_indicators_and_history(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
+    path = _mute_project(tmp_path / "mix.movix", subtitle=False)
     window = WorkspaceWindow()
     try:
-        workspace, timeline, session = _open(
-            window,
-            qt_application,
-            _write_project(tmp_path / "indicators.movix"),
-        )
-        a1 = _track_index(timeline, "a1")
-        a2 = _track_index(timeline, "a2")
-
-        # Combination 1: the same Audio track is both muted and soloed.
-        timeline.toggle_track_mute(a1)
-        timeline.toggle_track_solo(a1)
-        geometry = _assert_header_items_are_bounded_and_disjoint(timeline, a1)
-        assert geometry["mute"][4] is True
-        assert geometry["solo"][4] is True
-        assert "filtered" not in geometry or geometry["filtered"][4] is False
-
-        # The menu button stays clickable after the layout change.
-        timeline._open_track_menu(a1)
-        assert timeline.qml_root.property("trackActionMenuKey") != ""
-        _close_track_menu(timeline)
-
-        # Combination 2: another Audio track is soloed, so this one is filtered.
-        timeline.toggle_track_solo(a1)
-        timeline.toggle_track_solo(a2)
-        geometry = _assert_header_items_are_bounded_and_disjoint(timeline, a1)
-        assert geometry["mute"][4] is True
-        assert geometry["filtered"][4] is True
-        assert geometry["solo"][4] is False
-
-        a2_geometry = _assert_header_items_are_bounded_and_disjoint(timeline, a2)
-        assert a2_geometry["solo"][4] is True
-        assert a2_geometry["mute"][4] is False
-
-        timeline._open_track_menu(a1)
-        assert timeline.qml_root.property("trackActionMenuKey") != ""
-        _close_track_menu(timeline)
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_track_mute_and_solo_toggle_with_indicators_and_history(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    try:
-        workspace, timeline, session = _open(
-            window,
-            qt_application,
-            _write_project(tmp_path / "mix.movix"),
-        )
-        a1 = _track_index(timeline, "a1")
-        a2 = _track_index(timeline, "a2")
+        workspace, timeline, session = _open(window, qt_application, path)
+        m1 = timeline.track_index("track-m1")
+        m2 = timeline.track_index("track-m2")
         before_revision = session.observe().state.project_revision
 
-        timeline.toggle_track_mute(a1)
-        assert timeline.track_mute_active(a1) is True
-        assert timeline.track_mute_indicator_visible(a1) is True
+        # 1. MEDIA Track mute is persistent and renders its header indicator.
+        timeline.toggle_track_mute(m1)
+        assert timeline.track_mute_active(m1) is True
+        assert timeline.track_mute_indicator_visible(m1) is True
         after_mute = session.observe()
-        assert after_mute.project.timeline.get_track("a1").muted is True
+        assert after_mute.project.timeline.get_track("track-m1").muted is True
         assert after_mute.state.project_revision == before_revision + 1
         assert after_mute.editing.history.entry_count == 1
 
-        timeline.toggle_track_solo(a2)
-        assert timeline.track_solo_active(a2) is True
-        assert timeline.track_solo_indicator_visible(a2) is True
-        assert timeline.track_audio_solo_filtered(a1) is True
+        # 2. A different MEDIA Track solo filters this one and shows "filtered".
+        timeline.toggle_track_solo(m2)
+        assert timeline.track_solo_active(m2) is True
+        assert timeline.track_solo_indicator_visible(m2) is True
+        assert timeline.track_audio_solo_filtered(m1) is True
         after_solo = session.observe()
-        assert after_solo.project.timeline.get_track("a2").soloed is True
+        assert after_solo.project.timeline.get_track("track-m2").soloed is True
         assert after_solo.editing.history.entry_count == 2
 
+        # 3. Program filtering: only the soloed MEDIA Track's audio survives,
+        #    while the muted/unsoloed Track's video contribution is untouched.
+        result = _full(after_solo.project)
+        assert _audio_clip_ids(result) == ("clip-a2",)
+        assert _video_clip_ids(result) == ("clip-av",)
+
+        # 4. Undo/Redo restore both flags.
         timeline.click_undo()
-        assert timeline.track_solo_active(a2) is False
-        assert session.observe().project.timeline.get_track("a1").muted is True
+        assert timeline.track_solo_active(m2) is False
+        assert _track(session, "track-m1").muted is True
         timeline.click_undo()
-        assert timeline.track_mute_active(a1) is False
+        assert timeline.track_mute_active(m1) is False
         assert session.observe().state.is_dirty is False
         timeline.click_redo()
-        assert timeline.track_mute_active(a1) is True
+        assert timeline.track_mute_active(m1) is True
+        timeline.click_redo()
+        assert timeline.track_solo_active(m2) is True
+
+        # 5. Save/Reopen keeps the persisted Track flags.
+        router = window._command_router
+        target = router.snapshot().current_target
+        assert target is not None
+        save = router.dispatch(
+            WorkspaceCommandInvocation(
+                f"save-{uuid4().hex}",
+                CommandId.DOCUMENT_SAVE,
+                router.snapshot().workspace_revision,
+                target=target,
+                payload=SaveWorkspaceProjectRequest(
+                    target.tab_id,
+                    target.session_id,
+                    target.expected_tab_revision,
+                    target.expected_session_revision,
+                    target.expected_project_revision,
+                ),
+            )
+        )
+        assert save.status.value == "executed"
+
+        reopened_window = WorkspaceWindow()
+        try:
+            assert reopened_window.open_project(path) is not None
+            reopened_window.resize(1_920, 1_080)
+            reopened_window.show()
+            qt_application.processEvents()
+            reopened = _current_session(reopened_window).observe().project
+            assert reopened.timeline.get_track("track-m1").muted is True
+            assert reopened.timeline.get_track("track-m2").soloed is True
+        finally:
+            reopened_window.close()
     finally:
         _dispose(window, qt_application)
 
 
-def test_empty_audio_track_solo_filters_other_tracks(
+def test_empty_media_track_solo_filters_other_tracks(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
+    path = _mute_project(tmp_path / "empty.movix", empty_track=True, subtitle=False)
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(
-            window,
-            qt_application,
-            _write_project(
-                tmp_path / "empty.movix",
-                empty_solo_track=True,
-            ),
+            window, qt_application, path, min_tracks=3
         )
-        a1 = _track_index(timeline, "a1")
-        empty = _track_index(timeline, "a3")
+        m1 = timeline.track_index("track-m1")
+        empty = timeline.track_index("track-m3")
 
         timeline.toggle_track_solo(empty)
         assert timeline.track_solo_active(empty) is True
-        assert timeline.track_audio_solo_filtered(a1) is True
-        assert session.observe().project.timeline.get_track("a3").soloed is True
-        assert timeline.track_count() >= 4
+        assert timeline.track_audio_solo_filtered(m1) is True
+        assert session.observe().project.timeline.get_track("track-m3").soloed is True
+
+        result = _full(session.observe().project)
+        assert _audio_clip_ids(result) == ()
+        # Video is never removed by audio solo filtering.
+        assert _video_clip_ids(result) == ("clip-av",)
     finally:
         _dispose(window, qt_application)
 
 
-def test_clip_mute_via_product_edit_menu(
+def test_element_mute_via_product_edit_menu_mutes_only_audio(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
+    path = _mute_project(tmp_path / "clip_mute.movix", subtitle=False)
     window = WorkspaceWindow()
     try:
-        workspace, timeline, session = _open(
-            window,
-            qt_application,
-            _write_project(tmp_path / "clip_mute.movix"),
-        )
-        timeline.click_clip("clip-a1")
-        assert timeline.card_muted("clip-a1") is False
+        workspace, timeline, session = _open(window, qt_application, path)
+        timeline.click_clip("clip-av")
+        assert timeline.card_muted("clip-av") is False
 
         timeline.toggle_clip_mute()
-        assert timeline.card_muted("clip-a1") is True
+        clip = session.observe().project.timeline.get_clip("clip-av")
+        assert clip.element("clip-av-audio").muted is True
+        video = clip.element("clip-av-video")
+        assert not hasattr(video, "muted") or getattr(video, "muted", False) is False
+        assert timeline.card_muted("clip-av") is True
         after = session.observe()
-        assert after.project.timeline.get_item("clip-a1").muted is True
-        assert after.project.timeline.get_item("clip-a2").muted is False
         assert after.editing.history.entry_count == 1
-        assert after.state.project_revision >= 1
+
+        result = _full(after.project)
+        assert _audio_clip_ids(result) == ("clip-a2",)
+        assert _video_clip_ids(result) == ("clip-av",)
 
         timeline.click_undo()
-        assert timeline.card_muted("clip-a1") is False
+        assert timeline.card_muted("clip-av") is False
         assert session.observe().state.is_dirty is False
     finally:
         _dispose(window, qt_application)
 
 
-def test_locked_track_rejects_mute_and_solo_without_side_effects(
+def test_locked_media_track_rejects_mute_and_solo_without_side_effects(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
+    path = _mute_project(tmp_path / "locked.movix", subtitle=False)
     window = WorkspaceWindow()
     try:
-        workspace, timeline, session = _open(
-            window,
-            qt_application,
-            _write_project(tmp_path / "locked.movix"),
-        )
-        a1 = _track_index(timeline, "a1")
-        timeline.toggle_track_lock(a1)
+        workspace, timeline, session = _open(window, qt_application, path)
+        m1 = timeline.track_index("track-m1")
+        timeline.toggle_track_lock(m1)
         before = session.observe()
-        assert before.project.timeline.get_track("a1").locked is True
+        assert before.project.timeline.get_track("track-m1").locked is True
+        assert "toggle_mute" in timeline.track_action_names(m1)
 
-        timeline.toggle_track_mute(a1)
+        timeline.toggle_track_mute(m1)
         after_mute = session.observe()
-        assert after_mute.project.timeline.get_track("a1").muted is False
+        assert after_mute.project.timeline.get_track("track-m1").muted is False
         assert after_mute.state.project_revision == before.state.project_revision
         assert after_mute.editing.history.entry_count == (
             before.editing.history.entry_count
         )
-        assert after_mute.semantic_snapshot == before.semantic_snapshot
 
-        timeline.toggle_track_solo(a1)
+        timeline.toggle_track_solo(m1)
         after_solo = session.observe()
-        assert after_solo.project.timeline.get_track("a1").soloed is False
+        assert after_solo.project.timeline.get_track("track-m1").soloed is False
         assert after_solo.state.project_revision == before.state.project_revision
-        assert after_solo.semantic_snapshot == before.semantic_snapshot
+        assert create_project_semantic_snapshot(
+            after_solo.project
+        ) == create_project_semantic_snapshot(before.project)
     finally:
         _dispose(window, qt_application)
 
 
-def test_multi_companion_audio_mute_targets_the_real_member(
+def test_subtitle_track_has_no_mute_or_solo_entry(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
-    # Two companion audio tracks hosted by one video lane.
-    source = _write_project(tmp_path / "companions.movix")
-    data = json.loads(source.read_text(encoding="utf-8"))
-    tracks = data["timeline"]["tracks"]
-    # Two linked video clips host two separate companion audio tracks on the
-    # same video lane, so companion targeting cannot default to the first one.
-    tracks[0]["items"] = [
-        _media_item(
-            "clip-v1",
-            "video-stream-0",
-            source_start=1,
-            duration=2,
-            timeline_start=1,
-        ),
-        _media_item(
-            "clip-v2",
-            "video-stream-0",
-            source_start=5,
-            duration=2,
-            timeline_start=5,
-        ),
-    ]
-    tracks[1]["items"] = [
-        _media_item(
-            "clip-a1",
-            "audio-stream-1",
-            source_start=1,
-            duration=2,
-            timeline_start=1,
-        )
-    ]
-    tracks[2]["items"] = [
-        _media_item(
-            "clip-a2",
-            "audio-stream-1",
-            source_start=5,
-            duration=2,
-            timeline_start=5,
-        )
-    ]
-    data["timeline"]["av_clip_links"] = [
-        {"id": "link-1", "video_clip_id": "clip-v1", "audio_clip_id": "clip-a1"},
-        {"id": "link-2", "video_clip_id": "clip-v2", "audio_clip_id": "clip-a2"},
-    ]
-    source.write_text(json.dumps(data), encoding="utf-8")
-
+    path = _mute_project(tmp_path / "subtitle.movix")
     window = WorkspaceWindow()
     try:
-        workspace, timeline, session = _open(
-            window, qt_application, source, min_tracks=1
-        )
-        # Only the V1 video lane remains visible; both audio tracks are hidden
-        # companions addressed by their exact visual key.
-        assert timeline.visible_track_count() == 1
-        timeline.toggle_track_audio_mute(
-            _track_index(timeline, "v1"),
-            companion_index=1,
-        )
-        assert timeline.track_audio_mute_active(
-            _track_index(timeline, "v1"),
-            companion_index=1,
-        ) is True
-        assert timeline.track_audio_mute_active(
-            _track_index(timeline, "v1"),
-            companion_index=0,
-        ) is False
-        project = session.observe().project
-        assert project.timeline.get_track("a2").muted is True
-        assert project.timeline.get_track("a1").muted is False
-
-        # A different companion's solo must surface the derived filtered state
-        # for the real member through the reachable track menu.
-        timeline.toggle_track_audio_solo(
-            _track_index(timeline, "v1"),
-            companion_index=0,
-        )
-        assert timeline.track_audio_solo_filtered_state(
-            _track_index(timeline, "v1"),
-            companion_index=1,
-        ) is True
-        assert timeline.track_audio_solo_filtered_state(
-            _track_index(timeline, "v1"),
-            companion_index=0,
-        ) is False
-        assert timeline.track_menu_audio_filtered_present(
-            _track_index(timeline, "v1"),
-            companion_index=1,
-        ) is True
-        project = session.observe().project
-        assert project.timeline.get_track("a1").soloed is True
-        assert project.timeline.get_track("a2").muted is True
+        workspace, timeline, session = _open(window, qt_application, path)
+        subtitle = timeline.track_index("track-s1")
+        actions = timeline.track_action_names(subtitle)
+        assert "toggle_mute" not in actions
+        assert "toggle_solo" not in actions
+        track = _track(session, "track-s1")
+        assert track.muted is False
+        assert track.soloed is False
+        assert timeline.track_mute_indicator_visible(subtitle) is False
+        assert timeline.track_solo_indicator_visible(subtitle) is False
     finally:
         _dispose(window, qt_application)

@@ -21,7 +21,7 @@ from movix.core import (
     Time,
     create_project_semantic_snapshot,
 )
-from tests.core.support import make_empty_project, round_trip_project_v04
+from tests.core.support import make_empty_project, round_trip_project
 
 
 CONTEXT = ProjectDocumentContext(MediaPathFlavor.POSIX, "/project/Edit.movix")
@@ -134,7 +134,7 @@ def test_project_json_round_trips_ordered_markers() -> None:
         },
     ]
 
-    reloaded = round_trip_project_v04(project)
+    reloaded = round_trip_project(project)
     assert reloaded.sequence.markers == project.sequence.markers
     assert reloaded.to_dict(target_context=CONTEXT) == document
 

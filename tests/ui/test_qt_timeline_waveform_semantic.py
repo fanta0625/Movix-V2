@@ -39,6 +39,7 @@ def _workspace_project(tmp_path: Path) -> Path:
         probe_local_media,
     )
     from tests.core.support import make_empty_project
+    from tests.ui.support.composite import av_clip
 
     project = make_empty_project(
         name="Waveform workspace",
@@ -62,19 +63,16 @@ def _workspace_project(tmp_path: Path) -> Path:
         confirmed_stream_ids=confirmed,
     )
     editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    audio = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_linked_av_clips(
-        video_track_id=video.id,
-        audio_track_id=audio.id,
-        asset_id="asset-wave",
-        video_stream_id="video-stream-0",
-        audio_stream_id="audio-stream-1",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(20)),
-        video_clip_id="clip-linked-v",
-        audio_clip_id="clip-linked-a",
-        link_id="link-wave",
+    editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    editor.insert_clip(
+        "v1",
+        av_clip(
+            "clip-linked-v",
+            "asset-wave",
+            "video-stream-0",
+            "audio-stream-1",
+            duration=Time.seconds(20),
+        ),
     )
     path = tmp_path / "waveform-workspace.movix"
     project.save_json(path)

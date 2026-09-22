@@ -7,13 +7,16 @@ from typing import Any
 
 import pytest
 
-from movix.core import Time, create_project_semantic_snapshot
+from movix.core import Time
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
 from movix.export import (
     ExportPlanError,
     ExportPresetId,
     resolve_export_video_frame,
 )
-from tests.core.support import load_vector_project_v04
+from tests.core.support import load_vector_project
 from tests.export.support import build_test_export_plan
 
 
@@ -42,7 +45,7 @@ def test_export_plan_vector(
     case: dict[str, Any],
 ) -> None:
     del path
-    project = load_vector_project_v04(deepcopy(project_document))
+    project = load_vector_project(deepcopy(project_document))
     before = create_project_semantic_snapshot(project)
     expected = case["expected"]
     try:

@@ -262,3 +262,15 @@ offscreen 通过不升级为正式产品证据。
 - **正式性能阈值与 DPR 矩阵**：需要 Product 锁定设备、负载与 cold/warm 口径后形成正式证据；
   当前实现只保证有界与 dpr-aware。
 - **waveform**：属 Audio 范围，使用独立 owner 边界，不复用本文件的 sample identity。
+
+## 12. 复合 Clip / Element 下的样本身份与映射（`OPEN-087`，技术契约已收口）
+
+本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md) 收口为 filmstrip 的 Element 级映射。状态：**已实现并接线**；第 3–9 节的 identity、缓存、调度、取消/迟到与 leaf 契约不变，映射入口与所有权粒度为 Element。
+
+- **请求单位**：一次 filmstrip plan 以 **视频 Element** 为单位，而不是 Clip。plan item 携带 `(track_id, clip_id, element_id)` 与私有 request scope；`element_id` 是 sample 归属的最终 oracle，`clip_id` 只用于定位与诊断。
+- **映射入口**：Core `resolve_clip_video_sample(project, clip_id, at)` 由 `resolve_element_video_sample(project, element_id, at)` 取代（名字以实现后 `__all__` 为准）。它对某视频 Element 与节目时间 `t` 计算：先取 Element 绝对有效范围 `[clip.start + clip_range.start, clip.start + clip_range.end)`，未命中即不产生样本；命中时 `source_time = element.source_range.start + (t - element_absolute_start)`，其余 conform/presentation_offset/帧对齐规则与第 4.1 节逐值相同。
+- **取样位置**：cell 网格仍锚定 Asset presentation-time 原点、步长与密度规则不变；但裁剪边界从 `Clip.timeline_range` 改为 Element 的绝对有效范围，因此同一 Clip 内不同视频 Element 各自拥有独立的计划窗口与 partial cell。
+- **identity**：`TimelineFilmstripSampleIdentity` 增加 `element_id`，其余字段不变。同一 Clip 内两个视频 Element 引用同一 Stream 且 `source_range` 相同时，样本 identity 因 `element_id` 不同而不同——这是刻意的：Element 是归属与迟到接受的单位，跨 Element 复用像素会让分离后的迟到结果贴到错误卡片。
+- **迟到接受**：分离后旧 Clip 不再存在。任何以已消失 `(clip_id, element_id)` 组合交付的样本必须被丢弃；Element ID 在新 Clip 中继续有效且 `source_range`/`clip_range`/`stream_id`/display 规格逐值未变时可继续复用已接受像素。
+- **取消项移除**：第 4.2 节末句“linked A/V 仍是同一 composite card，filmstrip 只由 Video 成员提供”失效。复合 Clip 的 filmstrip 由 `primary_element_id` 命中的视频 Element 提供；没有视频 Element 的 Clip 不产生 filmstrip plan，也不伪造视频缩略图。
+- **反向检查**：plan、identity 与 leaf 中不存在 `linked`/`companion` 成员推导；`resolve_clip_video_sample` 与 timeline resolver 的逐值一致测试改为 Element 级 oracle。

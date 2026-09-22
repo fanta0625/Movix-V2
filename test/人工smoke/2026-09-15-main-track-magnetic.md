@@ -4,6 +4,21 @@
 - 范围：`TE-REQ-095`–`TE-REQ-112`、`TE-SC-033`–`TE-SC-039`、`OPEN-085`。
 - 自动证据：`tests/app/test_magnetic_main_track.py`、`tests/app/test_magnetic_cross_track_move.py`（主轨移出只压缩主轨后续及其 linked companion、目标/无关轨保持绝对时间、linked pair 移出时 Audio companion 按目标 Video 轨真实 `AVClipLink` 配对移到对应副音频轨、无唯一配对/对应轨锁定或碰撞整体拒绝、压缩后合法区间）、`tests/ui/test_qt_main_track_magnetic_semantic.py`（跨轨移出/移入、ghost 与提交一致、linked、无关锁轨不阻止移出、磁性关闭、Escape、stale 零副作用）、`tests/app`/`tests/core`/`tests/editing` 非 UI 全量、普通跨轨 Move 与 Media Panel 拖放 UI 回归通过。
 
+## 本轮用户正式入口人工确认（复合 Clip 集成，2026-09-29）
+
+用户在本地物理 Windows console 通过正式 `movix` / `movix PATH_TO_PROJECT` 入口直接观察并逐项确认以下主轨能力（v0.5 复合 Clip 模型）。这些结果只覆盖下列条目，不构成完整主轨、磁性、DPI/RHI、声音或产品验收通过。
+
+| # | 用户确认的能力 | 对应用例 | 结果 |
+| --- | --- | --- | --- |
+| C-MT-01 | MEDIA 轨头设为/取消主轨，`主轨` 徽标随主轨身份正确移动 | M03 | PASS（用户确认） |
+| C-MT-02 | 主轨磁性删除压缩下游与 `同步锁定` 轨，一次 Undo 恢复 | M05 | PASS（用户确认） |
+| C-MT-03 | 删除最后一个 Clip 后清空全部空轨与主轨身份，一次 Undo 恢复 | M05 | PASS（用户确认） |
+| C-MT-04 | 同轨拖到自身右边界为 no-op，不新增 history、不产生额外 dirty | M06 | PASS（用户确认） |
+| C-MT-05 | MEDIA 轨头 Mute/Solo 菜单与持久化 | M04/M05 | PASS（用户确认） |
+| C-MT-06 | 本次操作范围内窗口、轨道/Clip 显示与控制台无 traceback | M13 | PASS（用户确认） |
+
+未覆盖边界继续 `DEFERRED`：多音频听音、除上述之外的其他拖放、DPI/多显示器、RHI/backend、窗口生命周期、native dialog 与完整产品验收均未在本轮确认。
+
 ## 前置
 
 - 本地物理 Windows console，已安装 PySide6，`python -m pip install -e ".[dev]"`。
@@ -88,3 +103,32 @@
 - 临时现场保留：`tests/.tmp/timeline-move-new-track/`（测试日志、pytest 数据、bytecode 与隔离 HEAD 源码）。已核验该路径属于本仓库 `tests/.tmp/` 且不是 reparse point；自动审批对递归清理返回 `blocked by policy`，故未清理。验证进程已结束，本地允许清理后仅删除这个任务目录，不将其提交或转作正式 fixture。
 - 初次全量：4196 passed、1 skipped、17 failed、1 error；其中 adapter 新建带适用范围已收窄到有新轨候选的 Move，相关模块后续通过。其余 16 项在隔离的 `64642432f9d9ef928bf60fa71282b09cdde88889` HEAD 源码下逐项复现：Sequence marker 2 项、Blade 5 项、基础 Trim 6 项、Workspace commands 2 项和 Workspace viewport 1 项。主要为既有坐标/缩放断言，未扩大本任务修改这些流程；不声明全仓绿色。
 - 新增覆盖三 Clip 副轨头/中/尾分别移出、Video/Audio/linked、新建提示、exact 时间、源轨清理与主轨身份、Undo/Redo、保存重开、新建区切换/取消、locked/companion collision、无目标的新轨组合拒绝、铺满窗口后的纵向滚动、失效 binding 拒绝。M23/M24 正式物理窗口人工观察仍待执行。
+
+## 复合 Clip 收口最小人工验收（2026-09-30，待用户执行）
+
+状态：`DEFERRED`。以下条目是 v0.5 复合 Clip（`Timeline → Track → Clip → Element`）编辑链在当前代码态下**仍缺**的正式 Windows 物理 console 证据。已由用户确认的主轨标识、磁性删除/下游位移、清空轨道、Mute/Solo 持久化、拖动体验与 Undo/Redo 等条目保持有效（见上文 `C-MT-01`–`C-MT-06` 与 `2026-09-26-clear-tracks-sequential-append.md`），**不要求重做**。完整 `python -m pytest`（含 offscreen UI）已通过，但 offscreen 结果不替代本清单。
+
+前置与素材：
+
+- 本地 Windows 物理 console，已安装 `.[desktop-preview]`（PySide6）；物理声音与音频设备单独登记为延期，不属于本清单。
+- 建议素材：`tests/fixtures/media/av_multistream.mp4`（2 Video + 2 Audio，便于逐流 In/Out）；工程帧率保持默认 `30/1`。
+- 参考已保存工程：`test/测试用/test02.movix`（schema v0.5，一条 MEDIA 轨 `M1`，一个 Clip，video + audio 两个 Element，二者 `clip_range`/`source_range` duration 均为 `12/30` 秒，video `conform=nearest_frame`）。
+- 正式命令：`movix`、`movix PATH_TO_PROJECT`、`movix --debug`。请尽量在一次会话内完成全部条目，减少重复操作。
+
+| # | 动作 | 预期可见结果 | 证据边界 |
+| --- | --- | --- | --- |
+| C-CC-01 | 加载素材，在正式 Source patch 区切换“当前查看”的音频流 | 查看流与参与放置集合相互独立：切换查看流不改变已勾选的参与集合 | 交互与状态独立 |
+| C-CC-02 | 为不同音频流设置各自的 In/Out，再拖入/Append 到 Timeline | 只出现**一张卡**（多 Element），卡内按稳定顺序显示多个 Audio Element 的多 lane waveform；不产生第二条音频轨或第二张卡 | 单卡与多音频 lane |
+| C-CC-03 | 在单卡上 Trim 左右边缘；在卡内执行 Split/Blade | 两侧结果仍是各自的多 Element Clip，精确时间与 source 映射一致，不出现空 Clip 或零长 Element | Trim/Split 与范围正确 |
+| C-CC-04 | 右键单卡 → 分离指定的一个 Audio Element（部分 Detach） | 原卡保留原 Clip ID、原公共范围与剩余元素；被拆元素在源轨正下方新兼容轨成为新 Clip；两卡可独立移动/Trim/删除 | 部分 Detach 与新轨 |
+| C-CC-05 | 对 C-CC-02/C-CC-03/C-CC-04 逐步 Undo、Redo | 每次 Undo 精确恢复（含新轨），Redo 复现相同 identity 与范围；一次操作只产生一个 history entry | 单事务与 identity |
+| C-CC-06 | 编辑/分离后放大观察影片带与各 lane waveform | filmstrip 与每个 Element 的 waveform 仍对应各自源区间，不出现旧图像/峰值贴到新位置或 lane 错位 | 视觉不错贴 |
+| C-CC-07 | Save（含 Save As）→ 关闭标签/工程 → 重开同一 `.movix` | 单卡/多 Element、Track/Clip/Element ID、范围、primary 与 dirty 状态正确；无 schema 报错 | Save/Reopen 持久化 |
+| C-CC-08 | 以 `movix --debug` 重复 C-CC-02 与 C-CC-04 | Diagnostics 结构化事件完整，控制台无 traceback | 正式入口与日志 |
+
+已登记延期（不在本清单，也不作为 Timeline 编辑链未完成的同义条件）：
+
+- Preview“音频输出设备不可用”与物理声音验收：用户明确暂不排查，单独延期。
+- 真实 DPI/多显示器、RHI/backend/device、native dialog、窗口生命周期与完整 Preview/Export 等价：按既有边界延期。
+
+精确有理数时长（例如 `12/30` 秒）由自动测试与保存工程逐值核验；本清单只要求交互与显示正确，不要求用户肉眼对不足半秒素材数帧。

@@ -30,6 +30,7 @@ from movix.core import (
     MediaPathFlavor,
     Project,
 )
+from movix.core._project import Project
 from movix.media import (
     CadenceProbeMode,
     IgnoredStream,

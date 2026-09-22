@@ -112,6 +112,18 @@ _TIMELINE_WAVEFORM_SAMPLE_STATES: Final[frozenset[str]] = frozenset(
     {"pending", "ready", "failed"}
 )
 
+# Composite Clip card layout (product decision 2026-09-29): one card is one
+# Timeline entity. A card that owns a Video Element reserves its upper portion
+# for the filmstrip and a fixed lower band for every Audio Element; an
+# audio-only card uses the whole card for its stacked waveforms. Track/card
+# height never grows with the number of audio Elements.
+_TIMELINE_CARD_FILMSTRIP_FRACTION: Final[Fraction] = Fraction(65, 100)
+_TIMELINE_WAVEFORM_LANE_MIN_PX: Final[int] = 6
+_TIMELINE_WAVEFORM_LAYOUT_FULL: Final[str] = "full"
+_TIMELINE_WAVEFORM_LAYOUT_BAND: Final[str] = "band"
+_TIMELINE_WAVEFORM_MODE_DETAILED: Final[str] = "detailed"
+_TIMELINE_WAVEFORM_MODE_COMPACT: Final[str] = "compact"
+
 
 @dataclass(frozen=True, slots=True)
 class _PixelGeometry:
@@ -132,17 +144,6 @@ class _TimelineRenderRuler:
 
 
 @dataclass(frozen=True, slots=True)
-class _TimelineRenderCompanionAudioTrack:
-    visual_key: str
-    name: str
-    locked: bool
-    sync_locked: bool
-    muted: bool = False
-    soloed: bool = False
-    solo_filtered: bool = False
-
-
-@dataclass(frozen=True, slots=True)
 class _TimelineRenderTrack:
     geometry: _PixelGeometry
     label: str
@@ -156,18 +157,10 @@ class _TimelineRenderTrack:
     can_move_down: bool
     locked: bool
     sync_locked: bool
-    companion_audio_tracks: tuple[_TimelineRenderCompanionAudioTrack, ...] = ()
-    has_companion_audio: bool = False
-    companion_audio_label: str = ""
-    companion_audio_locked: bool = False
-    companion_audio_sync_locked: bool = True
     muted: bool = False
     soloed: bool = False
     audio_solo_filtered: bool = False
     is_main_track: bool = False
-    companion_audio_muted: bool = False
-    companion_audio_soloed: bool = False
-    companion_audio_solo_filtered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,7 +173,6 @@ class _TimelineTrackTarget:
     move_down_ordinal: int | None
     locked: bool
     sync_locked: bool
-    companion_audio_tracks: tuple[_TimelineRenderCompanionAudioTrack, ...] = ()
     muted: bool = False
     soloed: bool = False
 
@@ -203,8 +195,6 @@ class _TimelineRenderClip:
     visual_kind: str
     theme_token: str
     visual_key: str
-    linked_card_key: str | None
-    member_role: str
     z_order: int
     muted: bool = False
 
@@ -237,44 +227,23 @@ class _TimelineResourceVisual:
 
 @dataclass(frozen=True, slots=True)
 class _TimelineRenderCard:
-    """One visible card projected from one or two underlying Clips."""
+    """One visible card projected from exactly one underlying Clip."""
 
     geometry: _PixelGeometry
     label: str
     theme_token: str
     visual_key: str
-    primary_visual_key: str
-    primary_role: str
-    companion_visual_key: str | None
-    companion_role: str | None
-    member_visual_keys: tuple[str, ...]
+    role: str
     z_order: int
     muted: bool = False
 
     def __post_init__(self) -> None:
         _identity(self.visual_key, "card visual_key")
-        _identity(self.primary_visual_key, "card primary_visual_key")
         if not isinstance(self.label, str) or not self.label:
             raise ValueError("card label must be non-empty")
         _identity(self.theme_token, "card theme_token")
-        if self.primary_role not in {"video", "audio", "member"}:
-            raise ValueError("card primary_role is not supported")
-        if self.companion_role is not None and self.companion_role != "audio":
-            raise ValueError("card companion_role must be audio or None")
-        if self.companion_visual_key is not None:
-            _identity(self.companion_visual_key, "card companion_visual_key")
-        if not isinstance(self.member_visual_keys, tuple):
-            raise TypeError("card member_visual_keys must be a tuple")
-        if self.primary_visual_key not in self.member_visual_keys:
-            raise ValueError("card members must include the primary visual key")
-        if self.companion_visual_key is not None and (
-            self.companion_visual_key not in self.member_visual_keys
-        ):
-            raise ValueError("card members must include the companion visual key")
-        if len(set(self.member_visual_keys)) != len(self.member_visual_keys):
-            raise ValueError("card members must not duplicate visual keys")
-        if self.companion_visual_key == self.primary_visual_key:
-            raise ValueError("card primary and companion must differ")
+        if self.role not in {"video", "audio"}:
+            raise ValueError("card role is not supported")
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,7 +336,11 @@ class _TimelineFilmstripCell:
 
 @dataclass(frozen=True, slots=True)
 class _TimelineFilmstripSource:
-    """Private per-card source mapping for viewport-dependent sampling."""
+    """Private per-card source mapping for viewport-dependent sampling.
+
+    ``element_id`` is the exact video Element identity for a composite Clip
+    (``None`` for a legacy v0.4 member).
+    """
 
     card_visual_key: str
     primary_clip_id: EntityId
@@ -380,6 +353,7 @@ class _TimelineFilmstripSource:
     card_width: Fraction
     card_y: Fraction
     card_height: Fraction
+    element_id: EntityId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,17 +367,23 @@ class _TimelineFilmstripPlan:
     sample_width_pixels: int
     sample_height_pixels: int
     cells: tuple[_TimelineFilmstripCell, ...]
+    element_id: EntityId | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _TimelineWaveformSample:
     """Leaf-safe waveform cell with true per-window min/max and geometry.
 
-    The same stored min/max serves both card appearances: a linked A/V card
-    draws the single-sided peak ``max(|minimum|, |maximum|)`` upward from its
-    baseline, while an independent Audio Clip draws the two-sided envelope
-    between ``minimum`` and ``maximum``. Only the drawing rule differs, so
-    switching appearance (unlink/Undo) never re-decodes media.
+    The same stored min/max serves both card appearances: a card whose primary
+    element is a Video Element draws the single-sided peak
+    ``max(|minimum|, |maximum|)`` upward from its lane baseline, while an
+    audio-only card draws the two-sided envelope between ``minimum`` and
+    ``maximum``. Only the drawing rule differs, so switching appearance
+    (Detach/Undo) never re-decodes media.
+
+    ``lane_index``/``lane_count`` place the cell inside the card's stacked
+    audio lanes (Clip.elements order); the lanes stay part of one card and
+    never become independent hit/selection owners.
     """
 
     state: str
@@ -412,10 +392,27 @@ class _TimelineWaveformSample:
     minimum: float
     maximum: float
     sample_key: str
+    lane_index: int = 0
+    lane_count: int = 1
 
     def __post_init__(self) -> None:
         if self.state not in _TIMELINE_WAVEFORM_SAMPLE_STATES:
             raise ValueError("waveform sample state is not supported")
+        if (
+            isinstance(self.lane_index, bool)
+            or not isinstance(self.lane_index, int)
+            or self.lane_index < 0
+        ):
+            raise ValueError("waveform sample lane_index must be non-negative")
+        if (
+            isinstance(self.lane_count, bool)
+            or not isinstance(self.lane_count, int)
+            or self.lane_count < 1
+            or self.lane_index >= self.lane_count
+        ):
+            raise ValueError(
+                "waveform sample lane_count must cover lane_index"
+            )
         _identity(self.sample_key, "waveform sample key")
         _fraction_scalar(self.local_x, "waveform sample local_x")
         _fraction_scalar(self.local_width, "waveform sample local_width")
@@ -437,13 +434,39 @@ class _TimelineWaveformSample:
 
 @dataclass(frozen=True, slots=True)
 class _TimelineWaveformVisual:
-    """Leaf-safe waveform samples for one opaque card visual key."""
+    """Leaf-safe waveform samples for one opaque card visual key.
+
+    ``layout`` is ``full`` for an audio-only card (whole card height) and
+    ``band`` for a card that owns a Video Element (fixed lower audio band).
+    ``mode`` is ``compact`` when the region is too short for every lane to get
+    a visible minimum height; the leaf then draws a compressed overview plus
+    the lane count instead of growing the card.
+    """
 
     card_visual_key: str
     samples: tuple[_TimelineWaveformSample, ...]
+    layout: str = _TIMELINE_WAVEFORM_LAYOUT_FULL
+    mode: str = _TIMELINE_WAVEFORM_MODE_DETAILED
+    lane_count: int = 1
 
     def __post_init__(self) -> None:
         _identity(self.card_visual_key, "waveform card_visual_key")
+        if self.layout not in {
+            _TIMELINE_WAVEFORM_LAYOUT_FULL,
+            _TIMELINE_WAVEFORM_LAYOUT_BAND,
+        }:
+            raise ValueError("waveform layout is not supported")
+        if self.mode not in {
+            _TIMELINE_WAVEFORM_MODE_DETAILED,
+            _TIMELINE_WAVEFORM_MODE_COMPACT,
+        }:
+            raise ValueError("waveform mode is not supported")
+        if (
+            isinstance(self.lane_count, bool)
+            or not isinstance(self.lane_count, int)
+            or self.lane_count < 1
+        ):
+            raise ValueError("waveform lane_count must be positive")
         if not isinstance(self.samples, tuple):
             raise TypeError("waveform samples must be a tuple")
         if any(
@@ -490,7 +513,12 @@ class _TimelineWaveformCell:
 
 @dataclass(frozen=True, slots=True)
 class _TimelineWaveformSource:
-    """Private per-card audio mapping for viewport-dependent peak sampling."""
+    """Private per-lane audio mapping for viewport-dependent peak sampling.
+
+    One source is one Audio Element of one card. ``element_id`` is the exact
+    Audio Element identity for a composite Clip (``None`` for a legacy v0.4
+    member); ``lane_index`` follows the stable ``Clip.elements`` order.
+    """
 
     card_visual_key: str
     audio_clip_id: EntityId
@@ -504,18 +532,64 @@ class _TimelineWaveformSource:
     card_width: Fraction
     card_y: Fraction
     card_height: Fraction
+    element_id: EntityId | None = None
+    lane_index: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineWaveformLane:
+    """One independent Audio Element lane inside a card's waveform plan."""
+
+    element_id: EntityId | None
+    audio_clip_id: EntityId
+    asset_id: EntityId
+    stream_id: EntityId
+    timeline_start: Time
+    source_start: Time
+    duration: Time
+    lane_index: int
+    cells: tuple[_TimelineWaveformCell, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class _TimelineWaveformPlan:
-    """Private viewport-dependent waveform plan for one card."""
+    """Private viewport-dependent waveform plan for one card.
+
+    One plan per card holds every Audio Element of that card as an ordered
+    ``lanes`` tuple (Clip.elements order). ``layout`` is ``full`` for an
+    audio-only card (the whole card height is the waveform region) and ``band``
+    for a card that owns a Video Element (a fixed lower band below the
+    filmstrip). ``mode`` is ``compact`` when the region cannot give every lane
+    a visible minimum height; the caller then draws a compressed overview plus
+    the lane count instead of hiding lanes or growing the card.
+    """
 
     card_visual_key: str
-    audio_clip_id: EntityId
-    asset_id: EntityId
-    stream_id: EntityId
     linked: bool
-    cells: tuple[_TimelineWaveformCell, ...]
+    layout: str
+    mode: str
+    lane_count: int
+    lanes: tuple[_TimelineWaveformLane, ...]
+
+    @property
+    def element_id(self) -> EntityId | None:
+        return self.lanes[0].element_id
+
+    @property
+    def audio_clip_id(self) -> EntityId:
+        return self.lanes[0].audio_clip_id
+
+    @property
+    def asset_id(self) -> EntityId:
+        return self.lanes[0].asset_id
+
+    @property
+    def stream_id(self) -> EntityId:
+        return self.lanes[0].stream_id
+
+    @property
+    def cells(self) -> tuple[_TimelineWaveformCell, ...]:
+        return self.lanes[0].cells
 
 
 @dataclass(frozen=True, slots=True)
@@ -950,12 +1024,6 @@ class _TimelineRenderSnapshot:
             raise ValueError("cards must not contain duplicate visual keys")
         if any(card.visual_key not in clip_keys for card in self.cards):
             raise ValueError("card visual key must belong to a rendered Clip")
-        if any(
-            member_key not in clip_keys
-            for card in self.cards
-            for member_key in card.member_visual_keys
-        ):
-            raise ValueError("card members must belong to rendered Clips")
         media_keys = {
             clip.visual_key
             for clip in self.clips
@@ -966,7 +1034,7 @@ class _TimelineRenderSnapshot:
             raise ValueError("resource_visuals must not contain duplicate keys")
         if set(resource_keys) != media_keys:
             raise ValueError(
-                "resource_visuals must cover each MediaClip exactly once"
+                "resource_visuals must cover each Clip exactly once"
             )
         if any(value.visual_key not in clip_keys for value in self.resource_visuals):
             raise ValueError("resource visual key must belong to a rendered Clip")
@@ -1165,7 +1233,9 @@ class _TimelineRenderProjection:
         self._track_key_namespace = track_key_namespace
         self._filmstrip_sources: dict[str, _TimelineFilmstripSource] = {}
         self._filmstrip_plans: dict[str, _TimelineFilmstripPlan] = {}
-        self._waveform_sources: dict[str, _TimelineWaveformSource] = {}
+        self._waveform_sources: dict[
+            str, tuple[_TimelineWaveformSource, ...]
+        ] = {}
         self._waveform_plans: dict[str, _TimelineWaveformPlan] = {}
         self._snapshot = self._build_snapshot(
             view_model,
@@ -1227,7 +1297,7 @@ class _TimelineRenderProjection:
         actual_keys = tuple(visual.visual_key for visual in resource_visuals)
         if actual_keys != expected_keys:
             raise ValueError(
-                "resource_visuals must preserve the current MediaClip visual scope"
+                "resource_visuals must preserve the current Clip visual scope"
             )
         projection = object.__new__(type(self))
         projection._pixels_per_second = self._pixels_per_second
@@ -1444,15 +1514,21 @@ class _TimelineRenderProjection:
         for value in waveform_visuals:
             plan = self._waveform_plans[value.card_visual_key]
             expected_cells = tuple(
-                (cell.local_x, cell.local_width) for cell in plan.cells
+                (lane.lane_index, cell.local_x, cell.local_width)
+                for lane in plan.lanes
+                for cell in lane.cells
             )
             actual_cells = tuple(
-                (sample.local_x, sample.local_width)
+                (sample.lane_index, sample.local_x, sample.local_width)
                 for sample in value.samples
             )
             if actual_cells != expected_cells:
                 raise ValueError(
                     "waveform samples must match the accepted plan geometry"
+                )
+            if value.lane_count != plan.lane_count:
+                raise ValueError(
+                    "waveform lane_count must match the accepted plan"
                 )
         projection = object.__new__(type(self))
         projection._pixels_per_second = self._pixels_per_second
@@ -1527,24 +1603,6 @@ class _TimelineRenderProjection:
                 f"Unknown Timeline track visual key: {visual_key}"
             ) from error
 
-    def _pointer_primary_clip_id(self, clip_id: EntityId) -> EntityId:
-        """Resolve a linked Audio pointer to the visible Video card identity."""
-
-        visual_key = self._resolve_visual_key(clip_id)
-        rendered = next(
-            clip
-            for clip in self._snapshot.clips
-            if clip.visual_key == visual_key
-        )
-        if rendered.linked_card_key is None or rendered.member_role != "audio":
-            return clip_id
-        card = next(
-            card
-            for card in self._snapshot.cards
-            if card.companion_visual_key == visual_key
-        )
-        return self._resolve_clip_id(card.primary_visual_key)
-
     def _time_for_content_x(self, x: Fraction) -> Time:
         return pixel_x_to_time(
             x,
@@ -1582,82 +1640,17 @@ class _TimelineRenderProjection:
                 max(marker.content_x for marker in marker_visuals),
             )
 
-        clips_by_track: dict[int, tuple[ClipView, ...]] = {
-            track.index: tuple(
-                clip for clip in view_model.clips if clip.track_index == track.index
-            )
-            for track in view_model.tracks
-        }
-        valid_link_ids: set[EntityId] = set()
-        link_members: dict[EntityId, dict[str, ClipView]] = {}
-        for clip in view_model.clips:
-            if not clip.is_linked or clip.av_link_id is None:
-                continue
-            role = _member_role(clip.track_kind.value)
-            members = link_members.setdefault(clip.av_link_id, {})
-            if role in members:
-                raise ValueError(
-                    f"Timeline linked card has duplicate {role} members"
-                )
-            members[role] = clip
-        for link_id, members in link_members.items():
-            video = members.get("video")
-            audio = members.get("audio")
-            if (
-                video is not None
-                and audio is not None
-                and video.start == audio.start
-                and video.duration == audio.duration
-            ):
-                valid_link_ids.add(link_id)
-
         solo_active = any(
-            track.kind is TrackKind.AUDIO and track.soloed
+            track.kind is TrackKind.MEDIA and track.soloed
             for track in view_model.tracks
         )
-        hidden_audio_tracks = {
-            track.index
-            for track in view_model.tracks
-            if track.kind.value == "audio"
-            and clips_by_track[track.index]
-            and all(
-                clip.is_linked
-                and clip.av_link_id in valid_link_ids
-                and _member_role(clip.track_kind.value) == "audio"
-                for clip in clips_by_track[track.index]
-            )
-        }
-        companion_audio_tracks_by_video_index: dict[
-            int, list[TrackView]
-        ] = {}
-        for at_index in sorted(hidden_audio_tracks):
-            at_track = view_model.tracks[at_index]
-            linked_video_indices: set[int] = set()
-            for clip in clips_by_track[at_index]:
-                if clip.is_linked and clip.av_link_id in valid_link_ids:
-                    video_clip = link_members[clip.av_link_id].get("video")
-                    if (
-                        video_clip is not None
-                        and video_clip.track_index not in hidden_audio_tracks
-                    ):
-                        linked_video_indices.add(video_clip.track_index)
-            if linked_video_indices:
-                host_video_index = min(linked_video_indices)
-                companion_audio_tracks_by_video_index.setdefault(
-                    host_video_index, []
-                ).append(at_track)
-
-        visible_track_y: dict[int, Fraction] = {}
-        visible_track_views: list[tuple[TrackView, Fraction, int]] = []
-        next_track_y = Fraction(view_model.ruler_height)
-        for track in view_model.tracks:
-            if track.index in hidden_audio_tracks:
-                continue
-            visible_track_y[track.index] = next_track_y
-            visible_track_views.append((track, next_track_y, len(visible_track_views)))
-            next_track_y += Fraction(track.height + view_model.track_gap)
+        visible_track_views: list[tuple[TrackView, Fraction, int]] = [
+            (track, track.y, index)
+            for index, track in enumerate(view_model.tracks)
+        ]
         if visible_track_views:
-            content_height = next_track_y - Fraction(view_model.track_gap)
+            last_track = visible_track_views[-1][0]
+            content_height = last_track.y + Fraction(last_track.height)
         else:
             content_height = Fraction(view_model.ruler_height)
         full_width = content_width + TIMELINE_GUTTER_WIDTH
@@ -1683,77 +1676,36 @@ class _TimelineRenderProjection:
         kind_tracks: dict[str, list[TrackView]] = {}
         for track in view_model.tracks:
             kind_tracks.setdefault(track.kind.value, []).append(track)
-        visible_kind_tracks: dict[str, list[TrackView]] = {}
-        for track, _track_y, _order in visible_track_views:
-            visible_kind_tracks.setdefault(track.kind.value, []).append(track)
 
         tracks: list[_TimelineRenderTrack] = []
         for track, track_y, order in visible_track_views:
             same_kind_tracks = kind_tracks[track.kind.value]
-            visible_kind = visible_kind_tracks[track.kind.value]
-            visible_ordinal = visible_kind.index(track)
+            visible_ordinal = same_kind_tracks.index(track)
             move_up_ordinal = (
-                None
-                if visible_ordinal == 0
-                else same_kind_tracks.index(visible_kind[visible_ordinal - 1])
+                None if visible_ordinal == 0 else visible_ordinal - 1
             )
             move_down_ordinal = (
                 None
-                if visible_ordinal + 1 == len(visible_kind)
-                else same_kind_tracks.index(visible_kind[visible_ordinal + 1])
+                if visible_ordinal + 1 == len(same_kind_tracks)
+                else visible_ordinal + 1
             )
             visual_key = (
                 f"track-{track.index:08d}"
                 if self._track_key_namespace is None
                 else f"track-{self._track_key_namespace}-{track.index:08d}"
             )
-            companions = []
-            for at in companion_audio_tracks_by_video_index.get(
-                track.index, []
-            ):
-                at_visual_key = (
-                    f"track-{at.index:08d}"
-                    if self._track_key_namespace is None
-                    else f"track-{self._track_key_namespace}-{at.index:08d}"
+            self._track_targets_by_visual_key[visual_key] = (
+                _TimelineTrackTarget(
+                    track_id=track.id,
+                    name=track.name,
+                    move_up_ordinal=move_up_ordinal,
+                    move_down_ordinal=move_down_ordinal,
+                    locked=track.locked,
+                    sync_locked=track.sync_locked,
+                    muted=track.muted,
+                    soloed=track.soloed,
                 )
-                self._track_targets_by_visual_key[at_visual_key] = (
-                    _TimelineTrackTarget(
-                        track_id=at.id,
-                        name=at.name,
-                        move_up_ordinal=None,
-                        move_down_ordinal=None,
-                        locked=at.locked,
-                        sync_locked=at.sync_locked,
-                        companion_audio_tracks=(),
-                        muted=at.muted,
-                        soloed=at.soloed,
-                    )
-                )
-                companions.append(
-                    _TimelineRenderCompanionAudioTrack(
-                        visual_key=at_visual_key,
-                        name=at.name,
-                        locked=at.locked,
-                        sync_locked=at.sync_locked,
-                        muted=at.muted,
-                        soloed=at.soloed,
-                        solo_filtered=solo_active and not at.soloed,
-                    )
-                )
-            companion_tuple = tuple(companions)
-            first_companion = companion_tuple[0] if companion_tuple else None
-            target = _TimelineTrackTarget(
-                track_id=track.id,
-                name=track.name,
-                move_up_ordinal=move_up_ordinal,
-                move_down_ordinal=move_down_ordinal,
-                locked=track.locked,
-                sync_locked=track.sync_locked,
-                companion_audio_tracks=companion_tuple,
-                muted=track.muted,
-                soloed=track.soloed,
             )
-            self._track_targets_by_visual_key[visual_key] = target
             tracks.append(
                 _TimelineRenderTrack(
                     geometry=_PixelGeometry(
@@ -1784,43 +1736,15 @@ class _TimelineRenderProjection:
                     can_move_down=move_down_ordinal is not None,
                     locked=track.locked,
                     sync_locked=track.sync_locked,
-                    is_main_track=(track.id == view_model.main_video_track_id),
-                    companion_audio_tracks=companion_tuple,
-                    has_companion_audio=bool(companion_tuple),
-                    companion_audio_label=(
-                        "" if first_companion is None else first_companion.name
-                    ),
-                    companion_audio_locked=(
-                        False
-                        if first_companion is None
-                        else first_companion.locked
-                    ),
-                    companion_audio_sync_locked=(
-                        True
-                        if first_companion is None
-                        else first_companion.sync_locked
-                    ),
                     muted=track.muted,
                     soloed=track.soloed,
                     audio_solo_filtered=(
-                        track.kind is TrackKind.AUDIO
+                        track.kind is TrackKind.MEDIA
                         and solo_active
                         and not track.soloed
                     ),
-                    companion_audio_muted=(
-                        False
-                        if first_companion is None
-                        else first_companion.muted
-                    ),
-                    companion_audio_soloed=(
-                        False
-                        if first_companion is None
-                        else first_companion.soloed
-                    ),
-                    companion_audio_solo_filtered=(
-                        first_companion is not None
-                        and solo_active
-                        and not first_companion.soloed
+                    is_main_track=(
+                        track.id == view_model.main_media_track_id
                     ),
                 )
             )
@@ -1845,15 +1769,6 @@ class _TimelineRenderProjection:
             )
             for index, clip in enumerate(view_model.clips)
         }
-        video_visual_key_by_link_id = {
-            link_id: visual_key_by_clip_id[members["video"].id]
-            for link_id, members in link_members.items()
-            if link_id in valid_link_ids
-        }
-        link_id_by_video_visual_key = {
-            visual_key: link_id
-            for link_id, visual_key in video_visual_key_by_link_id.items()
-        }
         clips: list[_TimelineRenderClip] = []
         for index, clip in enumerate(view_model.clips):
             visual_key = visual_key_by_clip_id[clip.id]
@@ -1868,90 +1783,42 @@ class _TimelineRenderProjection:
                 view_model.tracks[clip.track_index].id
             )
 
-            linked_card_key: str | None = None
-            member_role = "none"
-            if clip.is_linked and clip.av_link_id in valid_link_ids:
-                linked_card_key = video_visual_key_by_link_id[clip.av_link_id]
-                member_role = _member_role(clip.track_kind.value)
-
-            visual_kind = _clip_visual_kind(clip.kind, clip.track_kind.value)
-            rendered_clip = _TimelineRenderClip(
-                geometry=_PixelGeometry(
-                    Fraction(clip.x),
-                    visible_track_y.get(clip.track_index, Fraction(clip.y)),
-                    Fraction(clip.width),
-                    Fraction(clip.height),
-                ),
-                label=_render_label(
-                    clip.label,
-                    fallback=f"{_clip_label_kind(visual_kind)} {index + 1}",
-                    forbidden=(clip.id, clip.av_link_id or ""),
-                ),
-                visual_kind=visual_kind,
-                theme_token=_clip_theme_token(visual_kind),
-                visual_key=visual_key,
-                linked_card_key=linked_card_key,
-                member_role=member_role,
-                z_order=_CLIP_Z_ORDER,
-                muted=clip.muted,
-            )
-            clips.append(rendered_clip)
-
-        clips_by_link_id: dict[
-            EntityId, dict[str, _TimelineRenderClip]
-        ] = {}
-        for clip in clips:
-            if clip.linked_card_key is None:
-                continue
-            clips_by_link_id.setdefault(
-                link_id_by_video_visual_key[clip.linked_card_key],
-                {},
-            )[clip.member_role] = clip
-
-        cards: list[_TimelineRenderCard] = []
-        card_keys: set[str] = set()
-        for link_id in sorted(valid_link_ids):
-            members = clips_by_link_id[link_id]
-            video = members["video"]
-            audio = members["audio"]
-            cards.append(
-                _TimelineRenderCard(
-                    geometry=video.geometry,
-                    label=video.label,
-                    theme_token=video.theme_token,
-                    visual_key=video.visual_key,
-                    primary_visual_key=video.visual_key,
-                    primary_role="video",
-                    companion_visual_key=audio.visual_key,
-                    companion_role="audio",
-                    member_visual_keys=(video.visual_key, audio.visual_key),
-                    z_order=_CLIP_Z_ORDER,
-                    muted=audio.muted,
-                )
-            )
-            card_keys.add(video.visual_key)
-        for clip in clips:
-            if clip.visual_key in card_keys:
-                continue
-            if clip.linked_card_key is not None and clip.member_role == "audio":
-                continue
-            cards.append(
-                _TimelineRenderCard(
-                    geometry=clip.geometry,
-                    label=clip.label,
-                    theme_token=clip.theme_token,
-                    visual_key=clip.visual_key,
-                    primary_visual_key=clip.visual_key,
-                    primary_role=(
-                        "audio" if clip.visual_kind == "audio_clip" else "video"
+            visual_kind = _clip_visual_kind(clip)
+            clips.append(
+                _TimelineRenderClip(
+                    geometry=_PixelGeometry(
+                        Fraction(clip.x),
+                        Fraction(clip.y),
+                        Fraction(clip.width),
+                        Fraction(clip.height),
                     ),
-                    companion_visual_key=None,
-                    companion_role=None,
-                    member_visual_keys=(clip.visual_key,),
-                    z_order=clip.z_order,
+                    label=_render_label(
+                        clip.label,
+                        fallback=f"{_clip_label_kind(visual_kind)} {index + 1}",
+                        forbidden=(clip.id,),
+                    ),
+                    visual_kind=visual_kind,
+                    theme_token=_clip_theme_token(visual_kind),
+                    visual_key=visual_key,
+                    z_order=_CLIP_Z_ORDER,
                     muted=clip.muted,
                 )
             )
+
+        cards: list[_TimelineRenderCard] = [
+            _TimelineRenderCard(
+                geometry=clip.geometry,
+                label=clip.label,
+                theme_token=clip.theme_token,
+                visual_key=clip.visual_key,
+                role=(
+                    "audio" if clip.visual_kind == "audio_clip" else "video"
+                ),
+                z_order=clip.z_order,
+                muted=clip.muted,
+            )
+            for clip in clips
+        ]
 
         resource_visuals = tuple(
             _make_timeline_resource_visual(
@@ -1966,10 +1833,10 @@ class _TimelineRenderProjection:
         clip_view_by_id = {clip.id: clip for clip in view_model.clips}
         rendered_by_visual_key = {clip.visual_key: clip for clip in clips}
         for card in cards:
-            rendered = rendered_by_visual_key.get(card.primary_visual_key)
+            rendered = rendered_by_visual_key.get(card.visual_key)
             if rendered is None or rendered.visual_kind != "video_clip":
                 continue
-            clip_id = self._clip_ids_by_visual_key[card.primary_visual_key]
+            clip_id = self._clip_ids_by_visual_key[card.visual_key]
             clip_view = clip_view_by_id.get(clip_id)
             if clip_view is None or clip_view.asset_id is None:
                 continue
@@ -1989,38 +1856,57 @@ class _TimelineRenderProjection:
                 card_width=card.geometry.width,
                 card_y=card.geometry.y,
                 card_height=card.geometry.height,
+                element_id=_composite_element_id(
+                    clip_view,
+                    "video",
+                    clip_view.asset_id,
+                    clip_view.stream_id,
+                ),
             )
 
         for card in cards:
-            audio_visual_key = card.companion_visual_key
-            if audio_visual_key is None:
-                if card.primary_role != "audio":
-                    continue
-                audio_visual_key = card.primary_visual_key
-            clip_id = self._clip_ids_by_visual_key.get(audio_visual_key)
-            if clip_id is None:
-                continue
-            clip_view = clip_view_by_id.get(clip_id)
-            if clip_view is None or clip_view.asset_id is None:
-                continue
-            if clip_view.stream_id is None or clip_view.source_start is None:
-                continue
-            if clip_view.duration <= Time.zero() or card.geometry.width <= 0:
-                continue
-            self._waveform_sources[card.visual_key] = _TimelineWaveformSource(
-                card_visual_key=card.visual_key,
-                audio_clip_id=clip_id,
-                asset_id=clip_view.asset_id,
-                stream_id=clip_view.stream_id,
-                linked=card.companion_visual_key is not None,
-                timeline_start=clip_view.start,
-                source_start=clip_view.source_start,
-                duration=clip_view.duration,
-                card_x=card.geometry.x,
-                card_width=card.geometry.width,
-                card_y=card.geometry.y,
-                card_height=card.geometry.height,
-            )
+            # Every Audio Element of the card is one independent lane, in the
+            # stable Clip.elements order. The lanes stay inside one card and
+            # never become independent hit/selection owners.
+            lanes: list[_TimelineWaveformSource] = []
+            primary_clip_id = self._clip_ids_by_visual_key.get(card.visual_key)
+            primary_view = clip_view_by_id.get(primary_clip_id)
+            if primary_view is not None and primary_view.elements:
+                if card.geometry.width > 0:
+                    lane_index = 0
+                    for element in primary_view.elements:
+                        if element.kind.value != "audio":
+                            continue
+                        if (
+                            element.asset_id is None
+                            or element.stream_id is None
+                            or element.source_start is None
+                            or element.local_duration <= Time.zero()
+                        ):
+                            continue
+                        lanes.append(
+                            _TimelineWaveformSource(
+                                card_visual_key=card.visual_key,
+                                audio_clip_id=primary_clip_id,
+                                asset_id=element.asset_id,
+                                stream_id=element.stream_id,
+                                linked=primary_view.has_video,
+                                timeline_start=(
+                                    primary_view.start + element.local_start
+                                ),
+                                source_start=element.source_start,
+                                duration=element.local_duration,
+                                card_x=card.geometry.x,
+                                card_width=card.geometry.width,
+                                card_y=card.geometry.y,
+                                card_height=card.geometry.height,
+                                element_id=element.id,
+                                lane_index=lane_index,
+                            )
+                        )
+                        lane_index += 1
+            if lanes:
+                self._waveform_sources[card.visual_key] = tuple(lanes)
 
         return _TimelineRenderSnapshot(
             content_width=content_width,
@@ -2040,8 +1926,6 @@ class _TimelineRenderProjection:
             resource_visuals=resource_visuals,
             markers=marker_visuals,
         )
-
-
 class _TimelineRenderProjectionOwner:
     """Own one private Timeline projection and its acceptance envelope."""
 
@@ -2775,34 +2659,21 @@ def _selection_visual(
     if primary_clip_id is not None and primary_clip_id not in selected_clip_ids:
         return None
 
-    cards_by_member = {
-        member_key: card
-        for card in projection.snapshot.cards
-        for member_key in card.member_visual_keys
-    }
     selected_card_keys: list[str] = []
     for clip_id in selected_clip_ids:
         try:
             visual_key = projection._resolve_visual_key(clip_id)
         except KeyError:
             return None
-        card = cards_by_member.get(visual_key)
-        card_key = visual_key if card is None else card.primary_visual_key
-        if card_key not in selected_card_keys:
-            selected_card_keys.append(card_key)
+        if visual_key not in selected_card_keys:
+            selected_card_keys.append(visual_key)
 
     primary_clip_key: str | None = None
     if primary_clip_id is not None:
         try:
-            primary_visual_key = projection._resolve_visual_key(primary_clip_id)
+            primary_clip_key = projection._resolve_visual_key(primary_clip_id)
         except KeyError:
             return None
-        card = cards_by_member.get(primary_visual_key)
-        primary_clip_key = (
-            primary_visual_key
-            if card is None
-            else card.primary_visual_key
-        )
         if primary_clip_key not in selected_card_keys:
             return None
 
@@ -3222,12 +3093,31 @@ def _revision(value: int, name: str) -> None:
         raise ValueError(f"{name} must not be negative")
 
 
-def _clip_visual_kind(clip_kind: ClipKind, track_kind: str) -> str:
-    if clip_kind is ClipKind.TEXT:
+def _clip_visual_kind(clip: ClipView) -> str:
+    if clip.kind is ClipKind.TEXT:
         return "text_clip"
-    if track_kind == "audio":
-        return "audio_clip"
-    return "video_clip"
+    # The element composition decides the visual role of a composite card.
+    return "video_clip" if clip.has_video else "audio_clip"
+
+
+def _composite_element_id(
+    clip: ClipView | None,
+    kind: str,
+    asset_id: object,
+    stream_id: object,
+):
+    """Return the exact composite element ID matching kind/asset/stream."""
+
+    if clip is None:
+        return None
+    for element in clip.elements:
+        if (
+            element.kind.value == kind
+            and element.asset_id == asset_id
+            and element.stream_id == stream_id
+        ):
+            return element.id
+    return None
 
 
 def _clip_theme_token(visual_kind: str) -> str:
@@ -3240,12 +3130,6 @@ def _clip_theme_token(visual_kind: str) -> str:
 
 def _clip_label_kind(visual_kind: str) -> str:
     return visual_kind.removesuffix("_clip").title() + " clip"
-
-
-def _member_role(track_kind: str) -> str:
-    if track_kind in {"video", "audio"}:
-        return track_kind
-    return "member"
 
 
 def _filmstrip_plans(
@@ -3381,6 +3265,7 @@ def _filmstrip_plans(
             sample_width_pixels=sample_width,
             sample_height_pixels=sample_height,
             cells=tuple(cells),
+            element_id=source.element_id,
         )
     return plans
 
@@ -3424,6 +3309,7 @@ def _filmstrip_plan_sample_spec(
         plan.primary_clip_id,
         plan.asset_id,
         plan.stream_id,
+        plan.element_id or "",
         plan.sample_width_pixels,
         plan.sample_height_pixels,
     )
@@ -3510,7 +3396,7 @@ def _carry_over_filmstrip_visuals(
 
 
 def _waveform_plans(
-    sources: dict[str, _TimelineWaveformSource],
+    sources: dict[str, tuple[_TimelineWaveformSource, ...]],
     payload: _TimelineViewportPayload,
     *,
     pixels_per_second: int,
@@ -3521,7 +3407,8 @@ def _waveform_plans(
     origin, so scrolling never changes a card's established sampling window at
     the same zoom and a left trim/slip only drops or adds boundary cells. Each
     cell covers one zoom-dependent source window; the Qt runtime aggregates
-    the cached base peak buckets inside that window.
+    the cached base peak buckets inside that window. Every Audio Element of a
+    card is planned as its own lane.
     """
 
     content_scene_width = (
@@ -3541,93 +3428,170 @@ def _waveform_plans(
     step_source = step_content_x / pixels_per_second
     plans: dict[str, _TimelineWaveformPlan] = {}
     for card_visual_key in sorted(sources):
-        source = sources[card_visual_key]
-        if source.card_width <= 0 or source.duration <= Time.zero():
+        card_sources = sources[card_visual_key]
+        if not card_sources:
             continue
+        first = card_sources[0]
         if (
-            source.card_y + source.card_height <= visible_top
-            or source.card_y >= visible_bottom
+            first.card_y + first.card_height <= visible_top
+            or first.card_y >= visible_bottom
         ):
             # Vertically hidden tracks do not spend peak work.
             continue
-        source_start = source.source_start.to_fraction()
-        source_end = source_start + source.duration.to_fraction()
-        visible_source_start = source_start + (
-            (visible_start - source.card_x) / pixels_per_second
+        lane_height_px = _waveform_lane_height_px(
+            card_height=first.card_height,
+            lane_count=len(card_sources),
+            layout=(
+                _TIMELINE_WAVEFORM_LAYOUT_BAND
+                if first.linked
+                else _TIMELINE_WAVEFORM_LAYOUT_FULL
+            ),
         )
-        visible_source_end = source_start + (
-            (visible_end - source.card_x) / pixels_per_second
-        )
-        first_cell = max(
-            _floor_fraction(visible_source_start / step_source),
-            _floor_fraction(source_start / step_source),
-        )
-        last_cell = min(
-            _ceil_fraction(visible_source_end / step_source),
-            _ceil_fraction(source_end / step_source),
-            first_cell + _WAVEFORM_MAX_CELLS_PER_CARD,
-        )
-        cells: list[_TimelineWaveformCell] = []
-        for index in range(first_cell, last_cell):
-            cell_source_start = step_source * index
-            cell_source_end = cell_source_start + step_source
-            if cell_source_end <= source_start or cell_source_start >= source_end:
+        lanes: list[_TimelineWaveformLane] = []
+        for source in card_sources:
+            if source.card_width <= 0 or source.duration <= Time.zero():
                 continue
-            clamped_start = max(cell_source_start, source_start)
-            clamped_end = min(cell_source_end, source_end)
-            if clamped_end <= clamped_start:
-                continue
-            local_x = (clamped_start - source_start) * pixels_per_second
-            if local_x < 0:
-                local_x = Fraction(0)
-            if local_x >= source.card_width:
-                break
-            # A boundary cell only covers the intersection of its grid window
-            # with the Clip source range, so its drawn width must match the
-            # clamped source range rather than the full zoom step.
-            local_width = min(
-                (clamped_end - clamped_start) * pixels_per_second,
-                source.card_width - local_x,
+            cells = _waveform_lane_cells(
+                source,
+                visible_start=visible_start,
+                visible_end=visible_end,
+                step_source=step_source,
+                pixels_per_second=pixels_per_second,
             )
-            if local_width <= 0:
-                continue
-            cell_start_x = source.card_x + local_x
-            if cell_start_x >= visible_end:
-                break
-            if cell_start_x + local_width <= visible_start:
-                continue
-            cells.append(
-                _TimelineWaveformCell(
-                    local_x=local_x,
-                    local_width=local_width,
-                    source_start=Time.seconds(clamped_start),
-                    source_end=Time.seconds(clamped_end),
-                    sample_key=(
-                        f"{card_visual_key}|{step_source}|{index}"
-                    ),
+            lanes.append(
+                _TimelineWaveformLane(
+                    element_id=source.element_id,
+                    audio_clip_id=source.audio_clip_id,
+                    asset_id=source.asset_id,
+                    stream_id=source.stream_id,
+                    timeline_start=source.timeline_start,
+                    source_start=source.source_start,
+                    duration=source.duration,
+                    lane_index=source.lane_index,
+                    cells=tuple(cells),
                 )
             )
+        if not lanes:
+            continue
+        lane_count = len(lanes)
         plans[card_visual_key] = _TimelineWaveformPlan(
             card_visual_key=card_visual_key,
-            audio_clip_id=source.audio_clip_id,
-            asset_id=source.asset_id,
-            stream_id=source.stream_id,
-            linked=source.linked,
-            cells=tuple(cells),
+            linked=first.linked,
+            layout=(
+                _TIMELINE_WAVEFORM_LAYOUT_BAND
+                if first.linked
+                else _TIMELINE_WAVEFORM_LAYOUT_FULL
+            ),
+            mode=(
+                _TIMELINE_WAVEFORM_MODE_COMPACT
+                if lane_height_px < _TIMELINE_WAVEFORM_LANE_MIN_PX
+                else _TIMELINE_WAVEFORM_MODE_DETAILED
+            ),
+            lane_count=lane_count,
+            lanes=tuple(lanes),
         )
     return plans
 
 
-def _waveform_plan_sample_spec(
-    plan: _TimelineWaveformPlan,
-) -> tuple[str, str, str, bool]:
-    """Identity-bearing card-level waveform spec, without viewport geometry."""
+def _waveform_lane_height_px(
+    *,
+    card_height: int,
+    lane_count: int,
+    layout: str,
+) -> float:
+    """Per-lane pixel height inside the card's waveform region."""
+
+    if lane_count <= 0:
+        return 0.0
+    if layout == _TIMELINE_WAVEFORM_LAYOUT_FULL:
+        region = float(card_height)
+    else:
+        region = float(card_height) * (
+            1.0 - float(_TIMELINE_CARD_FILMSTRIP_FRACTION)
+        )
+    return region / lane_count
+
+
+def _waveform_lane_cells(
+    source: _TimelineWaveformSource,
+    *,
+    visible_start: Fraction,
+    visible_end: Fraction,
+    step_source: Fraction,
+    pixels_per_second: int,
+) -> list[_TimelineWaveformCell]:
+    """Visible cells for one Audio Element lane, in its own source window."""
+
+    source_start = source.source_start.to_fraction()
+    source_end = source_start + source.duration.to_fraction()
+    visible_source_start = source_start + (
+        (visible_start - source.card_x) / pixels_per_second
+    )
+    visible_source_end = source_start + (
+        (visible_end - source.card_x) / pixels_per_second
+    )
+    first_cell = max(
+        _floor_fraction(visible_source_start / step_source),
+        _floor_fraction(source_start / step_source),
+    )
+    last_cell = min(
+        _ceil_fraction(visible_source_end / step_source),
+        _ceil_fraction(source_end / step_source),
+        first_cell + _WAVEFORM_MAX_CELLS_PER_CARD,
+    )
+    cells: list[_TimelineWaveformCell] = []
+    lane_key = source.element_id or f"lane-{source.lane_index}"
+    for index in range(first_cell, last_cell):
+        cell_source_start = step_source * index
+        cell_source_end = cell_source_start + step_source
+        if cell_source_end <= source_start or cell_source_start >= source_end:
+            continue
+        clamped_start = max(cell_source_start, source_start)
+        clamped_end = min(cell_source_end, source_end)
+        if clamped_end <= clamped_start:
+            continue
+        local_x = (clamped_start - source_start) * pixels_per_second
+        if local_x < 0:
+            local_x = Fraction(0)
+        if local_x >= source.card_width:
+            break
+        # A boundary cell only covers the intersection of its grid window
+        # with the Clip source range, so its drawn width must match the
+        # clamped source range rather than the full zoom step.
+        local_width = min(
+            (clamped_end - clamped_start) * pixels_per_second,
+            source.card_width - local_x,
+        )
+        if local_width <= 0:
+            continue
+        cell_start_x = source.card_x + local_x
+        if cell_start_x >= visible_end:
+            break
+        if cell_start_x + local_width <= visible_start:
+            continue
+        cells.append(
+            _TimelineWaveformCell(
+                local_x=local_x,
+                local_width=local_width,
+                source_start=Time.seconds(clamped_start),
+                source_end=Time.seconds(clamped_end),
+                sample_key=(
+                    f"{source.card_visual_key}|{lane_key}|{step_source}|{index}"
+                ),
+            )
+        )
+    return cells
+
+
+def _waveform_lane_sample_spec(lane: _TimelineWaveformLane) -> tuple[object, ...]:
+    """Identity-bearing per-lane waveform spec, without viewport geometry."""
 
     return (
-        plan.audio_clip_id,
-        plan.asset_id,
-        plan.stream_id,
-        plan.linked,
+        lane.lane_index,
+        lane.audio_clip_id,
+        lane.asset_id,
+        lane.stream_id,
+        lane.element_id or "",
     )
 
 
@@ -3638,11 +3602,11 @@ def _carry_over_waveform_visuals(
 ) -> tuple[_TimelineWaveformVisual, ...]:
     """Keep accepted peaks whose exact source window is still planned.
 
-    A sample survives only while its owning audio Clip/Asset/Stream and its
-    projected source window are unchanged. Scroll, move and left/right trim
-    therefore preserve accepted peaks (and their delegates); zoom, slip, split
-    and media changes honestly fall back to pending rather than drawing a
-    peak that no longer matches the mapping.
+    A sample survives only while its owning Audio Element lane (Clip/Asset/
+    Stream/Element identity) and its projected source window are unchanged.
+    Scroll, move and left/right trim therefore preserve accepted peaks (and
+    their delegates); zoom, slip, split and media changes honestly fall back
+    to pending rather than drawing a peak that no longer matches the mapping.
     """
 
     visuals_by_key = {
@@ -3653,53 +3617,79 @@ def _carry_over_waveform_visuals(
         plan = plans[card_visual_key]
         previous_plan = previous_plans.get(card_visual_key)
         previous_visual = visuals_by_key.get(card_visual_key)
-        previous_samples: dict[str, _TimelineWaveformSample] = {}
-        previous_cells: dict[str, _TimelineWaveformCell] = {}
-        if (
-            previous_plan is not None
-            and previous_visual is not None
-            and _waveform_plan_sample_spec(previous_plan)
-            == _waveform_plan_sample_spec(plan)
-            and len(previous_plan.cells) == len(previous_visual.samples)
-        ):
-            for cell, sample in zip(previous_plan.cells, previous_visual.samples):
-                previous_samples[cell.sample_key] = sample
-                previous_cells[cell.sample_key] = cell
+        previous_lane_cells: dict[int, dict[str, _TimelineWaveformCell]] = {}
+        previous_lane_samples: dict[int, dict[str, _TimelineWaveformSample]] = {}
+        if previous_plan is not None and previous_visual is not None:
+            previous_samples_by_lane: dict[
+                int, dict[str, _TimelineWaveformSample]
+            ] = {}
+            for sample in previous_visual.samples:
+                previous_samples_by_lane.setdefault(sample.lane_index, {})[
+                    sample.sample_key
+                ] = sample
+            for lane in previous_plan.lanes:
+                spec = _waveform_lane_sample_spec(lane)
+                match = next(
+                    (
+                        candidate
+                        for candidate in plan.lanes
+                        if _waveform_lane_sample_spec(candidate) == spec
+                    ),
+                    None,
+                )
+                if match is None:
+                    continue
+                previous_lane_cells[lane.lane_index] = {
+                    cell.sample_key: cell for cell in lane.cells
+                }
+                previous_lane_samples[lane.lane_index] = (
+                    previous_samples_by_lane.get(lane.lane_index, {})
+                )
         samples: list[_TimelineWaveformSample] = []
-        for cell in plan.cells:
-            sample = previous_samples.get(cell.sample_key)
-            previous_cell = previous_cells.get(cell.sample_key)
-            if (
-                sample is not None
-                and previous_cell is not None
-                and previous_cell.source_start == cell.source_start
-                and previous_cell.source_end == cell.source_end
-            ):
-                samples.append(
-                    _TimelineWaveformSample(
-                        state=sample.state,
-                        local_x=cell.local_x,
-                        local_width=cell.local_width,
-                        minimum=sample.minimum,
-                        maximum=sample.maximum,
-                        sample_key=cell.sample_key,
+        for lane in plan.lanes:
+            cells_by_key = previous_lane_cells.get(lane.lane_index, {})
+            samples_by_key = previous_lane_samples.get(lane.lane_index, {})
+            for cell in lane.cells:
+                sample = samples_by_key.get(cell.sample_key)
+                previous_cell = cells_by_key.get(cell.sample_key)
+                if (
+                    sample is not None
+                    and previous_cell is not None
+                    and previous_cell.source_start == cell.source_start
+                    and previous_cell.source_end == cell.source_end
+                ):
+                    samples.append(
+                        _TimelineWaveformSample(
+                            state=sample.state,
+                            local_x=cell.local_x,
+                            local_width=cell.local_width,
+                            minimum=sample.minimum,
+                            maximum=sample.maximum,
+                            sample_key=cell.sample_key,
+                            lane_index=lane.lane_index,
+                            lane_count=plan.lane_count,
+                        )
                     )
-                )
-            else:
-                samples.append(
-                    _TimelineWaveformSample(
-                        state="pending",
-                        local_x=cell.local_x,
-                        local_width=cell.local_width,
-                        minimum=0.0,
-                        maximum=0.0,
-                        sample_key=cell.sample_key,
+                else:
+                    samples.append(
+                        _TimelineWaveformSample(
+                            state="pending",
+                            local_x=cell.local_x,
+                            local_width=cell.local_width,
+                            minimum=0.0,
+                            maximum=0.0,
+                            sample_key=cell.sample_key,
+                            lane_index=lane.lane_index,
+                            lane_count=plan.lane_count,
+                        )
                     )
-                )
         carried.append(
             _TimelineWaveformVisual(
                 card_visual_key=card_visual_key,
                 samples=tuple(samples),
+                layout=plan.layout,
+                mode=plan.mode,
+                lane_count=plan.lane_count,
             )
         )
     return tuple(carried)

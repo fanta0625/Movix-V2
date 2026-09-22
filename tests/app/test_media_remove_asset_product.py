@@ -32,11 +32,11 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
 
-from tests.core.support import make_empty_project
+from tests.core.support import insert_media_clip, make_empty_project
 
 
 def _settings() -> ProgramSettings:
@@ -137,7 +137,9 @@ def _dispatch_remove(
 
 
 def _write_project_with_clip(path: Path) -> tuple[str, str]:
-    project = make_empty_project(name="Removal", project_id="remove-project")
+    project = make_empty_project(
+        name="Removal", project_id="remove-project"
+    )
     asset = project.add_asset(
         asset_id="asset-used",
         name="Used Camera",
@@ -175,18 +177,20 @@ def _write_project_with_clip(path: Path) -> tuple[str, str]:
         ),
         confirmed_stream_ids=("asset-free-video",),
     )
-    video_track = project.edit_timeline(project.timeline.id).add_track(
+    editor = project.edit_timeline(project.timeline.id)
+    video_track = editor.add_track(
         track_id="video-track",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
-    audio_track = project.edit_timeline(project.timeline.id).add_track(
+    audio_track = editor.add_track(
         track_id="audio-track",
         name="A1",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
+    insert_media_clip(
+        editor,
+        project,
         track_id=video_track.id,
         clip_id="video-clip",
         asset_id=asset.id,
@@ -194,7 +198,9 @@ def _write_project_with_clip(path: Path) -> tuple[str, str]:
         at=Time.zero(),
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
-    editor.insert_media_clip(
+    insert_media_clip(
+        editor,
+        project,
         track_id=audio_track.id,
         clip_id="audio-clip",
         asset_id=asset.id,
@@ -203,7 +209,7 @@ def _write_project_with_clip(path: Path) -> tuple[str, str]:
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
     path.write_bytes(
-        target_project_to_v04_bytes(
+        project_to_bytes(
             project,
             target_context=ProjectDocumentContext(
                 MediaPathFlavor.WINDOWS

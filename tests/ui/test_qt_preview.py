@@ -26,7 +26,7 @@ from movix.program import (
 )
 from movix.ui import PreviewError, PreviewErrorKind, PreviewStatus
 
-from tests.core.support import make_scenario
+from tests.core.support import make_composite_scenario
 
 
 PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
@@ -611,7 +611,7 @@ def test_reference_panel_keeps_play_enabled_at_end_for_restart() -> None:
 
 def test_reference_panel_distinguishes_gap_outside_and_error() -> None:
     _ensure_app()
-    scenario = make_scenario()
+    scenario = make_composite_scenario()
     scenario.editor.insert_media_clip(
         clip_id="clip-video",
         track_id=scenario.video_track.id,
@@ -635,7 +635,7 @@ def test_reference_panel_distinguishes_gap_outside_and_error() -> None:
     panel = ReferencePreviewPanel()
     panel.configure_timeline(
         edit_rate=scenario.project.sequence.program_settings.edit_rate,
-        duration=scenario.editor.timeline.duration,
+        duration=scenario.timeline.duration,
     )
 
     gap = coordinator.seek(Time.seconds(2))
@@ -697,7 +697,7 @@ def _ensure_app():
 
 
 def _make_preview_coordinator() -> PreviewCoordinator:
-    scenario = make_scenario()
+    scenario = make_composite_scenario()
     scenario.editor.insert_media_clip(
         clip_id="clip-video",
         track_id=scenario.video_track.id,

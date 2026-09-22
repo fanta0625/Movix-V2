@@ -37,8 +37,8 @@ from movix.core import (
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
 from movix.media import (
     AssetObservedMedia,
@@ -323,7 +323,7 @@ def test_relink_router_uses_fresh_affected_clip_ids_for_history_metadata(
         expected_baseline=expected_media_baseline(),
     )
     project_path.write_bytes(
-        target_project_to_v04_bytes(project, target_context=context)
+        project_to_bytes(project, target_context=context)
     )
     opened = router.dispatch(
         WorkspaceCommandInvocation(

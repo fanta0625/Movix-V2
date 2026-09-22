@@ -4,23 +4,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
 
-from movix.core import (
-    AVClipLink,
-    CoreError,
-    EntityId,
-    ErrorCode,
-    Track,
-    TrackKind,
-)
-from movix.core._project_semantic_snapshot import create_project_semantic_snapshot
-from movix.core._target_project import _TargetProject
-from movix.core._target_timeline import _TargetTimeline
+from movix.core import CoreError, EntityId, ErrorCode
+from movix.core._project import Project
+from movix.core._project_snapshot import create_project_semantic_snapshot
 from movix.core._validation import validate_entity_id
 
 from ._project_history import (
     AssetCollectionChange,
+    SequenceChange,
+    TimelineChange,
     PreparedProjectCommit,
-    ProgramSettingsChange,
     ProjectChange,
     ProjectEditingError,
     ProjectEditingErrorCode,
@@ -29,23 +22,22 @@ from ._project_history import (
     ProjectHistoryEntry,
     ProjectHistoryState,
     ProjectMutationTransaction,
-    SequenceMarkerCollectionChange,
-    SequenceMainTrackChange,
-    TimelineGraphChange,
-    TimelineGraphParticipantState,
-    TimelineTrackOrderChange,
-    TimelineTrackStructureChange,
-)
-from ._project_candidate import clone_target_project
-from ._snapshots import (
-    AVClipLinkSnapshot,
-    ClipSnapshot,
-    PlacedClipSnapshot,
-    TrackSnapshot,
 )
 
 
 ProjectPreparationResult: TypeAlias = PreparedProjectCommit | ProjectEditResult
+
+
+def _clone_candidate(candidate: Project):
+    """Clone the Project candidate without a second history/replay path."""
+
+    return candidate._clone_for_edit()
+
+
+def _candidate_snapshot(candidate: Project):
+    """Canonical semantic snapshot of the candidate Project."""
+
+    return create_project_semantic_snapshot(candidate)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +49,7 @@ class _EngineRejection(Exception):
 
 def prepare_project_execute(
     *,
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -116,7 +108,7 @@ def prepare_project_execute(
         )
 
     try:
-        next_candidate = clone_target_project(candidate)
+        next_candidate = _clone_candidate(candidate)
         for change in transaction.changes.application_order:
             next_candidate = _apply_change(
                 next_candidate,
@@ -148,9 +140,7 @@ def prepare_project_execute(
             transaction_id=transaction.transaction_id,
         )
 
-    if create_project_semantic_snapshot(
-        next_candidate
-    ) == create_project_semantic_snapshot(candidate):
+    if _candidate_snapshot(next_candidate) == _candidate_snapshot(candidate):
         return ProjectEditResult(
             status=ProjectEditStatus.NO_OP,
             transaction_id=transaction.transaction_id,
@@ -192,7 +182,7 @@ def prepare_project_execute(
 
 def prepare_project_undo(
     *,
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -235,7 +225,7 @@ def prepare_project_undo(
 
 def prepare_project_redo(
     *,
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -278,7 +268,7 @@ def prepare_project_redo(
 
 def _prepare_replay(
     *,
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -288,7 +278,7 @@ def _prepare_replay(
     undo: bool,
 ) -> ProjectPreparationResult:
     try:
-        next_candidate = clone_target_project(candidate)
+        next_candidate = _clone_candidate(candidate)
         ordered_changes = entry.changes_in_application_order
         replay_changes = reversed(ordered_changes) if undo else ordered_changes
         for change in replay_changes:
@@ -315,9 +305,7 @@ def _prepare_replay(
             transaction_id=entry.transaction_id,
         )
 
-    if create_project_semantic_snapshot(
-        next_candidate
-    ) == create_project_semantic_snapshot(candidate):
+    if _candidate_snapshot(next_candidate) == _candidate_snapshot(candidate):
         return _reject(
             ProjectEditingErrorCode.HISTORY_CONFLICT,
             "History replay would not change the complete Project candidate",
@@ -338,126 +326,69 @@ def _prepare_replay(
 
 
 def _apply_change(
-    candidate: _TargetProject,
+    candidate: Project,
     change: ProjectChange,
     *,
     forward: bool,
     conflict_code: ProjectEditingErrorCode,
     invalid_code: ProjectEditingErrorCode,
-) -> _TargetProject:
+) -> Project:
+    if isinstance(change, TimelineChange):
+        return _apply_timeline_change(
+            candidate,
+            change,
+            forward=forward,
+            conflict_code=conflict_code,
+            invalid_code=invalid_code,
+        )
+    if isinstance(change, SequenceChange):
+        expected = change.before if forward else change.after
+        target = change.after if forward else change.before
+        if not isinstance(candidate, Project):
+            raise _EngineRejection(
+                invalid_code,
+                "Composite Sequence change requires a composite Project",
+                {"reason": "project_backend_mismatch"},
+            )
+        if candidate.sequence != expected:
+            raise _EngineRejection(
+                conflict_code,
+                "Current composite Sequence does not match the declared state",
+                {
+                    "reason": "composite_sequence_state_mismatch",
+                    "sequence_id": change.sequence_id,
+                },
+            )
+        candidate._replace_sequence(target)
+        return candidate
     if isinstance(change, AssetCollectionChange):
         expected = change.before if forward else change.after
         target = change.after if forward else change.before
-        if candidate.id != change.project_id:
+        if not isinstance(candidate, Project):
             raise _EngineRejection(
-                ProjectEditingErrorCode.TARGET_STALE,
-                "Asset change does not match the candidate Project",
-                {"reason": "project_identity_mismatch"},
+                invalid_code,
+                "Composite Asset change requires a composite Project",
+                {"reason": "project_backend_mismatch"},
+            )
+        if change.project_id != candidate.id:
+            raise _EngineRejection(
+                conflict_code,
+                "Current Project does not match the declared Asset change",
+                {
+                    "reason": "project_identity_mismatch",
+                    "project_id": change.project_id,
+                },
             )
         if candidate.assets != expected:
             raise _EngineRejection(
                 conflict_code,
-                "Current Project Assets do not match the declared expected state",
+                "Current Asset collection does not match the declared state",
                 {
                     "reason": "asset_collection_state_mismatch",
                     "project_id": change.project_id,
                 },
             )
         candidate._replace_assets(target)
-        return candidate
-    if isinstance(change, ProgramSettingsChange):
-        expected = change.before if forward else change.after
-        target = change.after if forward else change.before
-        if candidate.sequence.program_settings != expected:
-            raise _EngineRejection(
-                conflict_code,
-                "Current ProgramSettings do not match the declared expected state",
-                {
-                    "reason": "program_settings_state_mismatch",
-                    "sequence_id": change.sequence_id,
-                },
-            )
-        if change.sequence_id != candidate.sequence.id:
-            raise _EngineRejection(
-                ProjectEditingErrorCode.TARGET_STALE,
-                "ProgramSettings change does not match the candidate Sequence",
-                {"reason": "sequence_identity_mismatch"},
-            )
-        candidate._replace_program_settings(target)
-        return candidate
-    if isinstance(change, SequenceMarkerCollectionChange):
-        expected = change.before if forward else change.after
-        target = change.after if forward else change.before
-        if change.sequence_id != candidate.sequence.id:
-            raise _EngineRejection(
-                ProjectEditingErrorCode.TARGET_STALE,
-                "Marker change does not match the candidate Sequence",
-                {"reason": "sequence_identity_mismatch"},
-            )
-        if candidate.sequence.markers != expected:
-            raise _EngineRejection(
-                conflict_code,
-                "Current Sequence markers do not match the declared expected state",
-                {
-                    "reason": "sequence_markers_state_mismatch",
-                    "sequence_id": change.sequence_id,
-                },
-            )
-        candidate._replace_sequence_markers(target)
-        return candidate
-    if isinstance(change, SequenceMainTrackChange):
-        expected = change.before if forward else change.after
-        target = change.after if forward else change.before
-        if change.sequence_id != candidate.sequence.id:
-            raise _EngineRejection(
-                ProjectEditingErrorCode.TARGET_STALE,
-                "Main Track change does not match the candidate Sequence",
-                {"reason": "sequence_identity_mismatch"},
-            )
-        if candidate.sequence.main_video_track_id != expected:
-            raise _EngineRejection(
-                conflict_code,
-                "Current main video Track does not match the declared state",
-                {
-                    "reason": "sequence_main_video_track_state_mismatch",
-                    "sequence_id": change.sequence_id,
-                },
-            )
-        candidate._replace_main_video_track(target)
-        return candidate
-    if isinstance(change, TimelineGraphChange):
-        expected = change.before if forward else change.after
-        target = change.after if forward else change.before
-        _validate_graph_participation(
-            candidate,
-            change,
-            expected=expected,
-            conflict_code=conflict_code,
-            invalid_code=invalid_code,
-        )
-        _apply_timeline_target(candidate, change, target=target)
-        return candidate
-    if isinstance(change, TimelineTrackOrderChange):
-        expected = change.before if forward else change.after
-        target = change.after if forward else change.before
-        _validate_track_order_participation(
-            candidate,
-            change,
-            expected=expected,
-            conflict_code=conflict_code,
-        )
-        _apply_timeline_track_order(candidate, target=target)
-        return candidate
-    if isinstance(change, TimelineTrackStructureChange):
-        expected = change.before if forward else change.after
-        target = change.after if forward else change.before
-        _validate_track_structure_participation(
-            candidate,
-            change,
-            expected=expected,
-            conflict_code=conflict_code,
-        )
-        _apply_timeline_track_structure(candidate, target=target)
         return candidate
     raise _EngineRejection(
         invalid_code,
@@ -466,416 +397,65 @@ def _apply_change(
     )
 
 
-def _validate_track_order_participation(
-    candidate: _TargetProject,
-    change: TimelineTrackOrderChange,
+def _apply_timeline_change(
+    candidate: Project,
+    change: TimelineChange,
     *,
-    expected: tuple[TrackSnapshot, ...],
-    conflict_code: ProjectEditingErrorCode,
-) -> None:
-    if change.timeline_id != candidate.timeline.id:
-        raise _EngineRejection(
-            ProjectEditingErrorCode.TARGET_STALE,
-            "Timeline Track order change does not match the candidate graph",
-            {
-                "reason": "timeline_identity_mismatch",
-                "expected_graph_id": candidate.timeline.id,
-                "change_graph_id": change.timeline_id,
-            },
-        )
-    current = tuple(
-        TrackSnapshot.from_track(track, index)
-        for index, track in enumerate(candidate.timeline.tracks)
-    )
-    if current != expected:
-        raise _EngineRejection(
-            conflict_code,
-            "Current Timeline Track order does not match the expected side",
-            {
-                "reason": "timeline_track_order_state_mismatch",
-                "timeline_id": candidate.timeline.id,
-            },
-        )
-
-
-def _apply_timeline_track_order(
-    candidate: _TargetProject,
-    *,
-    target: tuple[TrackSnapshot, ...],
-) -> None:
-    editor = candidate.edit_timeline(candidate.timeline.id)
-    track_ids_by_kind: dict[object, list[EntityId]] = {}
-    for track in target:
-        track_ids_by_kind.setdefault(track.kind, []).append(track.track_id)
-    for track_ids in track_ids_by_kind.values():
-        for target_ordinal, track_id in enumerate(track_ids):
-            editor.reorder_track(track_id, target_ordinal)
-    current = tuple(
-        TrackSnapshot.from_track(track, index)
-        for index, track in enumerate(candidate.timeline.tracks)
-    )
-    if current != target:
-        raise _EngineRejection(
-            ProjectEditingErrorCode.TRANSACTION_FAILED,
-            "Core Track reorder did not produce the declared target order",
-            {
-                "reason": "timeline_track_order_apply_mismatch",
-                "timeline_id": candidate.timeline.id,
-            },
-        )
-
-
-def _validate_track_structure_participation(
-    candidate: _TargetProject,
-    change: TimelineTrackStructureChange,
-    *,
-    expected: tuple[TrackSnapshot, ...],
-    conflict_code: ProjectEditingErrorCode,
-) -> None:
-    if change.timeline_id != candidate.timeline.id:
-        raise _EngineRejection(
-            conflict_code,
-            "Timeline Track structure change does not match target Timeline",
-            {
-                "reason": "timeline_identity_mismatch",
-                "expected_graph_id": candidate.timeline.id,
-                "change_graph_id": change.timeline_id,
-            },
-        )
-    current = tuple(
-        TrackSnapshot.from_track(track, index)
-        for index, track in enumerate(candidate.timeline.tracks)
-    )
-    if current != expected:
-        raise _EngineRejection(
-            conflict_code,
-            "Current Timeline Track structure does not match the expected side",
-            {
-                "reason": "timeline_track_structure_state_mismatch",
-                "timeline_id": candidate.timeline.id,
-            },
-        )
-
-
-def _apply_timeline_track_structure(
-    candidate: _TargetProject,
-    *,
-    target: tuple[TrackSnapshot, ...],
-) -> None:
-    editor = candidate.edit_timeline(candidate.timeline.id)
-    target_track_ids = {t.track_id for t in target}
-    current_track_ids = [t.id for t in candidate.timeline.tracks]
-
-    for track_id in current_track_ids:
-        if track_id not in target_track_ids:
-            editor.remove_track(track_id)
-
-    for target_index, t in enumerate(target):
-        existing = [track.id for track in candidate.timeline.tracks]
-        if t.track_id not in existing:
-            editor.add_track(
-                name=t.name,
-                kind=t.kind,
-                index=target_index,
-                track_id=t.track_id,
-                metadata=t.thaw_metadata(),
-                locked=t.locked,
-                sync_locked=t.sync_locked,
-                muted=t.muted,
-                soloed=t.soloed,
-            )
-
-    track_ids_by_kind: dict[object, list[EntityId]] = {}
-    for track in target:
-        track_ids_by_kind.setdefault(track.kind, []).append(track.track_id)
-    for track_ids in track_ids_by_kind.values():
-        for target_ordinal, track_id in enumerate(track_ids):
-            editor.reorder_track(track_id, target_ordinal)
-
-    for t in target:
-        editor.rename_track(t.track_id, t.name)
-        editor.set_track_sync_lock(t.track_id, t.sync_locked)
-        if t.kind is TrackKind.AUDIO:
-            editor.set_track_lock(t.track_id, False)
-            editor.set_track_mute(t.track_id, t.muted)
-            editor.set_track_solo(t.track_id, t.soloed)
-        editor.set_track_lock(t.track_id, t.locked)
-
-    current = tuple(
-        TrackSnapshot.from_track(track, index)
-        for index, track in enumerate(candidate.timeline.tracks)
-    )
-    if current != target:
-        raise _EngineRejection(
-            ProjectEditingErrorCode.TRANSACTION_FAILED,
-            "Core Track structure change did not produce the declared target structure",
-            {
-                "reason": "timeline_track_structure_apply_mismatch",
-                "timeline_id": candidate.timeline.id,
-            },
-        )
-
-
-def _validate_graph_participation(
-    candidate: _TargetProject,
-    change: TimelineGraphChange,
-    *,
-    expected: TimelineGraphParticipantState,
+    forward: bool,
     conflict_code: ProjectEditingErrorCode,
     invalid_code: ProjectEditingErrorCode,
-) -> None:
-    if change.timeline_id != candidate.timeline.id:
+) -> Project:
+    """Apply one whole-graph composite change to a composite candidate."""
+
+    if not isinstance(candidate, Project):
+        raise _EngineRejection(
+            invalid_code,
+            "Composite Timeline change requires a composite Project",
+            {"reason": "project_backend_mismatch"},
+        )
+    expected_timeline = change.before_timeline if forward else change.after_timeline
+    target_timeline = change.after_timeline if forward else change.before_timeline
+    expected_main = (
+        change.before_main_media_track_id
+        if forward
+        else change.after_main_media_track_id
+    )
+    target_main = (
+        change.after_main_media_track_id
+        if forward
+        else change.before_main_media_track_id
+    )
+    if change.sequence_id != candidate.sequence.id:
         raise _EngineRejection(
             ProjectEditingErrorCode.TARGET_STALE,
-            "Timeline graph change does not match the candidate graph",
+            "Composite Timeline change does not match the candidate Sequence",
+            {"reason": "sequence_identity_mismatch"},
+        )
+    if candidate.timeline != expected_timeline:
+        raise _EngineRejection(
+            conflict_code,
+            "Current composite Timeline does not match the declared expected state",
             {
-                "reason": "timeline_identity_mismatch",
-                "expected_graph_id": candidate.timeline.id,
-                "change_graph_id": change.timeline_id,
+                "reason": "composite_timeline_state_mismatch",
+                "timeline_id": change.timeline_id,
             },
         )
-    timeline = candidate.timeline
-    before_clip_ids = {value.clip.clip_id for value in change.before.clips}
-    after_clip_ids = {value.clip.clip_id for value in change.after.clips}
-    participant_clip_ids = before_clip_ids | after_clip_ids
-    before_link_ids = {value.link_id for value in change.before.links}
-    after_link_ids = {value.link_id for value in change.after.links}
-    participant_link_ids = before_link_ids | after_link_ids
-    before_track_ids = {value.track_id for value in change.before.tracks}
-    after_track_ids = {value.track_id for value in change.after.tracks}
-    participant_track_ids = before_track_ids | after_track_ids
-    expected_clips = {value.clip.clip_id: value for value in expected.clips}
-    expected_links = {value.link_id: value for value in expected.links}
-    expected_tracks = {value.track_id: value for value in expected.tracks}
-
-    for track_id in participant_track_ids:
-        current = _find_track_snapshot(timeline, track_id)
-        if current != expected_tracks.get(track_id):
-            raise _EngineRejection(
-                conflict_code,
-                "Current Timeline Track participation does not match the expected side",
-                {
-                    "reason": "timeline_track_state_mismatch",
-                    "timeline_id": timeline.id,
-                    "track_id": track_id,
-                },
-            )
-
-    for clip_id in participant_clip_ids:
-        current = _find_placed_clip(timeline, clip_id)
-        if current != expected_clips.get(clip_id):
-            raise _EngineRejection(
-                conflict_code,
-                "Current Timeline Clip participation does not match the expected side",
-                {
-                    "reason": "timeline_clip_state_mismatch",
-                    "timeline_id": timeline.id,
-                    "clip_id": clip_id,
-                },
-            )
-        if current is not None:
-            current_link = _find_link_for_clip(timeline, clip_id)
-            if current_link is not None and current_link.id not in participant_link_ids:
-                raise _EngineRejection(
-                    invalid_code,
-                    "Timeline graph change omits a linked companion dependency",
-                    {
-                        "reason": "linked_companion_missing",
-                        "timeline_id": timeline.id,
-                        "clip_id": clip_id,
-                        "link_id": current_link.id,
-                    },
-                )
-
-    for link_id in participant_link_ids:
-        current_link = _find_link(timeline, link_id)
-        current_snapshot = (
-            None
-            if current_link is None
-            else _link_snapshot(current_link)
+    if candidate.sequence.main_media_track_id != expected_main:
+        raise _EngineRejection(
+            conflict_code,
+            "Current main Media Track does not match the declared state",
+            {
+                "reason": "sequence_main_media_track_state_mismatch",
+                "sequence_id": change.sequence_id,
+            },
         )
-        if current_snapshot != expected_links.get(link_id):
-            raise _EngineRejection(
-                conflict_code,
-                "Current Timeline link participation does not match the expected side",
-                {
-                    "reason": "timeline_link_state_mismatch",
-                    "timeline_id": timeline.id,
-                    "link_id": link_id,
-                },
-            )
-
-    for placed in (*change.before.clips, *change.after.clips):
-        try:
-            timeline.get_track(placed.track_id)
-        except CoreError as error:
-            raise _EngineRejection(
-                invalid_code,
-                "Timeline graph change references an unavailable Track",
-                {
-                    "reason": "track_identity_mismatch",
-                    "timeline_id": timeline.id,
-                    "track_id": placed.track_id,
-                    "core_code": error.code.value,
-                },
-            ) from error
-
-
-def _apply_timeline_target(
-    candidate: _TargetProject,
-    change: TimelineGraphChange,
-    *,
-    target: TimelineGraphParticipantState,
-) -> None:
-    project = candidate
-    timeline = project.timeline
-    participant_clip_ids = {
-        value.clip.clip_id for value in (*change.before.clips, *change.after.clips)
-    }
-    participant_link_ids = {
-        value.link_id for value in (*change.before.links, *change.after.links)
-    }
-
-    without_links = _TargetTimeline(
-        id=timeline.id,
-        name=timeline.name,
-        tracks=timeline.tracks,
-        metadata=timeline.metadata,
-        av_clip_links=tuple(
-            link for link in timeline.av_clip_links if link.id not in participant_link_ids
-        ),
-    )
-    project._replace_timeline(without_links)
-
-    without_clips = _TargetTimeline(
-        id=without_links.id,
-        name=without_links.name,
-        tracks=tuple(
-            Track(
-                id=track.id,
-                name=track.name,
-                kind=track.kind,
-                items=tuple(
-                    item for item in track.items if item.id not in participant_clip_ids
-                ),
-                metadata=track.metadata,
-                locked=track.locked,
-                sync_locked=track.sync_locked,
-                muted=track.muted,
-                soloed=track.soloed,
-            )
-            for track in without_links.tracks
-        ),
-        metadata=without_links.metadata,
-        av_clip_links=without_links.av_clip_links,
-    )
-    project._replace_timeline(without_clips)
-
-    editor = project.edit_timeline(candidate.timeline.id)
-    for track in target.tracks:
-        editor.rename_track(track.track_id, track.name)
-        editor.set_track_sync_lock(track.track_id, track.sync_locked)
-        if track.kind is TrackKind.AUDIO:
-            # Restore persistent Audio mix state before the final lock so a
-            # snapshot that is both locked and muted/soloed round-trips.
-            editor.set_track_lock(track.track_id, False)
-            editor.set_track_mute(track.track_id, track.muted)
-            editor.set_track_solo(track.track_id, track.soloed)
-        editor.set_track_lock(track.track_id, track.locked)
-
-    for placed in target.clips:
-        snapshot = placed.clip
-        metadata = snapshot.thaw_metadata()
-        if snapshot.clip_type == "media":
-            if (
-                snapshot.asset_id is None
-                or snapshot.stream_id is None
-                or snapshot.source_range is None
-                or snapshot.conform is None
-            ):
-                raise CoreError(
-                    code=ErrorCode.INVALID_CLIP,
-                    message="Media Clip snapshot is incomplete",
-                    entity_id=snapshot.clip_id,
-                    path="timeline_graph_change.clips",
-                    details={"reason": "incomplete_media_clip_snapshot"},
-                )
-            editor.insert_media_clip(
-                track_id=placed.track_id,
-                asset_id=snapshot.asset_id,
-                stream_id=snapshot.stream_id,
-                at=snapshot.timeline_range.start,
-                source_range=snapshot.source_range,
-                name=snapshot.name,
-                conform=snapshot.conform,
-                clip_id=snapshot.clip_id,
-                metadata=metadata,
-                muted=snapshot.muted,
-            )
-        elif snapshot.clip_type == "text":
-            if snapshot.text is None:
-                raise CoreError(
-                    code=ErrorCode.INVALID_CLIP,
-                    message="Text Clip snapshot is incomplete",
-                    entity_id=snapshot.clip_id,
-                    path="timeline_graph_change.clips",
-                    details={"reason": "incomplete_text_clip_snapshot"},
-                )
-            editor.insert_text_clip(
-                track_id=placed.track_id,
-                text=snapshot.text,
-                timeline_range=snapshot.timeline_range,
-                name=snapshot.name,
-                clip_id=snapshot.clip_id,
-                metadata=metadata,
-            )
-        else:
-            raise AssertionError("Closed Clip snapshots only support media and text")
-
-    for link in target.links:
-        editor.link_av_clips(
-            video_clip_id=link.video_clip_id,
-            audio_clip_id=link.audio_clip_id,
-            link_id=link.link_id,
-        )
-
-
-def _find_placed_clip(timeline: Timeline, clip_id: EntityId) -> PlacedClipSnapshot | None:
-    for track in timeline.tracks:
-        for item in track.items:
-            if item.id == clip_id:
-                return PlacedClipSnapshot(track.id, ClipSnapshot.from_item(item))
-    return None
-
-
-def _find_track_snapshot(timeline: Timeline, track_id: EntityId) -> TrackSnapshot | None:
-    for index, track in enumerate(timeline.tracks):
-        if track.id == track_id:
-            return TrackSnapshot.from_track(track, index)
-    return None
-
-
-def _find_link_for_clip(timeline: Timeline, clip_id: EntityId) -> AVClipLink | None:
-    for link in timeline.av_clip_links:
-        if clip_id in (link.video_clip_id, link.audio_clip_id):
-            return link
-    return None
-
-
-def _find_link(timeline: Timeline, link_id: EntityId) -> AVClipLink | None:
-    for link in timeline.av_clip_links:
-        if link.id == link_id:
-            return link
-    return None
-
-
-def _link_snapshot(link: AVClipLink) -> AVClipLinkSnapshot:
-    return AVClipLinkSnapshot.from_link(link)
+    candidate._replace_timeline_and_main_media_track(target_timeline, target_main)
+    return candidate
 
 
 def _validate_common_correlation(
     *,
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -906,10 +486,10 @@ def _validate_common_correlation(
             details,
             transaction_id=transaction_id,
         )
-    if not isinstance(candidate, _TargetProject):
+    if not isinstance(candidate, Project):
         return _reject(
             ProjectEditingErrorCode.INVALID_TRANSACTION,
-            "Candidate must be a target Project",
+            "Candidate must be a target or composite Project",
             {"value_type": type(candidate).__name__},
             transaction_id=transaction_id,
         )
@@ -977,7 +557,7 @@ def _validate_common_correlation(
 
 def _validate_transaction_correlation(
     *,
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -1040,7 +620,7 @@ def _validate_transaction_correlation(
 
 
 def _validate_entry_correlation(
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     entry: ProjectHistoryEntry,
 ) -> ProjectEditResult | None:
@@ -1070,7 +650,7 @@ def _validate_entry_correlation(
 
 def _prepared(
     *,
-    candidate: _TargetProject,
+    candidate: Project,
     history: ProjectHistoryState,
     project_revision: int,
     session_id: EntityId,
@@ -1089,7 +669,7 @@ def _prepared(
         prepare_id=prepare_id,
         transaction_id=transaction_id,
         next_candidate=candidate,
-        next_candidate_snapshot=create_project_semantic_snapshot(candidate),
+        next_candidate_snapshot=_candidate_snapshot(candidate),
         next_project_revision=project_revision + 1,
         next_history=history,
     )

@@ -1,6 +1,7 @@
 """Persistent Clip mute / Track mute / Track solo transaction and router tests."""
 
 from __future__ import annotations
+from tests.core.support import insert_av_clip, insert_media_clip
 
 from fractions import Fraction
 from pathlib import Path
@@ -83,10 +84,10 @@ def _make_audio_project() -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_media_clip(
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    editor.add_track(name="A2", kind=TrackKind.MEDIA, track_id="track-a2")
+    insert_media_clip(editor, editor.project,
         track_id="track-a1",
         asset_id="asset-1",
         stream_id="a0",
@@ -94,7 +95,7 @@ def _make_audio_project() -> Project:
         source_range=TimeRange(Time.zero(), Time.seconds(2)),
         clip_id="clip-a1",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-a1",
         asset_id="asset-1",
         stream_id="a0",
@@ -102,7 +103,7 @@ def _make_audio_project() -> Project:
         source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
         clip_id="clip-a1b",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-a2",
         asset_id="asset-1",
         stream_id="a0",
@@ -145,9 +146,9 @@ def _make_linked_audio_project() -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_linked_av_clips(
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    insert_av_clip(editor,
         video_track_id="track-v1",
         audio_track_id="track-a1",
         asset_id="asset-1",
@@ -165,13 +166,15 @@ def _make_linked_audio_project() -> Project:
 def test_linked_av_mute_stays_on_the_audio_member() -> None:
     _, session = stage_session(project=_make_linked_audio_project())
     coordinator = TimelineEditCoordinator(project_session=session)
-    assert coordinator.set_clip_mute("clip-a1", True).status is (
+    assert coordinator.set_clip_mute("clip-v1", True).status is (
         ProjectEditStatus.COMMITTED
     )
     project = coordinator.observe().project
-    assert project.timeline.get_item("clip-a1").muted is True
-    # The video member is never mutated by an Audio operation.
-    assert project.timeline.get_item("clip-v1").muted is False
+    clip = project.timeline.get_clip("clip-v1")
+    # One Clip owns both Elements; only the Audio Element carries mute.
+    assert clip.audio_elements[0].muted is True
+    assert isinstance(clip.video_elements[0], type(clip.video_elements[0]))
+    assert not hasattr(clip.video_elements[0], "muted")
 
 
 def _assert_rejected_atomically(result, *, before) -> None:
@@ -229,8 +232,8 @@ def test_clip_mute_is_one_transaction_and_undoes() -> None:
     result = coordinator.set_clip_mute("clip-a1", True)
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe()
-    assert after.project.timeline.get_item("clip-a1").muted is True
-    assert after.project.timeline.get_item("clip-a1b").muted is False
+    assert after.project.timeline.get_clip("clip-a1").audio_elements[0].muted is True
+    assert after.project.timeline.get_clip("clip-a1b").audio_elements[0].muted is False
     assert after.state.project_revision == initial_revision + 1
     assert after.editing.history.entry_count == 1
 
@@ -238,19 +241,19 @@ def test_clip_mute_is_one_transaction_and_undoes() -> None:
         ProjectEditStatus.NO_OP
     )
     session.editing.undo(expected=after.editing.version)
-    assert coordinator.observe().project.timeline.get_item(
+    assert coordinator.observe().project.timeline.get_clip(
         "clip-a1"
-    ).muted is False
+    ).audio_elements[0].muted is False
     session.editing.redo(expected=coordinator.observe().editing.version)
-    assert coordinator.observe().project.timeline.get_item(
+    assert coordinator.observe().project.timeline.get_clip(
         "clip-a1"
-    ).muted is True
+    ).audio_elements[0].muted is True
 
 
 def test_locked_track_rejects_clip_mute_track_mute_and_solo() -> None:
     _, session = stage_session(project=_make_audio_project())
     coordinator = TimelineEditCoordinator(project_session=session)
-    assert coordinator.set_track_lock("track-a1", True).status is (
+    assert coordinator.set_track_locked("track-a1", True).status is (
         ProjectEditStatus.COMMITTED
     )
     before = coordinator.observe()
@@ -269,29 +272,30 @@ def test_locked_track_rejects_clip_mute_track_mute_and_solo() -> None:
     assert after.project.timeline.get_track(
         "track-a1"
     ).locked is True
-    assert after.project.timeline.get_item(
+    assert after.project.timeline.get_clip(
         "clip-a1"
-    ).muted is False
+    ).audio_elements[0].muted is False
 
 
 def test_non_audio_targets_reject_audio_mix_controls() -> None:
     _, session = stage_session(project=_make_audio_project())
     coordinator = TimelineEditCoordinator(project_session=session)
-    video_clip = session.observe().project.timeline.get_track("track-v1")
-    assert video_clip.kind is TrackKind.VIDEO
+    assert coordinator.add_track(
+        TrackKind.SUBTITLE, name="S1", track_id="track-s1"
+    ).status is ProjectEditStatus.COMMITTED
 
-    assert coordinator.set_track_mute("track-v1", True).status is (
+    assert coordinator.set_track_mute("track-s1", True).status is (
         ProjectEditStatus.REJECTED
     )
-    assert coordinator.set_track_solo("track-v1", True).status is (
+    assert coordinator.set_track_solo("track-s1", True).status is (
         ProjectEditStatus.REJECTED
     )
-    # A false request is an illegal target, not a no-op.
-    assert coordinator.set_track_mute("track-v1", False).status is (
-        ProjectEditStatus.REJECTED
+    # Setting the only legal value on a Subtitle Track is a formal no-op.
+    assert coordinator.set_track_mute("track-s1", False).status is (
+        ProjectEditStatus.NO_OP
     )
-    assert coordinator.set_track_solo("track-v1", False).status is (
-        ProjectEditStatus.REJECTED
+    assert coordinator.set_track_solo("track-s1", False).status is (
+        ProjectEditStatus.NO_OP
     )
 
 
@@ -299,7 +303,7 @@ def test_remove_muted_soloed_empty_track_undo_restores_mix() -> None:
     _, session = stage_session(project=_make_audio_project())
     coordinator = TimelineEditCoordinator(project_session=session)
     assert coordinator.add_track(
-        TrackKind.AUDIO, name="A3", track_id="track-a3"
+        TrackKind.MEDIA, name="A3", track_id="track-a3"
     ).status is ProjectEditStatus.COMMITTED
     assert coordinator.set_track_mute("track-a3", True).status is (
         ProjectEditStatus.COMMITTED
@@ -364,12 +368,12 @@ def test_combined_mute_and_lock_transaction_undoes_and_redoes() -> None:
     assert after_redo.project.timeline.get_track("track-a1").locked is True
 
 
-def test_core_rejects_mute_and_solo_on_non_audio_tracks() -> None:
+def test_core_rejects_mute_and_solo_on_subtitle_tracks() -> None:
     with pytest.raises(CoreError) as raised:
         Track(
-            id="track-v1",
-            name="V1",
-            kind=TrackKind.VIDEO,
+            id="track-s1",
+            name="S1",
+            kind=TrackKind.SUBTITLE,
             muted=True,
         )
     assert raised.value.code is ErrorCode.INVALID_TRACK
@@ -393,28 +397,34 @@ def test_structural_edits_preserve_clip_mute_and_track_solo() -> None:
         ProjectEditStatus.COMMITTED
     )
 
-    # Split the muted clip; both halves inherit the mute.
+    # Split the muted clip; both halves inherit the mute on the Audio Element.
     split = coordinator.execute(
-        SplitClipEdit("clip-a1", Time.seconds(1)),
+        SplitClipEdit(
+            "clip-a1",
+            Time.seconds(1),
+            "clip-a1-right",
+            ("clip-a1-element-r",),
+        ),
         name="Split",
         impact_summary=("clip-a1",),
     )
     assert split.status is ProjectEditStatus.COMMITTED
     project = coordinator.observe().project
     for item in project.timeline.get_track("track-a1").items:
-        if item.id != "clip-a1b":
-            assert item.muted is True
+        if item.id == "clip-a1b":
+            continue
+        assert item.audio_elements[0].muted is True
     assert project.timeline.get_track("track-a1").soloed is True
 
     # Move the muted clip; mute and solo survive.
     move = coordinator.execute(
-        MoveClipEdit("clip-a1", Time.seconds(4)),
+        MoveClipEdit("clip-a1", "track-a1", Time.seconds(4)),
         name="Move",
         impact_summary=("clip-a1",),
     )
     assert move.status is ProjectEditStatus.COMMITTED
     moved = coordinator.observe().project
-    assert moved.timeline.get_item("clip-a1").muted is True
+    assert moved.timeline.get_clip("clip-a1").audio_elements[0].muted is True
     assert moved.timeline.get_track("track-a1").soloed is True
 
 
@@ -436,8 +446,8 @@ def test_router_dispatches_mute_solo_and_clip_mute(tmp_path: Path) -> None:
         session_id=target.session_id,
     )
     coordinator = TimelineEditCoordinator(project_session=session)
-    coordinator.add_track(TrackKind.AUDIO, name="A1", track_id="track-a1")
-    coordinator.add_track(TrackKind.AUDIO, name="A2", track_id="track-a2")
+    coordinator.add_track(TrackKind.MEDIA, name="A1", track_id="track-a1")
+    coordinator.add_track(TrackKind.MEDIA, name="A2", track_id="track-a2")
 
     def dispatch(command_id, payload):
         fresh = router.snapshot().current_target
@@ -484,7 +494,7 @@ def test_mute_solo_survive_save_and_reopen(tmp_path: Path) -> None:
         session_id=tab.session_id,
     )
     coordinator = TimelineEditCoordinator(project_session=session)
-    coordinator.add_track(TrackKind.AUDIO, name="A1", track_id="track-a1")
+    coordinator.add_track(TrackKind.MEDIA, name="A1", track_id="track-a1")
     assert coordinator.set_track_mute("track-a1", True).status is (
         ProjectEditStatus.COMMITTED
     )

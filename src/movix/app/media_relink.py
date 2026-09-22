@@ -10,7 +10,6 @@ from movix.core import (
     AudioStream,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
-    MediaClip,
     Project,
     StreamKind,
     VideoStream,
@@ -252,26 +251,33 @@ def _structural_reasons(
             _append_once(reasons, MediaRelinkReasonCode.STREAM_FACT_MISMATCH)
 
     clip_ids: list[str] = []
+    for clip_id, stream_id, source_range in _iter_asset_media(project, asset):
+        clip_ids.append(clip_id)
+        stream = next(
+            (value for value in asset.streams if value.id == stream_id),
+            None,
+        )
+        binding = None if stream is None else stream.binding
+        signature = (
+            None
+            if not isinstance(binding, ContainerStreamBinding)
+            else signatures.get(binding.container_stream_index)
+        )
+        if signature is None or signature.duration is None:
+            _append_once(reasons, MediaRelinkReasonCode.CLIP_RANGE_MISMATCH)
+        elif source_range.end > signature.duration:
+            _append_once(reasons, MediaRelinkReasonCode.CLIP_RANGE_MISMATCH)
+    return tuple(reasons), tuple(sorted(clip_ids))
+
+
+def _iter_asset_media(project, asset):
+    """Yield ``(clip_id, stream_id, source_range)`` for every Element reference."""
+
     for track in project.timeline.tracks:
         for item in track.items:
-            if not isinstance(item, MediaClip) or item.asset_id != asset.id:
-                continue
-            clip_ids.append(item.id)
-            stream = next(
-                (value for value in asset.streams if value.id == item.stream_id),
-                None,
-            )
-            binding = None if stream is None else stream.binding
-            signature = (
-                None
-                if not isinstance(binding, ContainerStreamBinding)
-                else signatures.get(binding.container_stream_index)
-            )
-            if signature is None or signature.duration is None:
-                _append_once(reasons, MediaRelinkReasonCode.CLIP_RANGE_MISMATCH)
-            elif item.source_range.end > signature.duration:
-                _append_once(reasons, MediaRelinkReasonCode.CLIP_RANGE_MISMATCH)
-    return tuple(reasons), tuple(sorted(clip_ids))
+            for element in item.elements:
+                if getattr(element, "asset_id", None) == asset.id:
+                    yield item.id, element.stream_id, element.source_range
 
 
 def _stream_facts_match(stream: object, signature: object) -> bool:

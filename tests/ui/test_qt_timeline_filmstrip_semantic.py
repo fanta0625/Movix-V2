@@ -88,6 +88,7 @@ def _filmstrip_workspace_project(
         TrackKind,
     )
     from tests.core.support import make_empty_project
+    from tests.ui.support.composite import video_clip
 
     project = make_empty_project(
         name="Filmstrip workspace",
@@ -100,32 +101,36 @@ def _filmstrip_workspace_project(
         asset_id="asset-scroll",
     )
     editor = project.edit_timeline(project.timeline.id)
-    track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
-        clip_id="clip-scroll",
-        track_id=track.id,
-        asset_id="asset-scroll",
-        stream_id=stream.id,
-        at=Time.seconds(2),
-        source_range=TimeRange(Time.zero(), Time.seconds(20)),
+    editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    editor.insert_clip(
+        "v1",
+        video_clip(
+            "clip-scroll",
+            "asset-scroll",
+            stream.id,
+            duration=Time.seconds(20),
+            timeline_start=Time.seconds(2),
+        ),
     )
     if secondary_clip:
-        second_track = editor.add_track(
-            track_id="v2", name="V2", kind=TrackKind.VIDEO
+        editor.add_track(
+            track_id="v2", name="V2", kind=TrackKind.MEDIA
         )
-        editor.insert_media_clip(
-            clip_id="clip-secondary",
-            track_id=second_track.id,
-            asset_id="asset-scroll",
-            stream_id=stream.id,
-            at=Time.seconds(2),
-            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        editor.insert_clip(
+            "v2",
+            video_clip(
+                "clip-secondary",
+                "asset-scroll",
+                stream.id,
+                duration=Time.seconds(2),
+                timeline_start=Time.seconds(2),
+            ),
         )
     for index in range(extra_video_tracks):
         editor.add_track(
             track_id=f"pad-{index}",
             name=f"PAD{index}",
-            kind=TrackKind.VIDEO,
+            kind=TrackKind.MEDIA,
         )
     if short_asset:
         _import_video_asset(
@@ -528,9 +533,23 @@ def test_formal_workspace_trim_and_selection_keep_images(
 def _clip_id_for_asset(session: object, asset_id: str) -> str:
     for track in session.observe().project.timeline.tracks:
         for item in track.items:
+            elements = getattr(item, "elements", None)
+            if elements is not None and any(
+                getattr(element, "asset_id", None) == asset_id
+                for element in elements
+            ):
+                return item.id
             if getattr(item, "asset_id", None) == asset_id:
                 return item.id
     raise AssertionError(f"no clip for asset {asset_id!r}")
+
+
+def _asset_is_placed(session: object, asset_id: str) -> bool:
+    try:
+        _clip_id_for_asset(session, asset_id)
+    except AssertionError:
+        return False
+    return True
 
 
 def test_formal_workspace_front_drop_delete_and_undo_keep_identities(
@@ -571,13 +590,7 @@ def test_formal_workspace_front_drop_delete_and_undo_keep_identities(
         target = timeline.lane_global_point(0, Time.seconds(1))
         driver.drag_media_asset_to_timeline("asset-short", target)
         driver.wait_for(
-            lambda: "asset-short"
-            in {
-                item.asset_id
-                for track in session.observe().project.timeline.tracks
-                for item in track.items
-                if hasattr(item, "asset_id")
-            },
+            lambda: _asset_is_placed(session, "asset-short"),
             description="front Clip to be placed",
         )
 

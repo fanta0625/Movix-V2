@@ -19,7 +19,7 @@ from movix.media import (
     MediaObservationOutcome,
     MediaObservationReason,
 )
-from tests.core.support import local_media_target, make_empty_project
+from tests.core.support import local_media_target, make_empty_project, insert_media_clip, insert_subtitle_clip
 
 
 def _timeline_project(
@@ -57,13 +57,13 @@ def _timeline_project(
             ),
         )
     editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
+    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
     subtitles = editor.add_track(
         track_id="track-s1",
         name="S1",
         kind=TrackKind.SUBTITLE,
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=video.id,
         clip_id="clip-b",
         asset_id="asset-b",
@@ -71,7 +71,7 @@ def _timeline_project(
         at=Time.zero(),
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=video.id,
         clip_id="clip-a-1",
         asset_id="asset-a",
@@ -83,7 +83,7 @@ def _timeline_project(
         at=Time.seconds(1),
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id=video.id,
         clip_id="clip-a-2",
         asset_id="asset-a",
@@ -99,7 +99,7 @@ def _timeline_project(
         at=Time.seconds(2),
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
-    editor.insert_text_clip(
+    insert_subtitle_clip(editor,
         track_id=subtitles.id,
         clip_id="caption-1",
         text="caption",

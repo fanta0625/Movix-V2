@@ -60,7 +60,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_CORE_PYTHON_API_V0_1.md](core/TIMELINE_CORE_PYTHON_API_V0_1.md) | 未被后续版本替代的基础Python API说明 |
 | [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | Historical / Superseded：旧Timeline API；§12保留独立音频/unlink语义，当前导出以代码为准 |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
-| [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | 当前Project JSON、reader/writer、自包含完整性、semantic locator、expected baseline与Save As |
+| [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5 取代，不再被当前 reader/writer 接受 |
+| [PROJECT_JSON_V0_5.md](formats/PROJECT_JSON_V0_5.md) | 当前 Project JSON：复合 Clip/Element、Media/Subtitle Track、`main_media_track_id`、无 `av_clip_links`；唯一生产 codec 与当前实现 |
 | [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | Simple Plan输入、编译与locator边界 |
 | [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | Historical / Superseded：v0.3格式与单graph设计来源 |
 | [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | Historical：v0.2格式，不是当前reader/writer契约 |
@@ -129,6 +130,7 @@ Accepted设计不代表其中所有能力已实现；当前能力摘要只在Con
 | [ADR-0005](adr/0005-spectrum-visual-and-fluent-window-behavior-authority.md) | Spectrum可见UI与Fluent/Windows窗口行为职责 |
 | [ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) | 唯一首次发布前兼容政策 |
 | [ADR-0007](adr/0007-widgets-shell-qt-quick-timeline-renderer.md) | Widgets壳与唯一Qt Quick Timeline embedding、RHI及替换条件 |
+| [ADR-0008](adr/0008-composite-clip-element-aggregate.md) | 复合 Clip 聚合根与 Element 组成模型（取代 AVClipLink 与 V/A Track 配对） |
 
 ADR记录长期选择、重要取舍与替换条件，不保存当前进度或逐批测试结果，不自动授权实现或Git操作。
 

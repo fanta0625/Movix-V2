@@ -42,6 +42,7 @@ def _audio_span() -> ProgramAudioSpan:
     return ProgramAudioSpan(
         track_id="audio-track",
         clip_id="audio-clip",
+        element_id="audio-element",
         source=AUDIO_SOURCE,
         timeline_range=BASE_RANGE,
         source_range=BASE_RANGE,
@@ -52,6 +53,7 @@ def _video_span() -> ProgramVideoSpan:
     return ProgramVideoSpan(
         track_id="video-track",
         clip_id="video-clip",
+        element_id="video-element",
         source=VIDEO_SOURCE,
         timeline_range=BASE_RANGE,
         source_range=BASE_RANGE,
@@ -82,6 +84,7 @@ def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
     instant = ProgramInstantAudio(
         track_id=span.track_id,
         clip_id=span.clip_id,
+        element_id=span.element_id,
         source=span.source,
         program_time=Time(1, 2),
         source_time=Time(1, 2),
@@ -89,6 +92,7 @@ def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
     assert tuple(field.name for field in fields(ProgramAudioSpan)) == (
         "track_id",
         "clip_id",
+        "element_id",
         "source",
         "timeline_range",
         "source_range",
@@ -96,6 +100,7 @@ def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
     assert tuple(field.name for field in fields(ProgramInstantAudio)) == (
         "track_id",
         "clip_id",
+        "element_id",
         "source",
         "program_time",
         "source_time",
@@ -138,6 +143,7 @@ def test_instant_audio_only_content_and_gap_use_empty_tuple_for_silence() -> Non
     contribution = ProgramInstantAudio(
         track_id="audio-track",
         clip_id="audio-clip",
+        element_id="audio-element",
         source=AUDIO_SOURCE,
         program_time=Time(1, 2),
         source_time=Time(1, 2),

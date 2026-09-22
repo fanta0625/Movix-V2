@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from movix.core import create_project_semantic_snapshot
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
 
 import json
 from copy import deepcopy
@@ -31,7 +33,7 @@ from movix.program import (
     ProgramInputCorrelation,
     evaluate_full_program,
 )
-from tests.core.support import load_vector_project_v04
+from tests.core.support import load_vector_project
 
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "audio_playback" / "v0_1"
@@ -62,7 +64,7 @@ def test_audio_playback_vector(
     project = (
         None
         if "project" not in document
-        else load_vector_project_v04(deepcopy(document["project"]))
+        else load_vector_project(deepcopy(document["project"]))
     )
     before = (
         create_project_semantic_snapshot(project)

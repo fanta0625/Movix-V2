@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib.util import find_spec
 
-from movix.core import Project, create_project_semantic_snapshot
+from movix.core._project import Project
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
 from movix.media import (
     MediaObservationBatchDelivery,
 )

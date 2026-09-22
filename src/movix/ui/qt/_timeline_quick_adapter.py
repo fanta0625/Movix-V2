@@ -63,7 +63,6 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineDragOverlay,
     _TimelineDragOverlayVisual,
     _TimelineRenderCard,
-    _TimelineRenderCompanionAudioTrack,
     _TimelineRenderEnvelope,
     _TimelineRenderMarker,
     _TimelineRenderPlayhead,
@@ -265,12 +264,8 @@ class _TrackHeaderAction(str, Enum):
     DELETE_TRACK = "delete_track"
     TOGGLE_LOCK = "toggle_lock"
     TOGGLE_SYNC_LOCK = "toggle_sync_lock"
-    TOGGLE_AUDIO_LOCK = "toggle_audio_lock"
-    TOGGLE_AUDIO_SYNC_LOCK = "toggle_audio_sync_lock"
     TOGGLE_MUTE = "toggle_mute"
     TOGGLE_SOLO = "toggle_solo"
-    TOGGLE_AUDIO_MUTE = "toggle_audio_mute"
-    TOGGLE_AUDIO_SOLO = "toggle_audio_solo"
     SET_MAIN_TRACK = "set_main_track"
     CLEAR_MAIN_TRACK = "clear_main_track"
     TOGGLE_MAGNETIC = "toggle_magnetic"
@@ -324,10 +319,6 @@ class _MediaDropPlacement:
     # components need at the exact pointer time. Always true for the
     # empty-Timeline canvas too; the commit path keys off ``track_id is None``.
     new_track: bool = False
-    # ``TE-REQ-126``: the drop lands on an existing Video Track whose Audio
-    # companion is created in the same transaction. The ghost stays on the real
-    # Video lane but must say that releasing also creates an Audio Track.
-    companion_new_track: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -562,6 +553,7 @@ class _TimelineQuickAdapter(QWidget):
     blade_enabled_changed = Signal(bool)
     command_requested = Signal(object, object)
     track_header_intent_created = Signal(object)
+    clip_detach_menu_requested = Signal(str, object)
     selected_clip_id_changed = Signal(object)
     selection_changed = Signal(object)
     marker_selection_changed = Signal(object)
@@ -688,6 +680,7 @@ class _TimelineQuickAdapter(QWidget):
         self._magnetic_snap: object | None = None
         self._move_candidate: object | None = None
         self._media_drop_time: object | None = None
+        self._media_drop_insert_conflict: object | None = None
         self._snap_feedback: _TimelineSnapProposal | None = None
         self._resume_viewport_sync_pending = False
         self._initial_framing_pending = True
@@ -895,6 +888,21 @@ class _TimelineQuickAdapter(QWidget):
             raise TypeError("callback must be callable or None")
         self._media_drop_time = callback
 
+    def set_media_drop_insert_conflict(self, callback: object | None) -> None:
+        """Install the app-owned magnetic composite insert conflict resolver.
+
+        ``callback(target_track_id, at) -> bool`` reports whether a magnetic
+        insert at the snapped boundary would cross a participating Clip. The
+        single rule is owned by the app magnetic plan and the editing candidate;
+        the adapter only asks it, so the ghost cannot promise an insert that the
+        final commit rejects and never re-derives ``sync_locked`` participation
+        or any other participation inference in Qt.
+        """
+
+        if callback is not None and not callable(callback):
+            raise TypeError("callback must be callable or None")
+        self._media_drop_insert_conflict = callback
+
     @property
     def _applied_viewport_visual(self) -> _TimelineViewportVisual | None:
         envelope = self._accepted_render_envelope
@@ -977,6 +985,34 @@ class _TimelineQuickAdapter(QWidget):
             max(Fraction(0, 1), resolved_x),
         )
 
+    def _request_clip_detach_menu(self, window_pos: QPointF) -> bool:
+        """Resolve a right-click on a Clip card into a Detach menu request.
+
+        The adapter owns the pointer hit surface; the app/Window owns the
+        Element list and the command router, so this only resolves the real
+        Clip identity and its global anchor.
+        """
+
+        envelope = self._input_envelope()
+        projection = self._render_owner.projection
+        if envelope is None or projection is None:
+            return False
+        if self._qml_owns_pointer_at(window_pos):
+            return False
+        hit = self._hit_test_at(window_pos, envelope)
+        if hit is None:
+            return False
+        try:
+            clip_id = projection._resolve_clip_id(hit.visual_key)
+        except (KeyError, TypeError):
+            return False
+        self._focus_input()
+        anchor = self.mapToGlobal(
+            QPoint(int(window_pos.x()), int(window_pos.y()))
+        )
+        self.clip_detach_menu_requested.emit(clip_id, anchor)
+        return True
+
     def _on_track_header_action_requested(
         self,
         visual_key: str,
@@ -986,13 +1022,8 @@ class _TimelineQuickAdapter(QWidget):
         projection = self._render_owner.projection
         if envelope is None or projection is None:
             return
-        companion_visual_key: str | None = None
-        if ":" in action_value:
-            base_action_str, companion_visual_key = action_value.split(":", 1)
-        else:
-            base_action_str = action_value
         try:
-            action = _TrackHeaderAction(base_action_str)
+            action = _TrackHeaderAction(action_value)
             target = projection._resolve_track_target(visual_key)
         except (KeyError, TypeError, ValueError):
             return
@@ -1005,58 +1036,13 @@ class _TimelineQuickAdapter(QWidget):
             _TrackHeaderAction.DELETE_TRACK: None,
             _TrackHeaderAction.TOGGLE_LOCK: None,
             _TrackHeaderAction.TOGGLE_SYNC_LOCK: None,
-            _TrackHeaderAction.TOGGLE_AUDIO_LOCK: None,
-            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK: None,
             _TrackHeaderAction.TOGGLE_MUTE: None,
             _TrackHeaderAction.TOGGLE_SOLO: None,
-            _TrackHeaderAction.TOGGLE_AUDIO_MUTE: None,
-            _TrackHeaderAction.TOGGLE_AUDIO_SOLO: None,
             _TrackHeaderAction.SET_MAIN_TRACK: None,
             _TrackHeaderAction.CLEAR_MAIN_TRACK: None,
             _TrackHeaderAction.TOGGLE_MAGNETIC: None,
         }[action]
         if action in (_TrackHeaderAction.MOVE_UP, _TrackHeaderAction.MOVE_DOWN) and target_ordinal is None:
-            return
-        if action in (
-            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
-            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
-        ):
-            if not target.companion_audio_tracks:
-                return
-            if companion_visual_key is not None:
-                companion = next(
-                    (
-                        t
-                        for t in target.companion_audio_tracks
-                        if t.visual_key == companion_visual_key
-                    ),
-                    None,
-                )
-                if companion is None:
-                    return
-            else:
-                companion = target.companion_audio_tracks[0]
-
-            companion_target = projection._resolve_track_target(
-                companion.visual_key
-            )
-            self._focus_input()
-            self.track_header_intent_created.emit(
-                _TrackHeaderIntent(
-                    action=action,
-                    visual_key=visual_key,
-                    track_id=companion_target.track_id,
-                    current_name=companion.name,
-                    target_ordinal=None,
-                    locked=companion.locked,
-                    sync_locked=companion.sync_locked,
-                    envelope=envelope,
-                    muted=companion.muted,
-                    soloed=companion.soloed,
-                )
-            )
             return
         self._focus_input()
         self.track_header_intent_created.emit(
@@ -1082,36 +1068,30 @@ class _TimelineQuickAdapter(QWidget):
             return False
         envelope = self._input_envelope()
         projection = self._render_owner.projection
-        if envelope is not intent.envelope or projection is None:
+        if envelope is None or projection is None:
+            return False
+        # A pending header intent freezes the accepted envelope so a real
+        # Track/selection/viewport change rejects it. An async resource-only
+        # publish (filmstrip/waveform pixels or a status token) legitimately
+        # replaces the accepted envelope while a modal intent is pending, and
+        # must not invalidate it. Compare the logical render identity and the
+        # content/selection revisions instead of object identity.
+        frozen = intent.envelope
+        if (
+            envelope.tab_id != frozen.tab_id
+            or envelope.session_id != frozen.session_id
+            or envelope.runtime_id != frozen.runtime_id
+            or envelope.runtime_generation != frozen.runtime_generation
+            or envelope.tab_revision != frozen.tab_revision
+            or envelope.session_revision != frozen.session_revision
+            or envelope.project_revision != frozen.project_revision
+            or envelope.runtime_revision != frozen.runtime_revision
+        ):
             return False
         try:
             target = projection._resolve_track_target(intent.visual_key)
         except (KeyError, TypeError):
             return False
-        if intent.action in (
-            _TrackHeaderAction.TOGGLE_AUDIO_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_SYNC_LOCK,
-            _TrackHeaderAction.TOGGLE_AUDIO_MUTE,
-            _TrackHeaderAction.TOGGLE_AUDIO_SOLO,
-        ):
-            companion = next(
-                (
-                    t
-                    for t in target.companion_audio_tracks
-                    if projection._resolve_track_target(t.visual_key).track_id
-                    == intent.track_id
-                ),
-                None,
-            )
-            if companion is None:
-                return False
-            return (
-                companion.name == intent.current_name
-                and companion.locked == intent.locked
-                and companion.sync_locked == intent.sync_locked
-                and companion.muted == intent.muted
-                and companion.soloed == intent.soloed
-            )
         return (
             target.track_id == intent.track_id
             and target.name == intent.current_name
@@ -2058,7 +2038,7 @@ class _TimelineQuickAdapter(QWidget):
             # supplies the lane it resolved from the view hit so the app can
             # keep a non-main lane at its exact pointer time.
             at = self._media_drop_time(at, track_id, False)
-        valid, blocker, companion_new_track = self._media_drop_legality(
+        valid, blocker = self._media_drop_legality(
             context,
             track,
             track_id,
@@ -2075,7 +2055,6 @@ class _TimelineQuickAdapter(QWidget):
             track_height=track.geometry.height,
             valid=valid,
             blocker_code=blocker,
-            companion_new_track=companion_new_track,
         )
 
     def _resolve_new_track_placement(
@@ -2094,8 +2073,8 @@ class _TimelineQuickAdapter(QWidget):
         edge. The ghost is drawn at the position the new Track will actually
         occupy (appended after the whole stack by the existing Track Add
         order), never at the pointer's y, so no pixel y is promised. The lane
-        kind, blocker and reused companion Track all come from the app
-        ``MediaDragIdentity`` projection; this resolver only maps the pointer.
+        kind and blocker all come from the app ``MediaDragIdentity``
+        projection; this resolver only maps the pointer.
         """
 
         tracks = envelope.snapshot.tracks
@@ -2127,15 +2106,8 @@ class _TimelineQuickAdapter(QWidget):
             # The app rule keeps a new-Track drop at its exact frame time; the
             # ghost must show the same value the commit will use.
             at = self._media_drop_time(at, None, True)
-        valid = context.new_track_blocker is None
-        blocker = context.new_track_blocker
-        if valid and self._new_track_companion_collides(
-            context,
-            envelope,
-            projection,
-            at,
-        ):
-            valid, blocker = False, TargetPatchBlockerCode.TARGET_COLLISION
+        valid = context.drop_blocker is None
+        blocker = context.drop_blocker
         return _MediaDropPlacement(
             asset_id=context.asset_id,
             track_id=None,
@@ -2147,40 +2119,6 @@ class _TimelineQuickAdapter(QWidget):
             blocker_code=blocker,
             empty_timeline=context.timeline_empty,
             new_track=True,
-        )
-
-    def _new_track_companion_collides(
-        self,
-        context: MediaDragIdentity,
-        envelope: _TimelineRenderEnvelope,
-        projection: object,
-        at: Time,
-    ) -> bool:
-        """Whether the reused explicit Audio companion Track would collide.
-
-        The created Track is empty by construction, but a linked pair may reuse
-        an existing explicit Audio patch target, so the ghost must preview that
-        Track's collision exactly as the committed placement sees it.
-        """
-
-        companion_track_id = context.new_track_companion_track_id
-        if companion_track_id is None:
-            return False
-        pixels_per_second = projection._pixels_per_second
-        start_x = at.to_fraction() * pixels_per_second
-        duration = context.duration
-        end_x = (
-            start_x + 1
-            if duration is None or duration <= Time.zero()
-            else (at + duration).to_fraction() * pixels_per_second
-        )
-        return self._track_clips_collide(
-            projection,
-            envelope,
-            companion_track_id,
-            start_x,
-            end_x,
-            magnetic_insert=False,
         )
 
     def _resolve_empty_timeline_placement(
@@ -2274,43 +2212,22 @@ class _TimelineQuickAdapter(QWidget):
         envelope: _TimelineRenderEnvelope,
         at: Time,
         projection: object,
-    ) -> tuple[bool, TargetPatchBlockerCode | None, bool]:
+    ) -> tuple[bool, TargetPatchBlockerCode | None]:
         """Project honest hover legality; the owner still decides the commit.
 
-        The app projected which lane kinds this drag can place on, the exact
-        companion Track each Video Track would reuse, and whether that Track's
-        companion is created instead. A vertical target switch must never
-        promise a lane or a pair the drop resolver would reject (disabled
-        participation, unprovable range, locked companion, explicit target
-        mismatch).
+        A v0.5 Project stores one Media Track per composite Clip, so the app
+        projected one shared participation/range gate. A hovered Media lane is
+        the only direct target; a Subtitle lane is incompatible. The ghost
+        never promises a placement the drop resolver would reject (disabled
+        participation, unprovable range, locked Track or collision).
         """
 
-        if track.track_kind not in ("video", "audio"):
-            return False, TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE, False
-        companion_new_track = False
-        if track.track_kind == "video":
-            lane_blocker = context.video_lane_blocker
-            companion_track_id = None
-            lane = next(
-                (
-                    item
-                    for item in context.video_lane_companions
-                    if item.video_track_id == track_id
-                ),
-                None,
-            )
-            if lane is not None:
-                if lane.blocker is not None:
-                    return False, lane.blocker, False
-                companion_track_id = lane.companion_track_id
-                companion_new_track = lane.creates_companion
-        else:
-            lane_blocker = context.audio_lane_blocker
-            companion_track_id = context.audio_lane_companion_track_id
-        if lane_blocker is not None:
-            return False, lane_blocker, False
+        if track.track_kind != "media":
+            return False, TargetPatchBlockerCode.DROP_TARGET_INCOMPATIBLE
+        if context.drop_blocker is not None:
+            return False, context.drop_blocker
         if track.locked:
-            return False, TargetPatchBlockerCode.TARGET_LOCKED, False
+            return False, TargetPatchBlockerCode.TARGET_LOCKED
 
         pixels_per_second = projection._pixels_per_second
         start_x = at.to_fraction() * pixels_per_second
@@ -2323,8 +2240,15 @@ class _TimelineQuickAdapter(QWidget):
         # TE-REQ-102: a magnetic main-Track drop inserts at the snapped
         # boundary and pushes every participating item that starts at or after
         # it, so those overlaps are legal; a straddling item still collides.
+        # The participating set (the main Media Track plus every
+        # ``sync_locked`` Track) and the crossing rule are owned by the app
+        # plan and the editing candidate, so the ghost asks that single rule
+        # instead of re-deriving participation here.
         magnetic_insert = self._magnetic_enabled and track.is_main_track
-        if self._track_clips_collide(
+        if magnetic_insert and callable(self._media_drop_insert_conflict):
+            if self._media_drop_insert_conflict(track_id, at):
+                return False, TargetPatchBlockerCode.TARGET_COLLISION
+        elif self._track_clips_collide(
             projection,
             envelope,
             track_id,
@@ -2332,17 +2256,8 @@ class _TimelineQuickAdapter(QWidget):
             end_x,
             magnetic_insert=magnetic_insert,
         ):
-            return False, TargetPatchBlockerCode.TARGET_COLLISION, False
-        if companion_track_id is not None and self._track_clips_collide(
-            projection,
-            envelope,
-            companion_track_id,
-            start_x,
-            end_x,
-            magnetic_insert=magnetic_insert,
-        ):
-            return False, TargetPatchBlockerCode.TARGET_COLLISION, False
-        return True, None, companion_new_track
+            return False, TargetPatchBlockerCode.TARGET_COLLISION
+        return True, None
 
     @staticmethod
     def _track_clips_collide(
@@ -2356,9 +2271,9 @@ class _TimelineQuickAdapter(QWidget):
     ) -> bool:
         """Whether the planned range overlaps an existing Clip on one Track.
 
-        Resolves each member's real owning Track through the projection's
-        private member map, so a linked audio companion that renders as part
-        of a video card still reports its real Track collision.
+        Resolves each rendered Clip's real owning Track through the
+        projection's private member map, so a collision is always reported on
+        the Track that actually owns the Clip.
         ``magnetic_insert`` skips items that the magnetic insert will displace
         (they start at or after the snapped boundary).
         """
@@ -2408,15 +2323,12 @@ class _TimelineQuickAdapter(QWidget):
             # lane kind from the resolved placement, never re-derived in QML.
             "themeToken": _media_drop_theme_token(
                 placement.track_kind,
-                context.video_enabled and context.audio_enabled,
+                context.video_enabled,
             ),
             "linked": context.video_enabled and context.audio_enabled,
             "trackKind": placement.track_kind,
             "emptyTimeline": placement.empty_timeline,
             "newTrack": placement.new_track,
-            # The Video lane is real, but releasing also creates the Audio
-            # companion Track (``TE-REQ-126``).
-            "companionNewTrack": placement.companion_new_track,
             "blockerCode": (
                 None
                 if placement.blocker_code is None
@@ -2548,7 +2460,7 @@ class _TimelineQuickAdapter(QWidget):
         if self._card_tracks_locked(envelope, card):
             return None
         try:
-            clip_id = str(projection._resolve_clip_id(card.primary_visual_key))
+            clip_id = str(projection._resolve_clip_id(card.visual_key))
         except (KeyError, TypeError):
             return None
         return card, clip_id, at
@@ -2562,10 +2474,7 @@ class _TimelineQuickAdapter(QWidget):
         projection = self._render_owner.projection
         if projection is None:
             return True
-        return any(
-            projection._member_track_locked(member_key)
-            for member_key in card.member_visual_keys
-        )
+        return projection._member_track_locked(card.visual_key)
 
     def _release_blade_pending(
         self,
@@ -2724,8 +2633,7 @@ class _TimelineQuickAdapter(QWidget):
         if projection is None or envelope is None:
             return False
         try:
-            primary_clip_id = projection._pointer_primary_clip_id(clip_id)
-            visual_key = projection._resolve_visual_key(primary_clip_id)
+            visual_key = projection._resolve_visual_key(clip_id)
         except (KeyError, TypeError):
             return False
         if self._card_for_key(envelope, visual_key) is None:
@@ -3000,7 +2908,7 @@ class _TimelineQuickAdapter(QWidget):
         if card is None:
             return (), None, None
         primary_clip_id = str(
-            projection._resolve_clip_id(card.primary_visual_key)
+            projection._resolve_clip_id(card.visual_key)
         )
         current = list(self._selected_clip_ids)
         if primary_clip_id in current:
@@ -3026,7 +2934,7 @@ class _TimelineQuickAdapter(QWidget):
         if card is None:
             return (), None
         primary_clip_id = str(
-            projection._resolve_clip_id(card.primary_visual_key)
+            projection._resolve_clip_id(card.visual_key)
         )
         selected = list(self._selected_clip_ids)
         if _quick_selection_modifier_active(modifiers):
@@ -4066,8 +3974,8 @@ class _TimelineQuickAdapter(QWidget):
         # ``TE-REQ-056``: the primary card follows the continuous pointer
         # offset so it passes through every lane it crosses, including a
         # locked, incompatible or colliding one, instead of jumping to the last
-        # legal lane. Only the primary changes lane; companion and other
-        # selected members keep their own Track.
+        # legal lane. Only the primary card changes lane; the other selected
+        # cards keep their own Track.
         primary_y = state.base_geometry.y
         if self._move_drag_window_y is not None:
             primary_y = state.base_geometry.y + (
@@ -5722,10 +5630,6 @@ class _TimelineQuickAdapter(QWidget):
             card
             for card in envelope.snapshot.cards
             if card.visual_key in selected_visual_keys
-            or any(
-                member_key in selected_visual_keys
-                for member_key in card.member_visual_keys
-            )
         )
         if not cards:
             return None
@@ -6317,6 +6221,11 @@ class _TimelineQuickAdapter(QWidget):
             if self._qml_owns_pointer_at(position):
                 return super().eventFilter(watched, event)
             if event_type is QEvent.Type.MouseButtonPress:
+                if event.button() == Qt.MouseButton.RightButton:
+                    if self._request_clip_detach_menu(position):
+                        event.accept()
+                        return True
+                    return super().eventFilter(watched, event)
                 if event.button() != Qt.MouseButton.LeftButton:
                     return super().eventFilter(watched, event)
                 handled = self.handle_mouse_press(position, event.modifiers())
@@ -7512,8 +7421,12 @@ class _TimelineQuickAdapter(QWidget):
             if waveform_model is None:
                 waveform_model = _TimelineWaveformSamplesModel(self)
                 self._waveform_models[key] = waveform_model
+            waveform_visual = waveform_by_key.get(key)
+            waveform_model.set_layout(
+                waveform_visual.layout, waveform_visual.mode
+            )
             waveform_model.set_samples(
-                _qml_card_waveform(waveform_by_key.get(key))
+                _qml_card_waveform(waveform_visual)
             )
             waveforms[key] = waveform_model
             live_waveform_models[key] = waveform_model
@@ -7828,29 +7741,11 @@ def _new_track_slot_geometry(
     """Scene geometry of the slot the created Track will actually occupy.
 
     ``TE-REQ-116``: the ghost must mark the real insertion position, not the
-    pointer's y. The existing Track Add same-kind default order inserts a Video
-    Track right after the last Video Track and appends an Audio Track at the
-    end, so the preview mirrors that rule against the visible stack.
+    pointer's y. A v0.5 Media Track is appended after the whole stack, matching
+    the Core ``add_track`` order.
     """
 
-    if lane_kind == "video":
-        last_video = next(
-            (
-                track
-                for track in reversed(tracks)
-                if track.track_kind == "video"
-            ),
-            None,
-        )
-        if last_video is not None:
-            return (
-                last_video.geometry.y
-                + last_video.geometry.height
-                + track_gap,
-                last_video.geometry.height,
-            )
-        first = tracks[0]
-        return first.geometry.y, first.geometry.height
+    del lane_kind  # A created Media drop Track is always appended.
     last = tracks[-1]
     return (
         last.geometry.y + last.geometry.height + track_gap,
@@ -7861,42 +7756,30 @@ def _new_track_slot_geometry(
 def _new_track_lane_kind(context: MediaDragIdentity) -> str:
     """Ghost lane kind for a Track-creating drop (``TE-REQ-118``).
 
-    The directly placed component is Video when it participates, otherwise
-    Audio; a component the user explicitly disabled is never resurrected just
-    to name the placeholder.
+    A v0.5 Project always creates one ``MEDIA`` Track holding the whole Clip
+    (ADR-0008), so its lane kind is ``media`` regardless of which components
+    participate.
     """
 
-    if context.video_enabled:
-        return "video"
-    if context.audio_enabled:
-        return "audio"
-    return "video" if context.has_video else "audio"
+    del context
+    return "media"
 
 
 def _empty_timeline_ghost_label(context: MediaDragIdentity) -> str:
-    """Ghost label naming the components and Tracks an empty drop will create."""
+    """Ghost label naming the Track an empty drop will create."""
 
-    names: list[str] = []
-    if context.video_enabled:
-        names.append("V1")
-    if context.audio_enabled:
-        names.append("A1")
-    if not names:
-        return context.label
-    return f"{context.label}  {'+'.join(names)}"
+    return f"{context.label}  M1"
 
 
-def _media_drop_theme_token(track_kind: str, linked: bool) -> str:
+def _media_drop_theme_token(track_kind: str, has_video: bool) -> str:
     """Card theme token for the placement ghost, matching the committed Clip.
 
-    A linked A/V placement commits as one Video-primary composite card, so the
-    ghost uses the same ``video_clip`` token as that card even when the pointer
-    targets the companion Audio lane.
+    A Media lane with a video Element is Video-primary; only an audio-only
+    participant uses the ``audio_clip`` token.
     """
 
-    if linked:
-        return "video_clip"
-    return "audio_clip" if track_kind == "audio" else "video_clip"
+    del track_kind
+    return "video_clip" if has_video else "audio_clip"
 
 
 def _as_qpointf(value: object) -> QPointF:
@@ -7941,10 +7824,6 @@ def _track_pointer_scope(
             track.geometry.height,
             track.locked,
             track.sync_locked,
-            tuple(
-                (cat.visual_key, cat.locked, cat.sync_locked)
-                for cat in track.companion_audio_tracks
-            ),
         )
         for track in tracks
     )
@@ -8217,9 +8096,8 @@ def _qml_card_visual(card: _TimelineRenderCard) -> dict[str, object]:
     return {
         "label": card.label,
         "themeToken": card.theme_token,
-        "linked": card.companion_visual_key is not None,
         "muted": card.muted,
-        "primaryRole": card.primary_role,
+        "role": card.role,
         "layerZ": card.z_order,
     }
 
@@ -8228,25 +8106,15 @@ def _qml_card_resources(
     card: _TimelineRenderCard,
     resources_by_key: dict[str, _TimelineResourceVisual],
 ) -> list[dict[str, object]]:
-    resource_visuals = []
-    for visual_key in card.member_visual_keys:
-        resource = resources_by_key.get(visual_key)
-        if resource is None:
-            continue
-        role = (
-            card.primary_role
-            if visual_key == card.primary_visual_key
-            else card.companion_role
-            if visual_key == card.companion_visual_key
-            else "member"
+    resource = resources_by_key.get(card.visual_key)
+    if resource is None:
+        return []
+    return [
+        _qml_resource_visual(
+            resource,
+            role=_resource_role_token(card.role),
         )
-        resource_visuals.append(
-            _qml_resource_visual(
-                resource,
-                role=_resource_role_token(role),
-            )
-        )
-    return resource_visuals
+    ]
 
 
 def _qml_card_filmstrip(
@@ -8296,20 +8164,6 @@ def _qml_ruler(ruler: _TimelineRenderRuler) -> dict[str, object]:
     )
 
 
-def _qml_companion_audio_track(
-    track: _TimelineRenderCompanionAudioTrack,
-) -> dict[str, object]:
-    return {
-        "visualKey": track.visual_key,
-        "name": track.name,
-        "locked": track.locked,
-        "syncLocked": track.sync_locked,
-        "muted": track.muted,
-        "soloed": track.soloed,
-        "soloFiltered": track.solo_filtered,
-    }
-
-
 def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
     payload = _qml_layer(
         geometry=track.geometry,
@@ -8331,19 +8185,6 @@ def _qml_track(track: _TimelineRenderTrack) -> dict[str, object]:
             "soloed": track.soloed,
             "audioSoloFiltered": track.audio_solo_filtered,
             "isMainTrack": track.is_main_track,
-            "companionAudioTracks": [
-                _qml_companion_audio_track(cat)
-                for cat in track.companion_audio_tracks
-            ],
-            "hasCompanionAudio": track.has_companion_audio,
-            "companionAudioLabel": track.companion_audio_label,
-            "companionAudioLocked": track.companion_audio_locked,
-            "companionAudioSyncLocked": track.companion_audio_sync_locked,
-            "companionAudioMuted": track.companion_audio_muted,
-            "companionAudioSoloed": track.companion_audio_soloed,
-            "companionAudioSoloFiltered": (
-                track.companion_audio_solo_filtered
-            ),
         }
     )
     return payload
@@ -8409,6 +8250,8 @@ def _qml_waveform_sample(
         "width": float(sample.local_width),
         "minimum": float(sample.minimum),
         "maximum": float(sample.maximum),
+        "laneIndex": sample.lane_index,
+        "laneCount": sample.lane_count,
     }
 
 
@@ -8444,8 +8287,6 @@ def _resource_role_token(role: str | None) -> str:
         return "V"
     if role == "audio":
         return "A"
-    if role == "member":
-        return "M"
     raise ValueError("unsupported Timeline resource visual role")
 
 

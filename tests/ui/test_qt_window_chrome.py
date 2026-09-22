@@ -283,7 +283,14 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
         ]
         assert [action.text() for action in chrome.edit_menu.actions()] == [
             window._actions[key].text()
-            for key in ("undo", "redo", "delete", "split", "unlink", "mute_audio")
+            for key in (
+                "undo",
+                "redo",
+                "delete",
+                "split",
+                "detach",
+                "mute_audio",
+            )
         ]
         for menu, keys in (
             (
@@ -360,8 +367,8 @@ def test_title_projection_uses_fresh_current_workspace_tab(tmp_path: Path) -> No
         from movix.editing import (
             ProjectEditRequest,
             ProjectEditStatus,
-            ReplaceProgramSettingsEdit,
         )
+        from movix.editing.project_edits import ReplaceProgramSettingsEdit
         edit = session.editing.execute(
             ProjectEditRequest(
                 expected=observation.editing.version,

@@ -11,6 +11,10 @@ dialog 与声音统一标为 `DEFERRED`。每项首次执行后填写结果；�
 `AUD-SC-007`–`AUD-SC-015`、`AUD-SC-028`、`TL-009`、`OPEN-029`、
 `PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`。
 
+## 本轮用户正式入口人工确认（复合 Clip 集成，2026-09-29）
+
+用户在本地物理 Windows console 通过正式 `movix` 入口确认：MEDIA 轨头“⋮”菜单的 Track Mute/Solo 切换与持久化在 v0.5 复合 Clip 工程上正确，菜单文案随状态更新。本项只覆盖相标题级 Mute/Solo 菜单与持久化，不包含多音频听音、Clip mute、mixer 或完整音频验收；其余项继续 `DEFERRED`。
+
 ## 交互约定
 
 - 每个 Audio Track 头的“⋮”轨道菜单新增 `Mute Track`/`Unmute Track` 与

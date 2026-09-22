@@ -59,7 +59,8 @@ from movix.core import (
     Time,
     create_project_semantic_snapshot,
 )
-from movix.editing import ProjectEditRequest, ProjectEditStatus, ReplaceProgramSettingsEdit
+from movix.editing import ProjectEditRequest, ProjectEditStatus
+from movix.editing.project_edits import ReplaceProgramSettingsEdit
 from movix.ui import MoveClipIntent, TrimClipEndIntent
 from movix.ui.qt import WorkspaceWindow
 from movix.ui.qt._workspace_command_effect_executor import (
@@ -114,22 +115,26 @@ def _icon_pixels(button: QToolButton) -> frozenset[tuple[int, int, int]]:
 
 
 def _timeline_card_point(runtime, clip_id: str) -> QPointF:
-    envelope = runtime.render_owner.envelope
+    """Return the container-local center of one rendered card.
+
+    The point is derived from the adapter's own card window geometry (gutter,
+    framing inset, scale and scroll included), so it matches the exact region
+    the real pointer hit test resolves. Deriving it from the projection content
+    box alone omits the Track-header gutter and misses narrow cards.
+    """
+
+    adapter = runtime.timeline
+    envelope = adapter._input_envelope()
     projection = runtime.render_owner.projection
     assert envelope is not None and projection is not None
     visual_key = projection._resolve_visual_key(clip_id)
     card = next(
         card for card in envelope.snapshot.cards if card.visual_key == visual_key
     )
-    scale = envelope.viewport_visual.scale_x
-    visual = envelope.viewport_visual
+    left, top, width, height = adapter._card_window_geometry(card, envelope)
     return QPointF(
-        float(
-            visual.framing_inset_x
-            + (card.geometry.x + card.geometry.width / 2) * scale
-            - visual.pixel_scroll_x
-        ),
-        float(card.geometry.y + card.geometry.height / 2),
+        float(left + width / 2),
+        float(top + height / 2),
     )
 
 
@@ -320,10 +325,6 @@ def _assert_timeline_render_is_stable(
     assert all(
         track.geometry.width == envelope.snapshot.ruler.geometry.width
         for track in envelope.snapshot.tracks
-    )
-    assert any(
-        card.companion_visual_key is not None
-        for card in envelope.snapshot.cards
     )
     quick_view = runtime.timeline._quick_view
     assert quick_view is not None
@@ -829,7 +830,7 @@ def test_product_menu_and_shortcut_actions_project_the_same_public_state(
         if key.startswith("timeline_"):
             assert sum(action in menu.actions() for menu in menus) == 0
             continue
-        assert sum(action in menu.actions() for menu in menus) == 1
+        assert sum(action in menu.actions() for menu in menus) == 1, key
     _dispose(window)
 
 
@@ -1107,7 +1108,15 @@ def test_real_qquick_clip_click_refreshes_timeline_tools_without_toolbar_focus(
     target = window._command_router.snapshot().current_target
     assert target is not None
     assert target.focus_scope is FocusScope.TIMELINE
-    assert all(action.isEnabled() for action in actions)
+    assert all(action.isEnabled() for action in actions), (
+        tuple(
+            key
+            for key, action in zip(action_keys, actions)
+            if not action.isEnabled()
+        ),
+        timeline.selected_clip_id,
+        window._command_router.snapshot().current_target,
+    )
     assert all(
         window._command_router.snapshot()
         .state_for(window._action_commands[key])
@@ -1701,8 +1710,8 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
     )
     project = session.observe().project
     assert project is not None
-    timeline = project.get_timeline(project.sequence.timeline_id)
-    assert timeline.get_item("clip-v1-001").timeline_range.end == Time.seconds(1)
+    timeline = project.timeline
+    assert timeline.get_clip("clip-v1-001").timeline_range.end == Time.seconds(1)
 
     coordinator_before_undo = preview_a.coordinator
     undo = window.undo_current()
@@ -1712,11 +1721,9 @@ def test_trim_commit_refreshes_exact_preview_once_and_undo_restores_once(
     assert len(refresh_calls) == 2
     restored_project = session.observe().project
     assert restored_project is not None
-    restored_timeline = restored_project.get_timeline(
-        restored_project.sequence.timeline_id
-    )
+    restored_timeline = restored_project.timeline
     assert (
-        restored_timeline.get_item("clip-v1-001").timeline_range.end
+        restored_timeline.get_clip("clip-v1-001").timeline_range.end
         == Time.seconds(4)
     )
     assert preview_a.coordinator is coordinator_before_undo
@@ -1896,6 +1903,9 @@ def test_real_move_path_updates_qml_right_edge_and_natural_ticks(
             app.processEvents()
             QTest.qWait(0)
 
+    # Let the initial default viewport policy settle before proposing the test
+    # scale; otherwise the delayed first fit would overwrite it.
+    settle()
     assert runtime.timeline._propose_horizontal_scale(
         Fraction(2),
         requires_focus=False,
@@ -2827,7 +2837,7 @@ def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
     assert tuple(
         track.id
         for track in reordered.project.timeline.tracks
-        if track.kind.value == "video"
+        if track.kind.value == "media"
     ) == ("track-v2", "track-v1")
     assert reordered.state.project_revision == (
         renamed.state.project_revision + 1
@@ -2854,7 +2864,7 @@ def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
     assert tuple(
         track.id
         for track in after_reorder_undo.project.timeline.tracks
-        if track.kind.value == "video"
+        if track.kind.value == "media"
     ) == ("track-v1", "track-v2")
     assert window.undo_current().project_edit_result.status is (
         ProjectEditStatus.COMMITTED
@@ -2873,7 +2883,7 @@ def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
     assert tuple(
         track.id
         for track in restored.project.timeline.tracks
-        if track.kind.value == "video"
+        if track.kind.value == "media"
     ) == ("track-v2", "track-v1")
 
     saved = window.save_current()
@@ -2897,7 +2907,7 @@ def test_track_header_rename_reorder_undo_redo_save_reopen_round_trip(
     assert tuple(
         track.id
         for track in reopened_observation.project.timeline.tracks
-        if track.kind.value == "video"
+        if track.kind.value == "media"
     ) == ("track-v2", "track-v1")
     assert reopened_observation.state.project_revision == 0
     assert not reopened_observation.state.is_dirty

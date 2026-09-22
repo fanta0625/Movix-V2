@@ -15,12 +15,11 @@ from movix.core import (
     ProjectDocumentContext,
     PROJECT_JSON_SCHEMA,
 )
-from movix.core._project_semantic_snapshot import (
+from movix.core._validation import validate_entity_id
+from movix.core._project_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
 )
-from movix.core._validation import validate_entity_id
-from movix.editing._project_candidate import clone_target_project
 from movix.editing._project_history import (
     PreparedProjectCommit,
     ProjectEditResult as _InternalProjectEditResult,
@@ -55,6 +54,32 @@ from movix.editing.project_session import (
 )
 
 from .project_storage import ProjectStorageError
+
+
+ProjectLike: TypeAlias = Project
+ProjectSnapshotLike: TypeAlias = (
+    ProjectSemanticSnapshot
+)
+
+
+def _clone_project(project: ProjectLike) -> ProjectLike:
+    """Clone the Project without a second session/owner."""
+    return project._clone_for_edit()
+
+
+def _project_snapshot(project: ProjectLike) -> ProjectSnapshotLike:
+    """Canonical semantic snapshot of the Project."""
+    return create_project_semantic_snapshot(project)
+
+
+def _is_project(value: object) -> bool:
+    return isinstance(value, Project)
+
+
+def _is_project_snapshot(value: object) -> bool:
+    return isinstance(
+        value, ProjectSemanticSnapshot
+    )
 
 
 class DocumentSourceKind(str, Enum):
@@ -194,10 +219,15 @@ class ProjectSessionObservation:
             if self.project is not None or self.semantic_snapshot is not None:
                 raise ValueError("CLOSED observation cannot expose Project or snapshot")
             return
-        if not isinstance(self.project, Project) or not isinstance(
-            self.semantic_snapshot, ProjectSemanticSnapshot
+        if not isinstance(
+            self.project, Project
+        ) or not isinstance(
+            self.semantic_snapshot,
+            ProjectSemanticSnapshot,
         ):
-            raise TypeError("active observation requires target Project and Core snapshot")
+            raise TypeError(
+                "active observation requires target Project and Core snapshot"
+            )
         self.project.validate()
         if (
             self.project.id != self.state.project_id
@@ -206,7 +236,7 @@ class ProjectSessionObservation:
             or self.project.name != self.state.display_name
         ):
             raise ValueError("active Project identity must match ProjectSession state")
-        if create_project_semantic_snapshot(self.project) != self.semantic_snapshot:
+        if _project_snapshot(self.project) != self.semantic_snapshot:
             raise ValueError("semantic_snapshot must match the active target Project")
 
 
@@ -263,7 +293,8 @@ class _StageProjectSessionRequest:
         if not isinstance(self.semantic_snapshot, ProjectSemanticSnapshot):
             raise TypeError("semantic_snapshot must be a Core ProjectSemanticSnapshot")
         if self.saved_baseline is not None and not isinstance(
-            self.saved_baseline, ProjectSemanticSnapshot
+            self.saved_baseline,
+            ProjectSemanticSnapshot,
         ):
             raise TypeError("saved_baseline must be a Core ProjectSemanticSnapshot or None")
         if not isinstance(self.source_kind, DocumentSourceKind):
@@ -571,11 +602,11 @@ class ProjectSession:
             if terminal is None:
                 raise AssertionError("terminal ProjectSession observation is missing")
             return terminal
-        project = clone_target_project(state.project)
+        project = _clone_project(state.project)
         return ProjectSessionObservation(
             state=_state_projection(state, self._session_id),
             project=project,
-            semantic_snapshot=create_project_semantic_snapshot(project),
+            semantic_snapshot=_project_snapshot(project),
             editing=_editing_observation(_editing_state(state, self._session_id)),
         )
 
@@ -641,7 +672,7 @@ class ProjectSession:
                 transaction_id=transaction_id,
             )
         try:
-            project = clone_target_project(state.project)
+            project = _clone_project(state.project)
             transaction = _build_project_mutation_transaction(
                 candidate=project,
                 session_id=self._session_id,
@@ -813,8 +844,8 @@ class ProjectSession:
                 )
             captured = state
         try:
-            project = clone_target_project(prepared.next_candidate)
-            snapshot = create_project_semantic_snapshot(project)
+            project = _clone_project(prepared.next_candidate)
+            snapshot = _project_snapshot(project)
         except (CoreError, TypeError, ValueError) as error:
             return _rejected(
                 ProjectEditingErrorCode.TRANSACTION_FAILED,
@@ -945,8 +976,8 @@ class ProjectSession:
         if captured is None:
             raise AssertionError("active Save state is missing")
         try:
-            frozen_project = clone_target_project(captured.project)
-            frozen_snapshot = create_project_semantic_snapshot(frozen_project)
+            frozen_project = _clone_project(captured.project)
+            frozen_snapshot = _project_snapshot(frozen_project)
         except (CoreError, TypeError, ValueError):
             with self._lock:
                 rejection = self._record_session_error_locked(
@@ -1328,8 +1359,8 @@ class ProjectSession:
         if captured is None:
             raise AssertionError("active Close Save state is missing")
         try:
-            frozen_project = clone_target_project(captured.project)
-            frozen_snapshot = create_project_semantic_snapshot(frozen_project)
+            frozen_project = _clone_project(captured.project)
+            frozen_snapshot = _project_snapshot(frozen_project)
         except (CoreError, TypeError, ValueError):
             with self._lock:
                 rejection = self._capture_session_rejection_locked(
@@ -1878,7 +1909,8 @@ def _stage_project_session(
     if not isinstance(request.semantic_snapshot, ProjectSemanticSnapshot):
         raise TypeError("semantic_snapshot must be a Core ProjectSemanticSnapshot")
     if request.saved_baseline is not None and not isinstance(
-        request.saved_baseline, ProjectSemanticSnapshot
+        request.saved_baseline,
+        ProjectSemanticSnapshot,
     ):
         raise TypeError("saved_baseline must be a Core ProjectSemanticSnapshot or None")
     if not isinstance(request.source_kind, DocumentSourceKind):
@@ -1888,13 +1920,14 @@ def _stage_project_session(
     if not isinstance(request.path, Path) or not request.path.is_absolute():
         raise ValueError("path must be an absolute Path")
     request.project.validate()
-    actual = create_project_semantic_snapshot(request.project)
+    actual = _project_snapshot(request.project)
     if actual != request.semantic_snapshot:
         raise ValueError("semantic_snapshot must match the exact target Project")
+    canonical_schema = PROJECT_JSON_SCHEMA
     if request.source_kind is DocumentSourceKind.CANONICAL:
-        if request.source_schema != PROJECT_JSON_SCHEMA:
+        if request.source_schema != canonical_schema:
             raise ValueError(
-                f"canonical source_schema must be {PROJECT_JSON_SCHEMA}"
+                f"canonical source_schema must be {canonical_schema}"
             )
         if request.saved_baseline != request.semantic_snapshot:
             raise ValueError(
@@ -1902,8 +1935,8 @@ def _stage_project_session(
             )
     elif request.saved_baseline is not None:
         raise ValueError("recovered saved_baseline must be None")
-    isolated = clone_target_project(request.project)
-    isolated_snapshot = create_project_semantic_snapshot(isolated)
+    isolated = _clone_project(request.project)
+    isolated_snapshot = _project_snapshot(isolated)
     session = ProjectSession(
         _token=_CONSTRUCTION_TOKEN,
         session_id=session_id,
@@ -1959,11 +1992,11 @@ def _observation_from_state(
     state: _PublishedSessionState,
     session_id: EntityId,
 ) -> ProjectSessionObservation:
-    project = clone_target_project(state.project)
+    project = _clone_project(state.project)
     return ProjectSessionObservation(
         _state_projection(state, session_id),
         project,
-        create_project_semantic_snapshot(project),
+        _project_snapshot(project),
         _editing_observation(_editing_state(state, session_id)),
     )
 

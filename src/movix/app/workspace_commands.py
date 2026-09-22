@@ -14,13 +14,17 @@ from movix.core import (
     CoreError,
     EntityId,
     MarkerColor,
-    MediaClip,
     ProgramSettings,
     ProjectFormatError,
     Time,
     TimeRange,
     TrackKind,
 )
+from movix.core._clip import (
+    AudioElement,
+    SubtitleElement,
+)
+from movix.core._project import Project
 from movix.editing import (
     DeleteClipEdit,
     ImportMediaAssetsEdit,
@@ -34,9 +38,15 @@ from movix.editing import (
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
-    SetClipMuteEdit,
     SplitClipEdit,
-    UnlinkAVClipsEdit,
+)
+from movix.editing._edits import (
+    DeleteClipEdit,
+    DetachClipEdit,
+    MoveClipEdit,
+    ReplaceProgramSettingsEdit,
+    SetElementMuteEdit,
+    SplitClipEdit,
 )
 from movix.media import MediaObservationScope
 
@@ -64,8 +74,9 @@ from .project_session import (
 )
 from .project_storage import ProjectStorageError
 from .magnetic import MagneticPlanRejection, plan_magnetic_delete
+from .placement import PlacementRequest
 from .target_patch import MediaDropNewTrack, MediaDropPlan
-from .timeline_editing import TimelineEditCoordinator
+from .timeline_editing import TimelineEditCoordinator, _main_track_id
 from .workspace import (
     CloseProjectTabRequest,
     ContinueWorkspaceLifecycleRequest,
@@ -194,7 +205,7 @@ class CommandId(str, Enum):
     EDIT_REDO = "edit.redo"
     EDIT_SPLIT = "edit.split"
     EDIT_DELETE = "edit.delete"
-    EDIT_UNLINK = "edit.unlink"
+    EDIT_DETACH = "edit.detach"
     EDIT_RENAME_TRACK = "edit.rename_track"
     EDIT_REORDER_TRACK = "edit.reorder_track"
     EDIT_ADD_TRACK = "edit.add_track"
@@ -253,6 +264,7 @@ class CommandReasonCode(str, Enum):
     FOCUS_OUTSIDE_SCOPE = "focus_outside_scope"
     NO_SELECTION = "no_selection"
     NOT_LINKED = "not_linked"
+    NOT_DETACHABLE = "not_detachable"
     NOTHING_TO_UNDO = "nothing_to_undo"
     NOTHING_TO_REDO = "nothing_to_redo"
     PREVIEW_UNAVAILABLE = "preview_unavailable"
@@ -677,8 +689,6 @@ class AddTrackCommandPayload:
     def __post_init__(self) -> None:
         if not isinstance(self.kind, TrackKind):
             raise TypeError("kind must be a TrackKind")
-        if self.kind not in (TrackKind.VIDEO, TrackKind.AUDIO):
-            raise ValueError("kind must be VIDEO or AUDIO")
         if self.name is not None and not isinstance(self.name, str):
             raise TypeError("name must be a string or None")
         if self.name is not None and not self.name.strip():
@@ -706,7 +716,7 @@ class SetTrackLockCommandPayload:
 
 
 @dataclass(frozen=True, slots=True)
-class SetMainVideoTrackCommandPayload:
+class SetMainMediaTrackCommandPayload:
     """Set, change or clear the Sequence-owned main video Track identity."""
 
     track_id: EntityId | None
@@ -734,6 +744,35 @@ class SetClipMuteCommandPayload:
 
     def __post_init__(self) -> None:
         _strict_bool(self.muted, "muted")
+
+
+@dataclass(frozen=True, slots=True)
+class DetachClipCommandPayload:
+    """Exact composite Clip element set to detach (``None`` = all elements).
+
+    ``element_ids`` carries real Element identity so a stale menu or a renamed
+    element can never detach a different element by position. Empty, repeated or
+    unknown ids are rejected before any Project mutation; the Router resolves
+    the placement and identity plan for the current revision.
+    """
+
+    clip_id: EntityId
+    element_ids: tuple[EntityId, ...] | None = None
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if self.element_ids is None:
+            return
+        resolved = tuple(self.element_ids)
+        if not resolved:
+            raise ValueError(
+                "element_ids must be non-empty; pass None to detach all"
+            )
+        for element_id in resolved:
+            _identity(element_id, "element_ids[]")
+        if len(set(resolved)) != len(resolved):
+            raise ValueError("element_ids must not repeat an Element ID")
+        object.__setattr__(self, "element_ids", resolved)
 
 
 @dataclass(frozen=True, slots=True)
@@ -818,238 +857,84 @@ class DeleteMarkerCommandPayload:
 
 @dataclass(frozen=True, slots=True)
 class AppendCommandPayload:
-    asset_id: str
-    source_range: TimeRange
-    video_track_id: str | None = None
-    video_stream_id: str | None = None
-    audio_track_id: str | None = None
-    audio_stream_id: str | None = None
+    request: PlacementRequest
 
     def __post_init__(self) -> None:
-        _identity(self.asset_id, "asset_id")
-        if not isinstance(self.source_range, TimeRange):
-            raise TypeError("source_range must be a TimeRange")
-        if self.source_range.start < Time.zero():
-            raise ValueError("source_range start must be non-negative")
-        if self.source_range.duration <= Time.zero():
-            raise ValueError("source_range duration must be positive")
-
-        has_v = self.video_track_id is not None or self.video_stream_id is not None
-        has_a = self.audio_track_id is not None or self.audio_stream_id is not None
-        if not has_v and not has_a:
-            raise ValueError(
-                "AppendCommandPayload requires at least one video or audio component"
-            )
-
-        if (self.video_track_id is None) != (self.video_stream_id is None):
-            raise ValueError(
-                "video_track_id and video_stream_id must both be provided or both be None"
-            )
-        if (self.audio_track_id is None) != (self.audio_stream_id is None):
-            raise ValueError(
-                "audio_track_id and audio_stream_id must both be provided or both be None"
-            )
-
-        if self.video_track_id is not None:
-            _identity(self.video_track_id, "video_track_id")
-            _identity(self.video_stream_id, "video_stream_id")
-        if self.audio_track_id is not None:
-            _identity(self.audio_track_id, "audio_track_id")
-            _identity(self.audio_stream_id, "audio_stream_id")
+        if not isinstance(self.request, PlacementRequest):
+            raise TypeError("request must be a PlacementRequest")
 
 
 @dataclass(frozen=True, slots=True)
 class InsertCommandPayload:
-    asset_id: str
-    source_range: TimeRange
     record_time: Time
-    video_track_id: str | None = None
-    video_stream_id: str | None = None
-    audio_track_id: str | None = None
-    audio_stream_id: str | None = None
-    # ``TE-REQ-126``: a magnetic main-Track Media Panel drop creates its Audio
-    # companion Track together with the Clips in the same transaction. Empty for
-    # every Source Monitor Insert request.
+    request: PlacementRequest
     new_tracks: tuple[MediaDropNewTrack, ...] = ()
 
     def __post_init__(self) -> None:
-        _identity(self.asset_id, "asset_id")
-        if not isinstance(self.source_range, TimeRange):
-            raise TypeError("source_range must be a TimeRange")
-        if self.source_range.start < Time.zero():
-            raise ValueError("source_range start must be non-negative")
-        if self.source_range.duration <= Time.zero():
-            raise ValueError("source_range duration must be positive")
         if not isinstance(self.record_time, Time):
             raise TypeError("record_time must be a Time")
         if self.record_time < Time.zero():
             raise ValueError("record_time must be non-negative")
-
-        has_v = self.video_track_id is not None or self.video_stream_id is not None
-        has_a = self.audio_track_id is not None or self.audio_stream_id is not None
-        if not has_v and not has_a:
-            raise ValueError(
-                "InsertCommandPayload requires at least one video or audio component"
-            )
-
-        if (self.video_track_id is None) != (self.video_stream_id is None):
-            raise ValueError(
-                "video_track_id and video_stream_id must both be provided or both be None"
-            )
-        if (self.audio_track_id is None) != (self.audio_stream_id is None):
-            raise ValueError(
-                "audio_track_id and audio_stream_id must both be provided or both be None"
-            )
-
-        if self.video_track_id is not None:
-            _identity(self.video_track_id, "video_track_id")
-            _identity(self.video_stream_id, "video_stream_id")
-        if self.audio_track_id is not None:
-            _identity(self.audio_track_id, "audio_track_id")
-            _identity(self.audio_stream_id, "audio_stream_id")
-
+        if not isinstance(self.request, PlacementRequest):
+            raise TypeError("request must be a PlacementRequest")
         if not isinstance(self.new_tracks, tuple):
             raise TypeError("new_tracks must be a tuple")
-        created_ids: set[str] = set()
         for track in self.new_tracks:
             if not isinstance(track, MediaDropNewTrack):
-                raise TypeError("new_tracks must contain MediaDropNewTrack values")
-            if track.track_id in created_ids:
-                raise ValueError("new_tracks must not repeat a Track id")
-            created_ids.add(track.track_id)
-            target = (
-                self.video_track_id
-                if track.kind is TrackKind.VIDEO
-                else self.audio_track_id
-            )
-            if target != track.track_id:
+                raise TypeError(
+                    "new_tracks must contain MediaDropNewTrack values"
+                )
+            if track.track_id != self.request.track_id:
                 raise ValueError(
-                    "a created Track must be the payload's target for its "
-                    "component"
+                    "a created Track must be the insertion target Track"
                 )
 
 
 @dataclass(frozen=True, slots=True)
 class OverwriteCommandPayload:
-    asset_id: str
-    source_range: TimeRange
     record_time: Time
-    video_track_id: str | None = None
-    video_stream_id: str | None = None
-    audio_track_id: str | None = None
-    audio_stream_id: str | None = None
+    request: PlacementRequest
 
     def __post_init__(self) -> None:
-        _identity(self.asset_id, "asset_id")
-        if not isinstance(self.source_range, TimeRange):
-            raise TypeError("source_range must be a TimeRange")
-        if self.source_range.start < Time.zero():
-            raise ValueError("source_range start must be non-negative")
-        if self.source_range.duration <= Time.zero():
-            raise ValueError("source_range duration must be positive")
         if not isinstance(self.record_time, Time):
             raise TypeError("record_time must be a Time")
         if self.record_time < Time.zero():
             raise ValueError("record_time must be non-negative")
-
-        has_v = self.video_track_id is not None or self.video_stream_id is not None
-        has_a = self.audio_track_id is not None or self.audio_stream_id is not None
-        if not has_v and not has_a:
-            raise ValueError(
-                "OverwriteCommandPayload requires at least one video or audio component"
-            )
-
-        if (self.video_track_id is None) != (self.video_stream_id is None):
-            raise ValueError(
-                "video_track_id and video_stream_id must both be provided or both be None"
-            )
-        if (self.audio_track_id is None) != (self.audio_stream_id is None):
-            raise ValueError(
-                "audio_track_id and audio_stream_id must both be provided or both be None"
-            )
-
-        if self.video_track_id is not None:
-            _identity(self.video_track_id, "video_track_id")
-            _identity(self.video_stream_id, "video_stream_id")
-        if self.audio_track_id is not None:
-            _identity(self.audio_track_id, "audio_track_id")
-            _identity(self.audio_stream_id, "audio_stream_id")
+        if not isinstance(self.request, PlacementRequest):
+            raise TypeError("request must be a PlacementRequest")
 
 
 @dataclass(frozen=True, slots=True)
 class PlaceCommandPayload:
-    """Add one confirmed Asset/Stream range at an explicit Timeline time.
+    """Add one confirmed Asset range at an explicit Timeline time.
 
-    The position and target track come from one direct-manipulation drop; the
+    The position and target Track come from one direct-manipulation drop; the
     placement never moves or overwrites existing content and rejects the whole
-    atomic edit when any participating Track collides or is locked.
+    atomic edit when any participating Track collides or is locked. The frozen
+    composite placement request is the only placement source.
     """
 
-    asset_id: str
-    source_range: TimeRange
     at: Time
-    video_track_id: str | None = None
-    video_stream_id: str | None = None
-    audio_track_id: str | None = None
-    audio_stream_id: str | None = None
-    # Empty-Timeline direct placement (``TE-REQ-052A``): Tracks the editor must
-    # create together with the Clips in the same transaction. Empty for every
-    # existing-track drop.
+    request: PlacementRequest
     new_tracks: tuple[MediaDropNewTrack, ...] = ()
 
     def __post_init__(self) -> None:
-        _identity(self.asset_id, "asset_id")
-        if not isinstance(self.source_range, TimeRange):
-            raise TypeError("source_range must be a TimeRange")
-        if self.source_range.start < Time.zero():
-            raise ValueError("source_range start must be non-negative")
-        if self.source_range.duration <= Time.zero():
-            raise ValueError("source_range duration must be positive")
         if not isinstance(self.at, Time):
             raise TypeError("at must be a Time")
         if self.at < Time.zero():
             raise ValueError("at must be non-negative")
-
-        has_v = self.video_track_id is not None or self.video_stream_id is not None
-        has_a = self.audio_track_id is not None or self.audio_stream_id is not None
-        if not has_v and not has_a:
-            raise ValueError(
-                "PlaceCommandPayload requires at least one video or audio component"
-            )
-
-        if (self.video_track_id is None) != (self.video_stream_id is None):
-            raise ValueError(
-                "video_track_id and video_stream_id must both be provided or both be None"
-            )
-        if (self.audio_track_id is None) != (self.audio_stream_id is None):
-            raise ValueError(
-                "audio_track_id and audio_stream_id must both be provided or both be None"
-            )
-
-        if self.video_track_id is not None:
-            _identity(self.video_track_id, "video_track_id")
-            _identity(self.video_stream_id, "video_stream_id")
-        if self.audio_track_id is not None:
-            _identity(self.audio_track_id, "audio_track_id")
-            _identity(self.audio_stream_id, "audio_stream_id")
-
+        if not isinstance(self.request, PlacementRequest):
+            raise TypeError("request must be a PlacementRequest")
         if not isinstance(self.new_tracks, tuple):
             raise TypeError("new_tracks must be a tuple")
-        created_ids: set[str] = set()
         for track in self.new_tracks:
             if not isinstance(track, MediaDropNewTrack):
-                raise TypeError("new_tracks must contain MediaDropNewTrack values")
-            if track.track_id in created_ids:
-                raise ValueError("new_tracks must not repeat a Track id")
-            created_ids.add(track.track_id)
-            target = (
-                self.video_track_id
-                if track.kind is TrackKind.VIDEO
-                else self.audio_track_id
-            )
-            if target != track.track_id:
+                raise TypeError(
+                    "new_tracks must contain MediaDropNewTrack values"
+                )
+            if track.track_id != self.request.track_id:
                 raise ValueError(
-                    "a created Track must be the payload's target for its component"
+                    "a created Track must be the placement target Track"
                 )
 
 
@@ -1059,13 +944,8 @@ def place_payload_from_drop_plan(plan: MediaDropPlan) -> PlaceCommandPayload:
     if not isinstance(plan, MediaDropPlan):
         raise TypeError("plan must be a MediaDropPlan")
     return PlaceCommandPayload(
-        asset_id=plan.asset_id,
-        source_range=plan.source_range,
         at=plan.at,
-        video_track_id=plan.video_track_id,
-        video_stream_id=plan.video_stream_id,
-        audio_track_id=plan.audio_track_id,
-        audio_stream_id=plan.audio_stream_id,
+        request=plan.request,
         new_tracks=plan.new_tracks,
     )
 
@@ -1722,7 +1602,7 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EDIT_REDO, _C, None, _CAPTURE, _NONE, _NO_RESUME, "editing.redo", (_T, _P), _PRODUCT, "history_redo", "edit", "project_edit"),
     _definition(CommandId.EDIT_SPLIT, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.split", (_T, _P), _PRODUCT, "timeline_split", "edit", "project_edit"),
     _definition(CommandId.EDIT_DELETE, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.delete", (_T, _P), _PRODUCT, "timeline_delete", "edit", "project_edit"),
-    _definition(CommandId.EDIT_UNLINK, _F, FocusScope.TIMELINE, _LOCAL, _NONE, _NO_RESUME, "editing.unlink", (_T, _P), _PRODUCT, "timeline_unlink", "edit", "project_edit"),
+    _definition(CommandId.EDIT_DETACH, _F, FocusScope.TIMELINE, _LOCAL, (DetachClipCommandPayload,), _NO_RESUME, "editing.detach", (_T, _P), _PRODUCT, "timeline_detach", "edit", "project_edit"),
     _definition(
         CommandId.EDIT_RENAME_TRACK,
         _C,
@@ -1786,7 +1666,7 @@ _COMMAND_DEFINITIONS = (
         _LOCAL,
         (SetTrackLockCommandPayload,),
         _NO_RESUME,
-        "editing.set_track_lock",
+        "editing.set_track_locked",
         (_T, _P),
         _PRODUCT,
         "timeline_track",
@@ -1800,7 +1680,7 @@ _COMMAND_DEFINITIONS = (
         _LOCAL,
         (SetTrackSyncLockCommandPayload,),
         _NO_RESUME,
-        "editing.set_track_sync_lock",
+        "editing.set_track_sync_locked",
         (_T, _P),
         _PRODUCT,
         "timeline_track",
@@ -1854,7 +1734,7 @@ _COMMAND_DEFINITIONS = (
         _C,
         None,
         _LOCAL,
-        (SetMainVideoTrackCommandPayload,),
+        (SetMainMediaTrackCommandPayload,),
         _NO_RESUME,
         "editing.set_main_track",
         (_T, _P),
@@ -2092,7 +1972,7 @@ class _TimelineDragCorrelation:
     primary_clip_id: EntityId
     selected_clip_ids: tuple[EntityId, ...]
     magnetic_enabled: bool = False
-    main_video_track_id: EntityId | None = None
+    main_media_track_id: EntityId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2284,7 +2164,7 @@ class _WorkspaceCommandProjectionOwner:
                 (
                     None
                     if projection.session.project is None
-                    else projection.session.project.sequence.main_video_track_id
+                    else _main_track_id(projection.session.project)
                 ),
             )
 
@@ -2780,17 +2660,16 @@ class _WorkspaceCommandProjectionOwner:
                 str,
             ):
                 reason = CommandReasonCode.NO_SELECTION
-            elif command_id is CommandId.EDIT_UNLINK and (
+            elif command_id is CommandId.EDIT_DETACH and (
                 selection is None or not selection.selected_clip_ids
             ):
                 reason = CommandReasonCode.NO_SELECTION
-            elif command_id is CommandId.EDIT_UNLINK and (
-                _unlink_target(session.project, selection) is None
+            elif command_id is CommandId.EDIT_DETACH and (
+                _detach_target(session.project, selection) is None
             ):
-                # The target is not (or no longer) part of a resolvable, exact
-                # linked A/V pair, so the entry stays disabled instead of
-                # producing an empty history entry.
-                reason = CommandReasonCode.NOT_LINKED
+                # The primary must resolve to a multi-element, unlocked
+                # composite Clip; a single-element Clip has nothing to detach.
+                reason = CommandReasonCode.NOT_DETACHABLE
             elif command_id is CommandId.EDIT_SET_CLIP_MUTE and (
                 selection is None or not selection.selected_clip_ids
             ):
@@ -3572,10 +3451,10 @@ class WorkspaceCommandRouter:
                 else editing.redo(expected=expected)
             )
             if edit_result.status is ProjectEditStatus.COMMITTED:
-                # A history operation can restore an AVClipLink under the
-                # current selection, so the interaction owner (not the render
-                # layer) must collapse any now-linked member onto its Video
-                # primary before the result is published.
+                # A history operation can change the Clip set under the current
+                # selection, so the interaction owner (not the render layer)
+                # must normalize it against the resulting Project before the
+                # result is published.
                 self._normalize_interaction_selection(
                     origin,
                     b_projection.interaction.selection,
@@ -3831,7 +3710,6 @@ class WorkspaceCommandRouter:
         if invocation.command_id in {
             CommandId.EDIT_DELETE,
             CommandId.EDIT_SPLIT,
-            CommandId.EDIT_UNLINK,
         }:
             if b_projection is None:
                 raise AssertionError("Timeline command requires a target projection")
@@ -3856,11 +3734,28 @@ class WorkspaceCommandRouter:
                 and result.status is ProjectEditStatus.COMMITTED
             ):
                 self._publish_split_selection(origin, request_or_reason)
-            if (
-                invocation.command_id is CommandId.EDIT_UNLINK
-                and result.status is ProjectEditStatus.COMMITTED
-            ):
-                self._publish_unlink_selection(origin, request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_DETACH:
+            if b_projection is None:
+                raise AssertionError("Detach requires a target projection")
+            payload = invocation.payload
+            if not isinstance(payload, DetachClipCommandPayload):
+                raise AssertionError(
+                    "Detach payload gate accepted an invalid value"
+                )
+            request_or_reason = _detach_edit_request(b_projection, payload)
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
             return self._project_edit_result(origin, result)
         if invocation.command_id is CommandId.EDIT_SET_CLIP_MUTE:
             if b_projection is None:
@@ -3957,18 +3852,18 @@ class WorkspaceCommandRouter:
                     raise AssertionError(
                         "Set Track Lock payload gate accepted an invalid value"
                     )
-                result = coordinator.set_track_lock(
+                result = coordinator.set_track_locked(
                     payload.track_id,
                     payload.locked,
                     expected=expected,
                 )
             elif invocation.command_id is CommandId.EDIT_SET_MAIN_TRACK:
                 payload = invocation.payload
-                if not isinstance(payload, SetMainVideoTrackCommandPayload):
+                if not isinstance(payload, SetMainMediaTrackCommandPayload):
                     raise AssertionError(
                         "Set Main Track payload gate accepted an invalid value"
                     )
-                result = coordinator.set_main_video_track(
+                result = coordinator.set_main_media_track(
                     payload.track_id,
                     expected=expected,
                 )
@@ -4002,7 +3897,7 @@ class WorkspaceCommandRouter:
                     raise AssertionError(
                         "Set Track Sync Lock payload gate accepted an invalid value"
                     )
-                result = coordinator.set_track_sync_lock(
+                result = coordinator.set_track_sync_locked(
                     payload.track_id,
                     payload.sync_locked,
                     expected=expected,
@@ -4090,7 +3985,9 @@ class WorkspaceCommandRouter:
                 ProjectEditRequest(
                     expected=b_projection.session.editing.version,
                     operations=(
-                        ReplaceProgramSettingsEdit(program_settings=payload),
+                        _program_settings_operation(
+                            b_projection.session.project, payload
+                        ),
                     ),
                     name="Change Program Settings",
                     impact_summary=("program_settings",),
@@ -4116,12 +4013,7 @@ class WorkspaceCommandRouter:
             coordinator = TimelineEditCoordinator(project_session=session)
             expected = b_projection.session.editing.version
             result = coordinator.append(
-                asset_id=payload.asset_id,
-                source_range=payload.source_range,
-                video_track_id=payload.video_track_id,
-                video_stream_id=payload.video_stream_id,
-                audio_track_id=payload.audio_track_id,
-                audio_stream_id=payload.audio_stream_id,
+                request=payload.request,
                 expected=expected,
             )
             return self._project_edit_result(origin, result)
@@ -4142,13 +4034,8 @@ class WorkspaceCommandRouter:
             coordinator = TimelineEditCoordinator(project_session=session)
             expected = b_projection.session.editing.version
             result = coordinator.insert(
-                asset_id=payload.asset_id,
-                source_range=payload.source_range,
+                request=payload.request,
                 record_time=payload.record_time,
-                video_track_id=payload.video_track_id,
-                video_stream_id=payload.video_stream_id,
-                audio_track_id=payload.audio_track_id,
-                audio_stream_id=payload.audio_stream_id,
                 new_tracks=payload.new_tracks,
                 expected=expected,
             )
@@ -4170,13 +4057,8 @@ class WorkspaceCommandRouter:
             coordinator = TimelineEditCoordinator(project_session=session)
             expected = b_projection.session.editing.version
             result = coordinator.overwrite(
-                asset_id=payload.asset_id,
-                source_range=payload.source_range,
+                request=payload.request,
                 record_time=payload.record_time,
-                video_track_id=payload.video_track_id,
-                video_stream_id=payload.video_stream_id,
-                audio_track_id=payload.audio_track_id,
-                audio_stream_id=payload.audio_stream_id,
                 expected=expected,
             )
             return self._project_edit_result(origin, result)
@@ -4197,13 +4079,8 @@ class WorkspaceCommandRouter:
             coordinator = TimelineEditCoordinator(project_session=session)
             expected = b_projection.session.editing.version
             result = coordinator.place(
-                asset_id=payload.asset_id,
-                source_range=payload.source_range,
+                request=payload.request,
                 at=payload.at,
-                video_track_id=payload.video_track_id,
-                video_stream_id=payload.video_stream_id,
-                audio_track_id=payload.audio_track_id,
-                audio_stream_id=payload.audio_stream_id,
                 new_tracks=payload.new_tracks,
                 expected=expected,
             )
@@ -4572,7 +4449,7 @@ class WorkspaceCommandRouter:
         from the fresh Project rather than pre-allocated by the caller.
         """
         operation = request.operations[0]
-        if not isinstance(operation, SplitClipEdit):
+        if not isinstance(operation, (SplitClipEdit, SplitClipEdit)):
             return
         session = self._workspace.get_project_session(
             tab_id=origin.target.tab_id,
@@ -4581,44 +4458,6 @@ class WorkspaceCommandRouter:
         selection = _split_result_selection(
             session.observe().project,
             operation,
-        )
-        if selection is None:
-            return
-        selected_clip_ids, primary_clip_id = selection
-        self._projection.update_interaction(
-            target=origin.target,
-            selected_clip_ids=selected_clip_ids,
-            primary_clip_id=primary_clip_id,
-        )
-
-    def _publish_unlink_selection(
-        self,
-        origin: WorkspaceCommandOrigin,
-        request: ProjectEditRequest,
-    ) -> None:
-        """Publish the documented post-Unlink selection to the owner.
-
-        TE-REQ-049A / TE-REQ-051: unlinking keeps both member Clips, so the
-        still-valid composite-card selection (its Video member as primary) is
-        preserved while the Audio member becomes independently selectable.
-        Restoring the link through Undo derives that selection back onto the
-        single composite card through the same Timeline projection, and Redo
-        expands it again.
-        """
-        operation = request.operations[0]
-        if not isinstance(operation, UnlinkAVClipsEdit):
-            return
-        pair = request.impact_summary
-        if len(pair) != 2:
-            return
-        session = self._workspace.get_project_session(
-            tab_id=origin.target.tab_id,
-            session_id=origin.target.session_id,
-        )
-        selection = _unlink_result_selection(
-            session.observe().project,
-            video_clip_id=pair[0],
-            audio_clip_id=pair[1],
         )
         if selection is None:
             return
@@ -6060,6 +5899,10 @@ def _current_exit_return_matches(
     )
 
 
+def _program_settings_operation(project, program_settings):
+    return ReplaceProgramSettingsEdit(program_settings)
+
+
 def _timeline_edit_request(
     command_id: CommandId, projection: _TabProjection
 ) -> ProjectEditRequest | str:
@@ -6069,38 +5912,141 @@ def _timeline_edit_request(
     selection = projection.interaction.selection
     if selection is None or not selection.selected_clip_ids:
         return "selection_stale"
+    return _composite_timeline_edit_request(command_id, projection, project)
+
+
+def _composite_split_plan(
+    project: Project,
+    selection: SelectionSummary,
+    playhead: Time,
+) -> tuple[EntityId, Time, tuple[EntityId, ...]] | str:
+    """Resolve one composite Split: clip, frame-aligned instant, new Element IDs."""
+
+    if selection.primary_clip_id is None:
+        return "selection_stale"
+    timeline = project.timeline
+    primary = selection.primary_clip_id
+    try:
+        clip = timeline.get_clip(primary)
+    except CoreError:
+        return "selection_stale"
+    edit_rate = project.sequence.program_settings.edit_rate
+    at = Time.frames(
+        _nearest_frame_count(
+            playhead.to_fraction()
+            * Fraction(edit_rate.numerator, edit_rate.denominator)
+        ),
+        edit_rate,
+    )
+    if not (clip.timeline_range.start < at < clip.timeline_range.end):
+        return "split_time_not_internal"
+    crossing = tuple(
+        element.id
+        for element in clip.elements
+        if clip.timeline_range.start + element.clip_range.start
+        < at
+        < clip.timeline_range.start + element.clip_range.end
+    )
+    if not crossing:
+        return "split_time_not_internal"
+    return primary, at, tuple(str(uuid4()) for _ in crossing)
+
+
+def _clip_mute_operations(
+    project: Project,
+    selection: SelectionSummary | None,
+    muted: bool,
+) -> tuple[SetElementMuteEdit, ...] | None:
+    if selection is None or not selection.selected_clip_ids:
+        return None
+    timeline = project.timeline
+    operations: list[SetElementMuteEdit] = []
+    seen: set[EntityId] = set()
+    for selected_id in selection.selected_clip_ids:
+        try:
+            clip = timeline.get_clip(selected_id)
+        except CoreError:
+            return None
+        audio_elements = tuple(
+            element
+            for element in clip.elements
+            if isinstance(element, AudioElement)
+        )
+        if not audio_elements:
+            return None
+        for element in audio_elements:
+            if element.id in seen:
+                continue
+            seen.add(element.id)
+            operations.append(
+                SetElementMuteEdit(
+                    clip_id=clip.id,
+                    element_id=element.id,
+                    muted=muted,
+                )
+            )
+    if not operations:
+        return None
+    return tuple(operations)
+
+
+def _composite_split_result_selection(
+    project: Project,
+    operation: SplitClipEdit,
+) -> tuple[tuple[EntityId, ...], EntityId] | None:
+    timeline = project.timeline
+    try:
+        timeline.get_clip(operation.clip_id)
+        track = timeline.find_track_for_clip(operation.clip_id)
+        right = next(
+            (
+                item
+                for item in track.items
+                if item.id != operation.clip_id
+                and item.timeline_range.start == operation.at
+            ),
+            None,
+        )
+    except CoreError:
+        return None
+    if right is None:
+        return None
+    return (operation.clip_id, right.id), operation.clip_id
+
+
+def _composite_timeline_edit_request(
+    command_id: CommandId,
+    projection: _TabProjection,
+    project: Project,
+):
+    selection = projection.interaction.selection
     timeline = project.timeline
     if command_id is CommandId.EDIT_DELETE:
-        operations: list[DeleteClipEdit] = []
+        ordered: list[EntityId] = []
         seen: set[EntityId] = set()
-        representatives: list[EntityId] = []
         for selected_id in selection.selected_clip_ids:
             try:
-                timeline.get_item(selected_id)
+                timeline.get_clip(selected_id)
             except CoreError:
                 return "selection_stale"
-            link = timeline.find_av_clip_link_for_clip(selected_id)
-            representative = selected_id if link is None else link.video_clip_id
-            if representative in seen:
+            if selected_id in seen:
                 continue
-            seen.add(representative)
-            representatives.append(representative)
+            seen.add(selected_id)
+            ordered.append(selected_id)
         magnetic_main_track_id = (
-            project.sequence.main_video_track_id
+            _main_track_id(project)
             if projection.interaction.magnetic_enabled
             else None
         )
         if magnetic_main_track_id is not None:
             main_members = 0
-            for representative in representatives:
+            for selected_id in ordered:
                 for track in timeline.tracks:
-                    if any(
-                        item.id == representative for item in track.items
-                    ):
+                    if any(item.id == selected_id for item in track.items):
                         if track.id == magnetic_main_track_id:
                             main_members += 1
                         break
-            if main_members == len(representatives):
+            if main_members == len(ordered):
                 plan = plan_magnetic_delete(
                     timeline=timeline,
                     main_track_id=magnetic_main_track_id,
@@ -6116,31 +6062,27 @@ def _timeline_edit_request(
                 )
             if main_members > 0:
                 return "magnetic_selection_mixed"
-        for representative in representatives:
-            operations.append(DeleteClipEdit(representative))
+        operations = tuple(DeleteClipEdit(selected_id) for selected_id in ordered)
         return ProjectEditRequest(
             projection.session.editing.version,
-            tuple(operations),
+            operations,
             "Delete selected clips",
             impact_summary=selection.selected_clip_ids,
         )
-    if command_id is CommandId.EDIT_UNLINK:
-        link = _unlink_target(project, selection)
-        if link is None:
-            return "clip_not_linked"
-        return ProjectEditRequest(
-            projection.session.editing.version,
-            (UnlinkAVClipsEdit(selection.primary_clip_id),),
-            "Unlink audio and video",
-            impact_summary=(link.video_clip_id, link.audio_clip_id),
-        )
-    split = _split_target(project, selection, projection.playhead)
-    if isinstance(split, str):
-        return split
-    representative, at = split
+    plan = _composite_split_plan(project, selection, projection.playhead)
+    if isinstance(plan, str):
+        return plan
+    primary, at, new_element_ids = plan
     return ProjectEditRequest(
         projection.session.editing.version,
-        (SplitClipEdit(representative, at),),
+        (
+            SplitClipEdit(
+                primary,
+                at,
+                str(uuid4()),
+                new_element_ids,
+            ),
+        ),
         "Split selected clip",
         impact_summary=(selection.primary_clip_id,),
     )
@@ -6150,44 +6092,21 @@ def _clip_mute_audio_targets(
     project,
     selection: SelectionSummary | None,
 ) -> tuple[EntityId, ...] | None:
-    """Resolve the exact Audio Clip scope for a Clip mute command.
+    """Resolve the exact Audio Element / Clip scope for a Clip mute command.
 
-    A linked Video member resolves to its own exact Audio member; a linked
-    Audio member resolves to itself. Any selected object without an Audio
-    Clip (Video-only Clip, Text Clip, gap or marker) rejects the whole
-    scope instead of silently muting a subset.
+    Every selected composite Clip must own at least one Audio Element; a
+    Video-only or Subtitle-only selection rejects the whole scope instead of
+    silently muting a subset.
     """
 
     if project is None or selection is None or not selection.selected_clip_ids:
         return None
-    timeline = project.timeline
-    targets: list[EntityId] = []
-    seen: set[EntityId] = set()
-    for selected_id in selection.selected_clip_ids:
-        try:
-            item = timeline.get_item(selected_id)
-        except CoreError:
-            return None
-        resolved = _audio_member_for_clip(project, item.id)
-        if resolved is None:
-            return None
-        if resolved not in seen:
-            seen.add(resolved)
-            targets.append(resolved)
-    return tuple(targets)
-
-
-def _audio_member_for_clip(project, clip_id: EntityId) -> EntityId | None:
-    timeline = project.timeline
-    link = timeline.find_av_clip_link_for_clip(clip_id)
-    member_id = clip_id if link is None else link.audio_clip_id
-    for track in timeline.tracks:
-        if track.kind is not TrackKind.AUDIO:
-            continue
-        for item in track.items:
-            if item.id == member_id and isinstance(item, MediaClip):
-                return member_id
-    return None
+    operations = _clip_mute_operations(project, selection, True)
+    if operations is None:
+        return None
+    return tuple(
+        dict.fromkeys(operation.clip_id for operation in operations)
+    )
 
 
 def _clip_mute_edit_request(
@@ -6201,133 +6120,186 @@ def _clip_mute_edit_request(
     )
     if targets is None:
         return "clip_mute_scope_invalid"
+    operations = _clip_mute_operations(
+        project, projection.interaction.selection, muted
+    )
+    if operations is None:
+        return "clip_mute_scope_invalid"
     return ProjectEditRequest(
         projection.session.editing.version,
-        tuple(SetClipMuteEdit(clip_id, muted) for clip_id in targets),
+        operations,
         "Mute audio clips" if muted else "Unmute audio clips",
         impact_summary=targets,
     )
 
 
-def _unlink_target(project, selection: SelectionSummary | None):
-    """Resolve the exact AVClipLink owned by the current primary Clip."""
-    if project is None or selection is None:
+def _detach_target(project, selection: SelectionSummary | None):
+    """Resolve the exact composite Clip a Detach command may act on.
+
+    Returns ``None`` unless the primary selection resolves to an existing,
+    unlocked composite Clip with at least two elements (a single-element Clip
+    has no Detach entry).
+    """
+
+    if (
+        project is None
+        or selection is None
+        or selection.primary_clip_id is None
+        or not isinstance(project, Project)
+    ):
         return None
-    primary = selection.primary_clip_id
-    if primary is None:
-        return None
-    timeline = project.timeline
     try:
-        timeline.get_item(primary)
+        clip = project.timeline.get_clip(selection.primary_clip_id)
+        track = project.timeline.find_track_for_clip(clip.id)
     except CoreError:
         return None
-    return timeline.find_av_clip_link_for_clip(primary)
-
-
-def _unlink_result_selection(
-    project,
-    *,
-    video_clip_id: EntityId,
-    audio_clip_id: EntityId,
-) -> tuple[tuple[EntityId, ...], EntityId] | None:
-    """Return the post-Unlink selection: the Video member stays the primary.
-
-    The composite card's selection identity is its Video member, so Unlink keeps
-    that still-valid selection. The Audio member becomes independently
-    selectable, and restoring the link through Undo derives the same selection
-    back onto the single composite card through the Timeline projection.
-    """
-    if project is None:
+    if len(clip.elements) < 2 or track.locked:
         return None
+    return clip
+
+
+def _element_track_kind(element) -> TrackKind:
+    return (
+        TrackKind.SUBTITLE
+        if isinstance(element, SubtitleElement)
+        else TrackKind.MEDIA
+    )
+
+
+def _detach_plan(
+    project: Project,
+    clip_id: EntityId,
+    element_ids: tuple[EntityId, ...] | None,
+) -> tuple[tuple[EntityId, ...], tuple[EntityId, ...]] | str:
+    """Allocate the identity plan for one Detach intent.
+
+    This is the app identity/placement planning owner: Core owns the element
+    algebra and returns the exact ``DetachPlacement`` mapping, but it
+    requires the new Clip/Track identities up front. The plan is derived from
+    stable domain facts only (the remaining elements' Track kind), never from
+    Track order or stream identity.
+    """
+
     timeline = project.timeline
-    for clip_id in (video_clip_id, audio_clip_id):
-        try:
-            timeline.get_item(clip_id)
-        except CoreError:
-            return None
-    return (video_clip_id,), video_clip_id
+    try:
+        clip = timeline.get_clip(clip_id)
+        source_track = timeline.find_track_for_clip(clip_id)
+    except CoreError:
+        return "selection_stale"
+    if source_track.locked:
+        return "track_locked"
+    elements = clip.elements
+    if len(elements) < 2:
+        return "detach_single_element"
+    if element_ids is None:
+        selected = tuple(element.id for element in elements)
+    else:
+        selected = tuple(element_ids)
+        if not selected:
+            return "detach_elements_empty"
+        if len(set(selected)) != len(selected):
+            return "detach_elements_duplicate"
+        for element_id in selected:
+            if not clip.has_element(element_id):
+                return "detach_elements_unknown"
+    selected_set = set(selected)
+    remaining = [
+        element for element in elements if element.id not in selected_set
+    ]
+    detached = [
+        element for element in elements if element.id in selected_set
+    ]
+    if not remaining:
+        inheritor = next(
+            (
+                element
+                for element in detached
+                if element.id == clip.primary_element_id
+            ),
+            None,
+        )
+        if inheritor is None:  # pragma: no cover - defensive invariant
+            return "selection_stale"
+        inheritor_kind = _element_track_kind(inheritor)
+        result_count = len(detached) - 1
+    else:
+        inheritor_kind = (
+            TrackKind.SUBTITLE
+            if all(
+                isinstance(element, SubtitleElement)
+                for element in remaining
+            )
+            else TrackKind.MEDIA
+        )
+        result_count = len(detached)
+    track_count = (
+        0 if inheritor_kind is source_track.kind else 1
+    ) + result_count
+    new_clip_ids = tuple(str(uuid4()) for _ in range(result_count))
+    new_track_ids = tuple(str(uuid4()) for _ in range(track_count))
+    return new_clip_ids, new_track_ids
+
+
+def _detach_edit_request(
+    projection: _TabProjection,
+    payload: DetachClipCommandPayload,
+) -> ProjectEditRequest | str:
+    project = projection.session.project
+    if project is None or not isinstance(project, Project):
+        return "target_project_closed"
+    plan = _detach_plan(
+        project,
+        payload.clip_id,
+        payload.element_ids,
+    )
+    if isinstance(plan, str):
+        return plan
+    new_clip_ids, new_track_ids = plan
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        (
+            DetachClipEdit(
+                clip_id=payload.clip_id,
+                element_ids=payload.element_ids,
+                new_clip_ids=new_clip_ids,
+                new_track_ids=new_track_ids,
+            ),
+        ),
+        "Detach Clip Elements",
+        impact_summary=(payload.clip_id,),
+    )
 
 
 def _normalize_selection_for_links(
     project,
     selection: SelectionSummary,
 ) -> tuple[tuple[EntityId, ...], EntityId | None] | None:
-    """Collapse linked members onto their Video primary, preserving order.
+    """Drop Clips the fresh Project no longer contains, preserving order."""
 
-    Members of an exact, resolvable ``AVClipLink`` are replaced by that link's
-    Video member, which is the stable selection identity of the composite card.
-    Clips that the fresh Project no longer contains are dropped, so the owner
-    never publishes a selection that references a deleted identity; unrelated
-    still-valid members keep their own identity.
-    """
     if project is None:
         return None
-    timeline = project.timeline
-    present = {
-        item.id for track in timeline.tracks for item in track.items
-    }
-    normalized: list[EntityId] = []
-    for clip_id in selection.selected_clip_ids:
-        if clip_id not in present:
-            continue
-        link = timeline.find_av_clip_link_for_clip(clip_id)
-        representative = clip_id if link is None else link.video_clip_id
-        if representative not in normalized:
-            normalized.append(representative)
-    primary = selection.primary_clip_id
-    resolved_primary: EntityId | None = None
-    if primary is not None and primary in present:
-        link = timeline.find_av_clip_link_for_clip(primary)
-        resolved_primary = primary if link is None else link.video_clip_id
+    present = {clip.id for clip in project.timeline.clips}
+    normalized = [
+        clip_id
+        for clip_id in selection.selected_clip_ids
+        if clip_id in present
+    ]
     if not normalized:
         return (), None
-    if resolved_primary not in normalized:
-        resolved_primary = normalized[0]
-    return tuple(normalized), resolved_primary
+    primary = selection.primary_clip_id
+    if primary not in normalized:
+        primary = normalized[0]
+    return tuple(dict.fromkeys(normalized)), primary
 
 
 def _split_target(project, selection: SelectionSummary, playhead: Time):
     if project is None or selection.primary_clip_id is None:
         return "selection_stale"
-    timeline = project.timeline
-    primary = selection.primary_clip_id
-    try:
-        primary_item = timeline.get_item(primary)
-    except CoreError:
-        return "selection_stale"
-    edit_rate = project.sequence.program_settings.edit_rate
-    at = Time.frames(
-        _nearest_frame_count(
-            playhead.to_fraction()
-            * Fraction(edit_rate.numerator, edit_rate.denominator)
-        ),
-        edit_rate,
-    )
-    link = timeline.find_av_clip_link_for_clip(primary)
-    participating = (
-        (primary,)
-        if link is None
-        else (link.video_clip_id, link.audio_clip_id)
-    )
-    try:
-        items = tuple(timeline.get_item(item_id) for item_id in participating)
-    except CoreError:
-        return "selection_stale"
-    if any(
-        not (item.timeline_range.start < at < item.timeline_range.end)
-        for item in items
-    ):
-        return "split_time_not_internal"
-    representative = primary if link is None else link.video_clip_id
-    return representative, at
-
-
-def _track_containing(timeline, item_id: EntityId):
-    for track in timeline.tracks:
-        for item in track.items:
-            if item.id == item_id:
-                return track
-    return None
+    plan = _composite_split_plan(project, selection, playhead)
+    if isinstance(plan, str):
+        return plan
+    primary, at, _ = plan
+    return primary, at
 
 
 def _split_result_selection(
@@ -6337,39 +6309,9 @@ def _split_result_selection(
     """Return the post-Split selection: both sides with the left as primary."""
     if project is None:
         return None
-    timeline = project.timeline
-    try:
-        timeline.get_item(operation.clip_id)
-    except CoreError:
+    if not isinstance(operation, SplitClipEdit):
         return None
-    link = timeline.find_av_clip_link_for_clip(operation.clip_id)
-    if link is None:
-        members = (operation.clip_id,)
-        primary = operation.clip_id
-    else:
-        members = (link.video_clip_id, link.audio_clip_id)
-        primary = link.video_clip_id
-    selected: list[EntityId] = [primary]
-    for member_id in members:
-        track = _track_containing(timeline, member_id)
-        if track is None:
-            return None
-        right = next(
-            (
-                item
-                for item in track.items
-                if item.id != member_id
-                and item.timeline_range.start == operation.at
-            ),
-            None,
-        )
-        if right is None:
-            return None
-        right_link = timeline.find_av_clip_link_for_clip(right.id)
-        selected.append(
-            right.id if right_link is None else right_link.video_clip_id
-        )
-    return tuple(dict.fromkeys(selected)), primary
+    return _composite_split_result_selection(project, operation)
 
 
 def _nearest_frame_count(frame_position: Fraction) -> int:
@@ -6426,8 +6368,9 @@ __all__ = [
     "RemoveTrackCommandPayload",
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
+    "DetachClipCommandPayload",
     "SetClipMuteCommandPayload",
-    "SetMainVideoTrackCommandPayload",
+    "SetMainMediaTrackCommandPayload",
     "SetTrackLockCommandPayload",
     "SetTrackMuteCommandPayload",
     "SetTrackSoloCommandPayload",

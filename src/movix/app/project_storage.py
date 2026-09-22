@@ -23,10 +23,7 @@ from movix.core import (
     ProjectFormatError,
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
-    target_project_from_v04_bytes,
-    target_project_to_v04_bytes,
 )
-
 
 
 class ProjectStoragePhase(str, Enum):
@@ -465,7 +462,10 @@ class _PrepareProjectPublicationRequest:
         _validate_operation_id(self.operation_id)
         if not isinstance(self.project, Project):
             raise TypeError("project must be a target Core Project")
-        if not isinstance(self.semantic_snapshot, ProjectSemanticSnapshot):
+        if not isinstance(
+            self.semantic_snapshot,
+            (ProjectSemanticSnapshot, ProjectSemanticSnapshot),
+        ):
             raise TypeError(
                 "semantic_snapshot must be a Core ProjectSemanticSnapshot"
             )
@@ -1010,6 +1010,22 @@ def _snapshots_match(
     )
 
 
+def _project_snapshot_for(project: Project) -> ProjectSemanticSnapshot:
+    return create_project_semantic_snapshot(project)
+
+
+def _project_to_bytes(project: Project, context) -> bytes:
+    from movix.core._project_codec import project_to_bytes
+
+    return project_to_bytes(project, target_context=context)
+
+
+def _project_from_bytes(payload: bytes, context) -> Project:
+    from movix.core._project_codec import project_from_bytes
+
+    return project_from_bytes(payload, source_context=context)
+
+
 def _prepare_target_project_bytes(
     project: Project,
     snapshot: ProjectSemanticSnapshot,
@@ -1018,7 +1034,7 @@ def _prepare_target_project_bytes(
     path: Path,
 ) -> bytes:
     try:
-        actual_snapshot = create_project_semantic_snapshot(project)
+        actual_snapshot = _project_snapshot_for(project)
     except CoreError as error:
         raise _storage_error(
             ProjectStorageErrorCode.PROJECT_INVALID,
@@ -1043,12 +1059,9 @@ def _prepare_target_project_bytes(
 
     try:
         context = _document_context_from_path(path)
-        payload = target_project_to_v04_bytes(project, target_context=context)
-        restored = target_project_from_v04_bytes(
-            payload,
-            source_context=context,
-        )
-        round_trip_snapshot = create_project_semantic_snapshot(restored)
+        payload = _project_to_bytes(project, context)
+        restored = _project_from_bytes(payload, context)
+        round_trip_snapshot = _project_snapshot_for(restored)
     except (
         CoreError,
         ProjectFormatError,
@@ -1066,7 +1079,7 @@ def _prepare_target_project_bytes(
                 details["format_error_path"] = error.path
         raise _storage_error(
             ProjectStorageErrorCode.VERIFY_FAILED,
-            "Target Project failed v0.4 in-memory serialization round-trip",
+            "Target Project failed in-memory serialization round-trip",
             ProjectStoragePhase.ROUND_TRIP,
             operation_id,
             path=path,
@@ -1076,7 +1089,7 @@ def _prepare_target_project_bytes(
     if not _snapshots_match(snapshot, round_trip_snapshot):
         raise _storage_error(
             ProjectStorageErrorCode.VERIFY_FAILED,
-            "Target Project v0.4 serialization changed persistent semantics",
+            "Target Project serialization changed persistent semantics",
             ProjectStoragePhase.ROUND_TRIP,
             operation_id,
             path=path,
@@ -1120,12 +1133,13 @@ def _verify_target_temporary(
 ) -> None:
     try:
         payload = _read_temporary_bytes(path)
-        restored = target_project_from_v04_bytes(
+        context = _document_context_from_path(path)
+        restored = _project_from_bytes(
             payload,
-            source_context=_document_context_from_path(path),
+            context,
         )
 
-        actual = create_project_semantic_snapshot(restored)
+        actual = _project_snapshot_for(restored)
     except (
         CoreError,
         ProjectFormatError,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from movix.core import create_project_semantic_snapshot
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot as create_project_semantic_snapshot,
+)
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import replace
@@ -88,18 +90,20 @@ from movix.core import (
     PhysicalStreamSignature,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectFormatError,
     ProjectFormatErrorCode,
     StreamKind,
     Time,
     VideoStream,
 )
+from movix.core import Project
 from movix.editing import (
     ProjectEditRequest,
     ProjectEditStatus,
     ProjectEditingErrorCode,
-    ReplaceProgramSettingsEdit,
+)
+from movix.editing._edits import (
+    ReplaceProgramSettingsEdit as ReplaceProgramSettingsEdit,
 )
 
 
@@ -124,8 +128,8 @@ EXIT_PUBLIC_API_FAMILY = (
 def test_exit_public_api_family_is_exact_at_package_root() -> None:
     import movix.app as app_module
 
-    assert len(app_module.__all__) == 200
-    assert len(set(app_module.__all__)) == 200
+    assert len(app_module.__all__) == 199
+    assert len(set(app_module.__all__)) == 199
     for name in EXIT_PUBLIC_API_FAMILY:
         assert name in app_module.__all__
         assert getattr(app_module, name) is getattr(workspace_module, name)
@@ -652,8 +656,8 @@ def test_close_materialization_and_resolver_stay_outside_workspace_lock(
 
     monkeypatch.setattr(
         project_session_module,
-        "clone_target_project",
-        assert_unlocked(project_session_module.clone_target_project),
+        "_clone_project",
+        assert_unlocked(project_session_module._clone_project),
     )
     monkeypatch.setattr(
         project_session_module,
@@ -1811,8 +1815,8 @@ def test_save_clone_snapshot_and_storage_stay_outside_workspace_lock(
 
     monkeypatch.setattr(
         project_session_module,
-        "clone_target_project",
-        assert_unlocked(project_session_module.clone_target_project),
+        "_clone_project",
+        assert_unlocked(project_session_module._clone_project),
     )
     monkeypatch.setattr(
         project_session_module,
@@ -2793,7 +2797,7 @@ def test_exit_plan_gate_paths_make_no_child_core_or_storage_calls(
         monkeypatch.setattr(storage, method_name, unexpected)
     monkeypatch.setattr(
         project_session_module,
-        "clone_target_project",
+        "_clone_project",
         unexpected,
     )
     monkeypatch.setattr(
@@ -4680,7 +4684,7 @@ def test_close_task_decision_rejects_invalid_allowed(
         close_task_decision(allowed=value)
 
 
-def test_new_edit_undo_redo_save_open_is_one_v04_project_chain(tmp_path: Path) -> None:
+def test_new_edit_undo_redo_save_open_is_one_v05_project_chain(tmp_path: Path) -> None:
     target = (tmp_path / "project.movix").resolve()
     workspace = Workspace()
 
@@ -4716,10 +4720,10 @@ def test_new_edit_undo_redo_save_open_is_one_v04_project_chain(tmp_path: Path) -
         before_save.editing.history
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "movix.project.v0.4"
+    assert document["schema"] == "movix.project.v0.5"
     assert document["sequence"]["program_settings"]["canvas"]["width_pixels"] == 1_280
     assert create_project_semantic_snapshot(
-        Project.load_json(target)
+        Project.load_json(str(target))
     ) == create_project_semantic_snapshot(session.observe().project)
 
     reopened = Workspace()
@@ -4790,7 +4794,7 @@ def test_v04_open_reads_and_parses_one_exact_source(
     assert target_read_count == 1
 
 
-def test_open_accepts_v04_media_smoke_fixture_with_json_suffix() -> None:
+def test_open_accepts_v05_media_smoke_fixture_with_json_suffix() -> None:
     target = (
         Path(__file__).parents[1]
         / "fixtures"
@@ -6816,8 +6820,8 @@ def test_exit_save_clone_storage_and_result_materialization_stay_outside_workspa
 
     monkeypatch.setattr(
         project_session_module,
-        "clone_target_project",
-        assert_unlocked(project_session_module.clone_target_project),
+        "_clone_project",
+        assert_unlocked(project_session_module._clone_project),
     )
     monkeypatch.setattr(
         project_session_module,
@@ -7414,7 +7418,7 @@ _UNSUPPORTED_OPEN_SCHEMAS = (
     "movix.project.v0.1",
     "movix.project.v0.2",
     "movix.project.v0.3",
-    "movix.project.v0.5",
+    "movix.project.v0.4",
 )
 
 
@@ -7543,7 +7547,7 @@ def _expected_media_baseline() -> ExpectedMediaBaseline:
     )
 
 
-def test_open_v04_with_missing_local_media_does_not_run_media_observation(
+def test_open_v05_with_missing_local_media_does_not_run_media_observation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = (tmp_path / "media-project.movix").resolve()

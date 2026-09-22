@@ -1816,6 +1816,53 @@ _MEDIA_DROP_BLOCKER_REASONS = frozenset(
         b"drop_target_incompatible",
     }
 )
+# Mirrors ``movix.app._local_diagnostics._MEDIA_DROP_DISPATCH_CODES`` for the
+# bytes-only Debug projection reader. Kept literal and frozen so the runtime
+# and Application Entry accept exactly the same bounded dispatch identities.
+_MEDIA_DROP_DISPATCH_CODES = frozenset(
+    {
+        b"duplicate_id",
+        b"invalid_id",
+        b"entity_not_found",
+        b"invalid_time",
+        b"invalid_time_range",
+        b"invalid_project",
+        b"invalid_asset",
+        b"invalid_timeline",
+        b"invalid_track",
+        b"invalid_clip",
+        b"source_out_of_bounds",
+        b"track_type_mismatch",
+        b"clip_overlap",
+        b"frame_misaligned",
+        b"conform_required",
+        b"unsupported_conform",
+        b"entity_in_use",
+        b"invalid_metadata",
+        b"invalid_operation",
+        b"unsupported_operation",
+        b"invalid_track_order",
+        b"invalid_stream_binding",
+        b"invalid_av_link",
+        b"linked_edit_required",
+        b"track_locked",
+        b"nothing_to_undo",
+        b"nothing_to_redo",
+        b"session_stale",
+        b"session_not_editable",
+        b"project_stale",
+        b"target_stale",
+        b"mutation_conflict",
+        b"history_conflict",
+        b"invalid_request",
+        b"transaction_failed",
+        b"workspace_current_tab_required",
+        b"workspace_command_target_not_accepting",
+        b"workspace_command_target_stale",
+        b"workspace_command_target_forbidden",
+        b"workspace_command_policy_blocked",
+    }
+)
 _MEDIA_DROP_REASONS_BY_CODE = {
     b"media_drop_pressed": frozenset({b"-"}),
     b"media_drop_threshold_crossed": frozenset({b"-"}),
@@ -1834,6 +1881,7 @@ _MEDIA_DROP_REASONS_BY_CODE = {
     b"media_drop_admission_late": frozenset({b"-"}),
     b"media_drop_committed": frozenset({b"-"}),
     b"media_drop_dispatch_failed": _MEDIA_DROP_BLOCKER_REASONS
+    | _MEDIA_DROP_DISPATCH_CODES
     | frozenset({b"dispatch_failed"}),
     b"media_drop_cancelled": frozenset(
         {

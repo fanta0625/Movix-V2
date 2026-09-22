@@ -6,8 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from movix.core._project_semantic_snapshot import ProjectSemanticSnapshot
-from movix.core import Project
+from movix.core import Project, ProjectSemanticSnapshot
 
 from .project_storage import (
     ProjectDurability,

@@ -18,18 +18,19 @@ from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
-    LinkedAVSplitIds,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoDisplayTransform,
     VideoFrameRateMode,
+)
+from movix.core import Project
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.export import (
@@ -55,7 +56,10 @@ from movix.export import (
     source_revision_signature,
 )
 
+from tests.core.support import insert_media_clip
+
 from .backend_support import MEDIA_ROOT, make_backend_project, make_backend_request
+from .support import insert_linked_av_composite
 
 
 @pytest.mark.parametrize(
@@ -166,18 +170,17 @@ def test_portrait_transform_hard_cut_gap_and_44100_audio_are_verified(
         canvas=ProgramCanvas(1_080, 1_920, Fraction(1, 1)),
     )
     editor = project.edit_timeline(timeline_id)
-    editor.move_linked_av("link-left", new_start=Time.zero())
-    editor.insert_linked_av_clips(
-        video_track_id="v1",
-        audio_track_id="a1",
+    editor.move_clip("video-left", target_track_id="v1", at=Time.zero())
+    insert_linked_av_composite(
+        editor,
+        project,
+        track_id="v1",
+        clip_id="video-right",
         asset_id="asset-selected",
         video_stream_id="video-selected",
         audio_stream_id="audio-selected",
         at=Time(3, 5),
-        asset_source_range=TimeRange(Time.seconds(1), Time(2, 5)),
-        video_clip_id="video-right",
-        audio_clip_id="audio-right",
-        link_id="link-right",
+        source_range=TimeRange(Time.seconds(1), Time(2, 5)),
     )
     request = make_backend_request(
         project,
@@ -976,9 +979,11 @@ def _audio_mix_project() -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
-    editor.add_track(track_id="a2", name="A2", kind=TrackKind.AUDIO)
-    editor.insert_media_clip(
+    editor.add_track(track_id="a1", name="A1", kind=TrackKind.MEDIA)
+    editor.add_track(track_id="a2", name="A2", kind=TrackKind.MEDIA)
+    insert_media_clip(
+        editor,
+        project,
         track_id="a1",
         asset_id="tone-asset",
         stream_id="tone-audio",
@@ -986,7 +991,9 @@ def _audio_mix_project() -> Project:
         source_range=TimeRange(Time.zero(), Time(11, 10)),
         clip_id="clip-tone",
     )
-    editor.insert_media_clip(
+    insert_media_clip(
+        editor,
+        project,
         track_id="a2",
         asset_id="multi-asset",
         stream_id="multi-audio",
@@ -1282,17 +1289,16 @@ def test_fractional_audio_phase_and_adjacent_segments_keep_absolute_grid(
         source_start=Time(1, 1_000),
     )
     editor = project.edit_timeline(timeline_id)
-    editor.insert_linked_av_clips(
-        video_track_id="v1",
-        audio_track_id="a1",
+    insert_linked_av_composite(
+        editor,
+        project,
+        track_id="v1",
+        clip_id="video-right",
         asset_id="asset-selected",
         video_stream_id="video-selected",
         audio_stream_id="audio-selected",
         at=Time(2, 5),
-        asset_source_range=TimeRange(Time(1001, 1000), Time(2, 5)),
-        video_clip_id="video-right",
-        audio_clip_id="audio-right",
-        link_id="link-right",
+        source_range=TimeRange(Time(1001, 1000), Time(2, 5)),
         video_conform=ConformPolicy.NEAREST_FRAME,
     )
     request = make_backend_request(project, timeline_id, tmp_path / "phase.mp4")

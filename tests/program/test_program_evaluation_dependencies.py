@@ -26,7 +26,7 @@ def test_independent_audio_dependency_has_exact_audio_facts_and_no_link_fields()
         audio_id="stream",
         audio_binding=audio_binding(1, 7),
     )
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",
@@ -59,7 +59,7 @@ def test_independent_audio_dependency_has_exact_audio_facts_and_no_link_fields()
 
 def test_zero_audio_contributions_require_canonical_silence_without_decode() -> None:
     project = make_project()
-    add_track(project, "v1", TrackKind.VIDEO)
+    add_track(project, "v1", TrackKind.MEDIA)
     result = evaluate_full_program(project, correlation=make_correlation(project))
     assert isinstance(result, ProgramEvaluationSuccess)
     assert result.semantics.is_empty is True

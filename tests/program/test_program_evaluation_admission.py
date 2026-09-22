@@ -16,17 +16,23 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
-    ProjectSemanticSnapshot,
     StreamKind,
-    TextClip,
     Time,
-    Timeline,
     TimeRange,
-    Track,
     TrackKind,
     VideoFrameRateMode,
     VideoStream,
+)
+from movix.core._clip import (
+    AudioElement,
+    Clip,
+    SubtitleElement,
+    VideoElement,
+)
+from movix.core import Project
+from movix.core._timeline import Timeline, Track
+from movix.core._project_snapshot import (
+    ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
 )
 from movix.program.evaluation import (
@@ -121,15 +127,24 @@ def _add_video_clip(
 ) -> None:
     editor = project.edit_timeline(project.timeline.id)
     if not any(track.id == track_id for track in project.timeline.tracks):
-        editor.add_track(track_id=track_id, name=track_id, kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
-        track_id=track_id,
-        asset_id="asset-1",
-        stream_id="video-1",
-        at=at,
-        source_range=TimeRange(Time.zero(), duration),
-        conform=ConformPolicy.NONE,
-        clip_id=clip_id,
+        editor.add_track(track_id=track_id, name=track_id, kind=TrackKind.MEDIA)
+    element = VideoElement(
+        f"{clip_id}-element",
+        "asset-1",
+        "video-1",
+        TimeRange(Time.zero(), duration),
+        TimeRange(Time.zero(), duration),
+        ConformPolicy.NONE,
+    )
+    editor.insert_clip(
+        track_id,
+        Clip(
+            clip_id,
+            clip_id,
+            TimeRange(at, duration),
+            (element,),
+            primary_element_id=element.id,
+        ),
     )
 
 
@@ -143,14 +158,24 @@ def _add_audio_clip(
 ) -> None:
     editor = project.edit_timeline(project.timeline.id)
     if not any(track.id == track_id for track in project.timeline.tracks):
-        editor.add_track(track_id=track_id, name=track_id, kind=TrackKind.AUDIO)
-    editor.insert_media_clip(
-        track_id=track_id,
-        asset_id="asset-1",
-        stream_id="audio-1",
-        at=at,
-        source_range=TimeRange(Time.zero(), duration),
-        clip_id=clip_id,
+        editor.add_track(track_id=track_id, name=track_id, kind=TrackKind.MEDIA)
+    element = AudioElement(
+        f"{clip_id}-element",
+        "asset-1",
+        "audio-1",
+        TimeRange(Time.zero(), duration),
+        TimeRange(Time.zero(), duration),
+        ConformPolicy.NONE,
+    )
+    editor.insert_clip(
+        track_id,
+        Clip(
+            clip_id,
+            clip_id,
+            TimeRange(at, duration),
+            (element,),
+            primary_element_id=element.id,
+        ),
     )
 
 
@@ -169,11 +194,20 @@ def _add_text_clip(
             name=track_id,
             kind=TrackKind.SUBTITLE,
         )
-    editor.insert_text_clip(
-        track_id=track_id,
-        text="caption",
-        timeline_range=TimeRange(at, duration),
-        clip_id=clip_id,
+    element = SubtitleElement(
+        f"{clip_id}-element",
+        "caption",
+        TimeRange(Time.zero(), duration),
+    )
+    editor.insert_clip(
+        track_id,
+        Clip(
+            clip_id,
+            clip_id,
+            TimeRange(at, duration),
+            (element,),
+            primary_element_id=element.id,
+        ),
     )
 
 
@@ -241,7 +275,7 @@ def test_core_graph_error_maps_only_stable_path_and_related_ids() -> None:
     issue = result.issues[0]
     assert issue.code is ProgramInvalidCode.CORE_GRAPH_INVALID
     assert issue.path == "sequence.timeline_id"
-    assert issue.entity_id == "missing-graph"
+    assert issue.entity_id == "sequence-1"
     assert issue.related_entity_ids == ("timeline-1",)
     assert not hasattr(issue, "message")
     assert not hasattr(issue, "details")
@@ -297,7 +331,7 @@ def test_snapshot_mismatch_is_typed_and_echoes_inputs() -> None:
 def test_snapshot_comparison_checks_full_bytes_even_when_hashes_match(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import movix.core._project_semantic_snapshot as snapshot_module
+    import movix.core._project_snapshot as snapshot_module
 
     class FixedDigest:
         def hexdigest(self) -> str:
@@ -557,7 +591,7 @@ def test_text_clip_is_unsupported_for_the_whole_graph() -> None:
     assert tuple(issue.code for issue in result.issues) == (
         ProgramUnsupportedCode.TEXT_CLIP,
     )
-    assert result.issues[0].entity_id == "text-1"
+    assert result.issues[0].entity_id == "text-1-element"
 
 
 def test_audio_only_timeline_is_admitted() -> None:
@@ -598,24 +632,34 @@ def test_linked_audio_is_admitted_without_link_specific_program_issue() -> None:
     editor.add_track(
         track_id="video-track",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
-    editor.add_track(
-        track_id="audio-track",
-        name="A1",
-        kind=TrackKind.AUDIO,
+    range_5s = TimeRange(Time.zero(), Time.seconds(5))
+    video_element = VideoElement(
+        "video-linked-element",
+        "asset-1",
+        "video-1",
+        range_5s,
+        range_5s,
+        ConformPolicy.NONE,
     )
-    editor.insert_linked_av_clips(
-        video_track_id="video-track",
-        audio_track_id="audio-track",
-        asset_id="asset-1",
-        video_stream_id="video-1",
-        audio_stream_id="audio-1",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(5)),
-        video_clip_id="video-linked",
-        audio_clip_id="audio-linked",
-        link_id="link-1",
+    audio_element = AudioElement(
+        "audio-linked-element",
+        "asset-1",
+        "audio-1",
+        range_5s,
+        range_5s,
+        ConformPolicy.NONE,
+    )
+    editor.insert_clip(
+        "video-track",
+        Clip(
+            "video-linked",
+            "video-linked",
+            range_5s,
+            (video_element, audio_element),
+            primary_element_id=video_element.id,
+        ),
     )
     correlation = _make_correlation(project)
 
@@ -628,7 +672,7 @@ def test_linked_audio_is_admitted_without_link_specific_program_issue() -> None:
     assert isinstance(result, _ProgramEvaluationAdmission)
 
 
-class _FutureTextClip(TextClip):
+class _FutureClip(Clip):
     __slots__ = ()
 
 
@@ -647,33 +691,42 @@ def _future_str_enum_member(
     return member
 
 
+def _subtitle_clip(clip_id: str, *, at: Time, text: str) -> Clip:
+    element = SubtitleElement(
+        f"{clip_id}-element", text, TimeRange(Time.zero(), Time.seconds(1))
+    )
+    return Clip(
+        clip_id,
+        clip_id,
+        TimeRange(at, Time.seconds(1)),
+        (element,),
+        primary_element_id=element.id,
+    )
+
+
 def _make_future_object_with_text_project() -> Project:
     project = _make_project()
-    future = _FutureTextClip(
-        id="future-object",
-        name="Future",
-        text="future",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
-    )
-    known = TextClip(
-        id="known-text",
-        name="Known",
-        text="known",
-        timeline_range=TimeRange(Time.seconds(1), Time.seconds(1)),
+    known = _subtitle_clip("known-text", at=Time.seconds(1), text="known")
+    future = _FutureClip(
+        "future-object",
+        "Future",
+        TimeRange(Time.zero(), Time.seconds(1)),
+        _subtitle_clip("future-object", at=Time.zero(), text="future").elements,
+        primary_element_id="future-object-element",
     )
     track = Track(
-        id="subtitle-track",
-        name="S1",
-        kind=TrackKind.SUBTITLE,
-        items=(known, future),
+        "subtitle-track",
+        "S1",
+        TrackKind.SUBTITLE,
+        (known, future),
     )
     current = project.timeline
     project._replace_timeline(
         Timeline(
-            id=current.id,
-            name=current.name,
-            tracks=(track,),
-            metadata=current.metadata,
+            current.id,
+            current.name,
+            (track,),
+            current.metadata,
         )
     )
     return project
@@ -723,8 +776,8 @@ def test_future_closed_enum_test_seam_is_typed_unknown() -> None:
     object.__setattr__(track, "kind", future_kind)
     assert type(track.kind) is TrackKind
     assert all(track.kind is not member for member in (
-        TrackKind.VIDEO,
-        TrackKind.AUDIO,
+        TrackKind.MEDIA,
+        TrackKind.MEDIA,
         TrackKind.SUBTITLE,
     ))
     project.validate()
@@ -830,9 +883,9 @@ def test_all_exact_type_future_core_enums_stop_before_evaluation() -> None:
 
     conform_project = _make_project()
     _add_video_clip(conform_project)
-    conform_clip = conform_project.timeline.get_item("video-clip")
+    conform_clip = conform_project.timeline.get_clip("video-clip")
     object.__setattr__(
-        conform_clip,
+        conform_clip.element("video-clip-element"),
         "conform",
         _future_str_enum_member(
             ConformPolicy,
@@ -854,8 +907,8 @@ def test_all_exact_type_future_core_enums_stop_before_evaluation() -> None:
         (
             conform_project,
             (
-                "timelines.timeline-1.tracks.video-track.items."
-                "video-clip.conform"
+                "timelines.timeline-1.tracks.video-track.items.video-clip."
+                "elements.video-clip-element.conform"
             ),
         ),
     )

@@ -18,7 +18,10 @@ from collections.abc import Sequence as SequenceCollection
 from dataclasses import dataclass
 from enum import Enum
 
-from movix.core import EntityId, MediaClip, Time, Timeline, Track, TrackKind
+from movix.core import EntityId, Time, Timeline, TrackKind
+from movix.core._project import Project
+from movix.core._timeline import Timeline
+from movix.core._timeline_editor import crossing_insert_track_ids
 from movix.editing import (
     DeleteClipEdit,
     MoveClipEdit,
@@ -26,44 +29,38 @@ from movix.editing import (
     ProjectEditOperation,
 )
 
-from .target_patch import linked_audio_companion_track_ids
-
 
 class MagneticPlanCode(str, Enum):
     """Typed reasons a magnetic main-Track plan cannot be produced."""
 
     MAIN_TRACK_MISSING = "main_track_missing"
-    MAIN_TRACK_NOT_VIDEO = "main_track_not_video"
+    MAIN_TRACK_NOT_MEDIA = "main_track_not_media"
     SELECTION_NOT_ON_MAIN_TRACK = "selection_not_on_main_track"
     SELECTION_NOT_CONTIGUOUS = "selection_not_contiguous"
     MOVE_NOT_MAGNETIC = "move_not_magnetic"
     MOVE_SELECTION_MIXED_TRACKS = "move_selection_mixed_tracks"
     MOVE_TARGET_INCOMPATIBLE = "move_target_incompatible"
-    MOVE_COMPANION_TARGET_MISSING = "move_companion_target_missing"
 
 
 _MESSAGES: dict[MagneticPlanCode, str] = {
-    MagneticPlanCode.MAIN_TRACK_MISSING: "No main video track is designated",
-    MagneticPlanCode.MAIN_TRACK_NOT_VIDEO: (
-        "The main track identity is not a video track"
+    MagneticPlanCode.MAIN_TRACK_MISSING: "No main Media track is designated",
+    MagneticPlanCode.MAIN_TRACK_NOT_MEDIA: (
+        "The main track identity is not a Media track"
     ),
     MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK: (
-        "Magnetic editing requires the whole selection on the main video track"
+        "Magnetic editing requires the whole selection on the main Media track"
     ),
     MagneticPlanCode.SELECTION_NOT_CONTIGUOUS: (
         "Magnetic editing requires one clip or a contiguous run"
     ),
     MagneticPlanCode.MOVE_NOT_MAGNETIC: (
-        "A magnetic move needs the main video track as source or target"
+        "A magnetic move needs the main Media track as source or target"
     ),
     MagneticPlanCode.MOVE_SELECTION_MIXED_TRACKS: (
         "A magnetic move requires the whole selection on one source track"
     ),
     MagneticPlanCode.MOVE_TARGET_INCOMPATIBLE: (
         "A magnetic move target must match the source track kind"
-    ),
-    MagneticPlanCode.MOVE_COMPANION_TARGET_MISSING: (
-        "The target video track has no unique linked audio companion track"
     ),
 }
 
@@ -110,8 +107,8 @@ def magnetic_boundary(
     if not isinstance(at, Time) or at < Time.zero():
         raise ValueError("at must be a non-negative Time")
     track = timeline.get_track(main_track_id)
-    if track.kind is not TrackKind.VIDEO:
-        raise ValueError("main_track_id must reference a video track")
+    if track.kind is not TrackKind.MEDIA:
+        raise ValueError("main_track_id must reference a media track")
     candidates: list[Time] = [Time.zero()]
     for item in track.items:
         candidates.append(item.timeline_range.start)
@@ -140,8 +137,8 @@ def main_track_content_end(
     if not isinstance(timeline, Timeline):
         raise TypeError("timeline must be a Timeline")
     track = timeline.get_track(main_track_id)
-    if track.kind is not TrackKind.VIDEO:
-        raise ValueError("main_track_id must reference a video track")
+    if track.kind is not TrackKind.MEDIA:
+        raise ValueError("main_track_id must reference a media track")
     end = Time.zero()
     for item in track.items:
         if item.timeline_range.end > end:
@@ -212,6 +209,38 @@ def media_drop_time(
     )
 
 
+def magnetic_insert_conflict(
+    *,
+    project: Project,
+    main_track_id: EntityId,
+    at: Time,
+) -> bool:
+    """Whether a magnetic insert at ``at`` crosses a participating Clip.
+
+    This is the single app projection the Media Panel ghost and the committed
+    insert share. The participating set and the crossing rule live in Core
+    (:func:`movix.core._timeline_editor.crossing_insert_track_ids`),
+    so the preview, the availability decision and the final ``insert_clip``
+    candidate never disagree. Only the magnetic main-Media-Track insert uses it;
+    a non-magnetic exact placement has its own single-overlap rule.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    if not isinstance(at, Time) or at < Time.zero():
+        raise ValueError("at must be a non-negative Time")
+    main_track = _composite_main_track(project.timeline, main_track_id)
+    if isinstance(main_track, MagneticPlanRejection):
+        return False
+    return bool(
+        crossing_insert_track_ids(
+            project=project,
+            target_track_id=main_track_id,
+            at=at,
+        )
+    )
+
+
 def plan_magnetic_delete(
     *,
     timeline: Timeline,
@@ -229,36 +258,13 @@ def plan_magnetic_delete(
     is never moved merely because a linked companion lives there.
     """
 
-    main_track = _resolve_main_track(timeline, main_track_id)
-    if isinstance(main_track, MagneticPlanRejection):
-        return main_track
-    located = _locate_run(
-        timeline=timeline,
-        track_id=main_track_id,
-        selected_clip_ids=selected_clip_ids,
-        on_track_code=MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK,
-    )
-    if isinstance(located, MagneticPlanRejection):
-        return located
-    run_start, run_end = located
-    delta = run_end - run_start
-
-    removed = _run_member_ids(timeline, selected_clip_ids)
-    operations: list[ProjectEditOperation] = [
-        DeleteClipEdit(clip_id) for clip_id in _representative_ids(
-            timeline, selected_clip_ids
+    if isinstance(timeline, Timeline):
+        return _plan_composite_magnetic_delete(
+            timeline=timeline,
+            main_track_id=main_track_id,
+            selected_clip_ids=selected_clip_ids,
         )
-    ]
-    shifts = _shift_entries(
-        timeline=timeline,
-        main_track_id=main_track_id,
-        pivot=run_end,
-        delta=Time.zero() - delta,
-        excluded=removed,
-    )
-    if shifts:
-        operations.append(MoveClipsEdit(tuple(shifts)))
-    return tuple(operations)
+    raise TypeError("timeline must be a Timeline")
 
 
 def plan_magnetic_move(
@@ -269,548 +275,410 @@ def plan_magnetic_move(
     selected_clip_ids: SequenceCollection[EntityId],
     target_track_id: EntityId | None,
     at: Time,
-    companion_track_id: EntityId | None = None,
 ) -> MagneticPlan:
     """Plan one magnetic main-Track move, including cross-Track moves.
 
-    ``TE-REQ-104``: when the main video Track is the source or the target, the
+    ``TE-REQ-104``: when the main Media Track is the source or the target, the
     move is planned as one final-state batch. A main-Track reorder compacts the
     source run and inserts it at the nearest boundary in post-removal time. A
     move out of the main Track compacts only the main Track, then places the
-    run at the exact pointer time on a same-kind target Track; the moved linked
-    pair keeps its identity because its Audio companion moves to the target
-    Video Track's really paired Audio Track. A move into the main Track
-    inserts the run at the nearest main-Track boundary and pushes only
-    main-Track downstream items and their linked companions. Other secondary
-    items retain their absolute times regardless of sync lock, and every moved
-    member is excluded from the shifts so no participant is displaced twice. A
-    move that keeps both source and target off the main Track is not a magnetic
-    move and is rejected here so the caller cannot silently guess it.
+    run at the exact pointer time on a same-kind target Track. A move into the
+    main Track inserts the run at the nearest main-Track boundary and pushes
+    only main-Track downstream items. Other secondary items retain their
+    absolute times regardless of sync lock, and every moved member is excluded
+    from the shifts so no participant is displaced twice. A move that keeps
+    both source and target off the main Track is not a magnetic move and is
+    rejected here so the caller cannot silently guess it.
     """
 
     if not isinstance(timeline, Timeline):
         raise TypeError("timeline must be a Timeline")
     if not isinstance(at, Time) or at < Time.zero():
         raise ValueError("at must be a non-negative Time")
-    main_track = _resolve_main_track(timeline, main_track_id)
+    return _plan_composite_magnetic_move(
+        timeline=timeline,
+        main_track_id=main_track_id,
+        primary_clip_id=primary_clip_id,
+        selected_clip_ids=selected_clip_ids,
+        target_track_id=target_track_id,
+        at=at,
+    )
+
+
+def _composite_main_track(
+    timeline: Timeline,
+    main_track_id: EntityId,
+) -> object:
+    """Resolve the composite main Media Track or a typed rejection."""
+
+    try:
+        track = timeline.get_track(main_track_id)
+    except CoreError:
+        return MagneticPlanRejection.build(MagneticPlanCode.MAIN_TRACK_MISSING)
+    if track.kind is not TrackKind.MEDIA:
+        return MagneticPlanRejection.build(
+            MagneticPlanCode.MAIN_TRACK_NOT_MEDIA
+        )
+    return track
+
+
+def _composite_locate(
+    timeline: Timeline,
+    clip_id: EntityId,
+) -> tuple[object, object, int] | None:
+    for track in timeline.tracks:
+        for index, clip in enumerate(track.items):
+            if clip.id == clip_id:
+                return track, clip, index
+    return None
+
+
+def _composite_selected_run(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId,
+    selected_clip_ids: SequenceCollection[EntityId],
+) -> tuple[object, ...] | MagneticPlanRejection:
+    """Resolve one contiguous main-Track run of composite Clips."""
+
+    ordered: list[tuple[int, object]] = []
+    for clip_id in selected_clip_ids:
+        located = _composite_locate(timeline, clip_id)
+        if located is None:
+            return MagneticPlanRejection.build(
+                MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+            )
+        track, clip, index = located
+        if track.id != main_track_id:
+            return MagneticPlanRejection.build(
+                MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+            )
+        ordered.append((index, clip))
+    ordered.sort(key=lambda entry: entry[0])
+    for (previous_index, _), (current_index, _) in zip(
+        ordered, ordered[1:]
+    ):
+        if current_index != previous_index + 1:
+            return MagneticPlanRejection.build(
+                MagneticPlanCode.SELECTION_NOT_CONTIGUOUS
+            )
+    return tuple(clip for _index, clip in ordered)
+
+
+def _composite_boundary(
+    items: SequenceCollection[object],
+    at: Time,
+) -> Time:
+    candidates: list[Time] = [Time.zero()]
+    for item in items:
+        candidates.append(item.timeline_range.start)
+        candidates.append(item.timeline_range.end)
+    return min(
+        candidates,
+        key=lambda value: (
+            abs((value - at).to_fraction()),
+            value.to_fraction(),
+        ),
+    )
+
+
+def _plan_composite_magnetic_delete(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId,
+    selected_clip_ids: SequenceCollection[EntityId],
+) -> MagneticPlan:
+    main_track = _composite_main_track(timeline, main_track_id)
     if isinstance(main_track, MagneticPlanRejection):
         return main_track
-    primary_track_id = _track_id_for(timeline, primary_clip_id)
-    primary_track = timeline.get_track(primary_track_id)
-    effective_target = (
-        primary_track_id if target_track_id is None else target_track_id
+    run = _composite_selected_run(
+        timeline=timeline,
+        main_track_id=main_track_id,
+        selected_clip_ids=selected_clip_ids,
     )
-    target_track = timeline.get_track(effective_target)
+    if isinstance(run, MagneticPlanRejection):
+        return run
+    if not run:
+        return MagneticPlanRejection.build(
+            MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+        )
+    run_start = min(clip.timeline_range.start for clip in run)
+    run_end = max(clip.timeline_range.end for clip in run)
+    delta = run_end - run_start
+    removed = {clip.id for clip in run}
+    operations: list[ProjectEditOperation] = [
+        DeleteClipEdit(clip.id) for clip in run
+    ]
+    shifts = _composite_shift_after(
+        timeline=timeline,
+        main_track_id=main_track_id,
+        pivot=run_end,
+        delta=Time.zero() - delta,
+        excluded=removed,
+        include_sync_locked=True,
+    )
+    if shifts:
+        operations.append(MoveClipsEdit(tuple(shifts)))
+    return tuple(operations)
 
-    if primary_track_id == main_track_id:
+
+def _composite_shift_after(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId,
+    pivot: Time,
+    delta: Time,
+    excluded: set[EntityId],
+    include_sync_locked: bool = False,
+) -> list[MoveClipEdit]:
+    """Shift main Track (optionally sync-locked) downstream Clips by one delta."""
+
+    shifts: list[MoveClipEdit] = []
+    for track in timeline.tracks:
+        participates = track.id == main_track_id or (
+            include_sync_locked and track.sync_locked
+        )
+        if not participates or track.locked:
+            continue
+        for item in track.items:
+            if item.id in excluded:
+                continue
+            if item.timeline_range.start >= pivot:
+                shifts.append(
+                    MoveClipEdit(
+                        item.id,
+                        track.id,
+                        item.timeline_range.start + delta,
+                    )
+                )
+    return shifts
+
+
+def _plan_composite_magnetic_move(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId,
+    primary_clip_id: EntityId,
+    selected_clip_ids: SequenceCollection[EntityId],
+    target_track_id: EntityId | None,
+    at: Time,
+) -> MagneticPlan:
+    main_track = _composite_main_track(timeline, main_track_id)
+    if isinstance(main_track, MagneticPlanRejection):
+        return main_track
+    located = _composite_locate(timeline, primary_clip_id)
+    if located is None:
+        return MagneticPlanRejection.build(
+            MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+        )
+    primary_track, primary_clip, _ = located
+    effective_target = (
+        primary_track.id if target_track_id is None else target_track_id
+    )
+    try:
+        target_track = timeline.get_track(effective_target)
+    except CoreError:
+        return MagneticPlanRejection.build(
+            MagneticPlanCode.MOVE_TARGET_INCOMPATIBLE
+        )
+    if primary_track.id == main_track_id:
         if effective_target == main_track_id:
-            return _plan_main_reorder(
+            return _plan_composite_reorder(
                 timeline=timeline,
                 main_track_id=main_track_id,
-                primary_clip_id=primary_clip_id,
                 selected_clip_ids=selected_clip_ids,
                 at=at,
             )
-        if target_track.kind is not primary_track.kind:
+        if target_track.kind is not TrackKind.MEDIA:
             return MagneticPlanRejection.build(
                 MagneticPlanCode.MOVE_TARGET_INCOMPATIBLE
             )
-        return _plan_move_out(
+        return _plan_composite_move_out(
             timeline=timeline,
             main_track_id=main_track_id,
-            primary_clip_id=primary_clip_id,
             selected_clip_ids=selected_clip_ids,
             target_track_id=effective_target,
             at=at,
-            companion_track_id=companion_track_id,
         )
     if effective_target == main_track_id:
-        if target_track.kind is not primary_track.kind:
+        if primary_track.kind is not TrackKind.MEDIA:
             return MagneticPlanRejection.build(
                 MagneticPlanCode.MOVE_TARGET_INCOMPATIBLE
             )
-        return _plan_move_in(
+        return _plan_composite_move_in(
             timeline=timeline,
             main_track_id=main_track_id,
             primary_clip_id=primary_clip_id,
-            source_track_id=primary_track_id,
             selected_clip_ids=selected_clip_ids,
             at=at,
         )
     return MagneticPlanRejection.build(MagneticPlanCode.MOVE_NOT_MAGNETIC)
 
 
-def _plan_main_reorder(
+def _plan_composite_reorder(
     *,
     timeline: Timeline,
     main_track_id: EntityId,
-    primary_clip_id: EntityId,
     selected_clip_ids: SequenceCollection[EntityId],
     at: Time,
 ) -> MagneticPlan:
-    """Compress the main-Track run, then insert it at the nearest boundary."""
-
-    located = _locate_run(
-        timeline=timeline,
-        track_id=main_track_id,
-        selected_clip_ids=selected_clip_ids,
-        on_track_code=MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK,
-    )
-    if isinstance(located, MagneticPlanRejection):
-        return located
-    run_start, run_end = located
-    delta = run_end - run_start
-    run_members = _run_member_ids(timeline, selected_clip_ids)
-    starts = _member_starts(timeline, run_members)
-    primary_offset = starts[primary_clip_id] - run_start
-    run_boundary = _remap_boundary(
+    run = _composite_selected_run(
         timeline=timeline,
         main_track_id=main_track_id,
-        at=at - primary_offset,
-        run_start=run_start,
-        run_end=run_end,
-        delta=delta,
-    )
-
-    entries: list[MoveClipEdit] = [
-        MoveClipEdit(
-            clip_id=clip_id,
-            new_start=run_boundary + (starts[clip_id] - run_start),
-        )
-        for clip_id in _run_members_in_order(timeline, run_members)
-    ]
-    for track in timeline.tracks:
-        if track.id != main_track_id and not track.sync_locked:
-            continue
-        for item in track.items:
-            if item.id in run_members:
-                continue
-            new_start = item.timeline_range.start
-            if new_start >= run_end:
-                new_start = new_start - delta
-            if new_start >= run_boundary:
-                new_start = new_start + delta
-            if new_start != item.timeline_range.start:
-                entries.append(
-                    MoveClipEdit(clip_id=item.id, new_start=new_start)
-                )
-    return _finish(entries)
-
-
-def _plan_move_out(
-    *,
-    timeline: Timeline,
-    main_track_id: EntityId,
-    primary_clip_id: EntityId,
-    selected_clip_ids: SequenceCollection[EntityId],
-    target_track_id: EntityId,
-    at: Time,
-    companion_track_id: EntityId | None = None,
-) -> MagneticPlan:
-    """Compact the main-Track source run, then place it exactly on the target.
-
-    ``TE-REQ-104``: source compaction is local to the main Track. Its
-    downstream linked companions follow their main Track partners, while every
-    unrelated Track, including a sync-locked target, keeps its absolute time.
-    A moved linked pair keeps its one-card identity by sending the Audio
-    companion to the Audio Track that the target Video Track is really linked
-    to (``companion_track_id`` for a freshly created Track, otherwise the real
-    ``AVClipLink`` pairing). A target Video Track with no unique companion is a
-    structured refusal instead of a split pair. The drag feedback and commit
-    evaluate this same final-state plan, so the exact pointer time is never
-    silently clamped to a press-time gap.
-    """
-
-    located = _locate_run(
-        timeline=timeline,
-        track_id=main_track_id,
         selected_clip_ids=selected_clip_ids,
-        on_track_code=MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK,
     )
-    if isinstance(located, MagneticPlanRejection):
-        return located
-    run_start, run_end = located
-    delta = run_end - run_start
-    run_members = _run_member_ids(timeline, selected_clip_ids)
-    starts = _member_starts(timeline, run_members)
-    primary_start = starts[primary_clip_id]
-
-    companion_target_track_id: EntityId | None = None
-    companion_clip_id = _linked_companion_clip_id(
-        timeline, primary_clip_id, run_members
-    )
-    if companion_clip_id is not None:
-        companion_target_track_id = (
-            companion_track_id
-            if companion_track_id is not None
-            else _resolve_companion_track(
-                timeline=timeline,
-                target_track_id=target_track_id,
-            )
-        )
-        if companion_target_track_id is None:
-            return MagneticPlanRejection.build(
-                MagneticPlanCode.MOVE_COMPANION_TARGET_MISSING
-            )
-
-    entries: list[MoveClipEdit] = [
-        MoveClipEdit(
-            clip_id=clip_id,
-            new_start=at + (starts[clip_id] - primary_start),
-            target_track_id=(
-                target_track_id
-                if clip_id == primary_clip_id
-                else companion_target_track_id
-                if clip_id == companion_clip_id
-                else None
-            ),
-        )
-        for clip_id in _run_members_in_order(timeline, run_members)
-    ]
-    entries.extend(
-        _shift_main_track_and_linked_entries(
-            timeline=timeline,
-            main_track_id=main_track_id,
-            pivot=run_end,
-            delta=Time.zero() - delta,
-            excluded=run_members,
-        )
-    )
-    return _finish(entries)
-
-
-def _plan_move_in(
-    *,
-    timeline: Timeline,
-    main_track_id: EntityId,
-    primary_clip_id: EntityId,
-    source_track_id: EntityId,
-    selected_clip_ids: SequenceCollection[EntityId],
-    at: Time,
-) -> MagneticPlan:
-    """Insert a non-main run at the nearest main-Track boundary.
-
-    A linked pair returns as a pair whenever the main Video Track has one
-    provable Audio companion Track.  This mirrors ``_plan_move_out`` and keeps
-    a V1/A1 -> V3/A3 -> V1/A1 round trip reversible.  A main Track that has no
-    established pairing retains the companion on its current Audio Track,
-    preserving the pre-existing linked cross-Track move behaviour rather than
-    guessing a destination from Track order.
-    """
-
-    located = _locate_run(
-        timeline=timeline,
-        track_id=source_track_id,
-        selected_clip_ids=selected_clip_ids,
-        on_track_code=MagneticPlanCode.MOVE_SELECTION_MIXED_TRACKS,
-    )
-    if isinstance(located, MagneticPlanRejection):
-        return located
-    run_start, _ = located
-    run_members = _run_member_ids(timeline, selected_clip_ids)
-    starts = _member_starts(timeline, run_members)
-    primary_start = starts[primary_clip_id]
-    companion_clip_id = _linked_companion_clip_id(
-        timeline, primary_clip_id, run_members
-    )
-    companion_target_track_id = (
-        None
-        if companion_clip_id is None
-        else _resolve_companion_track(
-            timeline=timeline,
-            target_track_id=main_track_id,
-        )
-    )
-    block_span = _block_span(timeline, run_members, run_start)
-    primary_boundary = magnetic_boundary(
-        timeline=timeline,
-        main_track_id=main_track_id,
-        at=at,
-    )
-    # The block's left edge is offset from the pointer primary by its internal
-    # run offset, so the whole block stays coherent around the snapped primary.
-    block_start = primary_boundary - (primary_start - run_start)
-
-    entries: list[MoveClipEdit] = [
-        MoveClipEdit(
-            clip_id=clip_id,
-            new_start=block_start + (starts[clip_id] - run_start),
-            target_track_id=(
-                main_track_id if clip_id == primary_clip_id else None
-                if clip_id != companion_clip_id
-                else companion_target_track_id
-            ),
-        )
-        for clip_id in _run_members_in_order(timeline, run_members)
-    ]
-    entries.extend(
-        _shift_main_track_and_linked_entries(
-            timeline=timeline,
-            main_track_id=main_track_id,
-            pivot=block_start,
-            delta=block_span,
-            excluded=run_members,
-        )
-    )
-    return _finish(entries)
-
-
-def _resolve_main_track(
-    timeline: Timeline,
-    main_track_id: EntityId | None,
-) -> Track | MagneticPlanRejection:
-    if main_track_id is None:
+    if isinstance(run, MagneticPlanRejection):
+        return run
+    if not run:
         return MagneticPlanRejection.build(
-            MagneticPlanCode.MAIN_TRACK_MISSING
+            MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
         )
-    try:
-        track = timeline.get_track(main_track_id)
-    except Exception:
-        return MagneticPlanRejection.build(
-            MagneticPlanCode.MAIN_TRACK_MISSING
-        )
-    if track.kind is not TrackKind.VIDEO:
-        return MagneticPlanRejection.build(
-            MagneticPlanCode.MAIN_TRACK_NOT_VIDEO
-        )
-    return track
-
-
-def _member_starts(
-    timeline: Timeline,
-    members: frozenset[EntityId],
-) -> dict[EntityId, Time]:
-    return {
-        clip_id: timeline.get_item(clip_id).timeline_range.start
-        for clip_id in members
-    }
-
-
-def _block_span(
-    timeline: Timeline,
-    members: frozenset[EntityId],
-    run_start: Time,
-) -> Time:
-    ends = [
-        timeline.get_item(clip_id).timeline_range.end for clip_id in members
-    ]
-    return max(ends) - run_start
-
-
-def _finish(
-    entries: SequenceCollection[MoveClipEdit],
-) -> MagneticPlan:
-    """Wrap one final-state move batch, keeping identity participants.
-
-    ``TE-REQ-104``/``TE-REQ-109``: a magnetic reorder whose final layout equals
-    the current one is not silently dropped here. It is submitted as one
-    ordinary ``MoveClipsEdit`` so the single editing transaction owner reports
-    ``NO_OP`` with a real transaction id, exactly like every other no-op edit.
-    Returning an empty plan would leave the drag commit without a valid result
-    identity and force it to fabricate one outside the session.
-    """
-
-    if not entries:
-        return ()
-    return (MoveClipsEdit(tuple(entries)),)
-
-
-def _run_members_in_order(
-    timeline: Timeline,
-    run_members: frozenset[EntityId],
-) -> tuple[EntityId, ...]:
-    ordered: list[EntityId] = []
-    for track in timeline.tracks:
-        for item in track.items:
-            if item.id in run_members:
-                ordered.append(item.id)
-    return tuple(ordered)
-
-
-def _locate_run(
-    *,
-    timeline: Timeline,
-    track_id: EntityId,
-    selected_clip_ids: SequenceCollection[EntityId],
-    on_track_code: MagneticPlanCode,
-) -> tuple[Time, Time] | MagneticPlanRejection:
-    """Resolve one clip or a contiguous run on exactly ``track_id``.
-
-    Every selection representative (a linked pair counts as its video
-    representative) must live on ``track_id`` and the run must be contiguous;
-    otherwise the typed ``on_track_code`` or ``SELECTION_NOT_CONTIGUOUS`` is
-    returned so the caller never partially commits a mixed selection.
-    """
-
-    representatives = _representative_ids(timeline, selected_clip_ids)
-    if not representatives:
-        return MagneticPlanRejection.build(on_track_code)
-    located = [timeline.get_item(clip_id) for clip_id in representatives]
-    for item in located:
-        if not isinstance(item, MediaClip):
-            return MagneticPlanRejection.build(on_track_code)
-        if _track_id_for(timeline, item.id) != track_id:
-            return MagneticPlanRejection.build(on_track_code)
-    ordered = sorted(located, key=lambda item: item.timeline_range.start)
-    for previous, current in zip(ordered, ordered[1:]):
-        if previous.timeline_range.end != current.timeline_range.start:
-            return MagneticPlanRejection.build(
-                MagneticPlanCode.SELECTION_NOT_CONTIGUOUS
-            )
-    return (
-        ordered[0].timeline_range.start,
-        ordered[-1].timeline_range.end,
-    )
-
-
-def _representative_ids(
-    timeline: Timeline,
-    selected_clip_ids: SequenceCollection[EntityId],
-) -> tuple[EntityId, ...]:
-    seen: list[EntityId] = []
-    for clip_id in selected_clip_ids:
-        timeline.get_item(clip_id)
-        link = timeline.find_av_clip_link_for_clip(clip_id)
-        representative = clip_id if link is None else link.video_clip_id
-        if representative not in seen:
-            seen.append(representative)
-    return tuple(seen)
-
-
-def _run_member_ids(
-    timeline: Timeline,
-    selected_clip_ids: SequenceCollection[EntityId],
-) -> frozenset[EntityId]:
-    members: set[EntityId] = set()
-    for representative in _representative_ids(timeline, selected_clip_ids):
-        members.add(representative)
-        link = timeline.find_av_clip_link_for_clip(representative)
-        if link is not None:
-            members.add(link.audio_clip_id)
-    return frozenset(members)
-
-
-def _shift_entries(
-    *,
-    timeline: Timeline,
-    main_track_id: EntityId,
-    pivot: Time,
-    delta: Time,
-    excluded: frozenset[EntityId],
-) -> tuple[MoveClipEdit, ...]:
-    entries: list[MoveClipEdit] = []
-    for track in timeline.tracks:
-        if track.id != main_track_id and not track.sync_locked:
-            continue
-        for item in track.items:
-            if item.id in excluded:
-                continue
-            if item.timeline_range.start < pivot:
-                continue
-            entries.append(
-                MoveClipEdit(
-                    clip_id=item.id,
-                    new_start=item.timeline_range.start + delta,
-                )
-            )
-    return tuple(entries)
-
-
-def _resolve_companion_track(
-    *,
-    timeline: Timeline,
-    target_track_id: EntityId,
-) -> EntityId | None:
-    """Resolve the unique Audio companion Track of one target Video Track.
-
-    ``TE-REQ-125``: the pairing comes from the target Video Track's real
-    ``AVClipLink`` relation. No linked Clip, or companions scattered across
-    several Audio Tracks, has no provable single target and returns ``None`` so
-    the caller refuses instead of guessing from track order or position.
-    """
-
-    companion_tracks = linked_audio_companion_track_ids(
-        timeline, target_track_id
-    )
-    if len(companion_tracks) != 1:
-        return None
-    return companion_tracks[0]
-
-
-def _linked_companion_clip_id(
-    timeline: Timeline,
-    primary_clip_id: EntityId,
-    run_members: frozenset[EntityId],
-) -> EntityId | None:
-    """Return the primary's linked companion when it travels with the run."""
-
-    link = timeline.find_av_clip_link_for_clip(primary_clip_id)
-    if link is None:
-        return None
-    companion_id = (
-        link.audio_clip_id
-        if primary_clip_id == link.video_clip_id
-        else link.video_clip_id
-    )
-    return companion_id if companion_id in run_members else None
-
-
-def _shift_main_track_and_linked_entries(
-    *,
-    timeline: Timeline,
-    main_track_id: EntityId,
-    pivot: Time,
-    delta: Time,
-    excluded: frozenset[EntityId],
-) -> tuple[MoveClipEdit, ...]:
-    """Shift only downstream main content and its linked companions."""
-
     main_track = timeline.get_track(main_track_id)
-    displaced = _run_member_ids(
-        timeline,
-        tuple(
-            item.id
-            for item in main_track.items
-            if item.id not in excluded and item.timeline_range.start >= pivot
+    run_start = min(clip.timeline_range.start for clip in run)
+    run_end = max(clip.timeline_range.end for clip in run)
+    run_duration = run_end - run_start
+    removed = {clip.id for clip in run}
+    compacted: list[tuple[object, Time]] = []
+    for item in main_track.items:
+        if item.id in removed:
+            continue
+        start = item.timeline_range.start
+        if start >= run_end:
+            start = start - run_duration
+        compacted.append((item, start))
+    candidates: list[Time] = [Time.zero()]
+    for item, start in compacted:
+        candidates.append(start)
+        candidates.append(start + item.timeline_range.duration)
+    boundary = min(
+        candidates,
+        key=lambda value: (
+            abs((value - at).to_fraction()),
+            value.to_fraction(),
         ),
     )
-    return tuple(
-        MoveClipEdit(
-            clip_id=clip_id,
-            new_start=timeline.get_item(clip_id).timeline_range.start + delta,
+    # ``TE-REQ-102``: the Clip's own end boundary is remapped back to the run
+    # start, so dropping a Clip on its own end is an identity move (mirrors the
+    # v0.4 ``_remap_boundary`` half rule).
+    if boundary >= run_end:
+        boundary = boundary - run_duration
+    elif boundary > run_start:
+        boundary = run_start
+    operations: list[MoveClipEdit] = []
+    for item, start in compacted:
+        if start >= boundary:
+            operations.append(
+                MoveClipEdit(item.id, main_track_id, start + run_duration)
+            )
+        elif start != item.timeline_range.start:
+            operations.append(
+                MoveClipEdit(item.id, main_track_id, start)
+            )
+    for clip in run:
+        operations.append(
+            MoveClipEdit(
+                clip.id,
+                main_track_id,
+                boundary + (clip.timeline_range.start - run_start),
+            )
         )
-        for clip_id in _run_members_in_order(timeline, displaced)
-        if clip_id not in excluded
-    )
+    return (MoveClipsEdit(tuple(operations)),)
 
 
-def _remap_boundary(
+def _plan_composite_move_out(
     *,
     timeline: Timeline,
     main_track_id: EntityId,
+    selected_clip_ids: SequenceCollection[EntityId],
+    target_track_id: EntityId,
     at: Time,
-    run_start: Time,
-    run_end: Time,
-    delta: Time,
-) -> Time:
-    boundary = magnetic_boundary(
+) -> MagneticPlan:
+    run = _composite_selected_run(
         timeline=timeline,
         main_track_id=main_track_id,
-        at=at,
+        selected_clip_ids=selected_clip_ids,
     )
-    if boundary >= run_end:
-        boundary = boundary - delta
-    elif boundary > run_start:
-        boundary = run_start
-    return boundary
+    if isinstance(run, MagneticPlanRejection):
+        return run
+    if not run:
+        return MagneticPlanRejection.build(
+            MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+        )
+    run_start = min(clip.timeline_range.start for clip in run)
+    run_end = max(clip.timeline_range.end for clip in run)
+    run_duration = run_end - run_start
+    removed = {clip.id for clip in run}
+    moves: list[MoveClipEdit] = _composite_shift_after(
+        timeline=timeline,
+        main_track_id=main_track_id,
+        pivot=run_end,
+        delta=Time.zero() - run_duration,
+        excluded=removed,
+    )
+    for clip in run:
+        moves.append(
+            MoveClipEdit(
+                clip.id,
+                target_track_id,
+                at + (clip.timeline_range.start - run_start),
+            )
+        )
+    return (MoveClipsEdit(tuple(moves)),)
 
 
-def _track_id_for(timeline: Timeline, item_id: EntityId) -> EntityId:
-    for track in timeline.tracks:
-        for item in track.items:
-            if item.id == item_id:
-                return track.id
-    raise ValueError("item is not in the timeline")
+def _plan_composite_move_in(
+    *,
+    timeline: Timeline,
+    main_track_id: EntityId,
+    primary_clip_id: EntityId,
+    selected_clip_ids: SequenceCollection[EntityId],
+    at: Time,
+) -> MagneticPlan:
+    operations: list[ProjectEditOperation] = []
+    selected = []
+    for clip_id in selected_clip_ids:
+        located = _composite_locate(timeline, clip_id)
+        if located is None:
+            continue
+        track, clip, _ = located
+        selected.append((track, clip))
+    if not selected:
+        return MagneticPlanRejection.build(
+            MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+        )
+    primary = next(
+        (clip for _track, clip in selected if clip.id == primary_clip_id),
+        None,
+    )
+    if primary is None:
+        return MagneticPlanRejection.build(
+            MagneticPlanCode.SELECTION_NOT_ON_MAIN_TRACK
+        )
+    run_start = min(
+        clip.timeline_range.start for _track, clip in selected
+    )
+    run_end = max(clip.timeline_range.end for _track, clip in selected)
+    duration = run_end - run_start
+    main_track = timeline.get_track(main_track_id)
+    boundary = _composite_boundary(main_track.items, at)
+    for item in main_track.items:
+        if item.timeline_range.start >= boundary:
+            operations.append(
+                MoveClipEdit(
+                    item.id,
+                    main_track_id,
+                    item.timeline_range.start + duration,
+                )
+            )
+    for _track, clip in selected:
+        operations.append(
+            MoveClipEdit(
+                clip.id,
+                main_track_id,
+                boundary + (clip.timeline_range.start - run_start),
+            )
+        )
+    return (MoveClipsEdit(tuple(operations)),)
 
 
 __all__ = [
@@ -818,6 +686,7 @@ __all__ = [
     "MagneticPlanCode",
     "MagneticPlanRejection",
     "magnetic_boundary",
+    "magnetic_insert_conflict",
     "plan_magnetic_delete",
     "plan_magnetic_move",
 ]

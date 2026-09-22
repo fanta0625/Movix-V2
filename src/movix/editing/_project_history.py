@@ -6,23 +6,16 @@ from enum import Enum
 from math import isfinite
 from typing import TypeAlias, TypeVar
 
-from movix.core import Asset, EntityId, TrackKind
-from movix.core._project_semantic_snapshot import (
+from movix.core import Asset, EntityId
+from movix.core._project import Project, Sequence as ProjectSequence
+from movix.core._project_snapshot import (
     ProjectSemanticSnapshot,
     create_project_semantic_snapshot,
 )
-from movix.core._sequence_marker import SequenceMarker
-from movix.core._target_project import _TargetProject
-from movix.core._sequence_program import ProgramSettings
+from movix.core._timeline import Timeline
 from movix.core._validation import validate_entity_id
 
-from ._snapshots import (
-    AVClipLinkSnapshot,
-    FrozenJSONDict,
-    PlacedClipSnapshot,
-    TrackSnapshot,
-    freeze_json,
-)
+from ._snapshots import FrozenJSONDict, freeze_json
 from .project_history import ProjectMutationOrigin
 
 
@@ -65,336 +58,85 @@ def _validate_finite_error_details(value: object, *, path: str) -> None:
             _validate_finite_error_details(item, path=f"{path}.{key!s}")
 
 
-@dataclass(frozen=True, slots=True, init=False)
-class TimelineGraphParticipantState:
-    timeline_id: EntityId
-    clips: tuple[PlacedClipSnapshot, ...]
-    links: tuple[AVClipLinkSnapshot, ...]
-    tracks: tuple[TrackSnapshot, ...]
-
-    def __init__(
-        self,
-        *,
-        timeline_id: EntityId,
-        clips: Sequence[PlacedClipSnapshot] = (),
-        links: Sequence[AVClipLinkSnapshot] = (),
-        tracks: Sequence[TrackSnapshot] = (),
-    ) -> None:
-        resolved_timeline_id = validate_entity_id(timeline_id)
-        clip_values = _require_ordered_sequence(clips, field_name="clips")
-        link_values = _require_ordered_sequence(links, field_name="links")
-        track_values = _require_ordered_sequence(tracks, field_name="tracks")
-
-        clip_ids: set[EntityId] = set()
-        for clip in clip_values:
-            if not isinstance(clip, PlacedClipSnapshot):
-                raise TypeError("clips must contain PlacedClipSnapshot values")
-            validate_entity_id(clip.track_id)
-            clip_id = validate_entity_id(clip.clip.clip_id)
-            if clip_id in clip_ids:
-                raise ValueError("Timeline participant Clip IDs must be unique")
-            clip_ids.add(clip_id)
-
-        link_ids: set[EntityId] = set()
-        for link in link_values:
-            if not isinstance(link, AVClipLinkSnapshot):
-                raise TypeError("links must contain AVClipLinkSnapshot values")
-            link_id = validate_entity_id(link.link_id)
-            if link_id in link_ids:
-                raise ValueError("Timeline participant link IDs must be unique")
-            link_ids.add(link_id)
-            if link.video_clip_id not in clip_ids or link.audio_clip_id not in clip_ids:
-                raise ValueError(
-                    "Timeline participant links require both member Clip snapshots"
-                )
-
-        track_ids: set[EntityId] = set()
-        track_indices: set[int] = set()
-        clip_ids_by_track: dict[EntityId, set[EntityId]] = {}
-        for clip in clip_values:
-            clip_ids_by_track.setdefault(clip.track_id, set()).add(
-                clip.clip.clip_id
-            )
-        for track in track_values:
-            if not isinstance(track, TrackSnapshot):
-                raise TypeError("tracks must contain TrackSnapshot values")
-            track_id = validate_entity_id(track.track_id)
-            if track_id in track_ids:
-                raise ValueError("Timeline participant Track IDs must be unique")
-            if track.index in track_indices:
-                raise ValueError("Timeline participant Track indexes must be unique")
-            if set(track.item_ids) != clip_ids_by_track.get(track_id, set()):
-                raise ValueError(
-                    "Track snapshots must match participant Clip membership"
-                )
-            track_ids.add(track_id)
-            track_indices.add(track.index)
-
-        object.__setattr__(self, "timeline_id", resolved_timeline_id)
-        object.__setattr__(
-            self,
-            "clips",
-            tuple(sorted(clip_values, key=lambda value: (value.track_id, value.clip.clip_id))),
-        )
-        object.__setattr__(
-            self,
-            "links",
-            tuple(sorted(link_values, key=lambda value: value.link_id)),
-        )
-        object.__setattr__(
-            self,
-            "tracks",
-            tuple(sorted(track_values, key=lambda value: (value.index, value.track_id))),
-        )
-
-
 @dataclass(frozen=True, slots=True)
-class TimelineGraphChange:
-    before: TimelineGraphParticipantState
-    after: TimelineGraphParticipantState
+class TimelineChange:
+    """One whole-graph replacement for the composite Timeline model.
+
+    The composite operations (Append/Place/Insert/Overwrite/Detach/Move) build a
+    complete candidate Timeline and return it; this change stores the exact
+    before/after graph and the Sequence-owned ``main_media_track_id`` so Undo
+    and Redo restore identity, element order and precise time value for value.
+    It is the composite counterpart of the v0.4 ``TimelineGraphChange`` family
+    inside the same history engine, not a second history owner.
+    """
+
+    sequence_id: EntityId
+    before_timeline: Timeline
+    after_timeline: Timeline
+    before_main_media_track_id: EntityId | None = None
+    after_main_media_track_id: EntityId | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.before, TimelineGraphParticipantState) or not isinstance(
-            self.after, TimelineGraphParticipantState
+        sequence_id = validate_entity_id(self.sequence_id)
+        if not isinstance(self.before_timeline, Timeline) or not isinstance(
+            self.after_timeline, Timeline
         ):
-            raise TypeError("TimelineGraphChange states must be participant states")
-        if self.before.timeline_id != self.after.timeline_id:
-            raise ValueError("TimelineGraphChange must keep the same Timeline identity")
-        before_tracks = {track.track_id: track for track in self.before.tracks}
-        after_tracks = {track.track_id: track for track in self.after.tracks}
-        if set(before_tracks) != set(after_tracks):
-            raise ValueError(
-                "TimelineGraphChange Track participant IDs must be unchanged"
+            raise TypeError(
+                "TimelineChange states must be Timeline values"
             )
-        for track_id, before_track in before_tracks.items():
-            after_track = after_tracks[track_id]
-            if (
-                before_track.index != after_track.index
-                or before_track.kind != after_track.kind
-                or before_track.metadata != after_track.metadata
-                or before_track.item_ids != after_track.item_ids
-            ):
-                raise ValueError(
-                    "TimelineGraphChange may only change Track.name, "
-                    "Track.locked, or Track.sync_locked"
-                )
+        if self.before_timeline.id != self.after_timeline.id:
+            raise ValueError("TimelineChange must keep the Timeline identity")
+        before_main = self.before_main_media_track_id
+        after_main = self.after_main_media_track_id
+        if before_main is not None:
+            before_main = validate_entity_id(before_main)
+        if after_main is not None:
+            after_main = validate_entity_id(after_main)
+        object.__setattr__(self, "sequence_id", sequence_id)
+        object.__setattr__(self, "before_main_media_track_id", before_main)
+        object.__setattr__(self, "after_main_media_track_id", after_main)
 
     @property
     def timeline_id(self) -> EntityId:
-        return self.before.timeline_id
+        return self.before_timeline.id
 
     @property
     def is_no_op(self) -> bool:
-        return self.before == self.after
-
-    @property
-    def canonical_target(self) -> tuple[str, EntityId]:
-        return ("timeline_graph", self.timeline_id)
-
-
-@dataclass(frozen=True, slots=True, init=False)
-class TimelineTrackOrderChange:
-    timeline_id: EntityId
-    before: tuple[TrackSnapshot, ...]
-    after: tuple[TrackSnapshot, ...]
-
-    def __init__(
-        self,
-        *,
-        timeline_id: EntityId,
-        before: Sequence[TrackSnapshot],
-        after: Sequence[TrackSnapshot],
-    ) -> None:
-        resolved_timeline_id = validate_entity_id(timeline_id)
-        before_values = _require_ordered_sequence(before, field_name="before")
-        after_values = _require_ordered_sequence(after, field_name="after")
-        if any(not isinstance(track, TrackSnapshot) for track in before_values):
-            raise TypeError("before must contain TrackSnapshot values")
-        if any(not isinstance(track, TrackSnapshot) for track in after_values):
-            raise TypeError("after must contain TrackSnapshot values")
-        if len(before_values) != len(after_values):
-            raise ValueError("Track order changes must preserve Track count")
-
-        for side_name, tracks in (("before", before_values), ("after", after_values)):
-            if tuple(track.index for track in tracks) != tuple(range(len(tracks))):
-                raise ValueError(
-                    f"{side_name} must contain the complete contiguous Track order"
-                )
-            track_ids = [track.track_id for track in tracks]
-            if len(track_ids) != len(set(track_ids)):
-                raise ValueError(f"{side_name} Track IDs must be unique")
-
-        before_by_id = {track.track_id: track for track in before_values}
-        after_by_id = {track.track_id: track for track in after_values}
-        if set(before_by_id) != set(after_by_id):
-            raise ValueError("Track order changes must preserve Track IDs")
-        if any(
-            before_track.kind != after_track.kind
-            for before_track, after_track in zip(
-                before_values,
-                after_values,
-                strict=True,
-            )
-        ):
-            raise ValueError("Track order changes must preserve kind slots")
-        for track_id, before_track in before_by_id.items():
-            after_track = after_by_id[track_id]
-            if (
-                before_track.kind != after_track.kind
-                or before_track.name != after_track.name
-                or before_track.locked != after_track.locked
-                or before_track.sync_locked != after_track.sync_locked
-                or before_track.metadata != after_track.metadata
-                or before_track.item_ids != after_track.item_ids
-            ):
-                raise ValueError(
-                    "Track order changes may only change Track index/order"
-                )
-
-        before_ids_by_kind: dict[TrackKind, tuple[EntityId, ...]] = {
-            kind: tuple(
-                track.track_id for track in before_values if track.kind == kind
-            )
-            for kind in {track.kind for track in before_values}
-        }
-        after_ids_by_kind: dict[TrackKind, tuple[EntityId, ...]] = {
-            kind: tuple(
-                track.track_id for track in after_values if track.kind == kind
-            )
-            for kind in {track.kind for track in after_values}
-        }
-        changed_kinds = {
-            kind
-            for kind in before_ids_by_kind.keys() | after_ids_by_kind.keys()
-            if (
-                before_ids_by_kind.get(kind, ())
-                != after_ids_by_kind.get(kind, ())
-            )
-        }
-        if len(changed_kinds) > 1 or (
-            before_values != after_values and not changed_kinds
-        ):
-            raise ValueError(
-                "A non-no-op Track order change must change at most one "
-                "TrackKind sub-sequence"
-            )
-
-        object.__setattr__(self, "timeline_id", resolved_timeline_id)
-        object.__setattr__(self, "before", before_values)
-        object.__setattr__(self, "after", after_values)
-
-    @property
-    def is_no_op(self) -> bool:
-        return self.before == self.after
-
-    @property
-    def canonical_target(self) -> tuple[str, EntityId]:
-        return ("timeline_track_order", self.timeline_id)
-
-
-@dataclass(frozen=True, slots=True, init=False)
-class TimelineTrackStructureChange:
-    timeline_id: EntityId
-    before: tuple[TrackSnapshot, ...]
-    after: tuple[TrackSnapshot, ...]
-
-    def __init__(
-        self,
-        *,
-        timeline_id: EntityId,
-        before: Sequence[TrackSnapshot],
-        after: Sequence[TrackSnapshot],
-    ) -> None:
-        resolved_timeline_id = validate_entity_id(timeline_id)
-        before_values = _require_ordered_sequence(before, field_name="before")
-        after_values = _require_ordered_sequence(after, field_name="after")
-        if any(not isinstance(track, TrackSnapshot) for track in before_values):
-            raise TypeError("before must contain TrackSnapshot values")
-        if any(not isinstance(track, TrackSnapshot) for track in after_values):
-            raise TypeError("after must contain TrackSnapshot values")
-
-        for side_name, tracks in (("before", before_values), ("after", after_values)):
-            if tuple(track.index for track in tracks) != tuple(range(len(tracks))):
-                raise ValueError(
-                    f"{side_name} must contain the complete contiguous Track order"
-                )
-            track_ids = [track.track_id for track in tracks]
-            if len(track_ids) != len(set(track_ids)):
-                raise ValueError(f"{side_name} Track IDs must be unique")
-
-        object.__setattr__(self, "timeline_id", resolved_timeline_id)
-        object.__setattr__(self, "before", before_values)
-        object.__setattr__(self, "after", after_values)
-
-    @property
-    def is_no_op(self) -> bool:
-        return self.before == self.after
-
-    @property
-    def canonical_target(self) -> tuple[str, EntityId]:
-        return ("timeline_track_structure", self.timeline_id)
-
-
-@dataclass(frozen=True, slots=True, init=False)
-class SequenceMarkerCollectionChange:
-    """One atomic replacement of the complete Sequence-owned marker set."""
-
-    sequence_id: EntityId
-    before: tuple[SequenceMarker, ...]
-    after: tuple[SequenceMarker, ...]
-
-    def __init__(
-        self,
-        *,
-        sequence_id: EntityId,
-        before: Sequence[SequenceMarker],
-        after: Sequence[SequenceMarker],
-    ) -> None:
-        resolved_sequence_id = validate_entity_id(sequence_id)
-        before_values = _require_ordered_sequence(before, field_name="before")
-        after_values = _require_ordered_sequence(after, field_name="after")
-        for side_name, markers in (
-            ("before", before_values),
-            ("after", after_values),
-        ):
-            if any(not isinstance(marker, SequenceMarker) for marker in markers):
-                raise TypeError(f"{side_name} must contain SequenceMarker values")
-            marker_ids = [marker.id for marker in markers]
-            if len(marker_ids) != len(set(marker_ids)):
-                raise ValueError(f"{side_name} marker IDs must be unique")
-        object.__setattr__(self, "sequence_id", resolved_sequence_id)
-        object.__setattr__(
-            self,
-            "before",
-            tuple(sorted(before_values, key=lambda m: (m.time, m.id))),
-        )
-        object.__setattr__(
-            self,
-            "after",
-            tuple(sorted(after_values, key=lambda m: (m.time, m.id))),
+        return (
+            self.before_timeline == self.after_timeline
+            and self.before_main_media_track_id == self.after_main_media_track_id
         )
 
     @property
-    def is_no_op(self) -> bool:
-        return self.before == self.after
-
-    @property
     def canonical_target(self) -> tuple[str, EntityId]:
-        return ("sequence_markers", self.sequence_id)
+        return ("composite_timeline", self.timeline_id)
 
 
 @dataclass(frozen=True, slots=True)
-class ProgramSettingsChange:
+class SequenceChange:
+    """One whole-Sequence replacement for program settings and/or markers.
+
+    ``TimelineChange`` owns the graph and the main Media Track identity;
+    this change owns the rest of the Sequence (markers, ``program_settings``) so
+    those edits need no compatibility field and no second Sequence writer.
+    """
+
     sequence_id: EntityId
-    before: ProgramSettings
-    after: ProgramSettings
+    before: ProjectSequence
+    after: ProjectSequence
 
     def __post_init__(self) -> None:
         sequence_id = validate_entity_id(self.sequence_id)
-        if not isinstance(self.before, ProgramSettings) or not isinstance(
-            self.after, ProgramSettings
+        if not isinstance(self.before, ProjectSequence) or not isinstance(
+            self.after, ProjectSequence
         ):
-            raise TypeError("ProgramSettingsChange states must be ProgramSettings")
+            raise TypeError(
+                "SequenceChange states must be Sequence values"
+            )
+        if self.before.id != self.after.id:
+            raise ValueError("SequenceChange must keep the Sequence identity")
+        if self.before.timeline_id != self.after.timeline_id:
+            raise ValueError("SequenceChange must keep the Timeline identity")
         object.__setattr__(self, "sequence_id", sequence_id)
 
     @property
@@ -403,34 +145,7 @@ class ProgramSettingsChange:
 
     @property
     def canonical_target(self) -> tuple[str, EntityId]:
-        return ("program_settings", self.sequence_id)
-
-
-@dataclass(frozen=True, slots=True)
-class SequenceMainTrackChange:
-    """One atomic replacement of the Sequence-owned main video Track identity."""
-
-    sequence_id: EntityId
-    before: EntityId | None
-    after: EntityId | None
-
-    def __post_init__(self) -> None:
-        sequence_id = validate_entity_id(self.sequence_id)
-        before = (
-            None if self.before is None else validate_entity_id(self.before)
-        )
-        after = None if self.after is None else validate_entity_id(self.after)
-        object.__setattr__(self, "sequence_id", sequence_id)
-        object.__setattr__(self, "before", before)
-        object.__setattr__(self, "after", after)
-
-    @property
-    def is_no_op(self) -> bool:
-        return self.before == self.after
-
-    @property
-    def canonical_target(self) -> tuple[str, EntityId]:
-        return ("sequence_main_video_track", self.sequence_id)
+        return ("composite_sequence", self.sequence_id)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -469,13 +184,7 @@ class AssetCollectionChange:
 
 
 ProjectChange: TypeAlias = (
-    AssetCollectionChange
-    | TimelineGraphChange
-    | TimelineTrackOrderChange
-    | TimelineTrackStructureChange
-    | ProgramSettingsChange
-    | SequenceMarkerCollectionChange
-    | SequenceMainTrackChange
+    AssetCollectionChange | SequenceChange | TimelineChange
 )
 
 
@@ -483,83 +192,53 @@ def _merge_changes(
     previous: ProjectChange,
     current: ProjectChange,
 ) -> ProjectChange | None:
-    if isinstance(previous, TimelineGraphChange) and isinstance(
-        current, TimelineGraphChange
+    if isinstance(previous, SequenceChange) and isinstance(
+        current, SequenceChange
     ):
-        if previous.after != current.before:
-            raise ValueError("Consecutive Timeline changes must have a continuous state")
-        return TimelineGraphChange(before=previous.before, after=current.after)
-    if isinstance(previous, TimelineTrackOrderChange) and isinstance(
-        current, TimelineTrackOrderChange
-    ):
-        if previous.timeline_id != current.timeline_id:
+        if previous.sequence_id != current.sequence_id:
             raise ValueError(
-                "Consecutive Track order changes must keep Timeline identity"
+                "Consecutive composite Sequence changes must keep identity"
             )
         if previous.after != current.before:
-            raise ValueError("Consecutive Timeline changes must have a continuous state")
-        return TimelineTrackOrderChange(
-            timeline_id=previous.timeline_id,
-            before=previous.before,
-            after=current.after,
-        )
-    if isinstance(previous, TimelineTrackStructureChange) and isinstance(
-        current, TimelineTrackStructureChange
-    ):
-        if previous.timeline_id != current.timeline_id:
             raise ValueError(
-                "Consecutive Track structure changes must keep Timeline identity"
+                "Consecutive composite Sequence changes must be continuous"
             )
-        if previous.after != current.before:
-            raise ValueError("Consecutive Timeline changes must have a continuous state")
-        return TimelineTrackStructureChange(
-            timeline_id=previous.timeline_id,
-            before=previous.before,
-            after=current.after,
-        )
-    if isinstance(previous, ProgramSettingsChange) and isinstance(
-        current, ProgramSettingsChange
-    ):
-        if previous.after != current.before:
-            raise ValueError("Consecutive settings changes must have a continuous state")
-        return ProgramSettingsChange(
+        return SequenceChange(
             sequence_id=previous.sequence_id,
             before=previous.before,
             after=current.after,
+        )
+    if isinstance(previous, TimelineChange) and isinstance(
+        current, TimelineChange
+    ):
+        if previous.sequence_id != current.sequence_id:
+            raise ValueError(
+                "Consecutive composite Timeline changes must keep Sequence identity"
+            )
+        if previous.after_timeline != current.before_timeline:
+            raise ValueError(
+                "Consecutive composite Timeline changes must have a continuous state"
+            )
+        return TimelineChange(
+            sequence_id=previous.sequence_id,
+            before_timeline=previous.before_timeline,
+            after_timeline=current.after_timeline,
+            before_main_media_track_id=previous.before_main_media_track_id,
+            after_main_media_track_id=current.after_main_media_track_id,
         )
     if isinstance(previous, AssetCollectionChange) and isinstance(
         current, AssetCollectionChange
     ):
         if previous.project_id != current.project_id:
-            raise ValueError("Asset changes must keep Project identity")
+            raise ValueError(
+                "Consecutive Asset collection changes must keep Project identity"
+            )
         if previous.after != current.before:
-            raise ValueError("Consecutive Asset changes must have a continuous state")
+            raise ValueError(
+                "Consecutive Asset collection changes must be continuous"
+            )
         return AssetCollectionChange(
             project_id=previous.project_id,
-            before=previous.before,
-            after=current.after,
-        )
-    if isinstance(previous, SequenceMarkerCollectionChange) and isinstance(
-        current, SequenceMarkerCollectionChange
-    ):
-        if previous.sequence_id != current.sequence_id:
-            raise ValueError("Marker changes must keep Sequence identity")
-        if previous.after != current.before:
-            raise ValueError("Consecutive marker changes must have a continuous state")
-        return SequenceMarkerCollectionChange(
-            sequence_id=previous.sequence_id,
-            before=previous.before,
-            after=current.after,
-        )
-    if isinstance(previous, SequenceMainTrackChange) and isinstance(
-        current, SequenceMainTrackChange
-    ):
-        if previous.sequence_id != current.sequence_id:
-            raise ValueError("Main Track changes must keep Sequence identity")
-        if previous.after != current.before:
-            raise ValueError("Consecutive Main Track changes must be continuous")
-        return SequenceMainTrackChange(
-            sequence_id=previous.sequence_id,
             before=previous.before,
             after=current.after,
         )
@@ -583,13 +262,9 @@ class ProjectChangeSet:
             if not isinstance(
                 change,
                 (
-                    TimelineGraphChange,
-                    TimelineTrackOrderChange,
-                    TimelineTrackStructureChange,
-                    ProgramSettingsChange,
+                    SequenceChange,
+                    TimelineChange,
                     AssetCollectionChange,
-                    SequenceMarkerCollectionChange,
-                    SequenceMainTrackChange,
                 ),
             ):
                 raise TypeError("ProjectChangeSet accepts only closed Project changes")
@@ -609,24 +284,7 @@ class ProjectChangeSet:
                 else:
                     normalized[-1] = merged
                 continue
-            # A Move to a new Track creates its destination before the graph
-            # move and removes emptied sources afterwards. These two structure
-            # changes bracket the graph and must retain their application order
-            # (including during Undo); merging them would remove a nonempty
-            # source or reference a destination that does not exist yet.
-            structure_after_move = (
-                isinstance(change, TimelineTrackStructureChange)
-                and len(normalized) in (2, 3)
-                and isinstance(normalized[0], TimelineTrackStructureChange)
-                and isinstance(normalized[1], TimelineGraphChange)
-                and normalized[0].timeline_id == change.timeline_id
-                and normalized[1].timeline_id == change.timeline_id
-                and (
-                    len(normalized) == 2
-                    or isinstance(normalized[2], SequenceMainTrackChange)
-                )
-            )
-            if target in seen_targets and not structure_after_move:
+            if target in seen_targets:
                 raise ValueError(
                     "Repeated Project change targets must be consecutive for normalization"
                 )
@@ -660,36 +318,20 @@ def _validate_change_correlation(
     timeline_changes = tuple(
         change
         for change in changes.application_order
-        if isinstance(
-            change,
-            (
-                TimelineGraphChange,
-                TimelineTrackOrderChange,
-                TimelineTrackStructureChange,
-            ),
+        if isinstance(change, TimelineChange)
+    )
+    composite_sequence_changes = tuple(
+        change
+        for change in changes.application_order
+        if isinstance(change, SequenceChange)
+    )
+    if any(
+        change.sequence_id != sequence_id
+        for change in composite_sequence_changes
+    ):
+        raise ValueError(
+            "Composite Sequence changes must match the correlated Sequence"
         )
-    )
-    settings_changes = tuple(
-        change
-        for change in changes.application_order
-        if isinstance(change, ProgramSettingsChange)
-    )
-    marker_changes = tuple(
-        change
-        for change in changes.application_order
-        if isinstance(change, SequenceMarkerCollectionChange)
-    )
-    main_track_changes = tuple(
-        change
-        for change in changes.application_order
-        if isinstance(change, SequenceMainTrackChange)
-    )
-    if any(change.sequence_id != sequence_id for change in settings_changes):
-        raise ValueError("Settings changes must match the correlated Sequence")
-    if any(change.sequence_id != sequence_id for change in marker_changes):
-        raise ValueError("Marker changes must match the correlated Sequence")
-    if any(change.sequence_id != sequence_id for change in main_track_changes):
-        raise ValueError("Main Track changes must match the correlated Sequence")
     if any(change.project_id != project_id for change in asset_changes):
         raise ValueError("Asset changes must match the correlated Project")
 
@@ -1001,7 +643,7 @@ class PreparedProjectCommit:
     expected_project_revision: int
     prepare_id: EntityId
     transaction_id: EntityId
-    next_candidate: _TargetProject
+    next_candidate: Project
     next_candidate_snapshot: ProjectSemanticSnapshot
     next_project_revision: int
     next_history: ProjectHistoryState
@@ -1016,18 +658,21 @@ class PreparedProjectCommit:
         )
         prepare_id = validate_entity_id(self.prepare_id)
         transaction_id = validate_entity_id(self.transaction_id)
-        if not isinstance(self.next_candidate, _TargetProject):
-            raise TypeError("next_candidate must be a target Project")
-        if not isinstance(self.next_candidate_snapshot, ProjectSemanticSnapshot):
+        if not isinstance(self.next_candidate, Project):
+            raise TypeError("next_candidate must be a Project")
+        if not isinstance(
+            self.next_candidate_snapshot,
+            ProjectSemanticSnapshot,
+        ):
             raise TypeError(
-                "next_candidate_snapshot must be a Core ProjectSemanticSnapshot"
+                "next_candidate_snapshot must be a ProjectSemanticSnapshot"
             )
         if (
             create_project_semantic_snapshot(self.next_candidate)
             != self.next_candidate_snapshot
         ):
             raise ValueError(
-                "next_candidate_snapshot must match the prepared target Project"
+                "next_candidate_snapshot must match the prepared Project"
             )
         expected_revision = _require_non_negative_int(
             self.expected_project_revision,

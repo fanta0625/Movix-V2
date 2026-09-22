@@ -9,7 +9,14 @@ from movix.app import (
     build_media_observation_batch_plan,
     evaluate_preview_program_preflight,
 )
-from movix.core import Time, TimeRange, create_project_semantic_snapshot
+from movix.core import Time, TimeRange
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
+from tests.core.support import (
+    insert_media_clip,
+    make_empty_project,
+)
 from movix.media import (
     AssetUnavailableMedia,
     AssetUnresolvedMedia,
@@ -161,9 +168,9 @@ def test_preview_adapter_consumes_owner_deliveries_without_media_io() -> None:
 @pytest.mark.parametrize("asset_count", (0, 1, 2), ids=("zero", "single", "multi"))
 def test_consumer_batch_plan_covers_exact_sorted_program_assets(asset_count: int) -> None:
     if asset_count == 0:
-        from tests.core.support import make_empty_project
-
-        project = make_empty_project(name="Empty program", project_id="project-empty")
+        project = make_empty_project(
+            name="Empty program", project_id="project-empty"
+        )
     else:
         project, asset = project_with_video(
             project_id=f"project-{asset_count}",
@@ -177,7 +184,9 @@ def test_consumer_batch_plan_covers_exact_sorted_program_assets(asset_count: int
                 expected_media_baseline=None,
                 streams=asset.streams,
             )
-            project.edit_timeline(project.timeline.id).insert_media_clip(
+            insert_media_clip(
+                project.edit_timeline(project.timeline.id),
+                project,
                 track_id="v1",
                 clip_id="video-clip-2",
                 asset_id=second.id,

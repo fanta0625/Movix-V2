@@ -20,7 +20,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineViewportPayload,
 )
 
-from tests.core.support import local_media_target, make_empty_project
+from tests.core.support import local_media_target, make_empty_project, insert_media_clip, insert_subtitle_clip
 
 
 pytestmark = pytest.mark.skipif(
@@ -48,8 +48,8 @@ def _filmstrip_project():
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
+    video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-a",
         track_id=video.id,
         asset_id="asset-a",
@@ -57,7 +57,7 @@ def _filmstrip_project():
         at=Time.seconds(1),
         source_range=TimeRange(Time.seconds(2), Time.seconds(4)),
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         clip_id="clip-gap",
         track_id=video.id,
         asset_id="asset-a",
@@ -65,12 +65,13 @@ def _filmstrip_project():
         at=Time.seconds(8),
         source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
     )
-    editor.insert_text_clip(
+    insert_subtitle_clip(editor,
         clip_id="clip-text",
         track_id=editor.add_track(
             track_id="track-s1", name="S1", kind=TrackKind.SUBTITLE
         ).id,
         text="title",
+        name="title",
         timeline_range=TimeRange(Time.zero(), Time.seconds(6)),
     )
     return project
@@ -113,7 +114,7 @@ def test_filmstrip_plan_covers_only_visible_video_cards() -> None:
     assert set(plans) == {"clip-00000000", "clip-00000001"}
     assert plans["clip-00000000"].primary_clip_id == "clip-a"
     assert "clip-00000002" not in plans
-    assert cards["clip-00000000"].primary_role == "video"
+    assert cards["clip-00000000"].role == "video"
     text_card = next(
         card for card in projection.snapshot.cards if card.label == "title"
     )
@@ -209,8 +210,8 @@ def test_occluded_clip_keeps_its_own_filmstrip_plan() -> None:
             ),
         ),
     )
-    top = editor.add_track(track_id="track-v2", name="V2", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
+    top = editor.add_track(track_id="track-v2", name="V2", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-top",
         track_id=top.id,
         asset_id="asset-b",
@@ -403,8 +404,8 @@ def test_filmstrip_plan_skips_vertically_hidden_tracks() -> None:
             ),
         ),
     )
-    top = editor.add_track(track_id="track-v2", name="V2", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
+    top = editor.add_track(track_id="track-v2", name="V2", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-top",
         track_id=top.id,
         asset_id="asset-b",
@@ -446,8 +447,8 @@ def _long_clip_project():
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    track = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
+    track = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    insert_media_clip(editor, editor.project,
         clip_id="clip-g",
         track_id=track.id,
         asset_id="asset-g",
@@ -462,8 +463,8 @@ def _cell_source_starts(project, clip_id: str) -> set[Fraction]:
     projection = _projection(project, viewport_width=Fraction(2400, 1))
     key = projection._resolve_visual_key(clip_id)
     plan = projection._filmstrip_plans[key]
-    clip = project.timeline.get_item(clip_id)
-    source_start = clip.source_range.start.to_fraction()
+    clip = project.timeline.get_clip(clip_id)
+    source_start = clip.elements[0].source_range.start.to_fraction()
     starts = set()
     for cell in plan.cells:
         starts.add(source_start + cell.local_x / 100)
@@ -478,7 +479,7 @@ def test_source_anchored_grid_is_stable_across_left_trim() -> None:
     # Left trim inward: source_start and timeline_start both move, but the
     # source-anchored grid keeps every remaining cell at the same source time.
     # Only the clipped first partial cell can be a new time.
-    editor.trim_start("clip-g", Time.seconds(2))
+    editor.trim_clip_start("clip-g", Time.seconds(2))
     trimmed = _cell_source_starts(project, "clip-g")
     assert len(trimmed) >= 3
     assert len(trimmed - base) <= 1
@@ -489,14 +490,14 @@ def test_source_anchored_grid_drops_only_the_shortened_tail() -> None:
     project, editor = _long_clip_project()
     base = _cell_source_starts(project, "clip-g")
 
-    editor.trim_end("clip-g", Time.seconds(8))
+    editor.trim_clip_end("clip-g", Time.seconds(8))
     shortened = _cell_source_starts(project, "clip-g")
     assert shortened
     assert shortened <= base
 
     # Extending again adds new cells beyond the old tail without moving the
     # retained ones.
-    editor.trim_end("clip-g", Time.seconds(14))
+    editor.trim_clip_end("clip-g", Time.seconds(14))
     extended = _cell_source_starts(project, "clip-g")
     assert shortened <= extended
     assert extended - base
@@ -653,7 +654,7 @@ def test_move_carries_over_ready_samples_by_source_identity() -> None:
     before = _ready_tokens(owner.projection)
 
     editor = project.edit_timeline(project.timeline.id)
-    editor.move("clip-a", new_start=Time.seconds(3))
+    editor.move_clip("clip-a", target_track_id="track-v1", at=Time.seconds(3))
     _republish(owner, project, revision=1)
     after = _ready_tokens(owner.projection)
 
@@ -672,7 +673,7 @@ def test_left_trim_carries_over_in_range_ready_samples() -> None:
     _publish_ready(owner)
     before = _ready_tokens(owner.projection)
 
-    editor.trim_start("clip-g", Time.seconds(2))
+    editor.trim_clip_start("clip-g", Time.seconds(2))
     _republish(owner, project, revision=1)
     after = _ready_tokens(owner.projection)
 
@@ -745,7 +746,7 @@ def _clip_keys(owner: _TimelineRenderProjectionOwner) -> dict[str, str]:
 
 def _insert_front_clip(project) -> None:
     editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         clip_id="clip-front",
         track_id="track-v1",
         asset_id="asset-a",
@@ -780,7 +781,7 @@ def test_deleting_the_first_clip_keeps_remaining_clip_identities() -> None:
     before = _clip_keys(owner)
 
     editor = project.edit_timeline(project.timeline.id)
-    editor.delete_clip("clip-front")
+    editor.remove_clip("clip-front")
     _republish(owner, project, revision=1)
     after = _clip_keys(owner)
 
@@ -801,7 +802,7 @@ def test_reinserting_a_clip_restores_its_original_identity() -> None:
     before = _clip_keys(owner)
 
     editor = project.edit_timeline(project.timeline.id)
-    editor.delete_clip("clip-front")
+    editor.remove_clip("clip-front")
     _republish(owner, project, revision=1)
     _insert_front_clip(project)
     _republish(owner, project, revision=2)
@@ -814,9 +815,9 @@ def test_reordering_tracks_keeps_clip_identities() -> None:
     project = _filmstrip_project()
     editor = project.edit_timeline(project.timeline.id)
     second = editor.add_track(
-        track_id="track-v2", name="V2", kind=TrackKind.VIDEO
+        track_id="track-v2", name="V2", kind=TrackKind.MEDIA
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         clip_id="clip-v2",
         track_id=second.id,
         asset_id="asset-a",

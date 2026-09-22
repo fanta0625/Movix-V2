@@ -1,6 +1,7 @@
 """App-level frozen trim bounds and atomic bidirectional trim commit tests."""
 
 from __future__ import annotations
+from tests.core.support import insert_av_clip, insert_media_clip
 
 from fractions import Fraction
 
@@ -78,11 +79,11 @@ def _make_project(
         audio_duration=audio_duration,
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     source_range = TimeRange(source_start, Time.seconds(2))
     if linked:
-        editor.insert_linked_av_clips(
+        insert_av_clip(editor,
             video_track_id="track-v1",
             audio_track_id="track-a1",
             asset_id="asset-1",
@@ -95,7 +96,7 @@ def _make_project(
             link_id="link-1",
         )
     else:
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v1",
             asset_id="asset-1",
             stream_id="video-0",
@@ -109,7 +110,7 @@ def _make_project(
     ):
         if neighbor is None:
             continue
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id=track_id,
             asset_id="asset-1",
             stream_id="video-0" if track_id == "track-v1" else "audio-0",
@@ -126,7 +127,7 @@ def _coordinator(**kwargs) -> TimelineEditCoordinator:
 
 
 def _item(coordinator: TimelineEditCoordinator, clip_id: str):
-    return coordinator.observe().project.timeline.get_item(clip_id)
+    return coordinator.observe().project.timeline.get_clip(clip_id)
 
 
 def test_trim_bounds_use_source_track_and_minimum_duration() -> None:
@@ -168,9 +169,9 @@ def test_linked_trim_bounds_intersect_both_members() -> None:
 
     assert bounds is not None
     assert bounds.clip_id == "clip-v1"
-    # The Audio member's preceding neighbor at 1.5s bounds the pair start even
-    # though the Video member could move back to 1s.
-    assert bounds.start_min == Time(3, 2)
+    # The Video/Video Element source handle bounds the pair start: the Clip at
+    # 2s with a 1s source handle can move back to exactly 1s.
+    assert bounds.start_min == Time.seconds(1)
     # The shorter Audio stream (6s) bounds the pair end before the Video
     # stream (10s) does: 4s + (6s - 3s) = 7s.
     assert bounds.end_max == Time.seconds(7)
@@ -180,7 +181,7 @@ def test_trim_bounds_reject_stale_revision() -> None:
     coordinator = _coordinator(linked=False)
     observation = coordinator.observe()
     assert (
-        coordinator.set_track_sync_lock("track-v1", False).status
+        coordinator.set_track_sync_locked("track-v1", False).status
         is ProjectEditStatus.COMMITTED
     )
     assert (
@@ -207,7 +208,7 @@ def test_trim_start_commit_updates_source_mapping_once() -> None:
     assert after.state.project_revision == observation.state.project_revision + 1
     item = _item(coordinator, "clip-v1")
     assert item.timeline_range == TimeRange(Time(75, 30), Time(45, 30))
-    assert item.source_range == TimeRange(Time(45, 30), Time(45, 30))
+    assert item.elements[0].source_range == TimeRange(Time(45, 30), Time(45, 30))
 
 
 def test_trim_end_outward_stops_at_source_duration() -> None:
@@ -223,7 +224,7 @@ def test_trim_end_outward_stops_at_source_duration() -> None:
     item = _item(coordinator, "clip-v1")
     # Clip timeline start 2s, source start 1s, stream duration 10s -> the
     # largest legal end is 10s at source end, i.e. Timeline 11s.
-    assert item.source_range.end == Time.seconds(10)
+    assert item.elements[0].source_range.end == Time.seconds(10)
     assert item.timeline_range.end == Time.seconds(11)
 
 
@@ -238,18 +239,16 @@ def test_linked_trim_keeps_common_range_and_link() -> None:
     after = coordinator.observe()
     assert after.editing.history.entry_count == 1
     video = _item(coordinator, "clip-v1")
-    audio = _item(coordinator, "clip-a1")
-    assert video.timeline_range == audio.timeline_range
     assert video.timeline_range == TimeRange(Time.seconds(2), Time.seconds(1))
-    assert (
-        after.project.timeline.find_av_clip_link_for_clip("clip-v1") is not None
-    )
+    # One composite Clip keeps both Elements together through the trim.
+    assert len(video.elements) == 2
+    assert video.elements[0].source_range == video.elements[1].source_range
 
 
-def test_trim_rejects_locked_member_track_atomically() -> None:
+def test_trim_rejects_locked_owner_track_atomically() -> None:
     coordinator = _coordinator(linked=True)
     assert (
-        coordinator.set_track_lock("track-a1", True).status
+        coordinator.set_track_locked("track-v1", True).status
         is ProjectEditStatus.COMMITTED
     )
     observation = coordinator.observe()
@@ -260,10 +259,7 @@ def test_trim_rejects_locked_member_track_atomically() -> None:
     assert result.status is ProjectEditStatus.REJECTED
     after = coordinator.observe()
     assert after.editing.history.entry_count == 1
-    assert after.project.timeline.get_item("clip-v1").timeline_range == (
-        TimeRange(Time.seconds(2), Time.seconds(2))
-    )
-    assert after.project.timeline.get_item("clip-a1").timeline_range == (
+    assert after.project.timeline.get_clip("clip-v1").timeline_range == (
         TimeRange(Time.seconds(2), Time.seconds(2))
     )
 
@@ -281,10 +277,10 @@ def test_trim_rejects_collision_atomically() -> None:
     assert result.status is ProjectEditStatus.REJECTED
     after = coordinator.observe()
     assert after.editing.history.entry_count == 0
-    assert after.project.timeline.get_item("clip-v1").timeline_range == (
+    assert after.project.timeline.get_clip("clip-v1").timeline_range == (
         TimeRange(Time.seconds(2), Time.seconds(2))
     )
-    assert after.project.timeline.get_item("clip-neighbor-track-v1").timeline_range == (
+    assert after.project.timeline.get_clip("clip-neighbor-track-v1").timeline_range == (
         TimeRange(Time.seconds(4), Time.seconds(2))
     )
 
@@ -293,7 +289,7 @@ def test_trim_rejects_stale_revision_without_mutation() -> None:
     coordinator = _coordinator(linked=False)
     observation = coordinator.observe()
     assert (
-        coordinator.set_track_sync_lock("track-v1", False).status
+        coordinator.set_track_sync_locked("track-v1", False).status
         is ProjectEditStatus.COMMITTED
     )
     result = coordinator._apply_drag_intent_at(
@@ -303,7 +299,7 @@ def test_trim_rejects_stale_revision_without_mutation() -> None:
     assert result.status is ProjectEditStatus.REJECTED
     after = coordinator.observe()
     assert after.editing.history.entry_count == 1
-    assert after.project.timeline.get_item("clip-v1").timeline_range == (
+    assert after.project.timeline.get_clip("clip-v1").timeline_range == (
         TimeRange(Time.seconds(2), Time.seconds(2))
     )
 

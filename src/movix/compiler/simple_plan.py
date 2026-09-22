@@ -14,17 +14,22 @@ from movix.core import (
     MediaLocatorCodecError,
     Metadata,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
-    Sequence as ProjectSequence,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
-    Timeline,
     VideoStream,
     decode_local_media_locator,
 )
+from movix.core._clip import (
+    AudioElement,
+    Clip,
+    SubtitleElement,
+    VideoElement,
+)
+from movix.core._project import Project, Sequence as ProjectSequence
+from movix.core._timeline import Timeline
 
 SIMPLE_PLAN_SCHEMA = "movix.plan.v0.1"
 
@@ -347,6 +352,22 @@ def _compile_timeline(project: Project, data: object) -> None:
 
 def _add_track(editor: object, data: object, path: str) -> None:
     track = _mapping(data, path, ErrorCode.INVALID_TRACK)
+    plan_kind = _str(
+        _required(track, "kind", f"{path}.kind", ErrorCode.INVALID_TRACK),
+        f"{path}.kind",
+        ErrorCode.INVALID_TRACK,
+    )
+    if plan_kind in ("video", "audio", "media"):
+        kind = TrackKind.MEDIA
+    elif plan_kind == "subtitle":
+        kind = TrackKind.SUBTITLE
+    else:
+        raise CoreError(
+            ErrorCode.INVALID_TRACK,
+            "Simple Plan track kind must be video, audio, media or subtitle",
+            path=f"{path}.kind",
+            details={"value": plan_kind},
+        )
     editor.add_track(  # type: ignore[attr-defined]
         track_id=_str(
             _required(track, "id", f"{path}.id", ErrorCode.INVALID_TRACK),
@@ -358,12 +379,7 @@ def _add_track(editor: object, data: object, path: str) -> None:
             f"{path}.name",
             ErrorCode.INVALID_TRACK,
         ),
-        kind=_enum(
-            TrackKind,
-            _required(track, "kind", f"{path}.kind", ErrorCode.INVALID_TRACK),
-            f"{path}.kind",
-            ErrorCode.INVALID_TRACK,
-        ),
+        kind=kind,
         metadata=_metadata(track.get("metadata"), f"{path}.metadata"),
     )
 
@@ -405,23 +421,85 @@ def _insert_media_item(
         ),
         f"{path}.source_start",
     )
-    editor.insert_media_clip(  # type: ignore[attr-defined]
-        track_id=_str(
-            _required(item, "track_id", f"{path}.track_id", ErrorCode.INVALID_CLIP),
-            f"{path}.track_id",
+    track_id = _str(
+        _required(item, "track_id", f"{path}.track_id", ErrorCode.INVALID_CLIP),
+        f"{path}.track_id",
+        ErrorCode.INVALID_CLIP,
+    )
+    asset_id = _str(
+        _required(item, "asset_id", f"{path}.asset_id", ErrorCode.INVALID_CLIP),
+        f"{path}.asset_id",
+        ErrorCode.INVALID_CLIP,
+    )
+    stream_id = _str(
+        _required(item, "stream_id", f"{path}.stream_id", ErrorCode.INVALID_CLIP),
+        f"{path}.stream_id",
+        ErrorCode.INVALID_CLIP,
+    )
+    at = _time(
+        _required(
+            item,
+            "timeline_start",
+            f"{path}.timeline_start",
             ErrorCode.INVALID_CLIP,
         ),
-        asset_id=_str(
-            _required(item, "asset_id", f"{path}.asset_id", ErrorCode.INVALID_CLIP),
-            f"{path}.asset_id",
-            ErrorCode.INVALID_CLIP,
-        ),
-        stream_id=_str(
-            _required(item, "stream_id", f"{path}.stream_id", ErrorCode.INVALID_CLIP),
-            f"{path}.stream_id",
-            ErrorCode.INVALID_CLIP,
-        ),
-        at=_time(
+        f"{path}.timeline_start",
+    )
+    clip_id = _str(
+        _required(item, "id", f"{path}.id", ErrorCode.INVALID_CLIP),
+        f"{path}.id",
+        ErrorCode.INVALID_CLIP,
+    )
+    name = _optional_str(item.get("name"), f"{path}.name", default="")
+    local_range = TimeRange(start=Time.zero(), duration=duration)
+    source_range = TimeRange(start=source_start, duration=duration)
+    element_id = f"{clip_id}-element"
+    stream = editor.project.get_asset(asset_id).get_stream(  # type: ignore[attr-defined]
+        stream_id
+    )
+    if isinstance(stream, VideoStream):
+        element = VideoElement(
+            element_id,
+            asset_id,
+            stream_id,
+            source_range,
+            local_range,
+            _enum(
+                ConformPolicy,
+                item.get("conform", ConformPolicy.NONE.value),
+                f"{path}.conform",
+                ErrorCode.UNSUPPORTED_CONFORM,
+            ),
+        )
+    else:
+        element = AudioElement(
+            element_id,
+            asset_id,
+            stream_id,
+            source_range,
+            local_range,
+        )
+    clip = Clip(
+        clip_id,
+        name,
+        TimeRange(start=at, duration=duration),
+        (element,),
+        primary_element_id=element_id,
+        metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
+    )
+    editor.insert_clip(track_id, clip)  # type: ignore[attr-defined]
+
+
+def _insert_text_item(
+    editor: object, item: Mapping[str, object], path: str
+) -> None:
+    clip_id = _str(
+        _required(item, "id", f"{path}.id", ErrorCode.INVALID_CLIP),
+        f"{path}.id",
+        ErrorCode.INVALID_CLIP,
+    )
+    timeline_range = TimeRange(
+        start=_time(
             _required(
                 item,
                 "timeline_start",
@@ -430,64 +508,40 @@ def _insert_media_item(
             ),
             f"{path}.timeline_start",
         ),
-        source_range=TimeRange(start=source_start, duration=duration),
-        name=_optional_str(item.get("name"), f"{path}.name", default=""),
-        conform=_enum(
-            ConformPolicy,
-            item.get("conform", ConformPolicy.NONE.value),
-            f"{path}.conform",
-            ErrorCode.UNSUPPORTED_CONFORM,
+        duration=_time(
+            _required(
+                item,
+                "duration",
+                f"{path}.duration",
+                ErrorCode.INVALID_CLIP,
+            ),
+            f"{path}.duration",
         ),
-        clip_id=_str(
-            _required(item, "id", f"{path}.id", ErrorCode.INVALID_CLIP),
-            f"{path}.id",
-            ErrorCode.INVALID_CLIP,
-        ),
-        metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
     )
-
-
-def _insert_text_item(
-    editor: object, item: Mapping[str, object], path: str
-) -> None:
-    editor.insert_text_clip(  # type: ignore[attr-defined]
-        track_id=_str(
-            _required(item, "track_id", f"{path}.track_id", ErrorCode.INVALID_CLIP),
-            f"{path}.track_id",
-            ErrorCode.INVALID_CLIP,
-        ),
-        text=_str(
+    element = SubtitleElement(
+        f"{clip_id}-element",
+        _str(
             _required(item, "text", f"{path}.text", ErrorCode.INVALID_CLIP),
             f"{path}.text",
             ErrorCode.INVALID_CLIP,
         ),
-        timeline_range=TimeRange(
-            start=_time(
-                _required(
-                    item,
-                    "timeline_start",
-                    f"{path}.timeline_start",
-                    ErrorCode.INVALID_CLIP,
-                ),
-                f"{path}.timeline_start",
-            ),
-            duration=_time(
-                _required(
-                    item,
-                    "duration",
-                    f"{path}.duration",
-                    ErrorCode.INVALID_CLIP,
-                ),
-                f"{path}.duration",
-            ),
-        ),
-        name=_optional_str(item.get("name"), f"{path}.name", default=""),
-        clip_id=_str(
-            _required(item, "id", f"{path}.id", ErrorCode.INVALID_CLIP),
-            f"{path}.id",
+        TimeRange(start=Time.zero(), duration=timeline_range.duration),
+    )
+    clip = Clip(
+        clip_id,
+        _optional_str(item.get("name"), f"{path}.name", default=""),
+        timeline_range,
+        (element,),
+        primary_element_id=element.id,
+        metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
+    )
+    editor.insert_clip(  # type: ignore[attr-defined]
+        _str(
+            _required(item, "track_id", f"{path}.track_id", ErrorCode.INVALID_CLIP),
+            f"{path}.track_id",
             ErrorCode.INVALID_CLIP,
         ),
-        metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
+        clip,
     )
 
 

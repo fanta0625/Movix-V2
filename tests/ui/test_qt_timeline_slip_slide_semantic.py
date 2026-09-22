@@ -28,15 +28,17 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core import Project
+from movix.core._project_codec import project_to_bytes
+
+from tests.ui.support.composite import av_clip, video_clip
 
 _PIXELS_PER_SECOND = 100
 # The default per-tab viewport spans about 300 seconds, so one frame maps to far
@@ -89,7 +91,7 @@ def _write(path: Path, project: Project) -> Path:
         _flavor(),
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
@@ -98,30 +100,39 @@ def _slide_project(path: Path) -> Path:
 
     project = _base_project("Slip Slide", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
-        clip_id="clip-v1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(2),
+        ),
     )
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(3),
-        source_range=TimeRange(Time.seconds(8), Time.seconds(2)),
-        clip_id="clip-v2",
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v2",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(3),
+            source_start=Time.seconds(8),
+        ),
     )
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(5),
-        source_range=TimeRange(Time.seconds(12), Time.seconds(2)),
-        clip_id="clip-v3",
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v3",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(2),
+            timeline_start=Time.seconds(5),
+            source_start=Time.seconds(12),
+        ),
     )
     return _write(path, project)
 
@@ -129,23 +140,22 @@ def _slide_project(path: Path) -> Path:
 def _linked_project(path: Path) -> Path:
     project = _base_project("Slip Slide Linked", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
     for index, at in enumerate(
         (Time.seconds(1), Time.seconds(3), Time.seconds(5)),
         start=1,
     ):
-        editor.insert_linked_av_clips(
-            video_track_id="track-v1",
-            audio_track_id="track-a1",
-            asset_id="asset-1",
-            video_stream_id="video-0",
-            audio_stream_id="audio-0",
-            at=at,
-            asset_source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
-            video_clip_id=f"clip-v{index}",
-            audio_clip_id=f"clip-a{index}",
-            link_id=f"link-{index}",
+        editor.insert_clip(
+            "track-v1",
+            av_clip(
+                f"clip-v{index}",
+                "asset-1",
+                "video-0",
+                "audio-0",
+                duration=Time.seconds(2),
+                timeline_start=at,
+                source_start=Time.seconds(2),
+            ),
         )
     return _write(path, project)
 
@@ -160,7 +170,17 @@ def _current_session(window: object) -> object:
 
 
 def _item(session: object, clip_id: str):
-    return session.observe().project.timeline.get_item(clip_id)
+    return session.observe().project.timeline.get_clip(clip_id)
+
+
+def _source(session: object, clip_id: str) -> TimeRange:
+    return _item(session, clip_id).elements[0].source_range
+
+
+def _audio_source(session: object, clip_id: str) -> TimeRange:
+    clip = _item(session, clip_id)
+    element = next(e for e in clip.elements if e.kind.value == "audio")
+    return element.source_range
 
 
 def _open(window: object, application: object, path: Path):
@@ -219,13 +239,13 @@ def test_semantic_slip_shifts_source_window_only(
         timeline.slip_clip("clip-v1", _one_second_window_pixels(timeline))
 
         workspace.wait_for(
-            lambda: _item(session, "clip-v1").source_range.start
+            lambda: _source(session, "clip-v1").start
             == Time.seconds(3),
             description="Slip to move the source window",
-            observe=lambda: _item(session, "clip-v1").source_range,
+            observe=lambda: _source(session, "clip-v1"),
         )
         after = session.observe()
-        assert _item(session, "clip-v1").source_range == TimeRange(
+        assert _source(session, "clip-v1") == TimeRange(
             Time.seconds(3), Time.seconds(2)
         )
         assert _item(session, "clip-v1").timeline_range == TimeRange(
@@ -310,22 +330,19 @@ def test_semantic_slip_linked_keeps_common_program_range(
         timeline.slip_clip("clip-v1", _one_second_window_pixels(timeline))
 
         workspace.wait_for(
-            lambda: _item(session, "clip-a1").source_range.start
+            lambda: _audio_source(session, "clip-v1").start
             == Time.seconds(3),
             description="Slip to shift both linked source windows",
-            observe=lambda: _item(session, "clip-a1").source_range,
+            observe=lambda: _audio_source(session, "clip-v1"),
         )
         after = session.observe()
-        assert _item(session, "clip-v1").source_range == TimeRange(
+        assert _source(session, "clip-v1") == TimeRange(
             Time.seconds(3), Time.seconds(2)
         )
-        assert _item(session, "clip-a1").source_range == TimeRange(
+        assert _audio_source(session, "clip-v1") == TimeRange(
             Time.seconds(3), Time.seconds(2)
         )
         assert _item(session, "clip-v1").timeline_range == TimeRange(
-            Time.seconds(1), Time.seconds(2)
-        )
-        assert _item(session, "clip-a1").timeline_range == TimeRange(
             Time.seconds(1), Time.seconds(2)
         )
         assert after.editing.history.entry_count == 1
@@ -356,25 +373,22 @@ def test_semantic_slide_linked_adjusts_all_pair_members(
             observe=lambda: _item(session, "clip-v3").timeline_range,
         )
         after = session.observe()
-        # Middle pair moved; left pair extended; right pair trimmed on both tracks.
+        # Middle card moved; left extended; right trimmed; every card keeps both
+        # its video and audio Element.
         assert _item(session, "clip-v2").timeline_range == TimeRange(
-            Time.seconds(4), Time.seconds(2)
-        )
-        assert _item(session, "clip-a2").timeline_range == TimeRange(
             Time.seconds(4), Time.seconds(2)
         )
         assert _item(session, "clip-v1").timeline_range == TimeRange(
             Time.seconds(1), Time.seconds(3)
         )
-        assert _item(session, "clip-a1").timeline_range == TimeRange(
-            Time.seconds(1), Time.seconds(3)
-        )
         assert _item(session, "clip-v3").timeline_range == TimeRange(
             Time.seconds(6), Time.seconds(1)
         )
-        assert _item(session, "clip-a3").timeline_range == TimeRange(
-            Time.seconds(6), Time.seconds(1)
-        )
+        for clip_id in ("clip-v1", "clip-v2", "clip-v3"):
+            assert {element.kind.value for element in _item(session, clip_id).elements} == {
+                "video",
+                "audio",
+            }
         assert after.editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -402,7 +416,7 @@ def test_semantic_slip_escape_cancels_without_side_effects(
         )
 
         after = session.observe()
-        assert _item(session, "clip-v1").source_range == TimeRange(
+        assert _source(session, "clip-v1") == TimeRange(
             Time.seconds(2), Time.seconds(2)
         )
         assert after.editing.history.entry_count == 0
@@ -509,7 +523,7 @@ def test_semantic_slip_tab_isolation(
 
         # The other tab keeps its own Project, history and source window.
         assert session.observe().editing.history.entry_count == 0
-        assert _item(session, "clip-v1").source_range == TimeRange(
+        assert _source(session, "clip-v1") == TimeRange(
             Time.seconds(2), Time.seconds(2)
         )
         assert second_session.observe().state.project_revision >= 1
@@ -563,7 +577,7 @@ def test_semantic_slip_survives_save_reopen(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    from movix.core import target_project_from_v04_bytes
+    from movix.core._project_codec import project_from_bytes
     from movix.ui.qt import WorkspaceWindow
 
     path = _slide_project(tmp_path / "slip-save.movix")
@@ -585,14 +599,14 @@ def test_semantic_slip_survives_save_reopen(
             _flavor(),
             str(path.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             path.read_bytes(),
             source_context=context,
         )
-        assert reopened.timeline.get_item("clip-v1").source_range == TimeRange(
+        assert reopened.timeline.get_clip("clip-v1").elements[0].source_range == TimeRange(
             Time.seconds(3), Time.seconds(2)
         )
-        assert reopened.timeline.get_item("clip-v1").timeline_range == TimeRange(
+        assert reopened.timeline.get_clip("clip-v1").timeline_range == TimeRange(
             Time.seconds(1), Time.seconds(2)
         )
     finally:
@@ -635,8 +649,8 @@ def test_ctrl_click_still_toggles_multi_selection(
             == before.editing.history.entry_count
         )
         assert after.state.project_revision == before.state.project_revision
-        assert after.project.timeline.get_item("clip-v1").source_range == (
-            before.project.timeline.get_item("clip-v1").source_range
+        assert after.project.timeline.get_clip("clip-v1").elements[0].source_range == (
+            before.project.timeline.get_clip("clip-v1").elements[0].source_range
         )
     finally:
         _dispose(window, qt_application)
@@ -670,13 +684,13 @@ def test_ctrl_drag_slips_card_whether_selected_or_not(
         timeline.release_drag_pointer()
 
         workspace.wait_for(
-            lambda: _item(session, "clip-v1").source_range.start
+            lambda: _source(session, "clip-v1").start
             == Time.seconds(3),
             description="slip to commit for the pressed card",
-            observe=lambda: _item(session, "clip-v1").source_range,
+            observe=lambda: _source(session, "clip-v1"),
         )
         after = session.observe()
-        assert _item(session, "clip-v1").source_range == TimeRange(
+        assert _source(session, "clip-v1") == TimeRange(
             Time.seconds(3), Time.seconds(2)
         )
         assert after.editing.history.entry_count == (
@@ -689,17 +703,17 @@ def test_ctrl_drag_slips_card_whether_selected_or_not(
 
         timeline.click_undo()
         workspace.wait_for(
-            lambda: _item(session, "clip-v1").source_range.start
+            lambda: _source(session, "clip-v1").start
             == Time.seconds(2),
             description="undo restores the source window",
-            observe=lambda: _item(session, "clip-v1").source_range,
+            observe=lambda: _source(session, "clip-v1"),
         )
         timeline.click_redo()
         workspace.wait_for(
-            lambda: _item(session, "clip-v1").source_range.start
+            lambda: _source(session, "clip-v1").start
             == Time.seconds(3),
             description="redo restores the slipped source window",
-            observe=lambda: _item(session, "clip-v1").source_range,
+            observe=lambda: _source(session, "clip-v1"),
         )
     finally:
         _dispose(window, qt_application)
@@ -766,7 +780,7 @@ def test_slip_multi_selection_edits_only_the_pointer_primary(
             _slide_project(tmp_path / "slip-multi.movix"),
         )
         before = session.observe()
-        other_source = _item(session, "clip-v1").source_range
+        other_source = _source(session, "clip-v1")
         other_timeline = _item(session, "clip-v1").timeline_range
 
         timeline.select_clip("clip-v1")
@@ -782,20 +796,20 @@ def test_slip_multi_selection_edits_only_the_pointer_primary(
         timeline.release_drag_pointer()
 
         workspace.wait_for(
-            lambda: _item(session, "clip-v2").source_range.start
+            lambda: _source(session, "clip-v2").start
             == Time.seconds(9),
             description="slip to move only the pointer primary source window",
-            observe=lambda: _item(session, "clip-v2").source_range,
+            observe=lambda: _source(session, "clip-v2"),
         )
         after = session.observe()
-        assert _item(session, "clip-v2").source_range == TimeRange(
+        assert _source(session, "clip-v2") == TimeRange(
             Time.seconds(9), Time.seconds(2)
         )
         assert _item(session, "clip-v2").timeline_range == TimeRange(
             Time.seconds(3), Time.seconds(2)
         )
         # The other selected Clip is never edited.
-        assert _item(session, "clip-v1").source_range == other_source
+        assert _source(session, "clip-v1") == other_source
         assert _item(session, "clip-v1").timeline_range == other_timeline
         assert after.editing.history.entry_count == (
             before.editing.history.entry_count + 1
@@ -811,7 +825,8 @@ def test_slip_stale_revision_rejects_without_mutation(
 ) -> None:
     """A competing edit before release rejects the armed slip with no change."""
 
-    from movix.editing import ProjectEditRequest, ReplaceProgramSettingsEdit
+    from movix.editing import ProjectEditRequest
+    from movix.editing.project_edits import ReplaceProgramSettingsEdit
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -821,14 +836,14 @@ def test_slip_stale_revision_rejects_without_mutation(
             qt_application,
             _slide_project(tmp_path / "slip-stale.movix"),
         )
-        source_before = _item(session, "clip-v1").source_range
+        source_before = _source(session, "clip-v1")
 
         timeline.press_advanced_body("clip-v1", slide=False)
         assert timeline.pointer_mode() == "slip"
         timeline.move_drag_pointer(dx=_one_second_window_pixels(timeline))
 
         observation = session.observe()
-        session.editing.execute(
+        competing = session.editing.execute(
             ProjectEditRequest(
                 expected=observation.editing.version,
                 operations=(
@@ -845,7 +860,7 @@ def test_slip_stale_revision_rejects_without_mutation(
         timeline.release_drag_pointer()
 
         after = session.observe()
-        assert _item(session, "clip-v1").source_range == source_before
+        assert _source(session, "clip-v1") == source_before
         assert _item(session, "clip-v1").timeline_range == TimeRange(
             Time.seconds(1), Time.seconds(2)
         )

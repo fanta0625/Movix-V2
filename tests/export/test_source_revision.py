@@ -13,6 +13,8 @@ from movix.core import (
     StreamKind,
     Time,
     VideoFrameRateMode,
+)
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.export import (

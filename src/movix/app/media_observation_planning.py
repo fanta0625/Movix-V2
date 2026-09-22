@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from movix.core import (
+    Clip,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
-    MediaClip,
     Project,
     create_project_semantic_snapshot,
 )
@@ -55,13 +55,21 @@ class _MediaObservationBatchPlanningResult:
 
 
 @dataclass(frozen=True, slots=True)
-class _TimelineMediaClipBinding:
-    """Private Clip-to-Stream identity retained by the Timeline gate."""
+class _TimelineClipBinding:
+    """Private Clip/Element-to-Stream identity retained by the Timeline gate.
+
+    ``element_id`` is ``None`` for a legacy v0.4 Clip member and the real
+    Element ID for a composite Clip element. A composite Clip can own several
+    media elements (one video plus one or more audio), so the binding set is
+    keyed by ``(clip_id, element_id)`` while the render card stays keyed by the
+    Clip.
+    """
 
     clip_id: str
     asset_id: str
     stream_id: str
     binding: ContainerStreamBinding | None
+    element_id: str | None = None
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -71,6 +79,10 @@ class _TimelineMediaClipBinding:
         ):
             if not isinstance(value, str) or not value:
                 raise ValueError(f"{name} must be a non-empty string")
+        if self.element_id is not None and (
+            not isinstance(self.element_id, str) or not self.element_id
+        ):
+            raise ValueError("element_id must be a non-empty string or None")
         if self.binding is not None and not isinstance(
             self.binding,
             ContainerStreamBinding,
@@ -78,6 +90,10 @@ class _TimelineMediaClipBinding:
             raise TypeError(
                 "binding must be a ContainerStreamBinding or None"
             )
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.clip_id, self.element_id or "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +105,7 @@ class _TimelineMediaObservationPlan:
     scope: MediaObservationScope
     request: MediaObservationBatchRequest
     clip_asset_ids: tuple[tuple[str, str], ...]
-    clip_bindings: tuple[_TimelineMediaClipBinding, ...]
+    clip_bindings: tuple[_TimelineClipBinding, ...]
 
     def __post_init__(self) -> None:
         if not isinstance(self.sequence_id, str) or not self.sequence_id:
@@ -110,25 +126,31 @@ class _TimelineMediaObservationPlan:
             raise TypeError("clip_asset_ids must contain (Clip, Asset) identities")
         if pairs != tuple(sorted(pairs)):
             raise ValueError("clip_asset_ids must be sorted by Clip identity")
-        if len({clip_id for clip_id, _ in pairs}) != len(pairs):
-            raise ValueError("clip_asset_ids must contain unique Clip identities")
+        if len(set(pairs)) != len(pairs):
+            raise ValueError(
+                "clip_asset_ids must contain unique (Clip, Asset) identities"
+            )
         bindings = tuple(self.clip_bindings)
         if any(
-            not isinstance(binding, _TimelineMediaClipBinding)
+            not isinstance(binding, _TimelineClipBinding)
             for binding in bindings
         ):
             raise TypeError(
                 "clip_bindings must contain Timeline Clip binding identities"
             )
-        if tuple(binding.clip_id for binding in bindings) != tuple(
-            sorted(binding.clip_id for binding in bindings)
+        if tuple(binding.key for binding in bindings) != tuple(
+            sorted(binding.key for binding in bindings)
         ):
-            raise ValueError("clip_bindings must be sorted by Clip identity")
-        if len({binding.clip_id for binding in bindings}) != len(bindings):
-            raise ValueError("clip_bindings must contain unique Clip identities")
-        if tuple(
-            (binding.clip_id, binding.asset_id) for binding in bindings
-        ) != pairs:
+            raise ValueError(
+                "clip_bindings must be sorted by (Clip, Element) identity"
+            )
+        if len({binding.key for binding in bindings}) != len(bindings):
+            raise ValueError(
+                "clip_bindings must contain unique (Clip, Element) identities"
+            )
+        if set((binding.clip_id, binding.asset_id) for binding in bindings) != set(
+            pairs
+        ):
             raise ValueError(
                 "clip_bindings must preserve the Clip-to-Asset scope"
             )
@@ -182,7 +204,7 @@ def _build_timeline_media_observation_plan(
     source_context_id: str,
     source_context_revision: int,
 ) -> _TimelineMediaObservationPlan:
-    """Build the current Sequence MediaClip scope without Program evaluation."""
+    """Build the current Sequence Clip scope without Program evaluation."""
 
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
@@ -196,27 +218,47 @@ def _build_timeline_media_observation_plan(
         source_context_id=source_context_id,
         source_context_revision=source_context_revision,
     )
-    timeline = project.get_timeline(project.sequence.timeline_id)
+    timeline = project.timeline
+
+    def _media_pairs():
+        for track in timeline.tracks:
+            for item in track.items:
+                for element in item.elements:
+                    asset_id = getattr(element, "asset_id", None)
+                    stream_id = getattr(element, "stream_id", None)
+                    if asset_id is None or stream_id is None:
+                        continue
+                    yield (
+                        item.id,
+                        element.id,
+                        asset_id,
+                        stream_id,
+                        project.get_asset(asset_id).get_stream(stream_id).binding,
+                    )
+
     clip_bindings = tuple(
         sorted(
             (
-                _TimelineMediaClipBinding(
-                    item.id,
-                    item.asset_id,
-                    item.stream_id,
-                    project.get_asset(item.asset_id).get_stream(
-                        item.stream_id
-                    ).binding,
+                _TimelineClipBinding(
+                    clip_id,
+                    asset_id,
+                    stream_id,
+                    stream_binding,
+                    element_id,
                 )
-                for track in timeline.tracks
-                for item in track.items
-                if isinstance(item, MediaClip)
+                for (
+                    clip_id,
+                    element_id,
+                    asset_id,
+                    stream_id,
+                    stream_binding,
+                ) in _media_pairs()
             ),
-            key=lambda binding: binding.clip_id,
+            key=lambda binding: binding.key,
         )
     )
     clip_asset_ids = tuple(
-        (binding.clip_id, binding.asset_id) for binding in clip_bindings
+        sorted({(binding.clip_id, binding.asset_id) for binding in clip_bindings})
     )
     asset_ids = tuple(sorted({asset_id for _, asset_id in clip_asset_ids}))
     requests = tuple(
@@ -427,7 +469,9 @@ def _build_media_observation_batch_plan_with_result(
         project.sequence.id,
         project.timeline.id,
         project_revision,
-        create_project_semantic_snapshot(project),
+        (
+            create_project_semantic_snapshot(project)
+        ),
     )
     program_result = evaluate_full_program(project, correlation=correlation)
     scope = MediaObservationScope(

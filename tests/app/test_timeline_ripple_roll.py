@@ -1,6 +1,7 @@
 """App-level frozen ripple/roll bounds and atomic drag commit tests."""
 
 from __future__ import annotations
+from tests.core.support import insert_av_clip, insert_media_clip
 
 from fractions import Fraction
 
@@ -67,11 +68,11 @@ def _make_project(*, linked: bool = False, two_pairs: bool = False) -> Project:
     )
     _add_media(project)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
     if linked:
-        editor.insert_linked_av_clips(
+        insert_av_clip(editor,
             video_track_id="track-v1",
             audio_track_id="track-a1",
             asset_id="asset-1",
@@ -84,7 +85,7 @@ def _make_project(*, linked: bool = False, two_pairs: bool = False) -> Project:
             link_id="link-1",
         )
         if two_pairs:
-            editor.insert_linked_av_clips(
+            insert_av_clip(editor,
                 video_track_id="track-v1",
                 audio_track_id="track-a1",
                 asset_id="asset-1",
@@ -97,7 +98,7 @@ def _make_project(*, linked: bool = False, two_pairs: bool = False) -> Project:
                 link_id="link-2",
             )
     else:
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v1",
             asset_id="asset-1",
             stream_id="video-0",
@@ -105,7 +106,7 @@ def _make_project(*, linked: bool = False, two_pairs: bool = False) -> Project:
             source_range=TimeRange(Time.seconds(2), Time.seconds(4)),
             clip_id="clip-v1",
         )
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v1",
             asset_id="asset-1",
             stream_id="video-0",
@@ -122,7 +123,7 @@ def _coordinator(**kwargs) -> TimelineEditCoordinator:
 
 
 def _item(coordinator: TimelineEditCoordinator, clip_id: str):
-    return coordinator.observe().project.timeline.get_item(clip_id)
+    return coordinator.observe().project.timeline.get_clip(clip_id)
 
 
 # ------------------------------------------------------------------ ripple bounds
@@ -149,7 +150,7 @@ def test_ripple_trim_bounds_include_sync_locked_tracks() -> None:
 def test_ripple_trim_bounds_reject_stale_revision() -> None:
     coordinator = _coordinator()
     observation = coordinator.observe()
-    coordinator.set_track_sync_lock("track-v2", False)
+    coordinator.set_track_sync_locked("track-v2", False)
     assert (
         coordinator._ripple_trim_bounds_at(
             "clip-v1", expected=observation.editing.version
@@ -205,15 +206,14 @@ def test_ripple_trim_linked_commit_moves_both_tracks() -> None:
         expected=observation.editing.version,
     )
     assert result.status is ProjectEditStatus.COMMITTED
-    assert _item(coordinator, "clip-a1").timeline_range == TimeRange(
+    assert _item(coordinator, "clip-v1").timeline_range == TimeRange(
         Time.seconds(0), Time.seconds(2)
     )
     assert _item(coordinator, "clip-v2").timeline_range == TimeRange(
         Time.seconds(2), Time.seconds(4)
     )
-    assert _item(coordinator, "clip-a2").timeline_range == TimeRange(
-        Time.seconds(2), Time.seconds(4)
-    )
+    # The shifted second composite Clip keeps both Elements together.
+    assert len(_item(coordinator, "clip-v2").elements) == 2
 
 
 # -------------------------------------------------------------------- roll bounds
@@ -237,7 +237,7 @@ def test_roll_trim_bounds_require_adjacent_right_clip() -> None:
 
 def test_roll_trim_bounds_none_when_no_right_clip() -> None:
     project = _make_project()
-    project.edit_timeline(project.timeline.id).delete_clip("clip-v2")
+    project.edit_timeline(project.timeline.id).remove_clip("clip-v2")
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     observation = coordinator.observe()
@@ -252,7 +252,7 @@ def test_roll_trim_bounds_none_when_no_right_clip() -> None:
 def test_roll_trim_bounds_reject_stale_revision() -> None:
     coordinator = _coordinator()
     observation = coordinator.observe()
-    coordinator.set_track_sync_lock("track-v2", False)
+    coordinator.set_track_sync_locked("track-v2", False)
     assert (
         coordinator._roll_trim_bounds_at(
             "clip-v1", expected=observation.editing.version
@@ -293,7 +293,7 @@ def test_roll_trim_linked_commit_once() -> None:
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe()
     assert after.editing.history.entry_count == 1
-    assert _item(coordinator, "clip-a1").timeline_range == TimeRange(
+    assert _item(coordinator, "clip-v1").timeline_range == TimeRange(
         Time.seconds(0), Time.seconds(5)
     )
     assert _item(coordinator, "clip-v2").timeline_range == TimeRange(

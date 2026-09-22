@@ -22,15 +22,17 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core import Project
+from movix.core._project_codec import project_to_bytes
+
+from tests.ui.support.composite import av_clip, video_clip
 
 _PIXELS_PER_SECOND = 100
 # The default per-tab viewport spans about 300 seconds, so one frame maps to far
@@ -85,21 +87,24 @@ def _write(path: Path, project: Project) -> Path:
         _flavor(),
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
 def _video_project_file(path: Path) -> Path:
     project = _base_project("Snap Trim Video", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.seconds(1), Time.seconds(1)),
-        clip_id="clip-v1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(1),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
@@ -107,19 +112,18 @@ def _video_project_file(path: Path) -> Path:
 def _linked_project_file(path: Path) -> Path:
     project = _base_project("Snap Trim Linked", path)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(1),
-        asset_source_range=TimeRange(Time.seconds(1), Time.seconds(1)),
-        video_clip_id="clip-v1",
-        audio_clip_id="clip-a1",
-        link_id="link-1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.insert_clip(
+        "track-v1",
+        av_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            "audio-0",
+            duration=Time.seconds(1),
+            timeline_start=Time.seconds(1),
+            source_start=Time.seconds(1),
+        ),
     )
     return _write(path, project)
 
@@ -134,7 +138,11 @@ def _current_session(window: object) -> object:
 
 
 def _item(session: object, clip_id: str):
-    return session.observe().project.timeline.get_item(clip_id)
+    return session.observe().project.timeline.get_clip(clip_id)
+
+
+def _element(clip: object, kind: str):
+    return next(element for element in clip.elements if element.kind.value == kind)
 
 
 def _open(window: object, application: object, path: Path):
@@ -259,7 +267,7 @@ def test_semantic_trim_end_snaps_to_marker_and_commits_once(
         assert item.timeline_range == TimeRange(
             Time.seconds(1), _MARKER_TIME - Time.seconds(1)
         )
-        assert item.source_range == TimeRange(
+        assert _element(item, "video").source_range == TimeRange(
             Time.seconds(1), _MARKER_TIME - Time.seconds(1)
         )
         assert after.editing.history.entry_count == history_before + 1
@@ -311,7 +319,9 @@ def test_semantic_trim_start_snaps_to_sequence_start(
         )
         item = _item(session, "clip-v1")
         assert item.timeline_range == TimeRange(Time.zero(), Time.seconds(2))
-        assert item.source_range == TimeRange(Time.zero(), Time.seconds(2))
+        assert _element(item, "video").source_range == TimeRange(
+            Time.zero(), Time.seconds(2)
+        )
         assert session.observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
@@ -349,18 +359,12 @@ def test_semantic_linked_av_trim_snaps_common_and_commits_atomically(
             observe=lambda: _item(session, "clip-v1").timeline_range,
         )
         video = _item(session, "clip-v1")
-        audio = _item(session, "clip-a1")
-        assert video.timeline_range == audio.timeline_range
+        video_element = _element(video, "video")
+        audio_element = _element(video, "audio")
         assert video.timeline_range == TimeRange(
             Time.seconds(1), _MARKER_TIME - Time.seconds(1)
         )
-        assert video.source_range == audio.source_range
-        assert (
-            session.observe().project.timeline.find_av_clip_link_for_clip(
-                "clip-v1"
-            )
-            is not None
-        )
+        assert video_element.source_range == audio_element.source_range
         assert len(timeline.rendered_card_keys()) == 1
         assert session.observe().editing.history.entry_count == 2
     finally:
@@ -458,8 +462,8 @@ def test_semantic_trim_snap_noop_and_escape_add_no_history(
         after = session.observe()
         assert after.editing.history.entry_count == before.editing.history.entry_count
         assert after.state.project_revision == before.state.project_revision
-        assert after.project.timeline.get_item("clip-v1").timeline_range == (
-            before.project.timeline.get_item("clip-v1").timeline_range
+        assert after.project.timeline.get_clip("clip-v1").timeline_range == (
+            before.project.timeline.get_clip("clip-v1").timeline_range
         )
     finally:
         _dispose(window, qt_application)
@@ -470,7 +474,8 @@ def test_semantic_trim_snap_stale_revision_rejects_without_mutation(
     tmp_path: Path,
 ) -> None:
     from movix.core import ProgramCanvas, ProgramSettings
-    from movix.editing import ProjectEditRequest, ReplaceProgramSettingsEdit
+    from movix.editing import ProjectEditRequest
+    from movix.editing.project_edits import ReplaceProgramSettingsEdit
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -488,7 +493,7 @@ def test_semantic_trim_snap_stale_revision_rejects_without_mutation(
         )
         assert timeline.snap_feedback()["kind"] == "marker"
         observation = session.observe()
-        session.editing.execute(
+        competing = session.editing.execute(
             ProjectEditRequest(
                 expected=observation.editing.version,
                 operations=(
@@ -502,6 +507,7 @@ def test_semantic_trim_snap_stale_revision_rejects_without_mutation(
                 name="Competing edit",
             )
         )
+        assert competing.status.value == "committed"
         timeline.release_drag_pointer()
         qt_application.processEvents()
         after = session.observe()
@@ -604,7 +610,7 @@ def test_semantic_trim_snap_undo_redo_save_reopen(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    from movix.core import target_project_from_v04_bytes
+    from movix.core._project_codec import project_from_bytes
     from movix.ui.qt import WorkspaceWindow
 
     path = _video_project_file(tmp_path / "round-trip.movix")
@@ -652,11 +658,11 @@ def test_semantic_trim_snap_undo_redo_save_reopen(
             _flavor(),
             str(path.resolve()).replace("\\", "/"),
         )
-        reopened = target_project_from_v04_bytes(
+        reopened = project_from_bytes(
             path.read_bytes(),
             source_context=context,
         )
-        assert reopened.timeline.get_item("clip-v1").timeline_range == (
+        assert reopened.timeline.get_clip("clip-v1").timeline_range == (
             TimeRange(Time.seconds(1), _MARKER_TIME - Time.seconds(1))
         )
     finally:

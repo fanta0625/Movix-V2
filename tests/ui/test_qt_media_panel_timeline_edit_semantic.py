@@ -48,6 +48,7 @@ def _project_with_clip(
         probe_local_media,
     )
     from tests.core.support import make_empty_project
+    from tests.ui.support.composite import video_clip
 
     copied = tmp_path / media_name
     shutil.copy2((MEDIA_ROOT / media_name).resolve(), copied)
@@ -86,14 +87,16 @@ def _project_with_clip(
         if isinstance(value, VideoStream) and value.binding is not None
     )
     editor = project.edit_timeline(project.timeline.id)
-    track = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    editor.insert_media_clip(
-        clip_id="clip-1",
-        track_id=track.id,
-        asset_id="asset-1",
-        stream_id=stream.id,
-        at=Time.seconds(1),
-        source_range=TimeRange(Time.zero(), Time.seconds(10)),
+    editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    editor.insert_clip(
+        "v1",
+        video_clip(
+            "clip-1",
+            "asset-1",
+            stream.id,
+            duration=Time.seconds(10),
+            timeline_start=Time.seconds(1),
+        ),
     )
     path = tmp_path / "panel-move.movix"
     project.save_json(path)

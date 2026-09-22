@@ -28,16 +28,16 @@ class SimplePlanCompilerContractTests(TestCase):
         self.assertEqual(project.id, "project-demo")
         self.assertEqual(project.sequence.timeline_id, "timeline-main")
 
-        timeline = project.get_timeline("timeline-main")
+        timeline = project.timeline
         self.assertEqual(timeline.duration, Time.seconds(4))
         self.assertEqual([track.id for track in timeline.tracks], [
             "track-v1",
             "track-a1",
             "track-s1",
         ])
-        self.assertEqual(timeline.get_item("clip-v1-001").id, "clip-v1-001")
-        self.assertEqual(timeline.get_item("clip-a1-001").id, "clip-a1-001")
-        self.assertEqual(timeline.get_item("subtitle-001").id, "subtitle-001")
+        self.assertEqual(timeline.get_clip("clip-v1-001").id, "clip-v1-001")
+        self.assertEqual(timeline.get_clip("clip-a1-001").id, "clip-a1-001")
+        self.assertEqual(timeline.get_clip("subtitle-001").id, "subtitle-001")
         asset = project.get_asset("asset-camera-a")
         self.assertEqual(
             asset.semantic_media_target.normalized_absolute_path,
@@ -52,7 +52,6 @@ class SimplePlanCompilerContractTests(TestCase):
             video_stream.frame_rate_mode,  # type: ignore[union-attr]
             VideoFrameRateMode.CONSTANT,
         )
-        self.assertEqual(timeline.av_clip_links, ())
 
     def test_rejects_json_float_time_values(self) -> None:
         plan = make_plan()
@@ -98,7 +97,7 @@ class SimplePlanCompilerContractTests(TestCase):
 
     def test_rejects_track_type_mismatch(self) -> None:
         plan = make_plan()
-        plan["timeline"]["items"][0]["track_id"] = "track-a1"
+        plan["timeline"]["items"][0]["track_id"] = "track-s1"
 
         with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
             _compile(plan)

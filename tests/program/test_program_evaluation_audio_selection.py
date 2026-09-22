@@ -35,10 +35,35 @@ def _success(result: object) -> ProgramEvaluationSuccess:
     return result
 
 
+def _program_output(result: ProgramEvaluationSuccess):
+    """Project the Element-contribution output, ignoring container identity."""
+
+    return tuple(
+        (
+            segment.content_kind,
+            (
+                None
+                if segment.video is None
+                else (
+                    segment.video.source,
+                    segment.video.source_range,
+                    segment.video.conform,
+                )
+            ),
+            tuple(
+                (contribution.source, contribution.source_range)
+                for contribution in segment.audio_contributions
+            ),
+            segment.timeline_range,
+        )
+        for segment in result.semantics.segments
+    )
+
+
 def test_audio_only_program_is_success_with_one_exact_audio_contribution() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="audio-stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",
@@ -73,8 +98,8 @@ def test_multiple_audio_tracks_preserve_timeline_order_and_require_one_mix() -> 
     project = make_project()
     add_asset(project, asset_id="first", audio_id="first-stream")
     add_asset(project, asset_id="second", audio_id="second-stream")
-    add_track(project, "a-first", TrackKind.AUDIO)
-    add_track(project, "a-second", TrackKind.AUDIO)
+    add_track(project, "a-first", TrackKind.MEDIA)
+    add_track(project, "a-second", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a-first",
@@ -114,7 +139,7 @@ def test_multiple_audio_tracks_preserve_timeline_order_and_require_one_mix() -> 
 def test_audio_boundaries_partition_and_merge_each_contribution_independently() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",
@@ -152,8 +177,8 @@ def test_audio_boundaries_partition_and_merge_each_contribution_independently() 
 def test_linked_and_independently_placed_audio_have_equal_program_semantics() -> None:
     linked = make_project()
     add_asset(linked, asset_id="camera", video_id="video", audio_id="audio")
-    add_track(linked, "v1", TrackKind.VIDEO)
-    add_track(linked, "a1", TrackKind.AUDIO)
+    add_track(linked, "v1", TrackKind.MEDIA)
+    add_track(linked, "a1", TrackKind.MEDIA)
     insert_linked_av(
         linked,
         video_track_id="v1",
@@ -170,8 +195,8 @@ def test_linked_and_independently_placed_audio_have_equal_program_semantics() ->
 
     independent = make_project()
     add_asset(independent, asset_id="camera", video_id="video", audio_id="audio")
-    add_track(independent, "v1", TrackKind.VIDEO)
-    add_track(independent, "a1", TrackKind.AUDIO)
+    add_track(independent, "v1", TrackKind.MEDIA)
+    add_track(independent, "a1", TrackKind.MEDIA)
     insert_video(
         independent,
         track_id="v1",
@@ -200,7 +225,10 @@ def test_linked_and_independently_placed_audio_have_equal_program_semantics() ->
             correlation=make_correlation(independent),
         )
     )
-    assert linked_result.semantics == independent_result.semantics
+    # The composite single-card model puts both Elements on one Media Track, so
+    # the two placements differ in Track/Clip/Element identity by design. Their
+    # *program output* (per-segment video/audio source mapping) must still match.
+    assert _program_output(linked_result) == _program_output(independent_result)
     assert linked_result.source_dependencies == independent_result.source_dependencies
     assert linked_result.capability_requirements == independent_result.capability_requirements
 
@@ -208,7 +236,7 @@ def test_linked_and_independently_placed_audio_have_equal_program_semantics() ->
 def test_audio_only_instant_is_content_and_zero_contribution_is_gap() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",

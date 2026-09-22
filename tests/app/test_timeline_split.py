@@ -41,21 +41,30 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core import Project
+from movix.core._project_codec import project_to_bytes
 from movix.editing import (
     ProjectEditRequest,
     ProjectEditStatus,
-    SetTrackLockEdit,
 )
+from movix.editing._edits import (
+    SetTrackLockEdit as SetTrackLockEdit,
+)
+from tests.core.support import insert_media_clip
 
 
-def _open_project(router: WorkspaceCommandRouter, project: Project, path: Path) -> None:
+def _open_project(
+    router: WorkspaceCommandRouter, project: Project, path: Path
+) -> None:
     context = ProjectDocumentContext(
         MediaPathFlavor.WINDOWS,
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(
+        project_to_bytes(project, target_context=context)
+    )
     before = router.snapshot()
     initial = router.dispatch(
         WorkspaceCommandInvocation(
@@ -108,29 +117,45 @@ def _make_project(name: str, *, linked: bool = False) -> Project:
         confirmed_stream_ids=("video-0", "audio-0"),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     if linked:
-        editor.insert_linked_av_clips(
-            video_track_id="track-v1",
-            audio_track_id="track-a1",
-            asset_id="asset-1",
-            video_stream_id="video-0",
-            audio_stream_id="audio-0",
-            at=Time.seconds(1),
-            asset_source_range=TimeRange(Time.seconds(2), Time.seconds(4)),
-            video_clip_id="clip-v1",
-            audio_clip_id="clip-a1",
-            link_id="link-1",
+        asset_range = TimeRange(Time.seconds(2), Time.seconds(4))
+        local_range = TimeRange(Time.zero(), Time.seconds(4))
+        video = VideoElement(
+            "clip-v1-element-v",
+            "asset-1",
+            "video-0",
+            asset_range,
+            local_range,
+        )
+        audio = AudioElement(
+            "clip-v1-element-a",
+            "asset-1",
+            "audio-0",
+            asset_range,
+            local_range,
+        )
+        editor.insert_clip(
+            "track-v1",
+            Clip(
+                "clip-v1",
+                "clip-v1",
+                TimeRange(Time.seconds(1), Time.seconds(4)),
+                (video, audio),
+                primary_element_id=video.id,
+            ),
         )
     else:
-        editor.insert_media_clip(
+        insert_media_clip(
+            editor,
+            project,
             track_id="track-v1",
+            clip_id="clip-v1",
             asset_id="asset-1",
             stream_id="video-0",
             at=Time.seconds(1),
             source_range=TimeRange(Time.seconds(2), Time.seconds(4)),
-            clip_id="clip-v1",
         )
     return project
 
@@ -217,16 +242,20 @@ def test_split_dispatch_commits_one_transaction_and_keeps_left_identity(
     assert result.project_edit_result.status is ProjectEditStatus.COMMITTED
     after = session.observe()
     timeline = after.project.timeline
-    left = timeline.get_item("clip-v1")
+    left = timeline.get_clip("clip-v1")
     right = next(
         item
         for item in timeline.get_track("track-v1").items
         if item.id != "clip-v1"
     )
     assert left.timeline_range == TimeRange(Time.seconds(1), Time.seconds(2))
-    assert left.source_range == TimeRange(Time.seconds(2), Time.seconds(2))
+    assert left.video_elements[0].source_range == TimeRange(
+        Time.seconds(2), Time.seconds(2)
+    )
     assert right.timeline_range == TimeRange(Time.seconds(3), Time.seconds(2))
-    assert right.source_range == TimeRange(Time.seconds(4), Time.seconds(2))
+    assert right.video_elements[0].source_range == TimeRange(
+        Time.seconds(4), Time.seconds(2)
+    )
     assert after.editing.history.entry_count == 1
     assert after.editing.history.cursor == 1
     assert after.state.project_revision == before.state.project_revision + 1
@@ -262,7 +291,7 @@ def test_split_playhead_rounds_to_the_nearest_edit_frame(tmp_path: Path) -> None
         if item.id != "clip-v1"
     )
     assert right.timeline_range.start == Time(26, 25)
-    assert right.source_range.start == Time(51, 25)
+    assert right.video_elements[0].source_range.start == Time(51, 25)
     assert session.observe().editing.history.entry_count == 1
 
 
@@ -331,20 +360,18 @@ def test_split_linked_pair_once_keeps_both_sides_linked(tmp_path: Path) -> None:
     assert result.status is CommandResultStatus.EXECUTED
     session = _session(workspace, invocation.target)
     timeline = session.observe().project.timeline
-    assert len(timeline.av_clip_links) == 2
-    left_link = timeline.find_av_clip_link_for_clip("clip-v1")
-    assert left_link is not None and left_link.id == "link-1"
+    left = timeline.get_clip("clip-v1")
+    assert len(left.video_elements) == 1 and len(left.audio_elements) == 1
     right_video = next(
         item
         for item in timeline.get_track("track-v1").items
         if item.id != "clip-v1"
     )
-    right_link = timeline.find_av_clip_link_for_clip(right_video.id)
-    assert right_link is not None and right_link.id != left_link.id
-    assert timeline.get_item(right_link.audio_clip_id).timeline_range == (
-        right_video.timeline_range
+    assert len(right_video.video_elements) == 1
+    assert len(right_video.audio_elements) == 1
+    assert right_video.timeline_range == TimeRange(
+        Time.seconds(3), Time.seconds(2)
     )
-    assert right_video.timeline_range == TimeRange(Time.seconds(3), Time.seconds(2))
     assert session.observe().editing.history.entry_count == 1
     # Both composite cards are selected; the original left pair stays primary.
     refreshed_target = router.snapshot().current_target
@@ -356,7 +383,7 @@ def test_split_linked_pair_once_keeps_both_sides_linked(tmp_path: Path) -> None:
     assert selection.primary_clip_id == "clip-v1"
     assert selection.selected_clip_ids == (
         "clip-v1",
-        right_link.video_clip_id,
+        right_video.id,
     )
 
 
@@ -376,7 +403,7 @@ def test_split_rejects_locked_target_and_companion_atomically(
     locked = session.editing.execute(
         ProjectEditRequest(
             expected=session.editing.observe().version,
-            operations=(SetTrackLockEdit("track-a1", True),),
+            operations=(SetTrackLockEdit("track-v1", True),),
             name="Lock companion",
         )
     )
@@ -398,10 +425,12 @@ def test_split_rejects_locked_target_and_companion_atomically(
     after = session.observe()
     assert after.editing.history.entry_count == before.editing.history.entry_count
     assert after.state.project_revision == before.state.project_revision
-    assert after.project.timeline.get_item("clip-v1").timeline_range == (
+    assert after.project.timeline.get_clip("clip-v1").timeline_range == (
         TimeRange(Time.seconds(1), Time.seconds(4))
     )
-    assert len(after.project.timeline.av_clip_links) == 1
+    locked_clip = after.project.timeline.get_clip("clip-v1")
+    assert len(locked_clip.video_elements) == 1
+    assert len(locked_clip.audio_elements) == 1
 
 
 def test_split_stale_target_is_zero_effect(tmp_path: Path) -> None:
@@ -451,7 +480,8 @@ def test_split_undo_redo_and_save_reopen_round_trip(tmp_path: Path) -> None:
         for item in timeline.get_track("track-v1").items
         if item.id != "clip-v1"
     )
-    right_link_id = timeline.find_av_clip_link_for_clip(right_video.id).id
+    assert len(right_video.video_elements) == 1
+    assert len(right_video.audio_elements) == 1
 
     undo = router.dispatch(
         WorkspaceCommandInvocation(
@@ -462,7 +492,9 @@ def test_split_undo_redo_and_save_reopen_round_trip(tmp_path: Path) -> None:
         )
     )
     assert undo.status is CommandResultStatus.EXECUTED
-    assert len(session.observe().project.timeline.av_clip_links) == 1
+    undone_clip = session.observe().project.timeline.get_clip("clip-v1")
+    assert len(undone_clip.video_elements) == 1
+    assert len(undone_clip.audio_elements) == 1
 
     redo = router.dispatch(
         WorkspaceCommandInvocation(
@@ -473,7 +505,7 @@ def test_split_undo_redo_and_save_reopen_round_trip(tmp_path: Path) -> None:
         )
     )
     assert redo.status is CommandResultStatus.EXECUTED
-    assert session.observe().project.timeline.get_item(right_video.id).timeline_range == (
+    assert session.observe().project.timeline.get_clip(right_video.id).timeline_range == (
         TimeRange(Time.seconds(3), Time.seconds(2))
     )
 
@@ -510,11 +542,10 @@ def test_split_undo_redo_and_save_reopen_round_trip(tmp_path: Path) -> None:
         session_id=reopened_tab.session_id,
     )
     reopened_timeline = reopened.observe().project.timeline
-    assert reopened_timeline.get_item("clip-v1").timeline_range == (
+    assert reopened_timeline.get_clip("clip-v1").timeline_range == (
         TimeRange(Time.seconds(1), Time.seconds(2))
     )
-    assert reopened_timeline.get_item(right_video.id).timeline_range == (
+    assert reopened_timeline.get_clip(right_video.id).timeline_range == (
         TimeRange(Time.seconds(3), Time.seconds(2))
     )
-    assert reopened_timeline.get_av_clip_link(right_link_id) is not None
     assert reopened.observe().state.is_dirty is False

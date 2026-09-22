@@ -20,6 +20,7 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.app.placement import placement_audio_selection
 from movix.app.playback import (
     PlaybackError,
     PlaybackStatus,
@@ -155,8 +156,8 @@ class PatchTrackOption:
             raise TypeError("track_id must be a non-empty string")
         if not isinstance(self.name, str):
             raise TypeError("name must be a string")
-        if self.kind not in ("video", "audio"):
-            raise ValueError("kind must be video or audio")
+        if self.kind not in ("video", "audio", "media"):
+            raise ValueError("kind must be video, audio or media")
         if not isinstance(self.locked, bool):
             raise TypeError("locked must be a bool")
         if isinstance(self.ordinal, bool) or not isinstance(self.ordinal, int):
@@ -204,6 +205,8 @@ class SourcePatchProjection:
     audio_stream_id: str | None = None
     video_stream_options: tuple[PatchStreamOption, ...] = ()
     audio_stream_options: tuple[PatchStreamOption, ...] = ()
+    audio_selected_stream_ids: tuple[str, ...] = ()
+    audio_viewed_stream_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.asset_id is not None and not isinstance(self.asset_id, str):
@@ -216,10 +219,22 @@ class SourcePatchProjection:
             "audio_target_track_id",
             "video_stream_id",
             "audio_stream_id",
+            "audio_viewed_stream_id",
         ):
             value = getattr(self, name)
             if value is not None and not isinstance(value, str):
                 raise TypeError(f"{name} must be a str or None")
+        if not isinstance(self.audio_selected_stream_ids, tuple):
+            raise TypeError("audio_selected_stream_ids must be a tuple")
+        for stream_id in self.audio_selected_stream_ids:
+            if not isinstance(stream_id, str) or not stream_id:
+                raise TypeError(
+                    "audio_selected_stream_ids must contain non-empty strings"
+                )
+        if len(set(self.audio_selected_stream_ids)) != len(
+            self.audio_selected_stream_ids
+        ):
+            raise ValueError("audio_selected_stream_ids must not repeat a stream")
         if not isinstance(self.track_options, tuple):
             raise TypeError("track_options must be a tuple")
         if any(not isinstance(item, PatchTrackOption) for item in self.track_options):
@@ -265,6 +280,19 @@ class SourcePatchProjection:
             return self.audio_stream_options
         raise ValueError("component must be video or audio")
 
+    def selected_stream_ids_for(self, component: str) -> tuple[str, ...]:
+        """The ordered streams that participate in a placement (Q1-A).
+
+        Video stays single; Audio is the ordered multi-selection projected in
+        the Asset's stable candidate order, never in click order.
+        """
+
+        if component == "video":
+            return () if self.video_stream_id is None else (self.video_stream_id,)
+        if component == "audio":
+            return self.audio_selected_stream_ids
+        raise ValueError("component must be video or audio")
+
     def enabled_for(self, component: str) -> bool:
         if component == "video":
             return self.video_patch_enabled
@@ -293,6 +321,7 @@ class SourceMonitorAdapter(QObject):
     projection_changed = Signal(object)
     frame_ready = Signal(object)
     error_occurred = Signal(object)
+    viewed_stream_changed = Signal(str)
 
     def __init__(
         self,
@@ -738,10 +767,73 @@ class SourceMonitorAdapter(QObject):
             resolved,
             stream_id,
         )
+        if resolved is PatchComponent.AUDIO and stream_id is not None:
+            # Q1-A: the selector's current stream is the viewed/edited stream;
+            # the ordered placement selection stays untouched.
+            self._target_patch_session.set_viewed_audio_stream(
+                availability.asset_id, stream_id
+            )
         # Re-synchronize the availability context so range evaluations and views reflect
         # the newly selected stream immediately (TE-REQ-021A, TE-REQ-047).
         availability = availability.with_selected_stream(resolved, stream_id)
         self._patch_context = (availability, tracks)
+        return self._publish_projection()
+
+    def set_viewed_audio_stream(
+        self, stream_id: str
+    ) -> SourceMonitorProjection:
+        """Change only the viewed/edited audio stream (Q1-A).
+
+        Distinct from :meth:`set_audio_stream_selected` (placement selection) and
+        from :meth:`set_patch_stream` (the legacy single-select patch stream):
+        a view action never changes the default stream the placement selection
+        depends on, and never changes the ordered selection.
+        """
+
+        if not isinstance(stream_id, str) or not stream_id:
+            raise TypeError("stream_id must be a non-empty string")
+        if self._patch_context is None or self._patch_context[0].asset_id is None:
+            return self._publish_projection()
+        availability, _ = self._patch_context
+        self._target_patch_session.set_viewed_audio_stream(
+            availability.asset_id, stream_id
+        )
+        result = self._publish_projection()
+        # Let the runtime retarget the existing coordinator/range owner so the
+        # viewed stream is the actual Source edit target (playback/positioning
+        # and In/Out). The placement selection is untouched.
+        self.viewed_stream_changed.emit(stream_id)
+        return result
+
+    def set_audio_stream_selected(
+        self, stream_id: str, selected: bool
+    ) -> SourceMonitorProjection:
+        """Add/remove one audio stream in the Q1-A ordered placement selection.
+
+        The selection lives in the single ``TargetPatchSession`` owner; this only
+        forwards the user's check state. The viewed/edited stream is a separate
+        state and is never touched here.
+        """
+
+        if not isinstance(selected, bool):
+            raise TypeError("selected must be a bool")
+        if not isinstance(stream_id, str) or not stream_id:
+            raise TypeError("stream_id must be a non-empty string")
+        if self._patch_context is None or self._patch_context[0].asset_id is None:
+            return self._publish_projection()
+        availability, _ = self._patch_context
+        current = placement_audio_selection(
+            self._target_patch_session, availability.asset_id, availability
+        )
+        updated = list(current.selected_stream_ids)
+        if selected:
+            if stream_id not in updated:
+                updated.append(stream_id)
+        elif stream_id in updated:
+            updated.remove(stream_id)
+        self._target_patch_session.set_audio_selection(
+            availability.asset_id, updated
+        )
         return self._publish_projection()
 
     def set_patch_target(
@@ -786,6 +878,25 @@ class SourceMonitorAdapter(QObject):
             availability = availability.with_source_range(active_source_range)
             self._patch_context = (availability, tracks)
 
+        # Q1-A: the ordered placement selection is the authority for the audio
+        # component's resolved stream. Reflect its first (stable-order) stream
+        # into the evaluation context so ambiguity is resolved by the user's
+        # explicit choice, not only by the legacy scalar patch stream.
+        audio_selected_stream_ids, audio_viewed_stream_id = (
+            _projected_audio_selection(self._target_patch_session, availability)
+        )
+        if audio_selected_stream_ids:
+            audio_component = availability.component_for(PatchComponent.AUDIO)
+            if (
+                audio_component is not None
+                and audio_component.selected_stream_id
+                != audio_selected_stream_ids[0]
+            ):
+                availability = availability.with_selected_stream(
+                    PatchComponent.AUDIO, audio_selected_stream_ids[0]
+                )
+                self._patch_context = (availability, tracks)
+
         evaluation = self._target_patch_session.evaluate(
             availability,
             tracks=tracks,
@@ -797,6 +908,8 @@ class SourceMonitorAdapter(QObject):
             availability=availability,
             tracks=tracks,
             targets=self._target_patch_session.targets,
+            audio_selected_stream_ids=audio_selected_stream_ids,
+            audio_viewed_stream_id=audio_viewed_stream_id,
         )
 
     def pump(self) -> SourceMonitorProjection:
@@ -998,11 +1111,34 @@ def _patch_component(component: str) -> PatchComponent:
 
 
 def _track_kind(kind: str) -> TrackKind:
-    if kind == "video":
-        return TrackKind.VIDEO
-    if kind == "audio":
-        return TrackKind.AUDIO
-    raise ValueError("kind must be 'video' or 'audio'")
+    if kind in ("video", "audio", "media"):
+        return TrackKind.MEDIA
+    raise ValueError("kind must be 'video', 'audio' or 'media'")
+
+
+def _projected_audio_selection(
+    session: TargetPatchSession,
+    availability: SourceAvailability,
+) -> tuple[tuple[str, ...], str | None]:
+    """Project the Q1-A audio selection in stable candidate order (Q1-A).
+
+    Read-only: the session owns the state. Projection only filters, so the
+    control can render the selection; placement still validates the whole
+    request through ``validate_audio_request``.
+    """
+
+    selection = placement_audio_selection(
+        session, availability.asset_id, availability
+    )
+    if not selection.audio_patch_enabled:
+        return (), selection.viewed_stream_id
+    component = availability.component_for(PatchComponent.AUDIO)
+    candidates = component.stream_ids if component is not None else ()
+    selected = set(selection.selected_stream_ids)
+    return (
+        tuple(stream_id for stream_id in candidates if stream_id in selected),
+        selection.viewed_stream_id,
+    )
 
 
 def _patch_projection_from_evaluation(
@@ -1011,12 +1147,18 @@ def _patch_projection_from_evaluation(
     availability: SourceAvailability,
     tracks: tuple[TargetTrackView, ...],
     targets: TrackTargetState,
+    audio_selected_stream_ids: tuple[str, ...] = (),
+    audio_viewed_stream_id: str | None = None,
 ) -> SourcePatchProjection:
     options = tuple(
         PatchTrackOption(
             track_id=item.track_id,
             name=item.name or item.track_id,
-            kind="video" if item.kind is TrackKind.VIDEO else "audio",
+            kind=(
+                "media"
+                if item.kind is TrackKind.MEDIA
+                else "subtitle"
+            ),
             locked=item.locked,
             ordinal=item.ordinal,
             is_target=targets.is_target(item.track_id),
@@ -1071,6 +1213,8 @@ def _patch_projection_from_evaluation(
         audio_stream_id=audio_stream_id,
         video_stream_options=video_stream_options,
         audio_stream_options=audio_stream_options,
+        audio_selected_stream_ids=audio_selected_stream_ids,
+        audio_viewed_stream_id=audio_viewed_stream_id,
     )
 
 

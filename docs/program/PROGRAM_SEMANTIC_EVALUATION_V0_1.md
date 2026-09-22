@@ -1502,3 +1502,66 @@ class ProgramInstantSemantics:
 | `PSE-010`、`PSE-011`、`PSE-012` | top-visible规则只选择video；独立audio contribution不因video overlay被压制或恢复 |
 
 runner必须继续逐值比较tuple顺序、exact rational、dependency、capability、issues与correlation；任何`audio` singular字段、silence DTO/reason、Program `link_id`、linked-video字段或audio-only/independent-audio unsupported oracle均为非法旧路线。
+
+## 27. 复合 Clip / Element 的节目语义（`OPEN-087`，技术契约已收口）
+
+本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md) 的复合 Clip 模型收口为 Program 语义。状态：**已实现并接线**（内建 Element 级贡献算法）。本节取代 §8、§9、§26 中按 “linked original audio” 解释贡献的部分：贡献由 Element 产生，不再由 link 推导。
+
+### 27.1 贡献来源
+
+- 视频贡献只来自 `kind="video"` Element；音频贡献只来自 `kind="audio"` Element；字幕 Element 在第一版不产生任何 Program 贡献（§15.3 延期）。
+- `ProgramVideoSpan` 与 `ProgramAudioSpan` 增加必填 `element_id`，与 `clip_id`、`track_id` 一起构成贡献 identity。`clip_id` 仍是容器 identity，只用于定位 Clip 与持久引用；不得用 `clip_id` 替代 `element_id` 做 capability、dependency、缓存或诊断的 key。
+- 音频 Element 的 `muted=true` 使其不产生贡献；该过滤与 `Track.muted`、`Track.soloed` 过滤独立叠加，结果只影响贡献集合，不改变内容 EOS、视频贡献或任何持久字段。
+- 一个 Clip 中若有多个音频 Element，它们各自产生贡献并全部进入共享 `movix.media` mixer；不再有 “linked original audio / canonical silence” 的推导分支。
+
+### 27.2 视觉层序
+
+- 同一 Timeline instant 的视觉候选按 `(track 在 `timeline.tracks` 中的索引升序, Element 在 Clip `elements[]` 中的索引升序)` 排列；最高层（`visible`）是该顺序的最后一项。这与现有 `ResolvedVideoContent.visible = layers[-1]` 的约定一致，只是把选择粒度从 “每条 Track 一个 Clip” 细化为 “每个视频 Element”。
+- 第一版仍是 hard-cut top-visible：没有任何 alpha 合成、混合模式或 transform 叠加。多个视频 Element 同时有效时只有最高层进入 Program 画面，其余仍然是合法容器内容但不产生画面。
+- **多视频不在支持范围**：首版每个 Clip 至多一个视频 Element（[Core §15.11 P1 = A](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)），因此“多个视频 Element 同时有效”的层序计算不可能出现在合法输入中，Program 也不依赖它。已复核的反例是：`[V1, V2, V3]` 部分拆出 V2 到源轨正下方新轨后层序变为 `[V1,V3,V2]`、`visible` 由 V3 变 V2；因 A 使该输入非法，**“全部分离多视频必然保持画面”是无效推论，不得作为首版承诺、验收预期或等价性证据**。合法输入下的等价性只用“每 Clip 至多一个视频”证明：分离只把该唯一视频在源轨与其紧邻新轨之间移动，不改变它相对于其它轨的顺序，“是否存在更靠后的视频贡献”逐时刻不变。若未来重新提案多视频，必须在 Accepted owner 中先解决层序归属。
+- `primary_element_id` 不参与层序计算，也不让其它视频 Element 停止参与节目输出；它只服务默认呈现与名称来源（`TE-REQ-141`）。
+- Core `resolve_video_at` 与 `resolve_clip_video_sample` 的查找必须从 `TrackKind.VIDEO` 改为 `TrackKind.MEDIA` 并遍历 Clip 内的视频 Element；`ResolvedVideoLayer` 增加 `element_id`。filmstrip/resolver 的逐值一致性测试继续作为同一 oracle。
+
+### 27.3 音频混合与 Track 控制等价
+
+- `Track.muted`/`Track.soloed` 对 `MEDIA` Track 的语义是过滤该轨音频 Element 的贡献；对视频贡献与字幕无影响。`SUBTITLE` Track 的这两个值必须为 `false`（Core/JSON 已拒绝 `true`）。
+- solo 语义保持现状：任一 Track `soloed=true` 时，只有 `soloed=true` 的轨音频 Element 产生贡献；`muted=true` 的 Track 即使 soloed 也不产生贡献；Clip/Element 级 `muted` 在 solo 轨内仍生效。
+- **Detach 输出等价规则（按目标 TrackKind）**：Media 承接轨必须继承源 Media 轨的 `muted` 与 `soloed`，使分离前/后同一 Audio Element 的可听性与是否参与 solo 集合逐值不变。Subtitle 承接轨必须取 `muted=false`、`soloed=false`（Subtitle Track 的唯一合法值）；由于它按构造只含 Subtitle Element、不产生音频贡献，强制 `false` 不改变任何输出。两类都取 `locked=false` 并沿用源轨 `sync_locked`。该继承是 Core 放置契约的输入（见 [Workspace Lifecycle §29](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)），不得用“新建默认值”代替。
+- 验证必须覆盖：从 `muted`、`soloed`、`muted+soloed` 三种 Media 轨拆出字幕，以及剩余容器变为 Subtitle-only 时，Track 合法性与其它轨音频贡献、全局 solo 行为均与分离前一致。
+- 分离不改变任何 Element 的 `conform`、`source_range`、`clip_range` 或 `muted`，因此同一 Element 在分离前/后产生的 `ProgramAudioSpan`（除 `track_id`/`clip_id`）必须逐值相同；该等值性是 `TE-SC-060` 的自动 oracle。
+
+### 27.4 字幕能力边界
+
+保存/编辑支持与播放/导出支持是两个不同的声明，不得混用：
+
+- **已支持（保存/编辑）**：字幕 Element 能被 Core 构造与校验、写入/读回 JSON、整体移动、Trim/Split/Detach 与 Undo/Redo 逐值恢复；它在其 `clip_range` 内有效，之外无内容。
+- **未支持（播放/导出）**：第一版没有任何字幕渲染、合成或导出 consumer，`movix.program` 不产出字幕贡献。因此 `movix.program` 在当前代码中的实际行为必须保留：Timeline 中存在 `TextClip`（切换后为 Subtitle Element）时产生 `ProgramUnsupportedCode.TEXT_CLIP`，整个 Program 求值为 **unsupported**，Preview/Export 在启动前以该 capability 阻塞并给出诚实反馈。
+- **禁止**：“Program 求值成功但静默丢弃字幕”不是字幕支持，也不是输出等价证明。不得因为它让“其它部分继续导出”而把它当作完整导出成功；不得把未渲染的字幕计入导出内容，也不得静默降级为“无字幕导出”。
+- **Detach 前后等价性的边界**：含字幕 Element 的 Project 在分离前后都处于同一 unsupported 状态（同 `TEXT_CLIP` issue 集合，只换 Track/Clip/Element 归属），因此“输出等价”只能表述为**同 unsupported 状态**，不得表述为画面/声音/字幕出现时刻的等价。真正的声音/画面等价只在不含字幕 Element 的 Clip 上验证。
+- 重开条件：出现真实字幕渲染/导出 consumer 与对应 Product 场景，且该 consumer 被接入同一 Program/preflight 路径。
+
+### 27.5 preflight、Preview 与 Export
+
+- 三者继续消费同一 `movix.program` 语义与同一 `movix.preflight` capability 需求；不得各自重新解释 Element、层序或 mute/solo。
+- capability/dependency key 从 `clip_id` 迁移到 `(track_id, clip_id, element_id)`；同一 Clip 的多个媒体 Element 各自产生自己的 source dependency 与 capability requirement。
+- 分离前后 `ProgramEvaluationSuccess` 的视频可见层 source、音频贡献集合与出现时刻必须逐值等价（除 identity 的 Track/Clip 归属），这是 Preview/Export 的等价门。
+
+### 27.6 反向检查
+
+- Program 语义不读取 `av_clip_links`、`AVClipLink` 或任何 link 派生字段。
+- 贡献 identity 与 capability key：每个视频 Element 最多一个，而音频 Element 可多个且每个都必须参与混音。
+- Detach 前后同一无字幕 Element 的节目出现时刻、源时间映射与可听性不变；含字幕 Element 的 Project 在 Detach 前后同为 unsupported。
+- 含字幕 Element 的 Project 在 Preview/Export 启动前以 `TEXT_CLIP` capability 阻塞，不出现“成功但无字幕”的导出结果。
+- 多视频 Element 的 Project 在 Core/reader 层就已非法，因此 Program 无需为其定义层序结果，也不得用“层序规则存在”暗示它被支持。
+
+### 27.7 最终 Element 级算法（已实现并有聚焦测试，尚未接入 evaluator）
+
+`movix.program._element_evaluation` 已实现最终算法，插入点与本 Contract 的既有函数一一对应：`collect_boundaries`（admission 边界，额外包含每个 Element 的绝对起止，以覆盖延迟/短元素/内部 gap）、`select_visible_video`（层序 `(track index, element index)` 升序、后者可见；只在该视频 Element 自身有效区间内贡献）、`video_contribution`、`select_audio_contributions`（每个 Audio Element 一个贡献，元素 `muted` × 轨 `muted`/`soloed` 叠加）、`merge_video_contributions`/`merge_audio_contributions`/`merge_contributions`（只合并同一 Element 且相接者，**不同 Element 绝不合并**）、`subtitle_unsupported_targets`（任何 Subtitle Element 保持 `TEXT_CLIP` unsupported）、`presentation_source_range`（`presentation_offset` 的唯一应用点，且只加一次）。
+
+坐标口径按 [Core §15.5](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)：`Element.source_range` 是**流内**坐标，`clip_range` 是容器内局部偏移，绝对节目区间 = `clip.timeline_range.start + clip_range.start/end`。聚焦测试 `tests/program/test_element_evaluation.py` 以手算期望固定该口径（同一 Asset：video offset 1 / a1 offset 2 / a2 offset 2.5，容器 `[100,104)`，a2 局部 `[0.5,3.0)`、流内 `[1,3.5)`），并覆盖子区间映射、半开边界、视频内部空白与层序、mute/solo、合并不丢 Element 身份、Detach 保持 Element ID 与媒体映射、字幕 unsupported。
+
+**尚未接线**：`ProgramVideoSpan`/`ProgramAudioSpan` 仍是 `(track_id, clip_id)`，本模块尚未被 evaluator 调用；`element_id` 必填与 `§20` 语言无关向量格式、向量夹具、字段集合断言、preflight/Preview/Export/媒体请求消费者属于**原子接线批**，同批删除旧 Clip 级选择路径。**本模块是 Program 侧算法证据，不是产品接线或播放/导出证据。**
+
+**分段是必要条件**（2026-09-19 补）：`select_audio_contributions` 要求元素覆盖整个查询区间，因此最终 evaluator **必须**先用 `collect_boundaries` 分段、再逐段调用贡献选择（`segment_element_program` 即该形状）；直接拿整个容器区间查询会漏掉延迟/短元素。`video_contribution` 同样只能消费合法分段，不得跨越元素结束点或层序变化点。分段结果的合并按 **Element 分组**进行（`merge_contributions`）：平坦列表相邻合并在两个元素交错时会漏并，这一点已由聚焦测试捕获并修正。
+
+**视频与音频的合并/排序契约不同**（2026-09-19 补）：视频是**一条可见画面时间序列**，输出必须严格按时间排列，`A → B → A` 遮挡（下层 A 覆盖整个 scope、上层 B 只覆盖中段）必须得到三段，且 A 的两段**不得跨 B 合并**；只有紧邻的同一 Element 段才可合并（`sequence_video_contributions`）。音频是**并行贡献者**，同一 Element 的段可以在分段结果中与其它 Element 交错，因此先按 Program owner 的规范顺序（`timeline.tracks` → `track.items` → `clip.elements`，`element_contributor_order`）排序、再单遍合并相邻同 Element 段（`sequence_audio_contributions`）——**先排序再合并**；按输入扫描顺序合并会让结果依赖调用方的段顺序。最终排序遵循该 owner 顺序，不以“确定性”替代契约。

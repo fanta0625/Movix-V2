@@ -57,7 +57,6 @@ def _make_empty_project(tmp_path: Path, filename: str = "empty_project.movix.jso
         data = json.load(handle)
     for track in data["timeline"]["tracks"]:
         track["items"] = []
-    data["timeline"]["av_clip_links"] = []
     with open(target, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
     return target
@@ -84,6 +83,29 @@ def _activate_source(
     asset_id = media.root.projections[0].asset_id
     media.double_click_asset(asset_id)
     driver.process_events()
+    source = driver.source_monitor()
+    # TE-REQ-052A: several Media Tracks with no main Track is ambiguous, so the
+    # user selects the target explicitly instead of the app guessing one. A
+    # composite placement needs one shared target, so both enabled components
+    # are mapped to the same Media Track.
+    driver.wait_for(
+        lambda: source.patch_enabled("video"),
+        description="video source patch enabled",
+    )
+    if (
+        source.patch_enabled("video")
+        and source.patch_target_track("video") != "v1"
+        and "v1" in source.patch_target_options("video")
+    ):
+        source.select_patch_target("video", "v1")
+        driver.process_events()
+    if (
+        source.patch_enabled("audio")
+        and source.patch_target_track("audio") != "v1"
+        and "v1" in source.patch_target_options("audio")
+    ):
+        source.select_patch_target("audio", "v1")
+        driver.process_events()
     return driver, asset_id
 
 
@@ -261,7 +283,7 @@ def test_three_point_insert_uses_derived_record_in(
 
         session = _session(window)
         project_timeline = session.observe().project.timeline
-        inserted = project_timeline.get_item(timeline.root.selected_clip_id)
+        inserted = project_timeline.get_clip(timeline.root.selected_clip_id)
         assert inserted is not None
         assert inserted.timeline_range.start == record_in
         assert inserted.timeline_range.duration == Time.frames(2, _RATE)
@@ -363,7 +385,7 @@ def test_four_point_overwrite_replaces_explicit_record_range(
 
         session = _session(window)
         project_timeline = session.observe().project.timeline
-        overwritten = project_timeline.get_item(timeline.root.selected_clip_id)
+        overwritten = project_timeline.get_clip(timeline.root.selected_clip_id)
         assert overwritten is not None
         assert overwritten.timeline_range.start == record_in
         assert overwritten.timeline_range.duration == Time.frames(2, _RATE)
@@ -415,7 +437,7 @@ def test_clear_record_range_returns_insert_to_playhead(
             lambda: len(timeline.rendered_card_keys()) == initial_cards + 1,
             description="insert committed at playhead",
         )
-        inserted = _session(window).observe().project.timeline.get_item(
+        inserted = _session(window).observe().project.timeline.get_clip(
             timeline.root.selected_clip_id
         )
         assert inserted is not None

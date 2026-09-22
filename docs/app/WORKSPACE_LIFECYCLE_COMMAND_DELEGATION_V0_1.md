@@ -2416,7 +2416,7 @@ owner-internal `WorkspaceCommandDefinition`固定字段为`command_id`、`scope`
 | `EDIT_SET_TRACK_MUTE = "edit.set_track_mute"` | `CURRENT_TAB` / none / `EXACT_LOCAL` | initial `SetTrackMuteCommandPayload` / resume `FORBIDDEN` | unique Router以B edit version委托exact `TimelineEditCoordinator.set_track_mute()` | 同Rename；只改变Audio Track持久`muted`，非Audio或locked拒绝，不伪造mixer | 同Rename；成功推进一次history/revision/dirty，同值/`NO_OP`零mutation |
 | `EDIT_SET_TRACK_SOLO = "edit.set_track_solo"` | `CURRENT_TAB` / none / `EXACT_LOCAL` | initial `SetTrackSoloCommandPayload` / resume `FORBIDDEN` | unique Router以B edit version委托exact `TimelineEditCoordinator.set_track_solo()` | 同Rename；只改变Audio Track持久`soloed`，非Audio或locked拒绝，Program派生筛除不写回 | 同Rename；成功推进一次history/revision/dirty，同值/`NO_OP`零mutation |
 | `EDIT_SET_CLIP_MUTE = "edit.set_clip_mute"` | focus-local / Timeline / local必须exact | initial `SetClipMuteCommandPayload` / resume `FORBIDDEN` | unique Router以B selection解析精确Audio Clip目标（linked video解析到audio member）并构造`ProjectEditRequest(SetClipMuteEdit...)` | `T+P`；modal/IME/text/drag/focus/selection事实；无Audio目标时`NO_SELECTION`禁用 | A/B + focus/selection/Project version；一次history entry统一设值，`NO_OP`零mutation；C |
-| `EDIT_SET_MAIN_TRACK = "edit.set_main_track"` | `CURRENT_TAB` / none / `EXACT_LOCAL` | initial `SetMainVideoTrackCommandPayload` / resume `FORBIDDEN` | unique Router以B edit version委托exact `TimelineEditCoordinator.set_main_video_track()`，构造一个`ProjectEditRequest(SetMainVideoTrackEdit)` | `T+P`；只改变`Sequence.main_video_track_id`；非Video或缺失Track由Core typed拒绝；同值`NO_OP` | A/B + exact tab/session/runtime/generation/project/command；成功推进一次history/revision/dirty并Save/Reopen保持；不移动/删除/重排Clip或Track |
+| `EDIT_SET_MAIN_TRACK = "edit.set_main_track"` | `CURRENT_TAB` / none / `EXACT_LOCAL` | initial `SetMainMediaTrackCommandPayload` / resume `FORBIDDEN` | unique Router以B edit version委托exact `TimelineEditCoordinator.set_main_media_track()`，构造一个`ProjectEditRequest(SetMainMediaTrackEdit)` | `T+P`；只改变`Sequence.main_media_track_id`；非Media或缺失Track由Core typed拒绝；同值`NO_OP` | A/B + exact tab/session/runtime/generation/project/command；成功推进一次history/revision/dirty并Save/Reopen保持；不移动/删除/重排Clip或Track |
 | `EDIT_APPLY_PROGRAM_SETTINGS = "edit.apply_program_settings"` | `CURRENT_TAB` / none / `EXACT_LOCAL` | initial `ProgramSettings` / resume `FORBIDDEN` | unique Router以B Project edit observation构造且只构造一个`ProjectEditRequest(ReplaceProgramSettingsEdit)`并委托exact `ProjectSession.editing.execute` | `T+P`；PRODUCT；modal/IME及Project lifecycle事实；普通text-field focus不构成竞争shortcut，Qt raw draft不参与command state | A/B + exact tab/session/runtime/generation/project/command；owner返回typed `ProjectEditResult`后C；`NO_OP/REJECTED`零Project/history/dirty mutation |
 | `VIEW_TIMELINE_ZOOM_IN = "view.timeline_zoom_in"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | unique Router -> `CommandShellEffect(APPLY_TIMELINE_VIEWPORT, exact target)`；private adapter proposal never enters the effect | `T` + focus/modal/IME/text/drag gate；normal scale boundary only gives feedback | `EFFECT_REQUIRED + B`；Qt executor resolves the exact origin runtime and refreshes; no Project/history/revision mutation |
 | `VIEW_TIMELINE_ZOOM_OUT = "view.timeline_zoom_out"` | focus-local / Timeline / exact local | initial `None` / resume `FORBIDDEN` | same unique viewport effect path as Zoom In | same Zoom In | same Zoom In |
@@ -3183,7 +3183,7 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 ### 28.4 已记录的 UI 决策
 
 1. **控件位置**：source patch（Video/Audio enable + 显式 target track 映射）与 track target 多选 toggle 共同放在 Source Monitor 的 patch 区域；`source patch` 与 `track target` 使用不同名称、不同控件与不同 accessible name。Timeline 轨头继续唯一拥有 track lock 与 sync lock，不新增第二 target 选择面。
-2. **多选 target 默认/取消**：target 为每类集合，逐个切换加入/移除；取消即再次切换移除。启用 patch 未显式指定 target 时，由 `TargetPatchSession.default_target_for` 统一解析：若该 kind 恰有一个已选 target 且未锁则使用它，否则若工程中恰有一个未锁兼容轨则使用它；存在多个未锁兼容轨或多个选定目标时不得自动猜测第一轨，保持 incomplete 并报 `patch_target_missing`。adapter 严格复用该 app owner 规则，不建立第二套解析逻辑。
+2. **多选 target 默认/取消**：target 为每类集合，逐个切换加入/移除；取消即再次切换移除。启用 patch 未显式指定 target 时，由 `TargetPatchSession.default_target_for` 统一解析：若该 kind 恰有一个已选 target 且未锁则使用它，否则若工程中恰有一个未锁兼容轨则使用它；存在多个未锁兼容轨或多个选定目标时不得自动猜测第一轨，保持 incomplete 并报 `patch_target_missing`。复合 Project（ADR-0008）在此之上有一层明确默认：当前两层都不能唯一确定、且恰有一条未锁的持久主 Media 轨（`Sequence.main_media_track_id`）兼容时，使用该主 Media 轨；主轨身份是用户显式持久化的工程主轨，不是“第一轨”顺序猜测。没有可用主 Media 轨时仍保持 incomplete 并报 `patch_target_missing`；v0.4 Video/Audio 轨的 `is_main` 恒为 false，因此该层不改变旧行为。adapter 严格复用该 app owner 规则，不建立第二套解析逻辑。
 3. **初始与清理**：见 §28.3。
 4. **无唯一共同范围与出入点联动**：无共同范围素材报 `source_range_unavailable`，recovery 为“先在 Source Monitor 设置明确范围”；用户在源监视器标记 Mark In/Out 后，`SourceRange.time_range` 实时注入 `SourceAvailability.source_range` 并作为 `effective_range` 解除该阻塞；执行 Clear Range 后立即恢复提示，禁止第一流、显示顺序、扩展名或 fallback。
 5. **结构化错误与恢复**：`stale_revision`、`source_not_ready`、`component_unavailable`、`stream_ambiguous`、`source_range_unavailable`、`patch_disabled`、`patch_target_missing`、`no_compatible_target`、`target_not_found`、`target_locked`、`drop_target_incompatible`、`target_collision`，每个都带稳定 `message` 与 `recovery` 并通过既有 Qt i18n catalogue 本地化；UI 显示首个 blocker 的 message + recovery，且不产生任何 Project mutation。
@@ -3325,15 +3325,9 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 - **源轨清理（`TE-REQ-124`）**：`movix.editing._build_project_mutation_transaction` 在一次包含 `MoveClipsEdit`（或单项 `MoveClipEdit`）且至少一个 Clip 换轨的请求中，以移动前 `candidate` 与移动后 `working` 对比得出参与源轨按原顺序；只删除移动后为空的源轨，在同 transaction 内用 `RemoveTrackEdit` 语义移除并复用 main-track 身份清除。graph → main_track → structure 的应用顺序保证 Undo 先恢复轨道/身份再恢复 Clip。same-track move、`PlaceClipsEdit`、拒绝/stale/cancel 不触发。
 - **验证**：`tests/app/test_timeline_cross_track_move.py`（单源轨变空删除、仍有 Clip 的源轨保留、main 轨清理身份、多源轨按原顺序、same-track 不清理、Undo/Redo exact restore，以及 free-move candidate：同轨跨邻居、跨轨跨占用区到远端空隙、空目标轨、linked/multi-selection、locked/stale/negative 结构化拒绝）、`tests/app/test_magnetic_cross_track_move.py`（移出主轨 compressed 后变空、compacted final-state candidate）、`tests/ui/test_qt_cross_track_move_semantic.py`（真实 QTest pointer 连续跨邻居到远端空隙、碰撞释放零副作用、跨轨跨占用区、目标空轨精确落点、Escape 取消、空源轨删除与 Undo/Redo、linked/multi-selection/locked/selection 回归）。正式 Windows 物理 console 人工验收见 `test/人工smoke/2026-09-15-main-track-magnetic.md` 与本轮 FAIL 登记，当前标记 `FAIL/待复验`。
 
-### 28.15 已有 Video 轨的伴随音频目标（Accepted，2026-10-01）
+### 28.15 已有 Video 轨的伴随音频目标（Superseded，已删除）
 
-本节实现 [Timeline Requirements §23](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#23-已有-video-轨的伴随音频目标) 的 `TE-REQ-125`–`TE-REQ-128`、`TE-SC-051`–`TE-SC-052`。它取代 §28.10 中“已有 Video 轨落点的 companion 不唯一时一律 `patch_target_missing` 拒绝”的旧规则，不新增第二 drag、placement 或 transaction owner。（§28.16 `OPEN-086` 接受显式持久配对后，本节第 2/3 层的 `AVClipLink` 推导与 `linked_audio_companion_track_ids` 路线将在该能力接线时同批删除；本节的建轨计划、最终 gate、预览一致与失败/stale 边界继续有效。）
-
-- **三层伴随解析（`TE-REQ-125`）**：唯一 owner 仍是 `movix.app.target_patch`。新增会话方法 `TargetPatchSession.video_lane_companion(asset_id, video_track, tracks)` 返回 `VideoLaneCompanion`：优先用户显式声明并启用的 Audio patch target（`patch_target_is_explicit`；缺失/类型不符 → `target_not_found`，locked → `target_locked`）；否则读取该 Video Track 的真实 linked companion 投影 `TargetTrackView.linked_audio_track_ids`，唯一时复用（locked → `target_locked`）；否则 `creates_companion=True`。`linked_audio_track_ids` 由唯一 app 函数 `target_track_views(project)` 从 Core `AVClipLink` 投影（多个 linked Clip 落同一 companion 轨折叠为一，分散在不同轨保留多项），Qt 不再扫描 Clip；同一真实配对投影由 `linked_audio_companion_track_ids(timeline, video_track_id)` 公开给磁性主轨 Move 解析目标伴随轨（见 Timeline Requirements §21.4）。`apply_default_patches` 自动解析的目标仍不算显式声明。已有 Audio Track 落点的 Video companion 继续使用 `default_target_for`，仍报 `patch_target_missing`。
-- **计划、hover 与提交共用**：`resolve_media_drop_plan` 的已有 Video Track 分支消费同一 `video_lane_companion`，`creates_companion` 时分配新 Audio Track identity 并写入 `MediaDropPlan.new_tracks`。`MediaDragIdentity` 改为逐 Video Track 投影 `video_lane_companions: tuple[VideoLaneCompanion, ...]`（全局 `video_lane_blocker` 仍覆盖参与分量/范围类 blocker），`MediaDragIdentity.audio_lane_companion_track_id` 保持不变。`_TimelineQuickAdapter._media_drop_legality` 按当前 hovered Video Track 查表得到 blocker/companion/新建标志，把 `companion_new_track` 投影为 ghost 的 `companionNewTrack` 与新的 i18n “新建音频轨道”提示；ghost 的视频落轨、时间、参与分量与伴随计划与提交同源。
-- **受限建轨与最终 gate（`TE-REQ-126`）**：`TimelineEditCoordinator.place` 与 `insert` 共用 `_new_tracks_gate_allows`。非空 Timeline 只额外接受“直接 Video 在已有、由鼠标解析的 Video Track + 仅新建 Audio companion”这一精确场景（`audio_companion_only`）；`insert` 传 `allow_created_direct=False`，因此磁性 Insert 只能新建 Audio companion。`movix.editing._add_track_placement_prefix` 同批接受 `InsertClipsEdit` 作为复合 placement 的最后一个操作，使 `AddTrackEdit* + InsertClipsEdit` 与 `AddTrackEdit* + PlaceClipsEdit` 一样在同一 `ProjectSession` transaction/一个 history entry 内原子提交。`InsertCommandPayload` 新增 `new_tracks`（Source Monitor 永不设置），`PlaceCommandPayload` 校验继续要求每个新建 Track 是其分量的目标。主轨磁性开启且直接 Video 落在主轨时，`product_shell._resume_media_drop` 不再因存在新建 Audio companion 而退回 `EDIT_PLACE`：它继续走 `EDIT_INSERT` 并把 `new_tracks` 一并提交，保留磁性插入位移语义。
-- **失败、stale 与生命周期（`TE-REQ-127`/`TE-REQ-128`）**：显式目标或唯一伴随轨 locked/collision、视频目标 collision、非法 `new_tracks` payload 整体拒绝且不留残留 Audio Track；admission pending 期间新增轨/revision 变化按既有 correlation 拒绝旧计划；Esc/窗口外松手/切关标签/失焦/revoke/迟到结果零副作用；Undo 一次撤销两 Clip、link 与新建伴随轨，复用的已有伴随轨不删除，Redo/Save-Reopen 保持 identity；新增隐藏 Audio companion 复用既有 reveal 修复，不跳顶、不回零。
-- **验证**：`tests/app/test_media_drop_plan.py`（三层解析、显式目标与 locked/不存在拒绝、分散 companion 建轨、`target_track_views` 链接投影、`audio_companion_only` 正反 gate、router 正反路径）；`tests/ui/test_qt_media_panel_drop_semantic.py`（`TE-SC-051` 已有 linked 副轨复用/跟随 hovered Track 重新解析/多音频轨、`TE-SC-052` companion collision/locked、new companion 的 Undo/Redo/Save-Reopen、pending stale、碰撞无残留轨）；`tests/ui/test_qt_main_track_magnetic_semantic.py` 覆盖磁性主轨 drop 新建 companion 仍插入位移并一次 Undo；`tests/ui/support/semantic.py` 新增 `placement_ghost_new_companion_hint_visible`。正式 Windows 物理 console 人工验收清单见 [2026-09-13-media-panel-drop.md](../../test/人工smoke/2026-09-13-media-panel-drop.md) 的伴随目标增量，当前标记 `FAIL/待复验`。
+本节原定的三层伴随解析（显式 Audio patch target → 目标 Video 轨的 `AVClipLink` 唯一 companion → 新建 Audio companion 轨）已随复合模型 atomic cutover 删除，不再有效。当前规则见 [Timeline Requirements §26](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087)：一个 `MEDIA` Track 承载一个复合 Clip，Clip 内持有 Video 与有序 Audio `Element`；Media Panel 拖放只解析**一条** `MEDIA` 目标轨（悬停轨或一次新建单 `MEDIA` 轨），不再有 companion Track、`VideoLaneCompanion`、`linked_audio_companion_track_ids` 或 `AVClipLink` 推导。`MediaDropPlan` 只携带单一 `track_id`、冻结的 `PlacementRequest` 与可选 `new_tracks`（均为 `MEDIA` 且必须等于请求目标轨）；`MediaDragIdentity` 只投影参与分量、有效范围与一个共享 `drop_blocker`。建轨、最终 gate、预览一致与失败/stale/取消边界仍由 §28.10、§28.13、§28.19 的同一 owner 规则拥有，不新增第二路径。
 
 ### 28.16 显式 V/A 轨道配对（`OPEN-086`，Superseded，未实现）
 
@@ -3351,3 +3345,204 @@ Fit两侧保留`32px` framing inset；空Sequence按`[0, 1s]`处理；Fit Select
 - **失败、stale 与生命周期**：配对命令的 no-op（同值 `set`、无配对端点 `clear`）、locked/stale/越界/kind 不符/Track 不存在/端点重复在 owner gate 结构化拒绝且 Project/history/dirty/revision/selection/playhead 零副作用；切/关标签、Esc、菜单取消、失焦与迟到结果不改投 current tab。配对与解除配对允许作用于 locked 轨（与 Rename/Reorder 同类）；Move 到 locked 配对 companion 仍整体拒绝。
 - **Qt 投影**：envelope 新增每轨 `isPairedWith`（伙伴轨 opaque key/名称/kind）与菜单可用性；QML 不持有 Core Track ID、不按轨序计算配对，不新增第二 Track/pair owner，不新增状态覆盖层。静态文案走既有 Qt i18n。
 - **验证计划（实现时）**：Core 覆盖 `AVTrackPair` 值、规范顺序、不变量、`set`/`clear`/`remove_track` 原子性、round-trip 与 reader 拒绝；editing 覆盖 `SetAVTrackPairEdit`/`ClearAVTrackPairEdit` 单事务、no-op、Undo/Redo/Save-Reopen 与同批 `AddTrack* + SetAVTrackPair* + PlaceClips`；app 覆盖 `target_track_views` 配对投影、`video_lane_companion` 第 2/3 层、`new_track_pairs` gate 与磁性移出/移入 companion 目标；Qt 语义驱动覆盖轨头菜单建立/解除、配对标识、`V1<->A1 → V3<->A3 → V1<->A1` 可逆拖动、未配对目标保持 companion、locked/collision 拒绝与 Undo/Redo。正式 Windows 物理 console 人工验收按 Product `TE-SC-053`–`TE-SC-055` 执行，当前标记 `DEFERRED`；offscreen 通过不代替该证据。
+
+## 29. 复合 Clip / Element 的命令、放置计划与分离菜单（`OPEN-087`，技术契约已收口）
+
+本节把 [Sequence / Program Model §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md) 与 [Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md) 收口为 `movix.app` 的意图解析、放置计划与命令语义。状态：**设计草稿；技术契约收口未成立（2026-09-19 复审）**。多视频 Element 合法性见 [Core §15.11 待决项 P1](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)；字幕能力边界见 [Program §27.4](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)。Rendering/命中/菜单投影见 [Timeline Rendering Architecture §12](../architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)。
+
+### 29.1 单容器放置计划
+
+- 一次用户放置意图（Media Panel 拖放、Source → Timeline Append/Insert/Overwrite、Media Import 后的首次放置）产生**一个** `Clip` 候选，其全部参与分量是该 Clip 的 Element 列表，落在**一条**兼容 Track 上。
+- 目标轨解析规则：显式目标 / 指针所在兼容轨 / 新建轨区域 / 空 Timeline 自动建轨，全部只解析出一条 Track。旧的三层 companion 解析（显式 Audio patch target → 目标 Video 轨的 `AVClipLink` 唯一 companion → 新建 Audio companion 轨）与 `linked_audio_companion_track_ids` 同批删除。
+- 当一次意图同时包含视频与音频分量时，二者必须落在同一 Media Track；若用户显式指定的视频与音频 patch target 不是同一轨、或指针落点与显式分量目标不可证明为同一轨，结构化拒绝并给出既有 blocker，不自动拆分到两条轨、不按序号猜测、不新建第二条轨。
+- 新轨区域（§22）与已有 Clip 拖入空白（§24）仍按现有几何/滚动/ghost 规则，但一次只提交一条新轨；`TE-REQ-115`–`TE-REQ-119`、§24 的“每条新增轨都必须被本次操作使用”继续有效。
+- Element 顺序由放置计划确定且稳定：声明了 primary 分量时该分量排在首位且成为 `primary_element_id`；无声明时按分量角色顺序（视频、音频、字幕）。这不是层序（层序由 Program §27.2 拥有）。
+- `clip_range` 由计划给出：源范围有共同范围时各分量共享 `[0, duration)`；某一分量比其它分量短时该分量使用较短的 `clip_range` 并保留源偏移（例如延迟音频或短字幕），不拉伸、不补帧、不截断其它分量。
+
+### 29.2 source patch / track target
+
+- 第 28 节的 per-tab session `source patch`/`track target` 语义保留，但解析结果从 “视频分量目标轨 + 音频分量目标轨” 收敛为 “本次放置的唯一目标 Track”。
+- 现有“单视频/单音频共同范围默认、多路或无共同范围不猜测、locked/unavailable/stale/ambiguous 结构化阻塞”规则继续沿用；歧义判定改为对唯一目标轨是否可确定。Source patch 未显式指定 target 时继续走 §28.4 的 `TargetPatchSession.default_target_for`：显式 target → 唯一未锁兼容轨 → 唯一未锁主 Media 轨（`Sequence.main_media_track_id`）；三层都不能唯一确定时保持 `patch_target_missing`，不按轨道序号、名称或可见位置猜测。
+- patch/target 仍是 session-only，不进入 Project JSON/history/dirty/revision，切标签保留、关闭重开丢弃。
+
+### 29.3 主轨与首放
+
+- `SetMainVideoTrackEdit`/`EDIT_SET_MAIN_TRACK` 由 `SetMainMediaTrackEdit` 取代，命令语义与轨头 `⋮` 入口不变，目标改为 Media Track；纯音频、图片或字幕优先的工程现在也能拥有主轨（`main_media_track_id` 指向 Media Track）。
+- 空 Timeline 首次拖入仍按现有规则在同一事务内创建所需 Track 并把新建 Media 轨设为主轨；`linked A/V` 首次拖入现在只创建**一条** Media 轨而不是两条，`Undo` 一次恢复零轨零身份。
+- 首个素材是纯音频时，新建轨是 Media 轨并成为主轨；该情形不再被 “无视频轨” 阻塞。删除最后一个 Clip 后仍按 `TE-REQ-017` 清空全部空轨与主轨身份。
+
+### 29.4 分离命令与菜单
+
+- 新命令 `CommandId.EDIT_DETACH`，payload 携带 `(tab/session correlation, target clip_id, element_ids | None)`，经唯一 `WorkspaceCommandRouter` 分发到 `DetachClipElementsEdit`。菜单与命令不直接修改 Project。
+- 菜单可用性由 Qt 从当前投影的 `Clip` element 数量决定：单元素 Clip 不显示分离菜单；多元素 Clip 显示 “分离 / Detach” 子菜单与 “全部分离 / Detach All”。
+- 子项按 `elements` 稳定顺序列出，使用类型 + 用户可区分的名称；同类重名时追加稳定显示序号。静态文案走既有 Qt i18n，媒体名称/文本等用户数据不翻译。
+- 子项 identity 使用 Element ID，不使用菜单序号；提交前按 §18.2 重新校验元素集合，元素在菜单打开后发生变化时按陈旧 request 拒绝。
+- `EDIT_UNLINK` 命令与 Product > Edit 的 `Unlink Audio and Video` 菜单项在同一切换中删除；不保留别名或隐藏入口。
+
+### 29.5 新轨承接控制状态（输出等价）
+
+- **承接轨控制状态按目标 TrackKind 分别确定，不无条件继承**：
+  - **Media 承接轨**（承接含非 Subtitle Element 的 Clip）：继承源轨的 `muted`、`soloed` 与 `sync_locked`，取 `locked=false`。这使同一 Audio Element 的可听性与是否参与 solo 集合逐值不变（[Program §27.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)）。
+  - **Subtitle 承接轨**（承接 Subtitle-only Clip）：取 `muted=false`、`soloed=false`（Subtitle Track 的唯一合法值，Core/JSON 拒绝 `true`），`sync_locked` 沿用源轨，`locked=false`。该轨按构造只含 Subtitle Element，不产生音频贡献，因此强制 `false` 不会改变分离前后的可听性、其它轨音频贡献或全局 solo 行为。
+  - 不得用“新建默认值”代替上述规则，也不得把源轨的 `muted`/`soloed` 直接写到 Subtitle 轨而制造非法状态。
+- 需要为剩余容器迁出兼容轨时（即结果变成 Subtitle-only 而源轨是 Media 轨，或反之），迁移后的承接轨按上一条同样按目标 kind 取值；源轨保留原值。此时源轨可能变空，但仍按 `TE-REQ-152` 保留。
+- 控制状态等价必须按具体矩阵验证：从 `muted=true`、`soloed=true`、`muted+soloed` 的 Media 轨分别拆出字幕，以及 `{Audio + Subtitle}` 拆出 Audio 后剩余容器变为 Subtitle-only 的情形，均需断言目标轨合法、其它轨音频贡献集合不变、全局 solo 活跃性不变。
+- 新轨插入位置：先按 `TE-REQ-151` 处理“继承原 Clip ID 的结果”（部分分离时是剩余容器；Detach All 时是原 primary 对应的结果）——它仍兼容源轨时**留在源轨**，不兼容时先为它在源轨正下方建兼容轨并迁入；随后按原 `elements` 顺序依次为其余拆出结果插入紧接其后的连续位置。最终顺序为“源轨（若保留继承结果）或源轨+兼容轨（若迁移），然后结果轨按原元素顺序”。`Subtitle` 结果不得被送到远处字幕区；Media 与 Subtitle 轨允许紧邻混排。
+- 因此 Detach All 不一定使源轨变空：当原 primary 结果仍兼容源轨时它留在源轨（与 §26.5 示例一致）；只有该结果需要迁移时源轨才可能变空。两种情形都不得删除源轨、不得改 `main_media_track_id`。
+- 新轨不成为主轨；Detach 不改变 `main_media_track_id`。
+
+### 29.6 取消、迟到与隔离
+
+- 菜单打开、hover、子菜单展开与 ghost 预览不写 Project、不 dirty、不增 revision。
+- Esc、切标签、失焦、renderer revoke、窗口外松手与 stale revision 零副作用，不遗留占位轨。
+- 提交成功后的 selection、focus、playhead、zoom 与横向视口保持既有规则：结果 Clip 可见，不无故跳顶或横向回零。
+- 既有异步 Media admission 的 pending/取消/迟到隔离语义不变；分离本身不需要媒体 admission，但不得绕过源轨 locked 与 expected revision 门禁。
+
+### 29.7 反向检查
+
+- app 中不存在 `AVClipLink`/`av_clip_links`/`AVTrackPair`/`av_track_pairs` 引用、companion 解析或双轨放置计划。
+- `EDIT_UNLINK`、`UnlinkAVClipsEdit` 与相关菜单/快捷键在产品路径中不可达。
+- 每次放置与分离只提交一个 transaction；失败路径不遗留轨、Clip 或 Element。
+
+### 29.8 多音频放置的时间换算契约（Q1-A，2026-09-19；坐标已按实现修正）
+
+用户已确认 **Q1-A**：复用现有 Source patch 区 AUDIO 流选择器改为多选，不新增“附加音频流”面板或第二份选择状态。候选是当前 Asset 已确认的音频流；默认选择保持现有单流行为；选中集合按**稳定候选流顺序**排列，不按点击先后；选择器显示已选数量并逐流可辨认；**“选中参与放置的多条流”与“当前查看/编辑 In/Out 的那一条流”是两个不同状态，切换查看对象不得丢失多选集合**；每条选中流在 `SourceRangeLibrary` 中保存自己的 In/Out；关闭 AUDIO patch 时不放置任何音频 Element。
+
+#### 三个坐标必须分开（已按实现核对，2026-09-19 修正首版错误）
+
+| 名称 | 含义 | owner |
+| --- | --- | --- |
+| **Asset presentation range** | Asset 内的绝对位置，全流共享；一条流可用区间是 `[presentation_offset, presentation_offset + duration)` | `movix.app` 的 `SourceRange` / `SourceAvailability` / Source Monitor In/Out |
+| **流内 source range** | 某条流内部、从 0 开始的区间；**这是 `Clip.source_range` / `Element.source_range` 唯一存储的坐标** | `movix.core._source_mapping.local_source_range` |
+| **Element 局部 `clip_range`** | 元素相对 Clip 容器起点的偏移 | `movix.core._composite_clip` |
+
+首版草稿曾把 Source Monitor 的 presentation range 原样写成 `Element.source_range`，**这是错的**：`TimelineEditor._local_source_range` 做的是 `asset_range.start − stream.presentation_offset`，而 `_target_project` 在比较关联成员时又用 `presentation_offset + source_range.start` 还原回 presentation 坐标。app 不得把 presentation range 直接写进 graph。
+
+#### 换算（唯一 owner：`movix.core._source_mapping`）
+
+```text
+P                  = SourceAvailability.effective_range（本次 placement 的默认 presentation range）
+R_c                = SourceRangeLibrary.get_range(asset_id, stream_id) 若已设置，否则 P
+S_c                = R_c（该分量的 Asset presentation range；不帧对齐、不拉伸）
+A = min_c S_c.start ；B = max_c S_c.end ；Dc = B − A        ← 容器并集在 presentation 坐标中计算
+Clip.timeline_range   = [T, T + Dc)                         T = 用户选择的落点
+Element.clip_range    = [S_c.start − A, S_c.end − A)        同一坐标系内相减，无需换算
+Element.source_range  = local_source_range(S_c, presentation_offset = offset_c,
+                                           stream_duration = duration_c)
+                      = [S_c.start − offset_c, S_c.end − offset_c)
+```
+
+- **不得把 `P` 直接填给所有流**：已单独设置 In/Out 的流必须用自己的 `R_c`。
+- **不得默认从局部零点开始**：`clip_range.start = S_c.start − A`，`source_range.start = S_c.start − offset_c`，两者都可能非零。
+- 容器取并集、不收紧；`Element.source_range` 与其 `clip_range` 同时长。
+- `local_source_range` 拒绝 `S_c.start < offset_c`（流尚未可用）与 `source_range.end > duration_c`（超出流尾）；`TimelineEditor` 与新装配 primitive 委托同一函数，两条路径不可能漂移。
+- Element 顺序 = `[video 分量（若有）] + [选中的音频分量按稳定候选流顺序]`；`primary_element_id` 解析的是 **Element identity**，不是 `stream_id`。
+
+#### 身份
+
+每次放置由**现有身份分配 owner**（app 计划，press-time 冻结）生成独立的 Clip ID 与**独立的 Element ID**；`assemble_clip` 只校验唯一性、不发明 ID。Element ID 与媒体引用（`asset_id`/`stream_id`）是两件事：同一 Asset 可被多次放置，各次得到的 Clip/Element ID 互不相同而媒体引用相同。计划重试、事务重投与 Undo/Redo 回放使用同一批已冻结 ID，因此结果逐值稳定。
+
+#### 对齐与拒绝
+
+- **无 video 分量**：`T` 精确取用户落点，不要求 `edit_rate` 对齐（连续音频逻辑时间）；`A` 可为任意精确时间；`S_c` 不被量化，保持完整连续精确音频时间。
+- **有 video 分量**：video 元素的绝对边界 `T + (S_v.start − A)` 与 `T + (S_v.end − A)` 都必须按 `edit_rate` 帧对齐，其 `source_range` 按源帧率对齐（`conform=nearest_frame` 时源边界可不对齐源帧，但仍受 Stream 边界与最近帧采样规则约束）。
+  - **派生默认范围**（`SourceAvailability.effective_range` 没有显式 Source In/Out，即唯一共同 presentation range）：由 app 放置计划在 `movix.app.placement.resolved_placement_window` 中解析到 edit grid。`A` 与各分量起点保持精确不变，只把窗口 duration 向下取整到最后一个完整 edit frame（`movix.app._frame_time.align_window_to_edit_rate`，对已对齐窗口逐值返回原范围）；窗口不足一个 edit frame 时以 `source_range_unavailable` 拒绝。`S_v.start == A`（默认共同范围下即如此）时只要 `T` 帧对齐即可，窗口终点随解析结果落在 grid 上。ghost、admission、candidate、release/commit 消费同一解析结果，预览过的时长不会在 commit 时被静默改变。
+  - **显式 Source In/Out**（`availability.source_range`）是用户精确意图，永不重新量化；若其时长无法得到 edit grid 上的 video 绝对边界，Core 整体结构化拒绝（`FRAME_MISALIGNED`），不吸附、不裁剪。
+  - 某音频 In 早于 video In 导致 video 容器内偏移非帧对齐时**整体结构化拒绝**（`FRAME_MISALIGNED`），不得静默吸附、裁剪或丢弃该音频。
+- 关闭 AUDIO patch：不产生任何音频 Element；若因此没有任何参与分量，沿用既有“至少需要一个 video 或 audio 分量”的拒绝。
+- patch 歧义（候选重复、未确认流、目标不可证明）继续按 `TE-REQ-019` / `TE-REQ-047` 结构化阻塞，不猜测。
+
+#### 逐例验证（必须写成自动用例）
+
+以下按 `edit_rate = 25`、`T = 100s`、video `stream-v` presentation offset `1s`、音频 `stream-a1` offset `2s`、`stream-a2` offset `2.5s`、各流 duration `20s` 计算。**每条都必须经媒体绑定校验，并与 `TimelineEditor` 的同一换算逐值对照**（只比较装配出的数字不足以证明选取的源区间正确）。
+
+```text
+例 1 默认单流（同 presentation range，不同 offset）
+  S = [3s, 7s)（video 与 a1 共用）
+  A=3  Dc=4
+  video clip_range [0,4)   source_range [2,6)      (3−1, 7−1)
+  a1    clip_range [0,4)   source_range [1,5)      (3−2, 7−2)
+
+例 2 延迟 + 短音频
+  S_v=[3s,7s)   S_a2=[3.5s,6s)
+  A=3  Dc=4
+  video clip_range [0,4)        source_range [2,6)
+  a2    clip_range [0.5s,3.5s)  source_range [1s,3.5s)   ← 延迟 0.5s、长度 2.5s，未拉伸
+
+例 3 逐流不同 In/Out → 一个并集容器
+  S_v=[3s,7s)  S_a1=[2s,5s)  S_a2=[2.5s,6s)
+  A=2  B=7  Dc=5
+  video clip_range [1,5)        source_range [2,6)
+  a1    clip_range [0,3)        source_range [0,3)
+  a2    clip_range [0.5,4)      source_range [0,3.5)
+  video 绝对起点 101s → 帧对齐 ✓
+
+例 4 合法源尾边界
+  a1 可用 presentation 区间 [2s,22s)；S_a1=[18s,22s)
+  source_range [16s,20s) 合法（end 恰等于 duration）；[18s,22.5s) 拒绝 SOURCE_OUT_OF_BOUNDS
+
+例 5 video 偏移非帧对齐 → 拒绝
+  S_v=[3s,7s)  S_a2=[2.5s,6.5s)
+  A=2.5  Dc=4.5；video clip_range.start = 0.5s → 绝对 100.5s → 2512.5 帧 → 非对齐
+  整体结构化拒绝 FRAME_MISALIGNED，不得吸附或裁掉 a2
+```
+
+#### 接线、最终 consumer 与禁止项
+
+- **当前状态（2026-09-20）**：本节所述路径已接线。Source patch AUDIO 有序多选控件已接入正式 `SourceMonitorPanel`；四类 placement 的 command payload 携带 `CompositePlacementRequest`（冻结的有序分量、单一 Media 目标轨与 app 分配身份），`movix.editing` 的四个 composite edit 直接消费它；`resolve_media_drop_plan` 对 `MEDIA` 轨按单一复合 Clip 解析（含新建单 `MEDIA` 轨）。端到端证据：`tests/ui/test_qt_source_composite_creation_semantic.py`、`tests/app/test_composite_placement_execution.py`、`tests/app/test_media_drop_plan.py`。仍属 Design/Plan、未实现的部分不再属于本节当前范围。
+- **最终 consumer**：四类 placement 命令（payload/edit）→ `movix.app` 放置计划与 Source patch 多选 → Qt 选择器/ghost；分离则由 `DetachClipElementsEdit` → 路由/菜单消费。
+- **下一接线门**：目标 `Project`/`Sequence` 装配 + semantic snapshot 就绪后，把 `assemble_clip` 接进 editing 的 placement operation，并把多音频集合接进 app plan/payload 与 Q1-A 控件；在此之前不切换产品 reader 或全局 `TrackKind`。
+- **禁止**：把手写 fixture 或直接构造 `Clip(...)` 当作产品创建路径；用测试固定错误坐标；为多音频新增第二个 Source 选择状态或第二份范围语义；以“私有模块互相调用”当作产品接线或功能完成。
+
+#### 29.8.1 app 多音频放置计划的准备状态（Q1-A，2026-09-19）
+
+`movix.app.composite_placement`（staging，尚未接入命令路径）已实现放置计划侧：
+
+- `stable_audio_candidates(asset)`：仅取 **Asset 已确认的音频流**，按 Asset 自身 Stream 顺序（稳定候选顺序，非点击顺序）；未确认/未知 id 一律忽略而不猜测。
+- `AudioSelectionState`：`selected_stream_ids`（参与放置）与 `viewed_stream_id`（当前查看/编辑 In/Out 的流）是**两个独立状态**，`with_viewed_stream` 只改查看对象、不动选中集合，选中集合也从不被收敛成单选；`audio_patch_enabled=False` 时解析为空集合且不产生任何音频 Element。
+- 逐流 In/Out：`stream_range` 按 `(asset_id, stream_id)` 查 `SourceRangeLibrary`（presentation 坐标），仅有自己 In/Out 的流使用它，其余回落到 placement 默认范围——**不把共同范围复制给已有自有范围的流**。
+- `build_composite_placement_plan`：输出 `[video?] + [选中音频按稳定候选顺序]` 的冻结 `PlacementComponent` 序列与 `clip_id`/`primary_element_id`；**Element ID 由调用方的身份分配 owner 提供**（`audio_element_ids` 逐流一个，绝不从 `stream_id` 派生），计划一次冻结以便事务重试与 Undo/Redo 回放复用同一批 ID。
+- 坐标：本模块不做任何换算、也不加 `presentation_offset`；`asset_range` 就是 presentation range，转换由 Core `_source_mapping` 唯一负责。
+
+**已接线（2026-09-20）**：Source patch owner 的有序多选状态与计划派生（§29.8.2）已接正式面板；四个放置 command payload 携带冻结的 `CompositePlacementRequest`，四个 composite edit 直接消费它；旧标量单选 combo 已从正式面板删除。
+
+**候选筛选与放置请求校验必须分开**（2026-09-19 补）：
+
+- `stable_audio_candidates(asset)` 只负责**列候选**：Asset **已确认**的音频流，按 Asset 自身 Stream 顺序。
+- `AudioSelectionState.projected_stream_ids(asset)` 只做**投影**（UI 用），不校验。
+- **AUDIO patch 开启时**，`validate_audio_request(asset, selected_stream_ids)` 对选中集合逐项校验并按既有错误契约**结构化拒绝**：未知 Stream → `ENTITY_NOT_FOUND`；非 `AudioStream` → `TRACK_TYPE_MISMATCH`；未确认 → `INVALID_OPERATION`（`reason=stream_unconfirmed`）；重复 → `DUPLICATE_ID`。因此“一个有效音频 + 一个失效选择”**整体拒绝**，不会静默缩减请求后只放部分分量。
+- **AUDIO patch 关闭时**仍不放置任何音频 Element（已确定行为不变），且不触发请求校验。
+- 视频分量经 `validate_video_request(asset, video_stream_id)` 校验：必须是**真正已确认的 `VideoStream`**（未确认的真实 `VideoStream` 同样以 `INVALID_OPERATION`/`stream_unconfirmed` 拒绝）。
+
+#### 29.8.2 有序音频多选接入 Source patch owner 与接线边界（Q1-A，2026-09-19）
+
+**单一 session owner**：有序音频多选状态由既有 `TargetPatchSession`（`movix.app.target_patch`）拥有，不新增第二份 session/history/选择状态 owner。新增状态均为 session-only，不进入 Project JSON、history、dirty 或 revision：
+
+- `has_explicit_audio_selection(asset_id)` / `audio_selected_stream_ids(asset_id)`：用户显式设置的**有序**参与放置集合；未设置时返回 `()`，表示沿用今天的默认单流行为，而不是“空选择”。
+- `set_audio_selection(asset_id, stream_ids)` / `toggle_audio_selection(asset_id, stream_id, default=...)` / `clear_audio_selection(asset_id)`：`toggle` 首次以调用方给出的当前有效默认（单流）为基，避免第一下就清空。
+- `viewed_audio_stream_id(asset_id)` / `set_viewed_audio_stream(asset_id, stream_id)`：当前查看/编辑 In/Out 的流，**与参与放置集合相互独立**，切换查看对象不改变选择。
+- `clear_asset` / `clear_all` 同步清理上述状态；多标签各自隔离，关闭重开丢弃。
+
+**计划派生（同一 owner 的只读快照，`movix.app.composite_placement`）**：
+
+- `placement_audio_selection(session, asset_id, availability)`：从 session 读出 `AudioSelectionState`；未显式设置时物化默认单流（AUDIO patch 的 `stream_id`，否则唯一已确认音频流）；AUDIO patch 关闭时 `audio_patch_enabled=False`。
+- `presentation_ranges_for_asset(range_session, asset_id)`：把 `SourceRangeLibrary` 的逐流 In/Out 转成 presentation 坐标的 `(asset_id, stream_id) -> TimeRange`，不做任何换算。
+- `resolve_composite_placement_plan(...)`：唯一 session 驱动的放置计划入口，输出冻结的 `CompositePlacementPlan`。范围规则（`TE-REQ-047`，复用既有 owner）：先取每个参与流的显式 In/Out；**只有缺少自有范围的流才消费 `SourceAvailability.effective_range`**（显式 Source Monitor 范围合法时优先，否则为唯一共同 presentation range）。全部参与流都有自有合法范围时**不要求**共同交集，也不得因此拒绝；显式越界范围由 Core `assemble_clip`/`local_source_range` 整体拒绝，**不静默回落默认范围**。容器并集与元素局部/流内范围由既有 Core `assemble_clip` 与 `validate_clip_media_bindings` 计算，app 不重复换算。无任何参与分量或需要默认范围但无可用默认时结构化拒绝。`clip_id` / `video_element_id` / `audio_element_ids` 由 app 身份分配 owner 提供并一次冻结，供事务重试与 Undo/Redo 回放复用。
+
+**请求校验整体拒绝**：`resolve_composite_placement_plan` 在构建任何分量之前调用 `validate_audio_request`，因此“一个有效音频 + 一个失效选择”整体拒绝（`ENTITY_NOT_FOUND` / `TRACK_TYPE_MISMATCH` / `INVALID_OPERATION` / `DUPLICATE_ID`），不会先用 UI 投影过滤再绕过校验。
+
+**Qt 投影与 intent 边界（控件已实现并组件验证；正式面板未接）**：`SourcePatchProjection` 新增 `audio_selected_stream_ids`（稳定候选顺序）与 `audio_viewed_stream_id`，`selected_stream_ids_for("audio")` 返回有序集合。`SourceMonitorAdapter` 提供两个**互相独立**的 intent：`set_viewed_audio_stream(stream_id)` 只改 viewed stream，`set_audio_stream_selected(stream_id, selected)` 只改有序放置集合；`set_patch_stream` 对 AUDIO 仍同时更新 viewed stream（旧单选路径语义）而不动选择集合。旧标量 `audio_stream_id` 保持不变，因此现有 Append/Insert/Overwrite/Place 产品路径行为不变。
+
+- **查看流 → 实际 Source 编辑目标（已接）**：`set_viewed_audio_stream` 在更新 session/projection 后发 `viewed_stream_changed`；`_WorkspaceSourceRuntime` 监听并复用既有 coordinator/`SourceRangeSession` owner（`load_asset_stream`）把播放/定位与 In/Out 重定向到该流，**不**改参与放置集合，也不另建范围存储或 playback owner。现有证据是 **adapter/runtime 集成回归**（查看由 adapter intent 触发、In 经真实控件）；完整用户语义（用户选择查看流 → 设置 In/Out → 多音频放置）待正式控件与四类命令统一接线后补齐。
+- **控件**：`movix.ui.qt._source_audio_selection.SourceAudioSelectionControl` 已实现（标准 `QComboBox` 选 viewed stream + 逐流 checkable `QPushButton` 选放置集合 + 已选数量标签），有独立组件意图测试（真实鼠标/键盘，不经 Workspace）。
+- **正式面板已接（2026-09-20）**：`SourceAudioSelectionControl` 已接入正式 `SourceMonitorPanel`，旧标量单选 combo 删除，两个 intent 分别驱动查看流与有序放置集合；控件状态仍是 session-only。
+- **已闭环（2026-09-20）**：真实查看/编辑流与多选放置的完整闭环（四类 payload/edit 消费冻结复合计划、Qt 单卡、分离菜单、history）已接通，证据见 `tests/ui/test_qt_source_composite_creation_semantic.py`。
+
+**下一接线门（原子批，本批不切）**：
+
+1. `movix.editing`：`AppendClipsEdit` / `InsertClipsEdit` / `OverwriteClipsEdit` / `PlaceClipsEdit` 由标量 `audio_stream_id` 改为有序音频分量集合（每项 `(stream_id, source_range)`），调用 Core `assemble_clip` 生成单个复合 Clip，单事务、单 history entry。
+2. `movix.app`：四个 `*CommandPayload` 与 `TimelineEditCoordinator.*` 改为消费 `resolve_composite_placement_plan`；身份分配 owner 在 press-time 冻结 Clip/Element ID。
+3. `movix.ui.qt`：Source patch AUDIO 选择器改为多选（扩展既有语义 Driver，不建第二套 session/history/选择状态 owner）；Timeline 单卡投影；分离菜单接 `DetachClipElementsEdit`。
+4. 全部 consumer 就绪后同批切 Core/schema、Program DTO/evaluator、history、app、Qt，并删除旧 `AVClipLink`/companion 路线。
+
+**禁止**：在原子批之前用兼容 adapter、第二份选择状态或虚构身份把多音频提前接入旧产品路径；把 UI 投影当成请求校验；把手写 fixture 或直接构造 `Clip(...)` 当作产品创建路径。

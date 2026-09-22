@@ -362,3 +362,72 @@ def test_source_monitor_media_mutation_relink_and_replace_range(
 
     window.close()
     driver.process_events()
+
+
+def test_q1a_viewed_stream_retargets_source_edit_target(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """Adapter/runtime integration regression: view A2 retargets the edit target.
+
+    The view action is triggered by the official panel control (real combo
+    keyboard intent) and the In action goes through the real panel control; it
+    proves the runtime reuses the existing coordinator/range owner and leaves the
+    placement selection alone. The complete multi-audio placement evidence lives
+    in the composite creation semantic suite.
+    """
+
+    project_file = _prepare_project(tmp_path)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+
+    driver = WorkspaceDriver(window, application=qapp)
+    driver.process_events()
+
+    window.open_project(project_file)
+    driver.process_events()
+
+    runtime = window._current_runtime()
+    assert runtime is not None
+    source_runtime = runtime.source_runtime
+
+    media = driver.media_panel()
+    asset_id = media.root.projections[0].asset_id
+    media.double_click_asset(asset_id)
+    driver.process_events()
+
+    source = driver.source_monitor()
+
+    # The asset has two confirmed audio streams; the ordered placement
+    # selection starts empty (the legacy scalar patch stream is ambiguous) and
+    # the user checks A1 through the real control.
+    source.toggle_source_patch("audio")
+    driver.process_events()
+    source.toggle_patch_audio_stream("audio-stream-1")
+    driver.process_events()
+    assert source.patch_audio_selected_stream_ids() == ("audio-stream-1",)
+
+    # The Q1-A view action (real combo keyboard intent) retargets the Source
+    # edit target to A2 without changing the ordered placement set.
+    source.select_audio_viewed_stream("audio-stream-3")
+    driver.process_events()
+    assert source_runtime.current_stream is not None
+    assert source_runtime.current_stream.id == "audio-stream-3"
+    assert source.patch_audio_viewed_stream_id() == "audio-stream-3"
+    # The ordered placement selection is unchanged.
+    assert source.patch_audio_selected_stream_ids() == ("audio-stream-1",)
+
+    # A real In mark through the panel writes to A2's range, not A1's.
+    source.mark_in()
+    driver.process_events()
+    range_session = source_runtime.adapter.range_session
+    assert range_session is not None
+    a2_range = range_session.get_range(asset_id, "audio-stream-3")
+    assert a2_range is not None
+    assert a2_range.is_set
+    assert range_session.get_range(asset_id, "audio-stream-1") is None
+    # The placement selection is still A1.
+    assert source.patch_audio_selected_stream_ids() == ("audio-stream-1",)
+
+    window.close()
+    driver.process_events()

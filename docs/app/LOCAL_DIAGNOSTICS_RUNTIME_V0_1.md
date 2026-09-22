@@ -1680,10 +1680,12 @@ gesture asset code reason track at window scale
 | `admission` | `media_drop_admission_failed` | `failed` | blocker 闭集 + `admission_failed` |
 | `admission` | `media_drop_admission_late` | `discarded` | `-`（只允许 `late_discarded=true`） |
 | `dispatch` | `media_drop_committed` | `committed` | `-` |
-| `dispatch` | `media_drop_dispatch_failed` | `failed` | blocker 闭集 + `dispatch_failed` |
+| `dispatch` | `media_drop_dispatch_failed` | `failed` | blocker 闭集 + dispatch 稳定错误码闭集 + `dispatch_failed` |
 | `cancel` | `media_drop_cancelled` | `cancelled` | `escape`、`window_deactivate`、`tab_switch`、`tab_close`、`asset_removed`、`superseded`、`renderer_revoked`、`release_outside`、`project_changed` |
 
 blocker 闭集与 `movix.app.target_patch.TargetPatchBlockerCode` 逐值一致：`stale_revision`、`source_not_ready`、`component_unavailable`、`stream_ambiguous`、`source_range_unavailable`、`patch_disabled`、`patch_target_missing`、`no_compatible_target`、`target_not_found`、`target_locked`、`target_collision`、`drop_target_incompatible`。它由既有 target/patch owner 拥有，本 family 只镜像，不新建第二 blocker 词汇。
+
+`media_drop_dispatch_failed` 的 `reason` 在 blocker 闭集之外再镜像三类稳定错误身份：`movix.core.ErrorCode`、`movix.editing.ProjectEditingErrorCode` 与 `movix.app` command router 的 `WorkspaceCommandRejectionCode`。三者由各自 owner 拥有，本 family 只逐值镜像，不新建第二错误词汇，也不接受 free text、路径、异常消息或媒体元数据；dispatch 失败因此保留可定位的具体 code（例如 `conform_required`、`frame_misaligned`），并由 code 所属 owner 区分 command 拒绝、editing/Core 拒绝与未知结果（`dispatch_failed`）。`movix.application_entry` 的 bytes grammar 逐值镜像同一闭集。
 
 每次手势的阶段行固定为：press → threshold(armed/rejected) → 首次 valid 或 blocked placement → release(released/blocked/outside) → admission(pending → accepted/failed) → dispatch(committed/failed)，或任一阶段的一次 cancel。`media_drop_placement_valid` 与 `media_drop_placement_blocked` 每次手势各最多一次（只记首次有效与首次无效），指针移动本身永不建立 observation。`TE-REQ-052A` 空 Timeline 合法拖放的 valid placement 与 release 使用 `reason=new_tracks`，表示该计划将在同一事务创建新轨；此时 `track=-` 是诚实的计划阶段，admission 阶段才记录 app 分配的计划 Track ID，不为日志提前写 Project。
 
@@ -1706,4 +1708,4 @@ Debug terminal 继续只消费 runtime 已过滤的独立 Debug projection。`mo
 
 ### 43.5 验证、不变量与边界
 
-聚焦证据覆盖：全部 14 个封闭 code 的 canonical/File/Debug 投影与 Application Entry 接受、未知 code/reason/identity/布尔/at/window/scale 注入与乱序字段的整体拒绝、identity 的既有 redaction、`media_drop_admission_late` 的 Debug-only 行为、以及真实 `WorkspaceWindow` 拖放路径上的完整阶段序列与非法落点/取消/异步失败结构化 reason。诊断不改变结果：同一拖放成功仍恰好 1 个 history entry；非法落点、取消与异步失败仍零 Project/history 变更。本节不新增公共 API、第二 writer/observer/redactor、开关、持久化或遥测；正式 Windows 物理 console 的 `movix --debug` 复验记录在 `test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md`，当前为 `DEFERRED`。
+聚焦证据覆盖：全部 14 个封闭 code 的 canonical/File/Debug 投影与 Application Entry 接受、未知 code/reason/identity/布尔/at/window/scale 注入与乱序字段的整体拒绝、identity 的既有 redaction、`media_drop_admission_late` 的 Debug-only 行为、dispatch 失败保留具体 editing/Core code（`conform_required`、`frame_misaligned`、`clip_overlap`）并拒绝 free text 与路径形状值、以及真实 `WorkspaceWindow` 拖放路径上的完整阶段序列与非法落点/取消/异步失败/提交拒绝结构化 reason。诊断不改变结果：同一拖放成功仍恰好 1 个 history entry；非法落点、取消与异步失败仍零 Project/history 变更。本节不新增公共 API、第二 writer/observer/redactor、开关、持久化或遥测；正式 Windows 物理 console 的 `movix --debug` 复验记录在 `test/人工smoke/2026-09-14-media-panel-timeline-drag-fix.md`，当前为 `DEFERRED`。

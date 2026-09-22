@@ -21,10 +21,13 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
-    target_project_from_v04_bytes,
-    target_project_to_v04_bytes,
+)
+from movix.core._project_codec import (
+    project_from_bytes,
+    project_to_bytes,
 )
 
+from tests.ui.support.composite import audio_clip, av_clip, video_clip
 from tests.ui.support.semantic import WorkspaceDriver
 
 pytest.importorskip("PySide6")
@@ -55,6 +58,7 @@ def _make_project_with_handles(
     tmp_path: Path,
     *,
     filename: str = "trim_handles.movix.json",
+    link_audio: bool = False,
 ) -> Path:
     """Project with source handles available for inward and outward start trims.
 
@@ -73,62 +77,82 @@ def _make_project_with_handles(
     source_context = ProjectDocumentContext(
         _flavor(), str(fixture.resolve()).replace("\\", "/")
     )
-    project = target_project_from_v04_bytes(
+    project = project_from_bytes(
         fixture.read_bytes(), source_context=source_context
     )
     editor = project.edit_timeline(project.timeline.id)
-    for link in tuple(project.timeline.av_clip_links):
-        editor.delete_linked_av(link.id)
     for track in tuple(project.timeline.tracks):
         for item in tuple(track.items):
-            editor.delete_clip(item.id)
+            editor.remove_clip(item.id)
     for track in tuple(project.timeline.tracks):
         editor.remove_track(track.id)
 
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
 
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="sync-asset",
-        stream_id="video-stream-0",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(2), _seconds(3)),
-        clip_id="clip-a",
+    editor.insert_clip(
+        "track-v1",
+        (
+            av_clip(
+                "clip-a",
+                "sync-asset",
+                "video-stream-0",
+                "audio-stream-1",
+                duration=_seconds(3),
+                timeline_start=_seconds(0),
+                source_start=_seconds(2),
+            )
+            if link_audio
+            else video_clip(
+                "clip-a",
+                "sync-asset",
+                "video-stream-0",
+                duration=_seconds(3),
+                timeline_start=_seconds(0),
+                source_start=_seconds(2),
+            )
+        ),
     )
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="sync-asset",
-        stream_id="video-stream-0",
-        at=_seconds(3),
-        source_range=TimeRange(_seconds(2), _seconds(4)),
-        clip_id="clip-b",
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-b",
+            "sync-asset",
+            "video-stream-0",
+            duration=_seconds(4),
+            timeline_start=_seconds(3),
+            source_start=_seconds(2),
+        ),
     )
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="sync-asset",
-        stream_id="video-stream-0",
-        at=_seconds(7),
-        source_range=TimeRange(_seconds(0), _seconds(2)),
-        clip_id="clip-c",
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-c",
+            "sync-asset",
+            "video-stream-0",
+            duration=_seconds(2),
+            timeline_start=_seconds(7),
+        ),
     )
-    editor.insert_media_clip(
-        track_id="track-v2",
-        asset_id="sync-asset",
-        stream_id="video-stream-0",
-        at=_seconds(7),
-        source_range=TimeRange(_seconds(0), _seconds(2)),
-        clip_id="overlay-d",
+    editor.insert_clip(
+        "track-v2",
+        video_clip(
+            "overlay-d",
+            "sync-asset",
+            "video-stream-0",
+            duration=_seconds(2),
+            timeline_start=_seconds(7),
+        ),
     )
-    editor.set_main_video_track("track-v1")
+    editor.set_main_media_track("track-v1")
 
     path = tmp_path / filename
     target_context = ProjectDocumentContext(
         _flavor(), str(path.resolve()).replace("\\", "/")
     )
     path.write_bytes(
-        target_project_to_v04_bytes(project, target_context=target_context)
+        project_to_bytes(project, target_context=target_context)
     )
     return path
 
@@ -159,47 +183,51 @@ def _make_long_project_file(
     source_context = ProjectDocumentContext(
         _flavor(), str(fixture.resolve()).replace("\\", "/")
     )
-    project = target_project_from_v04_bytes(
+    project = project_from_bytes(
         fixture.read_bytes(), source_context=source_context
     )
     editor = project.edit_timeline(project.timeline.id)
-    for link in tuple(project.timeline.av_clip_links):
-        editor.delete_linked_av(link.id)
     for track in tuple(project.timeline.tracks):
         for item in tuple(track.items):
-            editor.delete_clip(item.id)
+            editor.remove_clip(item.id)
         editor.remove_track(track.id)
 
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     if not audio_sync_locked:
-        editor.set_track_sync_lock("track-a1", False)
+        editor.set_track_sync_locked("track-a1", False)
     for i in range(extra_tracks):
-        editor.add_track(name=f"V{i+2}", kind=TrackKind.VIDEO, track_id=f"track-v{i+2}")
+        editor.add_track(
+            name=f"M{i + 2}", kind=TrackKind.MEDIA, track_id=f"track-v{i + 2}"
+        )
 
     cur = 0
     idx = 0
     tail_dur = 20
     while cur < main_duration - tail_dur:
         dur = min(20, (main_duration - tail_dur) - cur)
-        editor.insert_media_clip(
-            track_id="track-v1",
-            asset_id="sync-asset",
-            stream_id="video-stream-0",
-            at=_seconds(cur),
-            source_range=TimeRange(_seconds(0), _seconds(dur)),
-            clip_id=f"clip-v-{idx}",
+        editor.insert_clip(
+            "track-v1",
+            video_clip(
+                f"clip-v-{idx}",
+                "sync-asset",
+                "video-stream-0",
+                duration=_seconds(dur),
+                timeline_start=_seconds(cur),
+            ),
         )
         cur += dur
         idx += 1
     if cur < main_duration:
-        editor.insert_media_clip(
-            track_id="track-v1",
-            asset_id="sync-asset",
-            stream_id="video-stream-0",
-            at=_seconds(cur),
-            source_range=TimeRange(_seconds(0), _seconds(main_duration - cur)),
-            clip_id="clip-tail",
+        editor.insert_clip(
+            "track-v1",
+            video_clip(
+                "clip-tail",
+                "sync-asset",
+                "video-stream-0",
+                duration=_seconds(main_duration - cur),
+                timeline_start=_seconds(cur),
+            ),
         )
 
     if audio_duration is not None:
@@ -207,24 +235,26 @@ def _make_long_project_file(
         a_idx = 0
         while cur_a < audio_duration:
             dur = min(20, audio_duration - cur_a)
-            editor.insert_media_clip(
-                track_id="track-a1",
-                asset_id="sync-asset",
-                stream_id="audio-stream-1",
-                at=_seconds(cur_a),
-                source_range=TimeRange(_seconds(0), _seconds(dur)),
-                clip_id=f"clip-a-{a_idx}",
+            editor.insert_clip(
+                "track-a1",
+                audio_clip(
+                    f"clip-a-{a_idx}",
+                    "sync-asset",
+                    "audio-stream-1",
+                    duration=_seconds(dur),
+                    timeline_start=_seconds(cur_a),
+                ),
             )
             cur_a += dur
             a_idx += 1
 
-    editor.set_main_video_track("track-v1")
+    editor.set_main_media_track("track-v1")
     path = tmp_path / filename
     target_context = ProjectDocumentContext(
         _flavor(), str(path.resolve()).replace("\\", "/")
     )
     path.write_bytes(
-        target_project_to_v04_bytes(project, target_context=target_context)
+        project_to_bytes(project, target_context=target_context)
     )
     return path
 
@@ -245,10 +275,14 @@ def _durations(window: Any, track_id: str) -> dict[str, Time]:
     }
 
 
+def _clip(window: Any, clip_id: str) -> Any:
+    return _session(window).observe().project.timeline.get_clip(clip_id)
+
+
 def _sources(window: Any, track_id: str) -> dict[str, TimeRange]:
     project = _session(window).observe().project
     return {
-        item.id: item.source_range
+        item.id: item.elements[0].source_range
         for item in project.timeline.get_track(track_id).items
     }
 
@@ -577,37 +611,12 @@ def test_issue1_linked_av_start_trim_shrink_and_restore(
     """Issue 1: Linked A/V pair on main track shrinks right and restores left together."""
     from movix.ui.qt import WorkspaceWindow
 
-    # Create project with linked video and audio
-    project_file = _make_project_with_handles(tmp_path)
-    # Add link between clip-a and an audio clip on A1
-    target_project = target_project_from_v04_bytes(
-        project_file.read_bytes(),
-        source_context=ProjectDocumentContext(_flavor(), str(project_file.resolve()).replace("\\", "/")),
-    )
-    editor = target_project.edit_timeline(target_project.timeline.id)
-    editor.insert_media_clip(
-        track_id="track-a1",
-        asset_id="sync-asset",
-        stream_id="audio-stream-1",
-        at=_seconds(0),
-        source_range=TimeRange(_seconds(2), _seconds(3)),
-        clip_id="clip-a-audio",
-    )
-    editor.link_av_clips(
-        video_clip_id="clip-a",
-        audio_clip_id="clip-a-audio",
-        link_id="link-a",
-    )
-    project_file.write_bytes(
-        target_project_to_v04_bytes(
-            target_project,
-            target_context=ProjectDocumentContext(_flavor(), str(project_file.resolve()).replace("\\", "/")),
-        )
-    )
+    # Create project with linked video and audio in one composite Clip.
+    project_file = _make_project_with_handles(tmp_path, link_audio=True)
 
     window = WorkspaceWindow()
     try:
-        workspace = _open(window, qt_application, project_file, expected_tracks=2)
+        workspace = _open(window, qt_application, project_file, expected_tracks=3)
         timeline = workspace.timeline()
         pps = timeline.pixels_per_second()
         adapter = timeline.root
@@ -624,7 +633,13 @@ def test_issue1_linked_av_start_trim_shrink_and_restore(
             observe=lambda: _durations(window, "track-v1"),
             timeout_ms=10_000,
         )
-        assert _durations(window, "track-a1").get("clip-a-audio") == _seconds(2)
+        assert _durations(window, "track-v1").get("clip-a") == _seconds(2)
+        audio_element = next(
+            element
+            for element in _clip(window, "clip-a").elements
+            if element.kind.value == "audio"
+        )
+        assert audio_element.clip_range.duration == _seconds(2)
 
         # Restore linked pair start by 1s
         timeline.trim_clip_start("clip-a", -one_sec_dx)
@@ -634,7 +649,13 @@ def test_issue1_linked_av_start_trim_shrink_and_restore(
             observe=lambda: _durations(window, "track-v1"),
             timeout_ms=10_000,
         )
-        assert _durations(window, "track-a1").get("clip-a-audio") == _seconds(3)
+        assert _durations(window, "track-v1").get("clip-a") == _seconds(3)
+        audio_element = next(
+            element
+            for element in _clip(window, "clip-a").elements
+            if element.kind.value == "audio"
+        )
+        assert audio_element.clip_range.duration == _seconds(3)
         assert _starts(window, "track-v1").get("clip-b") == _seconds(3)
     finally:
         _dispose(window, qt_application)

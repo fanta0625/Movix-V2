@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.4",
+    "schema": "movix.project.v0.5",
     "id": "project-audio-resolution",
     "name": "Audio resolution vectors",
     "metadata": {},
@@ -167,7 +167,7 @@
         }
       },
       "markers": [],
-      "main_video_track_id": null
+      "main_media_track_id": null
     },
     "timeline": {
       "id": "timeline-main",
@@ -177,7 +177,7 @@
         {
           "id": "track-v1",
           "name": "V1",
-          "kind": "video",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
@@ -185,21 +185,10 @@
           "metadata": {},
           "items": [
             {
-              "type": "media",
+              "type": "clip",
               "id": "clip-video-bound",
               "name": "Bound",
-              "asset_id": "asset-bound",
-              "stream_id": "video-bound",
-              "source_range": {
-                "start": {
-                  "value": 9,
-                  "timescale": 10
-                },
-                "duration": {
-                  "value": 2,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "clip-video-bound-element",
               "timeline_range": {
                 "start": {
                   "value": 0,
@@ -210,26 +199,42 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "video",
+                  "id": "clip-video-bound-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 2,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "asset-bound",
+                  "stream_id": "video-bound",
+                  "source_range": {
+                    "start": {
+                      "value": 9,
+                      "timescale": 10
+                    },
+                    "duration": {
+                      "value": 2,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none"
+                }
+              ],
               "metadata": {}
             },
             {
-              "type": "media",
+              "type": "clip",
               "id": "clip-video-unbound",
               "name": "Unbound",
-              "asset_id": "asset-unbound",
-              "stream_id": "video-unbound",
-              "source_range": {
-                "start": {
-                  "value": 4,
-                  "timescale": 5
-                },
-                "duration": {
-                  "value": 1,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "clip-video-unbound-element",
               "timeline_range": {
                 "start": {
                   "value": 2,
@@ -240,26 +245,42 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "video",
+                  "id": "clip-video-unbound-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "asset-unbound",
+                  "stream_id": "video-unbound",
+                  "source_range": {
+                    "start": {
+                      "value": 4,
+                      "timescale": 5
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none"
+                }
+              ],
               "metadata": {}
             },
             {
-              "type": "media",
+              "type": "clip",
               "id": "clip-video-only",
               "name": "Video only",
-              "asset_id": "asset-video-only",
-              "stream_id": "video-only",
-              "source_range": {
-                "start": {
-                  "value": 0,
-                  "timescale": 1
-                },
-                "duration": {
-                  "value": 1,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "clip-video-only-element",
               "timeline_range": {
                 "start": {
                   "value": 4,
@@ -270,26 +291,42 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "video",
+                  "id": "clip-video-only-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "asset-video-only",
+                  "stream_id": "video-only",
+                  "source_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none"
+                }
+              ],
               "metadata": {}
             },
             {
-              "type": "media",
+              "type": "clip",
               "id": "clip-video-tail",
               "name": "Tail",
-              "asset_id": "asset-video-only",
-              "stream_id": "video-only",
-              "source_range": {
-                "start": {
-                  "value": 1,
-                  "timescale": 1
-                },
-                "duration": {
-                  "value": 1,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "clip-video-tail-element",
               "timeline_range": {
                 "start": {
                   "value": 6,
@@ -300,8 +337,35 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "video",
+                  "id": "clip-video-tail-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "asset-video-only",
+                  "stream_id": "video-only",
+                  "source_range": {
+                    "start": {
+                      "value": 1,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none"
+                }
+              ],
               "metadata": {}
             }
           ]
@@ -309,7 +373,7 @@
         {
           "id": "track-v2",
           "name": "V2",
-          "kind": "video",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
@@ -317,21 +381,10 @@
           "metadata": {},
           "items": [
             {
-              "type": "media",
+              "type": "clip",
               "id": "clip-video-overlay",
               "name": "Unlinked overlay",
-              "asset_id": "asset-bound",
-              "stream_id": "video-bound",
-              "source_range": {
-                "start": {
-                  "value": 4,
-                  "timescale": 1
-                },
-                "duration": {
-                  "value": 1,
-                  "timescale": 2
-                }
-              },
+              "primary_element_id": "clip-video-overlay-element",
               "timeline_range": {
                 "start": {
                   "value": 1,
@@ -342,8 +395,35 @@
                   "timescale": 2
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "video",
+                  "id": "clip-video-overlay-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 2
+                    }
+                  },
+                  "asset_id": "asset-bound",
+                  "stream_id": "video-bound",
+                  "source_range": {
+                    "start": {
+                      "value": 4,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 2
+                    }
+                  },
+                  "conform": "none"
+                }
+              ],
               "metadata": {}
             }
           ]
@@ -351,7 +431,7 @@
         {
           "id": "track-a1",
           "name": "A1",
-          "kind": "audio",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
@@ -359,21 +439,10 @@
           "metadata": {},
           "items": [
             {
-              "type": "media",
+              "type": "clip",
               "id": "clip-audio-bound",
               "name": "Bound audio",
-              "asset_id": "asset-bound",
-              "stream_id": "audio-bound",
-              "source_range": {
-                "start": {
-                  "value": 1,
-                  "timescale": 1
-                },
-                "duration": {
-                  "value": 2,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "clip-audio-bound-element",
               "timeline_range": {
                 "start": {
                   "value": 0,
@@ -384,26 +453,43 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "audio",
+                  "id": "clip-audio-bound-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 2,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "asset-bound",
+                  "stream_id": "audio-bound",
+                  "source_range": {
+                    "start": {
+                      "value": 1,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 2,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none",
+                  "muted": false
+                }
+              ],
               "metadata": {}
             },
             {
-              "type": "media",
+              "type": "clip",
               "id": "clip-audio-unbound",
               "name": "Unbound audio",
-              "asset_id": "asset-unbound",
-              "stream_id": "audio-unbound",
-              "source_range": {
-                "start": {
-                  "value": 1,
-                  "timescale": 1
-                },
-                "duration": {
-                  "value": 1,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "clip-audio-unbound-element",
               "timeline_range": {
                 "start": {
                   "value": 2,
@@ -414,23 +500,39 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "audio",
+                  "id": "clip-audio-unbound-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "asset-unbound",
+                  "stream_id": "audio-unbound",
+                  "source_range": {
+                    "start": {
+                      "value": 1,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none",
+                  "muted": false
+                }
+              ],
               "metadata": {}
             }
           ]
-        }
-      ],
-      "av_clip_links": [
-        {
-          "id": "link-bound",
-          "video_clip_id": "clip-video-bound",
-          "audio_clip_id": "clip-audio-bound"
-        },
-        {
-          "id": "link-unbound",
-          "video_clip_id": "clip-video-unbound",
-          "audio_clip_id": "clip-audio-unbound"
         }
       ]
     }

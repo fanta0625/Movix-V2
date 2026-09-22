@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "horizontal_canvas",
   "project": {
-    "schema": "movix.project.v0.4",
+    "schema": "movix.project.v0.5",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -63,7 +63,7 @@
         }
       },
       "markers": [],
-      "main_video_track_id": null
+      "main_media_track_id": null
     },
     "timeline": {
       "id": "timeline-1",
@@ -73,7 +73,7 @@
         {
           "id": "v1",
           "name": "v1",
-          "kind": "video",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
@@ -81,21 +81,10 @@
           "metadata": {},
           "items": [
             {
-              "type": "media",
+              "type": "clip",
               "id": "canvas-clip",
               "name": "",
-              "asset_id": "canvas-source",
-              "stream_id": "video",
-              "source_range": {
-                "start": {
-                  "value": 0,
-                  "timescale": 1
-                },
-                "duration": {
-                  "value": 1,
-                  "timescale": 1
-                }
-              },
+              "primary_element_id": "canvas-clip-element",
               "timeline_range": {
                 "start": {
                   "value": 0,
@@ -106,14 +95,40 @@
                   "timescale": 1
                 }
               },
-              "conform": "none",
-              "muted": false,
+              "elements": [
+                {
+                  "kind": "video",
+                  "id": "canvas-clip-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "asset_id": "canvas-source",
+                  "stream_id": "video",
+                  "source_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none"
+                }
+              ],
               "metadata": {}
             }
           ]
         }
-      ],
-      "av_clip_links": []
+      ]
     }
   },
   "correlation": {
@@ -215,7 +230,8 @@
                     "timescale": 1
                   }
                 },
-                "conform": "none"
+                "conform": "none",
+                "element_id": "canvas-clip-element"
               },
               "audio_contributions": []
             }
@@ -326,7 +342,7 @@
         {
           "name": "vertical_canvas",
           "project": {
-            "schema": "movix.project.v0.4",
+            "schema": "movix.project.v0.5",
             "id": "project-1",
             "name": "Program evaluation",
             "metadata": {},
@@ -387,7 +403,7 @@
                 }
               },
               "markers": [],
-              "main_video_track_id": null
+              "main_media_track_id": null
             },
             "timeline": {
               "id": "timeline-1",
@@ -397,7 +413,7 @@
                 {
                   "id": "v1",
                   "name": "v1",
-                  "kind": "video",
+                  "kind": "media",
                   "locked": false,
                   "sync_locked": true,
                   "muted": false,
@@ -405,21 +421,10 @@
                   "metadata": {},
                   "items": [
                     {
-                      "type": "media",
+                      "type": "clip",
                       "id": "canvas-clip",
                       "name": "",
-                      "asset_id": "canvas-source",
-                      "stream_id": "video",
-                      "source_range": {
-                        "start": {
-                          "value": 0,
-                          "timescale": 1
-                        },
-                        "duration": {
-                          "value": 1,
-                          "timescale": 1
-                        }
-                      },
+                      "primary_element_id": "canvas-clip-element",
                       "timeline_range": {
                         "start": {
                           "value": 0,
@@ -430,14 +435,40 @@
                           "timescale": 1
                         }
                       },
-                      "conform": "none",
-                      "muted": false,
+                      "elements": [
+                        {
+                          "kind": "video",
+                          "id": "canvas-clip-element",
+                          "clip_range": {
+                            "start": {
+                              "value": 0,
+                              "timescale": 1
+                            },
+                            "duration": {
+                              "value": 1,
+                              "timescale": 1
+                            }
+                          },
+                          "asset_id": "canvas-source",
+                          "stream_id": "video",
+                          "source_range": {
+                            "start": {
+                              "value": 0,
+                              "timescale": 1
+                            },
+                            "duration": {
+                              "value": 1,
+                              "timescale": 1
+                            }
+                          },
+                          "conform": "none"
+                        }
+                      ],
                       "metadata": {}
                     }
                   ]
                 }
-              ],
-              "av_clip_links": []
+              ]
             }
           },
           "expected": {
@@ -522,7 +553,8 @@
                         "timescale": 1
                       }
                     },
-                    "conform": "none"
+                    "conform": "none",
+                    "element_id": "canvas-clip-element"
                   },
                   "audio_contributions": []
                 }

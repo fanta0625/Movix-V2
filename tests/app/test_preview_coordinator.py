@@ -1,5 +1,8 @@
 from movix.app import PreviewCoordinator
-from movix.core import Time, TimeRange, create_project_semantic_snapshot
+from movix.core import Time, TimeRange
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
 from movix.program import (
     ProgramEvaluationSuccess,
     ProgramInputCorrelation,
@@ -7,11 +10,11 @@ from movix.program import (
 )
 from movix.ui import PreviewStatus
 
-from tests.core.support import make_scenario
+from tests.core.support import make_composite_scenario
 
 
 def _scenario_with_video(*, duration: Time = Time.seconds(2)):
-    scenario = make_scenario()
+    scenario = make_composite_scenario()
     scenario.editor.insert_media_clip(
         clip_id="clip-video",
         track_id=scenario.video_track.id,

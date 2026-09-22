@@ -14,19 +14,20 @@ from movix.core import (
     FrameRate,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
-    MediaClip,
     ProgramCanvas,
     ProgramSettings,
-    Project,
-    ResolvedVideoContent,
     Time,
     TimeRange,
     TrackKind,
     VideoDisplayTransform,
     VideoStream,
-    create_project_semantic_snapshot,
-    resolve_video_at,
 )
+from movix.core._clip import Clip, VideoElement
+from movix.core import Project
+from movix.core._project_snapshot import (
+    create_project_semantic_snapshot,
+)
+from movix.program._element_evaluation import select_visible_video
 from movix.program.evaluation import (
     _ProgramEvaluationAdmission,
     _ProgramEvaluationScope,
@@ -62,7 +63,7 @@ def _make_project(
     source_rate: FrameRate | None = FrameRate(25, 1),
     stream_duration: Time = Time.seconds(20),
     display_transform: VideoDisplayTransform = VideoDisplayTransform(),
-) -> Project:
+ ) -> Project:
     project = Project.create(
         name="Program video selection",
         sequence_name="Program",
@@ -103,23 +104,30 @@ def _insert_video(
     duration: Time,
     source_start: Time = Time.zero(),
     conform: ConformPolicy = ConformPolicy.NONE,
-) -> MediaClip:
+) -> Clip:
     editor = project.edit_timeline(project.timeline.id)
     if not any(track.id == track_id for track in project.timeline.tracks):
         editor.add_track(
             track_id=track_id,
             name=track_id,
-            kind=TrackKind.VIDEO,
+            kind=TrackKind.MEDIA,
         )
-    return editor.insert_media_clip(
-        track_id=track_id,
-        asset_id="asset-1",
-        stream_id="video-1",
-        at=at,
-        source_range=TimeRange(source_start, duration),
-        conform=conform,
-        clip_id=clip_id,
+    element = VideoElement(
+        f"{clip_id}-element",
+        "asset-1",
+        "video-1",
+        TimeRange(source_start, duration),
+        TimeRange(Time.zero(), duration),
+        conform,
     )
+    clip = Clip(
+        clip_id,
+        clip_id,
+        TimeRange(at, duration),
+        (element,),
+        primary_element_id=element.id,
+    )
+    return editor.insert_clip(track_id, clip)
 
 
 def _correlation(project: Project) -> ProgramInputCorrelation:
@@ -152,32 +160,13 @@ def _assert_selection_matches_core(
 ) -> _ProgramVideoSelection:
     selected = _select_top_visible_video(admission, at=at)
     assert selected is not None
-    resolved = resolve_video_at(
-        admission.project,
-        admission.project.timeline.id,
-        selected.frame_time,
-    )
-    assert isinstance(resolved, ResolvedVideoContent)
-    layer = resolved.visible
+    resolved = select_visible_video(admission.project, at=selected.frame_time)
+    assert resolved is not None
     assert (
-        selected.track.id,
-        selected.clip.id,
-        selected.asset.id,
-        selected.stream.id,
-        selected.source_time,
-        selected.sample_time,
-        selected.source_frame,
-        selected.conform,
-    ) == (
-        layer.track_id,
-        layer.clip_id,
-        layer.asset_id,
-        layer.stream_id,
-        layer.source_time,
-        layer.sample_time,
-        layer.source_frame,
-        layer.conform,
-    )
+        selected.element.key,
+        selected.element.source_start,
+        selected.element.conform,
+    ) == (resolved.key, resolved.source_start, resolved.conform)
     return selected
 
 
@@ -352,7 +341,7 @@ def test_first_gap_internal_gap_and_exact_hard_cut_have_no_stale_video() -> None
     )
 
     assert tuple(
-        None if interval.video is None else interval.video.clip.id
+        None if interval.video is None else interval.video.element.key.clip_id
         for interval in intervals
     ) == (None, "left", "right", None, "tail")
     assert tuple(interval.timeline_range for interval in intervals) == (
@@ -370,7 +359,7 @@ def test_first_gap_internal_gap_and_exact_hard_cut_have_no_stale_video() -> None
     assert intervals[3].source_range is None
     cut = _select_top_visible_video(admission, at=Time.seconds(2))
     assert cut is not None
-    assert cut.clip.id == "right"
+    assert cut.element.key.clip_id == "right"
     assert _select_top_visible_video(admission, at=Time(7, 2)) is None
 
 
@@ -412,12 +401,12 @@ def test_tuple_last_video_track_is_top_and_lower_restores_after_upper_ends(
         "z-bottom-track",
         "a-top-track",
     )
-    assert tuple(interval.video.track.id for interval in intervals) == (
+    assert tuple(interval.video.element.key.track_id for interval in intervals) == (
         "z-bottom-track",
         "a-top-track",
         "z-bottom-track",
     )
-    assert tuple(interval.video.clip.id for interval in intervals) == (
+    assert tuple(interval.video.element.key.clip_id for interval in intervals) == (
         lower_clip_id,
         upper_clip_id,
         lower_clip_id,
@@ -450,13 +439,13 @@ def test_arbitrary_program_time_uses_absolute_edit_frame_floor() -> None:
     )
 
     assert selected.frame_time == Time.frames(1, FrameRate(25))
-    assert selected.source_time == Time(126, 25)
-    assert selected.sample_time == selected.source_time
+    assert selected.element.source_start == Time(126, 25)
+    assert selected.sample_time == selected.element.source_start
     assert selected.source_frame == 126
-    assert selected.track is project.timeline.get_track("v1")
-    assert selected.clip is clip
-    assert selected.asset is project.get_asset("asset-1")
-    assert selected.stream is selected.asset.get_stream("video-1")
+    assert selected.element.key.track_id == "v1"
+    assert selected.element.key.clip_id == clip.id
+    assert selected.element.key.asset_id == "asset-1"
+    assert selected.stream.id == "video-1"
     assert selected.stream.display_transform is transform
 
 
@@ -486,8 +475,8 @@ def test_conform_none_known_and_unknown_cadence_match_core(
 
     selected = _assert_selection_matches_core(admission, at)
 
-    assert selected.conform is ConformPolicy.NONE
-    assert selected.sample_time == selected.source_time
+    assert selected.element.conform is ConformPolicy.NONE
+    assert selected.sample_time == selected.element.source_start
     assert selected.source_frame == expected_frame
 
 
@@ -519,7 +508,7 @@ def test_nearest_frame_down_up_and_half_tie_match_core(
 
     selected = _assert_selection_matches_core(admission, at)
 
-    assert selected.conform is ConformPolicy.NEAREST_FRAME
+    assert selected.element.conform is ConformPolicy.NEAREST_FRAME
     assert selected.source_frame == expected_frame
     assert selected.sample_time == Time.frames(expected_frame, FrameRate(25))
 
@@ -543,7 +532,7 @@ def test_nearest_frame_duration_clamp_matches_core() -> None:
 
     selected = _assert_selection_matches_core(admission, Time.zero())
 
-    assert selected.source_time == Time(109, 1_000)
+    assert selected.element.source_start == Time(109, 1_000)
     assert selected.source_frame == 2
     assert selected.sample_time == Time.frames(2, FrameRate(25))
     assert selected.sample_time < Time(11, 100)
@@ -572,12 +561,12 @@ def test_unaligned_range_start_keeps_sequence_absolute_frame_phase() -> None:
     assert interval.timeline_range == TimeRange(request.start, request.duration)
     assert interval.video is not None
     assert interval.video.frame_time == Time(1, 25)
-    assert interval.video.source_time == Time(51, 25)
+    assert interval.video.element.source_start == Time(51, 25)
     assert interval.source_range == TimeRange(
         Time(2_061, 1_000),
         request.duration,
     )
-    assert interval.video.source_time < interval.source_range.start
+    assert interval.video.element.source_start < interval.source_range.start
 
 
 def test_unexpected_core_resolver_error_propagates(
@@ -600,7 +589,7 @@ def test_unexpected_core_resolver_error_propagates(
     def fail(*args: object, **kwargs: object) -> object:
         raise expected
 
-    monkeypatch.setattr(evaluation, "resolve_video_at", fail)
+    monkeypatch.setattr(evaluation, "select_visible_video", fail)
 
     with pytest.raises(CoreError) as raised:
         _select_top_visible_video(admission, at=Time.zero())

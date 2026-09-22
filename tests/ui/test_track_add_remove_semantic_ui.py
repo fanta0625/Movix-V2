@@ -18,13 +18,14 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     Time,
-    TimeRange,
     TrackKind,
-    target_project_to_v04_bytes,
 )
+from movix.core._project_codec import project_to_bytes
+from movix.core import Project
+
+from tests.ui.support.composite import subtitle_clip
 
 
 def _make_test_project_file(path: Path, *, with_clip: bool = False) -> Path:
@@ -38,16 +39,18 @@ def _make_test_project_file(path: Path, *, with_clip: bool = False) -> Path:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     if with_clip:
         editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
-        editor.insert_text_clip(
-            track_id="track-s1",
-            text="Non Empty Subtitle",
-            timeline_range=TimeRange(Time.seconds(0), Time.seconds(5)),
-            name="TextClip 1",
-            clip_id="clip-s1-001",
+        editor.insert_clip(
+            "track-s1",
+            subtitle_clip(
+                "clip-s1-001",
+                "Non Empty Subtitle",
+                duration=Time.seconds(5),
+                name="TextClip 1",
+            ),
         )
     import os
     flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
@@ -55,7 +58,7 @@ def _make_test_project_file(path: Path, *, with_clip: bool = False) -> Path:
         flavor,
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
@@ -112,7 +115,7 @@ def test_semantic_timeline_add_track_undo_redo_uses_real_menu_interaction(
         assert session.observe().editing.history.entry_count == 1
         assert session.observe().editing.history.cursor == 1
         current_names = [t.name for t in session.observe().project.timeline.tracks]
-        assert current_names == ["V1", "V2", "A1"]
+        assert current_names == ["V1", "A1", "M1"]
 
         # 2. Add Audio Track via Track 0's actions menu
         timeline.add_audio_track(0)
@@ -124,7 +127,7 @@ def test_semantic_timeline_add_track_undo_redo_uses_real_menu_interaction(
         assert session.observe().editing.history.entry_count == 2
         assert session.observe().editing.history.cursor == 2
         current_names = [t.name for t in session.observe().project.timeline.tracks]
-        assert current_names == ["V1", "V2", "A1", "A2"]
+        assert current_names == ["V1", "A1", "M1", "M2"]
 
         # 3. Undo additions
         timeline.click_undo()
@@ -133,7 +136,7 @@ def test_semantic_timeline_add_track_undo_redo_uses_real_menu_interaction(
             description="track count to become 3 after undo audio add",
             observe=timeline.track_count,
         )
-        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "V2", "A1"]
+        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "A1", "M1"]
 
         timeline.click_undo()
         workspace.wait_for(
@@ -159,25 +162,25 @@ def test_semantic_timeline_add_track_undo_redo_uses_real_menu_interaction(
             description="track count to become 4 after redo audio add",
             observe=timeline.track_count,
         )
-        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "V2", "A1", "A2"]
+        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "A1", "M1", "M2"]
 
-        # 5. Delete empty track (Track 1 which is V2)
+        # 5. Delete empty track (Track 1 which is A1)
         timeline.delete_track(1)
         workspace.wait_for(
             lambda: timeline.track_count() == 3,
-            description="track count to become 3 after deleting V2",
+            description="track count to become 3 after deleting A1",
             observe=timeline.track_count,
         )
-        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "A1", "A2"]
+        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "M1", "M2"]
 
-        # Undo delete restores V2
+        # Undo delete restores A1
         timeline.click_undo()
         workspace.wait_for(
             lambda: timeline.track_count() == 4,
             description="track count to become 4 after undo delete",
             observe=timeline.track_count,
         )
-        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "V2", "A1", "A2"]
+        assert [t.name for t in session.observe().project.timeline.tracks] == ["V1", "A1", "M1", "M2"]
     finally:
         _dispose(window, qt_application)
 

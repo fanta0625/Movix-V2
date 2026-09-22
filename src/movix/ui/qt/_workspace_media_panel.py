@@ -45,6 +45,7 @@ from movix.core import (
     Project,
     VideoStream,
 )
+from movix.core._project import Project
 from movix.media import (
     AssetMediaObservation,
     AssetObservedMedia,
@@ -544,7 +545,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         thumbnail_owner: RepresentativeThumbnailOwner | None = None,
     ) -> None:
         super().__init__(parent)
-        if not isinstance(project, Project):
+        if not _is_media_panel_project(project):
             raise TypeError("project must be a Project")
         if not isinstance(observation_owner, MediaObservationOwner):
             raise TypeError("observation_owner must be a MediaObservationOwner")
@@ -634,7 +635,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
     def refresh_project(self, project: Project, project_revision: int) -> None:
         if self._closed:
             raise RuntimeError("Media Panel runtime is closed")
-        if not isinstance(project, Project):
+        if not _is_media_panel_project(project):
             raise TypeError("project must be a Project")
         if project.id != self._project.id:
             raise ValueError("Media Panel Project identity cannot change")
@@ -693,7 +694,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             return
         project = current.project
         state = current.state
-        if not isinstance(project, Project):
+        if not _is_media_panel_project(project):
             return
         if (
             project.id != self._project.id
@@ -719,7 +720,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             state = observation.state
         except (RuntimeError, ValueError):
             return
-        if not isinstance(project, Project):
+        if not _is_media_panel_project(project):
             return
         if (
             project.id != self._project.id
@@ -1013,7 +1014,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             return False
         project = current.project
         state = current.state
-        if not isinstance(project, Project):
+        if not _is_media_panel_project(project):
             return False
         if (
             state.session_id != scope.session_id
@@ -1046,7 +1047,7 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             return False
         project = current.project
         state = current.state
-        if not isinstance(project, Project):
+        if not _is_media_panel_project(project):
             return False
         if (
             state.session_id != scope.session_id
@@ -1245,6 +1246,17 @@ def _build_media_panel_plan(
         request=MediaObservationBatchRequest(requests),
         asset_ids=requested_ids,
     )
+
+
+def _is_media_panel_project(value: object) -> bool:
+    """Accept either Project model for the read-only Media Panel runtime.
+
+    The Media Panel only reads the Asset set and Asset facts (both models share
+    ``id``/``assets``/``get_asset``), so it is model-independent; the composite
+    Project must be accepted for the formal Workspace to open a v0.5 document.
+    """
+
+    return isinstance(value, Project)
 
 
 def _asset_by_id(project: Project, asset_id: str) -> Asset:

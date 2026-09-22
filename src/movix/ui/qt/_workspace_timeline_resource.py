@@ -23,8 +23,8 @@ from movix.core import (
     VideoStream,
     Project,
     Time,
-    resolve_clip_video_sample,
 )
+from movix.core._sampling import resolve_element_video_sample
 from movix.media import (
     AssetObservedMedia,
     MediaObservationBatchDelivery,
@@ -58,11 +58,23 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderEnvelope,
     _TimelineResourceVisual,
     _TimelineWaveformCell,
+    _TimelineWaveformLane,
     _TimelineWaveformPlan,
     _TimelineWaveformSample,
     _TimelineWaveformVisual,
     _make_timeline_resource_visual,
 )
+
+
+def _is_timeline_project(value: object) -> bool:
+    """Whether the Timeline resource runtime can consume this Project model.
+
+    Both models expose ``id``/``sequence``/``timeline``/``get_asset``; the
+    composite Project supplies per-element sampling through
+    :func:`resolve_element_video_sample`.
+    """
+
+    return isinstance(value, Project)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +129,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         parent: object,
     ) -> None:
         super().__init__(parent)
-        if not isinstance(project, Project):
+        if not _is_timeline_project(project):
             raise TypeError("project must be a Project")
         if not isinstance(observation_owner, MediaObservationOwner):
             raise TypeError("observation_owner must be a MediaObservationOwner")
@@ -348,7 +360,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
     def refresh_project(self, project: Project, project_revision: int) -> None:
         if self._closed:
             raise RuntimeError("Timeline resource runtime is closed")
-        if not isinstance(project, Project):
+        if not _is_timeline_project(project):
             raise TypeError("project must be a Project")
         # A Project edit re-establishes acceptance (subscription revoked and
         # re-started) but must not unconditionally drop images/peaks whose full
@@ -371,7 +383,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
     def activate(self, project: Project, project_revision: int) -> None:
         if self._closed:
             raise RuntimeError("Timeline resource runtime is closed")
-        if not isinstance(project, Project):
+        if not _is_timeline_project(project):
             raise TypeError("project must be a Project")
         if (
             project.id != self._project.id
@@ -602,7 +614,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             current = observe()
             state = current.state
             current_project = current.project
-            if not isinstance(current_project, Project):
+            if not _is_timeline_project(current_project):
                 return False
             if (
                 state.session_id != scope.session_id
@@ -680,11 +692,17 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 expected_asset_id=clip_binding.asset_id,
                 expected_binding=clip_binding.binding,
             )
-            by_visual_key[visual_key] = _make_timeline_resource_visual(
-                visual_key,
-                token=classification.token,
-                status_text=classification.status_text,
-            )
+            existing_visual = by_visual_key.get(visual_key)
+            if (
+                existing_visual is None
+                or existing_visual.token not in {"match", "unverified"}
+                or classification.token not in {"match", "unverified"}
+            ):
+                by_visual_key[visual_key] = _make_timeline_resource_visual(
+                    visual_key,
+                    token=classification.token,
+                    status_text=classification.status_text,
+                )
             if classification.token in {"match", "unverified"} and isinstance(
                 member.result, AssetObservedMedia
             ):
@@ -927,16 +945,21 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             stream = asset.get_stream(plan.stream_id)
             if not isinstance(stream, VideoStream) or stream.binding is None:
                 return None
-            layer = resolve_clip_video_sample(
+            if plan.element_id is None:
+                return None
+            layer = resolve_element_video_sample(
                 self._project,
-                plan.primary_clip_id,
+                plan.element_id,
                 timeline_time,
             )
+            if layer is None:
+                return None
             if (
                 layer.asset_id != plan.asset_id
                 or layer.stream_id != plan.stream_id
             ):
                 return None
+            sample_time = layer.source_time
             return TimelineFilmstripSampleIdentity(
                 asset_id=plan.asset_id,
                 stream_id=plan.stream_id,
@@ -947,7 +970,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 ),
                 revision_signature=observation.revision_signature,
                 source_presentation_time=(
-                    stream.presentation_offset + layer.sample_time
+                    stream.presentation_offset + sample_time
                 ),
                 presentation_offset=stream.presentation_offset,
                 display_transform=stream.display_transform,
@@ -1066,10 +1089,12 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return {}
         return projection._waveform_plans
 
-    def _waveform_stream(self, plan: _TimelineWaveformPlan) -> AudioStream | None:
+    def _waveform_stream(
+        self, lane: _TimelineWaveformLane
+    ) -> AudioStream | None:
         try:
-            asset = self._project.get_asset(plan.asset_id)
-            stream = asset.get_stream(plan.stream_id)
+            asset = self._project.get_asset(lane.asset_id)
+            stream = asset.get_stream(lane.stream_id)
         except (CoreError, KeyError, TypeError, ValueError):
             return None
         if not isinstance(stream, AudioStream) or stream.binding is None:
@@ -1080,17 +1105,17 @@ class _WorkspaceTimelineResourceRuntime(QObject):
 
     def _waveform_chunk_identity(
         self,
-        plan: _TimelineWaveformPlan,
+        lane: _TimelineWaveformLane,
         chunk_index: int,
         stream: AudioStream,
         media: tuple[AssetObservedMedia, int],
     ) -> TimelineWaveformChunkIdentity | None:
         observation, _revision = media
         try:
-            asset = self._project.get_asset(plan.asset_id)
+            asset = self._project.get_asset(lane.asset_id)
             return TimelineWaveformChunkIdentity(
-                asset_id=plan.asset_id,
-                stream_id=plan.stream_id,
+                asset_id=lane.asset_id,
+                stream_id=lane.stream_id,
                 target=asset.semantic_media_target,
                 binding=stream.binding,
                 media_revision=_signature_revision(
@@ -1111,7 +1136,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
 
     def _waveform_cell_envelope(
         self,
-        plan: _TimelineWaveformPlan,
+        lane: _TimelineWaveformLane,
         cell: _TimelineWaveformCell,
         stream: AudioStream,
         media: tuple[AssetObservedMedia, int],
@@ -1144,7 +1169,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         last_chunk = (end_sample - 1) // WAVEFORM_CHUNK_SAMPLES
         for chunk_index in range(first_chunk, last_chunk + 1):
             identity = self._waveform_chunk_identity(
-                plan, chunk_index, stream, media
+                lane, chunk_index, stream, media
             )
             if identity is None:
                 pending_missing = True
@@ -1206,31 +1231,41 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         visuals: list[_TimelineWaveformVisual] = []
         for card_visual_key in sorted(plans):
             plan = plans[card_visual_key]
-            media = self._accepted_media.get(plan.asset_id)
-            stream = self._waveform_stream(plan)
             samples: list[_TimelineWaveformSample] = []
-            for cell in plan.cells:
-                if media is None or stream is None or scope is None:
-                    samples.append(_waveform_sample("pending", cell))
-                    continue
-                state, minimum, maximum = self._waveform_cell_envelope(
-                    plan,
-                    cell,
-                    stream,
-                    media,
-                    scope,
-                    desired,
-                )
-                if state == "ready":
-                    samples.append(
-                        _waveform_sample("ready", cell, minimum, maximum)
+            for lane in plan.lanes:
+                media = self._accepted_media.get(lane.asset_id)
+                stream = self._waveform_stream(lane)
+                for cell in lane.cells:
+                    if media is None or stream is None or scope is None:
+                        samples.append(
+                            _waveform_sample("pending", cell, lane=lane, plan=plan)
+                        )
+                        continue
+                    state, minimum, maximum = self._waveform_cell_envelope(
+                        lane,
+                        cell,
+                        stream,
+                        media,
+                        scope,
+                        desired,
                     )
-                else:
-                    samples.append(_waveform_sample(state, cell))
+                    if state == "ready":
+                        samples.append(
+                            _waveform_sample(
+                                "ready", cell, minimum, maximum, lane=lane, plan=plan
+                            )
+                        )
+                    else:
+                        samples.append(
+                            _waveform_sample(state, cell, lane=lane, plan=plan)
+                        )
             visuals.append(
                 _TimelineWaveformVisual(
                     card_visual_key=card_visual_key,
                     samples=tuple(samples),
+                    layout=plan.layout,
+                    mode=plan.mode,
+                    lane_count=plan.lane_count,
                 )
             )
         signature = tuple(sorted(desired))
@@ -1414,6 +1449,9 @@ def _waveform_sample(
     cell: _TimelineWaveformCell,
     minimum: float = 0.0,
     maximum: float = 0.0,
+    *,
+    lane: _TimelineWaveformLane | None = None,
+    plan: _TimelineWaveformPlan | None = None,
 ) -> _TimelineWaveformSample:
     return _TimelineWaveformSample(
         state=state,
@@ -1422,6 +1460,8 @@ def _waveform_sample(
         minimum=minimum if state == "ready" else 0.0,
         maximum=maximum if state == "ready" else 0.0,
         sample_key=cell.sample_key,
+        lane_index=0 if lane is None else lane.lane_index,
+        lane_count=1 if plan is None else plan.lane_count,
     )
 
 

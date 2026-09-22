@@ -26,6 +26,8 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+)
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.program import (
@@ -34,7 +36,12 @@ from movix.program import (
     evaluate_full_program,
 )
 
-from tests.core.support import make_linked_av_scenario, make_scenario
+from tests.core.support import (
+    make_composite_av_clip_scenario,
+    make_composite_scenario,
+
+    insert_av_clip,
+    move_av_clip,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +85,7 @@ def test_open_preroll_pause_and_resume_use_exact_duration_observation() -> None:
 
 
 def test_silent_only_run_uses_monotonic_clock_without_audio_device() -> None:
-    scenario = make_scenario(source_rate=None)
+    scenario = make_composite_scenario(source_rate=None)
     scenario.editor.insert_media_clip(
         track_id=scenario.video_track.id,
         clip_id="clip-video-unlinked",
@@ -103,7 +110,7 @@ def test_silent_only_run_uses_monotonic_clock_without_audio_device() -> None:
 
 
 def test_pause_while_waiting_for_silent_visual_does_not_advance_clock() -> None:
-    scenario = make_scenario(source_rate=None)
+    scenario = make_composite_scenario(source_rate=None)
     scenario.editor.insert_media_clip(
         track_id=scenario.video_track.id,
         clip_id="clip-video-unlinked",
@@ -125,7 +132,7 @@ def test_pause_while_waiting_for_silent_visual_does_not_advance_clock() -> None:
 
 
 def test_seek_into_tail_after_last_link_reselects_monotonic_for_remaining_run() -> None:
-    scenario = make_linked_av_scenario(
+    scenario = make_composite_av_clip_scenario(
         source_rate=None,
         video_bound=True,
         audio_bound=True,
@@ -150,13 +157,13 @@ def test_seek_into_tail_after_last_link_reselects_monotonic_for_remaining_run() 
 
 
 def test_gap_with_future_linked_audio_keeps_audio_master_and_submits_silence() -> None:
-    scenario = make_linked_av_scenario(
+    scenario = make_composite_av_clip_scenario(
         source_rate=None,
         video_bound=True,
         audio_bound=True,
     )
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time.seconds(1),
     )
     harness = _harness(scenario.project, scenario.timeline.id)
@@ -211,14 +218,14 @@ def test_multiple_preview_audio_contributions_are_aggregated_into_one_request(
 
 
 def test_audio_master_crosses_gap_to_linked_content_in_one_epoch() -> None:
-    scenario = make_linked_av_scenario(
+    scenario = make_composite_av_clip_scenario(
         source_rate=None,
         video_bound=True,
         audio_bound=True,
         duration=Time.seconds(1),
     )
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time.seconds(1),
     )
     harness = _harness(scenario.project, scenario.timeline.id)
@@ -238,19 +245,19 @@ def test_audio_master_crosses_gap_to_linked_content_in_one_epoch() -> None:
     assert crossed.device_epoch == old_epoch + 1
     assert crossed.position == Time(101, 100)
     assert crossed.segment is not None
-    assert crossed.segment.clip_id == scenario.pair.audio.id
+    assert crossed.segment.clip_id == scenario.pair.id
     assert any(set(block.payload) <= {0} for block in harness.device.accepted_blocks)
     assert any(set(block.payload) == {9} for block in harness.device.accepted_blocks)
 
 
 def test_adjacent_linked_hard_cut_keeps_absolute_pcm_continuity() -> None:
-    scenario = make_linked_av_scenario(
+    scenario = make_composite_av_clip_scenario(
         source_rate=None,
         video_bound=True,
         audio_bound=True,
         duration=Time.seconds(1),
     )
-    next_pair = scenario.editor.insert_linked_av_clips(
+    next_pair = scenario.editor.insert_av_clip(
         video_track_id=scenario.video_track.id,
         audio_track_id=scenario.audio_track.id,
         asset_id=scenario.asset.id,
@@ -284,13 +291,13 @@ def test_adjacent_linked_hard_cut_keeps_absolute_pcm_continuity() -> None:
     )
     assert crossed.position == Time(101, 100)
     assert crossed.segment is not None
-    assert crossed.segment.clip_id == next_pair.audio.id
+    assert crossed.segment.clip_id == next_pair.id
     assert crossed.video_request is not None
-    assert crossed.video_request.clip_id == next_pair.video.id
+    assert crossed.video_request.clip_id == next_pair.id
 
 
 def test_unbound_link_is_media_error_and_never_silent_fallback() -> None:
-    scenario = make_linked_av_scenario(source_rate=None)
+    scenario = make_composite_av_clip_scenario(source_rate=None)
     harness = _harness(scenario.project, scenario.timeline.id)
     harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
 
@@ -304,15 +311,15 @@ def test_unbound_link_is_media_error_and_never_silent_fallback() -> None:
 
 
 def test_zero_output_frame_segment_skips_to_eos_without_decoder_or_loop() -> None:
-    scenario = make_linked_av_scenario(
+    scenario = make_composite_av_clip_scenario(
         edit_rate=FrameRate(96_000),
         source_rate=None,
         video_bound=True,
         audio_bound=True,
         duration=Time(1, 96_000),
     )
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time(1, 96_000),
     )
     harness = _harness(scenario.project, scenario.timeline.id)
@@ -323,24 +330,24 @@ def test_zero_output_frame_segment_skips_to_eos_without_decoder_or_loop() -> Non
     ended = harness.coordinator.play()
 
     assert ended.playback_status is PlaybackStatus.ENDED
-    assert ended.position == scenario.project.get_timeline(scenario.timeline.id).duration
+    assert ended.position == scenario.project.timeline.duration
     assert ended.error is None
     assert harness.audio_decoder.requests == ()
 
 
 def test_zero_output_frame_segment_advances_to_next_content_request() -> None:
-    scenario = make_linked_av_scenario(
+    scenario = make_composite_av_clip_scenario(
         edit_rate=FrameRate(96_000),
         source_rate=None,
         video_bound=True,
         audio_bound=True,
         duration=Time(1, 96_000),
     )
-    scenario.editor.move_linked_av(
-        scenario.pair.link.id,
+    scenario.editor.move_av_clip(
+        scenario.pair.id,
         new_start=Time(1, 96_000),
     )
-    scenario.editor.insert_linked_av_clips(
+    scenario.editor.insert_av_clip(
         video_track_id=scenario.video_track.id,
         audio_track_id=scenario.audio_track.id,
         asset_id=scenario.asset.id,
@@ -467,7 +474,7 @@ def test_paused_epoch_ignores_late_progress_but_rebuilds_explicit_discontinuity(
 
 
 def test_future_video_is_held_and_late_video_is_dropped() -> None:
-    scenario = make_scenario(source_rate=None)
+    scenario = make_composite_scenario(source_rate=None)
     scenario.editor.insert_media_clip(
         track_id=scenario.video_track.id,
         clip_id="clip-video",
@@ -1290,7 +1297,7 @@ def test_initial_position_requests_target_directly_without_initial_zero() -> Non
 
 def test_initial_position_rejects_negative_and_type_error() -> None:
     clock = FakePlaybackClock()
-    scenario = make_linked_av_scenario(source_rate=None, video_bound=True, audio_bound=True)
+    scenario = make_composite_av_clip_scenario(source_rate=None, video_bound=True, audio_bound=True)
     program = evaluate_full_program(
         scenario.project,
         correlation=ProgramInputCorrelation(
@@ -1346,7 +1353,7 @@ def _linked_harness(
     duration: Time = Time.seconds(4),
     initial_position: Time = Time.zero(),
 ) -> _Harness:
-    scenario = make_linked_av_scenario(
+    scenario = make_composite_av_clip_scenario(
         source_rate=None,
         video_bound=True,
         audio_bound=True,

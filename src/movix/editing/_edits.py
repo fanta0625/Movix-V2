@@ -1,0 +1,1501 @@
+"""Formal composite editing operations (``OPEN-087``).
+
+Owner: ``movix.editing``. These are the target-model operations that the future
+product one-history-entry transactions will dispatch to. An operation turns an
+intent (already resolved by ``movix.app``: placement components, target Track,
+record time, element selection, identity pool) into exactly one
+``ProjectMutationTransaction`` whose single ``TimelineChange`` records
+the exact before/after graph. ``prepare_composite_execute`` / ``undo`` / ``redo``
+in :mod:`movix.editing._project_history_engine` then produce one history entry,
+one revision advance and exact replay.
+
+Identity policy: the app identity owner supplies ``clip_id`` and every
+``Element.id`` (``PlacementComponent.element_id``). This module never derives an
+identity from a ``stream_id`` and never invents one; ``assemble_clip`` only
+validates uniqueness. That is what makes retry, Undo and Redo replay the same
+values.
+
+Nothing here mutates the input Project; a rejected candidate returns a
+``ProjectEditResult`` from the history engine and leaves the caller untouched.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from uuid import uuid4
+
+from movix.core import (
+    Asset,
+    CoreError,
+    EntityId,
+    ErrorCode,
+    MarkerColor,
+    ProgramSettings,
+    SequenceMarker,
+    Time,
+    TrackKind,
+)
+from movix.core._project import Project
+from movix.core._placement import PlacementComponent
+
+from ._operations import (
+    SplitIdentity,
+    append_clip,
+    detach_clip,
+    insert_clip,
+    overwrite_clip,
+    place_clip,
+)
+from ._project_history import (
+    AssetCollectionChange,
+    SequenceChange,
+    TimelineChange,
+    ProjectChangeSet,
+    ProjectMutationTransaction,
+)
+from .project_history import ProjectMutationOrigin
+
+__all__ = (
+    "AddSequenceMarkerEdit",
+    "AddTrackEdit",
+    "AppendClipsEdit",
+    "DeleteClipEdit",
+    "DeleteSequenceMarkerEdit",
+    "DetachClipEdit",
+    "GraphEditOperation",
+    "InsertClipsEdit",
+    "MoveClipEdit",
+    "MoveClipsEdit",
+    "OverwriteClipsEdit",
+    "PlaceClipsEdit",
+    "MoveSequenceMarkerEdit",
+    "RecolorSequenceMarkerEdit",
+    "RenameSequenceMarkerEdit",
+    "RenameTrackEdit",
+    "RemoveTrackEdit",
+    "ReorderTrackEdit",
+    "ReplaceProgramSettingsEdit",
+    "SetElementMuteEdit",
+    "SetMainMediaTrackEdit",
+    "SetTrackLockEdit",
+    "SetTrackMuteEdit",
+    "SetTrackSoloEdit",
+    "SetTrackSyncLockEdit",
+    "SlideClipEdit",
+    "RippleTrimClipStartEdit",
+    "RippleTrimClipEndEdit",
+    "RollTrimEdit",
+    "SlipClipEdit",
+    "SplitClipEdit",
+    "TrimClipEndEdit",
+    "TrimClipStartEdit",
+    "build_transaction",
+    "build_transaction_for_operations",
+)
+
+
+def _require_entity_id(value: object, *, field_name: str) -> EntityId:
+    if not isinstance(value, str):
+        raise TypeError(f"{field_name} must be a string EntityId")
+    if not value.strip():
+        raise ValueError(f"{field_name} must be non-empty")
+    return value
+
+
+def _require_time(value: object, *, field_name: str) -> Time:
+    if not isinstance(value, Time):
+        raise TypeError(f"{field_name} must be a Time")
+    return value
+
+
+def _components(
+    components: Sequence[PlacementComponent],
+) -> tuple[PlacementComponent, ...]:
+    values = tuple(components)
+    if not values:
+        raise ValueError("components must be non-empty")
+    if any(not isinstance(item, PlacementComponent) for item in values):
+        raise TypeError("components must contain PlacementComponent values")
+    return values
+
+
+@dataclass(frozen=True, slots=True)
+class AppendClipsEdit:
+    """Append one composite Clip at the Timeline content end."""
+
+    components: tuple[PlacementComponent, ...]
+    clip_id: EntityId
+    name: str
+    track_id: EntityId
+    primary_element_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "components", _components(self.components))
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if self.primary_element_id is not None:
+            object.__setattr__(
+                self,
+                "primary_element_id",
+                _require_entity_id(
+                    self.primary_element_id, field_name="primary_element_id"
+                ),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PlaceClipsEdit:
+    """Place one composite Clip at an explicit time (Add semantics)."""
+
+    components: tuple[PlacementComponent, ...]
+    clip_id: EntityId
+    name: str
+    track_id: EntityId
+    at: Time
+    primary_element_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "components", _components(self.components))
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(self, "at", _require_time(self.at, field_name="at"))
+        if self.primary_element_id is not None:
+            object.__setattr__(
+                self,
+                "primary_element_id",
+                _require_entity_id(
+                    self.primary_element_id, field_name="primary_element_id"
+                ),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class InsertClipsEdit:
+    """Insert one composite Clip and displace downstream participating content."""
+
+    components: tuple[PlacementComponent, ...]
+    clip_id: EntityId
+    name: str
+    track_id: EntityId
+    at: Time
+    shift_track_ids: tuple[EntityId, ...] | None = None
+    primary_element_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "components", _components(self.components))
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(self, "at", _require_time(self.at, field_name="at"))
+        if self.shift_track_ids is not None:
+            shift = tuple(
+                _require_entity_id(value, field_name="shift_track_ids[]")
+                for value in self.shift_track_ids
+            )
+            if len(set(shift)) != len(shift):
+                raise ValueError("shift_track_ids must not repeat a Track ID")
+            object.__setattr__(self, "shift_track_ids", shift)
+        if self.primary_element_id is not None:
+            object.__setattr__(
+                self,
+                "primary_element_id",
+                _require_entity_id(
+                    self.primary_element_id, field_name="primary_element_id"
+                ),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class OverwriteClipsEdit:
+    """Overwrite intersecting target content with one composite Clip."""
+
+    components: tuple[PlacementComponent, ...]
+    clip_id: EntityId
+    name: str
+    track_id: EntityId
+    at: Time
+    split_identities: tuple[SplitIdentity, ...] = ()
+    primary_element_id: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "components", _components(self.components))
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(self, "at", _require_time(self.at, field_name="at"))
+        identities = tuple(self.split_identities)
+        if any(not isinstance(item, SplitIdentity) for item in identities):
+            raise TypeError(
+                "split_identities must contain SplitIdentity values"
+            )
+        object.__setattr__(self, "split_identities", identities)
+        if self.primary_element_id is not None:
+            object.__setattr__(
+                self,
+                "primary_element_id",
+                _require_entity_id(
+                    self.primary_element_id, field_name="primary_element_id"
+                ),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class DetachClipEdit:
+    """Detach one or all Elements of a Clip into their own Clips and Tracks."""
+
+    clip_id: EntityId
+    element_ids: tuple[EntityId, ...] | None
+    new_clip_ids: tuple[EntityId, ...]
+    new_track_ids: tuple[EntityId, ...]
+    new_track_names: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        if self.element_ids is not None:
+            elements = tuple(
+                _require_entity_id(value, field_name="element_ids[]")
+                for value in self.element_ids
+            )
+            if not elements:
+                raise ValueError("element_ids must be non-empty when provided")
+            if len(set(elements)) != len(elements):
+                raise ValueError("element_ids must not repeat an Element ID")
+            object.__setattr__(self, "element_ids", elements)
+        new_clips = tuple(
+            _require_entity_id(value, field_name="new_clip_ids[]")
+            for value in self.new_clip_ids
+        )
+        if not new_clips:
+            raise ValueError("new_clip_ids must be non-empty")
+        if len(set(new_clips)) != len(new_clips):
+            raise ValueError("new_clip_ids must not repeat a Clip ID")
+        new_tracks = tuple(
+            _require_entity_id(value, field_name="new_track_ids[]")
+            for value in self.new_track_ids
+        )
+        if not new_tracks:
+            raise ValueError("new_track_ids must be non-empty")
+        if len(set(new_tracks)) != len(new_tracks):
+            raise ValueError("new_track_ids must not repeat a Track ID")
+        object.__setattr__(self, "new_clip_ids", new_clips)
+        object.__setattr__(self, "new_track_ids", new_tracks)
+        if self.new_track_names is not None:
+            names = tuple(self.new_track_names)
+            if any(not isinstance(name, str) for name in names):
+                raise TypeError("new_track_names must contain strings")
+            object.__setattr__(self, "new_track_names", names)
+
+
+@dataclass(frozen=True, slots=True)
+class MoveClipEdit:
+    """Move one composite Clip to an absolute time and a compatible Track."""
+
+    clip_id: EntityId
+    target_track_id: EntityId
+    at: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "target_track_id",
+            _require_entity_id(
+                self.target_track_id, field_name="target_track_id"
+            ),
+        )
+        object.__setattr__(self, "at", _require_time(self.at, field_name="at"))
+
+
+@dataclass(frozen=True, slots=True)
+class MoveClipsEdit:
+    """Move a batch of composite Clips to one overlap-free final layout."""
+
+    moves: tuple[MoveClipEdit, ...]
+
+    def __post_init__(self) -> None:
+        values = tuple(self.moves)
+        if not values:
+            raise ValueError("moves must be non-empty")
+        if any(not isinstance(move, MoveClipEdit) for move in values):
+            raise TypeError("moves must contain MoveClipEdit values")
+        object.__setattr__(self, "moves", values)
+
+
+@dataclass(frozen=True, slots=True)
+class TrimClipStartEdit:
+    clip_id: EntityId
+    new_start: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self, "new_start", _require_time(self.new_start, field_name="new_start")
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TrimClipEndEdit:
+    clip_id: EntityId
+    new_end: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self, "new_end", _require_time(self.new_end, field_name="new_end")
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SlipClipEdit:
+    """Shift every media Element's source window without moving the Clip."""
+
+    clip_id: EntityId
+    delta: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(self, "delta", _require_time(self.delta, field_name="delta"))
+
+
+@dataclass(frozen=True, slots=True)
+class SlideClipEdit:
+    """Move a Clip and compensate with its same-Track neighbours."""
+
+    clip_id: EntityId
+    delta: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(self, "delta", _require_time(self.delta, field_name="delta"))
+
+
+@dataclass(frozen=True, slots=True)
+class RippleTrimClipStartEdit:
+    """Trim one composite Clip head and shift downstream content."""
+
+    clip_id: EntityId
+    new_start: Time
+    shift_track_ids: tuple[EntityId, ...] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "new_start",
+            _require_time(self.new_start, field_name="new_start"),
+        )
+        if self.shift_track_ids is not None:
+            ids = tuple(
+                _require_entity_id(value, field_name="shift_track_ids[]")
+                for value in self.shift_track_ids
+            )
+            object.__setattr__(self, "shift_track_ids", ids)
+
+
+@dataclass(frozen=True, slots=True)
+class RippleTrimClipEndEdit:
+    """Trim one composite Clip tail and shift downstream content."""
+
+    clip_id: EntityId
+    new_end: Time
+    shift_track_ids: tuple[EntityId, ...] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "new_end",
+            _require_time(self.new_end, field_name="new_end"),
+        )
+        if self.shift_track_ids is not None:
+            ids = tuple(
+                _require_entity_id(value, field_name="shift_track_ids[]")
+                for value in self.shift_track_ids
+            )
+            object.__setattr__(self, "shift_track_ids", ids)
+
+
+@dataclass(frozen=True, slots=True)
+class RollTrimEdit:
+    """Move the seam shared by two adjacent composite Clips (``delta`` on left end)."""
+
+    clip_id: EntityId
+    delta: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(self, "delta", _require_time(self.delta, field_name="delta"))
+
+
+@dataclass(frozen=True, slots=True)
+class SplitClipEdit:
+    """Split one composite Clip at an internal instant into two Clips."""
+
+    clip_id: EntityId
+    at: Time
+    new_clip_id: EntityId
+    new_element_ids: tuple[EntityId, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(self, "at", _require_time(self.at, field_name="at"))
+        object.__setattr__(
+            self,
+            "new_clip_id",
+            _require_entity_id(self.new_clip_id, field_name="new_clip_id"),
+        )
+        ids = tuple(
+            _require_entity_id(value, field_name="new_element_ids[]")
+            for value in self.new_element_ids
+        )
+        if len(set(ids)) != len(ids):
+            raise ValueError("new_element_ids must not repeat an Element ID")
+        object.__setattr__(self, "new_element_ids", ids)
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteClipEdit:
+    clip_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RenameTrackEdit:
+    track_id: EntityId
+    name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+
+
+@dataclass(frozen=True, slots=True)
+class ReorderTrackEdit:
+    track_id: EntityId
+    to_index: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if isinstance(self.to_index, bool) or not isinstance(self.to_index, int):
+            raise TypeError("to_index must be a non-bool integer")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackLockEdit:
+    track_id: EntityId
+    locked: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.locked, bool):
+            raise TypeError("locked must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackSyncLockEdit:
+    track_id: EntityId
+    sync_locked: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.sync_locked, bool):
+            raise TypeError("sync_locked must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackMuteEdit:
+    track_id: EntityId
+    muted: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.muted, bool):
+            raise TypeError("muted must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackSoloEdit:
+    track_id: EntityId
+    soloed: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.soloed, bool):
+            raise TypeError("soloed must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SetElementMuteEdit:
+    clip_id: EntityId
+    element_id: EntityId
+    muted: bool
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        object.__setattr__(
+            self,
+            "element_id",
+            _require_entity_id(self.element_id, field_name="element_id"),
+        )
+        if not isinstance(self.muted, bool):
+            raise TypeError("muted must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class ReplaceProgramSettingsEdit:
+    program_settings: ProgramSettings
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.program_settings, ProgramSettings):
+            raise TypeError("program_settings must be ProgramSettings")
+
+
+@dataclass(frozen=True, slots=True)
+class AddSequenceMarkerEdit:
+    marker: SequenceMarker
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.marker, SequenceMarker):
+            raise TypeError("marker must be a SequenceMarker")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveSequenceMarkerEdit:
+    marker_id: EntityId
+    time: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+        object.__setattr__(self, "time", _require_time(self.time, field_name="time"))
+
+
+@dataclass(frozen=True, slots=True)
+class RenameSequenceMarkerEdit:
+    marker_id: EntityId
+    name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+
+
+@dataclass(frozen=True, slots=True)
+class RecolorSequenceMarkerEdit:
+    marker_id: EntityId
+    color: MarkerColor
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+        if not isinstance(self.color, MarkerColor):
+            raise TypeError("color must be a MarkerColor")
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteSequenceMarkerEdit:
+    marker_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "marker_id",
+            _require_entity_id(self.marker_id, field_name="marker_id"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AddTrackEdit:
+    """Append one empty Track in the composite graph."""
+
+    kind: TrackKind
+    name: str
+    track_id: EntityId
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, TrackKind):
+            raise TypeError("kind must be a TrackKind")
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveTrackEdit:
+    """Remove one empty Track, clearing the main identity in the same change."""
+
+    track_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SetMainMediaTrackEdit:
+    track_id: EntityId | None
+
+    def __post_init__(self) -> None:
+        if self.track_id is not None:
+            object.__setattr__(
+                self,
+                "track_id",
+                _require_entity_id(self.track_id, field_name="track_id"),
+            )
+
+
+GraphEditOperation = (
+    AppendClipsEdit
+    | PlaceClipsEdit
+    | InsertClipsEdit
+    | OverwriteClipsEdit
+    | DetachClipEdit
+    | MoveClipEdit
+    | MoveClipsEdit
+    | TrimClipStartEdit
+    | TrimClipEndEdit
+    | SlipClipEdit
+    | SlideClipEdit
+    | RippleTrimClipStartEdit
+    | RippleTrimClipEndEdit
+    | RollTrimEdit
+    | SplitClipEdit
+    | DeleteClipEdit
+    | RenameTrackEdit
+    | ReorderTrackEdit
+    | SetTrackLockEdit
+    | SetTrackSyncLockEdit
+    | SetTrackMuteEdit
+    | SetTrackSoloEdit
+    | SetElementMuteEdit
+    | SetMainMediaTrackEdit
+    | AddTrackEdit
+    | RemoveTrackEdit
+    | ReplaceProgramSettingsEdit
+    | AddSequenceMarkerEdit
+    | MoveSequenceMarkerEdit
+    | RenameSequenceMarkerEdit
+    | RecolorSequenceMarkerEdit
+    | DeleteSequenceMarkerEdit
+)
+
+_DEFAULT_NAMES = {
+    AppendClipsEdit: "Append Clip",
+    PlaceClipsEdit: "Place Clip",
+    InsertClipsEdit: "Insert Clip",
+    OverwriteClipsEdit: "Overwrite Clip",
+    DetachClipEdit: "Detach Clip Elements",
+    MoveClipEdit: "Move Clip",
+    MoveClipsEdit: "Move Clips",
+    TrimClipStartEdit: "Trim Clip Start",
+    TrimClipEndEdit: "Trim Clip End",
+    SlipClipEdit: "Slip Clip",
+    SlideClipEdit: "Slide Clip",
+    RippleTrimClipStartEdit: "Ripple Trim Clip Start",
+    RippleTrimClipEndEdit: "Ripple Trim Clip End",
+    RollTrimEdit: "Roll Trim Clip",
+    SplitClipEdit: "Split Clip",
+    DeleteClipEdit: "Delete Clip",
+    RenameTrackEdit: "Rename Track",
+    ReorderTrackEdit: "Reorder Track",
+    SetTrackLockEdit: "Set Track Lock",
+    SetTrackSyncLockEdit: "Set Track Sync Lock",
+    SetTrackMuteEdit: "Set Track Mute",
+    SetTrackSoloEdit: "Set Track Solo",
+    SetElementMuteEdit: "Set Element Mute",
+    SetMainMediaTrackEdit: "Set Main Media Track",
+    AddTrackEdit: "Add Track",
+    RemoveTrackEdit: "Remove Track",
+    ReplaceProgramSettingsEdit: "Replace Program Settings",
+    AddSequenceMarkerEdit: "Add Sequence Marker",
+    MoveSequenceMarkerEdit: "Move Sequence Marker",
+    RenameSequenceMarkerEdit: "Rename Sequence Marker",
+    RecolorSequenceMarkerEdit: "Recolor Sequence Marker",
+    DeleteSequenceMarkerEdit: "Delete Sequence Marker",
+}
+
+
+def _updated_marker(
+    marker: SequenceMarker, operation: GraphEditOperation
+) -> SequenceMarker:
+    if marker.id != getattr(operation, "marker_id", None):
+        return marker
+    if isinstance(operation, MoveSequenceMarkerEdit):
+        return SequenceMarker(marker.id, operation.time, marker.name, marker.color)
+    if isinstance(operation, RenameSequenceMarkerEdit):
+        return SequenceMarker(marker.id, marker.time, operation.name, marker.color)
+    if isinstance(operation, RecolorSequenceMarkerEdit):
+        return SequenceMarker(marker.id, marker.time, marker.name, operation.color)
+    return marker
+
+
+def _require_marker_found(before, after, marker_id: EntityId) -> None:
+    if len(before) == len(after) and all(
+        marker.id != marker_id for marker in after
+    ):
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Sequence marker was not found",
+            entity_id=marker_id,
+            path=f"sequence.markers.{marker_id}",
+            details={"entity_type": "sequence_marker"},
+        )
+
+
+def _shift_track_ids(
+    timeline,
+    clip_id: EntityId,
+    provided: tuple[EntityId, ...] | None,
+) -> tuple[EntityId, ...]:
+    """Participating sync-locked Tracks for one composite ripple trim."""
+
+    if provided is not None:
+        return provided
+    track = timeline.find_track_for_clip(clip_id)
+    return tuple(
+        candidate.id
+        for candidate in timeline.tracks
+        if candidate.id != track.id and candidate.sync_locked
+    )
+
+
+def _remove_emptied_move_sources(
+    editor,
+    *,
+    before_order: tuple[EntityId, ...],
+    before_location: dict[EntityId, EntityId],
+    moved_ids: set[EntityId],
+) -> None:
+    """Remove source Tracks a cross-Track Move emptied (``TE-REQ-124``).
+
+    Only a request that moved at least one Clip to a different Track
+    participates, so a same-Track Move never clears its own Track. Tracks are
+    removed in the pre-move order, and ``TimelineEditor.remove_track``
+    clears ``main_media_track_id`` in the same candidate when the main Track is
+    the emptied source.
+    """
+
+    cross_track = False
+    for clip_id in moved_ids:
+        source = before_location.get(clip_id)
+        if source is None:
+            continue
+        if editor.timeline.find_track_for_clip(clip_id).id != source:
+            cross_track = True
+            break
+    if not cross_track:
+        return
+    emptied_sources = {
+        before_location[clip_id]
+        for clip_id in moved_ids
+        if clip_id in before_location
+    }
+    for track_id in before_order:
+        if track_id not in emptied_sources:
+            continue
+        try:
+            track = editor.timeline.get_track(track_id)
+        except CoreError:
+            continue
+        if not track.items:
+            editor.remove_track(track_id)
+
+
+def _apply_operation(
+    project: Project,
+    operation: GraphEditOperation,
+) -> Project:
+    from .project_edits import (
+        ImportMediaAssetsEdit,
+        RelinkMediaAssetEdit,
+        RemoveMediaAssetEdit,
+        ReplaceMediaAssetEdit,
+        ReselectMediaStreamsEdit,
+    )
+
+    if isinstance(operation, ImportMediaAssetsEdit):
+        candidate = project._clone_for_edit()
+        candidate._replace_assets((*candidate.assets, *operation.assets))
+        candidate.validate()
+        return candidate
+    if isinstance(operation, RemoveMediaAssetEdit):
+        candidate = project._clone_for_edit()
+        candidate.remove_asset(operation.asset_id)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, RelinkMediaAssetEdit):
+        candidate = project._clone_for_edit()
+        current = candidate.get_asset(operation.asset_id)
+        candidate._replace_asset(
+            asset_id=operation.asset_id,
+            replacement=Asset(
+                id=current.id,
+                name=current.name,
+                semantic_media_target=operation.semantic_media_target,
+                streams=current.streams,
+                expected_media_baseline=current.expected_media_baseline,
+                confirmed_stream_ids=current.confirmed_stream_ids,
+                metadata=current.metadata,
+            ),
+        )
+        candidate.validate()
+        return candidate
+    if isinstance(operation, ReplaceMediaAssetEdit):
+        candidate = project._clone_for_edit()
+        current = candidate.get_asset(operation.asset_id)
+        if tuple(stream.id for stream in operation.streams) != tuple(
+            stream.id for stream in current.streams
+        ) or tuple(stream.binding for stream in operation.streams) != tuple(
+            stream.binding for stream in current.streams
+        ):
+            raise ValueError(
+                "ReplaceMediaAssetEdit must preserve stream IDs and bindings"
+            )
+        candidate._replace_asset(
+            asset_id=operation.asset_id,
+            replacement=Asset(
+                id=current.id,
+                name=current.name,
+                semantic_media_target=operation.semantic_media_target,
+                streams=operation.streams,
+                expected_media_baseline=operation.expected_media_baseline,
+                confirmed_stream_ids=current.confirmed_stream_ids,
+                metadata=current.metadata,
+            ),
+        )
+        candidate.validate()
+        return candidate
+    if isinstance(operation, ReselectMediaStreamsEdit):
+        candidate = project._clone_for_edit()
+        current = candidate.get_asset(operation.asset_id)
+        if tuple(stream.id for stream in operation.streams) != tuple(
+            stream.id for stream in current.streams
+        ):
+            raise ValueError(
+                "ReselectMediaStreamsEdit must preserve Core stream IDs"
+            )
+        candidate._replace_asset(
+            asset_id=operation.asset_id,
+            replacement=Asset(
+                id=current.id,
+                name=current.name,
+                semantic_media_target=current.semantic_media_target,
+                streams=operation.streams,
+                expected_media_baseline=operation.expected_media_baseline,
+                confirmed_stream_ids=operation.confirmed_stream_ids,
+                metadata=current.metadata,
+            ),
+        )
+        candidate.validate()
+        return candidate
+    if isinstance(operation, AppendClipsEdit):
+        return append_clip(
+            project=project,
+            components=operation.components,
+            clip_id=operation.clip_id,
+            name=operation.name,
+            track_id=operation.track_id,
+            primary_element_id=operation.primary_element_id,
+        ).project
+    if isinstance(operation, PlaceClipsEdit):
+        return place_clip(
+            project=project,
+            components=operation.components,
+            clip_id=operation.clip_id,
+            name=operation.name,
+            at=operation.at,
+            track_id=operation.track_id,
+            primary_element_id=operation.primary_element_id,
+        ).project
+    if isinstance(operation, InsertClipsEdit):
+        return insert_clip(
+            project=project,
+            components=operation.components,
+            clip_id=operation.clip_id,
+            name=operation.name,
+            at=operation.at,
+            track_id=operation.track_id,
+            shift_track_ids=operation.shift_track_ids,
+            primary_element_id=operation.primary_element_id,
+        ).project
+    if isinstance(operation, OverwriteClipsEdit):
+        return overwrite_clip(
+            project=project,
+            components=operation.components,
+            clip_id=operation.clip_id,
+            name=operation.name,
+            at=operation.at,
+            track_id=operation.track_id,
+            split_identities=operation.split_identities,
+            primary_element_id=operation.primary_element_id,
+        ).project
+    if isinstance(operation, DetachClipEdit):
+        return detach_clip(
+            project=project,
+            clip_id=operation.clip_id,
+            element_ids=operation.element_ids,
+            new_clip_ids=operation.new_clip_ids,
+            new_track_ids=operation.new_track_ids,
+            new_track_names=operation.new_track_names,
+        ).project
+    if isinstance(
+        operation,
+        (
+            MoveClipEdit,
+            MoveClipsEdit,
+            TrimClipStartEdit,
+            TrimClipEndEdit,
+            RippleTrimClipStartEdit,
+            RippleTrimClipEndEdit,
+            RollTrimEdit,
+            SlipClipEdit,
+            SlideClipEdit,
+            SplitClipEdit,
+            DeleteClipEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        if isinstance(operation, MoveClipsEdit):
+            moved_ids = {move.clip_id for move in operation.moves}
+            before_order = tuple(track.id for track in editor.timeline.tracks)
+            before_location = {
+                item.id: track.id
+                for track in editor.timeline.tracks
+                for item in track.items
+                if item.id in moved_ids
+            }
+            editor.move_clips(
+                tuple(
+                    (move.clip_id, move.target_track_id, move.at)
+                    for move in operation.moves
+                )
+            )
+            _remove_emptied_move_sources(
+                editor,
+                before_order=before_order,
+                before_location=before_location,
+                moved_ids=moved_ids,
+            )
+        elif isinstance(operation, MoveClipEdit):
+            editor.move_clip(
+                operation.clip_id,
+                target_track_id=operation.target_track_id,
+                at=operation.at,
+            )
+        elif isinstance(operation, TrimClipStartEdit):
+            editor.trim_clip_start(operation.clip_id, operation.new_start)
+        elif isinstance(operation, TrimClipEndEdit):
+            editor.trim_clip_end(operation.clip_id, operation.new_end)
+        elif isinstance(operation, RippleTrimClipStartEdit):
+            editor.ripple_trim_clip_start(
+                operation.clip_id,
+                operation.new_start,
+                sync_locked_track_ids=_shift_track_ids(
+                    editor.timeline,
+                    operation.clip_id,
+                    operation.shift_track_ids,
+                ),
+            )
+        elif isinstance(operation, RippleTrimClipEndEdit):
+            editor.ripple_trim_clip_end(
+                operation.clip_id,
+                operation.new_end,
+                sync_locked_track_ids=_shift_track_ids(
+                    editor.timeline,
+                    operation.clip_id,
+                    operation.shift_track_ids,
+                ),
+            )
+        elif isinstance(operation, RollTrimEdit):
+            left = editor.timeline.get_clip(operation.clip_id)
+            editor.roll_trim(
+                operation.clip_id,
+                left.timeline_range.end + operation.delta,
+            )
+        elif isinstance(operation, SlipClipEdit):
+            editor.slip_clip(operation.clip_id, operation.delta)
+        elif isinstance(operation, SlideClipEdit):
+            editor.slide_clip(operation.clip_id, operation.delta)
+        elif isinstance(operation, SplitClipEdit):
+            editor.split_clip(
+                operation.clip_id,
+                operation.at,
+                new_clip_id=operation.new_clip_id,
+                new_element_ids=operation.new_element_ids,
+            )
+        else:
+            editor.remove_clip(operation.clip_id)
+        candidate.validate()
+        return candidate
+    if isinstance(
+        operation,
+        (
+            RenameTrackEdit,
+            ReorderTrackEdit,
+            SetTrackLockEdit,
+            SetTrackSyncLockEdit,
+            SetTrackMuteEdit,
+            SetTrackSoloEdit,
+            SetElementMuteEdit,
+            SetMainMediaTrackEdit,
+            AddTrackEdit,
+            RemoveTrackEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        if isinstance(operation, RenameTrackEdit):
+            editor.rename_track(operation.track_id, operation.name)
+        elif isinstance(operation, ReorderTrackEdit):
+            editor.reorder_track(operation.track_id, operation.to_index)
+        elif isinstance(operation, SetTrackLockEdit):
+            editor.set_track_locked(operation.track_id, operation.locked)
+        elif isinstance(operation, SetTrackSyncLockEdit):
+            editor.set_track_sync_locked(
+                operation.track_id, operation.sync_locked
+            )
+        elif isinstance(operation, SetTrackMuteEdit):
+            editor.set_track_muted(operation.track_id, operation.muted)
+        elif isinstance(operation, SetTrackSoloEdit):
+            editor.set_track_soloed(operation.track_id, operation.soloed)
+        elif isinstance(operation, SetElementMuteEdit):
+            editor.set_element_muted(
+                operation.clip_id, operation.element_id, operation.muted
+            )
+        elif isinstance(operation, AddTrackEdit):
+            editor.add_track(
+                track_id=operation.track_id,
+                name=operation.name,
+                kind=operation.kind,
+            )
+        elif isinstance(operation, RemoveTrackEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            if track.locked:
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    "Locked Track cannot be removed",
+                    entity_id=track.id,
+                    path=(
+                        f"timelines.{candidate.timeline.id}"
+                        f".tracks.{track.id}"
+                    ),
+                    details={
+                        "reason": "track_locked",
+                        "operation": "remove_track",
+                        "track_id": track.id,
+                    },
+                )
+            editor.remove_track(operation.track_id)
+        else:
+            editor.set_main_media_track(operation.track_id)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, ReplaceProgramSettingsEdit):
+        candidate = project._clone_for_edit()
+        candidate._replace_program_settings(operation.program_settings)
+        candidate.validate()
+        return candidate
+    if isinstance(
+        operation,
+        (
+            AddSequenceMarkerEdit,
+            MoveSequenceMarkerEdit,
+            RenameSequenceMarkerEdit,
+            RecolorSequenceMarkerEdit,
+            DeleteSequenceMarkerEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        markers = candidate.sequence.markers
+        if isinstance(operation, AddSequenceMarkerEdit):
+            updated = (*markers, operation.marker)
+        elif isinstance(operation, DeleteSequenceMarkerEdit):
+            updated = tuple(
+                marker for marker in markers if marker.id != operation.marker_id
+            )
+            _require_marker_found(markers, updated, operation.marker_id)
+        else:
+            updated = tuple(
+                _updated_marker(marker, operation) for marker in markers
+            )
+            _require_marker_found(markers, updated, operation.marker_id)
+        candidate._replace_sequence_markers(updated)
+        candidate.validate()
+        return candidate
+    raise CoreError(
+        ErrorCode.INVALID_OPERATION,
+        "Unsupported composite edit operation",
+        details={"value_type": type(operation).__name__},
+    )
+
+
+def _is_supported_graph_operation(operation: object) -> bool:
+    """Accept composite graph edits plus the model-independent Asset edits."""
+
+    from .project_edits import (
+        ImportMediaAssetsEdit,
+        RelinkMediaAssetEdit,
+        RemoveMediaAssetEdit,
+        ReplaceMediaAssetEdit,
+        ReselectMediaStreamsEdit,
+    )
+
+    return isinstance(
+        operation,
+        (
+            *GraphEditOperation.__args__,
+            ImportMediaAssetsEdit,
+            RemoveMediaAssetEdit,
+            RelinkMediaAssetEdit,
+            ReplaceMediaAssetEdit,
+            ReselectMediaStreamsEdit,
+        ),
+    )
+
+
+def _validate_batch_new_track_usage(operations: Sequence[GraphEditOperation]) -> None:
+    """Reject a batch that creates a Track no operation in the same batch uses.
+
+    One product request (``AddTrack`` + ``Move``/``Place``) must create only the
+    Tracks its own commit targets. An unused created Track would be a silent
+    second writer and is rejected before any candidate is built.
+    """
+
+    created = {
+        operation.track_id
+        for operation in operations
+        if isinstance(operation, AddTrackEdit)
+    }
+    if not created:
+        return
+    places_or_moves = any(
+        isinstance(
+            operation,
+            (
+                AppendClipsEdit,
+                PlaceClipsEdit,
+                InsertClipsEdit,
+                OverwriteClipsEdit,
+                MoveClipEdit,
+                MoveClipsEdit,
+            ),
+        )
+        for operation in operations
+    )
+    if not places_or_moves:
+        return
+    used: set[EntityId] = set()
+    for operation in operations:
+        if isinstance(
+            operation,
+            (AppendClipsEdit, PlaceClipsEdit, InsertClipsEdit, OverwriteClipsEdit),
+        ):
+            if operation.track_id is not None:
+                used.add(operation.track_id)
+        if isinstance(operation, MoveClipEdit):
+            used.add(operation.target_track_id)
+        if isinstance(operation, MoveClipsEdit):
+            for move in operation.moves:
+                used.add(move.target_track_id)
+    unused = created - used
+    if unused:
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "A Track created in this request must be used by the same request",
+            details={"unused_track_ids": sorted(unused)},
+        )
+
+
+def build_transaction_for_operations(
+    *,
+    project: Project,
+    session_id: EntityId,
+    expected_project_revision: int,
+    operations: Sequence[GraphEditOperation],
+    name: str,
+    impact_summary: Sequence[str] = (),
+    origin: ProjectMutationOrigin = ProjectMutationOrigin.MANUAL,
+    transaction_id: EntityId | None = None,
+) -> ProjectMutationTransaction:
+    """Build the one-transaction change set for one ordered operation batch.
+
+    A single product request (for example ``AddTrack`` + ``Place``) applies all
+    operations to one candidate clone and emits the exact before/after changes
+    as **one** history entry. A rejected operation raises before any change is
+    recorded, so the caller's Project is untouched.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    ops = tuple(operations)
+    if not ops:
+        raise ValueError("operations must be non-empty")
+    if any(not _is_supported_graph_operation(op) for op in ops):
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "operations must contain only composite edit operations",
+            details={
+                "value_types": sorted({type(op).__name__ for op in ops})
+            },
+        )
+    _validate_batch_new_track_usage(ops)
+    next_project = project
+    deleted_clip = False
+    for operation in ops:
+        if isinstance(operation, DeleteClipEdit):
+            deleted_clip = True
+        next_project = _apply_operation(next_project, operation)
+    if deleted_clip:
+        next_project = _clear_tracks_when_no_clips_remain(next_project)
+    return _transaction_for_candidate(
+        project=project,
+        next_project=next_project,
+        session_id=session_id,
+        expected_project_revision=expected_project_revision,
+        name=name,
+        impact_summary=impact_summary,
+        origin=origin,
+        transaction_id=transaction_id,
+        fallback_name=None,
+    )
+
+
+def _clear_tracks_when_no_clips_remain(
+    project: Project,
+) -> Project:
+    """``TE-REQ-017``: a delete leaving no Clip clears every empty Track.
+
+    The main Media identity is cleared by the same ``remove_track`` commit, so
+    the whole cleanup is one candidate and one history entry. It never runs
+    while any Clip remains.
+    """
+
+    if not project.timeline.tracks:
+        return project
+    if any(track.items for track in project.timeline.tracks):
+        return project
+    candidate = project._clone_for_edit()
+    editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+    for track in tuple(editor.timeline.tracks):
+        editor.remove_track(track.id)
+    candidate.validate()
+    return candidate
+
+
+def _transaction_for_candidate(
+    *,
+    project: Project,
+    next_project: Project,
+    session_id: EntityId,
+    expected_project_revision: int,
+    name: str | None,
+    impact_summary: Sequence[str],
+    origin: ProjectMutationOrigin,
+    transaction_id: EntityId | None,
+    fallback_name: str | None,
+) -> ProjectMutationTransaction:
+    session_id = _require_entity_id(session_id, field_name="session_id")
+    if (
+        isinstance(expected_project_revision, bool)
+        or not isinstance(expected_project_revision, int)
+        or expected_project_revision < 0
+    ):
+        raise ValueError(
+            "expected_project_revision must be a non-bool non-negative integer"
+        )
+    resolved = name if name is not None else fallback_name
+    if not isinstance(resolved, str) or not resolved.strip():
+        raise ValueError("name must be a non-empty string")
+    summary = tuple(impact_summary)
+    if any(not isinstance(item, str) for item in summary):
+        raise TypeError("impact_summary must contain strings")
+    if not isinstance(origin, ProjectMutationOrigin):
+        raise TypeError("origin must be a ProjectMutationOrigin")
+    resolved_transaction_id = (
+        transaction_id
+        if transaction_id is not None
+        else f"transaction-{uuid4().hex}"
+    )
+    changes: list[
+        AssetCollectionChange | TimelineChange | SequenceChange
+    ] = []
+    if next_project.assets != project.assets:
+        changes.append(
+            AssetCollectionChange(
+                project_id=project.id,
+                before=project.assets,
+                after=next_project.assets,
+            )
+        )
+    if (
+        next_project.timeline != project.timeline
+        or next_project.sequence.main_media_track_id
+        != project.sequence.main_media_track_id
+    ):
+        changes.append(
+            TimelineChange(
+                sequence_id=project.sequence.id,
+                before_timeline=project.timeline,
+                after_timeline=next_project.timeline,
+                before_main_media_track_id=project.sequence.main_media_track_id,
+                after_main_media_track_id=next_project.sequence.main_media_track_id,
+            )
+        )
+    elif (
+        next_project.sequence.program_settings
+        != project.sequence.program_settings
+        or next_project.sequence.markers != project.sequence.markers
+    ):
+        changes.append(
+            SequenceChange(
+                sequence_id=project.sequence.id,
+                before=project.sequence,
+                after=next_project.sequence,
+            )
+        )
+    return ProjectMutationTransaction(
+        session_id=session_id,
+        project_id=project.id,
+        sequence_id=project.sequence.id,
+        graph_id=(
+            project.timeline.id
+            if any(
+                isinstance(change, TimelineChange)
+                for change in changes
+            )
+            else None
+        ),
+        expected_project_revision=expected_project_revision,
+        transaction_id=resolved_transaction_id,
+        name=resolved,
+        impact_summary=summary,
+        origin=origin,
+        changes=ProjectChangeSet(tuple(changes)),
+    )
+
+
+def build_transaction(
+    *,
+    project: Project,
+    session_id: EntityId,
+    expected_project_revision: int,
+    operation: GraphEditOperation,
+    name: str | None = None,
+    impact_summary: Sequence[str] = (),
+    origin: ProjectMutationOrigin = ProjectMutationOrigin.MANUAL,
+    transaction_id: EntityId | None = None,
+) -> ProjectMutationTransaction:
+    """Build the one-transaction change set for a composite operation.
+
+    The candidate is computed eagerly; when it equals the current Project the
+    change set is empty and the transaction is a formal no-op (no history entry,
+    no revision advance). A rejected candidate raises the Core/editing error and
+    nothing is recorded.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    return _transaction_for_candidate(
+        project=project,
+        next_project=_apply_operation(project, operation),
+        session_id=session_id,
+        expected_project_revision=expected_project_revision,
+        name=name,
+        impact_summary=impact_summary,
+        origin=origin,
+        transaction_id=transaction_id,
+        fallback_name=_DEFAULT_NAMES[type(operation)],
+    )

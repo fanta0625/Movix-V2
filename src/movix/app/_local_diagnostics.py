@@ -181,6 +181,58 @@ _MEDIA_DROP_BLOCKER_REASONS = frozenset(
         "drop_target_incompatible",
     }
 )
+# A drop that passes admission can still be refused by the editing owner (a
+# Core placement rule) or by the command gate. Those stable error identities
+# are owned by their modules; this runtime mirrors the values so a dispatch
+# failure keeps a locatable code instead of collapsing to free text or a single
+# ``dispatch_failed`` placeholder. Every value is a frozen sink-safe identifier.
+_MEDIA_DROP_DISPATCH_CODES = frozenset(
+    {
+        # movix.core.ErrorCode (place/append/insert/overwrite candidate rules)
+        "duplicate_id",
+        "invalid_id",
+        "entity_not_found",
+        "invalid_time",
+        "invalid_time_range",
+        "invalid_project",
+        "invalid_asset",
+        "invalid_timeline",
+        "invalid_track",
+        "invalid_clip",
+        "source_out_of_bounds",
+        "track_type_mismatch",
+        "clip_overlap",
+        "frame_misaligned",
+        "conform_required",
+        "unsupported_conform",
+        "entity_in_use",
+        "invalid_metadata",
+        "invalid_operation",
+        "unsupported_operation",
+        "invalid_track_order",
+        "invalid_stream_binding",
+        "invalid_av_link",
+        "linked_edit_required",
+        "track_locked",
+        # movix.editing.ProjectEditingErrorCode (session/history/transaction)
+        "nothing_to_undo",
+        "nothing_to_redo",
+        "session_stale",
+        "session_not_editable",
+        "project_stale",
+        "target_stale",
+        "mutation_conflict",
+        "history_conflict",
+        "invalid_request",
+        "transaction_failed",
+        # movix.app WorkspaceCommandRejectionCode (router gate)
+        "workspace_current_tab_required",
+        "workspace_command_target_not_accepting",
+        "workspace_command_target_stale",
+        "workspace_command_target_forbidden",
+        "workspace_command_policy_blocked",
+    }
+)
 _MEDIA_DROP_ARM_REASONS = frozenset(
     {"no_render_envelope", "tab_mismatch", "identity_unavailable"}
 )
@@ -213,6 +265,7 @@ _MEDIA_DROP_REASONS_BY_CODE: dict[str, frozenset[str]] = {
     "media_drop_admission_late": frozenset({"-"}),
     "media_drop_committed": frozenset({"-"}),
     "media_drop_dispatch_failed": _MEDIA_DROP_BLOCKER_REASONS
+    | _MEDIA_DROP_DISPATCH_CODES
     | frozenset({"dispatch_failed"}),
     "media_drop_cancelled": _MEDIA_DROP_CANCEL_REASONS,
 }

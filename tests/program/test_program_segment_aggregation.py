@@ -28,8 +28,8 @@ def test_full_segments_partition_gap_video_and_audio_content() -> None:
     project = make_project()
     add_asset(project, asset_id="video", video_id="video-stream")
     add_asset(project, asset_id="audio", audio_id="audio-stream")
-    add_track(project, "v1", TrackKind.VIDEO)
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "v1", TrackKind.MEDIA)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_video(
         project,
         track_id="v1",
@@ -72,7 +72,7 @@ def test_full_segments_partition_gap_video_and_audio_content() -> None:
 def test_range_segments_include_audio_boundaries_and_exact_source_mapping() -> None:
     project = make_project()
     add_asset(project, asset_id="audio", audio_id="stream")
-    add_track(project, "a1", TrackKind.AUDIO)
+    add_track(project, "a1", TrackKind.MEDIA)
     insert_audio(
         project,
         track_id="a1",

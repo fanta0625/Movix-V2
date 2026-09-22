@@ -1,4 +1,4 @@
-"""Shared pure field codecs for the sole Project JSON v0.4 format."""
+"""Shared pure field codecs for the sole Project JSON v0.5 format."""
 
 from __future__ import annotations
 
@@ -12,23 +12,16 @@ from typing import Any
 
 from ._sequence_marker import MarkerColor, SequenceMarker
 from ._sequence_program import ProgramCanvas, ProgramSettings
-from ._target_project import Project
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import validate_metadata
 from .enums import (
-    ConformPolicy,
     StreamKind,
-    TrackKind,
     VideoFrameRateMode,
 )
 from .errors import CoreError, ErrorCode
 from .models import (
-    AVClipLink,
     AudioStream,
     ContainerStreamBinding,
-    MediaClip,
-    TextClip,
-    Track,
     VideoDisplayTransform,
     VideoStream,
 )
@@ -113,52 +106,6 @@ def _binding_document(
     }
 
 
-def _track_document(track: Track) -> dict[str, JSONValue]:
-    return {
-        "id": track.id,
-        "name": track.name,
-        "kind": track.kind.value,
-        "locked": track.locked,
-        "sync_locked": track.sync_locked,
-        "muted": track.muted,
-        "soloed": track.soloed,
-        "metadata": _metadata_document(track.metadata),
-        "items": [_item_document(item) for item in track.items],
-    }
-
-
-def _item_document(item: MediaClip | TextClip) -> dict[str, JSONValue]:
-    if isinstance(item, MediaClip):
-        return {
-            "type": "media",
-            "id": item.id,
-            "name": item.name,
-            "asset_id": item.asset_id,
-            "stream_id": item.stream_id,
-            "source_range": _range_document(item.source_range),
-            "timeline_range": _range_document(item.timeline_range),
-            "conform": item.conform.value,
-            "muted": item.muted,
-            "metadata": _metadata_document(item.metadata),
-        }
-    return {
-        "type": "text",
-        "id": item.id,
-        "name": item.name,
-        "text": item.text,
-        "timeline_range": _range_document(item.timeline_range),
-        "metadata": _metadata_document(item.metadata),
-    }
-
-
-def _link_document(link: AVClipLink) -> dict[str, JSONValue]:
-    return {
-        "id": link.id,
-        "video_clip_id": link.video_clip_id,
-        "audio_clip_id": link.audio_clip_id,
-    }
-
-
 def _time_document(value: Time) -> dict[str, JSONValue]:
     return {"value": value.value, "timescale": value.timescale}
 
@@ -195,6 +142,28 @@ def _parse_marker(value: object, path: str) -> SequenceMarker:
 
 def _rate_document(value: FrameRate) -> dict[str, JSONValue]:
     return {"numerator": value.numerator, "denominator": value.denominator}
+
+
+def _canvas_document(canvas: ProgramCanvas) -> dict[str, JSONValue]:
+    return {
+        "width_pixels": canvas.width_pixels,
+        "height_pixels": canvas.height_pixels,
+        "pixel_aspect_ratio": {
+            "numerator": canvas.pixel_aspect_ratio.numerator,
+            "denominator": canvas.pixel_aspect_ratio.denominator,
+        },
+    }
+
+
+def _program_settings_document(
+    settings: ProgramSettings,
+) -> dict[str, JSONValue]:
+    """Encode ProgramSettings; shared by every Project schema version."""
+
+    return {
+        "edit_rate": _rate_document(settings.edit_rate),
+        "canvas": _canvas_document(settings.canvas),
+    }
 
 
 def _range_document(value: TimeRange) -> dict[str, JSONValue]:
@@ -338,161 +307,6 @@ def _parse_stream(value: object, path: str) -> VideoStream | AudioStream:
         metadata=_parse_metadata(
             _required(data, "metadata", f"{path}.metadata"),
             f"{path}.metadata",
-        ),
-    )
-
-
-def _parse_track_into(
-    project: Project, editor: object, value: object, path: str
-) -> None:
-    data = _closed_mapping(value, path, None)
-    _require_closed_fields(
-        data,
-        path,
-        {
-            "id",
-            "name",
-            "kind",
-            "locked",
-            "sync_locked",
-            "muted",
-            "soloed",
-            "metadata",
-            "items",
-        },
-    )
-    track = editor.add_track(
-        track_id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
-        name=_string(_required(data, "name", f"{path}.name"), f"{path}.name"),
-        kind=_parse_enum(
-            TrackKind,
-            _required(data, "kind", f"{path}.kind"),
-            f"{path}.kind",
-        ),
-        locked=_boolean(
-            _required(data, "locked", f"{path}.locked"), f"{path}.locked"
-        ),
-        sync_locked=_boolean(
-            _required(data, "sync_locked", f"{path}.sync_locked"),
-            f"{path}.sync_locked",
-        ),
-        muted=_boolean(
-            _required(data, "muted", f"{path}.muted"), f"{path}.muted"
-        ),
-        soloed=_boolean(
-            _required(data, "soloed", f"{path}.soloed"), f"{path}.soloed"
-        ),
-        metadata=_parse_metadata(
-            _required(data, "metadata", f"{path}.metadata"), f"{path}.metadata"
-        ),
-    )
-    for index, item in enumerate(
-        _array(_required(data, "items", f"{path}.items"), f"{path}.items")
-    ):
-        _parse_item_into(project, editor, track.id, item, f"{path}.items[{index}]")
-
-
-def _parse_item_into(
-    project: Project,
-    editor: object,
-    track_id: EntityId,
-    value: object,
-    path: str,
-) -> None:
-    data = _closed_mapping(value, path, None)
-    item_type = _string(_required(data, "type", f"{path}.type"), f"{path}.type")
-    if item_type == "media":
-        _require_closed_fields(
-            data,
-            path,
-            {
-                "type", "id", "name", "asset_id", "stream_id", "source_range",
-                "timeline_range", "conform", "muted", "metadata",
-            },
-        )
-        editor.insert_media_clip(
-            track_id=track_id,
-            asset_id=_string(
-                _required(data, "asset_id", f"{path}.asset_id"),
-                f"{path}.asset_id",
-            ),
-            stream_id=_string(
-                _required(data, "stream_id", f"{path}.stream_id"),
-                f"{path}.stream_id",
-            ),
-            at=_parse_range(
-                _required(data, "timeline_range", f"{path}.timeline_range"),
-                f"{path}.timeline_range",
-            ).start,
-            source_range=_parse_range(
-                _required(data, "source_range", f"{path}.source_range"),
-                f"{path}.source_range",
-            ),
-            name=_string(_required(data, "name", f"{path}.name"), f"{path}.name"),
-            conform=_parse_enum(
-                ConformPolicy,
-                _required(data, "conform", f"{path}.conform"),
-                f"{path}.conform",
-            ),
-            clip_id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
-            metadata=_parse_metadata(
-                _required(data, "metadata", f"{path}.metadata"), f"{path}.metadata"
-            ),
-            muted=_boolean(
-                _required(data, "muted", f"{path}.muted"), f"{path}.muted"
-            ),
-        )
-        expected_range = _parse_range(
-            _required(data, "timeline_range", f"{path}.timeline_range"),
-            f"{path}.timeline_range",
-        )
-        if editor.timeline.get_item(_string(data["id"], f"{path}.id")).timeline_range != expected_range:
-            raise ProjectFormatError(
-                ProjectFormatErrorCode.MODEL_INVALID,
-                "Timeline placement was not preserved while loading",
-                path=f"{path}.timeline_range",
-            )
-        return
-    if item_type == "text":
-        _require_closed_fields(
-            data,
-            path,
-            {"type", "id", "name", "text", "timeline_range", "metadata"},
-        )
-        editor.insert_text_clip(
-            track_id=track_id,
-            text=_string(_required(data, "text", f"{path}.text"), f"{path}.text"),
-            timeline_range=_parse_range(
-                _required(data, "timeline_range", f"{path}.timeline_range"),
-                f"{path}.timeline_range",
-            ),
-            name=_string(_required(data, "name", f"{path}.name"), f"{path}.name"),
-            clip_id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
-            metadata=_parse_metadata(
-                _required(data, "metadata", f"{path}.metadata"), f"{path}.metadata"
-            ),
-        )
-        return
-    raise ProjectFormatError(
-        ProjectFormatErrorCode.INVALID_FIELD,
-        "Timeline item type must be media or text",
-        path=f"{path}.type",
-        details={"value": item_type},
-    )
-
-
-def _parse_link(value: object, path: str) -> AVClipLink:
-    data = _closed_mapping(value, path, None)
-    _require_closed_fields(data, path, {"id", "video_clip_id", "audio_clip_id"})
-    return AVClipLink(
-        id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
-        video_clip_id=_string(
-            _required(data, "video_clip_id", f"{path}.video_clip_id"),
-            f"{path}.video_clip_id",
-        ),
-        audio_clip_id=_string(
-            _required(data, "audio_clip_id", f"{path}.audio_clip_id"),
-            f"{path}.audio_clip_id",
         ),
     )
 

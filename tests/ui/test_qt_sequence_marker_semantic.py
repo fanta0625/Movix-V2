@@ -22,15 +22,17 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core import Project
+from movix.core._project_codec import project_to_bytes
+
+from tests.ui.support.composite import video_clip
 
 
 def _make_project_file(path: Path) -> Path:
@@ -59,15 +61,16 @@ def _make_project_file(path: Path) -> Path:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.insert_media_clip(
-        track_id="track-v1",
-        asset_id="asset-1",
-        stream_id="video-0",
-        at=Time.zero(),
-        source_range=TimeRange(Time.zero(), Time.seconds(5)),
-        name="Video Clip",
-        clip_id="clip-v1",
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.insert_clip(
+        "track-v1",
+        video_clip(
+            "clip-v1",
+            "asset-1",
+            "video-0",
+            duration=Time.seconds(5),
+            name="Video Clip",
+        ),
     )
     flavor = (
         MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
@@ -76,7 +79,7 @@ def _make_project_file(path: Path) -> Path:
         flavor,
         str(path.resolve()).replace("\\", "/"),
     )
-    path.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    path.write_bytes(project_to_bytes(project, target_context=context))
     return path
 
 
@@ -117,6 +120,7 @@ def test_semantic_marker_add_select_move_recolor_delete(
             description="initial clip rendered",
             observe=timeline.rendered_card_keys,
         )
+        timeline.use_horizontal_scale_1x()
 
         # 1. Add a marker through the real ruler context menu.
         timeline.open_ruler_marker_menu(content_pixels=100.0)
@@ -219,6 +223,7 @@ def test_semantic_marker_drag_cancels_with_escape(
             description="initial clip rendered",
             observe=timeline.rendered_card_keys,
         )
+        timeline.use_horizontal_scale_1x()
         timeline.open_ruler_marker_menu(content_pixels=100.0)
         timeline.click_marker_action("add_here")
         workspace.wait_for(

@@ -32,6 +32,9 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+)
+from movix.core import Project
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.editing import (
@@ -40,6 +43,7 @@ from movix.editing import (
     ProjectEditingErrorCode,
     RemoveTrackEdit,
 )
+from tests.core.support import insert_subtitle_clip
 
 
 def stage_session(
@@ -55,7 +59,7 @@ def stage_session(
         project=project,
         semantic_snapshot=snapshot,
         source_kind=DocumentSourceKind.CANONICAL,
-        source_schema="movix.project.v0.4",
+        source_schema="movix.project.v0.5",
         path=Path(f"E:/projects/{suffix}.movix"),
         saved_baseline=snapshot,
     )
@@ -63,7 +67,7 @@ def stage_session(
     publication = staged._consume_for_workspace_commit(
         operation_id=f"stage-{suffix}"
     )
-    return request, publication.session
+    return project, publication.session
 
 
 def make_project_with_tracks() -> Project:
@@ -77,8 +81,8 @@ def make_project_with_tracks() -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     return project
 
 
@@ -86,7 +90,8 @@ def make_project_with_clip() -> Project:
     project = make_project_with_tracks()
     editor = project.edit_timeline(project.timeline.id)
     editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
-    editor.insert_text_clip(
+    insert_subtitle_clip(
+        editor,
         track_id="track-s1",
         text="Title",
         timeline_range=TimeRange(Time.seconds(0), Time.seconds(5)),
@@ -96,40 +101,40 @@ def make_project_with_clip() -> Project:
     return project
 
 
-def test_coordinator_add_video_and_audio_tracks_default_names_and_positions() -> None:
+def test_coordinator_add_media_tracks_default_names_and_positions() -> None:
     _, session = stage_session(project=make_project_with_tracks())
     coordinator = TimelineEditCoordinator(project_session=session)
     initial = coordinator.observe()
     assert len(initial.project.timeline.tracks) == 2
     assert [t.name for t in initial.project.timeline.tracks] == ["V1", "A1"]
 
-    # 1. Add video track without explicit name -> defaults to "V2", inserted before A1
-    result_v = coordinator.add_track(TrackKind.VIDEO)
+    # 1. Add a Media track without an explicit name -> defaults to "M1", appended.
+    result_v = coordinator.add_track(TrackKind.MEDIA)
     assert result_v.status is ProjectEditStatus.COMMITTED
     after_v = coordinator.observe()
     tracks_v = after_v.project.timeline.tracks
     assert len(tracks_v) == 3
-    assert [t.name for t in tracks_v] == ["V1", "V2", "A1"]
-    assert tracks_v[1].kind is TrackKind.VIDEO
+    assert [t.name for t in tracks_v] == ["V1", "A1", "M1"]
+    assert tracks_v[2].kind is TrackKind.MEDIA
     assert after_v.state.is_dirty
     assert after_v.editing.history.entry_count == 1
     assert after_v.editing.history.cursor == 1
 
-    # 2. Add audio track without explicit name -> defaults to "A2", appended at end
-    result_a = coordinator.add_track(TrackKind.AUDIO)
+    # 2. Add a second Media track without an explicit name -> defaults to "M2".
+    result_a = coordinator.add_track(TrackKind.MEDIA)
     assert result_a.status is ProjectEditStatus.COMMITTED
     after_a = coordinator.observe()
     tracks_a = after_a.project.timeline.tracks
     assert len(tracks_a) == 4
-    assert [t.name for t in tracks_a] == ["V1", "V2", "A1", "A2"]
-    assert tracks_a[3].kind is TrackKind.AUDIO
+    assert [t.name for t in tracks_a] == ["V1", "A1", "M1", "M2"]
+    assert tracks_a[3].kind is TrackKind.MEDIA
     assert after_a.editing.history.entry_count == 2
     assert after_a.editing.history.cursor == 2
 
     # 3. Undo both additions
     session.editing.undo(expected=after_a.editing.version)
     after_undo_1 = coordinator.observe()
-    assert [t.name for t in after_undo_1.project.timeline.tracks] == ["V1", "V2", "A1"]
+    assert [t.name for t in after_undo_1.project.timeline.tracks] == ["V1", "A1", "M1"]
 
     session.editing.undo(expected=after_undo_1.editing.version)
     after_undo_2 = coordinator.observe()
@@ -139,11 +144,11 @@ def test_coordinator_add_video_and_audio_tracks_default_names_and_positions() ->
     # 4. Redo additions
     session.editing.redo(expected=after_undo_2.editing.version)
     after_redo_1 = coordinator.observe()
-    assert [t.name for t in after_redo_1.project.timeline.tracks] == ["V1", "V2", "A1"]
+    assert [t.name for t in after_redo_1.project.timeline.tracks] == ["V1", "A1", "M1"]
 
     session.editing.redo(expected=after_redo_1.editing.version)
     after_redo_2 = coordinator.observe()
-    assert [t.name for t in after_redo_2.project.timeline.tracks] == ["V1", "V2", "A1", "A2"]
+    assert [t.name for t in after_redo_2.project.timeline.tracks] == ["V1", "A1", "M1", "M2"]
     assert after_redo_2.state.is_dirty
 
 
@@ -151,25 +156,25 @@ def test_coordinator_remove_empty_track_and_undo_redo() -> None:
     _, session = stage_session(project=make_project_with_tracks())
     coordinator = TimelineEditCoordinator(project_session=session)
 
-    # Add V2 then remove V1 (empty)
-    coordinator.add_track(TrackKind.VIDEO)
-    assert [t.name for t in coordinator.observe().project.timeline.tracks] == ["V1", "V2", "A1"]
+    # Add M1 then remove V1 (empty)
+    coordinator.add_track(TrackKind.MEDIA)
+    assert [t.name for t in coordinator.observe().project.timeline.tracks] == ["V1", "A1", "M1"]
 
     result = coordinator.remove_track("track-v1")
     assert result.status is ProjectEditStatus.COMMITTED
     after_remove = coordinator.observe()
-    assert [t.name for t in after_remove.project.timeline.tracks] == ["V2", "A1"]
+    assert [t.name for t in after_remove.project.timeline.tracks] == ["A1", "M1"]
     assert after_remove.editing.history.entry_count == 2
 
     # Undo removal restores V1
     session.editing.undo(expected=after_remove.editing.version)
     after_undo = coordinator.observe()
-    assert [t.name for t in after_undo.project.timeline.tracks] == ["V1", "V2", "A1"]
+    assert [t.name for t in after_undo.project.timeline.tracks] == ["V1", "A1", "M1"]
 
     # Redo removal removes V1 again
     session.editing.redo(expected=after_undo.editing.version)
     after_redo = coordinator.observe()
-    assert [t.name for t in after_redo.project.timeline.tracks] == ["V2", "A1"]
+    assert [t.name for t in after_redo.project.timeline.tracks] == ["A1", "M1"]
 
 
 def test_coordinator_remove_non_empty_track_rejected_atomically() -> None:
@@ -199,10 +204,10 @@ def test_coordinator_stale_revision_protection() -> None:
     initial_version = coordinator.observe().editing.version
 
     # Advance revision
-    coordinator.add_track(TrackKind.VIDEO)
+    coordinator.add_track(TrackKind.MEDIA)
 
     # Attempt add with stale version
-    stale_add = coordinator.add_track(TrackKind.VIDEO, expected=initial_version)
+    stale_add = coordinator.add_track(TrackKind.MEDIA, expected=initial_version)
     assert stale_add.status is ProjectEditStatus.REJECTED
     assert stale_add.error is not None
     assert stale_add.error.code is ProjectEditingErrorCode.PROJECT_STALE
@@ -238,7 +243,7 @@ def test_multi_tab_strict_isolation(tmp_path: Path) -> None:
     coordinator_b = TimelineEditCoordinator(project_session=session_b)
 
     # Add track in Tab A
-    res_a = coordinator_a.add_track(TrackKind.VIDEO, name="V_Custom")
+    res_a = coordinator_a.add_track(TrackKind.MEDIA, name="V_Custom")
     assert res_a.status is ProjectEditStatus.COMMITTED
 
     # Tab A has new track; Tab B must NOT have it
@@ -271,8 +276,8 @@ def test_save_and_reopen_track_add_remove_round_trip(tmp_path: Path) -> None:
     coordinator = TimelineEditCoordinator(project_session=session)
 
     # Add V1 and A1
-    coordinator.add_track(TrackKind.VIDEO, name="Video 1", track_id="t-v1")
-    coordinator.add_track(TrackKind.AUDIO, name="Audio 1", track_id="t-a1")
+    coordinator.add_track(TrackKind.MEDIA, name="Video 1", track_id="t-v1")
+    coordinator.add_track(TrackKind.MEDIA, name="Audio 1", track_id="t-a1")
 
     # Save via Router
     target = router.snapshot().current_target
@@ -315,10 +320,10 @@ def test_save_and_reopen_track_add_remove_round_trip(tmp_path: Path) -> None:
     assert len(reopened_tracks) == 2
     assert reopened_tracks[0].id == "t-v1"
     assert reopened_tracks[0].name == "Video 1"
-    assert reopened_tracks[0].kind is TrackKind.VIDEO
+    assert reopened_tracks[0].kind is TrackKind.MEDIA
     assert reopened_tracks[1].id == "t-a1"
     assert reopened_tracks[1].name == "Audio 1"
-    assert reopened_tracks[1].kind is TrackKind.AUDIO
+    assert reopened_tracks[1].kind is TrackKind.MEDIA
 
 
 def test_router_dispatch_add_and_remove_track(tmp_path: Path) -> None:
@@ -337,7 +342,7 @@ def test_router_dispatch_add_and_remove_track(tmp_path: Path) -> None:
         CommandId.EDIT_ADD_TRACK,
         router.snapshot().workspace_revision,
         target=target,
-        payload=AddTrackCommandPayload(kind=TrackKind.VIDEO, name="V_Router"),
+        payload=AddTrackCommandPayload(kind=TrackKind.MEDIA, name="V_Router"),
     )
     result_add = router.dispatch(inv_add)
     assert result_add.status is CommandResultStatus.EXECUTED
@@ -369,25 +374,18 @@ def test_router_dispatch_add_and_remove_track(tmp_path: Path) -> None:
     assert not any(t.id == new_track_id for t in session.observe().project.timeline.tracks)
 
 
-def test_add_tracks_strictly_preserves_video_above_audio_hierarchy() -> None:
+def test_add_tracks_default_media_names_append_in_order() -> None:
     _, session = stage_session(project=make_project_with_tracks())
     coordinator = TimelineEditCoordinator(project_session=session)
-    # Initial: V1, A1
-    coordinator.add_track(TrackKind.AUDIO)  # -> A2 at end: V1, A1, A2
-    coordinator.add_track(TrackKind.VIDEO)  # -> V2 inserted before A1: V1, V2, A1, A2
-    coordinator.add_track(TrackKind.VIDEO)  # -> V3 inserted before A1: V1, V2, V3, A1, A2
-    coordinator.add_track(TrackKind.AUDIO)  # -> A3 at end: V1, V2, V3, A1, A2, A3
+    # Initial: V1, A1; every added Media Track takes the next "M#" name.
+    coordinator.add_track(TrackKind.MEDIA)
+    coordinator.add_track(TrackKind.MEDIA)
+    coordinator.add_track(TrackKind.MEDIA)
+    coordinator.add_track(TrackKind.MEDIA)
 
     tracks = coordinator.observe().project.timeline.tracks
-    assert [t.name for t in tracks] == ["V1", "V2", "V3", "A1", "A2", "A3"]
-    assert [t.kind for t in tracks] == [
-        TrackKind.VIDEO,
-        TrackKind.VIDEO,
-        TrackKind.VIDEO,
-        TrackKind.AUDIO,
-        TrackKind.AUDIO,
-        TrackKind.AUDIO,
-    ]
+    assert [t.name for t in tracks] == ["V1", "A1", "M1", "M2", "M3", "M4"]
+    assert [t.kind for t in tracks] == [TrackKind.MEDIA] * 6
 
 
 def test_remove_nonexistent_track_reports_entity_not_found() -> None:

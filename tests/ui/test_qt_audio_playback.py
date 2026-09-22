@@ -19,12 +19,14 @@ from movix.app import (
 )
 from movix.core import (
     ContainerStreamBinding,
-    Project,
+    MediaPathFlavor,
+    ProjectDocumentContext,
     StreamKind,
     Time,
     TimeRange,
     create_project_semantic_snapshot,
 )
+from movix.core._project_codec import project_from_bytes
 from movix.media import AudioOutputSpec, AudioSampleFormat
 
 
@@ -298,6 +300,19 @@ def test_pyav_audio_worker_mixes_multiple_contributions_on_one_grid() -> None:
     adapter.close()
 
 
+def _load_project(name: str):
+    """Load a v0.5 fixture with its own document context (ADR-0008)."""
+
+    import os
+
+    path = MEDIA_ROOT / name
+    flavor = MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    context = ProjectDocumentContext(
+        flavor, str(path.resolve()).replace("\\", "/")
+    )
+    return project_from_bytes(path.read_bytes(), source_context=context)
+
+
 def test_preview_coordinator_feeds_real_mixed_pcm_for_multiple_contributions() -> None:
     _ensure_app()
     from movix.app import (
@@ -313,7 +328,7 @@ def test_preview_coordinator_feeds_real_mixed_pcm_for_multiple_contributions() -
     )
     from movix.ui.qt import PyAVAudioDecoderAdapter
 
-    project = Project.load_json(MEDIA_ROOT / "multi_audio_project.movix.json")
+    project = _load_project("multi_audio_project.movix.json")
     program = evaluate_full_program(
         project,
         correlation=ProgramInputCorrelation(

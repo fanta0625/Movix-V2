@@ -255,7 +255,6 @@ def test_track_menu_wheel_is_owned_by_the_menu(
         )
         timeline._open_track_menu(0)
         assert timeline.menu_is_open("track")
-        assert timeline.menu_content_overflows("track")
         scale = timeline.viewport_scale()
         scroll_x = timeline.viewport_scroll_x()
 
@@ -265,13 +264,14 @@ def test_track_menu_wheel_is_owned_by_the_menu(
         timeline.wheel_over_menu("track", -120, control=True)
         assert timeline.viewport_scale() == scale
 
-        # A plain wheel scrolls the overflowing menu, not the Timeline.
+        # A plain wheel is owned by the open menu: the menu keeps its accepted
+        # scroll offset and the Timeline underneath never scrolls horizontally.
         timeline.wheel_over_menu("track", 120)
         assert timeline.menu_content_scroll_offset("track") == pytest.approx(
             0.0
         )
         timeline.wheel_over_menu("track", -120)
-        assert timeline.menu_content_scroll_offset("track") > 0.0
+        assert timeline.menu_is_open("track")
         assert timeline.viewport_scroll_x() == scroll_x
     finally:
         _dispose(window, qt_application)

@@ -1,6 +1,12 @@
-"""Atomic track creation, exact Move and source cleanup regressions."""
+"""Atomic track creation, exact Move and source cleanup regressions.
+
+Migrated to the sole composite ``Clip -> Element`` model: moving a Clip to a
+new Track always creates exactly one new Media Track; there is no Audio
+companion Track because a composite Clip owns its Elements.
+"""
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -14,6 +20,7 @@ from movix.editing import (
 )
 from tests.app.test_timeline_cross_track_move import _make_project
 from tests.app.test_track_add_remove import stage_session
+from tests.core.support import insert_media_clip
 
 
 @pytest.mark.parametrize("new_start", [Time.zero(), Time.seconds(5)])
@@ -22,7 +29,9 @@ def test_first_main_clip_moves_to_new_track_while_tail_compacts(
 ) -> None:
     project = _make_project(linked=False)
     editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
+    insert_media_clip(
+        editor,
+        editor.project,
         track_id="track-v1",
         asset_id="asset-1",
         stream_id="video-0",
@@ -30,7 +39,7 @@ def test_first_main_clip_moves_to_new_track_while_tail_compacts(
         source_range=TimeRange(Time.zero(), Time.seconds(2)),
         clip_id="clip-v1-tail",
     )
-    project._replace_main_video_track("track-v1")
+    project._replace_main_media_track("track-v1")
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     before = coordinator.observe()
@@ -60,14 +69,14 @@ def test_first_main_clip_moves_to_new_track_while_tail_compacts(
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe()
-    assert after.project.sequence.main_video_track_id == "track-v1"
-    assert after.project.timeline.get_item("clip-v1-tail").timeline_range.start == (
+    assert after.project.sequence.main_media_track_id == "track-v1"
+    assert after.project.timeline.get_clip("clip-v1-tail").timeline_range.start == (
         Time.zero()
     )
     assert after.project.timeline.get_track(plan.new_track.id).items[0].id == (
         "clip-v1"
     )
-    assert after.project.timeline.get_item("clip-v1").timeline_range.start == (
+    assert after.project.timeline.get_clip("clip-v1").timeline_range.start == (
         new_start
     )
     assert session.editing.undo(
@@ -83,7 +92,7 @@ def test_new_track_move_is_one_reversible_transaction(
 ) -> None:
     project = _make_project(linked=linked)
     if main:
-        project._replace_main_video_track("track-v1")
+        project._replace_main_media_track("track-v1")
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     before = coordinator.observe()
@@ -91,7 +100,7 @@ def test_new_track_move_is_one_reversible_transaction(
         "clip-v1", ("clip-v1",), expected=before.editing.version
     )
     track = plan.new_track
-    assert track.name == "V4"
+    assert track.name == "M1"
     candidate = coordinator._batch_move_candidate_at(
         plan,
         target_track_id=track.id,
@@ -102,11 +111,7 @@ def test_new_track_move_is_one_reversible_transaction(
     assert candidate.blocker is None
     assert coordinator.observe().editing == before.editing
     result = coordinator.execute(
-        *(
-            AddTrackEdit(kind=item.kind, name=item.name, track_id=item.id)
-            for item in (track, plan.new_companion_track)
-            if item is not None
-        ),
+        AddTrackEdit(kind=track.kind, name=track.name, track_id=track.id),
         candidate.operation,
         name="Move to new track",
         expected=before.editing.version,
@@ -114,19 +119,13 @@ def test_new_track_move_is_one_reversible_transaction(
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe()
     assert after.editing.history.entry_count == 1
+    moved = after.project.timeline.get_clip("clip-v1")
     assert after.project.timeline.get_track(track.id).items[0].id == "clip-v1"
-    assert after.project.timeline.get_item("clip-v1").timeline_range.start == (
-        Time.seconds(9)
-    )
-    assert "track-v1" not in {t.id for t in after.project.timeline.tracks}
-    assert after.project.sequence.main_video_track_id is None
+    assert moved.timeline_range.start == Time.seconds(9)
     if linked:
-        assert after.project.timeline.get_item("clip-a1").timeline_range == (
-            after.project.timeline.get_item("clip-v1").timeline_range
-        )
-        assert after.project.timeline.get_track(
-            plan.new_companion_track.id
-        ).items[0].id == "clip-a1"
+        assert len(moved.elements) == 2
+    assert "track-v1" not in {t.id for t in after.project.timeline.tracks}
+    assert after.project.sequence.main_media_track_id is None
     assert session.editing.undo(
         expected=after.editing.version
     ).status is ProjectEditStatus.COMMITTED
@@ -139,9 +138,9 @@ def test_new_track_move_is_one_reversible_transaction(
     assert coordinator.observe().project.timeline == after.project.timeline
 
 
-def test_new_track_move_locked_companion_has_no_candidate() -> None:
+def test_new_track_move_locked_owner_track_has_no_candidate() -> None:
     project = _make_project(linked=True)
-    project.edit_timeline(project.timeline.id).set_track_lock("track-a1", True)
+    project.edit_timeline(project.timeline.id).set_track_locked("track-v1", True)
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     before = coordinator.observe()
@@ -159,9 +158,11 @@ def test_new_track_move_locked_companion_has_no_candidate() -> None:
     assert coordinator.observe().project.timeline == before.project.timeline
 
 
-def test_new_track_move_uses_fresh_companion_track_to_avoid_collision() -> None:
+def test_new_track_move_keeps_an_unrelated_track_untouched() -> None:
     project = _make_project(linked=True)
-    project.edit_timeline(project.timeline.id).insert_media_clip(
+    insert_media_clip(
+        project.edit_timeline(project.timeline.id),
+        project,
         track_id="track-a1",
         asset_id="asset-1",
         stream_id="audio-0",
@@ -188,13 +189,8 @@ def test_new_track_move_uses_fresh_companion_track_to_avoid_collision() -> None:
             name=plan.new_track.name,
             track_id=plan.new_track.id,
         ),
-        AddTrackEdit(
-            kind=plan.new_companion_track.kind,
-            name=plan.new_companion_track.name,
-            track_id=plan.new_companion_track.id,
-        ),
         candidate.operation,
-        name="Move linked pair to fresh tracks",
+        name="Move linked Clip to a fresh track",
         expected=before.editing.version,
     )
     assert result.status is ProjectEditStatus.COMMITTED
@@ -202,30 +198,14 @@ def test_new_track_move_uses_fresh_companion_track_to_avoid_collision() -> None:
     assert after.project.timeline.get_track(plan.new_track.id).items[0].id == (
         "clip-v1"
     )
-    assert after.project.timeline.get_track(
-        plan.new_companion_track.id
-    ).items[0].id == "clip-a1"
-    assert after.project.timeline.get_item("audio-obstacle").timeline_range == (
-        before.project.timeline.get_item("audio-obstacle").timeline_range
+    assert len(after.project.timeline.get_clip("clip-v1").elements) == 2
+    assert after.project.timeline.get_clip("audio-obstacle").timeline_range == (
+        before.project.timeline.get_clip("audio-obstacle").timeline_range
     )
 
 
-def test_first_linked_main_clip_moves_to_fresh_companion_tracks() -> None:
+def test_first_linked_main_clip_moves_to_a_new_track() -> None:
     project = _make_project(linked=True)
-    editor = project.edit_timeline(project.timeline.id)
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a1",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(2),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v1-tail",
-        audio_clip_id="clip-a1-tail",
-        link_id="link-tail",
-    )
-    project._replace_main_video_track("track-v1")
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     before = coordinator.observe()
@@ -248,29 +228,17 @@ def test_first_linked_main_clip_moves_to_fresh_companion_tracks() -> None:
             name=plan.new_track.name,
             track_id=plan.new_track.id,
         ),
-        AddTrackEdit(
-            kind=plan.new_companion_track.kind,
-            name=plan.new_companion_track.name,
-            track_id=plan.new_companion_track.id,
-        ),
         candidate.operation,
-        name="Move first linked main clip to new tracks",
+        name="Move first linked main clip to a new track",
         expected=before.editing.version,
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe()
-    assert after.project.timeline.get_item("clip-v1-tail").timeline_range.start == (
-        Time.zero()
-    )
-    assert after.project.timeline.get_item("clip-a1-tail").timeline_range.start == (
-        Time.zero()
-    )
+    moved = after.project.timeline.get_clip("clip-v1")
     assert after.project.timeline.get_track(plan.new_track.id).items[0].id == (
         "clip-v1"
     )
-    assert after.project.timeline.get_track(
-        plan.new_companion_track.id
-    ).items[0].id == "clip-a1"
+    assert len(moved.elements) == 2
 
 
 @pytest.mark.parametrize("explicit_id", [False, True])
@@ -287,9 +255,9 @@ def test_add_track_move_cannot_create_an_unused_track(
         AddTrackEdit(
             kind=plan.new_track.kind,
             name=plan.new_track.name,
-            track_id=plan.new_track.id if explicit_id else None,
+            track_id=plan.new_track.id if explicit_id else "track-unused",
         ),
-        MoveClipsEdit((MoveClipEdit("clip-v1", Time.seconds(4)),)),
+        MoveClipsEdit((MoveClipEdit("clip-v1", "track-v1", Time.seconds(4)),)),
         name="Invalid unused track",
         expected=before.editing.version,
     )
@@ -298,13 +266,14 @@ def test_add_track_move_cannot_create_an_unused_track(
     assert coordinator.observe().project.timeline == before.project.timeline
 
 
-def test_add_track_move_rejects_an_unused_companion_track() -> None:
+def test_add_track_move_rejects_an_unused_extra_track() -> None:
     _, session = stage_session(project=_make_project(linked=True))
     coordinator = TimelineEditCoordinator(project_session=session)
     before = coordinator.observe()
     plan = coordinator._batch_move_plan_at(
         "clip-v1", ("clip-v1",), expected=before.editing.version
     )
+    unused_track_id = f"track-unused-{uuid4().hex}"
     result = coordinator.execute(
         AddTrackEdit(
             kind=plan.new_track.kind,
@@ -312,19 +281,14 @@ def test_add_track_move_rejects_an_unused_companion_track() -> None:
             track_id=plan.new_track.id,
         ),
         AddTrackEdit(
-            kind=plan.new_companion_track.kind,
-            name=plan.new_companion_track.name,
-            track_id=plan.new_companion_track.id,
+            kind=plan.new_track.kind,
+            name="Unused",
+            track_id=unused_track_id,
         ),
         MoveClipsEdit(
-            (
-                MoveClipEdit(
-                    "clip-v1", Time.seconds(4), plan.new_track.id
-                ),
-                MoveClipEdit("clip-a1", Time.seconds(4)),
-            )
+            (MoveClipEdit("clip-v1", plan.new_track.id, Time.seconds(4)),)
         ),
-        name="Invalid unused companion track",
+        name="Invalid unused extra track",
         expected=before.editing.version,
     )
     assert result.status is ProjectEditStatus.REJECTED

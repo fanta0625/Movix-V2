@@ -30,8 +30,10 @@ from movix.core import (
     MediaPathFlavor,
     ProjectDocumentContext,
     Time,
-    target_project_from_v04_dict,
-    target_project_to_v04_bytes,
+)
+from movix.core._project_codec import (
+    project_from_dict,
+    project_to_bytes,
 )
 from movix.media import (
     MediaLocationObservation,
@@ -64,14 +66,29 @@ def _dispose(window: object, application: object) -> None:
         application.processEvents()
 
 
+def _current_session(window: object):
+    """The current tab's ProductSession (v0.5 composite Project)."""
+
+    state = window.workspace.observe()
+    tab = next(tab for tab in state.tabs if tab.is_current)
+    return window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+
+
 def _make_empty_project(tmp_path: Path, filename: str = "empty_project.movix.json") -> Path:
     shutil.copy2((_FIXTURES / "av_sync_preview.mp4").resolve(), tmp_path / "av_sync_preview.mp4")
     target = tmp_path / filename
     with open(_FIXTURES / "av_sync_preview_project.movix.json", "r", encoding="utf-8") as f:
         data = json.load(f)
+    # v0.5 composite document: clear every Clip container, keep the Media
+    # Tracks and the Asset/Stream facts the append path observes. The main
+    # Media Track is the documented default target for a Source patch when
+    # several Media Tracks exist.
     for track in data["timeline"]["tracks"]:
         track["items"] = []
-    data["timeline"]["av_clip_links"] = []
+    data["sequence"]["main_media_track_id"] = data["timeline"]["tracks"][0]["id"]
     with open(target, "w", encoding="utf-8") as f:
         json.dump(data, f)
     return target
@@ -89,14 +106,13 @@ def _make_baseline_project(tmp_path: Path, filename: str = "baseline_project.mov
     )
     with open(_FIXTURES / "av_sync_preview_project.movix.json", "r", encoding="utf-8") as f:
         data = json.load(f)
-    project = target_project_from_v04_dict(data, source_context=context)
+    project = project_from_dict(data, source_context=context)
 
     editor = project.edit_timeline(project.timeline.id)
-    for link in tuple(project.timeline.av_clip_links):
-        editor.delete_linked_av(link.id)
     for track in project.timeline.tracks:
         for item in tuple(track.items):
-            editor.delete_clip(item.id)
+            editor.remove_clip(item.id)
+    editor.set_main_media_track(project.timeline.tracks[0].id)
 
     asset = project.get_asset("sync-asset")
     media_target = asset.semantic_media_target
@@ -124,7 +140,7 @@ def _make_baseline_project(tmp_path: Path, filename: str = "baseline_project.mov
         metadata=asset.metadata,
     )
 
-    target.write_bytes(target_project_to_v04_bytes(project, target_context=context))
+    target.write_bytes(project_to_bytes(project, target_context=context))
     return target
 
 
@@ -133,6 +149,26 @@ def _prepare(tmp_path: Path, project: str, *media: str) -> Path:
         shutil.copy2((_FIXTURES / name).resolve(), tmp_path / name)
     target = tmp_path / project
     shutil.copy2((_FIXTURES / project).resolve(), target)
+    # Normalise a v0.5 document so a Source patch resolves the documented
+    # default target when several Media Tracks exist.
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return target
+    sequence = data.get("sequence")
+    if (
+        data.get("schema") == "movix.project.v0.5"
+        and isinstance(sequence, dict)
+        and sequence.get("main_media_track_id") is None
+    ):
+        media_tracks = [
+            track
+            for track in data["timeline"]["tracks"]
+            if track.get("kind") == "media"
+        ]
+        if media_tracks:
+            sequence["main_media_track_id"] = media_tracks[0]["id"]
+            target.write_text(json.dumps(data), encoding="utf-8")
     return target
 
 
@@ -180,11 +216,19 @@ def test_empty_sequence_append_semantic(qt_application: object, tmp_path: Path) 
         card_keys = timeline.rendered_card_keys()
         envelope = timeline.root._input_envelope()
         card = next(c for c in envelope.snapshot.cards if c.visual_key == card_keys[0])
-        assert card.primary_role == "video"
-        assert card.companion_role == "audio"
+        assert card.role == "video"
+        # Composite model: the Audio contribution is an Element of the same
+        # Clip (one card), not a separate linked companion card.
+        appended = _current_session(window).observe().project.timeline.get_clip(
+            timeline.root.selected_clip_id
+        )
+        assert [element.kind.value for element in appended.elements] == [
+            "video",
+            "audio",
+        ]
         projection = timeline.root._render_owner.projection
         assert timeline.root.selected_clip_id == str(
-            projection._resolve_clip_id(card.primary_visual_key)
+            projection._resolve_clip_id(card.visual_key)
         )
 
         # Program playhead did not move from 0
@@ -253,7 +297,7 @@ def test_non_empty_sequence_append_at_content_eos(qt_application: object, tmp_pa
             (
                 c
                 for c in cards
-                if str(projection._resolve_clip_id(c.primary_visual_key))
+                if str(projection._resolve_clip_id(c.visual_key))
                 == selected_id
             ),
             None,
@@ -294,8 +338,7 @@ def test_video_only_append_semantic(qt_application: object, tmp_path: Path) -> N
         assert len(timeline.rendered_card_keys()) == 1
         envelope = timeline.root._input_envelope()
         card = envelope.snapshot.cards[0]
-        assert card.primary_role == "video"
-        assert card.companion_role is None
+        assert card.role == "video"
 
         # Audio track on Project has 0 items
         tab = window._command_router.snapshot().current_target
@@ -336,13 +379,18 @@ def test_audio_only_append_semantic(qt_application: object, tmp_path: Path) -> N
         assert len(timeline.rendered_card_keys()) == 1
         envelope = timeline.root._input_envelope()
         card = envelope.snapshot.cards[0]
-        assert card.primary_role == "audio"
-        assert card.companion_role is None
+        assert card.role == "audio"
 
-        # Video track on Project has 0 items
+        # Audio-only Clip is one composite Clip on the resolved Media Track and
+        # owns no video Element; the other Media Track stays empty.
         tab = window._command_router.snapshot().current_target
         session = window._workspace.get_project_session(tab_id=tab.tab_id, session_id=tab.session_id)
-        assert len(session.observe().project.timeline.get_track("v1").items) == 0
+        placed_track = session.observe().project.timeline.get_track("v1")
+        assert len(placed_track.items) == 1
+        assert [element.kind.value for element in placed_track.items[0].elements] == [
+            "audio"
+        ]
+        assert len(session.observe().project.timeline.get_track("a1").items) == 0
     finally:
         _dispose(window, qt_application)
 
@@ -431,14 +479,17 @@ def test_multi_stream_explicit_stream_choice_append(qt_application: object, tmp_
         driver.wait_for(lambda: "stream_ambiguous" in source.patch_blocker_codes(), description="ambiguous stream")
         assert not source.can_append()
 
-        # Select stream explicitly
-        stream_options = source.patch_stream_options("audio")
+        # Select a stream explicitly through the Q1-A ordered multi-select.
+        stream_options = source.patch_projection().audio_stream_options
         assert len(stream_options) >= 2
-        source.select_patch_stream("audio", stream_options[0])
+        source.toggle_patch_audio_stream(stream_options[0].stream_id)
         driver.process_events()
 
         driver.wait_for(lambda: source.can_append(), description="ready after stream selection")
         assert source.can_append()
+        assert source.patch_audio_selected_stream_ids() == (
+            stream_options[0].stream_id,
+        )
 
         # Append succeeds
         source.click_append()

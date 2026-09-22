@@ -9,7 +9,6 @@ from movix.core import (
     LocalSemanticMediaTarget,
     Time,
     VideoDisplayTransform,
-    VideoTimeResolution,
 )
 
 
@@ -65,7 +64,6 @@ class PreviewState:
     playhead: Time
     is_playing: bool
     status: PreviewStatus
-    resolution: VideoTimeResolution | None
     request: PreviewRequest | None
     frame: PreviewFrame | None
     error: PreviewError | None

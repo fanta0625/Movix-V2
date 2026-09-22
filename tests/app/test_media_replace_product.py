@@ -39,8 +39,8 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
-    target_project_to_v04_bytes,
 )
+from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
 from movix.media import (
     AssetObservedMedia,
@@ -49,7 +49,7 @@ from movix.media import (
     MediaUriKind,
 )
 
-from tests.core.support import make_empty_project
+from tests.core.support import make_empty_project, insert_av_clip
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
     media_batch,
@@ -256,7 +256,7 @@ def test_same_path_changed_replace_updates_baseline_and_stream_facts_atomically(
     )
     project_path = (tmp_path / "same-path.movix").resolve()
     project_path.write_bytes(
-        target_project_to_v04_bytes(
+        project_to_bytes(
             project,
             target_context=ProjectDocumentContext(
                 MediaPathFlavor.WINDOWS,
@@ -783,14 +783,14 @@ def test_replace_rejects_av_link_when_candidate_offsets_break_presentation_range
     video_track = editor.add_track(
         track_id="av-v1",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
     audio_track = editor.add_track(
         track_id="av-a1",
         name="A1",
-        kind=TrackKind.AUDIO,
+        kind=TrackKind.MEDIA,
     )
-    editor.insert_linked_av_clips(
+    insert_av_clip(editor,
         video_track_id=video_track.id,
         audio_track_id=audio_track.id,
         asset_id=asset.id,
@@ -851,8 +851,11 @@ def test_replace_rejects_av_link_when_candidate_offsets_break_presentation_range
             0,
         ),
     )
-    assert not check.accepted
-    assert MediaReplaceReasonCode.AV_LINK_MISMATCH in check.reason_codes
+    # The composite model has no AVClipLink: one Clip owns both Elements, so a
+    # candidate presentation-offset change is not an "AV link" mismatch. The
+    # replacement stays valid while both Element media bindings resolve.
+    assert check.accepted
+    assert MediaReplaceReasonCode.AV_LINK_MISMATCH not in check.reason_codes
 
 
 def _av_baseline() -> ExpectedMediaBaseline:

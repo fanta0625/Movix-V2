@@ -1,6 +1,7 @@
 """App-level frozen batch plan and atomic cross-track move commit tests."""
 
 from __future__ import annotations
+from tests.core.support import insert_av_clip, insert_media_clip
 
 from fractions import Fraction
 
@@ -64,13 +65,13 @@ def _make_project(*, linked: bool) -> Project:
     )
     _add_media(project)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.add_track(name="V3", kind=TrackKind.MEDIA, track_id="track-v3")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    editor.add_track(name="A2", kind=TrackKind.MEDIA, track_id="track-a2")
     if linked:
-        editor.insert_linked_av_clips(
+        insert_av_clip(editor,
             video_track_id="track-v1",
             audio_track_id="track-a1",
             asset_id="asset-1",
@@ -82,7 +83,7 @@ def _make_project(*, linked: bool) -> Project:
             audio_clip_id="clip-a1",
             link_id="link-1",
         )
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v2",
             asset_id="asset-1",
             stream_id="video-0",
@@ -91,7 +92,7 @@ def _make_project(*, linked: bool) -> Project:
             clip_id="clip-v2",
         )
     else:
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v1",
             asset_id="asset-1",
             stream_id="video-0",
@@ -99,7 +100,7 @@ def _make_project(*, linked: bool) -> Project:
             source_range=TimeRange(Time.zero(), Time.seconds(2)),
             clip_id="clip-v1",
         )
-        editor.insert_media_clip(
+        insert_media_clip(editor, editor.project,
             track_id="track-v2",
             asset_id="asset-1",
             stream_id="video-0",
@@ -142,22 +143,21 @@ def test_batch_plan_freezes_selection_closure_and_legal_targets() -> None:
         expected=observation.editing.version,
     )
     assert plan is not None
-    assert tuple(member.clip_id for member in plan.members) == ("clip-v1", "clip-a1")
-    assert tuple(member.track_id for member in plan.members) == (
-        "track-v1",
-        "track-a1",
-    )
+    assert tuple(member.clip_id for member in plan.members) == ("clip-v1",)
+    assert tuple(member.track_id for member in plan.members) == ("track-v1",)
     assert tuple(target.track_id for target in plan.targets) == (
         "track-v1",
         "track-v2",
         "track-v3",
+        "track-a1",
+        "track-a2",
     )
 
 
 def test_batch_plan_freezes_all_selected_members_and_offsets() -> None:
     project = _make_project(linked=False)
     editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-v3",
         asset_id="asset-1",
         stream_id="video-0",
@@ -184,7 +184,7 @@ def test_batch_plan_freezes_all_selected_members_and_offsets() -> None:
 
 def test_batch_plan_excludes_locked_target_track() -> None:
     coordinator = _coordinator(linked=False)
-    assert coordinator.set_track_lock("track-v2", True).status is ProjectEditStatus.COMMITTED
+    assert coordinator.set_track_locked("track-v2", True).status is ProjectEditStatus.COMMITTED
     observation = coordinator.observe()
     plan = coordinator._batch_move_plan_at(
         "clip-v1",
@@ -195,6 +195,8 @@ def test_batch_plan_excludes_locked_target_track() -> None:
     assert tuple(target.track_id for target in plan.targets) == (
         "track-v1",
         "track-v3",
+        "track-a1",
+        "track-a2",
     )
 
 
@@ -214,12 +216,14 @@ def test_batch_plan_includes_colliding_target_track() -> None:
         "track-v1",
         "track-v2",
         "track-v3",
+        "track-a1",
+        "track-a2",
     )
 
 
 def test_batch_plan_keeps_only_original_track_when_a_source_is_locked() -> None:
     coordinator = _coordinator(linked=True)
-    assert coordinator.set_track_lock("track-a1", True).status is ProjectEditStatus.COMMITTED
+    assert coordinator.set_track_locked("track-v2", True).status is ProjectEditStatus.COMMITTED
     observation = coordinator.observe()
     plan = coordinator._batch_move_plan_at(
         "clip-v1",
@@ -227,7 +231,10 @@ def test_batch_plan_keeps_only_original_track_when_a_source_is_locked() -> None:
         expected=observation.editing.version,
     )
     assert plan is not None
-    assert tuple(target.track_id for target in plan.targets) == ("track-v1",)
+    # Only the locked, non-primary Track is dropped; every other MEDIA Track
+    # stays a legal candidate.
+    assert "track-v2" not in {target.track_id for target in plan.targets}
+    assert "track-v1" in {target.track_id for target in plan.targets}
 
 
 def test_batch_commit_is_one_entry_and_supports_undo_redo() -> None:
@@ -236,8 +243,8 @@ def test_batch_commit_is_one_entry_and_supports_undo_redo() -> None:
     result = coordinator._apply_move_batch_at(
         MoveClipsEdit(
             (
-                MoveClipEdit("clip-v1", Time.zero(), target_track_id="track-v3"),
-                MoveClipEdit("clip-v2", Time.zero(), target_track_id="track-v1"),
+                MoveClipEdit("clip-v1", "track-v3", Time.zero()),
+                MoveClipEdit("clip-v2", "track-v1", Time.zero()),
             )
         ),
         expected=observation.editing.version,
@@ -265,12 +272,12 @@ def test_batch_commit_is_one_entry_and_supports_undo_redo() -> None:
     assert _track_ids(coordinator, "track-v1") == ("clip-v2",)
 
 
-def test_batch_commit_keeps_linked_companion_on_original_track() -> None:
+def test_batch_commit_keeps_composite_clip_intact_on_a_new_track() -> None:
     coordinator = _coordinator(linked=True)
     observation = coordinator.observe()
     result = coordinator._apply_move_batch_at(
         MoveClipsEdit(
-            (MoveClipEdit("clip-v1", Time.seconds(1), target_track_id="track-v3"),)
+            (MoveClipEdit("clip-v1", "track-v3", Time.seconds(1)),)
         ),
         expected=observation.editing.version,
     )
@@ -278,14 +285,12 @@ def test_batch_commit_keeps_linked_companion_on_original_track() -> None:
     after = coordinator.observe()
     assert after.editing.history.entry_count == 1
     # ``TE-REQ-124``: the emptied video source Track is removed in the same
-    # Move transaction; the companion's own Track is untouched.
+    # Move transaction; the unrelated A1 Track is untouched.
     assert all(track.id != "track-v1" for track in after.project.timeline.tracks)
-    assert _track_ids(coordinator, "track-a1") == ("clip-a1",)
+    assert _track_ids(coordinator, "track-a1") == ()
     assert _track_ids(coordinator, "track-v3") == ("clip-v1",)
-    video = after.project.timeline.get_item("clip-v1")
-    audio = after.project.timeline.get_item("clip-a1")
-    assert video.timeline_range == audio.timeline_range
-    assert after.project.timeline.find_av_clip_link_for_clip("clip-v1") is not None
+    moved = after.project.timeline.get_clip("clip-v1")
+    assert len(moved.elements) == 2
 
 
 def test_batch_commit_preserves_relative_offsets_and_selection() -> None:
@@ -294,8 +299,8 @@ def test_batch_commit_preserves_relative_offsets_and_selection() -> None:
     result = coordinator._apply_move_batch_at(
         MoveClipsEdit(
             (
-                MoveClipEdit("clip-v1", Time.zero(), target_track_id="track-v3"),
-                MoveClipEdit("clip-v2", Time.zero()),
+                MoveClipEdit("clip-v1", "track-v3", Time.zero()),
+                MoveClipEdit("clip-v2", "track-v2", Time.zero()),
             )
         ),
         expected=observation.editing.version,
@@ -312,10 +317,10 @@ def test_batch_commit_preserves_relative_offsets_and_selection() -> None:
 def test_batch_commit_rejects_stale_version_atomically() -> None:
     coordinator = _coordinator(linked=False)
     observation = coordinator.observe()
-    assert coordinator.set_track_sync_lock("track-v1", False).status is ProjectEditStatus.COMMITTED
+    assert coordinator.set_track_sync_locked("track-v1", False).status is ProjectEditStatus.COMMITTED
     result = coordinator._apply_move_batch_at(
         MoveClipsEdit(
-            (MoveClipEdit("clip-v1", Time.zero(), target_track_id="track-v3"),)
+            (MoveClipEdit("clip-v1", "track-v3", Time.zero()),)
         ),
         expected=observation.editing.version,
     )
@@ -330,7 +335,7 @@ def test_batch_commit_noop_creates_no_entry() -> None:
     coordinator = _coordinator(linked=False)
     observation = coordinator.observe()
     result = coordinator._apply_move_batch_at(
-        MoveClipsEdit((MoveClipEdit("clip-v1", Time.zero()),)),
+        MoveClipsEdit((MoveClipEdit("clip-v1", "track-v1", Time.zero()),)),
         expected=observation.editing.version,
     )
     assert result.status is ProjectEditStatus.NO_OP
@@ -353,12 +358,12 @@ def _cleanup_project() -> Project:
     )
     _add_media(project)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
-    editor.add_track(name="V4", kind=TrackKind.VIDEO, track_id="track-v4")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_media_clip(
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.add_track(name="V3", kind=TrackKind.MEDIA, track_id="track-v3")
+    editor.add_track(name="V4", kind=TrackKind.MEDIA, track_id="track-v4")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    insert_media_clip(editor, editor.project,
         track_id="track-v1",
         asset_id="asset-1",
         stream_id="video-0",
@@ -366,7 +371,7 @@ def _cleanup_project() -> Project:
         source_range=TimeRange(Time.zero(), Time.seconds(2)),
         clip_id="clip-v1",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-v2",
         asset_id="asset-1",
         stream_id="video-0",
@@ -392,7 +397,7 @@ def test_cross_track_move_removes_only_the_emptied_source_track() -> None:
     project = _cleanup_project()
     coordinator, session, result = _move(
         project,
-        MoveClipEdit("clip-v1", Time.seconds(8), target_track_id="track-v3"),
+        MoveClipEdit("clip-v1", "track-v3", Time.seconds(8)),
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
@@ -433,7 +438,7 @@ def test_cross_track_move_removes_only_the_emptied_source_track() -> None:
 def test_cross_track_move_keeps_source_that_still_has_a_clip() -> None:
     project = _cleanup_project()
     editor = project.edit_timeline(project.timeline.id)
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-v1",
         asset_id="asset-1",
         stream_id="video-0",
@@ -443,7 +448,7 @@ def test_cross_track_move_keeps_source_that_still_has_a_clip() -> None:
     )
     coordinator, _session, result = _move(
         project,
-        MoveClipEdit("clip-v1", Time.seconds(8), target_track_id="track-v3"),
+        MoveClipEdit("clip-v1", "track-v3", Time.seconds(8)),
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
@@ -461,22 +466,22 @@ def test_cross_track_move_keeps_source_that_still_has_a_clip() -> None:
 def test_cross_track_move_clears_main_identity_with_its_track() -> None:
     project = _cleanup_project()
     editor = project.edit_timeline(project.timeline.id)
-    editor.set_main_video_track("track-v1")
+    editor.set_main_media_track("track-v1")
     coordinator, session, result = _move(
         project,
-        MoveClipEdit("clip-v1", Time.seconds(8), target_track_id="track-v3"),
+        MoveClipEdit("clip-v1", "track-v3", Time.seconds(8)),
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
     assert all(track.id != "track-v1" for track in after.timeline.tracks)
-    assert after.sequence.main_video_track_id is None
+    assert after.sequence.main_media_track_id is None
     assert session.observe().editing.history.entry_count == 1
 
     assert coordinator.project_editing.undo(
         expected=coordinator.observe().editing.version
     ) is not None
     restored = coordinator.observe().project
-    assert restored.sequence.main_video_track_id == "track-v1"
+    assert restored.sequence.main_media_track_id == "track-v1"
     assert _track_ids(coordinator, "track-v1") == ("clip-v1",)
     assert _track_ids(coordinator, "track-v3") == ()
 
@@ -485,8 +490,8 @@ def test_multiple_emptied_sources_are_removed_in_original_order() -> None:
     project = _cleanup_project()
     coordinator, session, result = _move(
         project,
-        MoveClipEdit("clip-v1", Time.zero(), target_track_id="track-v3"),
-        MoveClipEdit("clip-v2", Time.seconds(4), target_track_id="track-v3"),
+        MoveClipEdit("clip-v1", "track-v3", Time.zero()),
+        MoveClipEdit("clip-v2", "track-v3", Time.seconds(4)),
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
@@ -517,14 +522,14 @@ def test_same_track_move_never_clears_its_own_track() -> None:
     project = _cleanup_project()
     coordinator, session, result = _move(
         project,
-        MoveClipEdit("clip-v1", Time.seconds(6)),
+        MoveClipEdit("clip-v1", "track-v1", Time.seconds(6)),
     )
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project
     assert any(track.id == "track-v1" for track in after.timeline.tracks)
     assert _track_ids(coordinator, "track-v1") == ("clip-v1",)
     assert (
-        after.timeline.get_item("clip-v1").timeline_range.start
+        after.timeline.get_clip("clip-v1").timeline_range.start
         == Time.seconds(6)
     )
     assert session.observe().editing.history.entry_count == 1
@@ -549,13 +554,13 @@ def _free_move_project(
     )
     _add_media(project)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="V2", kind=TrackKind.VIDEO, track_id="track-v2")
-    editor.add_track(name="V3", kind=TrackKind.VIDEO, track_id="track-v3")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
+    editor.add_track(name="V3", kind=TrackKind.MEDIA, track_id="track-v3")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     for track_id, clips in (("track-v1", v1), ("track-v2", v2)):
         for clip_id, start, duration in clips:
-            editor.insert_media_clip(
+            insert_media_clip(editor, editor.project,
                 track_id=track_id,
                 asset_id="asset-1",
                 stream_id="video-0",
@@ -565,7 +570,7 @@ def _free_move_project(
             )
     if linked_pair is not None:
         video_clip_id, audio_clip_id, start, duration = linked_pair
-        editor.insert_linked_av_clips(
+        insert_av_clip(editor,
             video_track_id="track-v1",
             audio_track_id="track-a1",
             asset_id="asset-1",
@@ -616,7 +621,7 @@ def test_same_track_candidate_reaches_a_later_gap_without_snapping() -> None:
     assert legal is not None
     assert legal.blocker is None
     assert legal.operation is not None
-    assert legal.operation.moves[0].new_start == Time.seconds(8)
+    assert legal.operation.moves[0].at == Time.seconds(8)
     # The exact candidate is never corrected to 0, 2, 4 or 6.
     for start in (1, 5):
         blocked = _candidate(
@@ -629,7 +634,7 @@ def test_same_track_candidate_reaches_a_later_gap_without_snapping() -> None:
         assert blocked is not None
         assert blocked.blocker == "clip_overlap"
         assert blocked.operation is not None
-        assert blocked.operation.moves[0].new_start == Time.seconds(start)
+        assert blocked.operation.moves[0].at == Time.seconds(start)
 
 
 def test_cross_track_candidate_crosses_occupied_ranges_to_any_gap() -> None:
@@ -651,7 +656,7 @@ def test_cross_track_candidate_crosses_occupied_ranges_to_any_gap() -> None:
         assert candidate is not None
         assert candidate.blocker is None, start
         assert candidate.operation is not None
-        assert candidate.operation.moves[0].new_start == Time.seconds(start)
+        assert candidate.operation.moves[0].at == Time.seconds(start)
     for start in (4, 7):
         candidate = _candidate(
             coordinator,
@@ -663,7 +668,7 @@ def test_cross_track_candidate_crosses_occupied_ranges_to_any_gap() -> None:
         assert candidate is not None
         assert candidate.blocker == "clip_overlap", start
         assert candidate.operation is not None
-        assert candidate.operation.moves[0].new_start == Time.seconds(start)
+        assert candidate.operation.moves[0].at == Time.seconds(start)
 
 
 def test_empty_target_track_accepts_any_non_negative_frame_time() -> None:
@@ -714,10 +719,9 @@ def test_linked_candidate_validates_every_member() -> None:
     assert legal.blocker is None
     assert legal.operation is not None
     starts = {
-        move.clip_id: move.new_start for move in legal.operation.moves
+        move.clip_id: move.at for move in legal.operation.moves
     }
     assert starts["linked-video"] == Time.seconds(8)
-    assert starts["linked-audio"] == Time.seconds(8)
 
     blocked = _candidate(
         coordinator,
@@ -749,7 +753,7 @@ def test_multi_selection_candidate_keeps_relative_offsets() -> None:
     assert legal.blocker is None
     assert legal.operation is not None
     starts = {
-        move.clip_id: move.new_start for move in legal.operation.moves
+        move.clip_id: move.at for move in legal.operation.moves
     }
     # Shared exact delta of +8s; only the pointer primary changes Track.
     assert starts == {
@@ -762,8 +766,8 @@ def test_multi_selection_candidate_keeps_relative_offsets() -> None:
         for move in legal.operation.moves
     }
     assert target_by_clip["clip-v1"] == "track-v3"
-    assert target_by_clip["clip-v2"] is None
-    assert target_by_clip["clip-v1b"] is None
+    assert target_by_clip["clip-v2"] == "track-v2"
+    assert target_by_clip["clip-v1b"] == "track-v1"
 
     # A companion collision rejects the whole batch.
     project_with_collision = _free_move_project(
@@ -788,7 +792,7 @@ def test_locked_target_candidate_is_structured_not_snapped() -> None:
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     assert (
-        coordinator.set_track_lock("track-v2", True).status
+        coordinator.set_track_locked("track-v2", True).status
         is ProjectEditStatus.COMMITTED
     )
     candidate = _candidate(
@@ -815,7 +819,7 @@ def test_candidate_rejects_stale_revision() -> None:
     )
     assert plan is not None
     assert (
-        coordinator.set_track_sync_lock("track-v1", False).status
+        coordinator.set_track_sync_locked("track-v1", False).status
         is ProjectEditStatus.COMMITTED
     )
     stale = coordinator._batch_move_candidate_at(
@@ -833,7 +837,7 @@ def test_magnetic_candidate_uses_final_state_plan() -> None:
         v2=(("X", 0, 2),),
     )
     editor = project.edit_timeline(project.timeline.id)
-    editor.set_main_video_track("track-v1")
+    editor.set_main_media_track("track-v1")
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
 

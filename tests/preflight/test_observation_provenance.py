@@ -13,6 +13,8 @@ from movix.core import (
     MediaPathFlavor,
     Time,
     TimeRange,
+)
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.media import (
@@ -48,7 +50,7 @@ from movix.program import (
     evaluate_full_program,
 )
 
-from tests.core.support import local_media_target
+from tests.core.support import insert_media_clip, local_media_target
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
     media_batch,
@@ -441,7 +443,9 @@ def test_batch_preserves_independent_work_provenance() -> None:
         expected_media_baseline=None,
         streams=asset.streams,
     )
-    project.edit_timeline(project.timeline.id).insert_media_clip(
+    insert_media_clip(
+        project.edit_timeline(project.timeline.id),
+        project,
         track_id="v1",
         clip_id="video-clip-2",
         asset_id=second.id,

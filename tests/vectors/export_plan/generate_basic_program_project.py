@@ -1,4 +1,4 @@
-"""Rebuild the embedded basic ExportPlan Project with the v0.4 writer."""
+"""Rebuild the embedded basic ExportPlan Project with the v0.5 writer."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from movix.core import (
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
-    Project,
     ProjectDocumentContext,
     StreamKind,
     Time,
@@ -23,6 +22,8 @@ from movix.core import (
     TrackKind,
     VideoStream,
 )
+from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core import Project
 
 
 DEFAULT_VECTOR_PATH = Path(__file__).with_name("v0_1") / "basic_program.json"
@@ -67,21 +68,24 @@ def build_project() -> Project:
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
-    video = editor.add_track(track_id="v1", name="V1", kind=TrackKind.VIDEO)
-    audio = editor.add_track(track_id="a1", name="A1", kind=TrackKind.AUDIO)
-    editor.insert_linked_av_clips(
-        video_track_id=video.id,
-        audio_track_id=audio.id,
-        asset_id="asset-av",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(1),
-        asset_source_range=TimeRange(Time(1, 2), Time.seconds(1)),
-        video_clip_id="video-a",
-        audio_clip_id="audio-a",
-        link_id="link-a",
-        video_name="Video",
-        audio_name="Audio",
+    video = editor.add_track(track_id="v1", name="V1", kind=TrackKind.MEDIA)
+    source_range = TimeRange(Time(1, 2), Time.seconds(1))
+    local_range = TimeRange(Time.zero(), Time.seconds(1))
+    video_element = VideoElement(
+        "video-a-element", "asset-av", "video-0", source_range, local_range
+    )
+    audio_element = AudioElement(
+        "audio-a-element", "asset-av", "audio-0", source_range, local_range
+    )
+    editor.insert_clip(
+        video.id,
+        Clip(
+            "video-a",
+            "Video",
+            TimeRange(Time.seconds(1), Time.seconds(1)),
+            (video_element, audio_element),
+            primary_element_id="video-a-element",
+        ),
     )
     return project
 

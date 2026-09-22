@@ -1,0 +1,409 @@
+"""Target composite ``Track`` / ``Timeline`` graph (``OPEN-087``).
+
+Owner: ``movix.core``. This module owns the Track/Timeline value objects that
+consume :class:`~movix.core._clip.Clip`: a Track is classified by content
+compatibility (Media / Subtitle) instead of by fixed Video/Audio routing, and
+there is no ``av_clip_links`` member because linked A/V is one Clip with two
+elements.
+
+Status: **production graph.** ``movix.core`` exposes these names as the sole
+product graph; ``TrackKind.VIDEO``/``AUDIO`` and ``av_clip_links`` are deleted
+and the v0.5 reader/writer is the only product format path.
+
+Wiring chain (each step is a production consumer of the previous one):
+
+1. ``_clip`` value objects;
+2. ``_clip_codec`` clip documents;
+3. **this module**: the graph that owns Clips and validates Track
+   compatibility, clip overlap, and graph-wide Clip/Element identity;
+4. ``_timeline_codec`` Track/Timeline documents;
+5. ``Project`` assembly + semantic snapshot + product reader/writer.
+
+Ordering, overlap and identity rules mirror the current ``models.Track`` /
+``models.Timeline`` so the cutover is a substitution, not a semantic change:
+Track items are stored sorted by ``(timeline_range.start, id)`` and overlapping
+Clip containers are rejected; Element IDs are unique across the whole Timeline
+and disjoint from Clip IDs, so ``get_element`` is unambiguous for filmstrip
+identity, detach payloads and menu targets.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from ._clip import (
+    Clip,
+    ClipElement,
+)
+from .enums import TrackKind
+from ._types import EntityId, JSONValue, Metadata
+from ._validation import (
+    metadata_snapshot,
+    validate_entity_id,
+    validate_metadata,
+)
+from .errors import CoreError, ErrorCode
+from .time import Time
+
+__all__ = (
+    "Timeline",
+    "Track",
+)
+
+
+def _require_bool(value: object, *, field_name: str, entity_id: EntityId) -> bool:
+    if not isinstance(value, bool):
+        raise CoreError(
+            ErrorCode.INVALID_TRACK,
+            f"{field_name} must be a boolean",
+            entity_id=entity_id,
+            path=field_name,
+            details={"value": repr(value)},
+        )
+    return value
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Track:
+    """A Media or Subtitle Track holding sorted, non-overlapping Clips."""
+
+    id: EntityId
+    name: str
+    kind: TrackKind
+    items: tuple[Clip, ...]
+    locked: bool
+    sync_locked: bool
+    muted: bool
+    soloed: bool
+    _metadata: dict[str, JSONValue] = field(repr=False)
+
+    def __init__(
+        self,
+        id: EntityId,
+        name: str,
+        kind: TrackKind,
+        items: Sequence[Clip] = (),
+        metadata: Metadata | None = None,
+        *,
+        locked: bool = False,
+        sync_locked: bool = True,
+        muted: bool = False,
+        soloed: bool = False,
+    ) -> None:
+        track_id = validate_entity_id(id)
+        if not isinstance(name, str):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track name must be a string",
+                entity_id=track_id,
+                details={"name": repr(name)},
+            )
+        if not isinstance(kind, TrackKind):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track kind must be a TrackKind",
+                entity_id=track_id,
+                details={"kind": repr(kind)},
+            )
+        resolved_locked = _require_bool(locked, field_name="locked", entity_id=track_id)
+        resolved_sync_locked = _require_bool(
+            sync_locked,
+            field_name="sync_locked",
+            entity_id=track_id,
+        )
+        resolved_muted = _require_bool(muted, field_name="muted", entity_id=track_id)
+        resolved_soloed = _require_bool(soloed, field_name="soloed", entity_id=track_id)
+        if kind is TrackKind.SUBTITLE and (resolved_muted or resolved_soloed):
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track mute and solo only apply to Media Tracks",
+                entity_id=track_id,
+                details={
+                    "kind": kind.value,
+                    "muted": resolved_muted,
+                    "soloed": resolved_soloed,
+                },
+            )
+
+        try:
+            item_values = tuple(items)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Track items must be a sequence",
+                entity_id=track_id,
+            ) from error
+
+        clip_ids: set[EntityId] = set()
+        element_ids: set[EntityId] = set()
+        for index, item in enumerate(item_values):
+            if not isinstance(item, Clip):
+                raise CoreError(
+                    ErrorCode.INVALID_TRACK,
+                    "Track items must be Clip values",
+                    entity_id=track_id,
+                    path=f"tracks.{track_id}.items[{index}]",
+                    details={"value_type": type(item).__name__},
+                )
+            if item.id in clip_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Clip IDs must be unique within a Track",
+                    entity_id=item.id,
+                    path=f"tracks.{track_id}.items.{item.id}",
+                )
+            clip_ids.add(item.id)
+            if item.track_kind is not kind:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "Clip content is not compatible with this Track kind",
+                    entity_id=item.id,
+                    path=f"tracks.{track_id}.items.{item.id}",
+                    details={
+                        "track_kind": kind.value,
+                        "required_kind": item.track_kind.value,
+                    },
+                )
+            for element in item.elements:
+                if element.id in element_ids:
+                    raise CoreError(
+                        ErrorCode.DUPLICATE_ID,
+                        "Element IDs must be unique within a Track",
+                        entity_id=element.id,
+                        path=f"tracks.{track_id}.items.{item.id}.elements.{element.id}",
+                    )
+                element_ids.add(element.id)
+
+        sorted_items = tuple(
+            sorted(
+                item_values,
+                key=lambda item: (item.timeline_range.start.to_fraction(), item.id),
+            )
+        )
+        for previous, current in zip(sorted_items, sorted_items[1:]):
+            if previous.timeline_range.overlaps(current.timeline_range):
+                raise CoreError(
+                    ErrorCode.CLIP_OVERLAP,
+                    "Clips cannot overlap within a Track",
+                    entity_id=current.id,
+                    path=f"tracks.{track_id}.items.{current.id}",
+                    details={"conflicting_clip_id": previous.id},
+                )
+
+        object.__setattr__(self, "id", track_id)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "items", sorted_items)
+        object.__setattr__(self, "locked", resolved_locked)
+        object.__setattr__(self, "sync_locked", resolved_sync_locked)
+        object.__setattr__(self, "muted", resolved_muted)
+        object.__setattr__(self, "soloed", resolved_soloed)
+        object.__setattr__(self, "_metadata", validate_metadata(metadata))
+
+    @property
+    def metadata(self) -> Metadata:
+        return metadata_snapshot(self._metadata)
+
+    @property
+    def duration(self) -> Time:
+        duration = Time.zero()
+        for item in self.items:
+            if item.timeline_range.end > duration:
+                duration = item.timeline_range.end
+        return duration
+
+    def get_clip(self, clip_id: EntityId) -> Clip:
+        requested_id = validate_entity_id(clip_id)
+        for item in self.items:
+            if item.id == requested_id:
+                return item
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Clip was not found in this Track",
+            entity_id=requested_id,
+            path=f"tracks.{self.id}.items.{requested_id}",
+            details={"entity_type": "clip"},
+        )
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Timeline:
+    """The single Timeline graph owning Tracks and, transitively, Clips."""
+
+    id: EntityId
+    name: str
+    tracks: tuple[Track, ...]
+    _metadata: dict[str, JSONValue] = field(repr=False)
+
+    def __init__(
+        self,
+        id: EntityId,
+        name: str,
+        tracks: Sequence[Track] = (),
+        metadata: Metadata | None = None,
+    ) -> None:
+        timeline_id = validate_entity_id(id)
+        if not isinstance(name, str):
+            raise CoreError(
+                ErrorCode.INVALID_TIMELINE,
+                "Timeline name must be a string",
+                entity_id=timeline_id,
+                details={"name": repr(name)},
+            )
+        try:
+            track_values = tuple(tracks)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_TIMELINE,
+                "Timeline tracks must be a sequence",
+                entity_id=timeline_id,
+            ) from error
+
+        track_ids: set[EntityId] = set()
+        clip_ids: set[EntityId] = set()
+        for index, track in enumerate(track_values):
+            if not isinstance(track, Track):
+                raise CoreError(
+                    ErrorCode.INVALID_TIMELINE,
+                    "Timeline tracks must contain Track values",
+                    entity_id=timeline_id,
+                    path=f"timelines.{timeline_id}.tracks[{index}]",
+                    details={"value_type": type(track).__name__},
+                )
+            if track.id in track_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Track IDs must be unique within a Timeline",
+                    entity_id=track.id,
+                    path=f"timelines.{timeline_id}.tracks.{track.id}",
+                )
+            track_ids.add(track.id)
+            for clip in track.items:
+                if clip.id in clip_ids:
+                    raise CoreError(
+                        ErrorCode.DUPLICATE_ID,
+                        "Clip IDs must be unique within a Timeline",
+                        entity_id=clip.id,
+                        path=f"timelines.{timeline_id}.clips.{clip.id}",
+                    )
+                clip_ids.add(clip.id)
+
+        element_ids: set[EntityId] = set()
+        for track in track_values:
+            for clip in track.items:
+                for element in clip.elements:
+                    if element.id == clip.id or element.id in clip_ids:
+                        raise CoreError(
+                            ErrorCode.DUPLICATE_ID,
+                            "Element ID must not collide with a Clip ID",
+                            entity_id=element.id,
+                            path=f"timelines.{timeline_id}.clips.{clip.id}",
+                        )
+                    if element.id in element_ids:
+                        raise CoreError(
+                            ErrorCode.DUPLICATE_ID,
+                            "Element IDs must be unique within a Timeline",
+                            entity_id=element.id,
+                            path=f"timelines.{timeline_id}.clips.{clip.id}",
+                        )
+                    element_ids.add(element.id)
+
+        object.__setattr__(self, "id", timeline_id)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "tracks", track_values)
+        object.__setattr__(self, "_metadata", validate_metadata(metadata))
+
+    @property
+    def metadata(self) -> Metadata:
+        return metadata_snapshot(self._metadata)
+
+    @property
+    def duration(self) -> Time:
+        duration = Time.zero()
+        for track in self.tracks:
+            track_duration = track.duration
+            if track_duration > duration:
+                duration = track_duration
+        return duration
+
+    @property
+    def clips(self) -> tuple[Clip, ...]:
+        return tuple(
+            clip for track in self.tracks for clip in track.items
+        )
+
+    def get_track(self, track_id: EntityId) -> Track:
+        requested_id = validate_entity_id(track_id)
+        for track in self.tracks:
+            if track.id == requested_id:
+                return track
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline Track was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.tracks.{requested_id}",
+            details={"entity_type": "track"},
+        )
+
+    def get_clip(self, clip_id: EntityId) -> Clip:
+        requested_id = validate_entity_id(clip_id)
+        for clip in self.clips:
+            if clip.id == requested_id:
+                return clip
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline Clip was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.clips.{requested_id}",
+            details={"entity_type": "clip"},
+        )
+
+    def get_element(self, element_id: EntityId) -> ClipElement:
+        requested_id = validate_entity_id(element_id)
+        for clip in self.clips:
+            if clip.has_element(requested_id):
+                return clip.element(requested_id)
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline Clip element was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.elements.{requested_id}",
+            details={"entity_type": "clip_element"},
+        )
+
+    def find_track_for_clip(self, clip_id: EntityId) -> Track:
+        requested_id = validate_entity_id(clip_id)
+        for track in self.tracks:
+            for clip in track.items:
+                if clip.id == requested_id:
+                    return track
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Clip owner Track was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.clips.{requested_id}",
+            details={"entity_type": "clip"},
+        )
+
+    def validate_main_media_track_id(self, track_id: EntityId | None) -> None:
+        """Validate ``Sequence.main_media_track_id`` against this graph.
+
+        ``None`` is always legal (new/empty/subtitle-only projects). A non-None
+        value must name an existing ``MEDIA`` Track; an unknown id or a
+        Subtitle Track is rejected and is never silently cleared or replaced by
+        the first Track.
+        """
+
+        if track_id is None:
+            return
+        requested_id = validate_entity_id(track_id)
+        track = self.get_track(requested_id)
+        if track.kind is not TrackKind.MEDIA:
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Sequence main media Track must be a Media Track",
+                entity_id=requested_id,
+                path="sequence.main_media_track_id",
+                details={"track_kind": track.kind.value},
+            )

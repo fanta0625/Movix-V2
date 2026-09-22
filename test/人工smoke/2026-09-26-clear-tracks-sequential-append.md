@@ -4,6 +4,10 @@
 - 范围：`TE-REQ-017`、`TE-REQ-113`、`TE-REQ-114`、`TE-SC-040`–`TE-SC-042`。
 - 自动证据：`tests/editing/test_delete_last_clip_clears_tracks.py`（10：linked A/V、独立 Video/Audio、TextClip、空锁定轨清空、仍有内容时保留、locked 删除拒绝零副作用、Undo/Redo、Save/Reopen、缺失 Clip 拒绝）、`tests/app/test_magnetic_main_track.py`（`main_track_content_end`、`media_drop_time` 空 Timeline=0、顺序追加忽略横向位置、非顺序最近边界、磁性关闭精确、磁性 Delete 全清一次事务、副轨目标不使用主轨 EOS）、`tests/ui/test_qt_media_panel_drop_semantic.py`（空 Timeline 首个 Video/linked A/V 与 video-only/audio-only 从 0 秒开始、第二次不误建轨、连续顺序追加 ghost/提交一致、Undo 只撤最后一次、`ensure_time_range_visible` 修正后提交前后 viewport 不回跳、顺序追加上下文不覆盖悬停副轨）、`tests/ui/test_qt_main_track_magnetic_semantic.py`（真实 Delete 删到最后一个 Clip 后轨道清零、主轨身份消失、Undo 恢复、Redo 再清）。
 
+## 本轮用户正式入口人工确认（复合 Clip 集成，2026-09-29）
+
+用户在本地物理 Windows console 通过正式 `movix` 入口确认：删除主轨最后一个 Clip 后，同一事务清空全部已空轨道并清主轨身份，一次 Undo 精确恢复（v0.5 复合 Clip 模型）。只覆盖该条目，不代表顺序追加、多标签或完整产品验收通过；其余项继续 `DEFERRED`。
+
 ## 前置
 
 - 本地物理 Windows console，已安装 PySide6，`python -m pip install -e ".[dev]"`。

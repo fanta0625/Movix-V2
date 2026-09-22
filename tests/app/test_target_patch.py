@@ -1,6 +1,7 @@
 """Tests for per-tab source patch and track target session state."""
 
 from __future__ import annotations
+from tests.core.support import insert_av_clip
 
 import pytest
 
@@ -37,12 +38,44 @@ def _track(
     )
 
 
-def _video_track(track_id: str = "v1", ordinal: int = 0, *, locked: bool = False):
-    return _track(track_id, TrackKind.VIDEO, ordinal, locked=locked)
+def _video_track(
+    track_id: str = "v1",
+    ordinal: int = 0,
+    *,
+    locked: bool = False,
+    is_main: bool = False,
+):
+    return _media_track(
+        track_id, ordinal, locked=locked, is_main=is_main
+    )
 
 
-def _audio_track(track_id: str = "a1", ordinal: int = 1, *, locked: bool = False):
-    return _track(track_id, TrackKind.AUDIO, ordinal, locked=locked)
+def _audio_track(
+    track_id: str = "a1",
+    ordinal: int = 1,
+    *,
+    locked: bool = False,
+    is_main: bool = False,
+):
+    return _media_track(
+        track_id, ordinal, locked=locked, is_main=is_main
+    )
+
+
+def _media_track(
+    track_id: str = "m1",
+    ordinal: int = 0,
+    *,
+    locked: bool = False,
+    is_main: bool = False,
+):
+    return TargetTrackView(
+        track_id=track_id,
+        kind=TrackKind.MEDIA,
+        ordinal=ordinal,
+        locked=locked,
+        is_main=is_main,
+    )
 
 
 def _av_availability(
@@ -94,33 +127,32 @@ def test_track_target_toggle_and_no_op() -> None:
     session = TargetPatchSession()
     initial = session.revision
 
-    session.toggle_track_target(TrackKind.VIDEO, "v1")
-    assert session.track_target_ids(TrackKind.VIDEO) == ("v1",)
+    session.toggle_track_target(TrackKind.MEDIA, "v1")
+    assert session.track_target_ids(TrackKind.MEDIA) == ("v1",)
     assert session.revision == initial + 1
 
-    session.toggle_track_target(TrackKind.VIDEO, "v2")
-    assert session.track_target_ids(TrackKind.VIDEO) == ("v1", "v2")
+    session.toggle_track_target(TrackKind.MEDIA, "v2")
+    assert session.track_target_ids(TrackKind.MEDIA) == ("v1", "v2")
 
     # Toggling an existing target removes it (cancel behavior).
-    session.toggle_track_target(TrackKind.VIDEO, "v1")
-    assert session.track_target_ids(TrackKind.VIDEO) == ("v2",)
+    session.toggle_track_target(TrackKind.MEDIA, "v1")
+    assert session.track_target_ids(TrackKind.MEDIA) == ("v2",)
 
     # A no-op clear/toggle does not bump the session revision.
+    session.clear_track_targets(TrackKind.MEDIA)
+    assert session.track_target_ids(TrackKind.MEDIA) == ()
     revision = session.revision
-    session.clear_track_targets(TrackKind.AUDIO)
-    assert session.revision == revision
-
     cleared = session.clear_track_targets()
     assert cleared.is_empty()
-    assert session.revision == revision + 1
+    assert session.revision == revision
 
 
 def test_track_target_state_value_semantics() -> None:
     state = TrackTargetState()
-    assert state.track_ids_for(TrackKind.VIDEO) == ()
+    assert state.track_ids_for(TrackKind.MEDIA) == ()
     assert not state.is_target("v1")
 
-    state = state.with_toggled(TrackKind.AUDIO, "a1")
+    state = state.with_toggled(TrackKind.MEDIA, "a1")
     assert state.is_target("a1")
     assert not state.is_target("v1")
 
@@ -128,7 +160,7 @@ def test_track_target_state_value_semantics() -> None:
         state.with_toggled(TrackKind.SUBTITLE, "s1")  # type: ignore[attr-defined]
 
     with pytest.raises(ValueError):
-        TrackTargetState(video_track_ids=("v1", "v1"))
+        TrackTargetState(media_track_ids=("m1", "m1"))
 
 
 # ---------------------------------------------------------------------------
@@ -139,7 +171,8 @@ def test_track_target_state_value_semantics() -> None:
 def test_default_linked_av_patch_maps_to_single_target_tracks() -> None:
     session = TargetPatchSession()
     availability = _av_availability()
-    tracks = (_video_track("v1"), _audio_track("a1"))
+    # The main Media Track is the single default target for both components.
+    tracks = (_video_track("v1", is_main=True), _audio_track("a1"))
 
     applied = session.apply_default_patches(availability, tracks=tracks)
     assert {patch.component for patch in applied} == {
@@ -147,7 +180,7 @@ def test_default_linked_av_patch_maps_to_single_target_tracks() -> None:
         PatchComponent.AUDIO,
     }
     assert session.patch("asset-1", PatchComponent.VIDEO).target_track_id == "v1"
-    assert session.patch("asset-1", PatchComponent.AUDIO).target_track_id == "a1"
+    assert session.patch("asset-1", PatchComponent.AUDIO).target_track_id == "v1"
 
     evaluation = session.evaluate(
         availability, tracks=tracks, project_revision=3, expected_revision=3
@@ -159,8 +192,7 @@ def test_default_linked_av_patch_maps_to_single_target_tracks() -> None:
 
 def test_default_patch_respects_explicit_single_track_target() -> None:
     session = TargetPatchSession()
-    session.toggle_track_target(TrackKind.VIDEO, "v2")
-    session.toggle_track_target(TrackKind.AUDIO, "a2")
+    session.toggle_track_target(TrackKind.MEDIA, "v2")
     tracks = (
         _video_track("v1", 0),
         _video_track("v2", 1),
@@ -169,7 +201,7 @@ def test_default_patch_respects_explicit_single_track_target() -> None:
     )
     session.apply_default_patches(_av_availability(), tracks=tracks)
     assert session.patch("asset-1", PatchComponent.VIDEO).target_track_id == "v2"
-    assert session.patch("asset-1", PatchComponent.AUDIO).target_track_id == "a2"
+    assert session.patch("asset-1", PatchComponent.AUDIO).target_track_id == "v2"
 
 
 def test_default_patch_does_not_guess_multiple_audio() -> None:
@@ -200,16 +232,17 @@ def test_multiple_unlocked_tracks_do_not_default_to_first_track() -> None:
         _audio_track("a1", 2),
     )
     # Target resolution rule (§28.4): multiple unlocked compatible tracks must NOT
-    # auto-pick the first track; video remains incomplete without an explicit choice.
+    # auto-pick the first track; both components stay incomplete without an
+    # explicit choice or a main Track.
     assert session.default_target_for(PatchComponent.VIDEO, tracks) is None
-    assert session.default_target_for(PatchComponent.AUDIO, tracks) == "a1"
+    assert session.default_target_for(PatchComponent.AUDIO, tracks) is None
 
     applied = session.apply_default_patches(availability, tracks=tracks)
-    # Audio defaulted with target a1; video defaulted enabled but without target.
+    # Both defaults are enabled without a target.
     video_patch = session.patch("asset-1", PatchComponent.VIDEO)
     audio_patch = session.patch("asset-1", PatchComponent.AUDIO)
     assert video_patch is not None and video_patch.enabled and video_patch.target_track_id is None
-    assert audio_patch is not None and audio_patch.target_track_id == "a1"
+    assert audio_patch is not None and audio_patch.enabled and audio_patch.target_track_id is None
 
     evaluation = session.evaluate(
         availability, tracks=tracks, project_revision=1, expected_revision=1
@@ -218,16 +251,49 @@ def test_multiple_unlocked_tracks_do_not_default_to_first_track() -> None:
     assert not evaluation.is_ready
 
     # Exactly one explicit target toggled -> auto-resolves that target.
-    session.toggle_track_target(TrackKind.VIDEO, "v2")
+    session.toggle_track_target(TrackKind.MEDIA, "v2")
     assert session.default_target_for(PatchComponent.VIDEO, tracks) == "v2"
 
-    # Explicitly mapping video to v2 resolves the blocker.
+    # Explicitly mapping both components to v2 resolves the blocker.
     session.set_patch_target("asset-1", PatchComponent.VIDEO, "v2")
+    session.set_patch_target("asset-1", PatchComponent.AUDIO, "v2")
     evaluation = session.evaluate(
         availability, tracks=tracks, project_revision=1, expected_revision=1
     )
     assert evaluation.is_ready
     assert evaluation.blockers == ()
+
+
+def test_composite_media_default_prefers_the_main_media_track() -> None:
+    """ADR-0008: multiple Media Tracks resolve to the declared main identity.
+
+    ``default_target_for`` deliberately does not pick the first Track; the
+    persistent ``main_media_track_id`` is the documented default. Without a
+    usable main identity the target stays ambiguous and is rejected.
+    """
+
+    session = TargetPatchSession()
+    # Two Media Tracks, exactly one of which is the persistent main identity.
+    tracks = (
+        _media_track("m1", 0, is_main=True),
+        _media_track("m2", 1),
+    )
+    assert session.default_target_for(PatchComponent.VIDEO, tracks) == "m1"
+    assert session.default_target_for(PatchComponent.AUDIO, tracks) == "m1"
+
+    # No main identity: multiple unlocked Media Tracks stay ambiguous.
+    ambiguous = (_media_track("m1", 0), _media_track("m2", 1))
+    assert session.default_target_for(PatchComponent.VIDEO, ambiguous) is None
+    assert session.default_target_for(PatchComponent.AUDIO, ambiguous) is None
+
+    # A locked main identity cannot be the default, and two other unlocked
+    # Media Tracks do not silently become the first Track.
+    locked_main = (
+        _media_track("m1", 0, is_main=True, locked=True),
+        _media_track("m2", 1),
+        _media_track("m3", 2),
+    )
+    assert session.default_target_for(PatchComponent.VIDEO, locked_main) is None
 
 
 def test_stream_identity_on_patch_clears_stream_ambiguous() -> None:
@@ -292,7 +358,7 @@ def test_provable_stream_range_ready_even_if_common_range_is_none() -> None:
     availability = _av_availability(
         audio_streams=("sa1", "sa2"), selected_audio="sa2"
     )
-    tracks = (_video_track("v1"), _audio_track("a2", 1))
+    tracks = (_video_track("v1", is_main=True), _audio_track("a2", 1))
     applied = session.apply_default_patches(availability, tracks=tracks)
     assert {patch.component for patch in applied} == {
         PatchComponent.VIDEO,
@@ -336,7 +402,7 @@ def test_video_only_patch_is_ready() -> None:
         common_range=_range(0, 5),
         stream_ranges=(("sv", _range(0, 5)),),
     )
-    tracks = (_video_track("v1"), _audio_track("a1"))
+    tracks = (_video_track("v1", is_main=True), _audio_track("a1"))
     session.apply_default_patches(availability, tracks=tracks)
     evaluation = session.evaluate(
         availability, tracks=tracks, project_revision=1, expected_revision=1
@@ -355,7 +421,7 @@ def test_audio_only_patch_is_ready() -> None:
         common_range=_range(0, 5),
         stream_ranges=(("sa", _range(0, 5)),),
     )
-    tracks = (_video_track("v1"), _audio_track("a1"))
+    tracks = (_video_track("v1", is_main=True), _audio_track("a1"))
     applied = session.apply_default_patches(availability, tracks=tracks)
     assert [patch.component for patch in applied] == [PatchComponent.AUDIO]
     evaluation = session.evaluate(
@@ -367,7 +433,7 @@ def test_audio_only_patch_is_ready() -> None:
 def test_explicit_video_only_after_disabling_audio() -> None:
     session = TargetPatchSession()
     availability = _av_availability()
-    tracks = (_video_track("v1"), _audio_track("a1"))
+    tracks = (_video_track("v1", is_main=True), _audio_track("a1"))
     session.apply_default_patches(availability, tracks=tracks)
     session.disable_patch("asset-1", PatchComponent.AUDIO)
 
@@ -417,7 +483,15 @@ def test_no_compatible_target_is_structured_blocker() -> None:
         stream_ranges=(("sv", _range(0, 5)),),
     )
     session.enable_patch("asset-1", PatchComponent.VIDEO)
-    tracks = (_audio_track("a1"),)
+    # Only a Subtitle Track exists; no MEDIA Track can accept the component.
+    tracks = (
+        TargetTrackView(
+            track_id="s1",
+            kind=TrackKind.SUBTITLE,
+            ordinal=0,
+            locked=False,
+        ),
+    )
     evaluation = session.evaluate(
         availability, tracks=tracks, project_revision=1, expected_revision=1
     )
@@ -432,8 +506,8 @@ def test_incompatible_target_is_not_found() -> None:
         common_range=_range(0, 5),
         stream_ranges=(("sv", _range(0, 5)),),
     )
-    # A patch cannot map a video component onto an audio track.
-    session.enable_patch("asset-1", PatchComponent.VIDEO, "a1")
+    # The explicitly targeted Track is not part of the current Track list.
+    session.enable_patch("asset-1", PatchComponent.VIDEO, "missing")
     tracks = (_video_track("v1"), _audio_track("a1"))
     evaluation = session.evaluate(
         availability, tracks=tracks, project_revision=1, expected_revision=1
@@ -511,7 +585,7 @@ def test_explicit_source_range_overrides_common_range() -> None:
     session = TargetPatchSession()
     explicit = _range(2, 3)
     availability = _av_availability(source_range=explicit)
-    tracks = (_video_track("v1"), _audio_track("a1"))
+    tracks = (_video_track("v1", is_main=True), _audio_track("a1"))
     session.apply_default_patches(availability, tracks=tracks)
     evaluation = session.evaluate(
         availability, tracks=tracks, project_revision=1, expected_revision=1
@@ -529,27 +603,27 @@ def test_session_isolation_between_tabs() -> None:
     tab_a = TargetPatchSession()
     tab_b = TargetPatchSession()
 
-    tab_a.toggle_track_target(TrackKind.VIDEO, "v1")
+    tab_a.toggle_track_target(TrackKind.MEDIA, "v1")
     tab_a.enable_patch("asset-a", PatchComponent.VIDEO, "v1")
 
-    assert tab_b.track_target_ids(TrackKind.VIDEO) == ()
+    assert tab_b.track_target_ids(TrackKind.MEDIA) == ()
     assert tab_b.patches_for("asset-a") == ()
     assert not tab_b.targets.is_target("v1")
 
 
 def test_tab_switch_preserves_session_state() -> None:
     session = TargetPatchSession()
-    session.toggle_track_target(TrackKind.AUDIO, "a1")
+    session.toggle_track_target(TrackKind.MEDIA, "a1")
     session.enable_patch("asset-1", PatchComponent.AUDIO, "a1")
 
     # Switching away and back is modeled by simply retaining the tab's session.
-    assert session.track_target_ids(TrackKind.AUDIO) == ("a1",)
+    assert session.track_target_ids(TrackKind.MEDIA) == ("a1",)
     assert session.patch("asset-1", PatchComponent.AUDIO).target_track_id == "a1"
 
 
 def test_tab_close_clears_session_state() -> None:
     session = TargetPatchSession()
-    session.toggle_track_target(TrackKind.VIDEO, "v1")
+    session.toggle_track_target(TrackKind.MEDIA, "v1")
     session.enable_patch("asset-1", PatchComponent.VIDEO, "v1")
     session.clear_all()
     assert session.targets.is_empty()
@@ -572,7 +646,7 @@ def test_session_mutations_never_touch_project_revision() -> None:
     # exactly as observed by the caller, and the session keeps its own revision.
     session = TargetPatchSession()
     project_revision = 7
-    session.toggle_track_target(TrackKind.VIDEO, "v1")
+    session.toggle_track_target(TrackKind.MEDIA, "v1")
     session.enable_patch("asset-1", PatchComponent.VIDEO, "v1")
     assert project_revision == 7
     assert session.revision >= 1
@@ -623,50 +697,6 @@ def test_target_patch_public_api_is_exported_at_package_root() -> None:
     for name in expected:
         assert name in app_module.__all__
         assert getattr(app_module, name) is getattr(target_patch_module, name)
-
-
-def test_linked_audio_companion_track_ids_reads_real_links() -> None:
-    """The shared pairing helper reads live ``AVClipLink``, never ordinal."""
-
-    from tests.app.test_media_drop_plan import _make_project
-
-    project = _make_project()
-    editor = project.edit_timeline(project.timeline.id)
-    resolve = target_patch_module.linked_audio_companion_track_ids
-    assert resolve(project.timeline, "track-v1") == ()
-    editor.add_track(name="A2", kind=TrackKind.AUDIO, track_id="track-a2")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a2",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.zero(),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v",
-        audio_clip_id="clip-a",
-        link_id="link-1",
-    )
-    assert resolve(project.timeline, "track-v1") == ("track-a2",)
-    # A second real companion Audio Track makes the pairing ambiguous, and the
-    # helper never collapses it to one Track.
-    editor.add_track(name="A3", kind=TrackKind.AUDIO, track_id="track-a3")
-    editor.insert_linked_av_clips(
-        video_track_id="track-v1",
-        audio_track_id="track-a3",
-        asset_id="asset-1",
-        video_stream_id="video-0",
-        audio_stream_id="audio-0",
-        at=Time.seconds(2),
-        asset_source_range=TimeRange(Time.zero(), Time.seconds(2)),
-        video_clip_id="clip-v2",
-        audio_clip_id="clip-a2",
-        link_id="link-2",
-    )
-    assert resolve(project.timeline, "track-v1") == (
-        "track-a2",
-        "track-a3",
-    )
 
 
 def test_stream_ranges_dynamic_evaluation_and_patch_toggle_recovery() -> None:
@@ -838,3 +868,98 @@ def test_unknown_range_for_partial_enabled_streams_blocks_even_with_explicit_ran
     assert not eval_video_cleared.has_blocker(
         TargetPatchBlockerCode.SOURCE_RANGE_UNAVAILABLE
     )
+
+
+# ---------------------------------------------------------------------------
+# Q1-A ordered audio multi-selection (session-only)
+# ---------------------------------------------------------------------------
+
+
+def test_audio_selection_is_unset_by_default_and_viewed_stream_is_none() -> None:
+    session = TargetPatchSession()
+
+    assert session.has_explicit_audio_selection("asset-1") is False
+    assert session.audio_selected_stream_ids("asset-1") == ()
+    assert session.viewed_audio_stream_id("asset-1") is None
+
+    # Setting the viewed stream to its current value is a no-op.
+    initial = session.revision
+    session.set_viewed_audio_stream("asset-1", None)
+    assert session.revision == initial
+
+
+def test_audio_selection_toggle_materialises_default_then_toggles() -> None:
+    session = TargetPatchSession()
+
+    # The first toggle extends the current default single stream.
+    assert session.toggle_audio_selection(
+        "asset-1", "sa", default=("sa",)
+    ) == ()
+    assert session.has_explicit_audio_selection("asset-1") is True
+
+    assert session.toggle_audio_selection(
+        "asset-1", "sb", default=("sa",)
+    ) == ("sb",)
+    assert session.toggle_audio_selection(
+        "asset-1", "sa", default=("sa",)
+    ) == ("sb", "sa")
+    assert session.toggle_audio_selection(
+        "asset-1", "sb", default=("sa",)
+    ) == ("sa",)
+    assert session.audio_selected_stream_ids("asset-1") == ("sa",)
+
+
+def test_setting_the_same_audio_selection_is_a_no_op() -> None:
+    session = TargetPatchSession()
+    session.set_audio_selection("asset-1", ("sa", "sb"))
+    revision = session.revision
+
+    session.set_audio_selection("asset-1", ("sa", "sb"))
+
+    assert session.revision == revision
+
+
+def test_viewed_audio_stream_is_independent_from_the_selection() -> None:
+    session = TargetPatchSession()
+    session.set_audio_selection("asset-1", ("sa", "sb"))
+
+    session.set_viewed_audio_stream("asset-1", "sb")
+
+    assert session.viewed_audio_stream_id("asset-1") == "sb"
+    # Switching the viewed stream never touches the placement selection.
+    assert session.audio_selected_stream_ids("asset-1") == ("sa", "sb")
+
+    session.set_viewed_audio_stream("asset-1", "sa")
+
+    assert session.viewed_audio_stream_id("asset-1") == "sa"
+    assert session.audio_selected_stream_ids("asset-1") == ("sa", "sb")
+
+
+def test_audio_selection_is_cleared_with_the_asset_and_on_close() -> None:
+    session = TargetPatchSession()
+    session.set_audio_selection("asset-1", ("sa",))
+    session.set_viewed_audio_stream("asset-1", "sa")
+
+    session.clear_asset("asset-1")
+
+    assert session.has_explicit_audio_selection("asset-1") is False
+    assert session.viewed_audio_stream_id("asset-1") is None
+
+    session.set_audio_selection("asset-2", ("sa",))
+    session.set_viewed_audio_stream("asset-2", "sa")
+    session.clear_all()
+
+    assert session.has_explicit_audio_selection("asset-2") is False
+    assert session.viewed_audio_stream_id("asset-2") is None
+
+
+def test_audio_selection_is_isolated_between_tabs() -> None:
+    first = TargetPatchSession()
+    second = TargetPatchSession()
+
+    first.set_audio_selection("asset-1", ("sa", "sb"))
+    first.set_viewed_audio_stream("asset-1", "sb")
+
+    assert second.has_explicit_audio_selection("asset-1") is False
+    assert second.audio_selected_stream_ids("asset-1") == ()
+    assert second.viewed_audio_stream_id("asset-1") is None

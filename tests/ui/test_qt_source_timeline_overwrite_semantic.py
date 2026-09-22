@@ -35,6 +35,17 @@ def _dispose(window: object, application: object) -> None:
         application.processEvents()
 
 
+def _current_session(window: object):
+    """The current tab's ProductSession (v0.5 composite Project)."""
+
+    state = window.workspace.observe()
+    tab = next(tab for tab in state.tabs if tab.is_current)
+    return window.workspace.get_project_session(
+        tab_id=tab.tab_id,
+        session_id=tab.session_id,
+    )
+
+
 def _make_empty_project(tmp_path: Path, filename: str = "empty_project.movix.json") -> Path:
     shutil.copy2(
         (_FIXTURES / "av_sync_preview.mp4").resolve(),
@@ -45,7 +56,7 @@ def _make_empty_project(tmp_path: Path, filename: str = "empty_project.movix.jso
         data = json.load(f)
     for track in data["timeline"]["tracks"]:
         track["items"] = []
-    data["timeline"]["av_clip_links"] = []
+    data["sequence"]["main_media_track_id"] = data["timeline"]["tracks"][0]["id"]
     with open(target, "w", encoding="utf-8") as f:
         json.dump(data, f)
     return target
@@ -56,6 +67,26 @@ def _prepare(tmp_path: Path, project: str, *media: str) -> Path:
         shutil.copy2((_FIXTURES / name).resolve(), tmp_path / name)
     target = tmp_path / project
     shutil.copy2((_FIXTURES / project).resolve(), target)
+    # Normalise a v0.5 document so a Source patch resolves the documented
+    # default target when several Media Tracks exist.
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return target
+    sequence = data.get("sequence")
+    if (
+        data.get("schema") == "movix.project.v0.5"
+        and isinstance(sequence, dict)
+        and sequence.get("main_media_track_id") is None
+    ):
+        media_tracks = [
+            track
+            for track in data["timeline"]["tracks"]
+            if track.get("kind") == "media"
+        ]
+        if media_tracks:
+            sequence["main_media_track_id"] = media_tracks[0]["id"]
+            target.write_text(json.dumps(data), encoding="utf-8")
     return target
 
 
@@ -102,11 +133,19 @@ def test_empty_sequence_overwrite_semantic(qt_application: object, tmp_path: Pat
         card_keys = timeline.rendered_card_keys()
         envelope = timeline.root._input_envelope()
         card = next(c for c in envelope.snapshot.cards if c.visual_key == card_keys[0])
-        assert card.primary_role == "video"
-        assert card.companion_role == "audio"
+        assert card.role == "video"
+        # Composite model: the Audio contribution is an Element of the same
+        # Clip (one card), not a separate linked companion card.
+        placed = _current_session(window).observe().project.timeline.get_clip(
+            timeline.root.selected_clip_id
+        )
+        assert [element.kind.value for element in placed.elements] == [
+            "video",
+            "audio",
+        ]
         projection = timeline.root._render_owner.projection
         assert timeline.root.selected_clip_id == str(
-            projection._resolve_clip_id(card.primary_visual_key)
+            projection._resolve_clip_id(card.visual_key)
         )
         assert driver.preview().position() == Time.zero()
 
@@ -181,10 +220,10 @@ def test_overwrite_replaces_without_moving_after_content(
             session_id=window._command_router.snapshot().current_target.session_id,
         )
         project_timeline = session.observe().project.timeline
-        assert project_timeline.get_item("video-b").timeline_range.start == (
+        assert project_timeline.get_clip("video-b").timeline_range.start == (
             Time(262, 25)
         )
-        assert project_timeline.get_item("video-c").timeline_range.start == (
+        assert project_timeline.get_clip("video-c").timeline_range.start == (
             Time(512, 25)
         )
     finally:
@@ -214,8 +253,7 @@ def test_video_only_overwrite_semantic(qt_application: object, tmp_path: Path) -
             description="video-only card overwritten",
         )
         card = timeline.root._input_envelope().snapshot.cards[0]
-        assert card.primary_role == "video"
-        assert card.companion_role is None
+        assert card.role == "video"
     finally:
         _dispose(window, qt_application)
 
@@ -243,8 +281,7 @@ def test_audio_only_overwrite_semantic(qt_application: object, tmp_path: Path) -
             description="audio-only card overwritten",
         )
         card = timeline.root._input_envelope().snapshot.cards[0]
-        assert card.primary_role == "audio"
-        assert card.companion_role is None
+        assert card.role == "audio"
     finally:
         _dispose(window, qt_application)
 

@@ -66,12 +66,7 @@ def test_add_marker_commits_one_history_entry_and_round_trips_dirty() -> None:
     _, session = stage_session(project=_project())
     result = _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(1),
-            name="Cue",
-            color=MarkerColor.GREEN,
-            marker_id="marker-1",
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-1", Time.seconds(1), "Cue", MarkerColor.GREEN)),
         name="Add marker",
     )
     assert result.status is ProjectEditStatus.COMMITTED
@@ -99,15 +94,11 @@ def test_move_marker_changes_only_time_and_reorders() -> None:
     _, session = stage_session(project=project)
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(1), name="A", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time.seconds(1), "A")),
     )
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(2), name="B", marker_id="marker-b"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-b", Time.seconds(2), "B")),
     )
     assert [m.id for m in _markers(session)] == ["marker-a", "marker-b"]
 
@@ -134,9 +125,7 @@ def test_rename_and_recolor_marker_preserve_time_and_identity() -> None:
     _, session = stage_session(project=_project())
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(1), name="A", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time.seconds(1), "A")),
     )
     rename = _execute(
         session,
@@ -159,15 +148,11 @@ def test_delete_marker_removes_only_that_identity() -> None:
     _, session = stage_session(project=_project())
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(1), name="A", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time.seconds(1), "A")),
     )
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(2), name="B", marker_id="marker-b"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-b", Time.seconds(2), "B")),
     )
     result = _execute(
         session,
@@ -201,9 +186,7 @@ def test_misaligned_marker_edit_is_rejected_without_side_effects() -> None:
     before = session.observe()
     result = _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time(1, 100), name="A", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time(1, 100), "A")),
         name="Add marker",
     )
     assert result.status is ProjectEditStatus.REJECTED
@@ -216,15 +199,11 @@ def test_duplicate_marker_identity_is_rejected() -> None:
     _, session = stage_session(project=_project())
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(1), name="A", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time.seconds(1), "A")),
     )
     result = _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(2), name="B", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time.seconds(2), "B")),
     )
     assert result.status is ProjectEditStatus.REJECTED
     assert len(_markers(session)) == 1
@@ -237,15 +216,11 @@ def test_markers_keep_absolute_time_across_clip_edits() -> None:
     _, session = stage_session(project=make_project_with_clip())
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(8), name="Tail", marker_id="marker-tail"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-tail", Time.seconds(8), "Tail")),
     )
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(1), name="Head", marker_id="marker-head"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-head", Time.seconds(1), "Head")),
     )
     before = session.observe().project
     assert before.timeline.duration == Time.seconds(5)
@@ -284,9 +259,7 @@ def test_marker_edit_rejects_wrong_edit_rate_alignment_for_sequence() -> None:
     _, session = stage_session(project=project)
     result = _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time(1, 25), name="A", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time(1, 25), "A")),
     )
     assert result.status is ProjectEditStatus.REJECTED
     assert _markers(session) == ()
@@ -298,14 +271,12 @@ def test_move_clip_edit_does_not_touch_markers() -> None:
     _, session = stage_session(project=make_project_with_clip())
     _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time.seconds(4), name="Tail", marker_id="marker-tail"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-tail", Time.seconds(4), "Tail")),
     )
     markers_before = _markers(session)
     result = _execute(
         session,
-        MoveClipEdit("clip-text-1", Time.seconds(1)),
+        MoveClipEdit("clip-text-1", "track-s1", Time.seconds(1)),
         name="Move clip",
     )
     assert result.status is ProjectEditStatus.COMMITTED
@@ -317,9 +288,7 @@ def test_marker_error_details_are_typed() -> None:
     _, session = stage_session(project=_project())
     result = _execute(
         session,
-        AddSequenceMarkerEdit(
-            time=Time(1, 100), name="A", marker_id="marker-a"
-        ),
+        AddSequenceMarkerEdit(SequenceMarker("marker-a", Time(1, 100), "A")),
     )
     assert result.error is not None
     assert result.error.cause_code == ErrorCode.FRAME_MISALIGNED.value

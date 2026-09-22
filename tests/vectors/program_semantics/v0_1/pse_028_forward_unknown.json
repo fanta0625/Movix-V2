@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "forward_unknown_seams",
   "project": {
-    "schema": "movix.project.v0.4",
+    "schema": "movix.project.v0.5",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -26,7 +26,7 @@
         }
       },
       "markers": [],
-      "main_video_track_id": null
+      "main_media_track_id": null
     },
     "timeline": {
       "id": "timeline-1",
@@ -44,10 +44,10 @@
           "metadata": {},
           "items": [
             {
-              "type": "text",
+              "type": "clip",
               "id": "future-object",
               "name": "",
-              "text": "Known",
+              "primary_element_id": "future-object-element",
               "timeline_range": {
                 "start": {
                   "value": 0,
@@ -58,6 +58,23 @@
                   "timescale": 1
                 }
               },
+              "elements": [
+                {
+                  "kind": "subtitle",
+                  "id": "future-object-element",
+                  "clip_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "text": "Known"
+                }
+              ],
               "metadata": {}
             }
           ]
@@ -73,8 +90,7 @@
           "metadata": {},
           "items": []
         }
-      ],
-      "av_clip_links": []
+      ]
     }
   },
   "correlation": {

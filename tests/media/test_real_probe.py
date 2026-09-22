@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.core.support import local_media_target
+from tests.core.support import local_media_target, insert_av_clip
 
 from movix.core import create_project_semantic_snapshot
 
@@ -93,14 +93,14 @@ def test_real_offset_import_preserves_continuous_audio_logic_time() -> None:
     timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
-        track_id="v1", name="V1", kind=TrackKind.VIDEO
+        track_id="v1", name="V1", kind=TrackKind.MEDIA
     )
     audio_track = editor.add_track(
-        track_id="a1", name="A1", kind=TrackKind.AUDIO
+        track_id="a1", name="A1", kind=TrackKind.MEDIA
     )
     asset_start = Time.frames(8, rate)
 
-    pair = editor.insert_linked_av_clips(
+    pair = insert_av_clip(editor,
         video_track_id=video_track.id,
         audio_track_id=audio_track.id,
         asset_id=asset.id,
@@ -116,9 +116,9 @@ def test_real_offset_import_preserves_continuous_audio_logic_time() -> None:
     audio = asset.get_stream("audio-stream-1")
     assert isinstance(audio, AudioStream)
     expected_audio_start = asset_start - Time(1, 4)
-    assert pair.audio.source_range.start == expected_audio_start
+    assert pair.clip.audio_elements[0].source_range.start == expected_audio_start
     assert (expected_audio_start.to_fraction() * audio.sample_rate).denominator != 1  # type: ignore[operator]
-    assert editor.timeline.get_av_clip_link("link-1") == pair.link
+    assert editor.timeline.get_clip(pair.id) == pair.clip
 
 
 def test_real_multistream_probe_and_import_keep_every_global_index() -> None:

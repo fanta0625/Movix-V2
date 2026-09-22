@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.core.support import local_media_target
+from tests.core.support import local_media_target, insert_av_clip
 
 from movix.core import create_project_semantic_snapshot
 
@@ -152,12 +152,12 @@ def test_unbound_link_remains_valid_when_physical_selection_fails() -> None:
     timeline = project.timeline
     editor = project.edit_timeline(timeline.id)
     video_track = editor.add_track(
-        track_id="v1", name="V1", kind=TrackKind.VIDEO
+        track_id="v1", name="V1", kind=TrackKind.MEDIA
     )
     audio_track = editor.add_track(
-        track_id="a1", name="A1", kind=TrackKind.AUDIO
+        track_id="a1", name="A1", kind=TrackKind.MEDIA
     )
-    pair = editor.insert_linked_av_clips(
+    pair = insert_av_clip(editor,
         video_track_id=video_track.id,
         audio_track_id=audio_track.id,
         asset_id=asset.id,
@@ -176,4 +176,4 @@ def test_unbound_link_remains_valid_when_physical_selection_fails() -> None:
 
     assert raised.value.code == "media_binding_missing"
     assert create_project_semantic_snapshot(project) == before
-    assert editor.timeline.get_av_clip_link(pair.link.id) == pair.link
+    assert editor.timeline.get_clip(pair.id) == pair.clip

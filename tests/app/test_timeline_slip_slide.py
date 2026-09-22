@@ -23,6 +23,7 @@ from movix.core import (
 from movix.editing import ProjectEditStatus
 from movix.ui import SlideClipIntent, SlipClipIntent
 from tests.app.test_track_add_remove import stage_session
+from tests.core.support import insert_media_clip
 
 
 def _add_media(project: Project) -> None:
@@ -61,9 +62,9 @@ def _make_project() -> Project:
     )
     _add_media(project)
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="V1", kind=TrackKind.VIDEO, track_id="track-v1")
-    editor.add_track(name="A1", kind=TrackKind.AUDIO, track_id="track-a1")
-    editor.insert_media_clip(
+    editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
+    editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
+    insert_media_clip(editor, editor.project,
         track_id="track-v1",
         asset_id="asset-1",
         stream_id="video-0",
@@ -71,7 +72,7 @@ def _make_project() -> Project:
         source_range=TimeRange(Time.seconds(2), Time.seconds(4)),
         clip_id="clip-v1",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-v1",
         asset_id="asset-1",
         stream_id="video-0",
@@ -79,7 +80,7 @@ def _make_project() -> Project:
         source_range=TimeRange(Time.seconds(8), Time.seconds(2)),
         clip_id="clip-v2",
     )
-    editor.insert_media_clip(
+    insert_media_clip(editor, editor.project,
         track_id="track-v1",
         asset_id="asset-1",
         stream_id="video-0",
@@ -96,7 +97,7 @@ def _coordinator() -> TimelineEditCoordinator:
 
 
 def _item(coordinator: TimelineEditCoordinator, clip_id: str):
-    return coordinator.observe().project.timeline.get_item(clip_id)
+    return coordinator.observe().project.timeline.get_clip(clip_id)
 
 
 # ------------------------------------------------------------------- slip bounds
@@ -120,8 +121,8 @@ def test_slip_bounds_none_when_no_handle_remains() -> None:
     project = _make_project()
     editor = project.edit_timeline(project.timeline.id)
     for clip_id in ("clip-v1", "clip-v2", "clip-v3"):
-        editor.delete_clip(clip_id)
-    editor.insert_media_clip(
+        editor.remove_clip(clip_id)
+    insert_media_clip(editor, editor.project,
         track_id="track-v1",
         asset_id="asset-1",
         stream_id="video-0",
@@ -142,7 +143,7 @@ def test_slip_bounds_none_when_no_handle_remains() -> None:
 def test_slip_bounds_reject_stale_revision() -> None:
     coordinator = _coordinator()
     observation = coordinator.observe()
-    coordinator.set_track_lock("track-v1", True)
+    coordinator.set_track_locked("track-v1", True)
     assert (
         coordinator._slip_bounds_at(
             "clip-v1", expected=observation.editing.version
@@ -172,7 +173,7 @@ def test_slide_bounds_intersect_both_neighbours() -> None:
 
 def test_slide_bounds_none_without_adjacent_neighbour() -> None:
     project = _make_project()
-    project.edit_timeline(project.timeline.id).delete_clip("clip-v3")
+    project.edit_timeline(project.timeline.id).remove_clip("clip-v3")
     _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
     observation = coordinator.observe()
@@ -187,7 +188,7 @@ def test_slide_bounds_none_without_adjacent_neighbour() -> None:
 def test_slide_bounds_reject_stale_revision() -> None:
     coordinator = _coordinator()
     observation = coordinator.observe()
-    coordinator.set_track_lock("track-v1", True)
+    coordinator.set_track_locked("track-v1", True)
     assert (
         coordinator._slide_bounds_at(
             "clip-v2", expected=observation.editing.version
@@ -211,7 +212,7 @@ def test_slip_commit_is_one_entry() -> None:
     assert after.editing.history.entry_count == 1
     assert after.state.project_revision == observation.state.project_revision + 1
     assert after.state.is_dirty is True
-    assert _item(coordinator, "clip-v1").source_range == TimeRange(
+    assert _item(coordinator, "clip-v1").elements[0].source_range == TimeRange(
         Time.seconds(3), Time.seconds(4)
     )
     assert _item(coordinator, "clip-v1").timeline_range == TimeRange(
@@ -240,7 +241,7 @@ def test_slide_commit_is_one_entry() -> None:
 
 def test_stale_slip_commit_has_zero_side_effects() -> None:
     coordinator = _coordinator()
-    coordinator.set_track_lock("track-v1", True)
+    coordinator.set_track_locked("track-v1", True)
     observation = coordinator.observe()
     result = coordinator._apply_drag_intent_at(
         SlipClipIntent("clip-v1", Time.seconds(1)),
@@ -262,13 +263,13 @@ def test_slip_undo_redo_via_app_ops() -> None:
         expected=coordinator.observe().editing.version
     )
     assert undo.status is ProjectEditStatus.COMMITTED
-    assert _item(coordinator, "clip-v1").source_range == TimeRange(
+    assert _item(coordinator, "clip-v1").elements[0].source_range == TimeRange(
         Time.seconds(2), Time.seconds(4)
     )
     redo = coordinator.project_editing.redo(
         expected=coordinator.observe().editing.version
     )
     assert redo.status is ProjectEditStatus.COMMITTED
-    assert _item(coordinator, "clip-v1").source_range == TimeRange(
+    assert _item(coordinator, "clip-v1").elements[0].source_range == TimeRange(
         Time.seconds(3), Time.seconds(4)
     )

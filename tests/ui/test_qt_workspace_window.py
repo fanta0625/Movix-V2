@@ -382,6 +382,44 @@ def _spin_qt_events(duration_ms: int) -> None:
         time.sleep(0.005)
 
 
+def _settle_layout(window, *, timeout_ms: int = 5_000) -> None:
+    """Pump Qt events until the visible splitter geometry stops changing.
+
+    ``show()`` can request the first real geometry asynchronously, so a single
+    ``processEvents`` may read a transient splitter layout on a loaded machine.
+    Wait for two consecutive identical root/upper size vectors instead of a
+    fixed sleep.
+    """
+
+    app = _app()
+    deadline = time.monotonic() + timeout_ms / 1_000
+    previous: tuple[object, ...] | None = None
+    while True:
+        app.processEvents()
+        runtime = window._current_runtime()
+        layout = None if runtime is None else runtime.workspace_layout
+        current: tuple[object, ...] | None = None
+        if layout is not None:
+            current = (
+                bool(window.isVisible()),
+                window.width(),
+                window.height(),
+                tuple(layout.root_splitter.sizes()),
+                tuple(layout.upper_splitter.sizes()),
+            )
+        if (
+            current is not None
+            and current[0]
+            and current == previous
+            and sum(current[3]) > 0
+            and sum(current[4]) > 0
+        ):
+            return
+        previous = current
+        if time.monotonic() >= deadline:
+            raise AssertionError("timed out waiting for settled workspace layout")
+        time.sleep(0.005)
+
 def _dispose_window(window, app) -> None:
     if window._exit_driver.active:
         _wait_until(lambda: not window._exit_driver.active)
@@ -395,11 +433,8 @@ def _dispose_window(window, app) -> None:
 
 def _dirty_tab(window, tab_id: str, *, width: int) -> None:
     from movix.core import FrameRate, ProgramCanvas, ProgramSettings
-    from movix.editing import (
-        ProjectEditRequest,
-        ProjectEditStatus,
-        ReplaceProgramSettingsEdit,
-    )
+    from movix.editing import ProjectEditRequest, ProjectEditStatus
+    from movix.editing.project_edits import ReplaceProgramSettingsEdit
 
     runtime = window._tabs_by_id[tab_id]
     tab = next(item for item in window.workspace.observe().tabs if item.tab_id == tab_id)
@@ -552,7 +587,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     window.resize(width, height)
     _new_named_project(window, tmp_path / f"layout-{width}.movix", "Layout")
     window.show()
-    app.processEvents()
+    _settle_layout(window)
 
     runtime = window._current_runtime()
     assert runtime is not None
@@ -6078,11 +6113,11 @@ def test_timeline_viewport_effect_uses_exact_origin_after_current_switch(
     assert runtime_b.render_owner.envelope is not None
     assert (
         runtime_a.render_owner.envelope.viewport.horizontal_scale
-        == Fraction(6, 5)
+        == a_before.viewport.horizontal_scale * Fraction(6, 5)
     )
     assert (
         runtime_b.render_owner.envelope.viewport.horizontal_scale
-        == Fraction(1, 1)
+        == b_before.viewport.horizontal_scale
     )
     _dispose_window(window, app)
 
@@ -6881,9 +6916,19 @@ def test_save_as_preserves_core_issued_media_target_without_replacing_runtime(
     tmp_path: Path,
 ) -> None:
     app = _app()
-    from movix.core import LocalSemanticMediaTarget, MediaPathFlavor, Time, VideoStream
+    from fractions import Fraction
+
+    from movix.core import (
+        LocalSemanticMediaTarget,
+        MediaPathFlavor,
+        FrameRate,
+        ProgramCanvas,
+        ProgramSettings,
+        Time,
+        VideoStream,
+    )
+    from movix.core import Project
     from movix.ui.qt import WorkspaceWindow
-    from tests.core.support import make_empty_project
 
     directory_a = tmp_path / "project-a"
     directory_b = tmp_path / "project-b"
@@ -6893,7 +6938,18 @@ def test_save_as_preserves_core_issued_media_target_without_replacing_runtime(
     media_path.write_bytes(b"source")
     source = (directory_a / "relative.movix").resolve()
     target = (directory_b / "relative.movix").resolve()
-    project = make_empty_project(name="Save As", project_id="save-as-project")
+    project = Project.create(
+        name="Save As",
+        sequence_name="Program",
+        timeline_name="Main",
+        program_settings=ProgramSettings(
+            FrameRate(30, 1),
+            ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        ),
+        project_id="save-as-project",
+        sequence_id="save-as-sequence",
+        timeline_id="save-as-timeline",
+    )
     project.add_asset(
         asset_id="asset-1",
         name="Camera",
@@ -6903,7 +6959,7 @@ def test_save_as_preserves_core_issued_media_target_without_replacing_runtime(
         ),
         streams=(VideoStream(id="video-1", duration=Time.seconds(1)),),
     )
-    project.save_json(source)
+    project.save_json(str(source))
 
     window = WorkspaceWindow()
     opened = window.open_project(source)

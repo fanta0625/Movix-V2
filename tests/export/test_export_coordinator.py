@@ -17,6 +17,8 @@ from movix.core import (
     TimeRange,
     TrackKind,
     VideoStream,
+)
+from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.export import (
@@ -38,8 +40,11 @@ from movix.ui import MoveClipIntent
 from movix.editing import ProjectEditStatus
 from movix.program import ProgramEvaluationSuccess
 
-from tests.app.test_project_session_foundation import stage_session
-from tests.core.support import make_empty_project
+from tests.app.test_track_add_remove import stage_session
+from tests.core.support import (
+    insert_media_clip,
+    make_empty_project,
+)
 from tests.export.backend_support import MEDIA_ROOT, make_backend_project
 from tests.export.support import make_export_program, make_export_scenario
 
@@ -423,8 +428,10 @@ def test_edit_undo_redo_during_export_do_not_change_started_plan() -> None:
     started_plan = backend.requests[0].plan
     started_duration = started_plan.timeline_duration
 
-    moved = editing.apply_move_intent(
-        MoveClipIntent("video-left", Time.seconds(1))
+    moved = editing.move_clip(
+        clip_id="video-left",
+        target_track_id=scenario.video_track_id,
+        at=Time.seconds(1),
     )
     undone = session.undo_editing(expected=session.observe().editing.version)
     redone = session.redo_editing(expected=session.observe().editing.version)
@@ -588,7 +595,7 @@ class _RecordingPyAVBackend:
 
 def _coordinator(
     *,
-    project: Project | None = None,
+    project: object | None = None,
     timeline_id: str | None = None,
 ) -> tuple[ExportCoordinator, FakeExportBackend, ProgramEvaluationSuccess]:
     if project is None:
@@ -605,7 +612,7 @@ def _coordinator(
     return coordinator, backend, make_export_program(project, timeline_id)
 
 
-def _long_project() -> tuple[Project, str]:
+def _long_project() -> tuple[object, str]:
     project = make_empty_project(
         name="Long",
         project_id="long-project",
@@ -630,9 +637,12 @@ def _long_project() -> tuple[Project, str]:
     track = project.edit_timeline(timeline.id).add_track(
         track_id="v1",
         name="V1",
-        kind=TrackKind.VIDEO,
+        kind=TrackKind.MEDIA,
     )
-    project.edit_timeline(timeline.id).insert_media_clip(
+    _editor = project.edit_timeline(timeline.id)
+    insert_media_clip(
+        _editor,
+        project,
         track_id=track.id,
         clip_id="video-long",
         asset_id=asset.id,
