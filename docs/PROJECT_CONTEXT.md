@@ -25,6 +25,7 @@ Core 是唯一工程真相：`Timeline → Track → Clip → 有序 Element`；
 | Workspace / entry | 正式入口 `movix → movix.application_entry:main → movix.ui.qt.application:main → WorkspaceWindow`；零标签 Welcome、多标签隔离、New/Open/Save/Save As、dirty Close 与 aggregate Exit 已接线；唯一 `WorkspaceCommandRouter` 分发 intent，活动 Export 由 Workspace 唯一 global lease 协调。 | [Application Entry](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md)、[Workspace Architecture](architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) |
 | Media admission | `MediaObservationOwner` 唯一拥有物理 observation 与 batch provenance；正式 Media Import Review、Strict Relink、Strict Replace、Strict Stream Reselect 与未引用 Asset 移除经同一 Router/`ProjectSession` transaction，成功后才修改 Project/history/dirty/revision；Media Panel 投影只读 observation 与代表缩略图。 | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)、[Workspace Lifecycle](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) |
 | Desktop presentation / i18n / Diagnostics | 唯一 Theme/layout owner（当前固定 Dark）；Media Panel 网格卡片与悬停详情；Source Monitor 正式布局与 transport。唯一 application-private translator（source English、`zh_CN` catalogue），Widgets/QML 静态文本走既有 i18n。唯一 application-global Diagnostics runtime，`movix --debug` 共用同一入口。 | [Desktop UI Foundation](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)、[Local Diagnostics](app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) |
+| Portability / AI relay | 长期方向已确定为本地共享Rust引擎与简化移动操作表面；服务器只中转授权AI请求和不可信候选，不拥有Project/history/Preview/Export。该方向尚未实现：当前Python Core/editing/program与Qt/PyAV仍是唯一生产owner，任何owner迁移必须按语言无关向量和原子cutover删除旧实现，不允许双writer/fallback。 | [Portability](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md)、[ADR-0009](adr/0009-local-rust-engine-and-ai-relay-boundary.md) |
 
 Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing history，工程时间使用精确 `Time`/`FrameRate`/`TimeRange`。完整依赖边由根 `AGENTS.md` 拥有。
 
@@ -54,10 +55,10 @@ Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing hi
 | --- | --- | --- |
 | Timeline editing | 主音频轨、字幕轨正式 Track Add 入口仍未提供；正式物理 Windows GUI 复核 `DEFERRED`。 | [Timeline Requirements](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md) |
 | Media / Source | 完整 Media 产品（bins/搜索/排序/批量清理/metadata override/hover 播放/proxy）与外部资源管理器拖文件、跨工程拖放未完成。 | [Media Requirements](product/MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md) |
-| Preview / Program | 完整三点/四点监控深度、速度/变速、work area/Export range 未完成。 | [Preview Requirements](product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md) |
+| Preview / Program | Panel同帧重复转换/缩放已消除，Windows decode基线工具已建立；realtime pipeline仍使用逐帧open/seek/decode/close视频路径，持久解码session、正式Workspace queue/present观察、有界lookahead与切点预热未完成。完整三点/四点监控深度、速度/变速、work area/Export range也未完成。 | [Preview Requirements](product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[AV Preview §25](app/AV_PREVIEW_COORDINATION_V0_1.md#25-accepted目标realtime-program-preview-pipeline) |
 | Export | 外部目标变化保护后续、专业 preset/队列/报告、跨重启与正式分发未完成。 | [Export Requirements](product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md) |
-| AI / Desktop | 真实 AI workflow 仍为 FRONTIER；Light 主题、语言偏好/运行时切换不由 reserved shell 或当前 i18n 自动完成。 | [AI Requirements](product/AI_EDITING_REQUIREMENTS_V0_1.md) |
-| 平台 / 性能 / 发布 | Windows 为当前主门；Linux 兼容门、完整 PySide6 矩阵、混合 DPI、多显示器、真实媒体性能、打包与发布未完成。 | [Portability](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) |
+| AI / Desktop | 真实AI workflow仍为FRONTIER；AI relay只生成不可信候选、本地校验/应用的产品边界已锁定但尚无runtime。Light主题、语言偏好/运行时切换不由reserved shell或当前i18n自动完成。 | [AI Requirements](product/AI_EDITING_REQUIREMENTS_V0_1.md) |
+| 平台 / 性能 / 发布 | Windows为当前主门；Rust引擎、移动UI与native packaging均尚未实施。Linux兼容门、完整PySide6矩阵、混合DPI、多显示器、真实媒体性能、打包与发布未完成。 | [Portability](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md)、[Performance](product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md) |
 
 `006N` 无障碍延期保持有效，只有用户在 UI 范围固定后明确重开才恢复该范围。旧 R 档、固定响应阈值及 C4 performance campaign 已按 `006A` 撤销。磁盘级 filmstrip/waveform cache、AI 上下文、多声道 (>2) 与正式性能阈值仍延期。
 

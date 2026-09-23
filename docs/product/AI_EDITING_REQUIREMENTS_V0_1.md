@@ -2,10 +2,10 @@
 
 ## 1. 文档状态与职责
 
-- 状态：**R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核，13 项 AI 产品决定保持锁定。**
+- 状态：**R1e AI Editing 详细产品需求基线已于 2026-07-24 通过战略审核；`OPEN-002` 已于 2026-09-22 重开并由“混合执行”改为“远端生成、本地执行”。**
 - Media Admission同步状态：fresh unverified消费与删除Accept路线的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001A不改变AI既有实现状态。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md)、[`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)，以及已审核的 [`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md`](MEDIA_ASSET_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md) 与 [`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)。
-- 目标：定义用户从 AI 或手动任一路径开始后，AI 意图、授权作用范围、请求基线、候选审阅、接受/拒绝/局部接受、统一历史、stale 冲突、多标签生命周期、本地/云端授权、媒体上下文获取、解释、错误恢复及 P1/P2 扩展的用户可观察行为。
+- 目标：定义用户从 AI 或手动任一路径开始后，AI 意图、授权作用范围、请求基线、候选审阅、接受/拒绝/局部接受、统一历史、stale 冲突、多标签生命周期、本地执行与 AI relay 授权、媒体上下文获取、解释、错误恢复及 P1/P2 扩展的用户可观察行为。
 - 非目标：不设计 Architecture、ADR、Contract、Protocol、DTO、状态 enum、模型/provider 接口、Prompt schema、token、线程、worker、任务 owner、composition、Project JSON 字段或代码；不授权实现。
 - 编号说明：本文使用 `AIE-REQ-###` 标识详细要求，使用 `AIE-SC-###` 标识产品验收场景；稳定产品决定登记为 `OPEN-001`–`OPEN-067`。这些编号不是新的 R0 Requirement，不改变 R0 的 122 条 Requirement。
 
@@ -250,13 +250,13 @@ AI Editing
 | `AIE-REQ-116` | 标签关闭后释放或放弃其 AI 上下文、候选预览和授权会话；未来服务端保留/删除仍按发送前政策说明，不能改投其他标签。 |
 | `AIE-REQ-117` | AI 任务错误、取消或关闭不得清除 Project dirty、自动 Discard 工程、阻塞其他标签保存或消耗其他标签唯一历史。 |
 
-## 12. 本地、云端与数据授权
+## 12. 本地引擎、AI relay 与数据授权
 
 ### 12.1 数据类别与产品政策选项
 
 | 数据类别 | 默认共同底线 | 可授权的产品选项 | 发送前必须说明 |
 | --- | --- | --- | --- |
-| 意图文本 | 不静默发送 | 仅本地；云端/混合时逐请求或已确认偏好发送 | 原文、目的、接收执行位置、保留政策 |
+| 意图文本 | 不静默发送 | 未来本地模型；或经AI relay逐请求/已确认偏好发送 | 原文、目的、接收模型类别、保留政策 |
 | Project 结构/规范快照 | 不是媒体替代品，最小化 | 不发送；发送 scope 内最小结构；发送更广快照需单独授权 | 包含的 Sequence、Track、Clip、marker、metadata 范围 |
 | Asset/Stream metadata | 只使用已授权 Asset/Stream | 本地；发送最小技术/用户元数据；敏感 metadata 可排除 | 字段类别、Asset 数、是否含文件名/路径 |
 | 文件名与本地路径 | 默认不发送完整本地路径 | 脱敏显示名；逐次明确发送文件名；完整路径仅在确有必要且单独授权 | 原值或脱敏形式、必要性 |
@@ -270,32 +270,32 @@ AI Editing
 
 | 详细要求 | 产品行为 |
 | --- | --- |
-| `AIE-REQ-118` | 依据 `OPEN-002`，第一代采用本地/云端混合执行：本地完成可行步骤，云端只接收用户明确授权的最小必要数据；任何模式都不能改变 Project 真相与接受原子性。 |
+| `AIE-REQ-118` | 依据 `OPEN-002`，第一代采用“远端生成、本地执行”：服务器只中转用户明确授权的最小必要数据与模型候选响应；Project读取/写入、计划校验/编译/应用、history、Preview和Export全部由本地引擎拥有。 |
 | `AIE-REQ-119` | 第一次使用、逐次授权或应用偏好都必须保留“本次将发送什么”的可见摘要；偏好不能授权此前未列出的数据类别。 |
-| `AIE-REQ-120` | 发送前摘要列出执行位置、数据类别、所属工程、Asset/Stream/时间范围、估算大小、接收方类别、保留/删除说明和取消限制。 |
+| `AIE-REQ-120` | 发送前摘要列出候选生成位置、数据类别、所属工程、Asset/Stream/时间范围、估算大小、接收方类别、保留/删除说明和取消限制；不得暗示远端拥有本地执行权。 |
 | `AIE-REQ-121` | 用户拒绝某类数据授权时，产品说明可否仅本地完成、缩小 scope、换用文本/metadata 或返回手动编辑；不得把拒绝当作媒体错误。 |
 | `AIE-REQ-122` | 授权可以撤销；撤销至少阻止未来请求和后续分段发送。对已发送数据的保留/删除按发送前说明提供可执行入口或明确外部限制。 |
 | `AIE-REQ-123` | 上传期间 Cancel 先停止新的数据发送并显示 cancel requested；已发送或远端处理中数据不能谎称已撤回，迟到结果失去接受权。 |
-| `AIE-REQ-124` | 离线时本地可用能力继续工作；云端必需步骤明确显示离线并提供等待网络、切换获批本地路径、修改请求或返回手动编辑。 |
-| `AIE-REQ-125` | 登录/账号不是整个第一代本地工程、手动编辑、Save 或 Export 闭环前提；若某个待选云端 AI 能力需要账号，只阻塞该能力并在入口前说明。 |
+| `AIE-REQ-124` | 离线时本地工程、手动编辑、Save、Preview、Export及已取得且仍通过当前本地校验的候选执行继续工作；没有已交付本地模型时，新AI候选生成明确显示需要网络并提供等待、修改请求或返回手动编辑。 |
+| `AIE-REQ-125` | 登录/账号不是整个第一代本地工程、手动编辑、Save、Preview 或 Export 闭环前提；若远端模型或relay需要账号，只阻塞新的AI候选生成并在入口前说明。 |
 | `AIE-REQ-126` | 服务不可用、限额、超时和内容政策分别显示稳定类别、影响范围与恢复动作；不得解析英文 message 决定 Retry 或授权。 |
 | `AIE-REQ-127` | 数据保留、训练使用、删除窗口、地区或账号依赖无法明确说明时，不得发送该类数据；产品不能用模糊“可能改进服务”替代说明。 |
-| `AIE-REQ-128` | 本地/云端模式切换不自动重用旧任务授权；新模式或新增数据类别必须重新展示摘要并取得用户动作。 |
+| `AIE-REQ-128` | relay、provider、本地模型或新增数据类别发生变化时不自动重用旧任务授权；新的接收方、生成路径或数据类别必须重新展示摘要并取得用户动作。 |
 | `AIE-REQ-129` | AI 联网授权只覆盖当前 AI 请求所列数据；不得顺带启用云工程、协作、多端同步、远程渲染、遥测或自动日志上传。 |
 | `AIE-REQ-130` | 本地缓存、候选预览和临时上传文件的清理只触及 Movix 精确拥有的派生数据，不删除用户原媒体、Project 或外部路径。 |
 | `AIE-REQ-131` | 路径、媒体内容和 Project 片段在日志/诊断中遵守最小化与脱敏；用户显式查看本地路径不等于授权网络发送。 |
-| `AIE-REQ-132` | 云端返回的素材引用、建议或解释不能绕过当前 Project 的 Asset/Stream/binding 和媒体 revision 校验。 |
+| `AIE-REQ-132` | relay或模型返回的计划、素材引用、命令、建议或解释均是不可信输入，不能绕过本地plan schema、scope、baseline、stale、capability、Project Asset/Stream/binding、媒体revision和事务合法性校验。 |
 | `AIE-REQ-133` | 同一请求若需要分阶段扩大数据范围，必须在扩大前暂停并重新授权；不得用最初的文本授权覆盖后续媒体上传。 |
 | `AIE-REQ-134` | 应用退出或标签关闭时，未开始发送的数据不再发送；已开始传输按关闭政策请求取消/放弃，并显示仍可能存在的服务端保留边界。 |
 | `AIE-REQ-135` | 产品应允许用户查看本次和当前等待任务的数据授权摘要；该摘要是运行时/诊断事实，不进入 Project JSON 或 history。 |
 
 ### 12.3 AI 媒体上下文获取政策
 
-本节依据 `OPEN-067` 锁定渐进式媒体上下文，并细化 Movix 如何从已授权媒体建立紧凑初始上下文、按需取得更精确证据。它不重复 `OPEN-002` 对执行位置、数据类别发送和授权政策的决定。
+本节依据 `OPEN-067` 锁定渐进式媒体上下文，并细化 Movix 如何从已授权媒体建立紧凑初始上下文、按需取得更精确证据。它不重复 `OPEN-002` 对本地执行、远端候选生成、数据类别发送和授权政策的决定。
 
 | 详细要求 | 产品行为 |
 | --- | --- |
-| `AIE-REQ-169` | `OPEN-002` 决定本地/云端混合执行及每类数据能否离开设备；`OPEN-067` 决定 Movix 如何建立紧凑初始媒体上下文并在任务需要时逐层取得更精确证据，二者不得互相替代。 |
+| `AIE-REQ-169` | `OPEN-002` 决定远端只生成候选、本地引擎完成全部工程执行及每类数据能否离开设备；`OPEN-067` 决定 Movix 如何建立紧凑初始媒体上下文并在任务需要时逐层取得更精确证据，二者不得互相替代。 |
 | `AIE-REQ-170` | 原始媒体默认保留在本地；Import、Recheck、生成代表图、打开 AI 入口或提交意图都不自动授权上传完整原媒体、完整代理或更大媒体范围。 |
 | `AIE-REQ-171` | P0 初始上下文必须准确标明发起 Project/tab identity、Asset identity、Stream identity、expected media baseline/current revision、时间范围、duration、流类型及已确认 binding；显示名、文件名或相似画面不能替代这些身份。 |
 | `AIE-REQ-172` | 上下文中的时间点和范围必须使用对应领域的准确时间语义：媒体证据使用明确 Stream 的 source presentation time，节目定位使用当前 Sequence 的精确时间；不得以 float 秒、contact sheet 图片序号、像素位置或模型猜测代替。 |
@@ -310,7 +310,7 @@ AI Editing
 | `AIE-REQ-181` | AI 也可以请求指定短时间范围的低码率代理片段或等价有界上下文；请求不是上传完整 proxy 或完整原媒体的许可，范围、预计体积和是否含音频必须分别可见。 |
 | `AIE-REQ-182` | 每次初始取样或按需扩展请求都必须绑定原标签、Asset、Stream、media revision/baseline、准确时间点或范围、用途和当前授权；相同路径、相同 ID 或相似画面不足以证明结果可复用。 |
 | `AIE-REQ-183` | 按需扩展若跨越已授权的数据类别、Asset、Stream、时间范围或精度，必须在取得或发送前暂停，展示新增内容摘要并取得新的用户动作；不得自动扩张原授权 scope。 |
-| `AIE-REQ-184` | 即使用户允许云端执行，一次意图文本、metadata 或图片授权也不授权 proxy、音频、原媒体、完整路径、日志或诊断；每个新增类别继续按第 12.1 节独立处理。 |
+| `AIE-REQ-184` | 即使用户允许远端模型生成候选，一次意图文本、metadata或图片授权也不授权proxy、音频、原媒体、完整路径、日志或诊断；每个新增类别继续按第12.1节独立处理，授权永不授予远端Project执行权。 |
 | `AIE-REQ-185` | 用户拒绝扩大授权后，产品停止该新增数据的取得/发送，并允许 AI 使用已有上下文继续但明确能力受限、请求用户调整任务，或诚实结束任务；不得把拒绝伪装成媒体损坏或继续静默发送。 |
 | `AIE-REQ-186` | 粗略代表帧、thumbnail 和 contact sheet 只支持素材理解、检索和粗略节目规划；它们不能单独证明准确 source range、帧边界、动作发生时刻或专业 edit point。 |
 | `AIE-REQ-187` | AI 给出粗略切点后，在候选形成精确 edit point 前，Movix 必须在目标时间附近重新取得与当前 Stream/revision 匹配的准确媒体证据并校验；不得直接把 contact sheet 图片位置、采样序号、thumbnail 时间或 AI 猜测提交为精确切点。 |
@@ -323,7 +323,7 @@ AI Editing
 | `AIE-REQ-194` | R1c Timeline 继续拥有 Clip source mapping、Sequence 精确时间与最终 edit point；AI 只提供有证据的候选时间建议，不能用视觉摘要建立新的 Timeline 时间单位。 |
 | `AIE-REQ-195` | R1d Source/Program Monitoring 继续拥有用户可观察的准确帧、source presentation time、Program time 和逐帧语义；AI 上下文帧不自动成为 Source Monitor 当前帧或 Program Preview。 |
 | `AIE-REQ-196` | AI Editing 只拥有“任务需要什么上下文、用户如何看见并授权、何时按需扩展、证据何时 stale、候选如何引用证据”的产品要求；本文不选择 scene detector、抽帧算法、采样间隔、embedding 模型、缓存格式、工具调用协议或 provider API。 |
-| `AIE-REQ-197` | 即使最终选择完全本地执行，`AIE-REQ-171`–`AIE-REQ-196` 的身份、revision、准确时间、scope、stale、派生状态和精确切点证据要求仍成立；本地执行不是降低专业正确性的例外。 |
+| `AIE-REQ-197` | 无论候选由远端模型还是未来本地模型生成，`AIE-REQ-171`–`AIE-REQ-196` 的身份、revision、准确时间、scope、stale、派生状态和精确切点证据要求均成立；生成位置不是降低本地专业校验的例外。 |
 
 ### 12.4 P0 不要求完成的媒体上下文优化
 
@@ -454,8 +454,9 @@ Movix的AI-first专业NLE路线包含视频剪辑垂直agent：围绕明确编�
 | A 本地优先 | P0 AI 全部本地，任何云端留到后续 | 离线/隐私最清楚；能力与设备门槛受本地执行限制 |
 | B 云端优先 | AI 需要网络/可选账号，按逐请求摘要发送获批数据 | 能力集中；第一代 AI 路径依赖服务、限额、保留和删除闭环 |
 | C 混合、数据分级 | 本地完成可行步骤；云端只在用户授权后接收最小必要类别，媒体按精确文件/范围逐次授权 | 降低默认上传并保留能力；模式、分阶段授权与失败回退验收更复杂 |
+| D 远端生成、本地执行 | relay只转发获批数据与候选响应；本地引擎重新校验并拥有Project、history、Preview与Export | 保留远端模型能力且不建立服务端工程owner；本地跨平台引擎与候选校验成为硬前提 |
 
-**方案 C 已锁定。** 本地完成可行步骤，云端只接收用户明确授权的最小必要数据；文本、Project 结构、metadata、代表帧、proxy、音频、原媒体、路径与诊断分别授权，一类授权不得扩张为另一类。具体 provider、SDK、账号、网络协议或模型不由本文选择。A/B 仅为历史取舍。
+**方案 D 已锁定并 supersede 方案 C。** 服务器只中转用户明确授权的最小必要数据和模型候选响应；文本、Project结构、metadata、代表帧、proxy、音频、原媒体、路径与诊断分别授权，一类授权不得扩张为另一类。候选在本地重新完成schema、scope、baseline、stale、media revision、capability与事务合法性校验，只有成功本地Accept才能修改Project/history/dirty。具体provider、SDK、账号和网络协议不由本文选择；A/B/C仅为历史取舍。
 
 #### `OPEN-003`：候选进入工程、审阅与局部接受粒度
 
@@ -613,7 +614,7 @@ R0 已锁定“隔离候选 + Accept All/Reject/Partial Accept”：未接受候
 | `AIE-SC-015` 多标签隔离 | A发起AI -> 切B发起或排队自己的请求 -> A/B分别返回 | 进度/候选/错误带工程名并严格隔离；B不能接受A候选；并发行为与已审核政策一致 | `AIE-REQ-106`–`AIE-REQ-109` |
 | `AIE-SC-016` 关闭标签与Exit | A running、B candidate、C applying且多标签dirty -> Close/Exit | 用户看见任务与dirty汇总；迟到结果不复活；applying先到明确原子终态；AI处置不误清dirty或误关其他标签 | `AIE-REQ-110`–`AIE-REQ-117` |
 | `AIE-SC-017` 取消、失败、Retry与重新生成 | running时Cancel -> 服务失败 -> Retry same request -> 手动改变工程 -> Regenerate from current | cancel requested/terminal准确；Retry与Regenerate名称、基线和结果不同；无失败冒充候选 | `AIE-REQ-047`–`AIE-REQ-054`、`AIE-REQ-144`–`AIE-REQ-158` |
-| `AIE-SC-018` 本地/云端授权 | 分别选择本地、云端/混合候选 -> 查看发送摘要 -> 允许/拒绝部分数据 | 执行位置和数据类别逐项可见；拒绝后可缩小/本地/手动；不顺带启用云工程 | `AIE-REQ-118`–`AIE-REQ-129` |
+| `AIE-SC-018` AI relay授权与本地执行 | 提交远端候选请求 -> 查看发送摘要 -> 允许/拒绝部分数据 -> 候选返回后Accept | 接收方与数据类别逐项可见；拒绝后可缩小或返回手动；远端结果无直接执行权，本地重新校验并只在成功Accept后提交；不顺带启用云工程 | `AIE-REQ-118`–`AIE-REQ-132` |
 | `AIE-SC-019` 未授权数据不离开设备 | 只授权意图文本和最小结构 -> 请求尝试需要thumbnail/proxy/audio/original/log/path | 新类别发送前必须重新授权；拒绝后无发送，完整路径/日志不因文本授权泄漏 | `AIE-REQ-119`–`AIE-REQ-135` |
 | `AIE-SC-020` P0摘要与P1解释 | 审阅P0候选 -> 对比首次P1标准增强解释 | P0始终有可定位变化摘要；首次P1增加约束对应、结构依据、可定位引用和降级说明，不暴露chain-of-thought或虚构理由 | `AIE-REQ-136`–`AIE-REQ-143`、`AIE-REQ-159` |
 | `AIE-SC-021` Save/重开只恢复已接受结果 | 候选未接受时Save/关闭/重开 -> 检查 Project 与候选会话区域 -> 再接受候选后Save/重开 | 两次都只从 `.movix`/recovery 恢复已接受Project内容；关闭标签或退出后未接受候选已丢弃，不在Project/recovery/跨重启缓存且不自动应用 | `AIE-REQ-063`、`AIE-REQ-067`–`AIE-REQ-068`、`AIE-REQ-115` |
@@ -648,7 +649,7 @@ R0 已锁定“隔离候选 + Accept All/Reject/Partial Accept”：未接受候
 | 统一Project历史 vs当前Timeline history | AI与Import/Media/Timeline mutation共享单线性历史 | 当前`TimelineEditSession`只记录有限Clip/linked A/V操作；`DocumentSession`完整snapshot dirty不等于统一history | 继承`OPEN-054`，不选择owner/transaction/API |
 | 多标签 vs单活动DocumentSession/runtime provider | 每标签AI状态和接受权隔离；`OPEN-062`锁定全应用单active任务与按标签排队 | 当前`DocumentSession`、runtime/provider以单活动工程为基础 | 登记冲突；产品政策不预选单例provider、全局coordinator或对象图 |
 | candidate/partial accept/stale 无Contract | 候选不改Project，依赖感知局部接受和fresh apply原子 | 当前没有候选、diff、局部接受、AI baseline/rebase Contract | 不设计schema/protocol；Architecture/Contract继续暂停 |
-| 云端授权闭环缺失 | 每类数据发送前摘要、授权、取消、保留/删除可验证 | 当前没有AI网络、账号、上传、保留或删除产品闭环 | 服从已锁定`OPEN-002`产品政策，不选provider/SDK |
+| AI relay授权与本地候选执行缺失 | 每类数据发送前摘要、授权、取消、保留/删除可验证；远端候选经本地完整校验和原子Accept | 当前没有AI网络、账号、上传、候选runtime、保留或删除产品闭环 | 服从已锁定`OPEN-002`产品政策，不选provider/SDK，不建立服务端Project owner |
 | 渐进媒体上下文 vs当前有限派生画面/Preview基础 | `OPEN-067`锁定本地紧凑上下文按身份、revision与准确时间逐层扩展，精确切点前重新取得可验证证据 | 当前只有有限probe/代表图、Timeline filmstrip与Source/Program Preview基础；没有AI contact sheet、上下文扩展、短范围授权、精确切点补证或统一stale闭环 | 登记产品与实现差距；不选择抽帧/分析算法、缓存格式、协议、provider或实现 |
 | 未完成专业领域限制action family | 只有已形成详细需求并真实交付的领域可被AI修改 | Audio、Color、Effects、Titles等详细需求/实现未完成 | P0聚焦可编辑硬切节目结构；未交付无入口 |
 | v0.12历史Plan vs R1e | R1e定义AI-first专业NLE的AI产品行为 | v0.12只解释有限轻量产品阶段，无候选/局部接受/多标签AI runtime | Plan不能替代R1e，不恢复E2b2d2c3f1 |

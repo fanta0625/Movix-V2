@@ -159,7 +159,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-063`：Program 尾部无可听内容但仍在节目内容时间域时使用明确静音区间；到节目 EOS 后停止节目播放。静音不是掩盖 unbound、decode、device 或 changed错误的 fallback。
 - `PM-REQ-064`：buffering 可以保留最近稳定位置和不会冒充新内容的稳定画面；不得继续旧声音、错误推进 playhead，或把尚未到达的目标显示为当前。
 - `PM-REQ-065`：Pause 后保存最近稳定、可解释位置；Resume 从该位置继续，不无提示退到上一个视频帧或 source start。
-- `PM-REQ-066`：A/V 可接受的 drift、buffer、latency、seek反馈时限由 Performance 详细需求量化；R1d 不写具体数值，也不选择音频/视频 master 或设备算法。
+- `PM-REQ-066`：A/V drift、buffer、latency、seek反馈与realtime观察服从Performance `PPC-REQ-145`–`PPC-REQ-151`；R1d不写固定数值，也不复制音频master、queue或设备算法。任何流畅性结论必须携带实际设备、fixture、质量与竞争条件。
 
 ## 10. gap、节目 EOS 与 Source 边界
 
@@ -216,7 +216,7 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 - `PM-REQ-095`：窗口 resize、DPI、Monitor zoom、100% pixel inspection 或 fullscreen只改变观察方式，不改变 Project Canvas、节目内容、dirty或Export。
 - `PM-REQ-096`：safe area、zoom、pixel grid、channel inspection、timecode与错误overlay仅为监看辅助，不进入Export，除非未来独立的节目图形需求明确把某内容变成持久节目元素。
 - `PM-REQ-097`：当前 session-only Canvas foundation 与 P0 持久 Sequence Canvas 要求存在显式缺口。R1d只登记差距，不设计字段、schema、owner或迁移。
-- `PM-REQ-098`：当前 Preview/Export相同的有限硬切策略不能冒充未来多轨合成、效果、变速、混音与色彩完成；每项能力交付后仍须在Program/Export一致性场景中重新验收。
+- `PM-REQ-098`：当前 Preview/Export相同的有限硬切策略不能冒充未来多轨合成、效果、变速、混音与色彩完成；每项能力交付后仍须在Program/Export一致性场景中重新验收。Preview过载时不得静默跳过已交付transition/effect或采用与Export不同的节目解释，只能使用明确的质量、proxy、预渲染、drop或buffering政策。
 
 ## 15. P1/P2 专业监看辅助
 

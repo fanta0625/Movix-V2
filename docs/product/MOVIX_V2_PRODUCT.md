@@ -98,10 +98,10 @@ Movix v2 未来可以通过独立适配层支持 OpenTimelineIO 等标准格式�
 
 - 状态：desktop-first 平台顺序、多工程标签页与 AI-first 专业 NLE 长期身份已确认；第一代专业能力深度、领域需求分组和实施顺序仍待 R0 后续决策。
 - 已确认方向：AI 与手动编辑都是第一等方式。用户可以从 AI 首稿或手动 Timeline 开始，在两者之间反复切换；两者都作用于同一可审计、可保存、可继续编辑的 Core Project。
-- 平台立场：desktop-first、not desktop-only。当前先把 Qt 桌面端做成可用产品；移动端延后，不再作为继续投入当前工程的价值、上传或服务端门槛。
+- 平台立场：desktop-first、not desktop-only。当前先把 Qt 桌面端做成可用产品；移动端延后实施，但其产品形状已确定为“简化直接操作表面 + 完整专业本地工程语义”，不再把移动端等同于精简工程格式或服务端执行。
 - 本文作用：固定专业产品身份、目标用户、AI/手动关系、平台顺序和长期边界；不宣称现有实现已具备完整专业能力，也不选择未来移动技术栈。
 
-第二阶段不改变第一阶段已经建立的工程语义。无论最终产品入口位于手机、桌面还是专业工作流，AI 结果仍必须落为合法、可继续编辑的 Core Project，而不是只返回不可审计的最终视频。
+第二阶段不改变第一阶段已经建立的工程语义。无论最终产品入口位于手机、桌面还是专业工作流，AI 结果仍必须经本地校验并落为合法、可继续编辑的 Core Project，而不是只返回不可审计的最终视频。服务器只中转经用户授权的 AI 请求与候选响应，不承担 Project mutation、history、Preview、Export 或远程渲染。
 
 以下旧结论已被后续路线明确替代：
 
@@ -156,7 +156,7 @@ AI 修改 ↔ 手动修改（可审阅、可撤销、可反复）
 - AI 对当前工程、选择范围、片段、轨道、Sequence 或节目目标的修改必须范围明确，并作为可审阅候选或明确事务进入同一 Core Project。
 - 用户能够接受、拒绝或局部接受 AI 结果；AI 不得静默覆盖未授权手动工作，stale 候选不得覆盖更新后的工程。
 - AI 与手动修改共享可理解、可撤销、可重做的历史边界；多标签中的请求、候选、进度、错误和结果严格归属原标签。
-- `Simple Plan JSON v0.1` 继续是当前技术基础而非完整 AI 产品定义；具体模型、Prompt、Planner schema、本地/云端执行需另行设计。
+- `Simple Plan JSON v0.1` 继续是当前技术基础而非完整 AI 产品定义；远端生成、本地校验/执行的边界已经锁定，具体模型、Prompt、Planner schema、provider 与 relay 协议仍需另行设计。
 
 ### 9.3 专业监看、可靠性与交付
 
@@ -178,18 +178,20 @@ AI 修改 ↔ 手动修改（可审阅、可撤销、可反复）
 
 ## 10. 平台立场与 Qt 产品角色
 
-第二阶段将 Movix 定义为**desktop-first、not desktop-only**：第一代产品的默认会话、媒体 I/O、预览、保存和输出围绕桌面完成；未来仍保留移动产品，但不承诺直接复用 Qt 或桌面媒体后端。正式发布平台、安装包和分发渠道只有在用户明确决定发布时才另行设计。
+第二阶段将 Movix 定义为**desktop-first、not desktop-only**：第一代产品的默认会话、媒体 I/O、预览、保存和输出围绕桌面完成；未来移动产品可以减少小屏上的 Timeline、Inspector 和直接手势，但必须打开、保存并保留同一完整专业 Project。正式发布平台、安装包和分发渠道只有在用户明确决定发布时才另行设计。
 
 Qt 是第一代桌面产品 UI，可以继续发展以完成第 9 节闭环，包括专业工程/workspace、媒体管理、Timeline/Monitoring、AI 与手动双向编辑、音频/色彩基础、保存恢复和交付入口。Qt 不再只是 reference-only 或内部诊断工具；当前阶段不承担发布打包，现有轻量 Product Shell 也不等于专业 UI 已经完成。
 
 Qt 的产品角色不改变架构边界：
 
-- Core、Project JSON、editing history、媒体时间、A/V link 与原子编辑仍是平台无关契约。
+- Core、Project JSON、editing history、媒体时间、Clip/Element 组成与原子编辑仍是平台无关契约。
 - QGraphicsItem、ViewModel、窗口状态、选中态、播放器/decoder handle、音频设备、缓存和进度 UI 都不是工程真相。
 - Scene 只把桌面输入转换成纯数据 intent；业务校验和 Project mutation 必须经 app/editing/Core 或明确 media/export 边界。
 - Qt 可以同时提供降低操作成本的 AI 入口和专业手动控制，但不得在 Scene、Widget 或插件中私建 Core 尚未定义的专业语义。
 
-未来移动端应复用或对照实现 Core、Project JSON、精确时间、编辑原子性和语言无关测试向量；移动 UI、生命周期、播放器和媒体管线按目标平台重建。本阶段不选择移动技术栈，也不为它预建 FFI/RPC。
+未来移动端与桌面端共享同一本地生产引擎、Project JSON、精确时间、编辑原子性、Program 语义和语言无关测试向量；移动 UI、生命周期、播放器和媒体适配按目标平台实现。移动 UI 未暴露的合法专业内容在编辑、保存、重开和桌面交接中必须原样保留，不得降级、删除或扁平化。长期本地引擎采用 Rust，迁移边界由 [ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md) 与 Portability Architecture 拥有；具体 UI toolkit、binding 技术和平台媒体 backend 尚未选择。
+
+网络只影响远端 AI 候选生成及其授权数据传输。断网不得阻止本地工程打开/保存、手动编辑、Preview、Export，或对已取得且仍通过当前本地校验的候选执行接受事务；没有本地模型时不承诺离线生成新的 AI 候选。
 
 ## 11. 已完成/当前实施路线与新产品边界
 
@@ -208,9 +210,9 @@ v0.9–v0.12 建立的是本地媒体、有限编辑、预览、保存、输出�
 
 当前未授权范围不得混成永久产品 OUT：
 
-- iOS、Android、Web、账号、云工程、服务端媒体处理、多端同步和协作按 R0 记录为延期范围；
+- iOS、Android、Web、账号、云工程、多端同步和协作的具体产品面仍为延期范围；移动端的完整本地工程语义与服务器仅作 AI relay 的方向已经确定，服务端媒体处理、远程渲染和服务端 Project 执行不在该路线中；
 - 多轨扩展、专业 Timeline 工具、track/sync lock、link/unlink/group、工程内变速/time remapping、多机位、Source Monitor、转场、特效、关键帧、图文字幕、专业音频、色彩、proxy/cache、复杂 Sequence、专业交付、互操作、插件与专业 workspace 已纳入方向，但其分层交付深度和实施顺序未授权；
-- Rust 或其他语言的 Core 重写、移动技术栈、QML/Widgets 选择属于未来 Architecture/ADR 问题，不是 Product 层用 P0/P1/P2 预选的用户能力。
+- Rust 本地引擎方向已由 Architecture/ADR 选择，但当前 Python 实现仍是唯一生产 owner；具体迁移批次、binding、移动 UI 技术栈和平台媒体后端不是 Product 层用 P0/P1/P2 预选的用户能力。
 
 真正长期排除的仍是：让 AI 输出不可审计黑盒代替工程、让 Qt/AI/缓存/播放器成为第二份工程真相、绕过精确时间/物理流/原子性/stale 边界，或仅为未来猜测预建没有产品合同的公共 API。
 

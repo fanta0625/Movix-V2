@@ -36,7 +36,7 @@ movix.app.AVPreviewCoordinator
 - `movix.app` 不导入 PyAV、PySide6、QAudioSink、QObject、thread 或真实设备类型。
 - 端口对象只由 coordinator 在当前 runtime session 持有，不进入 `AVPreviewState`、Project、history 或 JSON。
 - fakes 可以内部使用整数 frame 做确定推进；向 coordinator 只公开 `processed_duration: Time` 和纯 sink state。
-- v0.10.2批当时未修改`movix.core`、Project JSON v0.2或Simple Plan JSON v0.1；当前Project schema与writer是[Project JSON v0.4](../formats/PROJECT_JSON_V0_4.md)的`movix.project.v0.4`，001A/001C2已删除v0.1–v0.3 runtime reader/migration，不保留第二读取路线。
+- v0.10.2批当时未修改`movix.core`、Project JSON v0.2或Simple Plan JSON v0.1；当前Project schema与唯一reader/writer是[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md)的`movix.project.v0.5`，v0.1–v0.4 runtime reader/migration均已删除，不保留第二读取路线。
 
 ## 3. 既有 `PreviewCoordinator` 兼容与迁移（v0.10.2历史实施证据）
 
@@ -552,7 +552,7 @@ exact ProgramEvaluationSuccess
     -> exact Audio Stream decoder（每项exact Audio Stream）
 ```
 
-Preview adapter、coordinator、Qt controller和panel不得重新遍历Timeline、查询`AVClipLink`、选择top-visible video的audio或建立第二份contribution order。`AVClipLink`只影响Timeline共同编辑/组合显示；unlink前后同一Program结果必须产生相同Preview声音。
+Preview adapter、coordinator、Qt controller和panel不得重新遍历Timeline、按Clip内部Element自行选择audio或建立第二份contribution order。Detach前后只要canonical Program contributions等价，就必须产生相同Preview声音；已删除的`AVClipLink`不得作为兼容输入或恢复第二节目路线。
 
 ### 24.2 contribution与transport矩阵
 
@@ -588,3 +588,73 @@ audio-only与video+audio使用同一transport timeline、generation、epoch、bu
 现有明确用户选择的visual-only政策只处理其既定audio device场景；它不得覆盖mixer capability缺失、decode失败或Program贡献存在的默认行为。任何Preview降级都保持Program audio和requirements不变并显示既有typed notice，不能把无声输出冒充节目成功。
 
 Program DTO、Export consumer、source-independent decoder与共享`movix.media` mixer已完成接线，已删除`resolve_preview_audio_at()`的linked-only owner行为、`has_future_linked_preview_audio()`决策、link字段request及旧silence oracle；当前函数只消费Program audio contributions，多贡献由一个audio request携带完整有序tuple。本批代码路径已实现；`PM-REQ-059`–`PM-REQ-072`的完整Product与GUI/物理声音验收仍未完成。
+
+## 25. Accepted目标：Realtime Program Preview pipeline
+
+### 25.1 目标与当前事实
+
+本节落实Performance `PPC-REQ-145`–`PPC-REQ-151`与[ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md)。目标是让Preview在声明的设备、fixture、质量和竞争条件内稳定播放，并为Transition/Effects与移动平台保留同一Program语义；不承诺任意硬件、任意codec、任意层数和任意效果都满质量实时。
+
+当前Python/Qt/PyAV仍是唯一生产实现。当前视频路径仍为每个`PreviewRequest`建立任务并执行`av.open -> seek -> decode -> QImage -> close`，Qt controller仍以5ms pump投影state。Panel同一accepted frame重复`QImage -> QPixmap -> SmoothTransformation`的呈现浪费已通过两级pixmap缓存消除，并在resize/DPI/new frame/非frame状态时精确失效；这不表示逐帧解码瓶颈、Rust或任一未来backend已经完成。
+
+### 25.2 唯一owner链
+
+```text
+canonical ProgramEvaluationSuccess
+            |
+            v
+Program video demand planner
+exact current demand + bounded lookahead from Program only
+            |
+            v
+AVPreviewCoordinator
+transport / audio master / generation / deadline / drop / EOS
+            |
+            v
+persistent source decode sessions
+sequential decode / discontinuity seek / bounded queue
+            |
+            v
+Preview compositor and platform presenter
+freshness acceptance / compose / upload new frame / display
+```
+
+- `movix.program`继续唯一拥有节目贡献、source映射、层序和segment边界；Preview/Media/Qt不得遍历Timeline重建这些规则。
+- `movix.app`拥有bounded demand、transport、audio master、generation/epoch、deadline、drop/rebuffer和EOS。lookahead只经canonical Program projection产生。
+- `movix.media`拥有平台无关的source/session请求与结果纯值，以及当前backend内的持久解码会话；decoder只认识物理source time，不认识Clip层序、Transition或Effect语义。
+- compositor执行Program/render plan决定的0..N视觉贡献、Transform/Opacity、Transition进度和effect参数。Preview与Export必须消费同一语义，不能各自解释。
+- `movix.ui.qt`只拥有worker/thread affinity、Qt surface、像素上传/缩放与窗口生命周期；scheduler wakeup不等于repaint。
+
+当前Python owner向ADR-0009的Rust本地引擎迁移时，上述逻辑owner保持不变。Rust、Python、Qt、platform decoder或GPU object均不能成为第二Program owner或进入Project/history。
+
+### 25.3 调度与生命周期
+
+- 正常播放保持每个active source/stream的container和codec session打开，按PTS顺序解码；只有generation不连续、向后或远距离seek、source revision变化及明确session失效才执行seek/flush。
+- 每个session串行访问自身decoder；多个active source可以并行。decoded frame queue同时受frame/byte或等价资源上限约束。
+- 靠近hard cut或Transition窗口时，app从canonical Program预热下一贡献；decoder不得自行猜测相邻Clip。
+- seek建立新generation并清除旧需求；scrub为latest-wins，不补播中间目标；release后重建连续播放窗口。
+- pause停止无界预取并保留最近稳定frame；同一accepted frame只在新frame、有效resize/DPI或明确质量变化时重新转换/上传/缩放。
+- audio device继续作为有声run的master。late video可以drop，不能拖慢、变速或回拨audio。超过hard边界时进入既有明确rebuffer状态，不显示错误或stale画面。
+- edit、relink、stream重选、tab switch/close、runtime generation或source revision变化使对应需求/session/cache失效；迟到结果零副作用。
+- gap、EOS、audio-only和错误由Program/coordinator决定；decoder、compositor与panel不得用最后frame、黑帧或silence猜测。
+
+所有preview工作不修改Project/history/dirty/revision。close必须有界撤销接受权、协作停止worker/session并拒绝late result；不能依赖线程强杀或应用退出回收。
+
+### 25.4 Transition、Effects与诚实降级
+
+未来Program render plan在一个节目时刻表达0..N项有序视觉贡献、每项exact source sample time、Transform/Opacity、Transition progress、effect参数和有界邻域需求。Temporal effect只能声明有界pre/post window；不得直接读取任意Timeline或建立无界cache。
+
+Preview分辨率、proxy选择和复杂区间预渲染是容量策略，不是节目语义。资源不足时可以显式降低Preview质量、建议proxy、使用fresh预渲染区间、drop过期视频或进入buffering；不得静默移除Effect/Transition、改变时间、选择不同贡献或降低Export正确性。
+
+cache identity至少关联Program/source revision、时间范围、质量、颜色与effect输入。stale cache不得继续显示；proxy和预渲染也不得进入Project truth。
+
+### 25.5 实施顺序与完成证据
+
+1. **Presentation hot path（已实现）**：同一accepted frame不重复`QImage -> QPixmap -> scale`，状态样式只在实际变化时repolish；resize/DPI从缓存源图重建物理像素投影，不改变5ms scheduler、state或公开API。
+2. **Observation（进行中）**：Windows-only `tools/perf/preview_decode_baseline/`已用可生成的固定1080p Long-GOP fixture分项记录当前source open/seek/decode、QImage conversion/transform/close与总耗时。它不是Product验收，尚未覆盖正式Workspace queue、drop、hard rebuffer、audio underrun、Qt/GPU present interval、声音与物理frame pacing；后续观察继续留在`tools/perf/`或正式performance artifact，不进入默认pytest。
+3. **Persistent decode cutover**：以真实生产consumer原子替换逐帧open/seek/close路线；顺序播放不随帧增加open/seek，seek/scrub/latest-wins、stale、cancel、close与typed error逐值保持。不得保留运行时fallback或第二decoder产品路线。
+4. **Bounded lookahead**：增加play-start prefill、cut/Transition预热与小型有界queue；audio master和Program owner不变。
+5. **Compositor/GPU/硬解**：只有测量证明CPU conversion/upload/composition是主要瓶颈后才选择平台backend。ADR-0001的桌面backend替换必须单独满足其replacement条件与FFmpeg/provider/分发/许可证门。
+6. **Capacity layers**：按Product独立交付proxy和复杂区间预渲染，不用它们掩盖基础pipeline错误。
+
+自动证据至少覆盖Long-GOP、VFR、B-frame、非零首PTS、旋转、多Stream strict binding、hard cut、gap、EOS、audio-only、rapid play/pause/seek/edit/retry/tab switch/close、bounded queue及stale generation。正式Windows物理console还须验证声音、frame pacing、seek/scrub、切点、resize、DPI、RHI/backend/device与持续资源表现；SSH/offscreen不替代该证据。

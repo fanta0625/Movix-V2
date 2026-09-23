@@ -316,6 +316,18 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-REQ-143` | P1/P2任何优化都不能降低Preview/Export/Project正确性、突破AI授权或创建cache真相；失败不能通过关闭功能从样本中消失。 |
 | `PPC-REQ-144` | 阶段分层是产品完成条件，不是实施顺序；Architecture、Contract和Plan仍需后续独立授权。 |
 
+### 13.1 Realtime Program Preview
+
+| ID | 产品要求 |
+| --- | --- |
+| `PPC-REQ-145` | Program Preview在声明的设备、素材、节目负载、preview质量与竞争条件内以节目cadence持续前进；“流畅”必须与这些条件和实际观察共同报告，不能泛化为任意codec、分辨率、层数或效果都满质量实时。 |
+| `PPC-REQ-146` | 有声播放以既有音频设备时钟与Program真相为准；视频迟到时可以丢弃过期画面或进入明确buffering，但不得拖慢、变速或回拨音频，也不得显示错误Clip、错误source time或stale frame。 |
+| `PPC-REQ-147` | 连续播放、切点预热、seek、scrub、pause、edit refresh、切标签与close使用有界工作量和存储；队列、cache和预取不得随播放时长、指针更新或迟到结果无界增长。 |
+| `PPC-REQ-148` | 同一已接受画面在只有position、clock、buffer或按钮状态变化时不得反复执行等价的昂贵解码、像素转换、上传或缩放；新画面、有效resize/DPI或明确质量变化才触发对应呈现工作。 |
+| `PPC-REQ-149` | 设备无法实时完成当前原媒体和完整节目时，产品可显式降低Preview分辨率、建议proxy或预渲染复杂区间；不得静默跳过transition/effect、改变节目时间、降低Export正确性或把降级冒充满质量。 |
+| `PPC-REQ-150` | Preview与Export消费同一Program贡献、source time、层序、transition进度与effect参数语义；平台decoder、GPU和surface实现不同不得产生第二节目解释。 |
+| `PPC-REQ-151` | Preview性能观察至少区分source session open、seek、decode、pixel conversion/upload/present、队列深度、late video drop、hard rebuffer、audio underrun与present interval；首轮可以只记录适用子集，但不得用单一总耗时掩盖瓶颈归属。 |
+
 ## 14. 性能验收方法
 
 ### 14.1 声明环境与观察矩阵
@@ -532,6 +544,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | `PPC-SC-043` Delivery临时数据 | active Export与cache清理同时运行 -> terminal后残留清理失败 | active temp不被清；正式结果正确；terminal残留按Delivery独立报告 | `PPC-REQ-026`、`PPC-REQ-096`、`PPC-REQ-134` |
 | `PPC-SC-044` 近期摘要量化 | 连续完成不同终态任务 -> 超过20项或30天 -> 手动清摘要 -> 显式保存report | 任一边界先到即清理且用户可手动清；完整report独立保留；不恢复未完成队列、不越权清日志/recovery | `PPC-REQ-027`、`PPC-REQ-135`、`OPEN-079` |
 | `PPC-SC-045` 观察可复核性 | 在固定fixture按声明环境执行cold/warm、original/proxy、单/多标签、无竞争/竞争、正常/压力观察 | UI/吞吐分开；样本覆盖、统计（如有）与失败完整，未用删功能、降正确性或换小fixture掩盖 | §14、`PPC-REQ-050`–`PPC-REQ-054` |
+| `PPC-SC-046` Program Preview realtime管线 | 固定1080p Long-GOP工程并行显示Timeline filmstrip/waveform，依次播放硬切、双源transition与Transform/Opacity区间，再执行seek/scrub/pause/edit/close | 声音连续且无错误帧/stale；队列有界；过载只按明确政策drop/buffer/降Preview质量；报告open/seek/decode/present/drop/rebuffer/underrun适用观察，不能把offscreen替代物理设备证据 | `PPC-REQ-145`–`PPC-REQ-151` |
 
 ## 18. 当前实现 / Contract 与目标产品的显式差距
 
@@ -544,6 +557,7 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 | Cache管理缺失 | 分类占用、精确清理、预算、安全空间、自定义位置与迁移 | 当前没有统一产品cache manager、磁盘预算、目录迁移或清理状态契约 | 交给后续Architecture/Contract |
 | Thumbnail/filmstrip/waveform不完整 | 三类独立语义、fresh/stale与压力行为 | 当前只有有限UI占位/历史基础，没有R1b/R1c目标的完整代表图、filmstrip、waveform产品闭环 | 不把占位或主题token当功能 |
 | Preview目标有限 | seek/step/original-proxy、竞争压力和Source/Program完整量化 | 当前正式基础主要是有限Program A/V transport；独立Source与完整专业Monitoring尚未实现 | 量化目标不修改现有Preview Contract |
+| Preview实时管线存在结构浪费 | 连续解码、有界前瞻、同帧不重复呈现、诚实drop/rebuffer/降级 | 当前视频请求逐帧open/seek/decode/close，Qt pump会重复投影同一画面；尚无完整固定fixture性能报告 | 先消除可证明重复工作并建立分项观察，再切持久解码会话；不从语言或单机感受倒推完成 |
 | AI与analysis缺失 | 受控有限analysis、渐进上下文、授权与资源政策 | 当前无正式AI产品入口、候选/授权闭环或通用analysis产品 | 不建设未来用途数据库，不扩大R1e授权 |
 | Delivery资源与摘要缺失 | active任务空间、竞争、20项/30天近期摘要 | 当前Export是有限单active协调/硬切输出，没有P1队列、近期摘要与完整report产品 | 保持R1j冻结/原媒体/`OPEN-073`边界并服从`OPEN-079`量化 |
 | 专业节目负载未实现 | Effects/Titles/Captions/Color scopes/Audio mix纳入fixture | 当前Core/Preview/Export只覆盖早期有限语义，完整专业P1能力未实现 | fixture是目标负载；未交付时诚实记录，不关闭要求 |
@@ -586,8 +600,8 @@ Movix 不会只说“在高性能电脑上很流畅”。用户会看到最低�
 
 ## 20. 数量、评审状态与阶段影响
 
-- 本文包含连续唯一的`PPC-REQ-001`–`PPC-REQ-144`，共144项详细要求。
-- 本文包含连续唯一的`PPC-SC-001`–`PPC-SC-045`，共45项产品验收场景。
+- 本文包含连续唯一的`PPC-REQ-001`–`PPC-REQ-151`，共151项详细要求。
+- 本文包含连续唯一的`PPC-SC-001`–`PPC-SC-046`，共46项产品验收场景。
 - 本文记录 `OPEN-012` 当前保留的 M 公开基线、A 规模软建议与设备无关观察，以及稳定`OPEN-075`–`OPEN-079`五项决定；旧 R 档、响应档与 campaign 只在 006A supersede 登记中保留。
 - `OPEN-012-D` 的旧 M/R 双档与旧 R 档响应目标已由 006A supersede；`OPEN-012-S` 保留 A 基础专业规模软建议。`OPEN-075`锁定proxy建议后确认；`OPEN-076`锁定自适应cache预算；`OPEN-077`锁定固定前台优先；`OPEN-078`锁定仅既有明确消费者的确定性派生；`OPEN-079`锁定近期终态摘要20项或30天。本稿在R1k审核时保留的历史全局状态快照不代表当前全局状态，不指导当前决策、实现或验收。当前全局决定状态以[Desktop Editor Requirements](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)为准；涉及`OPEN-014`和`OPEN-084`的详细锁定结果以[Recovery / Diagnostics Requirements](RECOVERY_DIAGNOSTICS_REQUIREMENTS_V0_1.md)为准。
 - 本稿在R1k审核时保留的R0与行级状态历史快照为：R0 Requirement仍为122项，`P0 / P1 / P2 = 77 / 32 / 13`，行级`LOCKED / OPEN / DEFERRED = 114 / 2 / 6`；行级OPEN仍只有`CMD-004`、`VIS-004`。该历史快照不代表当前全局状态，不指导当前决策、实现或验收。

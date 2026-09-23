@@ -131,6 +131,7 @@ Accepted设计不代表其中所有能力已实现；当前能力摘要只在Con
 | [ADR-0006](adr/0006-pre-release-breaking-cutover-compatibility-policy.md) | 唯一首次发布前兼容政策 |
 | [ADR-0007](adr/0007-widgets-shell-qt-quick-timeline-renderer.md) | Widgets壳与唯一Qt Quick Timeline embedding、RHI及替换条件 |
 | [ADR-0008](adr/0008-composite-clip-element-aggregate.md) | 复合 Clip 聚合根与 Element 组成模型（取代 AVClipLink 与 V/A Track 配对） |
+| [ADR-0009](adr/0009-local-rust-engine-and-ai-relay-boundary.md) | 本地Rust共享引擎、简化移动操作表面与AI relay边界 |
 
 ADR记录长期选择、重要取舍与替换条件，不保存当前进度或逐批测试结果，不自动授权实现或Git操作。
 
