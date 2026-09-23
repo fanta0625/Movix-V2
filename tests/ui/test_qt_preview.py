@@ -450,6 +450,348 @@ def test_reference_panel_transport_geometry_is_stable_across_states(
     panel.close()
 
 
+def test_reference_panel_reuses_av_frame_pixmaps_across_state_updates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    application = _ensure_app()
+
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator = _make_preview_coordinator()
+    request = coordinator.state.request
+    assert request is not None
+    accepted_frame = AVPreviewFrame(
+        generation=request.generation,
+        clip_id=request.clip_id,
+        presentation_time=request.timeline_time,
+        label="cached AV frame",
+    )
+    state = replace(
+        _make_av_preview_state(),
+        generation=request.generation,
+        position=request.timeline_time,
+        video_time=request.timeline_time,
+        video_request=request,
+        frame=accepted_frame,
+    )
+
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    panel.set_av_preview_state(state)
+
+    source_conversions = []
+    scaled_projections = []
+    create_source_pixmap = panel._create_preview_source_pixmap
+    scale_preview_pixmap = panel._scale_preview_pixmap
+
+    def _count_source_conversion(frame):
+        source_conversions.append(frame)
+        return create_source_pixmap(frame)
+
+    def _count_scaled_projection(source_pixmap, target_size, dpr):
+        scaled_projections.append((target_size, dpr))
+        return scale_preview_pixmap(source_pixmap, target_size, dpr)
+
+    monkeypatch.setattr(
+        panel,
+        "_create_preview_source_pixmap",
+        _count_source_conversion,
+    )
+    monkeypatch.setattr(
+        panel,
+        "_scale_preview_pixmap",
+        _count_scaled_projection,
+    )
+
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    qt_frame = QtAVPreviewFrame(
+        request=request,
+        frame=accepted_frame,
+        image=image,
+        source_presentation_time=request.source_time,
+        source_frame=request.source_frame,
+        media_path=Path("cached-frame.mp4"),
+    )
+    assert panel.set_av_preview_frame(qt_frame) is True
+    application.processEvents()
+    assert source_conversions == [qt_frame]
+    assert len(scaled_projections) == 1
+
+    source_pixmap = panel._preview_source_pixmap
+    scaled_pixmap = panel._preview_scaled_pixmap
+    assert source_pixmap is not None
+    assert scaled_pixmap is not None
+    source_cache_key = source_pixmap.cacheKey()
+    scaled_cache_key = scaled_pixmap.cacheKey()
+    scaled_projection_key = panel._preview_scaled_key
+
+    style_refreshes = []
+    panel._refresh_style = style_refreshes.append
+    for frame_count in range(1, 9):
+        position = Time.frames(frame_count, coordinator.edit_rate)
+        panel.set_av_preview_state(
+            replace(
+                state,
+                position=position,
+                playback_status=PlaybackStatus.PLAYING,
+                requested_playing=True,
+            )
+        )
+
+    assert panel._preview_source_pixmap is not None
+    assert panel._preview_scaled_pixmap is not None
+    assert panel._preview_source_pixmap.cacheKey() == source_cache_key
+    assert panel._preview_scaled_pixmap.cacheKey() == scaled_cache_key
+    assert panel._preview_scaled_key == scaled_projection_key
+    assert panel.playhead_slider.value() == 8
+    assert panel.pause_enabled is True
+    assert style_refreshes == []
+    assert source_conversions == [qt_frame]
+    assert len(scaled_projections) == 1
+
+    panel.resize(800, 450)
+    application.processEvents()
+    assert panel._preview_source_pixmap is not None
+    assert panel._preview_scaled_pixmap is not None
+    assert panel._preview_source_pixmap.cacheKey() == source_cache_key
+    assert panel._preview_scaled_key != scaled_projection_key
+    resized_cache_key = panel._preview_scaled_pixmap.cacheKey()
+    assert source_conversions == [qt_frame]
+    assert len(scaled_projections) == 2
+
+    panel.set_av_preview_state(
+        replace(
+            state,
+            position=Time.frames(9, coordinator.edit_rate),
+        )
+    )
+    assert panel._preview_scaled_pixmap is not None
+    assert panel._preview_scaled_pixmap.cacheKey() == resized_cache_key
+    assert source_conversions == [qt_frame]
+    assert len(scaled_projections) == 2
+
+    monkeypatch.setattr(
+        panel._preview_label,
+        "devicePixelRatioF",
+        lambda: 2.0,
+    )
+    application.sendEvent(
+        panel._preview_label,
+        QEvent(QEvent.Type.DevicePixelRatioChange),
+    )
+    assert panel._preview_scaled_pixmap is not None
+    assert panel._preview_scaled_pixmap.devicePixelRatio() == 2.0
+    assert panel._preview_scaled_key is not None
+    assert panel._preview_scaled_key[2] == 2.0
+    assert source_conversions == [qt_frame]
+    assert len(scaled_projections) == 3
+
+    next_position = Time.frames(10, coordinator.edit_rate)
+    next_request = replace(
+        request,
+        generation=request.generation + 1,
+        timeline_time=next_position,
+        source_time=next_position,
+        sample_time=next_position,
+    )
+    next_frame = replace(
+        accepted_frame,
+        generation=next_request.generation,
+        presentation_time=next_position,
+        label="next AV frame",
+    )
+    next_state = replace(
+        state,
+        generation=next_request.generation,
+        position=next_position,
+        video_time=next_position,
+        video_request=next_request,
+        frame=next_frame,
+    )
+    panel.set_av_preview_state(next_state)
+    next_image = QImage(160, 90, QImage.Format.Format_RGB32)
+    next_image.fill(QColor("blue"))
+    assert panel.set_av_preview_frame(
+        replace(
+            qt_frame,
+            request=next_request,
+            frame=next_frame,
+            image=next_image,
+            source_presentation_time=next_position,
+        )
+    )
+    assert panel._preview_source_pixmap is not None
+    assert panel._preview_source_pixmap.cacheKey() != source_cache_key
+    assert len(source_conversions) == 2
+    assert len(scaled_projections) == 4
+
+    panel.set_av_preview_state(
+        replace(
+            next_state,
+            visual_status=VisualStatus.GAP,
+            frame=None,
+        )
+    )
+    assert panel.has_preview_image is False
+    assert panel._preview_source_pixmap is None
+    assert panel._preview_scaled_pixmap is None
+    assert len(source_conversions) == 2
+    assert len(scaled_projections) == 4
+    assert panel.set_av_preview_frame(qt_frame) is False
+    assert panel._preview_source_pixmap is None
+    assert panel._preview_scaled_pixmap is None
+    assert len(style_refreshes) == 1
+    panel.close()
+
+
+def test_reference_panel_reuses_legacy_frame_pixmap_on_state_update() -> None:
+    application = _ensure_app()
+
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.qt import QtPreviewFrame, ReferencePreviewPanel
+
+    coordinator = _make_preview_coordinator()
+    request = coordinator.state.request
+    assert request is not None
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("green"))
+    qt_frame = QtPreviewFrame(
+        generation=request.generation,
+        clip_id=request.clip_id,
+        image=image,
+        presentation_time=request.sample_time,
+        source_frame=request.source_frame,
+        media_path=Path("legacy-cached-frame.mp4"),
+    )
+    frame_state = coordinator.accept_frame(qt_frame.to_preview_frame())
+
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    panel.set_preview_state(frame_state)
+    assert panel.set_preview_frame(qt_frame) is True
+    application.processEvents()
+
+    assert panel._preview_source_pixmap is not None
+    assert panel._preview_scaled_pixmap is not None
+    source_cache_key = panel._preview_source_pixmap.cacheKey()
+    scaled_cache_key = panel._preview_scaled_pixmap.cacheKey()
+    panel.set_preview_state(
+        replace(
+            frame_state,
+            playhead=Time.frames(1, coordinator.edit_rate),
+            is_playing=True,
+        )
+    )
+
+    assert panel._preview_source_pixmap is not None
+    assert panel._preview_scaled_pixmap is not None
+    assert panel._preview_source_pixmap.cacheKey() == source_cache_key
+    assert panel._preview_scaled_pixmap.cacheKey() == scaled_cache_key
+    panel.close()
+
+
+@pytest.mark.parametrize(
+    ("playback_status", "visual_status", "with_error"),
+    (
+        (PlaybackStatus.PAUSED, VisualStatus.LOADING, False),
+        (PlaybackStatus.PAUSED, VisualStatus.GAP, False),
+        (PlaybackStatus.PAUSED, VisualStatus.OUTSIDE, False),
+        (PlaybackStatus.ERROR, VisualStatus.ERROR, True),
+        (PlaybackStatus.CLOSED, VisualStatus.OUTSIDE, False),
+    ),
+)
+def test_reference_panel_non_frame_state_clears_cache_and_rejects_stale_frame(
+    playback_status: PlaybackStatus,
+    visual_status: VisualStatus,
+    with_error: bool,
+) -> None:
+    application = _ensure_app()
+
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator = _make_preview_coordinator()
+    request = coordinator.state.request
+    assert request is not None
+    accepted_frame = AVPreviewFrame(
+        generation=request.generation,
+        clip_id=request.clip_id,
+        presentation_time=request.timeline_time,
+        label="cache invalidation frame",
+    )
+    state = replace(
+        _make_av_preview_state(),
+        generation=request.generation,
+        position=request.timeline_time,
+        video_time=request.timeline_time,
+        video_request=request,
+        frame=accepted_frame,
+    )
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("magenta"))
+    qt_frame = QtAVPreviewFrame(
+        request=request,
+        frame=accepted_frame,
+        image=image,
+        source_presentation_time=request.source_time,
+        source_frame=request.source_frame,
+        media_path=Path("stale-frame.mp4"),
+    )
+    error = None
+    if with_error:
+        error = PlaybackError(
+            generation=state.generation,
+            device_epoch=state.device_epoch,
+            kind=PlaybackErrorKind.MEDIA,
+            code="media_open_failed",
+            message="media fixture failed",
+        )
+
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.show()
+    application.processEvents()
+    panel.set_av_preview_state(state)
+    assert panel.set_av_preview_frame(qt_frame) is True
+    assert panel.has_preview_image is True
+
+    panel.set_av_preview_state(
+        replace(
+            state,
+            playback_status=playback_status,
+            visual_status=visual_status,
+            frame=None,
+            error=error,
+        )
+    )
+
+    assert panel.has_preview_image is False
+    assert panel._preview_source_pixmap is None
+    assert panel._preview_scaled_pixmap is None
+    assert panel.set_av_preview_frame(qt_frame) is False
+    assert panel._preview_source_pixmap is None
+    assert panel._preview_scaled_pixmap is None
+    panel.close()
+
+
 def test_reference_panel_uses_distinct_native_icons_and_accessibility() -> None:
     _ensure_app()
 

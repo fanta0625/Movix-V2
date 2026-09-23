@@ -6,6 +6,7 @@ try:
     from PySide6.QtCore import (
         QCoreApplication,
         QEvent,
+        QObject,
         QSize,
         QT_TRANSLATE_NOOP,
         Qt,
@@ -188,6 +189,12 @@ class ReferencePreviewPanel(QWidget):
         self._av_state: AVPreviewState | None = None
         self._qt_frame: QtPreviewFrame | None = None
         self._qt_av_frame: QtAVPreviewFrame | None = None
+        self._preview_source_frame: (
+            QtPreviewFrame | QtAVPreviewFrame | None
+        ) = None
+        self._preview_source_pixmap: QPixmap | None = None
+        self._preview_scaled_pixmap: QPixmap | None = None
+        self._preview_scaled_key: tuple[int, int, float] | None = None
         self._semantic_theme_tokens: _SemanticThemeTokens | None = None
         self._seek_drag_active = False
         self._diagnostics_text_value = ""
@@ -215,6 +222,7 @@ class ReferencePreviewPanel(QWidget):
         )
         self._preview_label.setWordWrap(True)
         self._preview_label.setAccessibleName(self.tr("Program preview stage"))
+        self._preview_label.installEventFilter(self)
 
         self._preview_status_label = QLabel(self._preview_stage)
         self._preview_status_label.setObjectName("movix-preview-stage-status")
@@ -582,8 +590,6 @@ class ReferencePreviewPanel(QWidget):
                 _preview_text(state),
                 dynamic=state.status is PreviewStatus.FRAME,
             )
-        else:
-            self._render_preview_image()
         self._set_stage_status(*_preview_stage_status(state))
         diagnostics = _diagnostics_text(state)
         self._set_diagnostics_text(diagnostics, _diagnostics_projection(state))
@@ -609,8 +615,6 @@ class ReferencePreviewPanel(QWidget):
                 _av_preview_text(state),
                 dynamic=state.visual_status is VisualStatus.FRAME,
             )
-        else:
-            self._render_preview_image()
         self._set_stage_status(*_preview_stage_status(state))
         diagnostics = _av_diagnostics_text(state)
         self._set_diagnostics_text(diagnostics, _av_diagnostics_projection(state))
@@ -648,6 +652,7 @@ class ReferencePreviewPanel(QWidget):
         ):
             return False
         self._qt_frame = frame
+        self._reset_preview_pixmap_cache()
         self._render_preview_image()
         return True
 
@@ -661,6 +666,7 @@ class ReferencePreviewPanel(QWidget):
         if not _qt_av_frame_matches_state(frame, state):
             return False
         self._qt_av_frame = frame
+        self._reset_preview_pixmap_cache()
         self._render_preview_image()
         return True
 
@@ -697,12 +703,24 @@ class ReferencePreviewPanel(QWidget):
         )
 
     def _set_stage_status(self, state_key: str, source_text: str) -> None:
-        self._preview_status_label.setProperty("movixPreviewState", state_key)
-        self._preview_status_label.setText(
-            QCoreApplication.translate(_PREVIEW_CONTEXT, source_text)
+        translated_text = QCoreApplication.translate(
+            _PREVIEW_CONTEXT,
+            source_text,
         )
+        state_changed = (
+            self._preview_status_label.property("movixPreviewState")
+            != state_key
+        )
+        if state_changed:
+            self._preview_status_label.setProperty(
+                "movixPreviewState",
+                state_key,
+            )
+        if self._preview_status_label.text() != translated_text:
+            self._preview_status_label.setText(translated_text)
         self._preview_status_label.setVisible(True)
-        self._refresh_style(self._preview_status_label)
+        if state_changed:
+            self._refresh_style(self._preview_status_label)
 
     def _set_diagnostics_text(self, full_text: str, projection: str) -> None:
         self._diagnostics_text_value = full_text
@@ -750,9 +768,22 @@ class ReferencePreviewPanel(QWidget):
             self._playhead_label.setMinimumWidth(
                 self._playhead_label.sizeHint().width()
             )
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._render_current_preview_image()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._preview_label and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.DevicePixelRatioChange,
+        ):
+            self._render_current_preview_image()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self._render_current_preview_image()
+
+    def _render_current_preview_image(self) -> None:
         if self._qt_frame is not None or self._qt_av_frame is not None:
             self._render_preview_image()
 
@@ -825,26 +856,83 @@ class ReferencePreviewPanel(QWidget):
     def _clear_preview_image(self) -> None:
         self._qt_frame = None
         self._qt_av_frame = None
+        self._reset_preview_pixmap_cache()
         self._preview_label.clear()
 
-    def _render_preview_image(self) -> None:
-        image = (
-            self._qt_av_frame.image
-            if self._qt_av_frame is not None
-            else None if self._qt_frame is None else self._qt_frame.image
+    def _reset_preview_pixmap_cache(self) -> None:
+        self._preview_source_frame = None
+        self._preview_source_pixmap = None
+        self._preview_scaled_pixmap = None
+        self._preview_scaled_key = None
+
+    def _create_preview_source_pixmap(
+        self,
+        frame: QtPreviewFrame | QtAVPreviewFrame,
+    ) -> QPixmap:
+        return QPixmap.fromImage(frame.image)
+
+    def _scale_preview_pixmap(
+        self,
+        source_pixmap: QPixmap,
+        target_size: QSize,
+        device_pixel_ratio: float,
+    ) -> QPixmap:
+        physical_size = QSize(
+            max(1, round(target_size.width() * device_pixel_ratio)),
+            max(1, round(target_size.height() * device_pixel_ratio)),
         )
-        if image is None:
+        pixmap = source_pixmap.scaled(
+            physical_size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        pixmap.setDevicePixelRatio(device_pixel_ratio)
+        return pixmap
+
+    def _render_preview_image(self) -> None:
+        frame = (
+            self._qt_av_frame
+            if self._qt_av_frame is not None
+            else self._qt_frame
+        )
+        if frame is None:
+            return
+        if (
+            self._preview_source_frame is not frame
+            or self._preview_source_pixmap is None
+        ):
+            self._preview_source_frame = frame
+            self._preview_source_pixmap = self._create_preview_source_pixmap(
+                frame
+            )
+            self._preview_scaled_pixmap = None
+            self._preview_scaled_key = None
+
+        source_pixmap = self._preview_source_pixmap
+        if source_pixmap is None:
             return
         target_size = self._preview_label.contentsRect().size()
-        pixmap = QPixmap.fromImage(image)
-        if target_size.width() > 0 and target_size.height() > 0:
-            pixmap = pixmap.scaled(
-                target_size,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+        device_pixel_ratio = self._preview_label.devicePixelRatioF()
+        scaled_key = (
+            target_size.width(),
+            target_size.height(),
+            round(device_pixel_ratio, 4),
+        )
+        if (
+            self._preview_scaled_pixmap is None
+            or self._preview_scaled_key != scaled_key
+        ):
+            pixmap = source_pixmap
+            if target_size.width() > 0 and target_size.height() > 0:
+                pixmap = self._scale_preview_pixmap(
+                    source_pixmap,
+                    target_size,
+                    device_pixel_ratio,
+                )
+            self._preview_scaled_pixmap = pixmap
+            self._preview_scaled_key = scaled_key
         self._preview_label.setText("")
-        self._preview_label.setPixmap(pixmap)
+        self._preview_label.setPixmap(self._preview_scaled_pixmap)
 
 
 _PLAYBACK_ERROR_LABELS = {
