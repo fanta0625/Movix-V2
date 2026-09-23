@@ -4,7 +4,9 @@ Opt-in Windows diagnostic for the **formal Workspace Program Preview playback
 chain**. It drives the real `WorkspaceWindow` composition (project open, real
 Program Play/Pause controls, production seek/scrub entry points), records a
 bounded set of monotonic samples at the existing production owner boundaries,
-and writes a JSON report under `tests/.tmp/`.
+and writes a JSON report under `tests/.tmp/`. It also observes the bounded
+same-source lookahead (`VideoDecoderPort.prefetch`) and the app accepted-frame
+buffer peak.
 
 It is an observation harness, not a product path and not Product/GUI
 acceptance. Nothing in `src/` imports it; the default product path carries no
@@ -61,6 +63,7 @@ window** unless noted as a delta of an owner counter.
 | `session_open` | `movix.media.open_preview_video_session` | call -> container/stream ready |
 | `session_seek` | `PreviewVideoSession._seek` | explicit seek/flush call -> return |
 | `decode_at` | `PreviewVideoSession.decode_at` | exact-frame request -> frame returned |
+| `prefetch_decode` | `_PreviewVideoDecodeThread._process_prefetch` | bounded lookahead decode call -> return |
 | `rgb_convert` | `movix.media._to_decoded_frame` | RGB24 reformat call -> payload ready |
 | `qimage_convert` | `real_media._video_frame_to_qimage` | `QImage` conversion call -> return |
 | `display_transform` | `real_media._apply_display_transform` | transform call -> return |
@@ -76,6 +79,9 @@ window** unless noted as a delta of an owner counter.
 Counters:
 
 - `video_requests` — new request slots submitted to the video adapter.
+- `video_prefetches` — bounded same-source lookahead demands submitted to the
+  video adapter. A lookahead never establishes or extends the authoritative
+  request lifecycle.
 - `video_requests_deduplicated` — repeated live requests the adapter coalesced.
 - `video_request_replaced` / `requests_replaced` — a newer serial superseded a
   live request (latest-wins). **Request replaced.**
@@ -93,6 +99,11 @@ Counters:
 - `diagnostics` — interval counts of new `AVPreviewState.diagnostics` codes:
   `video_worker_finished`, `audio_worker_finished`, `hard_video_rebuffer`,
   `audio_output_underrun`, `audio_clock_epoch_discontinuity`.
+- `peak_buffered_video_frames` — scenario peak of the app accepted-frame
+  buffer (`_video_frames`), which holds the current frame and its bounded
+  lookahead.
+- `peak_prefetch_frames` — scenario peak of completed lookahead frames
+  retained by the decode worker (bounded to one).
 
 ## What is not measured
 

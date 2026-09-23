@@ -1,0 +1,90 @@
+{
+  "vector_schema": "movix.preview_video_frame_selection.vector.v0.1",
+  "notes": [
+    "Language-independent physical PTS selection for the Program Preview video session.",
+    "Time is an exact rational [numerator, denominator] in source-local seconds.",
+    "Selection: largest frame PTS <= target; exact PTS equality selects that frame;",
+    "a target before the first frame selects the first frame with PTS >= target;",
+    "decode end without a satisfying frame selects the last frame with PTS <= target.",
+    "Fixtures live in tests/fixtures/media; binding is the saved strict stream binding."
+  ],
+  "cases": [
+    {
+      "name": "CFR-EXACT-ZERO",
+      "fixture": "preview_25fps.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [0, 1],
+      "expected": [0, 1]
+    },
+    {
+      "name": "CFR-BETWEEN-BEFORE-FIRST",
+      "fixture": "preview_25fps.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [1, 50],
+      "expected": [0, 1]
+    },
+    {
+      "name": "CFR-EXACT-FRAME",
+      "fixture": "preview_25fps.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [1, 25],
+      "expected": [1, 25]
+    },
+    {
+      "name": "CFR-FLOOR-BETWEEN-FRAMES",
+      "fixture": "preview_25fps.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [45, 100],
+      "expected": [11, 25]
+    },
+    {
+      "name": "CFR-PAST-LAST-FRAME",
+      "fixture": "preview_25fps.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [2, 1],
+      "expected": [49, 25]
+    },
+    {
+      "name": "VFR-ZERO",
+      "fixture": "video_vfr.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [0, 1],
+      "expected": [0, 1]
+    },
+    {
+      "name": "VFR-BETWEEN-FIRST-SECOND",
+      "fixture": "video_vfr.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [1, 60],
+      "expected": [0, 1]
+    },
+    {
+      "name": "VFR-EXACT-SECOND",
+      "fixture": "video_vfr.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [1, 30],
+      "expected": [1, 30]
+    },
+    {
+      "name": "VFR-FLOOR",
+      "fixture": "video_vfr.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [1, 6],
+      "expected": [1, 10]
+    },
+    {
+      "name": "VFR-FRACTIONAL",
+      "fixture": "video_vfr.mp4",
+      "binding": {"container_stream_index": 0, "kind": "video", "format_stream_id": null},
+      "target": [45, 100],
+      "expected": [1, 3]
+    },
+    {
+      "name": "MULTISTREAM-SECOND-VIDEO",
+      "fixture": "av_multistream.mp4",
+      "binding": {"container_stream_index": 2, "kind": "video", "format_stream_id": 3},
+      "target": [0, 1],
+      "expected": [0, 1]
+    }
+  ]
+}

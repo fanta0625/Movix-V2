@@ -6,7 +6,7 @@
 - 当前适用范围：第一代 Qt 桌面产品、未来移动端的简化操作表面、共享本地引擎与平台媒体适配边界；服务器只作为经授权的 AI relay，不承担工程执行、Preview、Export、上传工程或云工程。
 - 已确认原则：第一代正式产品使用 Qt UI；当前 Python Core/editing/program 仍是唯一生产 owner，直到按 ADR-0009 原子迁移。长期由共享本地 Rust 引擎唯一拥有 Project codec/validation、editing/history、AI计划校验/编译/应用与Program语义；未来移动端复用该引擎，不承诺直接复用 Qt、PyAV 或当前 Python 进程形态。
 - 已确认方向：Qt 是第一代 desktop-first、AI-first 专业 NLE 的正式产品 UI；专业能力可以在 Qt 中持续交付，但 Core Project、Workspace、Project Session、history、task 和领域语义仍不得由 Qt 对象拥有。路线 B 的 Workspace / per-tab composition 长期 owner 已由 `MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md` 与 ADR-0003 接受；per-tab Runtime 稳定存在，物理 QWidget 常驻只是一种可替换的实现策略。
-- 未作决定：移动端 UI 技术栈、首版直接操作能力、具体binding技术、crate切分、未来移动媒体后端、硬件解码/GPU路线和跨平台UI方案。共享本地Rust引擎与AI relay边界不再属于未决项。
+- 未作决定：移动端 UI 技术栈、首版直接操作能力、跨平台长期 binding 方案、crate 切分、未来移动媒体后端、Windows Preview 解码封装/GPU surface 路线和跨平台 UI 方案。共享本地 Rust 引擎与 AI relay 边界不再属于未决项；[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md) 已接受 Program 独立贡献执行边界，但不预选 FFmpeg Rust 封装或 GPU provider。
 
 本文定义 desktop-first 产品建设中必须维持的可移植边界。它不替代 Timeline Core、Project JSON、Simple Plan JSON、编辑历史、媒体导入或后续播放器/导出的具体契约。
 
@@ -213,6 +213,8 @@ v0.8 已正式定义为：
 每个owner迁移前必须具备：当前行为Contract与语言无关向量、真实生产consumer、目标binding与构建/发布路径、受影响consumer完整清单、原子切换和旧实现删除条件。没有consumer的crate、候选DTO、FFI或仅供测试使用的production入口不得进入`src/`或发布包。
 
 媒体解码、A/V输出和导出性能仍须归因到对应平台管线。Rust不是性能证明；桌面PyAV backend的替换必须满足ADR-0001的重开条件，并先解决FFmpeg/provider、ABI、分发、许可证和可复现性能证据。领域owner迁移和媒体backend替换可以共享长期方向，但不得被伪装成同一个无需验证的动作。
+
+当前 Preview 迁移方向由 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md) 拥有：Program 唯一解释可选画面与独立有序 0..N 音频贡献，按有界时间范围产生不可变执行窗口；本地 Rust 执行能力按真实 Workspace consumer 分 owner 迁移，不建立绑定 A/V Clip 播放器 Timeline。窗口、队列、active source、缓存与效果邻域有界，但贡献不被隐式配对或删减。第一批可只迁移视频执行，现有 Program、共享音频 mixer、Qt 设备与 transport 各在原子替换前保持唯一 owner；[ADR-0010](../adr/0010-rust-program-preview-video-decode-backend.md) 的固定 PyO3/RGB24 视频 session 接口已被取代。跨平台接口不等于其它平台已验证；Windows provider、GPU/Qt surface 与真实播放表现仍须单独证明。
 
 ## 10. 当前明确不做
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
@@ -1161,10 +1162,14 @@ class _WorkspacePreviewRuntime(QObject):
             self._finish_admission(admission)
             return
         self._playback_correlation = delivery_correlation
+        source_revisions = {
+            member.request.asset_id: member.revision
+            for member in delivery_members
+        }
         if self._coordinator is not None and self._controller is not None:
-            self._refresh_stack(preflight.program)
+            self._refresh_stack(preflight.program, source_revisions)
         else:
-            self._start_stack(preflight.program)
+            self._start_stack(preflight.program, source_revisions)
         self._finish_admission(admission)
 
     def _is_current_admission(self, admission: _PreviewAdmission) -> bool:
@@ -1231,9 +1236,13 @@ class _WorkspacePreviewRuntime(QObject):
         self._audio_decoder = None
         self._playback_correlation = None
 
-    def _refresh_stack(self, program: object) -> None:
+    def _refresh_stack(
+        self,
+        program: object,
+        source_revisions: Mapping[str, int],
+    ) -> None:
         if self._coordinator is None or self._controller is None:
-            self._start_stack(program)
+            self._start_stack(program, source_revisions)
             return
 
         target_position = (
@@ -1249,6 +1258,7 @@ class _WorkspacePreviewRuntime(QObject):
             requested_playing=(
                 False if not self._is_foreground else None
             ),
+            source_revisions=source_revisions,
         )
         self._controller.display_state(state)
 
@@ -1323,7 +1333,11 @@ class _WorkspacePreviewRuntime(QObject):
             out_time=marks.out_time,
         )
 
-    def _start_stack(self, program: object) -> None:
+    def _start_stack(
+        self,
+        program: object,
+        source_revisions: Mapping[str, int],
+    ) -> None:
         video_decoder = PyAVVideoDecoderAdapter(self._owner)
         audio_decoder = None
         audio_device = None
@@ -1346,6 +1360,7 @@ class _WorkspacePreviewRuntime(QObject):
             audio_decoder=audio_decoder,
             video_decoder=video_decoder,
             initial_position=target_position,
+            source_revisions=source_revisions,
         )
         coordinator._set_playback_failure_observer(
             self._observe_preview_playback_failure

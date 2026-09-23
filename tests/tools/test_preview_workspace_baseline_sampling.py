@@ -160,11 +160,9 @@ def test_instrumentation_restores_every_patched_attribute() -> None:
         "open_preview_video_session": real_media.open_preview_video_session,
         "_video_frame_to_qimage": real_media._video_frame_to_qimage,
         "_apply_display_transform": real_media._apply_display_transform,
-        "_to_decoded_frame": preview_video._to_decoded_frame,
     }
     before_class = {
         "decode_at": preview_video.PreviewVideoSession.decode_at,
-        "_seek": preview_video.PreviewVideoSession._seek,
         "request": real_media.PyAVVideoDecoderAdapter.request,
         "_accepts": real_media.PyAVVideoDecoderAdapter._accepts,
         "_process": real_media._PreviewVideoDecodeThread._process,
@@ -185,9 +183,7 @@ def test_instrumentation_restores_every_patched_attribute() -> None:
     assert real_media.open_preview_video_session is before["open_preview_video_session"]
     assert real_media._video_frame_to_qimage is before["_video_frame_to_qimage"]
     assert real_media._apply_display_transform is before["_apply_display_transform"]
-    assert preview_video._to_decoded_frame is before["_to_decoded_frame"]
     assert preview_video.PreviewVideoSession.decode_at is before_class["decode_at"]
-    assert preview_video.PreviewVideoSession._seek is before_class["_seek"]
     assert real_media.PyAVVideoDecoderAdapter.request is before_class["request"]
     assert real_media.PyAVVideoDecoderAdapter._accepts is before_class["_accepts"]
     assert (

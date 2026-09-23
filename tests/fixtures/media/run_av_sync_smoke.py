@@ -121,6 +121,10 @@ def run_smoke(
         audio_device=device,
         audio_decoder=decoder,
         video_decoder=video,
+        source_revisions={
+            dependency.source.asset_id: 1
+            for dependency in program.source_dependencies
+        },
     )
     decoder.pcm_buffered.connect(coordinator.accept_pcm_buffered)
     decoder.error_ready.connect(coordinator.accept_error)

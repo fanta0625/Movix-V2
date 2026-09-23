@@ -970,7 +970,11 @@ def test_reference_panel_distinguishes_gap_outside_and_error() -> None:
         at=Time.seconds(3),
         source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
     )
-    coordinator = PreviewCoordinator(program=_program(scenario))
+    program = _program(scenario)
+    coordinator = PreviewCoordinator(
+        program=program,
+        source_revisions=_source_revisions(program),
+    )
 
     from movix.ui.qt import ReferencePreviewPanel
 
@@ -1038,6 +1042,13 @@ def _ensure_app():
     return application
 
 
+def _source_revisions(program) -> dict[str, int]:
+    return {
+        dependency.source.asset_id: 1
+        for dependency in program.source_dependencies
+    }
+
+
 def _make_preview_coordinator() -> PreviewCoordinator:
     scenario = make_composite_scenario()
     scenario.editor.insert_media_clip(
@@ -1048,7 +1059,11 @@ def _make_preview_coordinator() -> PreviewCoordinator:
         at=Time.zero(),
         source_range=TimeRange(Time.seconds(5), Time.seconds(2)),
     )
-    return PreviewCoordinator(program=_program(scenario))
+    program = _program(scenario)
+    return PreviewCoordinator(
+        program=program,
+        source_revisions=_source_revisions(program),
+    )
 
 
 def _make_av_preview_state() -> AVPreviewState:

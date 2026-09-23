@@ -42,9 +42,20 @@ def _program(scenario):
     return result
 
 
+def _coordinator(scenario) -> PreviewCoordinator:
+    program = _program(scenario)
+    return PreviewCoordinator(
+        program=program,
+        source_revisions={
+            dependency.source.asset_id: 1
+            for dependency in program.source_dependencies
+        },
+    )
+
+
 def test_content_and_outside_use_native_project_rate() -> None:
     scenario = _scenario_with_video()
-    coordinator = PreviewCoordinator(program=_program(scenario))
+    coordinator = _coordinator(scenario)
 
     content = coordinator.state
     outside = coordinator.seek(Time.seconds(3))
@@ -57,7 +68,7 @@ def test_content_and_outside_use_native_project_rate() -> None:
 
 def test_play_pause_seek_and_advance_use_exact_program_edit_rate() -> None:
     scenario = _scenario_with_video()
-    coordinator = PreviewCoordinator(program=_program(scenario))
+    coordinator = _coordinator(scenario)
     rate = scenario.project.sequence.program_settings.edit_rate
 
     sought = coordinator.seek(Time(3, 100))
@@ -72,7 +83,7 @@ def test_play_pause_seek_and_advance_use_exact_program_edit_rate() -> None:
 
 def test_close_invalidates_preview_without_mutating_project() -> None:
     scenario = _scenario_with_video()
-    coordinator = PreviewCoordinator(program=_program(scenario))
+    coordinator = _coordinator(scenario)
     before = create_project_semantic_snapshot(scenario.project)
     generation = coordinator.state.generation
 

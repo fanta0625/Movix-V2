@@ -9,6 +9,8 @@
 - 适用范围：Movix v2 第一代 Qt 桌面产品的 v0.10 带声音 A/V 同步预览
 - 相关文档：`docs/architecture/MOVIX_V2_V0_10_PLAN.md`、`docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md`、`docs/app/AV_PREVIEW_COORDINATION_V0_1.md`
 
+> 2026-09-23 后继方向：[ADR-0011](0011-independent-contribution-program-preview-engine.md) 接受独立视频/多音频贡献驱动的本地执行边界；未实施的 [ADR-0010](0010-rust-program-preview-video-decode-backend.md) 视频 session 单点切换方案已被取代。当前生产仍使用本文第一代 backend；只有后继方案原子接线并删除受影响旧路径时，对应视频/音频 backend 条款才按实际切换范围被 supersede。`processedUSecs` master observation、输出格式协商及 EOS/underrun 行为在各自替代前继续有效。不声称本文某个性能 replacement trigger 已触发。
+
 ## Context
 
 v0.10.1 已固定平台无关的节目选择、sample ownership、绝对 Timeline output grid 与 resampler phase 契约；v0.10.2 已固定平台无关的 A/V transport、`processed_duration: Time` observation、buffer/sync/EOS、generation/device epoch 与 deterministic fakes。v0.10.3 将首次把这些纯契约接到真实 PyAV、Qt Multimedia 和桌面音频设备，因此需要在实施前明确第一代 backend、master clock、输出格式、替换条件与真实设备证据门槛。
@@ -37,7 +39,7 @@ v0.10.1 已固定平台无关的节目选择、sample ownership、绝对 Timelin
 
 ### 1. 第一代桌面 backend
 
-第一代 Qt 桌面 playback backend 采用：
+第一代 Qt 桌面 playback backend 采用（当前仍是生产实现；未来按 [ADR-0011](0011-independent-contribution-program-preview-engine.md) 分 owner 原子替换）：
 
 ```text
 PyAV decode/demux

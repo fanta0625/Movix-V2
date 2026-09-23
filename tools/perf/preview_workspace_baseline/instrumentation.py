@@ -41,11 +41,11 @@ def _request_key(request: Any) -> tuple:
 _ORIGINAL_FOR_ATTRIBUTE = {
     "open_preview_video_session": "open_session",
     "decode_at": "decode_at",
-    "_seek": "seek",
-    "_to_decoded_frame": "convert",
     "_video_frame_to_qimage": "qimage",
     "_apply_display_transform": "transform",
     "request": "request",
+    "prefetch": "prefetch",
+    "_process_prefetch": "process_prefetch",
     "_accepts": "accepts",
     "_process": "process",
     "set_av_preview_frame": "panel_frame",
@@ -78,11 +78,13 @@ class PreviewChainInstrumentation(AbstractContextManager):
         originals = {
             "open_session": _real_media.open_preview_video_session,
             "decode_at": _preview_video.PreviewVideoSession.decode_at,
-            "seek": _preview_video.PreviewVideoSession._seek,
-            "convert": _preview_video._to_decoded_frame,
             "qimage": _real_media._video_frame_to_qimage,
             "transform": _real_media._apply_display_transform,
             "request": _real_media.PyAVVideoDecoderAdapter.request,
+            "prefetch": _real_media.PyAVVideoDecoderAdapter.prefetch,
+            "process_prefetch": (
+                _real_media._PreviewVideoDecodeThread._process_prefetch
+            ),
             "accepts": _real_media.PyAVVideoDecoderAdapter._accepts,
             "process": _real_media._PreviewVideoDecodeThread._process,
             "panel_frame": (
@@ -129,24 +131,6 @@ class PreviewChainInstrumentation(AbstractContextManager):
             if serial is not None:
                 observation.decode_done(serial, perf_counter_ns())
             return result
-
-        def seek(session: Any, target: Any) -> Any:
-            started = perf_counter_ns()
-            try:
-                return originals["seek"](session, target)
-            finally:
-                observation.record_stage(
-                    "session_seek", perf_counter_ns() - started
-                )
-
-        def convert(frame: Any, presentation_time: Any) -> Any:
-            started = perf_counter_ns()
-            try:
-                return originals["convert"](frame, presentation_time)
-            finally:
-                observation.record_stage(
-                    "rgb_convert", perf_counter_ns() - started
-                )
 
         def qimage(frame: Any) -> Any:
             started = perf_counter_ns()
@@ -207,6 +191,23 @@ class PreviewChainInstrumentation(AbstractContextManager):
             finally:
                 self._tls.serial = None
 
+        def prefetch(adapter: Any, preview_request: Any) -> None:
+            originals["prefetch"](adapter, preview_request)
+            observation.increment("video_prefetches")
+
+        def process_prefetch(thread: Any, preview_request: Any, serial: int) -> None:
+            self._tls.serial = serial
+            started = perf_counter_ns()
+            try:
+                originals["process_prefetch"](
+                    thread, preview_request, serial
+                )
+            finally:
+                self._tls.serial = None
+                observation.record_stage(
+                    "prefetch_decode", perf_counter_ns() - started
+                )
+
         def set_av_preview_frame(panel: Any, frame: Any) -> bool:
             displayed = originals["panel_frame"](panel, frame)
             if displayed:
@@ -218,11 +219,15 @@ class PreviewChainInstrumentation(AbstractContextManager):
         patches = [
             (_real_media, "open_preview_video_session", open_session),
             (_preview_video.PreviewVideoSession, "decode_at", decode_at),
-            (_preview_video.PreviewVideoSession, "_seek", seek),
-            (_preview_video, "_to_decoded_frame", convert),
             (_real_media, "_video_frame_to_qimage", qimage),
             (_real_media, "_apply_display_transform", transform),
             (_real_media.PyAVVideoDecoderAdapter, "request", request),
+            (_real_media.PyAVVideoDecoderAdapter, "prefetch", prefetch),
+            (
+                _real_media._PreviewVideoDecodeThread,
+                "_process_prefetch",
+                process_prefetch,
+            ),
             (_real_media.PyAVVideoDecoderAdapter, "_accepts", accepts),
             (_real_media._PreviewVideoDecodeThread, "_process", process),
             (

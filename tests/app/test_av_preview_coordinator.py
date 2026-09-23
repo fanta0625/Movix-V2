@@ -296,6 +296,88 @@ def test_adjacent_linked_hard_cut_keeps_absolute_pcm_continuity() -> None:
     assert crossed.video_request.clip_id == next_pair.id
 
 
+def test_independent_a1_a2_mix_crosses_video_hard_cut_without_clock_reselect() -> None:
+    scenario = make_composite_av_clip_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=Time.seconds(1),
+    )
+    # Rebuild the bound scenario as two independent audio clips that both span
+    # a video hard cut, so A1 + A2 stay mixed across the cut.
+    scenario.editor.remove_clip("clip-video-left")
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-v1",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.seconds(2), Time.seconds(1)),
+    )
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-v2",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.seconds(1),
+        source_range=TimeRange(Time.seconds(3), Time.seconds(1)),
+    )
+    scenario.editor.insert_media_clip(
+        track_id=scenario.audio_track.id,
+        clip_id="clip-a1",
+        asset_id=scenario.asset.id,
+        stream_id="audio-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
+    )
+    audio_track_2 = scenario.editor.add_track(
+        track_id="track-a2", name="A2", kind=TrackKind.MEDIA
+    )
+    scenario.editor.insert_media_clip(
+        track_id=audio_track_2.id,
+        clip_id="clip-a2",
+        asset_id=scenario.asset.id,
+        stream_id="audio-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.seconds(4), Time.seconds(2)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    harness.coordinator.seek(Time(24, 25))
+    harness.coordinator.play()
+    harness.coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    harness.coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=3)
+    )
+    harness.coordinator.accept_pcm_buffered(
+        harness.audio_decoder.complete_next(marker_byte=7)
+    )
+    playing_epoch = harness.coordinator.state.device_epoch
+    crossed = harness.coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(2_400)
+    )
+
+    # Independent A1 + A2 are one ordered contribution tuple in a single audio
+    # request; the V1 -> V2 hard cut must not reselect the clock, mute, restart
+    # the device epoch, or issue a second audio request.
+    requests = harness.audio_decoder.requests
+    assert requests
+    assert all(len(request.contributions) == 2 for request in requests)
+    assert all(
+        {str(item.clip_id) for item in request.contributions}
+        == {"clip-a1", "clip-a2"}
+        for request in requests
+    )
+    assert crossed.device_epoch == playing_epoch
+    assert crossed.playback_status is PlaybackStatus.PLAYING
+    assert crossed.video_request is not None
+    assert crossed.video_request.clip_id == "clip-v2"
+    blocks = harness.device.accepted_blocks
+    assert all(
+        left.output_end_frame == right.output_start_frame
+        for left, right in zip(blocks, blocks[1:])
+    )
+
+
 def test_unbound_link_is_media_error_and_never_silent_fallback() -> None:
     scenario = make_composite_av_clip_scenario(source_rate=None)
     harness = _harness(scenario.project, scenario.timeline.id)
@@ -1384,6 +1466,10 @@ def _harness(
         ),
     )
     assert isinstance(program, ProgramEvaluationSuccess)
+    source_revisions = {
+        dependency.source.asset_id: 1
+        for dependency in program.source_dependencies
+    }
     coordinator = AVPreviewCoordinator(
         program=program,
         clock=clock,
@@ -1391,6 +1477,7 @@ def _harness(
         audio_decoder=audio_decoder,
         video_decoder=video_decoder,
         initial_position=initial_position,
+        source_revisions=source_revisions,
     )
     return _Harness(
         coordinator=coordinator,
@@ -1409,3 +1496,143 @@ def _prime_audio_playback(harness: _Harness) -> None:
     assert harness.audio_decoder.pending_requests
     harness.coordinator.accept_pcm_buffered(harness.audio_decoder.complete_next())
     assert harness.coordinator.state.playback_status is PlaybackStatus.PLAYING
+
+
+def _single_video_clip_harness(*, duration: Time = Time.seconds(1)) -> _Harness:
+    scenario = make_composite_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), duration),
+    )
+    return _harness(scenario.project, scenario.timeline.id)
+
+
+def test_play_start_prefills_one_same_source_lookahead() -> None:
+    harness = _single_video_clip_harness()
+    coordinator = harness.coordinator
+    current = coordinator.state.video_request
+    assert current is not None
+    assert harness.video_decoder.pending_request == current
+    # A paused demand never prefetches.
+    assert harness.video_decoder.pending_prefetch is None
+
+    coordinator.play()
+
+    lookahead = harness.video_decoder.pending_prefetch
+    assert lookahead is not None
+    assert lookahead == harness.video_decoder.prefetched_requests[-1]
+    assert lookahead.clip_id == current.clip_id
+    assert lookahead.asset_id == current.asset_id
+    assert lookahead.stream_id == current.stream_id
+    assert lookahead.binding == current.binding
+    assert lookahead.source_revision == current.source_revision
+    assert lookahead.timeline_time == (
+        current.timeline_time + coordinator.edit_rate.frame_duration
+    )
+    assert len(harness.video_decoder.prefetched_requests) == 1
+
+
+def test_pause_issues_no_further_lookahead() -> None:
+    harness = _single_video_clip_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.pump()
+    issued = len(harness.video_decoder.prefetched_requests)
+    assert issued >= 1
+
+    coordinator.pause()
+    for _ in range(4):
+        coordinator.pump()
+
+    assert len(harness.video_decoder.prefetched_requests) == issued
+
+
+def test_lookahead_stops_at_program_end() -> None:
+    harness = _single_video_clip_harness(duration=Time(1, 25))
+    coordinator = harness.coordinator
+    assert coordinator.state.video_request is not None
+    assert coordinator.state.video_request.timeline_time == Time.zero()
+
+    coordinator.play()
+
+    assert harness.video_decoder.pending_prefetch is None
+    assert harness.video_decoder.prefetched_requests == ()
+
+
+def test_lookahead_never_crosses_into_an_adjacent_clip() -> None:
+    scenario = make_composite_av_clip_scenario(
+        source_rate=None,
+        video_bound=True,
+        audio_bound=True,
+        duration=Time.seconds(1),
+    )
+    scenario.editor.insert_av_clip(
+        video_track_id=scenario.video_track.id,
+        audio_track_id=scenario.audio_track.id,
+        asset_id=scenario.asset.id,
+        video_stream_id="video-0",
+        audio_stream_id="audio-0",
+        at=Time.seconds(1),
+        asset_source_range=TimeRange(Time.seconds(3), Time.seconds(1)),
+        video_clip_id="clip-video-next",
+        audio_clip_id="clip-audio-next",
+        link_id="link-next",
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.seek(Time(24, 25))
+    coordinator.play()
+
+    assert coordinator.state.video_request is not None
+    assert coordinator.state.video_request.clip_id == "clip-video-left"
+    # The next edit frame belongs to a different Clip: no cut prewarm.
+    assert harness.video_decoder.pending_prefetch is None
+
+
+def test_lookahead_frame_does_not_replace_the_current_frame_until_due() -> None:
+    harness = _single_video_clip_harness()
+    coordinator = harness.coordinator
+    current = coordinator.state.video_request
+    assert current is not None
+    coordinator.accept_video_frame(harness.video_decoder.complete_next(label="current"))
+    coordinator.play()
+    lookahead = harness.video_decoder.pending_prefetch
+    assert lookahead is not None
+
+    prefetched = harness.video_decoder.frame_for(
+        lookahead,
+        presentation_time=lookahead.timeline_time,
+        label="prefetched",
+    )
+    held = coordinator.accept_video_frame(prefetched)
+
+    assert held.frame is not None and held.frame.label == "current"
+    assert held.video_request is not None
+    assert held.video_request.timeline_time == current.timeline_time
+    assert len(coordinator._video_frames) <= coordinator._MAX_BUFFERED_VIDEO_FRAMES
+
+    harness.clock.advance(coordinator.edit_rate.frame_duration)
+    reached = coordinator.pump()
+
+    assert reached.frame is not None and reached.frame.label == "prefetched"
+
+
+def test_generation_change_clears_lookahead_and_cancels_prefetch() -> None:
+    harness = _single_video_clip_harness()
+    coordinator = harness.coordinator
+    coordinator.play()
+    old_lookahead = harness.video_decoder.pending_prefetch
+    assert old_lookahead is not None
+
+    coordinator.seek(Time(1, 5))
+
+    assert old_lookahead in harness.video_decoder.cancelled_requests
+    new_lookahead = harness.video_decoder.pending_prefetch
+    assert new_lookahead is not None
+    assert new_lookahead.generation != old_lookahead.generation
+    assert new_lookahead.timeline_time == Time(1, 5) + coordinator.edit_rate.frame_duration

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from enum import Enum
 from fractions import Fraction
@@ -92,6 +93,9 @@ def _preview_audio_contributions(
 class AVPreviewCoordinator:
     """Coordinate platform-independent A/V playback state through pure ports."""
 
+    _MAX_BUFFERED_VIDEO_FRAMES = 8
+    """Explicit frame bound for the accepted-frame buffer, never unbounded."""
+
     def __init__(
         self,
         *,
@@ -102,6 +106,7 @@ class AVPreviewCoordinator:
         video_decoder: VideoDecoderPort | None = None,
         tuning: AVPlaybackTuning = AVPlaybackTuning(),
         initial_position: Time = Time.zero(),
+        source_revisions: Mapping[str, int] | None = None,
     ) -> None:
         if not isinstance(clock.now, Time):
             raise TypeError("clock.now must be a Time")
@@ -111,7 +116,11 @@ class AVPreviewCoordinator:
             raise TypeError("initial_position must be a Time")
         if initial_position < Time.zero():
             raise ValueError("initial_position must not be negative")
-        self._program_projection = _ProgramPreviewProjection(program)
+        self._program_projection = _ProgramPreviewProjection(
+            program,
+            source_revisions=source_revisions,
+        )
+        self._source_revisions = dict(source_revisions or {})
         self._project_id = self._program_projection.project_id
         self._timeline_id = self._program_projection.timeline_id
         self._clock = clock
@@ -135,6 +144,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request: AudioDecodeRequest | None = None
         self._video_frames: list[AVPreviewFrame] = []
         self._video_request_pending = None
+        self._video_lookahead_request = None
         self._playback_failure_observer = None
         self._pending_playback_failure = None
         self._monotonic_anchor = clock.now
@@ -219,6 +229,7 @@ class AVPreviewCoordinator:
             return self._state
 
         self._state = replace(self._state, requested_playing=True)
+        self._sync_video_lookahead()
         if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
             return self._play_with_audio_clock()
         return self._play_with_monotonic_clock()
@@ -361,6 +372,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request = None
         self._video_frames.clear()
         self._video_request_pending = None
+        self._video_lookahead_request = None
         self._epoch_prepared = False
         self._refresh_pending = True
         self._retry_pending = False
@@ -425,10 +437,16 @@ class AVPreviewCoordinator:
         *,
         position: Time | None = None,
         requested_playing: bool | None = None,
+        source_revisions: Mapping[str, int] | None = None,
     ) -> AVPreviewState:
         """Bind freshly admitted Program and complete refresh with final generation."""
         self._ensure_open()
-        projection = _ProgramPreviewProjection(program)
+        if source_revisions is not None:
+            self._source_revisions = dict(source_revisions)
+        projection = _ProgramPreviewProjection(
+            program,
+            source_revisions=self._source_revisions,
+        )
         if (
             projection.project_id != self._project_id
             or projection.timeline_id != self._timeline_id
@@ -520,9 +538,10 @@ class AVPreviewCoordinator:
             raise TypeError("frame must be an AVPreviewFrame")
         if self._closing or self._closed or frame.generation != self._generation:
             return self._state
-        self._video_frames.append(frame)
+        if frame not in self._video_frames:
+            self._video_frames.append(frame)
         self._video_frames.sort(key=lambda value: value.presentation_time.to_fraction())
-        self._video_frames = self._video_frames[-8:]
+        self._video_frames = self._video_frames[-self._MAX_BUFFERED_VIDEO_FRAMES:]
         request = self._state.video_request
         if (
             request is not None
@@ -942,6 +961,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request = None
         self._video_frames.clear()
         self._video_request_pending = None
+        self._video_lookahead_request = None
         self._visual_lag_anchor = None
         self._hard_exceeded_since = None
         self._buffer_cursor = position
@@ -1060,6 +1080,7 @@ class AVPreviewCoordinator:
         if reset_failure is not None:
             return self._set_port_error(reset_failure)
         self._issue_video_request(video_request)
+        self._sync_video_lookahead()
         if requested_playing:
             if clock_kind is PlaybackClockKind.AUDIO_DEVICE:
                 return self._play_with_audio_clock()
@@ -1609,6 +1630,7 @@ class AVPreviewCoordinator:
             frame=None if request is None else self._state.frame,
         )
         if request is None:
+            self._video_lookahead_request = None
             self._visual_lag_anchor = None
             self._hard_exceeded_since = None
             return
@@ -1618,6 +1640,7 @@ class AVPreviewCoordinator:
             or previous_request.clip_id != request.clip_id
         ):
             self._issue_video_request(request)
+        self._sync_video_lookahead()
         self._select_video_frame()
         self._check_hard_video_lag()
 
@@ -1635,6 +1658,36 @@ class AVPreviewCoordinator:
             self._set_caught_error(error, "port")
             return
         self._video_request_pending = request
+
+    def _sync_video_lookahead(self) -> None:
+        """Issue at most one canonical same-source future video demand.
+
+        The lookahead is a Program demand, not a decoder guess.  It is issued
+        only while playing and only for the next edit frame when it resolves to
+        the same physical source as the current demand; hard cuts, gaps and EOS
+        produce no lookahead.  The decoder owns the bounded completion and
+        invalidation of that future request.
+        """
+
+        request = self._state.video_request
+        if request is None or not self._state.requested_playing:
+            self._video_lookahead_request = None
+            return
+        lookahead = self._program_projection.resolve_video_lookahead(
+            request,
+            generation=self._generation,
+        )
+        if lookahead == self._video_lookahead_request:
+            return
+        self._video_lookahead_request = lookahead
+        if lookahead is None or self._video_decoder is None:
+            return
+        try:
+            self._video_decoder.prefetch(lookahead)
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+        except Exception as error:
+            self._set_caught_error(error, "port")
 
     def _select_video_frame(self) -> None:
         request = self._state.video_request
@@ -1657,6 +1710,14 @@ class AVPreviewCoordinator:
                 self._visual_lag_anchor = request.timeline_time
             return
         frame = max(eligible, key=lambda value: value.presentation_time.to_fraction())
+        # Frames strictly older than the selected one can never be selected
+        # again, so only the current frame and its bounded lookahead remain.
+        frame_time = frame.presentation_time.to_fraction()
+        self._video_frames = [
+            value
+            for value in self._video_frames
+            if value.presentation_time.to_fraction() >= frame_time
+        ]
         lag = self._state.position - frame.presentation_time
         if lag > self._soft_sync_tolerance:
             self._video_frames.remove(frame)

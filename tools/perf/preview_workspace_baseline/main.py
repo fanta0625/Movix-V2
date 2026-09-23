@@ -200,6 +200,8 @@ def _run_scenario(spec: ScenarioSpec, *, offscreen: bool) -> ScenarioResult:
             "end_position": _fraction_text(counts.end_position),
             "final_status": counts.final_status,
             "final_visual": counts.final_visual,
+            "peak_buffered_video_frames": counts.peak_buffered_video_frames,
+            "peak_prefetch_frames": counts.peak_prefetch_frames,
         }
         summary = observation.summary()
         result.stages = summary["stages"]
@@ -370,6 +372,8 @@ def main() -> int:
                 "video_request_replaced",
                 "decode_cancelled",
                 "stale_delivery_rejected",
+                "video_prefetches",
+                "prefetch_decode",
                 "app_late_video_drop",
                 "buffering_entries",
                 "diagnostic_hard_video_rebuffer",

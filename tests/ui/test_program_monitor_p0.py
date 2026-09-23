@@ -116,6 +116,51 @@ def test_program_monitor_play_pause_resume_toggle(
     driver.process_events()
 
 
+def test_program_preview_uses_media_observation_revision_not_project_revision(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """The video demand must carry the observed per-asset media revision.
+
+    A freshly opened project is unedited (project revision 0), but its media
+    observation work has completed, so the Preview demand must carry that
+    observed revision instead of the Project revision.
+    """
+
+    project_file = _prepare_preview_project(tmp_path)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+
+    driver = WorkspaceDriver(window, application=qapp)
+    driver.process_events()
+
+    window.open_project(project_file)
+    driver.process_events()
+
+    preview = driver.preview()
+    driver.wait_for(
+        lambda: preview.root.play_enabled,
+        description="Preview Play control to become enabled",
+        timeout_ms=10_000,
+    )
+
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.preview_runtime is not None
+    coordinator = runtime.preview_runtime.coordinator
+    assert coordinator is not None
+    session_owner = window.workspace.get_project_session(
+        tab_id=runtime.tab_id,
+        session_id=runtime.session_id,
+    )
+    request = coordinator.state.video_request
+    assert request is not None
+    assert session_owner.observe().state.project_revision == 0
+    assert request.source_revision >= 1
+
+    window.close()
+    driver.process_events()
+
+
 def test_program_monitor_playing_discrete_seek_preserves_intent(
     qapp: QApplication, tmp_path: Path
 ) -> None:

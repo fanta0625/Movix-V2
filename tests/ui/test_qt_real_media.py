@@ -32,9 +32,10 @@ from movix.ui import PreviewRequest
 
 PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
+NATIVE_AVAILABLE = importlib.util.find_spec("movix._native") is not None
 pytestmark = pytest.mark.skipif(
-    not (PYSIDE6_AVAILABLE and PYAV_AVAILABLE),
-    reason="PySide6 and PyAV are required for the real video adapter",
+    not (PYSIDE6_AVAILABLE and PYAV_AVAILABLE and NATIVE_AVAILABLE),
+    reason="PySide6, PyAV, and the native session are required for the real video adapter",
 )
 MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
 _HOST_FLAVOR = (
@@ -219,6 +220,42 @@ class _ControllableSession:
         index = self.calls
         self.calls += 1
         return self._behavior(index, source_time)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _HoldableSession:
+    """Session that blocks one scripted target while ignoring cancellation.
+
+    This models a speculative decode that completes after its prefetch was
+    superseded; the worker's private slot must reject that late completion by
+    identity rather than by the decoder's own cooperative cancellation.
+    """
+
+    def __init__(self, hold_target: Time) -> None:
+        self.source = None
+        self.hold_target = hold_target
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.calls: list[Time] = []
+        self.closed = False
+        self.seek_count = 0
+        self.decoded_frame_count = 0
+
+    def decode_at(
+        self,
+        source_time: Time,
+        *,
+        generation: int,
+        cancelled: Any = None,
+    ) -> DecodedVideoFrame:
+        self.calls.append(source_time)
+        if source_time != self.hold_target:
+            return _synthetic_frame(source_time)
+        self.started.set()
+        self.release.wait()
+        return _synthetic_frame(source_time)
 
     def close(self) -> None:
         self.closed = True
@@ -575,6 +612,29 @@ def test_close_is_bounded_and_leaves_no_retained_work(
     assert adapter._thread.isFinished() is True
 
 
+def test_real_native_adapter_close_reclaims_without_late_delivery(
+    qt_application: Any,
+) -> None:
+    """The worker closes the real native session with no late frame delivery."""
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    adapter.request(_request("preview_25fps.mp4", 1))
+    assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+
+    adapter.close()
+
+    assert adapter._thread.isRunning() is False
+    assert adapter._thread.isFinished() is True
+    assert adapter.retained_tasks == 0
+    assert adapter.retained_prefetch_frames == 0
+    for _ in range(20):
+        qt_application.processEvents()
+    assert len(recorder.frames) == 1
+    assert recorder.errors == []
+
+
 def test_same_generation_new_request_supersedes_in_flight_decode(
     qt_application: Any,
     monkeypatch: pytest.MonkeyPatch,
@@ -740,3 +800,326 @@ def test_close_timeout_detaches_then_reclaims_without_late_signal(
     assert session.closed is True
     assert session.close_calls >= 1
     assert recorder.frames == []
+
+
+def test_prefetch_retains_one_lookahead_without_delivering_to_panel(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    next_request = _request(
+        "preview_25fps.mp4",
+        1,
+        sample_time=Time.seconds(Fraction(1, 25)),
+    )
+    try:
+        adapter.request(
+            _request("preview_25fps.mp4", 1, sample_time=Time.zero())
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        adapter.prefetch(next_request)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        )
+        # A speculative frame stays in the bounded private slot; it is never
+        # delivered to the coordinator or panel before promotion.
+        for _ in range(10):
+            qt_application.processEvents()
+        assert len(recorder.frames) == 1
+        # The lookahead never ends the authoritative request lifecycle.
+        assert len(recorder.finished) == 1
+
+        # The exact matching authoritative request promotes the retained frame.
+        adapter.request(next_request)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+    finally:
+        adapter.close()
+
+    assert [frame.source_presentation_time for frame in recorder.frames] == [
+        Time.zero(),
+        Time.seconds(Fraction(1, 25)),
+    ]
+    assert recorder.frames[-1].request == next_request
+
+
+def test_prefetched_frame_is_reused_by_the_next_request(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media as media_api
+
+    opened: list[Any] = []
+    real_open = media_api.open_preview_video_session
+
+    def counting_open(source: Any, *, forward_window: Time) -> Any:
+        session = real_open(source, forward_window=forward_window)
+        opened.append(session)
+        return session
+
+    monkeypatch.setattr(real_media, "open_preview_video_session", counting_open)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    next_request = _request(
+        "preview_25fps.mp4",
+        1,
+        sample_time=Time.seconds(Fraction(1, 25)),
+    )
+    try:
+        adapter.request(
+            _request("preview_25fps.mp4", 1, sample_time=Time.zero())
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        adapter.prefetch(next_request)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        )
+        assert len(recorder.frames) == 1
+
+        adapter.request(next_request)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert adapter.retained_prefetch_frames == 0
+    finally:
+        adapter.close()
+
+    assert len(opened) == 1
+    assert opened[0].seek_count == 1
+    assert recorder.frames[-1].request == next_request
+
+
+def test_close_drops_retained_prefetch_frames(qt_application: Any) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        adapter.request(
+            _request("preview_25fps.mp4", 1, sample_time=Time.zero())
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        adapter.prefetch(
+            _request(
+                "preview_25fps.mp4",
+                1,
+                sample_time=Time.seconds(Fraction(1, 25)),
+            )
+        )
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        )
+        assert len(recorder.frames) == 1
+    finally:
+        adapter.close()
+
+    assert adapter.retained_prefetch_frames == 0
+    assert adapter.retained_tasks == 0
+
+
+def test_prefetch_after_close_is_ignored(qt_application: Any) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    adapter.close()
+
+    adapter.prefetch(
+        _request("preview_25fps.mp4", 1, sample_time=Time.zero())
+    )
+
+    assert adapter.retained_prefetch_frames == 0
+
+
+def test_superseded_in_flight_prefetch_never_promotes(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A speculative decode finishing after supersede must not become promotable."""
+
+    hold = Time.seconds(Fraction(1, 25))
+    session = _HoldableSession(hold)
+    _install_session(monkeypatch, lambda source: session)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        adapter.request(
+            _request("preview_25fps.mp4", 1, sample_time=Time.zero())
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+
+        adapter.prefetch(
+            _request("preview_25fps.mp4", 1, sample_time=hold)
+        )
+        assert session.started.wait(2.0), "speculative decode never started"
+
+        # A new authoritative request invalidates the in-flight speculative
+        # work before it can complete.
+        adapter.request(
+            _request(
+                "preview_25fps.mp4",
+                1,
+                sample_time=Time.seconds(Fraction(2, 25)),
+            )
+        )
+        session.release.set()
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+
+        # The late speculative result was dropped by prefetch identity.
+        assert adapter.retained_prefetch_frames == 0
+
+        # A later demand equal to the old speculative demand must decode again
+        # instead of promoting the superseded result.
+        calls_before = len(session.calls)
+        adapter.request(
+            _request("preview_25fps.mp4", 1, sample_time=hold)
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 3)
+        assert len(session.calls) == calls_before + 1
+    finally:
+        session.release.set()
+        adapter.close()
+
+    assert recorder.frames[-1].source_presentation_time == hold
+    assert recorder.errors == []
+
+
+def test_aba_authoritative_request_promotes_retained_speculative_slot(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An A->B->A demand promotes the slot only when P still equals the demand."""
+
+    session = _ControllableSession(
+        lambda index, time_value: _synthetic_frame(time_value)
+    )
+    _install_session(monkeypatch, lambda source: session)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    raw_frames, _ = _probe_raw_deliveries(adapter)
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    first = _request("preview_25fps.mp4", 7, sample_time=Time.zero())
+    prefetched = _request(
+        "preview_25fps.mp4", 7, sample_time=Time.seconds(Fraction(1, 25))
+    )
+    other = _request(
+        "preview_25fps.mp4", 7, sample_time=Time.seconds(Fraction(2, 25))
+    )
+    try:
+        adapter.request(first)  # serial 1
+        assert _wait_raw(lambda: 1 in raw_frames)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        adapter.prefetch(prefetched)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        )
+
+        calls_before_other = session.calls
+        adapter.request(other)  # serial 2: must not promote the slot
+        assert _wait_raw(lambda: 2 in raw_frames)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert session.calls == calls_before_other + 1
+        assert adapter.retained_prefetch_frames == 1
+
+        calls_before_promotion = session.calls
+        adapter.request(prefetched)  # serial 3: exact match promotes
+        assert _wait_raw(lambda: 3 in raw_frames)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 3)
+        assert adapter.retained_prefetch_frames == 0
+        # The promoted frame came from the slot, not from another decode.
+        assert session.calls == calls_before_promotion
+    finally:
+        adapter.close()
+
+    assert [
+        frame.request.sample_time for frame in recorder.frames
+    ] == [Time.zero(), other.sample_time, prefetched.sample_time]
+    assert recorder.errors == []
+
+
+def test_replacement_prefetch_invalidates_completed_slot(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A newer lookahead demand invalidates the completed slot it replaced."""
+
+    session = _ControllableSession(
+        lambda index, time_value: _synthetic_frame(time_value)
+    )
+    _install_session(monkeypatch, lambda source: session)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    first = _request("preview_25fps.mp4", 1, sample_time=Time.zero())
+    replaced = _request(
+        "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))
+    )
+    replacement = _request(
+        "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(2, 25))
+    )
+    try:
+        adapter.request(first)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        adapter.prefetch(replaced)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        )
+
+        adapter.prefetch(replacement)
+        assert adapter.retained_prefetch_frames == 0
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        )
+
+        calls_before = session.calls
+        adapter.request(replacement)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert session.calls == calls_before
+    finally:
+        adapter.close()
+
+    assert recorder.frames[-1].request == replacement
+    assert recorder.errors == []
+
+
+def test_cancel_invalidates_completed_speculative_slot(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A generation cancel drops an already completed speculative slot."""
+
+    session = _ControllableSession(
+        lambda index, time_value: _synthetic_frame(time_value)
+    )
+    _install_session(monkeypatch, lambda source: session)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        adapter.request(
+            _request("preview_25fps.mp4", 1, sample_time=Time.zero())
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        adapter.prefetch(
+            _request(
+                "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))
+            )
+        )
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames == 1,
+        )
+
+        adapter.cancel(generation=2)
+        assert adapter.retained_prefetch_frames == 0
+    finally:
+        adapter.close()
+
+    assert recorder.errors == []

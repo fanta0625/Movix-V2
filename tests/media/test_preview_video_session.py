@@ -23,10 +23,17 @@ from movix.media import (
 
 
 PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
-pytestmark = pytest.mark.skipif(
-    not PYAV_AVAILABLE,
-    reason='PyAV is not installed; run python -m pip install -e ".[media]"',
-)
+NATIVE_AVAILABLE = importlib.util.find_spec("movix._native") is not None
+pytestmark = [
+    pytest.mark.skipif(
+        not NATIVE_AVAILABLE,
+        reason="native session is not built; run tools/native/build_native.py",
+    ),
+    pytest.mark.skipif(
+        not PYAV_AVAILABLE,
+        reason='PyAV is not installed; run python -m pip install -e ".[media]"',
+    ),
+]
 MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
 
 
@@ -296,25 +303,7 @@ def test_cancellation_marker_is_not_a_media_failure() -> None:
     assert frame.presentation_time == Time.zero()
 
 
-def test_cancellation_after_raw_decode_skips_pixel_conversion(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import movix.media.preview_video as preview_video_module
-
-    conversions = 0
-    original = preview_video_module._to_decoded_frame
-
-    def counting(frame: object, presentation_time: Fraction) -> object:
-        nonlocal conversions
-        conversions += 1
-        return original(frame, presentation_time)
-
-    monkeypatch.setattr(
-        preview_video_module,
-        "_to_decoded_frame",
-        counting,
-    )
-
+def test_cancellation_after_raw_decode_skips_pixel_conversion() -> None:
     session = open_preview_video_session(_source("preview_25fps.mp4"))
     checks = 0
 
@@ -328,7 +317,7 @@ def test_cancellation_after_raw_decode_skips_pixel_conversion(
             _at(session, Time.zero(), cancelled=cancelled)
         # The raw frame was decoded, but cancellation was observed before the
         # RGB24 conversion ran.
-        assert conversions == 0
+        assert session._converted_frame_count == 0
         assert session.decoded_frame_count == 1
         frame = _at(session, Time.zero())
     finally:
@@ -409,3 +398,151 @@ def test_decoded_frame_payload_matches_rgb24_dimensions() -> None:
     assert (frame.width, frame.height) == (160, 96)
     assert frame.line_size == 480
     assert len(frame.payload) >= frame.line_size * frame.height
+
+
+def test_same_source_sequential_lookahead_retains_one_forward_frame() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        selected = []
+        for index in range(12):
+            frame = _at(session, _time(Fraction(index, 25)))
+            selected.append(frame.presentation_time)
+            # Cursor plus at most one undecoded forward frame.
+            assert session.retained_raw_frame_count <= 2
+        seeks = session.seek_count
+    finally:
+        session.close()
+
+    assert selected == [
+        Time.seconds(Fraction(index, 25)) for index in range(12)
+    ]
+    # One initial seek; every later frame is reached by bounded forward decode.
+    assert seeks == 1
+
+
+def test_target_between_frames_keeps_lookahead_bounded() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        _at(session, Time.zero())
+        assert session.retained_raw_frame_count <= 2
+        _at(session, _time(Fraction(1, 50)))
+        assert session.retained_raw_frame_count <= 2
+        _at(session, _time(Fraction(1, 25)))
+        assert session.retained_raw_frame_count <= 2
+    finally:
+        session.close()
+
+
+def test_decode_past_last_frame_returns_last_with_bounded_retention() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        last = _at(session, _time(Fraction(49, 25)))
+        past = _at(session, Time.seconds(2))
+        retained = session.retained_raw_frame_count
+    finally:
+        session.close()
+
+    assert last.presentation_time == Time.seconds(Fraction(49, 25))
+    assert past.presentation_time == Time.seconds(Fraction(49, 25))
+    assert retained <= 2
+
+
+def test_native_module_is_importable() -> None:
+    import movix._native as native
+
+    assert hasattr(native, "NativeVideoSourceSession")
+    assert hasattr(native, "NativeMediaError")
+    assert hasattr(native, "NativeDecodeCancelled")
+
+
+def test_missing_native_module_is_a_typed_media_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media._native as loader
+
+    monkeypatch.setattr(loader, "_LOADED_MODULE", None)
+
+    def _fail(name: str, *args: object, **kwargs: object) -> object:
+        raise ImportError("no native module")
+
+    monkeypatch.setattr(loader, "import_module", _fail)
+
+    with pytest.raises(MediaError) as raised:
+        loader.load_native_module()
+
+    assert raised.value.code == "media_dependency_missing"
+
+    # The loader must recover once the module becomes importable again.
+    monkeypatch.undo()
+    assert loader.load_native_module() is not None
+
+
+def test_cancel_during_real_native_seek_keeps_exact_resume_pts() -> None:
+    """A cancel observed after a real native seek still resumes at exact PTS."""
+
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    checks = 0
+
+    def cancelled() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks >= 2
+
+    try:
+        with pytest.raises(PreviewVideoDecodeCancelled):
+            _at(session, _time(Fraction(1, 25)), cancelled=cancelled)
+        # The real FFmpeg seek/flush executed before cancellation was observed
+        # at the scan boundary; the session stays usable afterwards.
+        assert session.seek_count == 1
+        resumed = _at(session, _time(Fraction(1, 25)))
+    finally:
+        session.close()
+
+    assert resumed.presentation_time == Time.seconds(Fraction(1, 25))
+
+
+def test_cancel_at_real_native_scan_boundary_keeps_exact_resume_pts() -> None:
+    """A cancel during a forward native scan does not lose the cursor."""
+
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        assert _at(session, Time.zero()).presentation_time == Time.zero()
+        seeks = session.seek_count
+
+        checks = 0
+
+        def cancelled() -> bool:
+            nonlocal checks
+            checks += 1
+            return checks >= 2
+
+        with pytest.raises(PreviewVideoDecodeCancelled):
+            _at(session, _time(Fraction(1, 25)), cancelled=cancelled)
+        # Cancellation aborted the forward scan before another explicit seek,
+        # and the bounded cursor/lookahead retention is preserved.
+        assert session.seek_count == seeks
+        assert session.retained_raw_frame_count <= 2
+        resumed = _at(session, _time(Fraction(1, 25)))
+    finally:
+        session.close()
+
+    assert resumed.presentation_time == Time.seconds(Fraction(1, 25))
+
+
+def test_real_native_close_reclaims_retained_frames_and_is_idempotent() -> None:
+    """Real native close releases the decoder and rejects later decodes."""
+
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    assert _at(session, Time.zero()).presentation_time == Time.zero()
+    assert _at(session, _time(Fraction(1, 50))).presentation_time == Time.zero()
+    # Cursor at 0 plus the single bounded forward lookahead at 1/25.
+    assert session.retained_raw_frame_count == 2
+
+    session.close()
+    session.close()
+
+    assert session.closed is True
+    assert session._native is None
+    with pytest.raises(MediaError) as raised:
+        _at(session, Time.zero())
+    assert raised.value.code == "media_session_closed"

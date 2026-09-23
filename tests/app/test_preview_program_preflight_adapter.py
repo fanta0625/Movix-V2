@@ -9,7 +9,8 @@ from movix.app import (
     build_media_observation_batch_plan,
     evaluate_preview_program_preflight,
 )
-from movix.core import Time, TimeRange
+from movix.app._program_preview import _ProgramPreviewProjection
+from movix.core import CoreError, ErrorCode, Time, TimeRange
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
@@ -163,6 +164,44 @@ def test_non_consumable_media_state_is_typed_blocked_without_mutating_project(
 
 def test_preview_adapter_consumes_owner_deliveries_without_media_io() -> None:
     assert callable(evaluate_preview_program_preflight)
+
+
+def test_video_request_source_revision_comes_from_media_observation() -> None:
+    """The physical demand carries the observed revision, not Project revision."""
+
+    project, asset = project_with_video(
+        project_id="project-preview-revision",
+        expected_baseline=expected_media_baseline(),
+    )
+    result = _evaluate(project, observed(asset))
+    assert isinstance(result.result, ProgramPreflightReady)
+    assert result.program.correlation.project_revision == 0
+
+    projection = _ProgramPreviewProjection(
+        result.program,
+        source_revisions={asset.id: 17},
+    )
+    request = projection.resolve_video_request(Time.zero(), generation=1)
+
+    assert request is not None
+    assert request.source_revision == 17
+
+
+def test_video_request_without_media_revision_is_a_structured_failure() -> None:
+    """A video demand with no observed revision must not guess one."""
+
+    project, asset = project_with_video(
+        project_id="project-preview-revision-missing",
+        expected_baseline=expected_media_baseline(),
+    )
+    result = _evaluate(project, observed(asset))
+    assert isinstance(result.result, ProgramPreflightReady)
+
+    projection = _ProgramPreviewProjection(result.program)
+    with pytest.raises(CoreError) as raised:
+        projection.resolve_video_request(Time.zero(), generation=1)
+
+    assert raised.value.code is ErrorCode.INVALID_PROJECT
 
 
 @pytest.mark.parametrize("asset_count", (0, 1, 2), ids=("zero", "single", "multi"))

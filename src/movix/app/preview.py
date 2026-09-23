@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from fractions import Fraction
 
@@ -24,8 +25,16 @@ from ._program_preview import _ProgramPreviewProjection
 class PreviewCoordinator:
     """Coordinate exact Timeline preview state without performing media I/O."""
 
-    def __init__(self, *, program: ProgramEvaluationSuccess) -> None:
-        self._program_projection = _ProgramPreviewProjection(program)
+    def __init__(
+        self,
+        *,
+        program: ProgramEvaluationSuccess,
+        source_revisions: Mapping[str, int] | None = None,
+    ) -> None:
+        self._program_projection = _ProgramPreviewProjection(
+            program,
+            source_revisions=source_revisions,
+        )
         self._project_id = self._program_projection.project_id
         self._timeline_id = self._program_projection.timeline_id
         self._generation = 0

@@ -16,3 +16,15 @@ build/
 dist/
 
 save/
+
+# Native Program Preview build artifacts (built by tools/native/build_native.py).
+/src/movix/_native*.pyd
+/src/movix/_native*.so
+/src/movix/_native*.dylib
+/src/movix/avcodec-*.dll
+/src/movix/avdevice-*.dll
+/src/movix/avfilter-*.dll
+/src/movix/avformat-*.dll
+/src/movix/avutil-*.dll
+/src/movix/swresample-*.dll
+/src/movix/swscale-*.dll

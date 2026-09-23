@@ -1,10 +1,14 @@
-"""Persistent, strictly bound PyAV video decode sessions for Program Preview.
+"""Persistent, strictly bound native video decode sessions for Program Preview.
 
-The session keeps one container/stream open and decodes forward in PTS order
-for sequential Program demand.  Only generation discontinuity, a backward or
-far-forward target, or explicit invalidation executes a seek/flush.  It only
-knows the physical source, the saved video binding, and exact source-local
-time; it never resolves Timeline, Clip, Track, or Transition semantics.
+The physical decode owner is the local Rust session in ``movix._native``.  The
+Python type keeps the existing public boundary: one open bound video stream
+decoded through a bounded cursor, exact source-local presentation time, strict
+binding, generation discontinuity, and cooperative cancellation.  It never
+resolves Timeline, Clip, Track, or Transition semantics.
+
+The RGB24 frame that crosses this boundary is the current single CPU
+presentation path for the first production milestone; it is not registered as
+a long-term public engine interface.
 """
 
 from __future__ import annotations
@@ -13,17 +17,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from movix.core import ContainerStreamBinding, StreamKind, Time
 
-from ._pyav import _load_pyav, _open_input
+from ._native import load_native_module
 from .errors import _media_error
-from .playback_audio import select_bound_pyav_stream
 
-
-_VIDEO_FRAME_PIXEL_FORMAT = "rgb24"
-"""Raw interleaved pixel format the decoder hands to the presentation layer."""
 
 _DEFAULT_FORWARD_WINDOW = Time(1, 1)
 """Largest forward PTS gap decoded sequentially before an explicit seek."""
@@ -57,14 +58,6 @@ class PreviewVideoSource:
 
 
 @dataclass(frozen=True, slots=True)
-class _RawVideoFrame:
-    """A decoder-owned frame plus its exact source-local PTS, not yet converted."""
-
-    frame: Any
-    presentation_time: Fraction
-
-
-@dataclass(frozen=True, slots=True)
 class DecodedVideoFrame:
     """One raw RGB24 frame at an exact source-local presentation time."""
 
@@ -94,7 +87,7 @@ class DecodedVideoFrame:
 
 
 class PreviewVideoSession:
-    """One open bound video stream decoded through a bounded C++-style cursor.
+    """One open bound video stream decoded through a bounded native cursor.
 
     The session is not thread-safe: the owning worker serializes every call.
     """
@@ -102,31 +95,15 @@ class PreviewVideoSession:
     def __init__(
         self,
         *,
-        av: Any,
+        native: Any,
         source: PreviewVideoSource,
-        container: Any,
-        stream: Any,
-        time_base: Fraction,
-        start_timestamp: int,
-        forward_window: Time,
     ) -> None:
-        self._av = av
+        self._native = native
         self._source = source
-        self._container = container
-        self._stream = stream
-        self._time_base = time_base
-        self._start_timestamp = start_timestamp
-        self._forward_window = forward_window
+        self._repeat_key: tuple[Fraction, int] | None = None
+        self._repeat_frame: DecodedVideoFrame | None = None
         self._closed = False
-        self._decode_iter: Any | None = None
-        self._seek_count = 0
-        self._decoded_frame_count = 0
-        self._active_generation: int | None = None
-        self._last_target: Fraction | None = None
-        self._last_result: DecodedVideoFrame | None = None
-        self._cursor: _RawVideoFrame | None = None
-        self._cursor_decoded: DecodedVideoFrame | None = None
-        self._lookahead: _RawVideoFrame | None = None
+        self._snapshot: tuple[int, int, int, int] | None = None
 
     @property
     def source(self) -> PreviewVideoSource:
@@ -134,19 +111,46 @@ class PreviewVideoSession:
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        if self._closed:
+            return True
+        native = self._native
+        return native is None or bool(native.closed)
 
     @property
     def seek_count(self) -> int:
         """Explicit seek/flush operations executed by this session."""
 
-        return self._seek_count
+        if self._snapshot is not None:
+            return self._snapshot[0]
+        native = self._native
+        return 0 if native is None else int(native.seek_count)
 
     @property
     def decoded_frame_count(self) -> int:
         """Raw frames the decoder produced, including discarded lookahead."""
 
-        return self._decoded_frame_count
+        if self._snapshot is not None:
+            return self._snapshot[1]
+        native = self._native
+        return 0 if native is None else int(native.decoded_frame_count)
+
+    @property
+    def retained_raw_frame_count(self) -> int:
+        """Raw frames held for the cursor and at most one forward lookahead."""
+
+        if self._snapshot is not None:
+            return self._snapshot[2]
+        native = self._native
+        return 0 if native is None else int(native.retained_raw_frame_count)
+
+    @property
+    def _converted_frame_count(self) -> int:
+        """RGB24 conversions executed; a private observation for regression."""
+
+        if self._snapshot is not None:
+            return self._snapshot[3]
+        native = self._native
+        return 0 if native is None else int(native.converted_frame_count)
 
     def decode_at(
         self,
@@ -162,7 +166,8 @@ class PreviewVideoSession:
         performs an explicit seek/flush instead of continuing stale state.
         """
 
-        if self._closed:
+        native = self._native
+        if self._closed or native is None or bool(native.closed):
             raise _media_error(
                 "media_session_closed",
                 "Preview video session is closed",
@@ -181,166 +186,60 @@ class PreviewVideoSession:
                 "media_time_out_of_range",
                 f"Negative sample time is not supported: {target}",
             )
-        is_cancelled = cancelled or _never_cancelled
-        _check_cancelled(is_cancelled)
-
-        if generation != self._active_generation:
-            self._invalidate_sequence(generation)
-
-        if self._last_target == target and self._last_result is not None:
-            return self._last_result
-
-        if self._needs_seek(target):
-            self._seek(target)
-
-        selected = self._scan_to(target, is_cancelled)
-        if selected is None:
-            raise _media_error(
-                "media_frame_unavailable",
-                "No video frame is available at sample time "
-                f"{target}: {self._source.media_path}",
+        repeat_key = (target, generation)
+        if repeat_key == self._repeat_key and self._repeat_frame is not None:
+            # The native repeat-target cache returns the same selected frame
+            # without a seek or decode; keep one Python result object too.
+            if cancelled is not None and cancelled():
+                raise PreviewVideoDecodeCancelled()
+            return self._repeat_frame
+        module = _native_module()
+        try:
+            result = native.decode_at(
+                target.numerator,
+                target.denominator,
+                generation=generation,
+                cancelled=cancelled,
             )
-        self._last_target = target
-        self._last_result = selected
-        return selected
+        except module.NativeDecodeCancelled:
+            raise PreviewVideoDecodeCancelled() from None
+        except module.NativeMediaError as error:
+            code, message, index = _native_error_parts(error)
+            raise _media_error(
+                code,
+                message,
+                container_stream_index=index,
+            ) from None
+        frame = DecodedVideoFrame(
+            presentation_time=Time.seconds(
+                Fraction(result.presentation_num, result.presentation_den)
+            ),
+            width=result.width,
+            height=result.height,
+            line_size=result.line_size,
+            payload=result.payload,
+        )
+        self._repeat_key = repeat_key
+        self._repeat_frame = frame
+        return frame
 
     def close(self) -> None:
         if self._closed:
             return
+        native = self._native
         self._closed = True
-        self._decode_iter = None
-        self._last_result = None
-        self._cursor = None
-        self._cursor_decoded = None
-        self._lookahead = None
-        try:
-            self._container.close()
-        finally:
-            self._container = None
-
-    def _invalidate_sequence(self, generation: int) -> None:
-        """Drop cursor/lookahead/repeat cache for a discontinuous generation."""
-
-        self._active_generation = generation
-        self._last_target = None
-        self._last_result = None
-        self._cursor = None
-        self._cursor_decoded = None
-        self._lookahead = None
-
-    def _needs_seek(self, target: Fraction) -> bool:
-        if self._cursor is None:
-            return True
-        cursor_time = self._cursor.presentation_time
-        if target < cursor_time:
-            return True
-        return target - cursor_time > self._forward_window.to_fraction()
-
-    def _scan_to(
-        self,
-        target: Fraction,
-        is_cancelled: Callable[[], bool],
-    ) -> DecodedVideoFrame | None:
-        while True:
-            _check_cancelled(is_cancelled)
-            raw = self._take_raw()
-            if raw is None:
-                return self._decoded_cursor()
-            # Re-check after the blocking decode read and before selecting or
-            # converting the frame: a superseded request must not publish or
-            # spend RGB conversion on a stale frame.  The already-consumed raw
-            # frame is retained as lookahead so the decoder's forward progress
-            # is not lost; the next call resumes from it instead of wrongly
-            # returning an older cursor frame.
-            if is_cancelled():
-                self._lookahead = raw
-                raise PreviewVideoDecodeCancelled()
-            if raw.presentation_time >= target:
-                if raw.presentation_time == target or self._cursor is None:
-                    self._set_cursor(raw)
-                    _check_cancelled(is_cancelled)
-                    return self._decoded_cursor()
-                self._lookahead = raw
-                _check_cancelled(is_cancelled)
-                return self._decoded_cursor()
-            self._set_cursor(raw)
-
-    def _decoded_cursor(self) -> DecodedVideoFrame | None:
-        cursor = self._cursor
-        if cursor is None:
-            return None
-        if self._cursor_decoded is None:
-            self._cursor_decoded = _to_decoded_frame(
-                cursor.frame,
-                cursor.presentation_time,
-            )
-        return self._cursor_decoded
-
-    def _set_cursor(self, raw: _RawVideoFrame) -> None:
-        self._cursor = raw
-        self._cursor_decoded = None
-
-    def _take_raw(self) -> _RawVideoFrame | None:
-        if self._lookahead is not None:
-            raw = self._lookahead
-            self._lookahead = None
-            return raw
-        return self._read_raw_next()
-
-    def _read_raw_next(self) -> _RawVideoFrame | None:
-        if self._decode_iter is None:
-            self._decode_iter = iter(self._container.decode(self._stream))
-        while True:
-            try:
-                frame = next(self._decode_iter)
-            except StopIteration:
-                return None
-            except (OSError, self._av.error.FFmpegError) as error:
-                raise _media_error(
-                    "media_decode_failed",
-                    "Unable to decode media file "
-                    f"{self._source.media_path}: {error}",
-                ) from error
-            except Exception as error:  # decoder/library failures are media failures
-                raise _media_error(
-                    "media_decode_failed",
-                    "Unable to decode media file "
-                    f"{self._source.media_path}: {error}",
-                ) from error
-            self._decoded_frame_count += 1
-            presentation_time = _frame_source_time(
-                frame,
-                start_timestamp=self._start_timestamp,
-                time_base=self._time_base,
-            )
-            if presentation_time is None:
-                continue
-            return _RawVideoFrame(frame, presentation_time)
-
-    def _seek(self, target: Fraction) -> None:
-        seek_timestamp = self._start_timestamp + _floor_fraction(
-            target / self._time_base
+        if native is None:
+            return
+        self._snapshot = (
+            int(native.seek_count),
+            int(native.decoded_frame_count),
+            int(native.retained_raw_frame_count),
+            int(native.converted_frame_count),
         )
-        try:
-            self._container.seek(
-                seek_timestamp,
-                backward=True,
-                any_frame=False,
-                stream=self._stream,
-            )
-        except (OSError, self._av.error.FFmpegError) as error:
-            raise _media_error(
-                "media_seek_failed",
-                "Unable to seek media file "
-                f"{self._source.media_path}: {error}",
-            ) from error
-        self._seek_count += 1
-        self._decode_iter = None
-        self._last_target = None
-        self._last_result = None
-        self._cursor = None
-        self._cursor_decoded = None
-        self._lookahead = None
+        native.close()
+        # Release the unsendable native object on this (owner) thread so a
+        # foreign thread's GC never drops it.
+        self._native = None
 
 
 def open_preview_video_session(
@@ -348,7 +247,7 @@ def open_preview_video_session(
     *,
     forward_window: Time = _DEFAULT_FORWARD_WINDOW,
 ) -> PreviewVideoSession:
-    """Open one persistent, strictly bound video decode session."""
+    """Open one persistent, strictly bound native video decode session."""
 
     if not isinstance(source, PreviewVideoSource):
         raise TypeError("source must be a PreviewVideoSource")
@@ -365,94 +264,36 @@ def open_preview_video_session(
             "media_not_file",
             f"Media path is not a file: {media_path}",
         )
-    av = _load_pyav()
-    container = _open_input(av, media_path, error_code="media_open_failed")
+    module = load_native_module()
+    binding = source.binding
+    window = forward_window.to_fraction()
     try:
-        stream = select_bound_pyav_stream(container, source.binding)
-        time_base = _stream_time_base(stream, source.binding)
-        start_timestamp = getattr(stream, "start_time", None)
-        if isinstance(start_timestamp, bool) or not isinstance(
-            start_timestamp, int
-        ):
-            start_timestamp = 0
-        return PreviewVideoSession(
-            av=av,
-            source=source,
-            container=container,
-            stream=stream,
-            time_base=time_base,
-            start_timestamp=start_timestamp,
-            forward_window=forward_window,
+        native = module.NativeVideoSourceSession(
+            str(media_path),
+            binding.container_stream_index,
+            binding.kind.value,
+            binding.format_stream_id,
+            window.numerator,
+            window.denominator,
         )
-    except BaseException:
-        container.close()
-        raise
+    except module.NativeMediaError as error:
+        code, message, index = _native_error_parts(error)
+        raise _media_error(code, message, container_stream_index=index) from None
+    return PreviewVideoSession(native=native, source=source)
 
 
-def _frame_source_time(
-    frame: Any,
-    *,
-    start_timestamp: int,
-    time_base: Fraction,
-) -> Fraction | None:
-    pts = getattr(frame, "pts", None)
-    frame_time_base = getattr(frame, "time_base", None)
-    if pts is None or frame_time_base is None:
-        return None
-    return (
-        Fraction(pts) * Fraction(frame_time_base)
-        - Fraction(start_timestamp) * time_base
-    )
+def _native_module() -> ModuleType:
+    return load_native_module()
 
 
-def _to_decoded_frame(frame: Any, presentation_time: Fraction) -> DecodedVideoFrame:
-    try:
-        rgb = frame.reformat(format=_VIDEO_FRAME_PIXEL_FORMAT)
-    except Exception as error:
-        raise _media_error(
-            "media_image_conversion_failed",
-            f"Decoded video frame could not be converted: {error}",
-        ) from error
-    plane = rgb.planes[0]
-    return DecodedVideoFrame(
-        presentation_time=Time.seconds(presentation_time),
-        width=rgb.width,
-        height=rgb.height,
-        line_size=plane.line_size,
-        payload=bytes(plane),
-    )
-
-
-def _stream_time_base(stream: Any, binding: ContainerStreamBinding) -> Fraction:
-    value = getattr(stream, "time_base", None)
-    try:
-        result = Fraction(value)
-    except (TypeError, ValueError, ZeroDivisionError) as error:
-        raise _media_error(
-            "media_timing_unavailable",
-            "Bound video stream has no usable time base",
-            container_stream_index=binding.container_stream_index,
-        ) from error
-    if result <= 0:
-        raise _media_error(
-            "media_timing_unavailable",
-            "Bound video stream time base must be positive",
-            container_stream_index=binding.container_stream_index,
-        )
-    return result
-
-
-def _floor_fraction(value: Fraction) -> int:
-    return value.numerator // value.denominator
-
-
-def _check_cancelled(cancelled: Callable[[], bool]) -> None:
-    if cancelled():
-        raise PreviewVideoDecodeCancelled()
-
-
-def _never_cancelled() -> bool:
-    return False
+def _native_error_parts(error: BaseException) -> tuple[str, str, int | None]:
+    args = getattr(error, "args", ())
+    code = str(args[0]) if len(args) > 0 else "media_decode_failed"
+    message = str(args[1]) if len(args) > 1 else code
+    index = args[2] if len(args) > 2 else None
+    if isinstance(index, bool) or not isinstance(index, int):
+        index = None
+    return code, message, index
 
 
 __all__ = [

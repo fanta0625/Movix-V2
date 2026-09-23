@@ -41,6 +41,8 @@ class ScenarioStateCounters:
     end_position: Any = None
     final_status: str = ""
     final_visual: str = ""
+    peak_buffered_video_frames: int = 0
+    peak_prefetch_frames: int = 0
 
 
 class WorkspacePreviewHarness(AbstractContextManager):
@@ -200,6 +202,16 @@ class WorkspacePreviewHarness(AbstractContextManager):
         counters.end_position = state.position
         counters.final_status = status
         counters.final_visual = visual
+        coordinator = self.coordinator
+        if coordinator is not None:
+            buffered = len(getattr(coordinator, "_video_frames", ()))
+            if buffered > counters.peak_buffered_video_frames:
+                counters.peak_buffered_video_frames = buffered
+        decoder = getattr(self._preview_runtime, "_video_decoder", None)
+        if decoder is not None:
+            retained = getattr(decoder, "retained_prefetch_frames", 0)
+            if retained > counters.peak_prefetch_frames:
+                counters.peak_prefetch_frames = retained
         if (
             self._play_start_pending
             and visual == "frame"

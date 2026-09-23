@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from fractions import Fraction
 
 from movix.core import (
@@ -33,7 +34,12 @@ from .preview_audio import (
 class _ProgramPreviewProjection:
     """Resolve decoder work solely from one admitted FULL Program value."""
 
-    def __init__(self, program: ProgramEvaluationSuccess) -> None:
+    def __init__(
+        self,
+        program: ProgramEvaluationSuccess,
+        *,
+        source_revisions: Mapping[str, int] | None = None,
+    ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
         if not isinstance(program.semantics, ProgramFullSemantics):
@@ -44,6 +50,7 @@ class _ProgramPreviewProjection:
             dependency.source: dependency
             for dependency in program.source_dependencies
         }
+        self._source_revisions = _canonical_source_revisions(source_revisions)
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -119,8 +126,42 @@ class _ProgramPreviewProjection:
             source_frame=source_frame,
             binding=dependency.binding,
             display_transform=dependency.display_transform,
-            source_revision=self._program.correlation.project_revision,
+            source_revision=self._source_revision(video.source.asset_id),
         )
+
+    def resolve_video_lookahead(
+        self,
+        current: PreviewRequest,
+        *,
+        generation: int,
+    ) -> PreviewRequest | None:
+        """Resolve at most one same-source future frame from canonical Program.
+
+        The lookahead is the next edit-frame Program demand.  It is returned
+        only when it belongs to the same physical source (clip, asset, stream,
+        media target, binding and source revision) as the current demand, so a
+        hard cut, gap, EOS or unsupported neighbour never becomes a decoder
+        guess.  A neighbour that cannot be resolved as an ordinary Program
+        demand is simply not prefetched.
+        """
+
+        if not isinstance(current, PreviewRequest):
+            raise TypeError("current must be a PreviewRequest")
+        next_time = current.timeline_time + self.edit_rate.frame_duration
+        if next_time >= self.duration:
+            return None
+        try:
+            candidate = self.resolve_video_request(
+                next_time,
+                generation=generation,
+            )
+        except CoreError:
+            return None
+        if candidate is None or candidate == current:
+            return None
+        if not _same_video_source(current, candidate):
+            return None
+        return candidate
 
     def resolve_audio_at(self, at: Time) -> PreviewAudioResolution:
         segment = self._segment_at(at)
@@ -223,6 +264,25 @@ class _ProgramPreviewProjection:
                 entity_id=getattr(source, "asset_id", None),
             ) from error
 
+    def _source_revision(self, asset_id: str) -> int:
+        """Return the observed per-asset media revision for one video source.
+
+        The revision comes from the media observation chain, never from the
+        Project revision: a physical path, binding, or observed media identity
+        change must rebuild the decoder session while an unrelated edit must
+        not silently reuse a stale one.  A video demand without an observation
+        revision is a structured Project-context failure, not a guess.
+        """
+
+        try:
+            return self._source_revisions[asset_id]
+        except KeyError:
+            raise CoreError(
+                ErrorCode.INVALID_PROJECT,
+                "Preview Program video dependency has no media observation revision",
+                entity_id=asset_id,
+            ) from None
+
 
 def _resolve_video_sample(
     source_time: Time,
@@ -265,8 +325,49 @@ def _resolve_video_sample(
     return Time.frames(source_frame, frame_rate), source_frame
 
 
+def _same_video_source(
+    current: PreviewRequest,
+    candidate: PreviewRequest,
+) -> bool:
+    """True when two Program demands address the same physical video source."""
+
+    return (
+        current.clip_id == candidate.clip_id
+        and current.asset_id == candidate.asset_id
+        and current.stream_id == candidate.stream_id
+        and current.media_target == candidate.media_target
+        and current.binding == candidate.binding
+        and current.source_revision == candidate.source_revision
+    )
+
+
 def _rate_fraction(frame_rate: FrameRate) -> Fraction:
     return Fraction(frame_rate.numerator, frame_rate.denominator)
+
+
+def _canonical_source_revisions(
+    value: Mapping[str, int] | None,
+) -> dict[str, int]:
+    """Freeze asset-id to media observation revision as a plain dict."""
+
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise TypeError("source_revisions must be a mapping or None")
+    revisions: dict[str, int] = {}
+    for asset_id, revision in value.items():
+        if not isinstance(asset_id, str) or not asset_id:
+            raise TypeError("source_revisions keys must be non-empty asset ids")
+        if (
+            isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or revision < 0
+        ):
+            raise ValueError(
+                "source_revisions values must be non-bool non-negative integers"
+            )
+        revisions[asset_id] = revision
+    return revisions
 
 
 __all__: list[str] = []

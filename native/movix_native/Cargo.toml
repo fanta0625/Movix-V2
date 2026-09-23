@@ -1,0 +1,25 @@
+[package]
+name = "movix-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Local Rust execution boundary for Movix Program Preview video decode."
+license = "LGPL-2.1-or-later"
+
+[lib]
+name = "movix_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.29", features = ["abi3-py311"] }
+ffmpeg-next = { version = "8.1", default-features = false, features = [
+    "codec",
+    "format",
+    "software-scaling",
+] }
+
+[features]
+default = []
+# Enabled by the production build so the cdylib does not link libpython; the
+# test build omits it so `cargo test` can link the interpreter.
+extension-module = ["pyo3/extension-module"]

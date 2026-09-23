@@ -383,6 +383,8 @@ class FakeVideoDecoder:
     def __init__(self) -> None:
         self._requests: list[PreviewRequest] = []
         self._pending: PreviewRequest | None = None
+        self._prefetched: list[PreviewRequest] = []
+        self._pending_prefetch: PreviewRequest | None = None
         self._cancelled: list[PreviewRequest] = []
         self._failure: PlaybackPortFailure | None = None
         self._closed = False
@@ -394,6 +396,14 @@ class FakeVideoDecoder:
     @property
     def pending_request(self) -> PreviewRequest | None:
         return self._pending
+
+    @property
+    def prefetched_requests(self) -> tuple[PreviewRequest, ...]:
+        return tuple(self._prefetched)
+
+    @property
+    def pending_prefetch(self) -> PreviewRequest | None:
+        return self._pending_prefetch
 
     @property
     def cancelled_requests(self) -> tuple[PreviewRequest, ...]:
@@ -420,6 +430,14 @@ class FakeVideoDecoder:
             self._cancelled.append(self._pending)
         self._pending = request
         self._requests.append(request)
+
+    def prefetch(self, request: PreviewRequest) -> None:
+        self._ensure_open()
+        # Bounded to one future demand: a newer lookahead replaces the old one.
+        if self._pending_prefetch is not None:
+            self._cancelled.append(self._pending_prefetch)
+        self._pending_prefetch = request
+        self._prefetched.append(request)
 
     def complete_next(self, *, label: str = "fake video frame") -> AVPreviewFrame:
         self._ensure_open()
@@ -452,6 +470,12 @@ class FakeVideoDecoder:
         if self._pending is not None and self._pending.generation == generation:
             self._cancelled.append(self._pending)
             self._pending = None
+        if (
+            self._pending_prefetch is not None
+            and self._pending_prefetch.generation == generation
+        ):
+            self._cancelled.append(self._pending_prefetch)
+            self._pending_prefetch = None
 
     def close(self) -> None:
         if self._closed:
@@ -460,6 +484,9 @@ class FakeVideoDecoder:
         if self._pending is not None:
             self._cancelled.append(self._pending)
             self._pending = None
+        if self._pending_prefetch is not None:
+            self._cancelled.append(self._pending_prefetch)
+            self._pending_prefetch = None
 
     def _ensure_open(self) -> None:
         if self._closed:

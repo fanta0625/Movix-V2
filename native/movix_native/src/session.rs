@@ -1,0 +1,719 @@
+//! Persistent, strictly bound FFmpeg video decode sessions for Program Preview.
+//!
+//! The session keeps one container/stream/decoder open and decodes forward in
+//! PTS order for sequential Program demand.  Only generation discontinuity, a
+//! backward or far-forward target, or explicit invalidation executes a
+//! seek/flush.  It only knows the physical source, the saved video binding, and
+//! exact source-local time; it never resolves Timeline, Clip, Track, or
+//! Transition semantics.
+//!
+//! This module is deliberately independent of PyO3 except for releasing the
+//! GIL around blocking demux reads; the frame-selection decision is a pure
+//! function so it can be unit tested without a decoder.
+
+use std::cmp::Ordering;
+use std::ffi::c_int;
+use std::path::Path;
+use std::sync::Once;
+
+use ffmpeg_next as ffmpeg;
+use ffmpeg::ffi;
+use pyo3::Python;
+
+use crate::rational::Rational;
+
+const AVSEEK_FLAG_BACKWARD: c_int = 1;
+
+static FFMPEG_INIT: Once = Once::new();
+
+fn ensure_ffmpeg_initialized() -> Result<(), DecodeError> {
+    let mut result = Ok(());
+    FFMPEG_INIT.call_once(|| {
+        result = ffmpeg::init().map_err(|error| DecodeError::OpenFailed {
+            detail: error.to_string(),
+        });
+    });
+    result
+}
+
+/// A structured failure at the media boundary.
+///
+/// The Python binding maps [`DecodeError::code`] onto the existing
+/// `movix.media.MediaError` closed set; cancellation is a distinct variant
+/// because it is not a media failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodeError {
+    Cancelled,
+    BindingIndexMissing { index: usize },
+    BindingKindMismatch { index: usize },
+    BindingIdMismatch { index: usize },
+    TimeOutOfRange { detail: String },
+    FrameUnavailable { detail: String },
+    SeekFailed { detail: String },
+    DecodeFailed { detail: String },
+    ImageConversionFailed { detail: String },
+    SessionClosed,
+    TimingUnavailable { index: usize },
+    OpenFailed { detail: String },
+    FileMissing { path: String },
+    NotFile { path: String },
+}
+
+impl DecodeError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            DecodeError::Cancelled => "media_decode_cancelled",
+            DecodeError::BindingIndexMissing { .. } => "media_binding_index_missing",
+            DecodeError::BindingKindMismatch { .. } => "media_binding_kind_mismatch",
+            DecodeError::BindingIdMismatch { .. } => "media_binding_id_mismatch",
+            DecodeError::TimeOutOfRange { .. } => "media_time_out_of_range",
+            DecodeError::FrameUnavailable { .. } => "media_frame_unavailable",
+            DecodeError::SeekFailed { .. } => "media_seek_failed",
+            DecodeError::DecodeFailed { .. } => "media_decode_failed",
+            DecodeError::ImageConversionFailed { .. } => "media_image_conversion_failed",
+            DecodeError::SessionClosed => "media_session_closed",
+            DecodeError::TimingUnavailable { .. } => "media_timing_unavailable",
+            DecodeError::OpenFailed { .. } => "media_open_failed",
+            DecodeError::FileMissing { .. } => "media_file_missing",
+            DecodeError::NotFile { .. } => "media_not_file",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            DecodeError::Cancelled => "Preview video decode was cancelled".to_string(),
+            DecodeError::BindingIndexMissing { index } => format!(
+                "Bound global container stream index is absent: {index}"
+            ),
+            DecodeError::BindingKindMismatch { index } => format!(
+                "Physical stream kind does not match the saved video binding: {index}"
+            ),
+            DecodeError::BindingIdMismatch { index } => format!(
+                "Physical format-specific stream ID does not match the saved binding: {index}"
+            ),
+            DecodeError::TimeOutOfRange { detail } => detail.clone(),
+            DecodeError::FrameUnavailable { detail } => detail.clone(),
+            DecodeError::SeekFailed { detail } => detail.clone(),
+            DecodeError::DecodeFailed { detail } => detail.clone(),
+            DecodeError::ImageConversionFailed { detail } => detail.clone(),
+            DecodeError::SessionClosed => "Preview video session is closed".to_string(),
+            DecodeError::TimingUnavailable { index } => format!(
+                "Bound video stream has no usable time base: {index}"
+            ),
+            DecodeError::OpenFailed { detail } => detail.clone(),
+            DecodeError::FileMissing { path } => format!("Media file does not exist: {path}"),
+            DecodeError::NotFile { path } => format!("Media path is not a file: {path}"),
+        }
+    }
+
+    pub fn container_stream_index(&self) -> Option<i64> {
+        match self {
+            DecodeError::BindingIndexMissing { index }
+            | DecodeError::BindingKindMismatch { index }
+            | DecodeError::BindingIdMismatch { index }
+            | DecodeError::TimingUnavailable { index } => Some(*index as i64),
+            _ => None,
+        }
+    }
+}
+
+/// One decoded RGB24 frame at an exact source-local presentation time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedFrame {
+    pub presentation: Rational,
+    pub width: u32,
+    pub height: u32,
+    pub line_size: usize,
+    pub payload: Vec<u8>,
+}
+
+struct RawFrame {
+    frame: ffmpeg::frame::Video,
+    presentation: Rational,
+}
+
+struct Core {
+    input: ffmpeg::format::context::Input,
+    decoder: ffmpeg::codec::decoder::Video,
+}
+
+/// The decision taken for one decoded raw frame against the demand target.
+///
+/// This mirrors the committed Python oracle exactly: select the largest
+/// `PTS <= t`; when `t` equals a frame PTS select that frame; when `t` is
+/// before the first frame select the first `PTS >= t`; when decoding ends
+/// without a satisfying frame select the last `PTS <= t`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RawAction {
+    EndOfStream,
+    Advance,
+    Select,
+    Lookahead,
+}
+
+pub fn classify(
+    raw: Option<&Rational>,
+    target: &Rational,
+    cursor: Option<&Rational>,
+) -> RawAction {
+    match raw {
+        None => RawAction::EndOfStream,
+        Some(pts) => {
+            let ordering = pts.cmp_to(target);
+            if ordering == Ordering::Less {
+                RawAction::Advance
+            } else if ordering == Ordering::Equal || cursor.is_none() {
+                RawAction::Select
+            } else {
+                RawAction::Lookahead
+            }
+        }
+    }
+}
+
+/// One open bound video stream decoded through a bounded cursor.
+///
+/// The session is not thread-safe: the owning worker serializes every call.
+/// The struct is only ever driven from the single worker thread that created
+/// it, so `Send` is asserted to let the binding release the GIL while it
+/// blocks on `av_read_frame`.
+pub struct VideoSourceSession {
+    core: Option<Core>,
+    stream_index: usize,
+    time_base: Rational,
+    start_timestamp: i64,
+    forward_window: Rational,
+    packet: *mut ffi::AVPacket,
+    eof_sent: bool,
+    closed: bool,
+    seek_count: i64,
+    decoded_frame_count: i64,
+    converted_frame_count: i64,
+    active_generation: Option<i64>,
+    last_target: Option<Rational>,
+    last_result: Option<DecodedFrame>,
+    cursor: Option<RawFrame>,
+    cursor_decoded: Option<DecodedFrame>,
+    lookahead: Option<RawFrame>,
+    scaler: Option<ffmpeg::software::scaling::Context>,
+    scaler_key: Option<(ffmpeg::format::Pixel, u32, u32)>,
+}
+
+unsafe impl Send for VideoSourceSession {}
+
+impl VideoSourceSession {
+    pub fn open(
+        media_path: &str,
+        container_stream_index: i64,
+        kind: &str,
+        format_stream_id: Option<i64>,
+        forward_window: Rational,
+    ) -> Result<Self, DecodeError> {
+        ensure_ffmpeg_initialized()?;
+        let path = Path::new(media_path);
+        if !path.exists() {
+            return Err(DecodeError::FileMissing {
+                path: media_path.to_string(),
+            });
+        }
+        if !path.is_file() {
+            return Err(DecodeError::NotFile {
+                path: media_path.to_string(),
+            });
+        }
+        if kind != "video" {
+            return Err(DecodeError::BindingKindMismatch {
+                index: container_stream_index.max(0) as usize,
+            });
+        }
+        if forward_window.num <= 0 {
+            return Err(DecodeError::TimeOutOfRange {
+                detail: "forward window must be positive".to_string(),
+            });
+        }
+        let index = container_stream_index;
+        let input = ffmpeg::format::input(path).map_err(|error| DecodeError::OpenFailed {
+            detail: format!("Unable to open media file {media_path}: {error}"),
+        })?;
+        let stream = input
+            .streams()
+            .find(|candidate| candidate.index() as i64 == index)
+            .ok_or(DecodeError::BindingIndexMissing {
+                index: index.max(0) as usize,
+            })?;
+        if stream.parameters().medium() != ffmpeg::media::Type::Video {
+            return Err(DecodeError::BindingKindMismatch {
+                index: index.max(0) as usize,
+            });
+        }
+        if let Some(expected) = format_stream_id {
+            if stream.id() as i64 != expected {
+                return Err(DecodeError::BindingIdMismatch {
+                    index: index.max(0) as usize,
+                });
+            }
+        }
+        let raw_time_base = stream.time_base();
+        let time_base = Rational::from_i32s(raw_time_base.numerator(), raw_time_base.denominator());
+        if !time_base.is_positive() {
+            return Err(DecodeError::TimingUnavailable {
+                index: index.max(0) as usize,
+            });
+        }
+        let start_timestamp = stream.start_time();
+        let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+            .map_err(|error| DecodeError::OpenFailed {
+                detail: format!("Unable to open video decoder for {media_path}: {error}"),
+            })?
+            .decoder()
+            .video()
+            .map_err(|error| DecodeError::OpenFailed {
+                detail: format!("Unable to open video decoder for {media_path}: {error}"),
+            })?;
+        let packet = unsafe { ffi::av_packet_alloc() };
+        if packet.is_null() {
+            return Err(DecodeError::OpenFailed {
+                detail: "Unable to allocate a demux packet".to_string(),
+            });
+        }
+        Ok(VideoSourceSession {
+            core: Some(Core { input, decoder }),
+            stream_index: index.max(0) as usize,
+            time_base,
+            start_timestamp,
+            forward_window,
+            packet,
+            eof_sent: false,
+            closed: false,
+            seek_count: 0,
+            decoded_frame_count: 0,
+            converted_frame_count: 0,
+            active_generation: None,
+            last_target: None,
+            last_result: None,
+            cursor: None,
+            cursor_decoded: None,
+            lookahead: None,
+            scaler: None,
+            scaler_key: None,
+        })
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
+    pub fn seek_count(&self) -> i64 {
+        self.seek_count
+    }
+
+    pub fn decoded_frame_count(&self) -> i64 {
+        self.decoded_frame_count
+    }
+
+    pub fn converted_frame_count(&self) -> i64 {
+        self.converted_frame_count
+    }
+
+    pub fn retained_raw_frame_count(&self) -> i64 {
+        (if self.cursor.is_some() { 1 } else { 0 }) + (if self.lookahead.is_some() { 1 } else { 0 })
+    }
+
+    pub fn close(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        self.core = None;
+        self.cursor = None;
+        self.cursor_decoded = None;
+        self.lookahead = None;
+        self.last_result = None;
+        self.scaler = None;
+        self.scaler_key = None;
+        if !self.packet.is_null() {
+            unsafe { ffi::av_packet_free(&mut self.packet) };
+            self.packet = std::ptr::null_mut();
+        }
+    }
+
+    pub fn decode_at(
+        &mut self,
+        py: Python<'_>,
+        target: Rational,
+        generation: i64,
+        cancelled: &mut dyn FnMut(Python<'_>) -> bool,
+    ) -> Result<DecodedFrame, DecodeError> {
+        if self.closed || self.core.is_none() {
+            return Err(DecodeError::SessionClosed);
+        }
+        if target.num < 0 {
+            return Err(DecodeError::TimeOutOfRange {
+                detail: format!(
+                    "Negative sample time is not supported: {}/{}",
+                    target.num, target.den
+                ),
+            });
+        }
+        if cancelled(py) {
+            return Err(DecodeError::Cancelled);
+        }
+        if self.active_generation != Some(generation) {
+            self.invalidate(generation);
+        }
+        if self.last_target == Some(target) {
+            if let Some(result) = &self.last_result {
+                return Ok(result.clone());
+            }
+        }
+        if self.needs_seek(&target) {
+            self.seek(py, &target)?;
+        }
+        let selected = self.scan_to(py, &target, cancelled)?;
+        match selected {
+            Some(frame) => {
+                self.last_target = Some(target);
+                self.last_result = Some(frame.clone());
+                Ok(frame)
+            }
+            None => Err(DecodeError::FrameUnavailable {
+                detail: format!(
+                    "No video frame is available at sample time {}/{}",
+                    target.num, target.den
+                ),
+            }),
+        }
+    }
+
+    fn invalidate(&mut self, generation: i64) {
+        self.active_generation = Some(generation);
+        self.last_target = None;
+        self.last_result = None;
+        self.cursor = None;
+        self.cursor_decoded = None;
+        self.lookahead = None;
+    }
+
+    fn needs_seek(&self, target: &Rational) -> bool {
+        match &self.cursor {
+            None => true,
+            Some(cursor) => {
+                if target.cmp_to(&cursor.presentation) == Ordering::Less {
+                    true
+                } else {
+                    target
+                        .sub(&cursor.presentation)
+                        .cmp_to(&self.forward_window)
+                        == Ordering::Greater
+                }
+            }
+        }
+    }
+
+    fn scan_to(
+        &mut self,
+        py: Python<'_>,
+        target: &Rational,
+        cancelled: &mut dyn FnMut(Python<'_>) -> bool,
+    ) -> Result<Option<DecodedFrame>, DecodeError> {
+        loop {
+            if cancelled(py) {
+                return Err(DecodeError::Cancelled);
+            }
+            let raw = self.take_raw(py)?;
+            if raw.is_none() {
+                return self.decoded_cursor();
+            }
+            if cancelled(py) {
+                self.lookahead = raw;
+                return Err(DecodeError::Cancelled);
+            }
+            let action = classify(
+                raw.as_ref().map(|value| &value.presentation),
+                target,
+                self.cursor.as_ref().map(|value| &value.presentation),
+            );
+            match action {
+                RawAction::EndOfStream => return self.decoded_cursor(),
+                RawAction::Advance => {
+                    if let Some(value) = raw {
+                        self.set_cursor(value);
+                    }
+                }
+                RawAction::Select => {
+                    if let Some(value) = raw {
+                        self.set_cursor(value);
+                    }
+                    if cancelled(py) {
+                        return Err(DecodeError::Cancelled);
+                    }
+                    return self.decoded_cursor();
+                }
+                RawAction::Lookahead => {
+                    self.lookahead = raw;
+                    if cancelled(py) {
+                        return Err(DecodeError::Cancelled);
+                    }
+                    return self.decoded_cursor();
+                }
+            }
+        }
+    }
+
+    fn decoded_cursor(&mut self) -> Result<Option<DecodedFrame>, DecodeError> {
+        if self.cursor.is_none() {
+            return Ok(None);
+        }
+        if self.cursor_decoded.is_none() {
+            let raw = self.cursor.take().expect("cursor checked above");
+            let result = self.convert(&raw.frame, raw.presentation);
+            self.cursor = Some(raw);
+            self.cursor_decoded = Some(result?);
+        }
+        Ok(self.cursor_decoded.clone())
+    }
+
+    fn set_cursor(&mut self, raw: RawFrame) {
+        self.cursor = Some(raw);
+        self.cursor_decoded = None;
+    }
+
+    fn take_raw(&mut self, py: Python<'_>) -> Result<Option<RawFrame>, DecodeError> {
+        if let Some(raw) = self.lookahead.take() {
+            return Ok(Some(raw));
+        }
+        self.read_next_raw(py)
+    }
+
+    fn read_next_raw(&mut self, py: Python<'_>) -> Result<Option<RawFrame>, DecodeError> {
+        loop {
+            let mut frame = ffmpeg::frame::Video::empty();
+            let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
+            let ret = unsafe {
+                ffi::avcodec_receive_frame(core.decoder.as_mut_ptr(), frame.as_mut_ptr())
+            };
+            if ret == 0 {
+                self.decoded_frame_count += 1;
+                let pts = frame.pts();
+                if let Some(pts) = pts {
+                    let relative = pts.checked_sub(self.start_timestamp).ok_or_else(|| {
+                        DecodeError::TimingUnavailable {
+                            index: self.stream_index,
+                        }
+                    })?;
+                    let presentation = Rational::from_i128(
+                        relative as i128 * self.time_base.num as i128,
+                        self.time_base.den as i128,
+                    );
+                    return Ok(Some(RawFrame { frame, presentation }));
+                }
+                continue;
+            }
+            if ret == ffi::AVERROR(ffi::EAGAIN) {
+                // Need more packets.
+            } else if ret == ffi::AVERROR_EOF {
+                return Ok(None);
+            } else {
+                return Err(DecodeError::DecodeFailed {
+                    detail: format!(
+                        "Unable to decode media file: {}",
+                        ffmpeg::Error::from(ret)
+                    ),
+                });
+            }
+            if self.eof_sent {
+                return Ok(None);
+            }
+            unsafe { ffi::av_packet_unref(self.packet) };
+            let context = self
+                .core
+                .as_ref()
+                .map(|core| unsafe { core.input.as_ptr() as usize })
+                .ok_or(DecodeError::SessionClosed)?;
+            let packet = self.packet as usize;
+            let read = py.detach(move || unsafe {
+                ffi::av_read_frame(context as *mut _, packet as *mut _)
+            });
+            if read == ffi::AVERROR_EOF {
+                let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
+                let sent =
+                    unsafe { ffi::avcodec_send_packet(core.decoder.as_mut_ptr(), std::ptr::null()) };
+                if sent < 0 && sent != ffi::AVERROR(ffi::EAGAIN) {
+                    return Err(DecodeError::DecodeFailed {
+                        detail: format!(
+                            "Unable to flush media file: {}",
+                            ffmpeg::Error::from(sent)
+                        ),
+                    });
+                }
+                self.eof_sent = true;
+                continue;
+            }
+            if read < 0 {
+                return Err(DecodeError::DecodeFailed {
+                    detail: format!(
+                        "Unable to read media file: {}",
+                        ffmpeg::Error::from(read)
+                    ),
+                });
+            }
+            let packet_stream = unsafe { (*self.packet).stream_index };
+            if packet_stream < 0 || packet_stream as usize != self.stream_index {
+                continue;
+            }
+            let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
+            let sent = unsafe { ffi::avcodec_send_packet(core.decoder.as_mut_ptr(), self.packet) };
+            if sent < 0 && sent != ffi::AVERROR(ffi::EAGAIN) {
+                return Err(DecodeError::DecodeFailed {
+                    detail: format!(
+                        "Unable to decode media file: {}",
+                        ffmpeg::Error::from(sent)
+                    ),
+                });
+            }
+        }
+    }
+
+    fn seek(&mut self, py: Python<'_>, target: &Rational) -> Result<(), DecodeError> {
+        let ticks = self
+            .start_timestamp
+            .checked_add(target.div_floor(&self.time_base))
+            .ok_or_else(|| DecodeError::SeekFailed {
+                detail: "Seek timestamp overflowed".to_string(),
+            })?;
+        let context = self
+            .core
+            .as_ref()
+            .map(|core| unsafe { core.input.as_ptr() as usize })
+            .ok_or(DecodeError::SessionClosed)?;
+        let stream_index = self.stream_index as i32;
+        let result = py.detach(move || unsafe {
+            ffi::av_seek_frame(
+                context as *mut _,
+                stream_index,
+                ticks,
+                AVSEEK_FLAG_BACKWARD,
+            )
+        });
+        if result < 0 {
+            return Err(DecodeError::SeekFailed {
+                detail: format!("Unable to seek media file: {}", ffmpeg::Error::from(result)),
+            });
+        }
+        self.seek_count += 1;
+        self.eof_sent = false;
+        self.last_target = None;
+        self.last_result = None;
+        self.cursor = None;
+        self.cursor_decoded = None;
+        self.lookahead = None;
+        let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
+        unsafe { ffi::avcodec_flush_buffers(core.decoder.as_mut_ptr()) };
+        Ok(())
+    }
+
+    fn convert(
+        &mut self,
+        frame: &ffmpeg::frame::Video,
+        presentation: Rational,
+    ) -> Result<DecodedFrame, DecodeError> {
+        let format = frame.format();
+        let width = frame.width();
+        let height = frame.height();
+        if self.scaler_key != Some((format, width, height)) {
+            self.scaler = Some(
+                ffmpeg::software::scaling::Context::get(
+                    format,
+                    width,
+                    height,
+                    ffmpeg::format::Pixel::RGB24,
+                    width,
+                    height,
+                    ffmpeg::software::scaling::Flags::BILINEAR,
+                )
+                .map_err(|error| DecodeError::ImageConversionFailed {
+                    detail: format!("Unable to create a video scaler: {error}"),
+                })?,
+            );
+            self.scaler_key = Some((format, width, height));
+        }
+        let mut rgb = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::RGB24, width, height);
+        let scaler = self.scaler.as_mut().ok_or_else(|| {
+            DecodeError::ImageConversionFailed {
+                detail: "Video scaler is unavailable".to_string(),
+            }
+        })?;
+        scaler
+            .run(frame, &mut rgb)
+            .map_err(|error| DecodeError::ImageConversionFailed {
+                detail: format!("Decoded video frame could not be converted: {error}"),
+            })?;
+        self.converted_frame_count += 1;
+        let line_size = rgb.stride(0);
+        let payload = rgb.data(0).to_vec();
+        Ok(DecodedFrame {
+            presentation,
+            width,
+            height,
+            line_size,
+            payload,
+        })
+    }
+}
+
+impl Drop for VideoSourceSession {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(num: i64, den: i64) -> Rational {
+        Rational::new(num, den)
+    }
+
+    #[test]
+    fn exact_pts_rule_selects_largest_le_target() {
+        let target = r(1, 2);
+        assert_eq!(
+            classify(Some(&r(1, 3)), &target, Some(&r(0, 1))),
+            RawAction::Advance
+        );
+        assert_eq!(
+            classify(Some(&r(1, 2)), &target, Some(&r(0, 1))),
+            RawAction::Select
+        );
+        assert_eq!(
+            classify(Some(&r(2, 3)), &target, Some(&r(1, 2))),
+            RawAction::Lookahead
+        );
+        assert_eq!(classify(None, &target, Some(&r(1, 2))), RawAction::EndOfStream);
+    }
+
+    #[test]
+    fn target_before_first_frame_selects_first_frame() {
+        let target = r(0, 1);
+        assert_eq!(classify(Some(&r(1, 10)), &target, None), RawAction::Select);
+    }
+
+    #[test]
+    fn target_exactly_on_frame_selects_that_frame_even_with_cursor() {
+        let target = r(1, 10);
+        assert_eq!(
+            classify(Some(&r(1, 10)), &target, Some(&r(0, 1))),
+            RawAction::Select
+        );
+    }
+
+    #[test]
+    fn decode_end_returns_last_le_target() {
+        let target = r(2, 1);
+        assert_eq!(
+            classify(None, &target, Some(&r(19, 10))),
+            RawAction::EndOfStream
+        );
+    }
+}

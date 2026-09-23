@@ -908,7 +908,13 @@ def test_preview_position_preserved_during_refresh_and_clamped_on_shorten(
         preview._seek(_seconds(3))
         assert preview.observe_preview().video_time == _seconds(3)
         # Call _start_stack to rebuild stack upon new admission
-        preview._start_stack(current_program)
+        preview._start_stack(
+            current_program,
+            {
+                dependency.source.asset_id: 1
+                for dependency in current_program.source_dependencies
+            },
+        )
         assert preview._coordinator is not None
         # Must retain 3s after rebuild, NOT reset to 0s!
         assert preview.observe_preview().video_time == _seconds(3)
