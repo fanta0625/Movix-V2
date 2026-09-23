@@ -18,8 +18,6 @@ try:
         PyAVVideoDecoderAdapter,
         QtAVPreviewFrame,
         QtPreviewFrame,
-        RealMediaAdapter,
-        decode_preview_frame,
     )
     from .product_shell import WorkspaceWindow
 except ModuleNotFoundError as error:
@@ -42,8 +40,6 @@ __all__ = [
     "QtAudioFormatSelection",
     "ReferencePreviewPanel",
     "QtPreviewFrame",
-    "RealMediaAdapter",
-    "decode_preview_frame",
     "TrimClipEndIntent",
     "TrimClipStartIntent",
     "WorkspaceWindow",

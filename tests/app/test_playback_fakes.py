@@ -198,4 +198,5 @@ def _video_request(*, generation: int, timeline_time: Time) -> PreviewRequest:
         source_frame=None,
         binding=ContainerStreamBinding(0, StreamKind.VIDEO, 10),
         display_transform=VideoDisplayTransform(),
+        source_revision=0,
     )

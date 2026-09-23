@@ -1,0 +1,411 @@
+"""Domain contract tests for the persistent Preview video decode session."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+from movix.core import (
+    ContainerStreamBinding,
+    StreamKind,
+    Time,
+)
+from movix.media import (
+    DecodedVideoFrame,
+    MediaError,
+    PreviewVideoDecodeCancelled,
+    PreviewVideoSource,
+    open_preview_video_session,
+)
+
+
+PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
+pytestmark = pytest.mark.skipif(
+    not PYAV_AVAILABLE,
+    reason='PyAV is not installed; run python -m pip install -e ".[media]"',
+)
+MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
+
+
+def _video_binding(
+    index: int = 0,
+    *,
+    format_stream_id: int | None = None,
+) -> ContainerStreamBinding:
+    return ContainerStreamBinding(index, StreamKind.VIDEO, format_stream_id)
+
+
+def _source(
+    name: str,
+    index: int = 0,
+    *,
+    format_stream_id: int | None = None,
+) -> PreviewVideoSource:
+    return PreviewVideoSource(
+        MEDIA_ROOT / name,
+        _video_binding(index, format_stream_id=format_stream_id),
+    )
+
+
+def _time(value: Fraction | int) -> Time:
+    return Time.seconds(value if isinstance(value, Fraction) else Fraction(value))
+
+
+def _at(
+    session,
+    source_time: Time,
+    *,
+    generation: int = 1,
+    cancelled=None,
+):
+    return session.decode_at(
+        source_time,
+        generation=generation,
+        cancelled=cancelled,
+    )
+
+
+def test_sequential_frames_reuse_one_session_without_reopening() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        selected = [
+            _at(session, _time(Fraction(index, 25))).presentation_time
+            for index in range(10)
+        ]
+    finally:
+        session.close()
+
+    assert selected == [
+        Time.seconds(Fraction(index, 25)) for index in range(10)
+    ]
+    # Exactly one explicit seek/flush at the start; nine frames continue
+    # sequentially without reopening the container.
+    assert session.seek_count == 1
+    assert session.decoded_frame_count == 10
+
+
+def test_repeated_target_reuses_result_without_extra_work() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        first = _at(session, _time(Fraction(5, 25)))
+        seeks = session.seek_count
+        decoded = session.decoded_frame_count
+        second = _at(session, _time(Fraction(5, 25)))
+    finally:
+        session.close()
+
+    assert first is second
+    assert session.seek_count == seeks
+    assert session.decoded_frame_count == decoded
+
+
+def test_generation_change_invalidates_cursor_and_repeat_cache() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        first = _at(session, _time(Fraction(5, 25)), generation=1)
+        seeks = session.seek_count
+        cached = _at(session, _time(Fraction(5, 25)), generation=1)
+        assert cached is first
+        assert session.seek_count == seeks
+
+        refreshed = _at(session, _time(Fraction(5, 25)), generation=2)
+    finally:
+        session.close()
+
+    assert refreshed.presentation_time == Time.seconds(Fraction(5, 25))
+    # A discontinuous generation must not reuse the previous sequential state.
+    assert session.seek_count == seeks + 1
+
+
+def test_backward_target_forces_bounded_seek_not_history_replay() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        _at(session, _time(Fraction(20, 25)))
+        backward = _at(session, _time(Fraction(4, 25)))
+    finally:
+        session.close()
+
+    assert backward.presentation_time == Time.seconds(Fraction(4, 25))
+    assert session.seek_count == 2
+
+
+def test_within_forward_window_continues_without_seek() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        _at(session, Time.zero())
+        _at(session, Time.seconds(Fraction(1, 2)))
+    finally:
+        session.close()
+
+    assert session.seek_count == 1
+
+
+def test_far_forward_target_seeks_instead_of_unbounded_scan() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        _at(session, Time.zero())
+        far = _at(session, Time.seconds(Fraction(9, 5)))
+    finally:
+        session.close()
+
+    assert far.presentation_time == Time.seconds(Fraction(9, 5))
+    assert session.seek_count == 2
+    # The far target never keeps decoding forward past the requested frame, so
+    # the whole two-second timeline is not scanned from the current position.
+    assert session.decoded_frame_count < 50
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    (
+        (Fraction(0), Fraction(0)),
+        (Fraction(1, 60), Fraction(0)),
+        (Fraction(1, 30), Fraction(1, 30)),
+        (Fraction(1, 6), Fraction(1, 10)),
+        (Fraction(1, 5), Fraction(1, 5)),
+        (Fraction(45, 100), Fraction(1, 3)),
+        (Fraction(1, 2), Fraction(1, 2)),
+    ),
+)
+def test_vfr_exact_selection_matches_physical_pts(
+    target: Fraction,
+    expected: Fraction,
+) -> None:
+    session = open_preview_video_session(_source("video_vfr.mp4"))
+    try:
+        frame = _at(session, _time(target))
+    finally:
+        session.close()
+
+    assert frame.presentation_time == Time.seconds(expected)
+
+
+def test_nonzero_first_pts_and_b_frames_select_exactly(tmp_path: Path) -> None:
+    import av
+
+    media = tmp_path / "offset_b_frames.mp4"
+    container = av.open(str(media), mode="w")
+    stream = container.add_stream("libx264", rate=25)
+    stream.width = 64
+    stream.height = 48
+    stream.pix_fmt = "yuv420p"
+    stream.codec_context.gop_size = 20
+    stream.codec_context.max_b_frames = 2
+    stream.options = {"preset": "veryfast", "crf": "23"}
+    time_base = Fraction(1, 12_800)
+    start_timestamp = 12_800  # one second of nonzero first video PTS
+    try:
+        for index in range(25):
+            frame = av.VideoFrame(64, 48, "yuv420p")
+            frame.pts = start_timestamp + index * 512
+            frame.time_base = time_base
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    finally:
+        container.close()
+
+    probe = av.open(str(media))
+    probe_stream = probe.streams.video[0]
+    try:
+        assert probe_stream.start_time == start_timestamp
+    finally:
+        probe.close()
+
+    session = open_preview_video_session(
+        PreviewVideoSource(media, _video_binding())
+    )
+    try:
+        first = _at(session, Time.zero())
+        second = _at(session, _time(Fraction(1, 25)))
+        third = _at(session, _time(Fraction(2, 25)))
+        seeks = session.seek_count
+    finally:
+        session.close()
+
+    assert first.presentation_time == Time.zero()
+    assert second.presentation_time == Time.seconds(Fraction(1, 25))
+    assert third.presentation_time == Time.seconds(Fraction(2, 25))
+    assert seeks == 1
+
+
+def test_strict_multistream_binding_never_falls_back() -> None:
+    stream_b = open_preview_video_session(
+        _source("av_multistream.mp4", 2, format_stream_id=3)
+    )
+    try:
+        frame = _at(stream_b, Time.zero())
+    finally:
+        stream_b.close()
+    assert frame.presentation_time == Time.zero()
+
+    stream_a = open_preview_video_session(
+        _source("av_multistream.mp4", 0, format_stream_id=1)
+    )
+    try:
+        frame_a = _at(stream_a, Time.zero())
+    finally:
+        stream_a.close()
+    assert frame_a.presentation_time == Time.zero()
+
+    with pytest.raises(MediaError) as id_mismatch:
+        open_preview_video_session(
+            _source("av_multistream.mp4", 2, format_stream_id=1)
+        )
+    assert id_mismatch.value.code == "media_binding_id_mismatch"
+
+    with pytest.raises(MediaError) as index_missing:
+        open_preview_video_session(_source("preview_25fps.mp4", 7))
+    assert index_missing.value.code == "media_binding_index_missing"
+
+
+def test_non_video_binding_is_rejected_before_open() -> None:
+    with pytest.raises(MediaError) as raised:
+        PreviewVideoSource(
+            MEDIA_ROOT / "av_multistream.mp4",
+            ContainerStreamBinding(1, StreamKind.AUDIO),
+        )
+    assert raised.value.code == "media_binding_kind_mismatch"
+
+
+def test_negative_target_is_structured_failure() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        with pytest.raises(MediaError) as raised:
+            _at(session, Time.seconds(-1))
+    finally:
+        session.close()
+
+    assert raised.value.code == "media_time_out_of_range"
+
+
+def test_cancellation_marker_is_not_a_media_failure() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        with pytest.raises(PreviewVideoDecodeCancelled):
+            _at(session, Time.zero(), cancelled=lambda: True)
+        # A cancelled scan aborts cooperatively and keeps the session usable.
+        frame = _at(session, Time.zero())
+    finally:
+        session.close()
+
+    assert frame.presentation_time == Time.zero()
+
+
+def test_cancellation_after_raw_decode_skips_pixel_conversion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.media.preview_video as preview_video_module
+
+    conversions = 0
+    original = preview_video_module._to_decoded_frame
+
+    def counting(frame: object, presentation_time: Fraction) -> object:
+        nonlocal conversions
+        conversions += 1
+        return original(frame, presentation_time)
+
+    monkeypatch.setattr(
+        preview_video_module,
+        "_to_decoded_frame",
+        counting,
+    )
+
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    checks = 0
+
+    def cancelled() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks >= 3
+
+    try:
+        with pytest.raises(PreviewVideoDecodeCancelled):
+            _at(session, Time.zero(), cancelled=cancelled)
+        # The raw frame was decoded, but cancellation was observed before the
+        # RGB24 conversion ran.
+        assert conversions == 0
+        assert session.decoded_frame_count == 1
+        frame = _at(session, Time.zero())
+    finally:
+        session.close()
+
+    assert frame.presentation_time == Time.zero()
+
+
+def test_cancellation_after_consumed_raw_frame_preserves_resume_pts() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        # Build a real cursor first so resume cannot rely on an initial seek.
+        assert _at(session, Time.zero()).presentation_time == Time.zero()
+
+        checks = 0
+
+        def cancelled() -> bool:
+            nonlocal checks
+            checks += 1
+            return checks >= 3
+
+        with pytest.raises(PreviewVideoDecodeCancelled):
+            _at(session, _time(Fraction(1, 25)), cancelled=cancelled)
+
+        resumed = _at(session, _time(Fraction(1, 25)))
+    finally:
+        session.close()
+
+    # The raw 1/25 frame was consumed before cancellation; resuming must return
+    # it, not the older 0 s cursor frame.
+    assert resumed.presentation_time == Time.seconds(Fraction(1, 25))
+
+
+def test_close_is_idempotent_and_blocks_later_decode() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    session.close()
+    session.close()
+    assert session.closed is True
+
+    with pytest.raises(MediaError) as raised:
+        _at(session, Time.zero())
+    assert raised.value.code == "media_session_closed"
+
+
+def test_missing_and_non_file_targets_are_structured_failures(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(MediaError) as missing:
+        open_preview_video_session(
+            PreviewVideoSource(tmp_path / "absent.mp4", _video_binding())
+        )
+    assert missing.value.code == "media_file_missing"
+
+    with pytest.raises(MediaError) as not_file:
+        open_preview_video_session(
+            PreviewVideoSource(tmp_path, _video_binding())
+        )
+    assert not_file.value.code == "media_not_file"
+
+
+def test_invalid_forward_window_is_rejected() -> None:
+    for value in (Time.zero(), Time.seconds(-1)):
+        with pytest.raises(ValueError):
+            open_preview_video_session(
+                _source("preview_25fps.mp4"),
+                forward_window=value,
+            )
+
+
+def test_decoded_frame_payload_matches_rgb24_dimensions() -> None:
+    session = open_preview_video_session(_source("preview_25fps.mp4"))
+    try:
+        frame = _at(session, Time.zero())
+    finally:
+        session.close()
+
+    assert isinstance(frame, DecodedVideoFrame)
+    assert (frame.width, frame.height) == (160, 96)
+    assert frame.line_size == 480
+    assert len(frame.payload) >= frame.line_size * frame.height

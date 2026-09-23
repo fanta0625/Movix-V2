@@ -28,6 +28,13 @@ from .playback_audio import (
     decode_audio_with_pyav,
     select_bound_pyav_stream,
 )
+from .preview_video import (
+    DecodedVideoFrame,
+    PreviewVideoDecodeCancelled,
+    PreviewVideoSession,
+    PreviewVideoSource,
+    open_preview_video_session,
+)
 from .probe import (
     CadenceProbeMode,
     IgnoredStream,
@@ -201,4 +208,9 @@ __all__ = [
     "TimelineWaveformChunkResult",
     "TimelineWaveformChunkSubscription",
     "TimelineWaveformOwner",
+    "DecodedVideoFrame",
+    "PreviewVideoDecodeCancelled",
+    "PreviewVideoSession",
+    "PreviewVideoSource",
+    "open_preview_video_session",
 ]

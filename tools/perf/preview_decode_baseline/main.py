@@ -49,6 +49,11 @@ from movix.core import (  # noqa: E402
     Time,
     VideoDisplayTransform,
 )
+import movix.media.preview_video as preview_video_module  # noqa: E402
+from movix.media import (  # noqa: E402
+    PreviewVideoSource,
+    open_preview_video_session,
+)
 from movix.ui import PreviewRequest  # noqa: E402
 from movix.ui.qt import real_media  # noqa: E402
 
@@ -119,6 +124,7 @@ def _observe_decode_stages(
 ) -> Iterator[None]:
     original_open = av.open
     original_convert = real_media._video_frame_to_qimage
+    original_decode_convert = preview_video_module._to_decoded_frame
     original_transform = real_media._apply_display_transform
 
     def measured_open(*args: Any, **kwargs: Any) -> _MeasuredContainer:
@@ -128,6 +134,13 @@ def _observe_decode_stages(
         finally:
             observed.record("open", perf_counter_ns() - started)
         return _MeasuredContainer(container, observed)
+
+    def measured_session_convert(frame: object, time: object) -> Any:
+        started = perf_counter_ns()
+        try:
+            return original_decode_convert(frame, time)
+        finally:
+            observed.record("convert", perf_counter_ns() - started)
 
     def measured_convert(frame: object) -> Any:
         started = perf_counter_ns()
@@ -144,12 +157,14 @@ def _observe_decode_stages(
             observed.record("transform", perf_counter_ns() - started)
 
     av.open = measured_open
+    preview_video_module._to_decoded_frame = measured_session_convert
     real_media._video_frame_to_qimage = measured_convert
     real_media._apply_display_transform = measured_transform
     try:
         yield
     finally:
         av.open = original_open
+        preview_video_module._to_decoded_frame = original_decode_convert
         real_media._video_frame_to_qimage = original_convert
         real_media._apply_display_transform = original_transform
 
@@ -284,6 +299,7 @@ def _request(
     media_path: Path,
     stream_index: int,
     generation: int,
+    source_revision: int,
     position: Fraction,
     rate: Fraction,
 ) -> PreviewRequest:
@@ -304,22 +320,53 @@ def _request(
         source_frame=int(position * rate),
         binding=ContainerStreamBinding(stream_index, StreamKind.VIDEO),
         display_transform=VideoDisplayTransform(),
+        source_revision=source_revision,
     )
 
 
+def _snapshot(observed: _StageObservation) -> tuple[dict[str, int], dict[str, int]]:
+    return (
+        {stage: observed.durations_ns.get(stage, 0) for stage in _STAGES},
+        {stage: observed.calls.get(stage, 0) for stage in _STAGES},
+    )
+
+
+def _delta(
+    before: tuple[dict[str, int], dict[str, int]],
+    after: tuple[dict[str, int], dict[str, int]],
+) -> tuple[dict[str, float], dict[str, int]]:
+    stage_ms = {
+        stage: (after[0][stage] - before[0][stage]) / 1_000_000
+        for stage in _STAGES
+    }
+    calls = {
+        stage: after[1][stage] - before[1][stage] for stage in _STAGES
+    }
+    return stage_ms, calls
+
+
 def _run_sample(
+    observed: _StageObservation,
+    session: Any,
     request: PreviewRequest,
     *,
     pattern: str,
     sample_index: int,
 ) -> dict[str, Any]:
-    observed = _StageObservation()
+    before = _snapshot(observed)
     started = perf_counter_ns()
     try:
-        with _observe_decode_stages(observed):
-            frame = real_media.decode_preview_frame(request)
+        decoded = session.decode_at(
+            request.sample_time,
+            generation=request.generation,
+        )
+        image = real_media._apply_display_transform(
+            real_media._video_frame_to_qimage(decoded),
+            request.display_transform,
+        )
     except Exception as error:  # The report must retain failed samples.
         total_ns = perf_counter_ns() - started
+        stage_ms, _ = _delta(before, _snapshot(observed))
         return {
             "pattern": pattern,
             "sample_index": sample_index,
@@ -328,32 +375,31 @@ def _run_sample(
             "error_type": type(error).__name__,
             "error": str(error).replace(str(REPO_ROOT), "<repo>"),
             "total_ms": total_ns / 1_000_000,
-            "stage_ms": {
-                stage: observed.durations_ns[stage] / 1_000_000
-                for stage in _STAGES
-            },
+            "stage_ms": stage_ms,
         }
     total_ns = perf_counter_ns() - started
-    measured_ns = sum(observed.durations_ns[stage] for stage in _STAGES)
+    stage_ms, stage_calls = _delta(before, _snapshot(observed))
+    measured_ns = sum(stage_ms.values()) * 1_000_000
     return {
         "pattern": pattern,
         "sample_index": sample_index,
         "position": _fraction_text(request.sample_time.to_fraction()),
         "status": "ok",
         "total_ms": total_ns / 1_000_000,
-        "stage_ms": {
-            stage: observed.durations_ns[stage] / 1_000_000
-            for stage in _STAGES
-        },
-        "stage_calls": dict(observed.calls),
+        "stage_ms": stage_ms,
+        "stage_calls": stage_calls,
         "python_boundary_ms": max(0, total_ns - measured_ns) / 1_000_000,
         "decoded_presentation_time": _fraction_text(
-            frame.presentation_time.to_fraction()
+            decoded.presentation_time.to_fraction()
         ),
         "image": {
-            "width": frame.image.width(),
-            "height": frame.image.height(),
-            "bytes_per_line": frame.image.bytesPerLine(),
+            "width": image.width(),
+            "height": image.height(),
+            "bytes_per_line": image.bytesPerLine(),
+        },
+        "session": {
+            "seek_count": session.seek_count,
+            "decoded_frame_count": session.decoded_frame_count,
         },
     }
 
@@ -427,6 +473,7 @@ def main() -> int:
         ("sequential", "seek") if args.pattern == "both" else (args.pattern,)
     )
     samples: list[dict[str, Any]] = []
+    session_totals: dict[str, Any] = {}
     generation = 0
     for pattern in patterns:
         positions = _sample_positions(
@@ -435,21 +482,64 @@ def main() -> int:
             duration=duration,
             rate=rate,
         )
-        for sample_index, position in enumerate(positions):
-            generation += 1
-            samples.append(
-                _run_sample(
-                    _request(
-                        media_path=media_path,
-                        stream_index=args.stream_index,
-                        generation=generation,
-                        position=position,
-                        rate=rate,
-                    ),
-                    pattern=pattern,
-                    sample_index=sample_index,
+        source = PreviewVideoSource(
+            media_path,
+            ContainerStreamBinding(args.stream_index, StreamKind.VIDEO),
+        )
+        observed = _StageObservation()
+        try:
+            with _observe_decode_stages(observed):
+                open_before = _snapshot(observed)
+                session = open_preview_video_session(source)
+                open_ms, open_calls = _delta(
+                    open_before, _snapshot(observed)
                 )
-            )
+                for sample_index, position in enumerate(positions):
+                    # Continuous playback keeps one generation; scrub/seek
+                    # jumps are discontinuities that bump it.
+                    if pattern == "sequential":
+                        sample_generation = 1
+                    else:
+                        generation += 1
+                        sample_generation = generation
+                    samples.append(
+                        _run_sample(
+                            observed,
+                            session,
+                            _request(
+                                media_path=media_path,
+                                stream_index=args.stream_index,
+                                generation=sample_generation,
+                                source_revision=1,
+                                position=position,
+                                rate=rate,
+                            ),
+                            pattern=pattern,
+                            sample_index=sample_index,
+                        )
+                    )
+                close_before = _snapshot(observed)
+                session.close()
+                close_ms, close_calls = _delta(
+                    close_before, _snapshot(observed)
+                )
+        except Exception as error:
+            session_totals[pattern] = {
+                "status": "error",
+                "error_type": type(error).__name__,
+                "error": str(error).replace(str(REPO_ROOT), "<repo>"),
+            }
+            continue
+        session_totals[pattern] = {
+            "status": "ok",
+            "sessions_opened": 1,
+            "open_ms": open_ms["open"],
+            "close_ms": close_ms["close"],
+            "open_calls": open_calls["open"],
+            "close_calls": close_calls["close"],
+            "seek_count": session.seek_count,
+            "decoded_frame_count": session.decoded_frame_count,
+        }
 
     by_pattern = {
         pattern: _summaries(
@@ -460,7 +550,9 @@ def main() -> int:
     report = {
         "status": "OBSERVATION",
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
-        "scope": "current Windows single-frame Preview decode boundary",
+        "scope": (
+            "current Windows persistent-session Preview video decode boundary"
+        ),
         "not_product_acceptance": True,
         "environment": _runtime_environment(),
         "media": {
@@ -481,9 +573,12 @@ def main() -> int:
             "metadata_inspection_precedes_samples": True,
             "first_sample_is_only_first_measured_decode": True,
             "os_cache_cold_not_claimed": True,
+            "persistent_decode_session": True,
         },
+        "sessions": session_totals,
         "coverage": {
             "measured": list(_STAGES) + ["total", "python_boundary"],
+            "open_close_measured_once_per_session": True,
             "not_measured": [
                 "queue_depth",
                 "video_drop",

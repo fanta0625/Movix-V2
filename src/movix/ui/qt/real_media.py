@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.util import find_spec
 from pathlib import Path
-from threading import Event
+from threading import Condition
 import os
 
 try:
-    from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
+    from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
     from PySide6.QtGui import QImage, QTransform
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -33,7 +34,25 @@ from movix.app import (
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
 )
-from movix.ui import PreviewError, PreviewErrorKind, PreviewFrame, PreviewRequest
+from movix.media import (
+    DecodedVideoFrame,
+    MediaError,
+    PreviewVideoDecodeCancelled,
+    PreviewVideoSession,
+    PreviewVideoSource,
+    open_preview_video_session,
+)
+from movix.ui import PreviewFrame, PreviewRequest
+
+
+_CLOSE_TIMEOUT_MS = 5_000
+_DEFAULT_FORWARD_WINDOW = Time(1, 1)
+"""Largest forward PTS gap decoded sequentially before an explicit seek."""
+
+# A worker that does not stop within the bounded join is detached here so the
+# Qt runtime never destroys a running QThread.  It removes itself once it
+# finally returns; this is recovery bookkeeping, not a second decode route.
+_DETACHED_VIDEO_THREADS: set[QThread] = set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,26 +71,11 @@ class QtPreviewFrame:
         return PreviewFrame(
             generation=self.generation,
             clip_id=self.clip_id,
-            label=(
-                f"REAL FRAME  clip={self.clip_id}  source_frame={source_frame}  "
-                f"pts={_format_fraction(self.presentation_time.to_fraction())}s"
+            label=_preview_frame_label(
+                self.clip_id,
+                self.source_frame,
+                self.presentation_time,
             ),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class _DecodeFailure:
-    generation: int
-    clip_id: EntityId
-    code: str
-    message: str
-
-    def to_preview_error(self) -> PreviewError:
-        return PreviewError(
-            generation=self.generation,
-            kind=PreviewErrorKind.MEDIA,
-            code=self.code,
-            message=self.message,
         )
 
 
@@ -80,138 +84,6 @@ class _MediaDecodeError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
-
-
-class _DecodeSignals(QObject):
-    frame_ready = Signal(object)
-    error_ready = Signal(object)
-    finished = Signal(object)
-
-
-class _DecodeTask(QRunnable):
-    def __init__(self, request: PreviewRequest) -> None:
-        super().__init__()
-        # RealMediaAdapter owns every task until it is either taken from the
-        # queue or reports completion. Non-auto-delete is required for safe
-        # QThreadPool.tryTake() use and avoids the documented ABA hazard.
-        self.setAutoDelete(False)
-        self.request = request
-        self.signals = _DecodeSignals()
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            frame = decode_preview_frame(self.request)
-        except _MediaDecodeError as error:
-            self.signals.error_ready.emit(
-                _DecodeFailure(
-                    generation=self.request.generation,
-                    clip_id=self.request.clip_id,
-                    code=error.code,
-                    message=error.message,
-                )
-            )
-        except Exception as error:  # decoder/library failures are media failures
-            self.signals.error_ready.emit(
-                _DecodeFailure(
-                    generation=self.request.generation,
-                    clip_id=self.request.clip_id,
-                    code="media_decode_failed",
-                    message=f"Media decode failed: {error}",
-                )
-            )
-        else:
-            self.signals.frame_ready.emit(frame)
-        finally:
-            self.signals.finished.emit(self)
-
-
-class RealMediaAdapter(QObject):
-    """Asynchronously decode local video frames behind the private Qt boundary."""
-
-    request_started = Signal(object)
-    frame_ready = Signal(object)
-    error_ready = Signal(object)
-
-    def __init__(self, parent: QObject | None = None) -> None:
-        super().__init__(parent)
-        self._latest_request: PreviewRequest | None = None
-        self._tasks: set[_DecodeTask] = set()
-        self._closed = False
-        self._thread_pool = QThreadPool(self)
-        self._thread_pool.setMaxThreadCount(1)
-
-    @property
-    def latest_request(self) -> PreviewRequest | None:
-        return self._latest_request
-
-    def request(self, request: PreviewRequest) -> None:
-        if not isinstance(request, PreviewRequest):
-            raise TypeError("request must be a PreviewRequest")
-        if self._closed:
-            raise RuntimeError("real media adapter is closed")
-        if self._latest_request == request:
-            return
-        self._latest_request = request
-        self.request_started.emit(request)
-        task = _DecodeTask(request)
-        task.signals.frame_ready.connect(self._forward_frame)
-        task.signals.error_ready.connect(self._forward_error)
-        task.signals.finished.connect(self._task_finished)
-        self._tasks.add(task)
-        self._thread_pool.start(task)
-
-    def clear(self) -> None:
-        self._latest_request = None
-        self._cancel_queued_tasks()
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self.clear()
-        # Local single-frame decoding has no safe forced-cancellation point.
-        # Do not destroy the adapter or its signal receivers while a worker
-        # may still emit; wait until the sole running task has returned.
-        self._thread_pool.waitForDone(-1)
-        for task in tuple(self._tasks):
-            self._release_task(task)
-
-    @Slot(object)
-    def _forward_frame(self, frame: QtPreviewFrame) -> None:
-        if self._matches_latest(frame.generation, frame.clip_id):
-            self.frame_ready.emit(frame)
-
-    @Slot(object)
-    def _forward_error(self, failure: _DecodeFailure) -> None:
-        if self._matches_latest(failure.generation, failure.clip_id):
-            self.error_ready.emit(failure.to_preview_error())
-
-    @Slot(object)
-    def _task_finished(self, task: _DecodeTask) -> None:
-        self._release_task(task)
-
-    def _cancel_queued_tasks(self) -> None:
-        for task in tuple(self._tasks):
-            if self._thread_pool.tryTake(task):
-                self._release_task(task)
-
-    def _release_task(self, task: _DecodeTask) -> None:
-        if task not in self._tasks:
-            return
-        task.signals.frame_ready.disconnect(self._forward_frame)
-        task.signals.error_ready.disconnect(self._forward_error)
-        task.signals.finished.disconnect(self._task_finished)
-        self._tasks.remove(task)
-
-    def _matches_latest(self, generation: int, clip_id: EntityId) -> bool:
-        request = self._latest_request
-        return (
-            not self._closed
-            and request is not None
-            and request.generation == generation
-            and request.clip_id == clip_id
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,71 +99,226 @@ class QtAVPreviewFrame:
 
 
 @dataclass(frozen=True, slots=True)
+class _VideoFrameDelivery:
+    """Internal frame delivery carrying the request serial for acceptance."""
+
+    frame: QtAVPreviewFrame
+    serial: int
+
+
+@dataclass(frozen=True, slots=True)
 class _PlaybackVideoFailure:
     request: PreviewRequest
+    serial: int
     error: PlaybackError
 
 
-class _PlaybackVideoDecodeTask(QRunnable):
-    def __init__(self, request: PreviewRequest) -> None:
-        super().__init__()
-        self.setAutoDelete(False)
-        self.request = request
-        self.cancelled = Event()
-        self.signals = _DecodeSignals()
+@dataclass(frozen=True, slots=True)
+class _FinishedVideoRequest:
+    request: PreviewRequest
+    serial: int
+    cancelled: bool
 
-    @Slot()
+
+class _VideoDecodeSignals(QObject):
+    frame_ready = Signal(object)
+    error_ready = Signal(object)
+    finished = Signal(object)
+
+
+class _PreviewVideoDecodeThread(QThread):
+    """One thread that owns the persistent session and decodes latest-wins."""
+
+    def __init__(
+        self,
+        signals: _VideoDecodeSignals,
+        forward_window: Time,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._signals = signals
+        self._forward_window = forward_window
+        self._condition = Condition()
+        self._pending: tuple[PreviewRequest, int] | None = None
+        self._closing = False
+        self._cancel_below = 0
+        self._latest_serial = 0
+        self._session: PreviewVideoSession | None = None
+        self._session_revision: int | None = None
+
+    def submit(self, request: PreviewRequest, serial: int) -> None:
+        with self._condition:
+            if self._closing:
+                return
+            self._pending = (request, serial)
+            # Publishing the newest serial here is what makes an in-flight
+            # older request cooperative-cancel immediately, independent of
+            # its generation.
+            self._latest_serial = serial
+            self._condition.notify()
+
+    def cancel(self, generation: int) -> None:
+        with self._condition:
+            if generation > self._cancel_below:
+                self._cancel_below = generation
+            self._condition.notify()
+
+    def request_close(self) -> None:
+        with self._condition:
+            self._closing = True
+            self._pending = None
+            self._condition.notify()
+
     def run(self) -> None:
         try:
-            decoded = decode_preview_frame(self.request)
-            if self.cancelled.is_set():
-                return
-            frame = AVPreviewFrame(
-                generation=self.request.generation,
-                clip_id=self.request.clip_id,
-                presentation_time=self.request.timeline_time,
-                label=decoded.to_preview_frame().label,
-            )
-            self.signals.frame_ready.emit(
-                QtAVPreviewFrame(
-                    request=self.request,
-                    frame=frame,
-                    image=decoded.image,
-                    source_presentation_time=decoded.presentation_time,
-                    source_frame=decoded.source_frame,
-                    media_path=decoded.media_path,
-                )
-            )
-        except _MediaDecodeError as error:
-            if not self.cancelled.is_set():
-                self.signals.error_ready.emit(
-                    _PlaybackVideoFailure(
-                        request=self.request,
-                        error=PlaybackError(
-                            generation=self.request.generation,
-                            device_epoch=0,
-                            kind=PlaybackErrorKind.MEDIA,
-                            code=error.code,
-                            message=error.message,
-                        ),
-                    )
-                )
-        except Exception as error:
-            if not self.cancelled.is_set():
-                self.signals.error_ready.emit(
-                    _PlaybackVideoFailure(
-                        request=self.request,
-                        error=PlaybackError(
-                            generation=self.request.generation,
-                            device_epoch=0,
-                            kind=PlaybackErrorKind.MEDIA,
-                            code="media_decode_failed",
-                            message=f"Unexpected video worker failure: {error}",
-                        ),
-                    )
-                )
+            while True:
+                with self._condition:
+                    while self._pending is None and not self._closing:
+                        self._condition.wait()
+                    if self._closing:
+                        break
+                    pending = self._pending
+                    self._pending = None
+                request, serial = pending
+                self._process(request, serial)
         finally:
-            self.signals.finished.emit(self)
+            self._close_session()
+
+    def _process(self, request: PreviewRequest, serial: int) -> None:
+        completed = False
+        try:
+            if self._is_superseded(serial, request.generation):
+                return
+            frame = self._decode(request, serial)
+        except PreviewVideoDecodeCancelled:
+            return
+        except (_MediaDecodeError, MediaError) as error:
+            if isinstance(error, MediaError):
+                self._close_session()
+            self._signals.error_ready.emit(
+                _PlaybackVideoFailure(
+                    request=request,
+                    serial=serial,
+                    error=PlaybackError(
+                        generation=request.generation,
+                        device_epoch=0,
+                        kind=PlaybackErrorKind.MEDIA,
+                        code=error.code,
+                        message=error.message,
+                    ),
+                )
+            )
+        except Exception as error:  # decoder/library failures are media failures
+            self._close_session()
+            self._signals.error_ready.emit(
+                _PlaybackVideoFailure(
+                    request=request,
+                    serial=serial,
+                    error=PlaybackError(
+                        generation=request.generation,
+                        device_epoch=0,
+                        kind=PlaybackErrorKind.MEDIA,
+                        code="media_decode_failed",
+                        message=f"Unexpected video worker failure: {error}",
+                    ),
+                )
+            )
+        else:
+            completed = True
+            self._signals.frame_ready.emit(
+                _VideoFrameDelivery(frame=frame, serial=serial)
+            )
+        finally:
+            self._signals.finished.emit(
+                _FinishedVideoRequest(
+                    request=request,
+                    serial=serial,
+                    cancelled=not completed
+                    or self._is_superseded(serial, request.generation),
+                )
+            )
+
+    def _decode(self, request: PreviewRequest, serial: int) -> QtAVPreviewFrame:
+        if request.binding is None:
+            raise _MediaDecodeError(
+                "media_binding_missing",
+                "Core video stream has no physical container binding",
+            )
+        if request.binding.kind is not StreamKind.VIDEO:
+            raise _MediaDecodeError(
+                "media_binding_kind_mismatch",
+                "Preview binding kind is not video",
+            )
+        if not media_dependency_available():
+            raise _MediaDecodeError(
+                "media_dependency_missing",
+                "PyAV is not installed. Install the desktop preview extra with "
+                "python -m pip install -e \".[desktop-preview]\".",
+            )
+        media_path = local_media_path_from_target(request.media_target)
+        source = PreviewVideoSource(media_path, request.binding)
+        if (
+            self._session is None
+            or self._session.source != source
+            or self._session_revision != request.source_revision
+        ):
+            self._close_session()
+            self._session = open_preview_video_session(
+                source,
+                forward_window=self._forward_window,
+            )
+            self._session_revision = request.source_revision
+        decoded = self._session.decode_at(
+            request.sample_time,
+            generation=request.generation,
+            cancelled=self._cancellation_probe(serial, request.generation),
+        )
+        image = _apply_display_transform(
+            _video_frame_to_qimage(decoded),
+            request.display_transform,
+        )
+        return QtAVPreviewFrame(
+            request=request,
+            frame=AVPreviewFrame(
+                generation=request.generation,
+                clip_id=request.clip_id,
+                presentation_time=request.timeline_time,
+                label=_preview_frame_label(
+                    request.clip_id,
+                    request.source_frame,
+                    decoded.presentation_time,
+                ),
+            ),
+            image=image,
+            source_presentation_time=decoded.presentation_time,
+            source_frame=request.source_frame,
+            media_path=media_path,
+        )
+
+    def _cancellation_probe(
+        self,
+        serial: int,
+        generation: int,
+    ) -> Callable[[], bool]:
+        def probe() -> bool:
+            return self._is_superseded(serial, generation)
+
+        return probe
+
+    def _is_superseded(self, serial: int, generation: int) -> bool:
+        with self._condition:
+            return (
+                self._closing
+                or serial != self._latest_serial
+                or generation <= self._cancel_below
+            )
+
+    def _close_session(self) -> None:
+        session = self._session
+        self._session = None
+        self._session_revision = None
+        if session is not None:
+            session.close()
 
 
 class PyAVVideoDecoderAdapter(QObject):
@@ -302,102 +329,127 @@ class PyAVVideoDecoderAdapter(QObject):
     error_ready = Signal(object)
     worker_finished = Signal(object)
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        *,
+        forward_window: Time = _DEFAULT_FORWARD_WINDOW,
+    ) -> None:
         super().__init__(parent)
+        if not isinstance(forward_window, Time) or forward_window <= Time.zero():
+            raise ValueError("forward_window must be a positive Time")
         self._latest_request: PreviewRequest | None = None
-        self._tasks: set[_PlaybackVideoDecodeTask] = set()
+        self._latest_serial = 0
+        self._has_live_request = False
         self._closed = False
-        self._thread_pool = QThreadPool(self)
-        self._thread_pool.setMaxThreadCount(1)
+        self._signals = _VideoDecodeSignals()
+        self._thread = _PreviewVideoDecodeThread(self._signals, forward_window)
+        self._signals.frame_ready.connect(self._forward_frame)
+        self._signals.error_ready.connect(self._forward_error)
+        self._signals.finished.connect(self._task_finished)
+        self._thread.start()
 
     @property
     def retained_tasks(self) -> int:
-        return len(self._tasks)
+        return 1 if self._has_live_request else 0
 
     def request(self, request: PreviewRequest) -> None:
         if not isinstance(request, PreviewRequest):
             raise TypeError("request must be a PreviewRequest")
         if self._closed:
             raise RuntimeError("PyAV video decoder adapter is closed")
-        if request == self._latest_request and self._tasks:
+        if request == self._latest_request and self._has_live_request:
             return
-        self._cancel_all_tasks()
+        self._latest_serial += 1
         self._latest_request = request
-        task = _PlaybackVideoDecodeTask(request)
-        task.signals.frame_ready.connect(self._forward_frame)
-        task.signals.error_ready.connect(self._forward_error)
-        task.signals.finished.connect(self._task_finished)
-        self._tasks.add(task)
-        self._thread_pool.start(task)
+        self._has_live_request = True
+        self._thread.submit(request, self._latest_serial)
 
     def cancel(self, *, generation: int) -> None:
         if self._closed:
             return
-        for task in tuple(self._tasks):
-            if task.request.generation != generation:
-                continue
-            task.cancelled.set()
-            if self._thread_pool.tryTake(task):
-                self._release_task(task)
+        self._thread.cancel(generation)
         if (
             self._latest_request is not None
             and self._latest_request.generation == generation
         ):
             self._latest_request = None
+            self._has_live_request = False
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
         self._latest_request = None
-        self._cancel_all_tasks()
-        self._thread_pool.waitForDone(-1)
-        for task in tuple(self._tasks):
-            self._release_task(task)
+        self._has_live_request = False
+        for signal, slot in (
+            (self._signals.frame_ready, self._forward_frame),
+            (self._signals.error_ready, self._forward_error),
+            (self._signals.finished, self._task_finished),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self._thread.request_close()
+        if not self._thread.wait(_CLOSE_TIMEOUT_MS):
+            _retain_detached_thread(self._thread)
 
     @Slot(object)
-    def _forward_frame(self, result: QtAVPreviewFrame) -> None:
-        if self._matches(result.request):
-            self.qt_frame_ready.emit(result)
-            self.frame_ready.emit(result.frame)
+    def _forward_frame(self, delivery: _VideoFrameDelivery) -> None:
+        if self._accepts(delivery.serial):
+            self.qt_frame_ready.emit(delivery.frame)
+            self.frame_ready.emit(delivery.frame.frame)
 
     @Slot(object)
     def _forward_error(self, failure: _PlaybackVideoFailure) -> None:
-        if self._matches(failure.request):
+        if self._accepts(failure.serial):
             self.error_ready.emit(failure.error)
 
     @Slot(object)
-    def _task_finished(self, task: _PlaybackVideoDecodeTask) -> None:
-        if (
-            not task.cancelled.is_set()
-            and self._latest_request == task.request
-            and not self._closed
-        ):
+    def _task_finished(self, completion: _FinishedVideoRequest) -> None:
+        if self._closed:
+            return
+        if completion.serial != self._latest_serial:
+            return
+        self._has_live_request = False
+        if not completion.cancelled:
             self.worker_finished.emit(
                 PlaybackWorkerFinished(
-                    generation=task.request.generation,
+                    generation=completion.request.generation,
                     device_epoch=0,
                     kind=PlaybackWorkerKind.VIDEO,
                 )
             )
-        self._release_task(task)
 
-    def _cancel_all_tasks(self) -> None:
-        for task in tuple(self._tasks):
-            task.cancelled.set()
-            if self._thread_pool.tryTake(task):
-                self._release_task(task)
+    def _accepts(self, serial: int) -> bool:
+        """A frame/error is accepted only for the current live request serial.
 
-    def _release_task(self, task: _PlaybackVideoDecodeTask) -> None:
-        if task not in self._tasks:
-            return
-        task.signals.frame_ready.disconnect(self._forward_frame)
-        task.signals.error_ready.disconnect(self._forward_error)
-        task.signals.finished.disconnect(self._task_finished)
-        self._tasks.remove(task)
+        Comparing the serial (not the request value) rejects a delayed
+        A -> B -> A delivery whose value again equals the latest request.
+        """
 
-    def _matches(self, request: PreviewRequest) -> bool:
-        return not self._closed and self._latest_request == request
+        return (
+            not self._closed
+            and self._has_live_request
+            and serial == self._latest_serial
+        )
+
+
+def _retain_detached_thread(thread: QThread) -> None:
+    """Keep a timed-out worker alive until it returns, without a connect race.
+
+    The set is populated first, the ``finished`` signal is connected second,
+    and ``isFinished()`` is re-checked third.  A thread that already returned
+    before the connection is still discarded here; a thread that returns after
+    the connection is discarded by the signal; a thread that returns between
+    the two is caught by the re-check.  No interleaving can retain it forever.
+    """
+
+    _DETACHED_VIDEO_THREADS.add(thread)
+    thread.finished.connect(lambda: _DETACHED_VIDEO_THREADS.discard(thread))
+    if thread.isFinished():
+        _DETACHED_VIDEO_THREADS.discard(thread)
 
 
 def media_dependency_available() -> bool:
@@ -421,153 +473,14 @@ def local_media_path_from_target(target: LocalSemanticMediaTarget) -> Path:
     return Path(target.normalized_absolute_path)
 
 
-def decode_preview_frame(request: PreviewRequest) -> QtPreviewFrame:
-    """Synchronously decode one frame; callers normally use RealMediaAdapter."""
-    if not isinstance(request, PreviewRequest):
-        raise TypeError("request must be a PreviewRequest")
-    if request.binding is None:
-        raise _MediaDecodeError(
-            "media_binding_missing",
-            "Core video stream has no physical container binding",
-        )
-    if request.binding.kind is not StreamKind.VIDEO:
-        raise _MediaDecodeError(
-            "media_binding_kind_mismatch",
-            "Preview binding kind is not video",
-        )
-    if not media_dependency_available():
-        raise _MediaDecodeError(
-            "media_dependency_missing",
-            "PyAV is not installed. Install the desktop preview extra with "
-            "python -m pip install -e \".[desktop-preview]\".",
-        )
-
-    media_path = local_media_path_from_target(request.media_target)
-    if not media_path.exists():
-        raise _MediaDecodeError(
-            "media_file_missing",
-            f"Media file does not exist: {media_path}",
-        )
-    if not media_path.is_file():
-        raise _MediaDecodeError(
-            "media_not_file",
-            f"Media path is not a file: {media_path}",
-        )
-
-    try:
-        import av
-    except ModuleNotFoundError as error:
-        raise _MediaDecodeError(
-            "media_dependency_missing",
-            "PyAV is not installed. Install the desktop preview extra with "
-            "python -m pip install -e \".[desktop-preview]\".",
-        ) from error
-
-    try:
-        container = av.open(str(media_path), mode="r")
-    except PermissionError as error:
-        raise _MediaDecodeError(
-            "media_access_denied",
-            f"Permission denied while opening media: {media_path}",
-        ) from error
-    except (OSError, av.error.FFmpegError) as error:
-        raise _MediaDecodeError(
-            "media_open_failed",
-            f"Unable to open media file {media_path}: {error}",
-        ) from error
-
-    try:
-        stream = _select_bound_video_stream(container, request)
-        if stream.time_base is None:
-            raise _MediaDecodeError(
-                "media_timing_unavailable",
-                f"Video stream has no time base: {media_path}",
-            )
-
-        target_time = request.sample_time.to_fraction()
-        if target_time < 0:
-            raise _MediaDecodeError(
-                "media_time_out_of_range",
-                f"Negative sample time is not supported: {target_time}",
-            )
-        stream_time_base = Fraction(stream.time_base)
-        start_timestamp = stream.start_time or 0
-        seek_timestamp = start_timestamp + _floor_fraction(target_time / stream_time_base)
-        try:
-            container.seek(
-                seek_timestamp,
-                backward=True,
-                any_frame=False,
-                stream=stream,
-            )
-        except (OSError, av.error.FFmpegError) as error:
-            raise _MediaDecodeError(
-                "media_seek_failed",
-                f"Unable to seek media file {media_path}: {error}",
-            ) from error
-
-        selected = None
-        selected_time: Fraction | None = None
-        previous = None
-        previous_time: Fraction | None = None
-        try:
-            for frame in container.decode(stream):
-                if frame.pts is None or frame.time_base is None:
-                    continue
-                presentation_time = (
-                    Fraction(frame.pts) * Fraction(frame.time_base)
-                    - Fraction(start_timestamp) * stream_time_base
-                )
-                if presentation_time <= target_time:
-                    previous = frame
-                    previous_time = presentation_time
-                if presentation_time >= target_time:
-                    if presentation_time == target_time or previous is None:
-                        selected = frame
-                        selected_time = presentation_time
-                    else:
-                        selected = previous
-                        selected_time = previous_time
-                    break
-        except (OSError, av.error.FFmpegError) as error:
-            raise _MediaDecodeError(
-                "media_decode_failed",
-                f"Unable to decode media file {media_path}: {error}",
-            ) from error
-
-        if selected is None and previous is not None:
-            selected = previous
-            selected_time = previous_time
-        if selected is None or selected_time is None:
-            raise _MediaDecodeError(
-                "media_frame_unavailable",
-                f"No video frame is available at sample time {target_time}: {media_path}",
-            )
-
-        image = _apply_display_transform(
-            _video_frame_to_qimage(selected),
-            request.display_transform,
-        )
-        return QtPreviewFrame(
-            generation=request.generation,
-            clip_id=request.clip_id,
-            image=image,
-            presentation_time=Time.seconds(selected_time),
-            source_frame=request.source_frame,
-            media_path=media_path,
-        )
-    finally:
-        container.close()
-
-
-def _video_frame_to_qimage(frame: object) -> QImage:
-    rgb_frame = frame.reformat(format="rgb24")
-    plane = rgb_frame.planes[0]
+def _video_frame_to_qimage(frame: DecodedVideoFrame) -> QImage:
+    if not isinstance(frame, DecodedVideoFrame):
+        raise TypeError("frame must be a DecodedVideoFrame")
     image = QImage(
-        bytes(plane),
-        rgb_frame.width,
-        rgb_frame.height,
-        plane.line_size,
+        frame.payload,
+        frame.width,
+        frame.height,
+        frame.line_size,
         QImage.Format.Format_RGB888,
     ).copy()
     if image.isNull():
@@ -576,42 +489,6 @@ def _video_frame_to_qimage(frame: object) -> QImage:
             "Decoded video frame could not be converted to QImage",
         )
     return image
-
-
-def _select_bound_video_stream(container: object, request: PreviewRequest) -> object:
-    binding = request.binding
-    if binding is None:
-        raise _MediaDecodeError(
-            "media_binding_missing",
-            "Core video stream has no physical container binding",
-        )
-    stream = next(
-        (
-            candidate
-            for candidate in container.streams
-            if candidate.index == binding.container_stream_index
-        ),
-        None,
-    )
-    if stream is None:
-        raise _MediaDecodeError(
-            "media_binding_index_missing",
-            "Bound global container stream index is absent",
-        )
-    if stream.type != binding.kind.value or stream.type != StreamKind.VIDEO.value:
-        raise _MediaDecodeError(
-            "media_binding_kind_mismatch",
-            "Physical stream kind does not match the saved video binding",
-        )
-    if (
-        binding.format_stream_id is not None
-        and stream.id != binding.format_stream_id
-    ):
-        raise _MediaDecodeError(
-            "media_binding_id_mismatch",
-            "Physical format-specific stream ID does not match the saved binding",
-        )
-    return stream
 
 
 def _apply_display_transform(
@@ -638,8 +515,16 @@ def _apply_display_transform(
     return transformed
 
 
-def _floor_fraction(value: Fraction) -> int:
-    return value.numerator // value.denominator
+def _preview_frame_label(
+    clip_id: EntityId,
+    source_frame: int | None,
+    presentation_time: Time,
+) -> str:
+    frame_text = "unknown" if source_frame is None else str(source_frame)
+    return (
+        f"REAL FRAME  clip={clip_id}  source_frame={frame_text}  "
+        f"pts={_format_fraction(presentation_time.to_fraction())}s"
+    )
 
 
 def _format_fraction(value: Fraction) -> str:
@@ -647,9 +532,9 @@ def _format_fraction(value: Fraction) -> str:
 
 
 __all__ = [
+    "PyAVVideoDecoderAdapter",
+    "QtAVPreviewFrame",
     "QtPreviewFrame",
-    "RealMediaAdapter",
-    "decode_preview_frame",
     "media_dependency_available",
     "local_media_path_from_target",
 ]

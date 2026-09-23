@@ -1,10 +1,12 @@
 # Preview decode baseline
 
-This is an opt-in Windows-only diagnostic for the current production
-single-frame Preview decoder boundary. It calls
-`movix.ui.qt.real_media.decode_preview_frame()` and records the time spent in
-container open, seek, decode iteration, QImage conversion, display transform
-and close. It does not implement another frame-selection algorithm.
+This is an opt-in Windows-only diagnostic for the current production Preview
+decoder boundary. It opens one `movix.media.open_preview_video_session()` per
+pattern, decodes each sample through `PreviewVideoSession.decode_at()` and
+reuses `movix.ui.qt.real_media` conversion/transform helpers. It records the
+time spent in container open, seek, decode iteration, QImage conversion,
+display transform and close, plus the single-session open/close and
+seek/decode counts. It does not implement another frame-selection algorithm.
 
 Generate the private deterministic workload from the repository root:
 
@@ -36,7 +38,10 @@ python tools/perf/preview_decode_baseline/main.py `
 ```
 
 The JSON report records the media hash, stream properties, Python/PyAV/FFmpeg
-runtime, all samples, failures and p50/p95 summaries. Metadata inspection opens
+runtime, all samples, failures and p50/p95 summaries. The `sequential` pattern
+keeps one session open across every sample, so `open`/`close` are measured
+once per session instead of once per frame; the `seek` pattern jumps between
+anchors on that same session and only pays the explicit seek/flush cost. Metadata inspection opens
 the media before sampling, so the first sample is only the first measured
 decode call. The tool does not claim a cold process, OS or filesystem cache.
 

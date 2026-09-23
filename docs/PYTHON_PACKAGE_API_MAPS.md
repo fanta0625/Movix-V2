@@ -20,12 +20,12 @@
 | `movix.editing` | 51 | §4 |
 | `movix.program` | 42 | §5 |
 | `movix.preflight` | 47 | §6 |
-| `movix.media` | 90 | §7 |
+| `movix.media` | 95 | §7 |
 | `movix.export` | 91 | §8 |
 | `movix.app` | 199 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 17 | §10.1 |
 | `movix.ui.viewmodel` | 7 | §10.2 |
-| `movix.ui.qt` | 18 | §10.3 |
+| `movix.ui.qt` | 16 | §10.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
@@ -106,7 +106,7 @@
 
 上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（90）
+## 7. `movix.media`（95）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -115,6 +115,7 @@
 | error / `movix.media.errors` | `MediaError`, `MediaErrorDetails` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md) |
 | import / `movix.media.importing` | `import_probed_asset` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_importing.py` |
 | playback audio / `movix.media.playback_audio` | `AudioDecodeCancelled`, `DecodedAudioSegment`, `DecodedPCMBlock`, `PyAVAudioDecodeRequest`, `SUPPORTED_AUDIO_CHANNEL_COUNTS`, `decode_audio_with_pyav`, `select_bound_pyav_stream` | [Audio Playback Resolution](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_playback_audio.py` |
+| preview video session / `movix.media.preview_video` | `DecodedVideoFrame`, `PreviewVideoDecodeCancelled`, `PreviewVideoSession`, `PreviewVideoSource`, `open_preview_video_session` | [A/V Preview §25](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/media/test_preview_video_session.py`, `tests/ui/test_qt_real_media.py` |
 | program audio mix / `movix.media.audio_mix` | `AudioMixContribution`, `AudioMixRequest`, `MixedAudioChunk`, `bytes_per_output_frame`, `decode_and_mix_audio`, `mix_pcm_payloads` | [Audio Playback Resolution §14](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_audio_mix.py` |
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
 | expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures`, `adapt_probe_to_expected_media_baseline` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
@@ -164,7 +165,7 @@
 | `movix.ui.viewmodel.timeline` | `ClipElementView`, `ClipKind`, `ClipView`, `TimeTick`, `TimelineViewModel`, `TrackView` | [Timeline Rendering Architecture](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md)，`tests/ui/test_timeline_view_model.py` |
 | `movix.ui.viewmodel.time_mapping` | `pixel_x_to_time` | `tests/ui/test_time_mapping.py` |
 
-### 10.3 `movix.ui.qt`（18）
+### 10.3 `movix.ui.qt`（16）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -172,7 +173,7 @@
 | audio / `movix.ui.qt.audio_playback` | `PyAVAudioDecoderAdapter`, `QtAudioDeviceAdapter`, `QtAudioFormatAttempt`, `QtAudioFormatSelection`, `select_qt_audio_output_format` | [v0.10 Plan](architecture/MOVIX_V2_V0_10_PLAN.md)，`tests/ui/test_qt_audio_playback.py` |
 | preview controller / `movix.ui.qt.av_preview_controller` | `QtAVPreviewController` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_window.py` |
 | preview panel / `movix.ui.qt.preview_panel` | `ReferencePreviewPanel` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_preview.py`, `tests/ui/test_qt_semantic_theme.py` |
-| real media / `movix.ui.qt.real_media` | `PyAVVideoDecoderAdapter`, `QtAVPreviewFrame`, `QtPreviewFrame`, `RealMediaAdapter`, `decode_preview_frame` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_commands.py`, `tests/ui/test_qt_workspace_window.py` |
+| real media / `movix.ui.qt.real_media` | `PyAVVideoDecoderAdapter`, `QtAVPreviewFrame`, `QtPreviewFrame` | [A/V Preview](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/ui/test_qt_real_media.py`, `tests/ui/test_qt_workspace_commands.py`, `tests/ui/test_qt_workspace_window.py` |
 | fake media / `movix.ui.qt.fake_media` | `FakeMediaAdapter` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)，`tests/ui/test_qt_preview.py` |
 | export panel / `movix.ui.qt.export_panel` | `ExportPanel` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md)，`tests/ui/test_qt_workspace_export_runtime.py`, `tests/ui/test_qt_workspace_window.py` |
 | Workspace product shell / `movix.ui.qt.product_shell` | `WorkspaceWindow` | [Workspace Lifecycle / Command Delegation](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/ui/test_qt_workspace_window.py` |

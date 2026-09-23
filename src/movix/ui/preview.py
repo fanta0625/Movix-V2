@@ -41,6 +41,17 @@ class PreviewRequest:
     source_frame: int | None
     binding: ContainerStreamBinding | None
     display_transform: VideoDisplayTransform
+    source_revision: int
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.source_revision, bool)
+            or not isinstance(self.source_revision, int)
+            or self.source_revision < 0
+        ):
+            raise ValueError(
+                "source_revision must be a non-bool non-negative integer"
+            )
 
 
 @dataclass(frozen=True, slots=True)

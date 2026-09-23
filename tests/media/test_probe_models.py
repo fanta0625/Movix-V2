@@ -41,6 +41,11 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "bytes_per_output_frame",
         "decode_and_mix_audio",
         "decode_audio_with_pyav",
+        "DecodedVideoFrame",
+        "PreviewVideoDecodeCancelled",
+        "PreviewVideoSession",
+        "PreviewVideoSource",
+        "open_preview_video_session",
         "import_probed_asset",
         "mix_pcm_payloads",
         "adapt_probe_to_expected_media_baseline",
@@ -110,8 +115,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 90
-    assert len(set(media.__all__)) == 90
+    assert len(media.__all__) == 95
+    assert len(set(media.__all__)) == 95
     for name in expected:
         assert getattr(media, name) is not None
 

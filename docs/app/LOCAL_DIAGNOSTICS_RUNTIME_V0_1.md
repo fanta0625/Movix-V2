@@ -1231,7 +1231,7 @@ tests/test_application_entry.py
 | Source | `src/movix/app/av_preview.py` | 保持 coordinator 对 playback state、generation、device epoch、frame/error/worker result 和 close/retry 的唯一拥有；只允许 exact current typed failure 进入 ERROR，不把迟到结果重新接回当前 state |
 | Source | `src/movix/ui/qt/_workspace_preview.py` | 在既有每标签 runtime 中保留同一 observer、exact tab/session/runtime correlation、typed code 文案与 Retry/UI 边界；不创建第二 playback state、observer 或 fallback |
 | Source | `src/movix/ui/qt/audio_playback.py` | 约束 audio worker 与 audio playback port 的 typed `PlaybackError`/`PlaybackPortFailure` mapping、cooperative cancel 和 worker late drop；不把 raw message/details 转给 UI 或 Diagnostics |
-| Source | `src/movix/ui/qt/real_media.py` | 约束正式 video worker 的 typed media failure、exact request/generation late drop；文件内未接正式 composition 的旧 `RealMediaAdapter` 保持 `DEFERRED`，不在本批清理 |
+| Source | `src/movix/ui/qt/real_media.py` | 约束正式 video worker 的 typed media failure、exact request/generation late drop；文件内旧 `RealMediaAdapter`/`decode_preview_frame` 已随后续 Preview 持久解码 cutover 删除，本批 typed failure/late drop 约束继续适用于正式 video worker |
 | Source | `src/movix/ui/qt/av_preview_controller.py` | 只接收既有 audio/video typed signals、把 exact failure/result 交回 coordinator，并保持 close/disconnect exactly-once；不拥有 observer 或错误文案 |
 | Source | `src/movix/ui/qt/preview_panel.py` | 删除 playback error/Diagnostics 的 raw exception message、raw diagnostics、provider/OS 文本透传；错误可见文案只从完整 typed code map 取得，正常 media target/path 仍属于 Preview 功能界面 |
 | Source | `src/movix/app/_local_diagnostics.py` | 在同一个 application-private observer/runtime/writer/redactor 上增加唯一 `preview_playback_failure` intake、过滤和四 profile projection；不创建第二 observer、公共 DTO/API 或第二写入路线 |
@@ -1314,7 +1314,7 @@ caught exception 也只有以下四项，且必须按实际捕获边界配对：
 
 File、View、Details、Copy 对 playback 只允许稳定 `source/category/code/phase/lifecycle`、run 和受限 alias correlation；不得带 `kind`、generation/device epoch 的未过滤值、request identity 原文、exception chain/frame、`PlaybackError.message`、`PlaybackError.details`、`PlaybackPortFailure.message`、raw Diagnostics、完整路径、媒体字节或 provider/OS 文本。Debug 才允许在同一 redactor 后附加完整且经过验证的 tab/session/runtime/project/source/request/generation/device epoch/request alias、`kind` 以及过滤后的 exception type/chain/frame/安全技术 metadata。任何原始异常 message、`repr`、`args`、`notes`、locals、source line、secret/token/credential、Project JSON、媒体内容和未过滤 provider/OS 文本继续禁止。
 
-Preview UI 只接受完整 typed code map 的 stable label；未知 code、异常 object、异常 message、raw diagnostics、raw provider/OS text 均拒绝显示。正常 Preview media target/path 仍是 Preview 功能界面允许的用户事实，不是 Diagnostics profile，也不因此删除或降级。旧 `RealMediaAdapter`、Export、Theme、Project mutation、正式 smoke 和 FDL-07 不在本批。
+Preview UI 只接受完整 typed code map 的 stable label；未知 code、异常 object、异常 message、raw diagnostics、raw provider/OS text 均拒绝显示。正常 Preview media target/path 仍是 Preview 功能界面允许的用户事实，不是 Diagnostics profile，也不因此删除或降级。Export、Theme、Project mutation、正式 smoke 和 FDL-07 不在本批。
 
 Playback Debug bytes 必须交给既有 `_TerminalCapability` 的独立 playback-family grammar；它不能复用或放宽 §34.7 的 `preview_admission_failure` grammar。完整 header、body prefix、字段/phase/code/lifecycle 组合、chain/frame/truncation、ASCII、8192-byte/40-line 上限和整体拒绝以 Application Entry §14.25 为唯一 entry authority；admission 的 `batch`/`batch_revision`/`subscription` 字段在 playback family 中整体非法。
 

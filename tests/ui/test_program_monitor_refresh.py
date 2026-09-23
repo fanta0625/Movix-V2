@@ -1203,3 +1203,72 @@ def test_program_monitor_refresh_pending_window_close(
     assert coordinator.state.playback_status is PlaybackStatus.CLOSED
     assert len(window.workspace.observe().tabs) == 0
     window.close()
+
+
+def test_workspace_refresh_rebuilds_video_decode_session(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An accepted edit must not keep reusing the previous physical session.
+
+    A Workspace refresh keeps the same adapter but admits a new Program
+    revision.  The persistent decode session must be closed and rebuilt even
+    though the media path and binding are unchanged, so no stale container or
+    cached frame survives the refresh.
+    """
+    import movix.media as media_api
+    import movix.ui.qt.real_media as real_media
+
+    opened: list[Any] = []
+    real_open = media_api.open_preview_video_session
+
+    def counting_open(source: Any, *, forward_window: Time) -> Any:
+        session = real_open(source, forward_window=forward_window)
+        opened.append(session)
+        return session
+
+    monkeypatch.setattr(real_media, "open_preview_video_session", counting_open)
+
+    project_file = _prepare_preview_project(tmp_path)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+
+    driver = WorkspaceDriver(window, application=qapp)
+    driver.process_events()
+    window.open_project(project_file)
+    driver.process_events()
+
+    preview = driver.preview()
+    driver.wait_for(
+        lambda: preview.root.play_enabled,
+        description="Preview Play control to become enabled",
+        timeout_ms=10_000,
+    )
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.preview_runtime is not None
+    coordinator = runtime.preview_runtime.coordinator
+    assert coordinator is not None
+    initial_generation = coordinator.state.generation
+
+    driver.wait_for(
+        lambda: len(opened) >= 1,
+        description="initial persistent video session",
+        timeout_ms=10_000,
+    )
+    initial_sessions = len(opened)
+
+    timeline = driver.timeline()
+    timeline.rename_track(0, "Renamed Video Track")
+    _wait_for_preview_admission(runtime)
+    preview.wait_for_generation(initial_generation + 1)
+
+    driver.wait_for(
+        lambda: len(opened) > initial_sessions,
+        description="rebuilt persistent video session after refresh",
+        timeout_ms=10_000,
+    )
+    assert opened[0].closed is True
+    _close_tab_with_lifecycle(driver, 0)
+    window.close()

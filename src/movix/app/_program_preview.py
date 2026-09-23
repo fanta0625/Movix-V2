@@ -119,6 +119,7 @@ class _ProgramPreviewProjection:
             source_frame=source_frame,
             binding=dependency.binding,
             display_transform=dependency.display_transform,
+            source_revision=self._program.correlation.project_revision,
         )
 
     def resolve_audio_at(self, at: Time) -> PreviewAudioResolution:

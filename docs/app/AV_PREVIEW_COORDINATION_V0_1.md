@@ -595,7 +595,7 @@ Program DTO、Export consumer、source-independent decoder与共享`movix.media`
 
 本节落实Performance `PPC-REQ-145`–`PPC-REQ-151`与[ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md)。目标是让Preview在声明的设备、fixture、质量和竞争条件内稳定播放，并为Transition/Effects与移动平台保留同一Program语义；不承诺任意硬件、任意codec、任意层数和任意效果都满质量实时。
 
-当前Python/Qt/PyAV仍是唯一生产实现。当前视频路径仍为每个`PreviewRequest`建立任务并执行`av.open -> seek -> decode -> QImage -> close`，Qt controller仍以5ms pump投影state。Panel同一accepted frame重复`QImage -> QPixmap -> SmoothTransformation`的呈现浪费已通过两级pixmap缓存消除，并在resize/DPI/new frame/非frame状态时精确失效；这不表示逐帧解码瓶颈、Rust或任一未来backend已经完成。
+当前Python/Qt/PyAV仍是唯一生产实现。当前视频路径已由持久解码会话原子替换：`movix.ui.qt.real_media.PyAVVideoDecoderAdapter`由唯一worker线程持有`movix.media.PreviewVideoSession`，同一source/stream连续请求顺序解码，只在generation discontinuity、向后或超出有界顺序窗口、source/binding变化与明确失效时执行seek/flush；迟到的逐请求`av.open -> seek -> decode -> QImage -> close`实现在同一批删除，不存在旧路线fallback。Qt controller仍以5ms pump投影state。Panel同一accepted frame重复`QImage -> QPixmap -> SmoothTransformation`的呈现浪费已通过两级pixmap缓存消除，并在resize/DPI/new frame/非frame状态时精确失效；这不表示有界lookahead、Rust或任一未来backend已经完成。
 
 ### 25.2 唯一owner链
 
@@ -652,9 +652,21 @@ cache identity至少关联Program/source revision、时间范围、质量、颜�
 
 1. **Presentation hot path（已实现）**：同一accepted frame不重复`QImage -> QPixmap -> scale`，状态样式只在实际变化时repolish；resize/DPI从缓存源图重建物理像素投影，不改变5ms scheduler、state或公开API。
 2. **Observation（进行中）**：Windows-only `tools/perf/preview_decode_baseline/`已用可生成的固定1080p Long-GOP fixture分项记录当前source open/seek/decode、QImage conversion/transform/close与总耗时。它不是Product验收，尚未覆盖正式Workspace queue、drop、hard rebuffer、audio underrun、Qt/GPU present interval、声音与物理frame pacing；后续观察继续留在`tools/perf/`或正式performance artifact，不进入默认pytest。
-3. **Persistent decode cutover**：以真实生产consumer原子替换逐帧open/seek/close路线；顺序播放不随帧增加open/seek，seek/scrub/latest-wins、stale、cancel、close与typed error逐值保持。不得保留运行时fallback或第二decoder产品路线。
+3. **Persistent decode cutover（已实现）**：以真实生产consumer原子替换逐帧open/seek/close路线；顺序播放不随帧增加open/seek，seek/scrub/latest-wins、stale、cancel、close与typed error逐值保持。未保留运行时fallback或第二decoder产品路线。
 4. **Bounded lookahead**：增加play-start prefill、cut/Transition预热与小型有界queue；audio master和Program owner不变。
 5. **Compositor/GPU/硬解**：只有测量证明CPU conversion/upload/composition是主要瓶颈后才选择平台backend。ADR-0001的桌面backend替换必须单独满足其replacement条件与FFmpeg/provider/分发/许可证门。
 6. **Capacity layers**：按Product独立交付proxy和复杂区间预渲染，不用它们掩盖基础pipeline错误。
 
 自动证据至少覆盖Long-GOP、VFR、B-frame、非零首PTS、旋转、多Stream strict binding、hard cut、gap、EOS、audio-only、rapid play/pause/seek/edit/retry/tab switch/close、bounded queue及stale generation。正式Windows物理console还须验证声音、frame pacing、seek/scrub、切点、resize、DPI、RHI/backend/device与持续资源表现；SSH/offscreen不替代该证据。
+
+### 25.6 Persistent source decode session（§25.5 step 3已实现）
+
+公共入口：`movix.media.PreviewVideoSource`、`PreviewVideoSession`、`DecodedVideoFrame`、`PreviewVideoDecodeCancelled`、`open_preview_video_session()`；Qt消费边界仍为`movix.ui.qt.real_media.PyAVVideoDecoderAdapter`与`QtAVPreviewFrame`。
+
+- **source identity**：session只绑定一个`PreviewVideoSource`（物理路径 + 已保存`ContainerStreamBinding`）。binding必须是`VIDEO`；打开时严格按`container_stream_index`选择，并核对kind与`format_stream_id`，缺失/错kind/错id为`media_binding_index_missing`、`media_binding_kind_mismatch`、`media_binding_id_mismatch`，绝不回退到第一个视频流。`PreviewRequest.source_revision`是非持久化的source mapping revision（当前来自owner Program/Project revision）；物理路径、binding或`source_revision`任一变化都必须关闭并重建物理session，即使路径与binding未变。
+- **精确取帧**：source-local time `t` 选中的帧与既有实现逐值一致——最大的`PTS <= t`，当`t`精确等于某帧PTS时选该帧；`t`早于首帧时选首个`PTS >= t`的帧；decode结束仍无满足帧时选最后一个`PTS <= t`的帧。物理PTS与`stream.time_base`/`start_time`是唯一时间来源，不使用average fps或float。VFR、B-frame、非零首PTS与rotation metadata都不改变该规则；`DecodedVideoFrame`只返回RGB24 payload与尺寸，display transform由Qt边界应用。
+- **有界顺序窗口**：session只保留最近选中帧与至多一帧lookahead，不保留历史帧。`t`小于当前cursor或超出`forward_window`（默认1秒）时执行一次显式`seek(backward=True)`并flush；窗口内的前向目标继续顺序解码。重复目标仅在同一generation内复用同一已选结果。**generation discontinuity（seek/refresh/retry）必须使cursor、lookahead与重复目标缓存失效，下一次请求执行显式seek/flush**，不得继续旧顺序状态。session报告`seek_count`与`decoded_frame_count`供PPC-REQ-151分项观察。
+- **取消与失效**：`decode_at()`接受协作`cancelled`谓词，在scan循环顶部、每次阻塞raw decode返回后、以及RGB转换/选择之前都会再次检查；命中抛`PreviewVideoDecodeCancelled`（不是媒体失败），session保持可用。若取消发生在raw frame已被消费之后，该帧会被保留为lookahead，使decoder的前进不被丢失；同generation恢复时返回的PTS仍与取消前目标一致，不会回退到更旧的cursor帧。`close()`幂等，关闭后`decode_at()`以`media_session_closed`拒绝。Qt worker的`cancel(generation)`使旧generation的在途decode协作终止并撤销接受权。
+- **Qt latest-wins与接受权**：worker线程串行拥有session。adapter为每个`request()`分配独立于generation的单调request serial；提交B后，在途A的取消谓词立即为真（即使A/B generation相同），A不会让B等待其完整扫描。**内部frame、error与finished delivery全部携带同一request serial，并只接受`serial == adapter.latest_serial`且仍有live request的投递**：A→B→A时，值相同但serial更旧的frame/error/finished均被拒绝，旧error不能让当前请求进入ERROR。`error_ready`保持既有`PlaybackError(kind=MEDIA, code=...)`闭集并清理/失效对应session；不返回错误帧冒充成功。worker不把Qt对象写入Core/Project，Project/history/dirty/revision不被Preview修改。
+- **close**：`close()`先撤销接受权、断开signals，再`request_close()`并做有界join。超时后线程以“先登记保留集合、再连接`finished`、最后复查`isFinished()`”的顺序detach：任何交错都不会永久保留线程，也不会漏掉最终`session.close()`；不强杀线程。
+- **非目标**：本批不建立有界lookahead/prefill、cut预热、compositor、GPU/硬解、proxy或Rust路线，也不把audio decoder改为持久session（§25.5 step 4/5、Capacity layers仍待交付）。Source Monitor的独立单帧`movix.ui.qt._workspace_source._decode_source_frame`属于另一产品surface与另一owner（其自身语义与`SourceVideoDecodeRequest`契约不同），不在本批Program Preview cutover范围内，也不作为本Preview路线保留的fallback。
