@@ -37,6 +37,7 @@ from movix.app import (
 from movix.media import (
     DecodedVideoFrame,
     MediaError,
+    PreviewVideoCancelToken,
     PreviewVideoDecodeCancelled,
     PreviewVideoSession,
     PreviewVideoSource,
@@ -167,6 +168,8 @@ class _PreviewVideoDecodeThread(QThread):
         self._latest_serial = 0
         self._session: PreviewVideoSession | None = None
         self._session_revision: int | None = None
+        self._cancel_token: PreviewVideoCancelToken | None = None
+        self._active_generation: int | None = None
         self._prefetch: tuple[PreviewRequest, int, int] | None = None
         self._prefetched: _SpeculativeFrame | None = None
         self._prefetch_token = 0
@@ -188,6 +191,9 @@ class _PreviewVideoDecodeThread(QThread):
             # older request cooperative-cancel immediately, independent of
             # its generation.
             self._latest_serial = serial
+            # A new authoritative request supersedes whatever the worker is
+            # decoding, including a blocking native read or seek.
+            self._interrupt_native()
             self._condition.notify()
 
     def prefetch(self, request: PreviewRequest, serial: int) -> None:
@@ -223,6 +229,14 @@ class _PreviewVideoDecodeThread(QThread):
                 and self._prefetched.request.generation <= self._cancel_below
             ):
                 self._prefetched = None
+            # Only interrupt native work the cancel actually supersedes; a
+            # cancel for an older generation must not abort a newer in-flight
+            # request.
+            if (
+                self._active_generation is not None
+                and self._active_generation <= self._cancel_below
+            ):
+                self._interrupt_native()
             self._condition.notify()
 
     def request_close(self) -> None:
@@ -233,6 +247,7 @@ class _PreviewVideoDecodeThread(QThread):
             self._prefetch_token += 1
             self._prefetched = None
             self._latest_prefetch_request = None
+            self._interrupt_native()
             self._condition.notify()
 
     def run(self) -> None:
@@ -267,7 +282,7 @@ class _PreviewVideoDecodeThread(QThread):
     def _process(self, request: PreviewRequest, serial: int) -> None:
         completed = False
         try:
-            if self._is_superseded(serial, request.generation):
+            if not self._begin_decode(serial, request.generation):
                 return
             frame = self._decode(request, serial)
         except PreviewVideoDecodeCancelled:
@@ -347,9 +362,11 @@ class _PreviewVideoDecodeThread(QThread):
             or self._session_revision != request.source_revision
         ):
             self._close_session()
+            cancel_token = self._ensure_cancel_token()
             self._session = open_preview_video_session(
                 source,
                 forward_window=self._forward_window,
+                cancel_token=cancel_token,
             )
             self._session_revision = request.source_revision
         decoded = self._session.decode_at(
@@ -392,7 +409,7 @@ class _PreviewVideoDecodeThread(QThread):
         will surface a genuine media failure through the normal path.
         """
 
-        if self._is_superseded(serial, request.generation):
+        if not self._begin_decode(serial, request.generation):
             return
         try:
             frame = self._decode(request, serial)
@@ -470,6 +487,41 @@ class _PreviewVideoDecodeThread(QThread):
                 or serial != self._latest_serial
                 or generation <= self._cancel_below
             )
+
+    def _begin_decode(self, serial: int, generation: int) -> bool:
+        """Reset the native interrupt flag for a request that is still current.
+
+        The reset happens under the same condition lock the owning thread uses
+        to set the flag, so a supersede/cancel arriving before this point is
+        observed by the cooperative predicate and one arriving afterwards is
+        observed by FFmpeg's interrupt callback.
+        """
+
+        with self._condition:
+            if (
+                self._closing
+                or serial != self._latest_serial
+                or generation <= self._cancel_below
+            ):
+                self._active_generation = None
+                return False
+            self._active_generation = generation
+            if self._cancel_token is not None:
+                self._cancel_token.reset()
+            return True
+
+    def _ensure_cancel_token(self) -> PreviewVideoCancelToken:
+        with self._condition:
+            if self._cancel_token is None:
+                self._cancel_token = PreviewVideoCancelToken()
+            return self._cancel_token
+
+    def _interrupt_native(self) -> None:
+        """Flip the shared native flag; must be called under the condition."""
+
+        token = self._cancel_token
+        if token is not None:
+            token.cancel()
 
     @property
     def retained_prefetch_frames(self) -> int:

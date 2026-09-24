@@ -12,6 +12,9 @@ use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use rational::Rational;
 use session::{DecodeError, DecodedFrame, VideoSourceSession};
 
@@ -27,6 +30,40 @@ fn to_pyerr(error: DecodeError) -> PyErr {
         error.message(),
         error.container_stream_index(),
     ))
+}
+
+/// A thread-safe cancel flag shared between the Qt worker and one native
+/// decode session.
+///
+/// The owning worker flips the flag from the UI thread; FFmpeg observes it
+/// inside the I/O interrupt callback without acquiring the GIL, so a blocking
+/// read or seek can be aborted while the worker is detached from Python.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeCancelToken {
+    flag: Arc<AtomicBool>,
+}
+
+#[pymethods]
+impl NativeCancelToken {
+    #[new]
+    fn new() -> Self {
+        NativeCancelToken {
+            flag: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn cancel(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+    }
+
+    fn reset(&self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+
+    #[getter]
+    fn cancelled(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
 }
 
 /// One decoded RGB24 frame at an exact source-local presentation time.
@@ -102,14 +139,17 @@ impl NativeVideoSourceSession {
         format_stream_id=None,
         forward_window_num=1,
         forward_window_den=1,
+        cancel_token=None,
     ))]
     fn new(
+        py: Python<'_>,
         media_path: String,
         container_stream_index: i64,
         kind: String,
         format_stream_id: Option<i64>,
         forward_window_num: i64,
         forward_window_den: i64,
+        cancel_token: Option<Py<NativeCancelToken>>,
     ) -> PyResult<Self> {
         if forward_window_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -117,12 +157,14 @@ impl NativeVideoSourceSession {
             ));
         }
         let forward_window = Rational::new(forward_window_num, forward_window_den);
+        let cancel_flag = cancel_token.map(|token| token.bind(py).get().flag.clone());
         let inner = VideoSourceSession::open(
             &media_path,
             container_stream_index,
             &kind,
             format_stream_id,
             forward_window,
+            cancel_flag,
         )
         .map_err(to_pyerr)?;
         Ok(NativeVideoSourceSession { inner })
@@ -204,6 +246,7 @@ impl NativeVideoSourceSession {
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeVideoSourceSession>()?;
     module.add_class::<NativeDecodedFrame>()?;
+    module.add_class::<NativeCancelToken>()?;
     module.add(
         "NativeMediaError",
         module.py().get_type::<NativeMediaError>(),

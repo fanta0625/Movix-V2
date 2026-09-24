@@ -30,6 +30,8 @@ Enforces:
 from __future__ import annotations
 
 from dataclasses import replace
+import json
+import os
 from pathlib import Path
 import shutil
 import time
@@ -60,9 +62,21 @@ from movix.app.playback import (
 from movix.app.playback_exclusion import PlaybackTargetKind
 from movix.core import (
     FrameRate,
+    LocalSemanticMediaTarget,
+    MediaPathFlavor,
     Time,
     TimeRange,
     create_project_semantic_snapshot,
+)
+from movix.core._expected_media_baseline_codec import (
+    encode_expected_media_baseline,
+)
+from movix.media import (
+    AssetObservedMedia,
+    CadenceProbeMode,
+    MediaLocationObservation,
+    MediaUriKind,
+    observe_media_target,
 )
 from movix.ui import MoveClipIntent, TrimClipEndIntent
 from movix.ui.qt import WorkspaceWindow, product_shell
@@ -125,6 +139,46 @@ def _copy_fixture(name: str, target_dir: Path) -> Path:
 def _prepare_preview_project(target_dir: Path) -> Path:
     _copy_fixture("preview_25fps.mp4", target_dir)
     return _copy_fixture("preview_project.movix.json", target_dir)
+
+
+def _prepare_changed_media_project(target_dir: Path) -> tuple[Path, Path]:
+    """Prepare a project whose expected baseline matches its copied media.
+
+    The checked-in preview fixture has no expected baseline, so a same-path
+    content change cannot be compared.  This helper observes the task-local
+    media copy and writes the matching baseline into a task-local project file;
+    the original fixture is never modified.
+    """
+
+    media = _copy_fixture("preview_25fps.mp4", target_dir)
+    normalized = str(media.resolve()).replace("\\", "/")
+    flavor = (
+        MediaPathFlavor.WINDOWS if os.name == "nt" else MediaPathFlavor.POSIX
+    )
+    target = LocalSemanticMediaTarget(flavor, normalized)
+    observed = observe_media_target(
+        "asset-preview",
+        target,
+        location=MediaLocationObservation(
+            normalized,
+            MediaUriKind.ABSOLUTE_LOCAL,
+            target.resolved_location_key,
+        ),
+        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+    )
+    assert isinstance(observed, AssetObservedMedia)
+    data = json.loads(
+        (_FIXTURES / "preview_project.movix.json").read_text(encoding="utf-8")
+    )
+    data["assets"][0]["expected_media_baseline"] = (
+        encode_expected_media_baseline(observed.revision_signature)
+    )
+    project_file = target_dir / "preview_project.movix.json"
+    project_file.write_text(
+        json.dumps(data, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return project_file, media
 
 
 def _prepare_audio_project(target_dir: Path) -> Path:
@@ -1223,8 +1277,17 @@ def test_workspace_refresh_rebuilds_video_decode_session(
     opened: list[Any] = []
     real_open = media_api.open_preview_video_session
 
-    def counting_open(source: Any, *, forward_window: Time) -> Any:
-        session = real_open(source, forward_window=forward_window)
+    def counting_open(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
+        session = real_open(
+            source,
+            forward_window=forward_window,
+            cancel_token=cancel_token,
+        )
         opened.append(session)
         return session
 
@@ -1272,3 +1335,65 @@ def test_workspace_refresh_rebuilds_video_decode_session(
     assert opened[0].closed is True
     _close_tab_with_lifecycle(driver, 0)
     window.close()
+
+
+def test_same_path_media_change_blocks_preview_without_stale_frame(
+    qapp: QApplication,
+    tmp_path: Path,
+) -> None:
+    """A same-path media change must block Preview, never reuse the old session.
+
+    The formal Workspace path observes the task-local media copy through the
+    real media observation owner.  After the file changes at the same path, a
+    real accepted edit re-runs admission, which must structurally block the
+    changed source and release the old decode stack instead of displaying a
+    stale frame.
+    """
+
+    project_file, media = _prepare_changed_media_project(tmp_path)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+
+    driver = WorkspaceDriver(window, application=qapp)
+    driver.process_events()
+    window.open_project(project_file)
+    driver.process_events()
+
+    preview = driver.preview()
+    driver.wait_for(
+        lambda: preview.root.play_enabled,
+        description="Preview Play control to become enabled",
+        timeout_ms=10_000,
+    )
+
+    runtime = window._current_runtime()
+    assert runtime is not None and runtime.preview_runtime is not None
+    coordinator = runtime.preview_runtime.coordinator
+    assert coordinator is not None
+    assert coordinator.state.video_request is not None
+
+    # Change the media content at the same path while the session is open.
+    with media.open("ab") as handle:
+        handle.write(b"\x00" * 4_096)
+
+    # A real user edit triggers the Workspace refresh and observation path.
+    driver.timeline().rename_track(0, "Changed Media Track")
+    driver.wait_for(
+        lambda: runtime.preview_runtime.is_blocked,
+        description="Preview to block on changed media",
+        timeout_ms=10_000,
+    )
+
+    preview_runtime = runtime.preview_runtime
+    blocked = preview_runtime._blocked_state
+    assert blocked is not None and blocked.error is not None
+    assert blocked.error.code == "media_changed"
+    # The old decode stack is gone: no stale frame, request, or speculative
+    # slot can survive a blocked admission.
+    assert preview_runtime.coordinator is None
+    assert preview_runtime.controller is None
+
+    _close_tab_with_lifecycle(driver, 0)
+    window.close()
+    driver.process_events()

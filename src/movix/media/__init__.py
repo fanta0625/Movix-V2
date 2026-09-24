@@ -30,6 +30,7 @@ from .playback_audio import (
 )
 from .preview_video import (
     DecodedVideoFrame,
+    PreviewVideoCancelToken,
     PreviewVideoDecodeCancelled,
     PreviewVideoSession,
     PreviewVideoSource,
@@ -209,6 +210,7 @@ __all__ = [
     "TimelineWaveformChunkSubscription",
     "TimelineWaveformOwner",
     "DecodedVideoFrame",
+    "PreviewVideoCancelToken",
     "PreviewVideoDecodeCancelled",
     "PreviewVideoSession",
     "PreviewVideoSource",

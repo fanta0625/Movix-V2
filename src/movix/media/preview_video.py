@@ -34,6 +34,35 @@ class PreviewVideoDecodeCancelled(Exception):
     """Cooperative cancellation marker; never surfaced as a media failure."""
 
 
+class PreviewVideoCancelToken:
+    """Cross-thread atomic cancel flag for one native preview session.
+
+    The owning decode worker flips the flag from the UI thread; the native
+    session observes it inside FFmpeg's I/O interrupt callback, so a blocking
+    read or seek can be aborted while the worker is detached from the GIL.
+    The flag is a runtime value only: it never enters the Project, history, or
+    any saved document.
+    """
+
+    def __init__(self) -> None:
+        module = load_native_module()
+        self._native = module.NativeCancelToken()
+
+    def cancel(self) -> None:
+        """Request cancellation of the in-flight native work."""
+
+        self._native.cancel()
+
+    def reset(self) -> None:
+        """Clear the flag before a new, still-current decode begins."""
+
+        self._native.reset()
+
+    @property
+    def cancelled(self) -> bool:
+        return bool(self._native.cancelled)
+
+
 @dataclass(frozen=True, slots=True)
 class PreviewVideoSource:
     """Physical identity of one strictly bound video stream."""
@@ -246,6 +275,7 @@ def open_preview_video_session(
     source: PreviewVideoSource,
     *,
     forward_window: Time = _DEFAULT_FORWARD_WINDOW,
+    cancel_token: PreviewVideoCancelToken | None = None,
 ) -> PreviewVideoSession:
     """Open one persistent, strictly bound native video decode session."""
 
@@ -253,6 +283,12 @@ def open_preview_video_session(
         raise TypeError("source must be a PreviewVideoSource")
     if not isinstance(forward_window, Time) or forward_window <= Time.zero():
         raise ValueError("forward_window must be a positive Time")
+    if cancel_token is not None and not isinstance(
+        cancel_token, PreviewVideoCancelToken
+    ):
+        raise TypeError(
+            "cancel_token must be a PreviewVideoCancelToken or None"
+        )
     media_path = source.media_path
     if not media_path.exists():
         raise _media_error(
@@ -275,6 +311,7 @@ def open_preview_video_session(
             binding.format_stream_id,
             window.numerator,
             window.denominator,
+            cancel_token=None if cancel_token is None else cancel_token._native,
         )
     except module.NativeMediaError as error:
         code, message, index = _native_error_parts(error)
@@ -298,6 +335,7 @@ def _native_error_parts(error: BaseException) -> tuple[str, str, int | None]:
 
 __all__ = [
     "DecodedVideoFrame",
+    "PreviewVideoCancelToken",
     "PreviewVideoDecodeCancelled",
     "PreviewVideoSession",
     "PreviewVideoSource",

@@ -29,7 +29,10 @@ from movix.preflight import (
     ProgramPreflightBlockedCode,
     ProgramPreflightReady,
 )
-from movix.program import ProgramCapabilityKind
+from movix.program import (
+    ProgramCapabilityKind,
+    compile_program_execution_window,
+)
 
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
@@ -177,10 +180,11 @@ def test_video_request_source_revision_comes_from_media_observation() -> None:
     assert isinstance(result.result, ProgramPreflightReady)
     assert result.program.correlation.project_revision == 0
 
-    projection = _ProgramPreviewProjection(
+    window = compile_program_execution_window(
         result.program,
         source_revisions={asset.id: 17},
     )
+    projection = _ProgramPreviewProjection(result.program, window)
     request = projection.resolve_video_request(Time.zero(), generation=1)
 
     assert request is not None
@@ -197,7 +201,8 @@ def test_video_request_without_media_revision_is_a_structured_failure() -> None:
     result = _evaluate(project, observed(asset))
     assert isinstance(result.result, ProgramPreflightReady)
 
-    projection = _ProgramPreviewProjection(result.program)
+    window = compile_program_execution_window(result.program)
+    projection = _ProgramPreviewProjection(result.program, window)
     with pytest.raises(CoreError) as raised:
         projection.resolve_video_request(Time.zero(), generation=1)
 

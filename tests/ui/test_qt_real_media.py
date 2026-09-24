@@ -262,7 +262,12 @@ class _HoldableSession:
 
 
 def _install_session(monkeypatch: pytest.MonkeyPatch, factory: Any) -> None:
-    def open_session(source: Any, *, forward_window: Time) -> Any:
+    def open_session(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
         session = factory(source)
         # The adapter reuses a session only while its physical source identity
         # matches, so the fake must expose the exact requested source.
@@ -308,7 +313,12 @@ def test_sequential_requests_reuse_one_worker_session(
     opened: list[Any] = []
     real_open = media_api.open_preview_video_session
 
-    def counting_open(source: Any, *, forward_window: Time) -> Any:
+    def counting_open(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
         session = real_open(source, forward_window=forward_window)
         opened.append(session)
         return session
@@ -484,7 +494,12 @@ def test_source_switch_opens_a_fresh_session(
     opened: list[Any] = []
     real_open = media_api.open_preview_video_session
 
-    def counting_open(source: Any, *, forward_window: Time) -> Any:
+    def counting_open(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
         session = real_open(source, forward_window=forward_window)
         opened.append(session)
         return session
@@ -688,7 +703,12 @@ def test_generation_refresh_forces_seek_without_reopening(
     opened: list[Any] = []
     real_open = media_api.open_preview_video_session
 
-    def counting_open(source: Any, *, forward_window: Time) -> Any:
+    def counting_open(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
         session = real_open(source, forward_window=forward_window)
         opened.append(session)
         return session
@@ -723,7 +743,12 @@ def test_source_revision_change_rebuilds_session_at_same_path(
     opened: list[Any] = []
     real_open = media_api.open_preview_video_session
 
-    def counting_open(source: Any, *, forward_window: Time) -> Any:
+    def counting_open(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
         session = real_open(source, forward_window=forward_window)
         opened.append(session)
         return session
@@ -853,7 +878,12 @@ def test_prefetched_frame_is_reused_by_the_next_request(
     opened: list[Any] = []
     real_open = media_api.open_preview_video_session
 
-    def counting_open(source: Any, *, forward_window: Time) -> Any:
+    def counting_open(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
         session = real_open(source, forward_window=forward_window)
         opened.append(session)
         return session
@@ -1123,3 +1153,264 @@ def test_cancel_invalidates_completed_speculative_slot(
         adapter.close()
 
     assert recorder.errors == []
+
+
+class _InstrumentedSession:
+    """Real native session held open mid-scan by the production cancel probe.
+
+    The wrapper delegates every decode to the real ``PreviewVideoSession``; the
+    only added behavior is pausing the worker once, inside the cooperative
+    cancel predicate the worker already passes to the native session, so a test
+    can cancel/supersede/close while a real FFmpeg scan is provably in flight.
+    """
+
+    def __init__(
+        self,
+        session: Any,
+        mid_scan: threading.Event,
+        resume: threading.Event,
+        scans: list[int],
+        *,
+        threshold: int = 5,
+    ) -> None:
+        self._session = session
+        self._mid_scan = mid_scan
+        self._resume = resume
+        self._scans = scans
+        self._threshold = threshold
+
+    @property
+    def source(self) -> Any:
+        return self._session.source
+
+    @property
+    def closed(self) -> bool:
+        return bool(self._session.closed)
+
+    def decode_at(
+        self,
+        source_time: Time,
+        *,
+        generation: int,
+        cancelled: Any = None,
+    ) -> Any:
+        checks = 0
+        paused = False
+
+        def probe() -> bool:
+            nonlocal checks, paused
+            checks += 1
+            if not paused and checks >= self._threshold:
+                paused = True
+                self._mid_scan.set()
+                # Releasing the GIL here lets the owning thread act while the
+                # native scan is still in flight.
+                self._resume.wait(timeout=2.0)
+            if cancelled is None:
+                return False
+            return bool(cancelled())
+
+        try:
+            return self._session.decode_at(
+                source_time,
+                generation=generation,
+                cancelled=probe,
+            )
+        finally:
+            self._scans.append(int(self._session.decoded_frame_count))
+
+    def close(self) -> None:
+        self._session.close()
+
+
+def _write_long_gop_media(path: Path) -> Path:
+    """Write one all-frames-after-first-keyframe fixture for scan-abort tests."""
+
+    import av
+
+    width, height, frames = 1_920, 1_080, 300
+    container = av.open(str(path), mode="w")
+    stream = container.add_stream("libx264", rate=25)
+    stream.width = width
+    stream.height = height
+    stream.pix_fmt = "yuv420p"
+    stream.codec_context.gop_size = frames
+    stream.codec_context.max_b_frames = 0
+    stream.options = {"preset": "ultrafast", "crf": "34"}
+    try:
+        for index in range(frames):
+            frame = av.VideoFrame(width, height, "yuv420p")
+            frame.pts = index
+            frame.time_base = Fraction(1, 25)
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    finally:
+        container.close()
+    return path
+
+
+def _request_for_path(
+    path: Path,
+    generation: int,
+    *,
+    sample_time: Time,
+    source_revision: int = 1,
+) -> PreviewRequest:
+    normalized = str(path.resolve()).replace("\\", "/")
+    return PreviewRequest(
+        generation=generation,
+        timeline_id="test-timeline",
+        timeline_time=sample_time,
+        track_id="test-track",
+        clip_id="test-clip",
+        asset_id="test-asset",
+        stream_id="test-stream",
+        media_target=LocalSemanticMediaTarget(_HOST_FLAVOR, normalized),
+        source_time=sample_time,
+        sample_time=sample_time,
+        source_frame=None,
+        binding=ContainerStreamBinding(0, StreamKind.VIDEO),
+        display_transform=VideoDisplayTransform(),
+        source_revision=source_revision,
+    )
+
+
+@pytest.fixture(scope="module")
+def long_gop_media(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    directory = tmp_path_factory.mktemp("native-long-gop")
+    return _write_long_gop_media(directory / "long_gop.mp4")
+
+
+def _install_instrumented_session(
+    monkeypatch: pytest.MonkeyPatch,
+    mid_scan: threading.Event,
+    resume: threading.Event,
+    scans: list[int],
+) -> None:
+    import movix.media as media_api
+
+    real_open = media_api.open_preview_video_session
+
+    def open_session(
+        source: Any,
+        *,
+        forward_window: Time,
+        cancel_token: Any = None,
+    ) -> Any:
+        real = real_open(
+            source,
+            forward_window=forward_window,
+            cancel_token=cancel_token,
+        )
+        return _InstrumentedSession(real, mid_scan, resume, scans)
+
+    monkeypatch.setattr(real_media, "open_preview_video_session", open_session)
+
+
+def test_cancel_aborts_a_real_native_in_flight_scan(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    long_gop_media: Path,
+) -> None:
+    """A cancel stops a real FFmpeg scan at the worker predicate.
+
+    The abort is observed by the cooperative Python predicate the worker passes
+    to the native scan, not by the FFmpeg I/O interrupt callback.
+    """
+
+    mid_scan = threading.Event()
+    resume = threading.Event()
+    scans: list[int] = []
+    _install_instrumented_session(monkeypatch, mid_scan, resume, scans)
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    far = Time.seconds(Fraction(299, 25))
+    try:
+        adapter.request(_request_for_path(long_gop_media, 3, sample_time=far))
+        assert mid_scan.wait(2.0), "native scan never reached mid-flight"
+        adapter.cancel(generation=3)
+        resume.set()
+        assert _wait_for(
+            qt_application,
+            lambda: any(entry.cancelled for entry in recorder.completions),
+            timeout_ms=2_000,
+        )
+        for _ in range(20):
+            qt_application.processEvents()
+        assert recorder.frames == []
+        # The scan was aborted well before the 300-frame fixture finished.
+        assert scans and scans[0] < 300
+    finally:
+        resume.set()
+        adapter.close()
+
+
+def test_same_generation_supersede_does_not_wait_for_real_native_scan(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    long_gop_media: Path,
+) -> None:
+    """A newer same-generation demand is served without finishing the old scan."""
+
+    mid_scan = threading.Event()
+    resume = threading.Event()
+    scans: list[int] = []
+    _install_instrumented_session(monkeypatch, mid_scan, resume, scans)
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    far = Time.seconds(Fraction(299, 25))
+    near = Time.seconds(Fraction(1, 25))
+    try:
+        adapter.request(_request_for_path(long_gop_media, 5, sample_time=far))
+        assert mid_scan.wait(2.0), "native scan never reached mid-flight"
+        adapter.request(_request_for_path(long_gop_media, 5, sample_time=near))
+        resume.set()
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        assert recorder.frames[0].request.sample_time == near
+        # The superseded far scan did not run to completion.
+        assert scans and scans[0] < 300
+    finally:
+        resume.set()
+        adapter.close()
+
+
+def test_close_aborts_a_real_native_scan_without_detached_worker(
+    qt_application: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    long_gop_media: Path,
+) -> None:
+    """Close aborts a real scan at the cooperative predicate and reclaims it."""
+
+    mid_scan = threading.Event()
+    resume = threading.Event()
+    scans: list[int] = []
+    _install_instrumented_session(monkeypatch, mid_scan, resume, scans)
+    monkeypatch.setattr(real_media, "_CLOSE_TIMEOUT_MS", 1_000)
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    thread = adapter._thread
+    try:
+        adapter.request(
+            _request_for_path(
+                long_gop_media,
+                7,
+                sample_time=Time.seconds(Fraction(299, 25)),
+            )
+        )
+        assert mid_scan.wait(2.0), "native scan never reached mid-flight"
+
+        def release_after_close() -> None:
+            time.sleep(0.05)
+            resume.set()
+
+        threading.Thread(target=release_after_close, daemon=True).start()
+        adapter.close()
+        assert thread.isFinished() is True
+        assert thread not in real_media._DETACHED_VIDEO_THREADS
+        assert scans and scans[0] < 300
+    finally:
+        resume.set()
+        adapter.close()

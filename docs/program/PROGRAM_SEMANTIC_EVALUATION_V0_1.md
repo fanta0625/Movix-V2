@@ -7,7 +7,7 @@
 - 状态：**Accepted。** 2026-08-04经战略总对话审核接受；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
 - 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §26接受独立节目音频、source-independent decoder交接、共同preflight与mixer延期边界。§§2–25保留为linked-only实现的历史记录；其中“audio-only/独立audio unsupported”、singular audio DTO、`AVClipLink`能力和linked-only选择规则均已由§26及本次原子cutover Supersede，不得再作为当前Program行为引用。
 - 长期 owner：`movix.program`。
-- 实施状态：**Program独立音频原子cutover已实现。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program基础实现与本任务`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`共同形成当前路线：三个公共evaluator使用可选video与有序audio contributions，package-root公开面为42项；旧silence/link/audio-only oracle已删除，既有30份语言无关语义向量已迁移到最终DTO。共享多贡献mixer已由后继`movix.media`实现并接入Preview/Export（见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）；完整Product与正式GUI/物理声音验收仍未完成。
+- 实施状态：**Program独立音频原子cutover已实现。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program基础实现与本任务`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`共同形成当前路线：三个公共evaluator使用可选video与有序audio contributions，package-root公开面为48项（含执行窗口API，§28）；旧silence/link/audio-only oracle已删除，既有30份语言无关语义向量已迁移到最终DTO。共享多贡献mixer已由后继`movix.media`实现并接入Preview/Export（见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）；完整Product与正式GUI/物理声音验收仍未完成。
 - 本文接受本身不授权代码实现；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`与本次`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`均来自用户独立明确授权。该授权不包含mixer DSP、Timeline unlink产品入口、Project schema/history、application entry、Diagnostics路线或Qt Quick。
 - 后继设计状态：[Program Consumer Preflight / Adapters v0.1](PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)的001C历史设计与v0.4-only admission reset均已Accepted；Preview与Export已接入Workspace唯一`MediaObservationOwner`，轻量Media Panel/Recheck已删除，完整Media Product仍未完成。
 
@@ -820,7 +820,7 @@ ProgramSemantics: TypeAlias = (
 
 ### 12.6 历史linked-only公共面汇总（已由§26替换）
 
-以下47项是已由§26替换的历史package-root公共面；当前42项公共面以API Map、`src/movix/program/__init__.py`和§26.8为准：
+以下47项是已由§26替换的历史package-root公共面；当前48项公共面以API Map、`src/movix/program/__init__.py`和§26.8为准：
 
 ```text
 constant
@@ -1434,7 +1434,7 @@ class ProgramInstantSemantics:
     audio_contributions: tuple[ProgramInstantAudio, ...]
 ```
 
-因此目标`ProgramAudioSpan`/`ProgramInstantAudio`不含`link_id`、`linked_video_source`或linked kind。`ProgramAudioKind`、`ProgramSilenceReason`、`ProgramAudioSilence`、`ProgramSegmentAudio`与`ProgramInstantSilence`已随原子cutover删除；`AUDIO_ONLY_PROGRAM`和`INDEPENDENT_AUDIO_CLIP`已从`ProgramUnsupportedCode`删除，`TEXT_CLIP`继续按当前Contract typed阻塞。当前精确公开面已由owner module、package `__all__`、Contract测试和API Map同步为42项。
+因此目标`ProgramAudioSpan`/`ProgramInstantAudio`不含`link_id`、`linked_video_source`或linked kind。`ProgramAudioKind`、`ProgramSilenceReason`、`ProgramAudioSilence`、`ProgramSegmentAudio`与`ProgramInstantSilence`已随原子cutover删除；`AUDIO_ONLY_PROGRAM`和`INDEPENDENT_AUDIO_CLIP`已从`ProgramUnsupportedCode`删除，`TEXT_CLIP`继续按当前Contract typed阻塞。当前精确公开面已由owner module、package `__all__`、Contract测试和API Map同步为42项（§28执行窗口另加6项，合计48项）。
 
 ### 26.4 dependency与capability
 
@@ -1485,7 +1485,7 @@ class ProgramInstantSemantics:
 
 ### 26.8 当前实现证据
 
-- 当前`movix.program.__all__`为42项；公开面不含`ProgramAudioKind`、`ProgramSilenceReason`、旧silence DTO或`link_id`/关联video字段。
+- 当前`movix.program.__all__`为48项（含§28执行窗口6项）；公开面不含`ProgramAudioKind`、`ProgramSilenceReason`、旧silence DTO或`link_id`/关联video字段。
 - full、range和Time求值均扫描独立Audio Track，按Timeline规范顺序产生零、一或多项贡献；多项只产生一个`AUDIO_CONTRIBUTION_MIX` requirement，由共享`movix.media` mixer在Preview/Export各自READY后执行完整有序贡献。
 - 当前测试覆盖audio-only、独立Audio Clip、linked/unlink等值、贡献边界、instant、dependency、capability、source revision、取消/stale及公共导入；多贡献求与/饱和/block独立/失败不补零由`tests/media/test_audio_mix.py`覆盖。完整自动门和正式入口人工门仍按本任务验证计划执行。
 
@@ -1565,3 +1565,53 @@ runner必须继续逐值比较tuple顺序、exact rational、dependency、capabi
 **分段是必要条件**（2026-09-19 补）：`select_audio_contributions` 要求元素覆盖整个查询区间，因此最终 evaluator **必须**先用 `collect_boundaries` 分段、再逐段调用贡献选择（`segment_element_program` 即该形状）；直接拿整个容器区间查询会漏掉延迟/短元素。`video_contribution` 同样只能消费合法分段，不得跨越元素结束点或层序变化点。分段结果的合并按 **Element 分组**进行（`merge_contributions`）：平坦列表相邻合并在两个元素交错时会漏并，这一点已由聚焦测试捕获并修正。
 
 **视频与音频的合并/排序契约不同**（2026-09-19 补）：视频是**一条可见画面时间序列**，输出必须严格按时间排列，`A → B → A` 遮挡（下层 A 覆盖整个 scope、上层 B 只覆盖中段）必须得到三段，且 A 的两段**不得跨 B 合并**；只有紧邻的同一 Element 段才可合并（`sequence_video_contributions`）。音频是**并行贡献者**，同一 Element 的段可以在分段结果中与其它 Element 交错，因此先按 Program owner 的规范顺序（`timeline.tracks` → `track.items` → `clip.elements`，`element_contributor_order`）排序、再单遍合并相邻同 Element 段（`sequence_audio_contributions`）——**先排序再合并**；按输入扫描顺序合并会让结果依赖调用方的段顺序。最终排序遵循该 owner 顺序，不以“确定性”替代契约。
+
+## 28. Accepted后继：不可变 Program 执行窗口（`integration/preview-engine` 集成中间态）
+
+本节落实 [ADR-0011 §1](../adr/0011-independent-contribution-program-preview-engine.md) 与 [AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)。状态：**已实现并由正式 Workspace Program Preview 真实消费**；分支仍为集成中间态，不得合并或发布。
+
+### 28.1 owner 与边界
+
+- `movix.program` 仍是 Project/Timeline、视频可见性、独立有序音频贡献、source mapping、层序与精确时间的唯一解释者。它在现有 `ProgramEvaluationSuccess`（FULL semantics）之上编译一个半开、有界的不可变执行窗口；窗口不是第二 Program 模型，也不重新解释 Track/Clip。
+- `movix.program.execution_window` 只依赖 `movix.core`、`movix.program.models` 与标准库；不依赖 `movix.media`/`movix.preflight`/`movix.app`/`movix.ui`/Qt/PyAV。它不执行媒体 I/O、不拥有 scheduler/decoder/transport，也不修改 Project/history/dirty/revision/selection。
+- 窗口是运行时数据：不进入 Project JSON、Save/Reopen 或任何持久字段。调用方提供纯值 `asset_id → media observation revision` 映射；窗口只记录，不观察媒体。
+
+### 28.2 公共形状
+
+```python
+def compile_program_execution_window(
+    program: ProgramEvaluationSuccess,
+    *,
+    window_range: TimeRange | None = None,
+    source_revisions: Mapping[str, int] | None = None,
+) -> ProgramExecutionWindow: ...
+```
+
+- `ProgramExecutionWindow` 携带 `correlation`（Program/project identity 与 `project_revision`）、`range: TimeRange | None`、`edit_rate`、`duration`、有序 `video: tuple[ProgramExecutionWindowVideo, ...]`、`audio: tuple[ProgramExecutionWindowAudioSegment, ...]` 与 `has_audio_after_range: bool`。
+- `ProgramExecutionWindowVideo` 记录 `(track_id, clip_id, element_id)`、`ProgramSourceKey`、窗口裁剪后的 `timeline_range`/`source_range`、`conform`、`frame_rate`、`declared_duration`、`display_transform`、严格 `binding`、`media_target` 与 `media_revision: int | None`。
+- `ProgramExecutionWindowAudioSegment` 记录一个连续 Program-time 子区间与其按 Program 规范顺序排列的 `ProgramExecutionWindowAudio`；每项记录 `(track_id, clip_id, element_id)`、`ProgramSourceKey`、覆盖整段的 `source_range`、`binding`、`media_target`、`media_revision`、`presentation_offset` 与 `sample_rate`。
+- `ProgramExecutionWindowVideoSample` 由 `video_sample_at(at)` 返回，记录 `program_time`、`source_time`、`sample_time` 与 `source_frame`。音频的 source time 由窗口 `source_range` 与段 `timeline_range` 的仿射差一次性得到，消费方只做平移，不重新选择贡献。
+
+### 28.3 不变量
+
+- 非空 Program 的窗口 `range` 严格位于 `[0, EOS)`；空 Program（`EOS == 0`）编译为 `range is None` 的空窗口。
+- `audio` 段按时间有序并严格 partition `range`（含 gap/零贡献 silence）；每个贡献的 `source_range.duration` 等于其段 `timeline_range.duration`。`video` 有序、互不重叠且都位于 `range` 内。
+- 窗口裁剪一个跨边界 segment 时，`source_range` 起点按同一偏移平移，保证同一 Program time 的 source time 与 canonical semantics 逐值一致。
+- `video_sample_at` 使用与 canonical §26.4/§27.7 相同的取帧规则：`conform=none` 必须精确对齐 `frame_rate`，否则 `CoreError(FRAME_MISALIGNED)`；`nearest_frame` 按半帧取最近帧（ties 向下）并在有 `declared_duration` 时钳制最后一帧；未知 conform 为 `CoreError(UNSUPPORTED_CONFORM)`。
+- `has_future_audio(at)` 由窗口内 `at` 之后的贡献或 `has_audio_after_range` 决定，因此一个有界窗口仍能正确回答 Program 级“之后是否还有音频”，不需要消费方回退到完整 semantics。
+- 缺少 observation revision 的贡献记录 `media_revision=None`；需要 revision 的视频消费者必须结构化拒绝，不得猜测。
+- 窗口是短时有界值：其 `range.duration` 不超过消费方的有界 horizon，且不随播放时长或 tick 数增长。连续播放复用同一窗口；只有真实播放位置加 forward reserve（单帧 lookahead 与音频 high-watermark 的较大者）超出窗口末端时才编译下一窗口。
+- 窗口左边界由真实播放位置决定（`playhead - frame`），不以任何前方查询时间推导；一个位于播放头前方的音频 cursor 只能把右边界扩展到包含该 cursor，不得把左边界前移，也不得对 cursor 重复叠加 high-watermark。因此当前帧、下一帧 lookahead 与音频预填目标在同一窗口内同时成立。
+
+### 28.4 消费者义务
+
+- Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。
+- 正式 Workspace admission 仍提供同一批已接受的 per-asset media observation revision；`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead 与音频 high-watermark 填充。窗口在左边界 `playhead - frame` 与右需求 `playhead + reserve`（`reserve = max(high_watermark, edit-frame duration)`）都落在窗口内时逐帧复用；音频 cursor 只影响右需求的包含判断，预填终点始终由 `playhead` 导出。每次续窗的 `range` 以 `playhead - frame` 为起点、以有界 horizon 为终点，因此编译频率是每 horizon 量级。音视频交错查询在窗口覆盖全部实际需求时不触发重编译，不会前后振荡。seek/scrub/retry/refresh 使 generation 失效并丢弃旧窗口，不得复用。
+- 视频 hard cut 不重选、不静音、不重启独立音频 clock；失败的实际音频贡献不得降级为零贡献 silence。
+
+### 28.5 当前实现与验证证据
+
+- `movix.program.__all__` 为48项；执行窗口6项由 `movix.program.execution_window` 拥有，并由 `tests/program/test_program_public_api.py` 的 owner 映射验证。
+- `tests/program/test_program_execution_window.py` 逐值比较窗口与 canonical `ProgramEvaluationSuccess`（可选视频、0..N 独立音频、严格 binding、精确 source range、裁剪边界、空 Program、缺 revision、`has_future_audio`、conform 取帧）。
+- `tests/app/test_av_preview_coordinator.py` 覆盖窗口有界性与按播放位置重编译；`tests/app/test_preview_audio.py`、`tests/app/test_preview_program_preflight_adapter.py`、`tests/ui/test_qt_preview*.py`、`tests/ui/test_program_monitor_refresh.py` 覆盖 app 映射、lookahead/取消/refresh 与真实 Workspace semantic Driver。
+- 正式 `movix PATH_TO_PROJECT` 的可见画面、声音/A-V sync、present interval、DPI/RHI 与持续资源表现仍 `DEFERRED`；offscreen 结果不替代。

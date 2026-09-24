@@ -1636,3 +1636,412 @@ def test_generation_change_clears_lookahead_and_cancels_prefetch() -> None:
     assert new_lookahead is not None
     assert new_lookahead.generation != old_lookahead.generation
     assert new_lookahead.timeline_time == Time(1, 5) + coordinator.edit_rate.frame_duration
+
+
+def test_execution_window_is_bounded_and_recompiles_across_playback() -> None:
+    """The Preview playhead consumes a short window, never a growing one."""
+
+    from movix.app.av_preview import _PREVIEW_WINDOW_HORIZON
+
+    harness = _single_video_clip_harness(duration=Time.seconds(5))
+    coordinator = harness.coordinator
+    coordinator.play()
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+
+    first = coordinator._program_projection.window
+    assert first.range is not None
+    assert first.range.duration <= _PREVIEW_WINDOW_HORIZON
+
+    harness.clock.advance(Time.seconds(2))
+    coordinator.pump()
+
+    second = coordinator._program_projection.window
+    assert second.range is not None
+    assert second.range.start > first.range.start
+    assert second.range.duration <= _PREVIEW_WINDOW_HORIZON
+    assert second.range.end <= coordinator.duration
+    request = coordinator.state.video_request
+    assert request is not None
+    assert request.timeline_time >= second.range.start
+
+
+def _count_window_compiles(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    import movix.app.av_preview as av_preview
+
+    calls: list[int] = []
+    real = av_preview.compile_program_execution_window
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(
+        av_preview,
+        "compile_program_execution_window",
+        counting,
+    )
+    return calls
+
+
+def _drive_monotonic_playback(harness: _Harness, steps: int) -> None:
+    coordinator = harness.coordinator
+    frame = coordinator.edit_rate.frame_duration
+    for _ in range(steps):
+        harness.clock.advance(frame)
+        coordinator.pump()
+        if harness.video_decoder.pending_request is not None:
+            coordinator.accept_video_frame(
+                harness.video_decoder.complete_next()
+            )
+
+
+def test_window_reuses_one_compile_for_per_frame_playback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Per-frame playback inside the window must not recompile the window."""
+
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+    coordinator.pump()
+    baseline = len(compiles)
+
+    # 12 frames is well inside horizon - reserve (~18 frames at 25 fps).
+    _drive_monotonic_playback(harness, 12)
+
+    assert coordinator.state.position > Time.zero()
+    assert len(compiles) == baseline
+
+
+def test_window_compile_count_stays_far_below_playback_ticks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long Program recompiles a bounded number of times, not per tick."""
+
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(20))
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+    coordinator.pump()
+    baseline = len(compiles)
+
+    ticks = 150  # 6 seconds at 25 fps
+    _drive_monotonic_playback(harness, ticks)
+
+    recompiles = len(compiles) - baseline
+    assert coordinator.state.position >= Time.seconds(5)
+    assert recompiles >= 2
+    assert recompiles <= 12
+    assert recompiles * 4 < ticks
+
+
+def test_window_recompiles_only_near_the_forward_edge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    baseline = len(compiles)
+    frame = coordinator.edit_rate.frame_duration
+
+    # Walk one frame at a time and count how many positions force a new window.
+    for index in range(0, 100):
+        position = Time.frames(index, coordinator.edit_rate)
+        coordinator._window_position = position
+        coordinator._ensure_window(position)
+    recompiles = len(compiles) - baseline
+    assert recompiles >= 4
+    assert recompiles <= 8
+
+
+def test_window_always_covers_lookahead_and_audio_prefill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    duration = coordinator.duration
+    frame = coordinator.edit_rate.frame_duration
+    reserve = max(coordinator.tuning.high_watermark, frame)
+
+    for index in range(0, 120, 3):
+        position = Time.frames(index, coordinator.edit_rate)
+        coordinator._window_position = position
+        coordinator._ensure_window(position)
+        window = coordinator._program_projection.window
+        assert window.range is not None
+        assert window.range.start <= max(Time.zero(), position - frame)
+        assert window.range.end >= min(position + reserve, duration)
+        # The next-frame lookahead is always inside the window.
+        assert window.video_sample_at(position + frame) is not None or (
+            position + frame >= duration
+        )
+
+
+def test_seek_does_not_reuse_the_previous_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    first_window = coordinator._program_projection.window
+    assert first_window.range is not None
+    before = len(compiles)
+
+    coordinator.seek(Time(1, 2))
+
+    after = len(compiles)
+    assert after > before
+    seek_window = coordinator._program_projection.window
+    assert seek_window is not first_window
+    assert seek_window.range is not None
+    assert seek_window.range.start <= Time(1, 2)
+    assert seek_window.range.end >= Time(1, 2)
+
+
+def test_audio_fill_crosses_a_window_boundary_without_losing_contributions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.program._evaluation_support import (
+        add_asset,
+        add_track,
+        audio_binding,
+        insert_audio,
+        insert_video,
+        make_project,
+        video_binding,
+    )
+
+    compiles = _count_window_compiles(monkeypatch)
+    project = make_project()
+    add_asset(
+        project,
+        asset_id="av",
+        video_id="v",
+        audio_id="a",
+        video_binding=video_binding(0, 0),
+        audio_binding=audio_binding(0, 0),
+    )
+    add_track(project, "v1", TrackKind.MEDIA)
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="av",
+        stream_id="v",
+        clip_id="clip-v",
+        at=Time.zero(),
+        duration=Time.seconds(10),
+    )
+    add_track(project, "a1", TrackKind.MEDIA)
+    insert_audio(
+        project,
+        track_id="a1",
+        asset_id="av",
+        stream_id="a",
+        clip_id="clip-a1",
+        at=Time.zero(),
+        duration=Time.seconds(10),
+    )
+    add_track(project, "a2", TrackKind.MEDIA)
+    insert_audio(
+        project,
+        track_id="a2",
+        asset_id="av",
+        stream_id="a",
+        clip_id="clip-a2",
+        at=Time.zero(),
+        duration=Time.seconds(10),
+    )
+    harness = _harness(project, project.timeline.id)
+    coordinator = harness.coordinator
+    _prime_audio_playback(harness)
+    baseline = len(compiles)
+    frame = coordinator.edit_rate.frame_duration
+
+    seen_clip_ids: list[tuple[str, ...]] = []
+    last_range_end: Time | None = None
+    for _ in range(12):  # 3 seconds of audio in 0.25 s steps
+        coordinator.accept_audio_device_observation(
+            harness.device.advance_frames(12_000)
+        )
+        while harness.audio_decoder.pending_requests:
+            request = harness.audio_decoder.pending_requests[0]
+            seen_clip_ids.append(
+                tuple(value.clip_id for value in request.contributions)
+            )
+            if last_range_end is not None:
+                # PCM output ranges must stay contiguous across the boundary.
+                assert request.timeline_range.start == last_range_end
+            last_range_end = request.timeline_range.end
+            coordinator.accept_pcm_buffered(
+                harness.audio_decoder.complete_next()
+            )
+        if harness.video_decoder.pending_request is not None:
+            coordinator.accept_video_frame(
+                harness.video_decoder.complete_next()
+            )
+        window = coordinator._program_projection.window
+        position = coordinator.state.position
+        assert window.range is not None
+        assert window.range.contains(position)
+        assert window.range.end >= min(position + frame, coordinator.duration)
+
+    recompiles = len(compiles) - baseline
+    assert recompiles >= 2
+    assert recompiles <= 6
+    assert seen_clip_ids
+    assert all(set(ids) == {"clip-a1", "clip-a2"} for ids in seen_clip_ids)
+    assert coordinator.state.playback_status is PlaybackStatus.PLAYING
+    assert coordinator.state.position >= Time.seconds(2)
+
+
+def test_forward_audio_query_keeps_current_video_and_lookahead_covered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A forward audio cursor must not push the window past the playhead."""
+
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    playhead = Time(3, 5)  # 0.60 s
+    audio_cursor = Time(4, 5)  # 0.80 s
+    coordinator._window_position = playhead
+    coordinator._ensure_window()
+    first = coordinator._program_projection.window
+    assert first.range is not None
+    baseline = len(compiles)
+    frame = coordinator.edit_rate.frame_duration
+
+    coordinator._resolve_audio_at(audio_cursor)
+
+    assert len(compiles) == baseline
+    window = coordinator._program_projection.window
+    assert window is first
+    assert window.range is not None
+    assert window.range.contains(playhead)
+    assert window.range.contains(playhead + frame)
+    assert (
+        coordinator._program_projection.resolve_video_request(
+            playhead,
+            generation=1,
+        )
+        is not None
+    )
+    assert (
+        coordinator._program_projection.resolve_video_request(
+            playhead + frame,
+            generation=1,
+        )
+        is not None
+    )
+
+
+def test_interleaved_video_and_audio_queries_do_not_oscillate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    playhead = Time(3, 5)
+    coordinator._window_position = playhead
+    coordinator._ensure_window()
+    baseline = len(compiles)
+    frame = coordinator.edit_rate.frame_duration
+    audio_cursor = playhead + Time(1, 5)  # 0.80 s, inside the prefill target
+
+    for _ in range(4):
+        coordinator._resolve_visual(playhead)
+        coordinator._resolve_audio_at(audio_cursor)
+        coordinator._resolve_visual(playhead + frame)
+        coordinator._resolve_audio_at(audio_cursor)
+        coordinator._has_future_audio(playhead)
+
+    assert len(compiles) == baseline
+    window = coordinator._program_projection.window
+    assert window.range is not None
+    assert window.range.contains(audio_cursor)
+    assert window.range.contains(playhead + frame)
+
+
+def test_forward_query_extends_only_the_right_edge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    playhead = Time(3, 5)
+    coordinator._window_position = playhead
+    coordinator._ensure_window()
+    before = coordinator._program_projection.window
+    assert before.range is not None
+    baseline = len(compiles)
+    frame = coordinator.edit_rate.frame_duration
+    reserve = max(coordinator.tuning.high_watermark, frame)
+
+    # A query well beyond the current right edge must still keep the playhead
+    # inside the compiled range.
+    far_cursor = Time(3, 2)  # 1.50 s
+    coordinator._ensure_window(far_cursor)
+
+    assert len(compiles) > baseline
+    window = coordinator._program_projection.window
+    assert window.range is not None
+    left = max(Time.zero(), playhead - frame)
+    horizon = max(Time(1, 1), reserve + frame)
+    assert window.range.start <= left
+    assert window.range.contains(playhead)
+    assert window.range.contains(far_cursor)
+    # The right edge follows the playhead horizon (extended only to include the
+    # cursor); it is never ``cursor + high-watermark``.
+    assert window.range.end <= left + horizon
+    assert window.range.end < far_cursor + reserve
+
+
+def test_window_capacity_stays_within_the_bounded_horizon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    frame = coordinator.edit_rate.frame_duration
+    reserve = max(coordinator.tuning.high_watermark, frame)
+    horizon = max(Time(1, 1), reserve + frame)
+
+    for index in range(0, 120, 5):
+        playhead = Time.frames(index, coordinator.edit_rate)
+        coordinator._window_position = playhead
+        coordinator._ensure_window()
+        window = coordinator._program_projection.window
+        assert window.range is not None
+        assert window.range.duration <= horizon
+        assert window.range.end <= coordinator.duration
+        assert window.range.contains(playhead)
+
+
+def test_audio_prefill_target_uses_playhead_not_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compiles = _count_window_compiles(monkeypatch)
+    harness = _single_video_clip_harness(duration=Time.seconds(10))
+    coordinator = harness.coordinator
+    playhead = Time(3, 5)
+    frame = coordinator.edit_rate.frame_duration
+    reserve = max(coordinator.tuning.high_watermark, frame)
+    coordinator._window_position = playhead
+    coordinator._ensure_window()
+    window = coordinator._program_projection.window
+    assert window.range is not None
+    baseline = len(compiles)
+
+    # The prefill target is playhead + high-watermark, not cursor + another
+    # high-watermark: querying at the cursor must reuse the same window.
+    cursor = playhead + coordinator.tuning.high_watermark
+    coordinator._ensure_window(cursor)
+
+    assert len(compiles) == baseline
+    assert coordinator._program_projection.window is window
+    assert window.range.start <= playhead - frame
+    assert window.range.end >= min(playhead + reserve, coordinator.duration)

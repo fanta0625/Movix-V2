@@ -12,9 +12,10 @@
 //! function so it can be unit tested without a decoder.
 
 use std::cmp::Ordering;
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
 use std::path::Path;
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::{Arc, Once};
 
 use ffmpeg_next as ffmpeg;
 use ffmpeg::ffi;
@@ -34,6 +35,36 @@ fn ensure_ffmpeg_initialized() -> Result<(), DecodeError> {
         });
     });
     result
+}
+
+/// FFmpeg I/O interrupt callback for one shared cancel flag.
+///
+/// FFmpeg calls this from the thread that is blocked in `av_read_frame` or
+/// `av_seek_frame`, without the Python GIL, so it only reads the atomic flag.
+/// Returning `1` aborts the blocking operation with `AVERROR_EXIT`.
+unsafe extern "C" fn interrupt_on_cancel(opaque: *mut c_void) -> c_int {
+    if opaque.is_null() {
+        return 0;
+    }
+    let flag = unsafe { &*(opaque as *const AtomicBool) };
+    if flag.load(AtomicOrdering::SeqCst) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Map an interrupted FFmpeg call to the distinct cancellation result.
+///
+/// Cancellation is never a media failure: when the shared flag caused the
+/// abort, the structured error is `Cancelled` rather than the underlying
+/// `AVERROR_EXIT`/decode failure.
+fn cancelled_if_interrupted(interrupted: bool, error: DecodeError) -> DecodeError {
+    if interrupted {
+        DecodeError::Cancelled
+    } else {
+        error
+    }
 }
 
 /// A structured failure at the media boundary.
@@ -197,6 +228,7 @@ pub struct VideoSourceSession {
     lookahead: Option<RawFrame>,
     scaler: Option<ffmpeg::software::scaling::Context>,
     scaler_key: Option<(ffmpeg::format::Pixel, u32, u32)>,
+    cancel_flag: Option<Arc<AtomicBool>>,
 }
 
 unsafe impl Send for VideoSourceSession {}
@@ -208,6 +240,7 @@ impl VideoSourceSession {
         kind: &str,
         format_stream_id: Option<i64>,
         forward_window: Rational,
+        cancel_flag: Option<Arc<AtomicBool>>,
     ) -> Result<Self, DecodeError> {
         ensure_ffmpeg_initialized()?;
         let path = Path::new(media_path);
@@ -276,6 +309,19 @@ impl VideoSourceSession {
                 detail: "Unable to allocate a demux packet".to_string(),
             });
         }
+        if let Some(flag) = &cancel_flag {
+            // Install the interrupt callback before the first read/seek so a
+            // blocking demux or seek can observe a cross-thread cancel without
+            // the GIL.  The Arc stays owned by this session, so the opaque
+            // pointer is valid for the whole lifetime of the format context.
+            let context = unsafe { input.as_ptr() } as *mut ffi::AVFormatContext;
+            unsafe {
+                (*context).interrupt_callback = ffi::AVIOInterruptCB {
+                    callback: Some(interrupt_on_cancel),
+                    opaque: Arc::as_ptr(flag) as *mut c_void,
+                };
+            }
+        }
         Ok(VideoSourceSession {
             core: Some(Core { input, decoder }),
             stream_index: index.max(0) as usize,
@@ -296,6 +342,7 @@ impl VideoSourceSession {
             lookahead: None,
             scaler: None,
             scaler_key: None,
+            cancel_flag,
         })
     }
 
@@ -317,6 +364,14 @@ impl VideoSourceSession {
 
     pub fn retained_raw_frame_count(&self) -> i64 {
         (if self.cursor.is_some() { 1 } else { 0 }) + (if self.lookahead.is_some() { 1 } else { 0 })
+    }
+
+    /// True while the shared cancel flag is set by the owning worker.
+    fn is_interrupted(&self) -> bool {
+        match &self.cancel_flag {
+            Some(flag) => flag.load(AtomicOrdering::SeqCst),
+            None => false,
+        }
     }
 
     pub fn close(&mut self) {
@@ -487,6 +542,9 @@ impl VideoSourceSession {
 
     fn read_next_raw(&mut self, py: Python<'_>) -> Result<Option<RawFrame>, DecodeError> {
         loop {
+            if self.is_interrupted() {
+                return Err(DecodeError::Cancelled);
+            }
             let mut frame = ffmpeg::frame::Video::empty();
             let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
             let ret = unsafe {
@@ -550,12 +608,15 @@ impl VideoSourceSession {
                 continue;
             }
             if read < 0 {
-                return Err(DecodeError::DecodeFailed {
-                    detail: format!(
-                        "Unable to read media file: {}",
-                        ffmpeg::Error::from(read)
-                    ),
-                });
+                return Err(cancelled_if_interrupted(
+                    self.is_interrupted(),
+                    DecodeError::DecodeFailed {
+                        detail: format!(
+                            "Unable to read media file: {}",
+                            ffmpeg::Error::from(read)
+                        ),
+                    },
+                ));
             }
             let packet_stream = unsafe { (*self.packet).stream_index };
             if packet_stream < 0 || packet_stream as usize != self.stream_index {
@@ -575,6 +636,9 @@ impl VideoSourceSession {
     }
 
     fn seek(&mut self, py: Python<'_>, target: &Rational) -> Result<(), DecodeError> {
+        if self.is_interrupted() {
+            return Err(DecodeError::Cancelled);
+        }
         let ticks = self
             .start_timestamp
             .checked_add(target.div_floor(&self.time_base))
@@ -596,9 +660,12 @@ impl VideoSourceSession {
             )
         });
         if result < 0 {
-            return Err(DecodeError::SeekFailed {
-                detail: format!("Unable to seek media file: {}", ffmpeg::Error::from(result)),
-            });
+            return Err(cancelled_if_interrupted(
+                self.is_interrupted(),
+                DecodeError::SeekFailed {
+                    detail: format!("Unable to seek media file: {}", ffmpeg::Error::from(result)),
+                },
+            ));
         }
         self.seek_count += 1;
         self.eof_sent = false;
@@ -714,6 +781,38 @@ mod tests {
         assert_eq!(
             classify(None, &target, Some(&r(19, 10))),
             RawAction::EndOfStream
+        );
+    }
+
+    #[test]
+    fn interrupt_callback_reports_the_shared_flag() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let opaque = Arc::as_ptr(&flag) as *mut c_void;
+        assert_eq!(unsafe { interrupt_on_cancel(opaque) }, 0);
+        flag.store(true, AtomicOrdering::SeqCst);
+        assert_eq!(unsafe { interrupt_on_cancel(opaque) }, 1);
+        assert_eq!(unsafe { interrupt_on_cancel(std::ptr::null_mut()) }, 0);
+    }
+
+    #[test]
+    fn interrupted_ffmpeg_failure_maps_to_cancellation() {
+        let failure = DecodeError::DecodeFailed {
+            detail: "io".to_string(),
+        };
+        assert_eq!(
+            cancelled_if_interrupted(true, failure.clone()),
+            DecodeError::Cancelled
+        );
+        assert_eq!(
+            cancelled_if_interrupted(false, failure.clone()),
+            failure
+        );
+        let seek = DecodeError::SeekFailed {
+            detail: "seek".to_string(),
+        };
+        assert_eq!(
+            cancelled_if_interrupted(true, seek),
+            DecodeError::Cancelled
         );
     }
 }

@@ -16,6 +16,7 @@ from movix.core import (
 from movix.media import (
     DecodedVideoFrame,
     MediaError,
+    PreviewVideoCancelToken,
     PreviewVideoDecodeCancelled,
     PreviewVideoSource,
     open_preview_video_session,
@@ -546,3 +547,63 @@ def test_real_native_close_reclaims_retained_frames_and_is_idempotent() -> None:
     with pytest.raises(MediaError) as raised:
         _at(session, Time.zero())
     assert raised.value.code == "media_session_closed"
+
+
+def test_cancel_token_interrupts_a_real_native_seek_and_recovers() -> None:
+    """A pre-set cross-thread cancel flag maps to cancellation on the seek path.
+
+    The flag is flipped before the call and no Python predicate is provided, so
+    the abort is observed by the native session's own ``seek`` entry guard, not
+    by FFmpeg's I/O interrupt callback.  Clearing the flag leaves the session
+    usable at the exact PTS.
+    """
+
+    token = PreviewVideoCancelToken()
+    session = open_preview_video_session(
+        _source("preview_25fps.mp4"),
+        cancel_token=token,
+    )
+    try:
+        token.cancel()
+        assert token.cancelled is True
+        with pytest.raises(PreviewVideoDecodeCancelled):
+            _at(session, Time.zero())
+
+        token.reset()
+        assert token.cancelled is False
+        frame = _at(session, Time.zero())
+    finally:
+        session.close()
+
+    assert frame.presentation_time == Time.zero()
+
+
+def test_cancel_token_interrupts_a_real_native_forward_scan() -> None:
+    """A pre-set cancel flag aborts a forward read at the native loop guard."""
+
+    token = PreviewVideoCancelToken()
+    session = open_preview_video_session(
+        _source("preview_25fps.mp4"),
+        cancel_token=token,
+    )
+    try:
+        assert _at(session, Time.zero()).presentation_time == Time.zero()
+
+        token.cancel()
+        with pytest.raises(PreviewVideoDecodeCancelled):
+            _at(session, _time(Fraction(1, 25)))
+
+        token.reset()
+        resumed = _at(session, _time(Fraction(1, 25)))
+    finally:
+        session.close()
+
+    assert resumed.presentation_time == Time.seconds(Fraction(1, 25))
+
+
+def test_open_preview_video_session_rejects_a_foreign_cancel_token() -> None:
+    with pytest.raises(TypeError, match="cancel_token must be"):
+        open_preview_video_session(
+            _source("preview_25fps.mp4"),
+            cancel_token=object(),  # type: ignore[arg-type]
+        )

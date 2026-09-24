@@ -18,9 +18,9 @@
 | `movix.core` | 62 | §2 |
 | `movix.compiler` | 2 | §3 |
 | `movix.editing` | 51 | §4 |
-| `movix.program` | 42 | §5 |
+| `movix.program` | 48 | §5 |
 | `movix.preflight` | 47 | §6 |
-| `movix.media` | 95 | §7 |
+| `movix.media` | 96 | §7 |
 | `movix.export` | 91 | §8 |
 | `movix.app` | 199 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 17 | §10.1 |
@@ -75,20 +75,21 @@
 
 旧`TimelineEditSession`、`EditHistory`及legacy command/snapshot名称已经不在当前`movix.editing.__all__`；本地图不保留兼容清单、fallback或计划API。
 
-## 5. `movix.program`（42）
+## 5. `movix.program`（48）
 
 公共入口：`from movix.program import ...`。当前公共面是只读、确定性、平台无关的Program Semantic Evaluation；它只依赖`movix.core`与标准库，不执行consumer preflight或媒体/backend I/O。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | evaluator / `movix.program.evaluation` | `evaluate_full_program`, `evaluate_program_at`, `evaluate_program_range` | [Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_public_evaluators.py`、`tests/program/test_program_evaluation_audio_selection.py` |
+| execution window / `movix.program.execution_window` | `compile_program_execution_window`, `ProgramExecutionWindow`, `ProgramExecutionWindowVideo`, `ProgramExecutionWindowVideoSample`, `ProgramExecutionWindowAudio`, `ProgramExecutionWindowAudioSegment` | [Program Semantic Evaluation §28](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[AV Preview §27](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/program/test_program_execution_window.py` |
 | version、query与correlation / `movix.program.models` | `PROGRAM_SEMANTICS_VERSION`, `ProgramInputCorrelation`, `FullProgramQuery`, `ProgramTimeQuery`, `ProgramRangeRequest`, `ProgramEvaluationQuery` | [Program Semantic Evaluation §5–§6](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_models_foundation.py` |
 | closed semantic enum / `movix.program.models` | `ProgramEvaluationMode`, `ProgramEvaluationStatus`, `ProgramTimeState`, `ProgramContentKind`, `ProgramFitMode`, `ProgramAlignment`, `ProgramBackground` | [Program Semantic Evaluation §10–§12](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_models_foundation.py` |
 | semantic DTO与alias / `movix.program.models` | `ProgramCanvasIntent`, `ProgramHeader`, `ProgramSourceKey`, `ProgramVideoSpan`, `ProgramAudioSpan`, `ProgramSegment`, `ProgramInstantVideo`, `ProgramInstantAudio`, `ProgramInstantSemantics`, `ProgramFullSemantics`, `ProgramRangeSemantics`, `ProgramSemantics` | [Program Semantic Evaluation §26](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_semantics_models.py`、`tests/program/test_program_segment_aggregation.py` |
 | dependency与capability / `movix.program.models` | `ProgramResourceFact`, `ProgramMediaRevisionConstraint`, `ProgramSourceDependency`, `ProgramCapabilityKind`, `ProgramCapabilityRequirement` | [Program Semantic Evaluation §14–§15](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_evaluation_dependencies.py` |
 | typed result / `movix.program.models` | `ProgramInvalidCode`, `ProgramUnsupportedCode`, `ProgramUnknownCode`, `ProgramEvaluationIssue`, `ProgramEvaluationSuccess`, `ProgramEvaluationInvalid`, `ProgramEvaluationUnsupported`, `ProgramEvaluationUnknown`, `ProgramEvaluationResult` | [Program Semantic Evaluation §10](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_evaluation_admission.py`、`tests/program/test_program_public_api.py` |
 
-上述42项均已从`movix.program`根公开；构造、扫描、admission、选择、聚合及forward/corruption/consumer projection测试seam未进入`__all__`。历史linked-only silence类型与link-derived audio字段不在当前公共面。
+上述48项均已从`movix.program`根公开；构造、扫描、admission、选择、聚合及forward/corruption/consumer projection测试seam未进入`__all__`。历史linked-only silence类型与link-derived audio字段不在当前公共面。
 
 ## 6. `movix.preflight`（47）
 
@@ -106,7 +107,7 @@
 
 上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（95）
+## 7. `movix.media`（96）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -115,7 +116,7 @@
 | error / `movix.media.errors` | `MediaError`, `MediaErrorDetails` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md) |
 | import / `movix.media.importing` | `import_probed_asset` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_importing.py` |
 | playback audio / `movix.media.playback_audio` | `AudioDecodeCancelled`, `DecodedAudioSegment`, `DecodedPCMBlock`, `PyAVAudioDecodeRequest`, `SUPPORTED_AUDIO_CHANNEL_COUNTS`, `decode_audio_with_pyav`, `select_bound_pyav_stream` | [Audio Playback Resolution](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_playback_audio.py` |
-| preview video session / `movix.media.preview_video` | `DecodedVideoFrame`, `PreviewVideoDecodeCancelled`, `PreviewVideoSession`, `PreviewVideoSource`, `open_preview_video_session` | [A/V Preview §25](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/media/test_preview_video_session.py`, `tests/ui/test_qt_real_media.py` |
+| preview video session / `movix.media.preview_video` | `DecodedVideoFrame`, `PreviewVideoCancelToken`, `PreviewVideoDecodeCancelled`, `PreviewVideoSession`, `PreviewVideoSource`, `open_preview_video_session` | [A/V Preview §25](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/media/test_preview_video_session.py`, `tests/ui/test_qt_real_media.py` |
 | program audio mix / `movix.media.audio_mix` | `AudioMixContribution`, `AudioMixRequest`, `MixedAudioChunk`, `bytes_per_output_frame`, `decode_and_mix_audio`, `mix_pcm_payloads` | [Audio Playback Resolution §14](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_audio_mix.py` |
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
 | expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures`, `adapt_probe_to_expected_media_baseline` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |

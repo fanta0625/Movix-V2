@@ -5,6 +5,14 @@ from .evaluation import (
     evaluate_program_at,
     evaluate_program_range,
 )
+from .execution_window import (
+    ProgramExecutionWindow,
+    ProgramExecutionWindowAudio,
+    ProgramExecutionWindowAudioSegment,
+    ProgramExecutionWindowVideo,
+    ProgramExecutionWindowVideoSample,
+    compile_program_execution_window,
+)
 from .models import (
     PROGRAM_SEMANTICS_VERSION,
     FullProgramQuery,
@@ -52,6 +60,12 @@ __all__ = (
     "evaluate_full_program",
     "evaluate_program_at",
     "evaluate_program_range",
+    "compile_program_execution_window",
+    "ProgramExecutionWindow",
+    "ProgramExecutionWindowVideo",
+    "ProgramExecutionWindowVideoSample",
+    "ProgramExecutionWindowAudio",
+    "ProgramExecutionWindowAudioSegment",
     "ProgramInputCorrelation",
     "FullProgramQuery",
     "ProgramTimeQuery",

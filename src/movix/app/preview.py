@@ -19,7 +19,10 @@ from movix.ui import (
     PreviewStatus,
 )
 
-from ._program_preview import _ProgramPreviewProjection
+from ._program_preview import (
+    _ProgramPreviewProjection,
+    compile_full_program_window,
+)
 
 
 class PreviewCoordinator:
@@ -33,7 +36,7 @@ class PreviewCoordinator:
     ) -> None:
         self._program_projection = _ProgramPreviewProjection(
             program,
-            source_revisions=source_revisions,
+            compile_full_program_window(program, source_revisions),
         )
         self._project_id = self._program_projection.project_id
         self._timeline_id = self._program_projection.timeline_id

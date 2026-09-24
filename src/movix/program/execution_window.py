@@ -1,0 +1,667 @@
+"""Immutable bounded Program-time execution window.
+
+`movix.program` owns the canonical Program semantics.  This module compiles
+one `ProgramEvaluationSuccess` (FULL semantics) into a short, half-open,
+bounded Program-time window that Preview/Export executors consume directly.
+The window records the canonical video contribution (zero or one) and the
+independent ordered 0..N audio contributions with exact source ranges, strict
+stream bindings, Program/project identity, and the caller-supplied per-asset
+media observation revision.
+
+The window never reinterprets Track/Clip, never derives audio from video, and
+never owns a scheduler, decoder, or transport.  It is runtime data only: it is
+not Project JSON, history, or a persistent field.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from fractions import Fraction
+
+from movix.core import (
+    ConformPolicy,
+    ContainerStreamBinding,
+    CoreError,
+    EntityId,
+    ErrorCode,
+    FrameRate,
+    LocalSemanticMediaTarget,
+    Time,
+    TimeRange,
+    VideoDisplayTransform,
+)
+
+from .models import (
+    ProgramEvaluationSuccess,
+    ProgramFullSemantics,
+    ProgramInputCorrelation,
+    ProgramSourceDependency,
+    ProgramSourceKey,
+)
+
+
+def _require_entity_id(value: object, *, field_name: str) -> EntityId:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty EntityId")
+    return value
+
+
+def _require_time(value: object, *, field_name: str) -> Time:
+    if not isinstance(value, Time):
+        raise TypeError(f"{field_name} must be a Time")
+    return value
+
+
+def _require_time_range(value: object, *, field_name: str) -> TimeRange:
+    if not isinstance(value, TimeRange):
+        raise TypeError(f"{field_name} must be a TimeRange")
+    if value.start < Time.zero():
+        raise ValueError(f"{field_name} start must not be negative")
+    return value
+
+
+def _require_revision(value: object, *, field_name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(
+            f"{field_name} must be a non-bool non-negative integer or None"
+        )
+    return value
+
+
+def _require_source_key(
+    value: object,
+    *,
+    field_name: str,
+    kind: str,
+) -> ProgramSourceKey:
+    if not isinstance(value, ProgramSourceKey):
+        raise TypeError(f"{field_name} must be a ProgramSourceKey")
+    if value.kind.value != kind:
+        raise ValueError(f"{field_name} must identify a {kind.upper()} source")
+    return value
+
+
+def _require_binding(
+    value: object,
+    *,
+    field_name: str,
+    source: ProgramSourceKey,
+) -> ContainerStreamBinding | None:
+    if value is None:
+        return None
+    if not isinstance(value, ContainerStreamBinding):
+        raise TypeError(f"{field_name} must be a ContainerStreamBinding or None")
+    if value.kind is not source.kind:
+        raise ValueError("binding kind must match the source kind")
+    return value
+
+
+def _canonical_source_revisions(
+    value: Mapping[str, int] | None,
+) -> dict[str, int]:
+    """Freeze asset-id to media observation revision as a plain dict."""
+
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise TypeError("source_revisions must be a mapping or None")
+    revisions: dict[str, int] = {}
+    for asset_id, revision in value.items():
+        if not isinstance(asset_id, str) or not asset_id:
+            raise TypeError("source_revisions keys must be non-empty asset ids")
+        if (
+            isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or revision < 0
+        ):
+            raise ValueError(
+                "source_revisions values must be non-bool non-negative integers"
+            )
+        revisions[asset_id] = revision
+    return revisions
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramExecutionWindowVideo:
+    """One canonical video contribution clipped to the window range."""
+
+    track_id: EntityId
+    clip_id: EntityId
+    element_id: EntityId
+    source: ProgramSourceKey
+    timeline_range: TimeRange
+    source_range: TimeRange
+    conform: ConformPolicy
+    frame_rate: FrameRate | None
+    declared_duration: Time | None
+    display_transform: VideoDisplayTransform
+    media_target: LocalSemanticMediaTarget
+    binding: ContainerStreamBinding | None
+    media_revision: int | None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.track_id, field_name="track_id")
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
+        _require_source_key(self.source, field_name="source", kind="video")
+        timeline_range = _require_time_range(
+            self.timeline_range,
+            field_name="timeline_range",
+        )
+        source_range = _require_time_range(
+            self.source_range,
+            field_name="source_range",
+        )
+        if timeline_range.duration != source_range.duration:
+            raise ValueError(
+                "video timeline_range and source_range durations must match"
+            )
+        if not isinstance(self.conform, ConformPolicy) or self.conform not in (
+            ConformPolicy.NONE,
+            ConformPolicy.NEAREST_FRAME,
+        ):
+            raise TypeError("conform must be a supported ConformPolicy")
+        if self.frame_rate is not None and not isinstance(
+            self.frame_rate,
+            FrameRate,
+        ):
+            raise TypeError("frame_rate must be a FrameRate or None")
+        if self.declared_duration is not None:
+            declared = _require_time(
+                self.declared_duration,
+                field_name="declared_duration",
+            )
+            if declared <= Time.zero():
+                raise ValueError("declared_duration must be greater than zero")
+        if not isinstance(self.display_transform, VideoDisplayTransform):
+            raise TypeError("display_transform must be a VideoDisplayTransform")
+        if not isinstance(self.media_target, LocalSemanticMediaTarget):
+            raise TypeError(
+                "media_target must be a LocalSemanticMediaTarget"
+            )
+        _require_binding(
+            self.binding,
+            field_name="binding",
+            source=self.source,
+        )
+        _require_revision(self.media_revision, field_name="media_revision")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramExecutionWindowVideoSample:
+    """One resolved exact video sample demand inside a window."""
+
+    video: ProgramExecutionWindowVideo
+    program_time: Time
+    source_time: Time
+    sample_time: Time
+    source_frame: int | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.video, ProgramExecutionWindowVideo):
+            raise TypeError("video must be a ProgramExecutionWindowVideo")
+        program_time = _require_time(self.program_time, field_name="program_time")
+        source_time = _require_time(self.source_time, field_name="source_time")
+        _require_time(self.sample_time, field_name="sample_time")
+        if not self.video.timeline_range.contains(program_time):
+            raise ValueError("program_time must be inside the video range")
+        if self.source_frame is not None and (
+            isinstance(self.source_frame, bool)
+            or not isinstance(self.source_frame, int)
+            or self.source_frame < 0
+        ):
+            raise ValueError(
+                "source_frame must be a non-bool non-negative integer or None"
+            )
+        if (
+            self.video.conform is ConformPolicy.NONE
+            and self.sample_time != source_time
+        ):
+            raise ValueError("conform NONE requires sample_time == source_time")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramExecutionWindowAudio:
+    """One canonical audio contribution inside a window audio segment."""
+
+    track_id: EntityId
+    clip_id: EntityId
+    element_id: EntityId
+    source: ProgramSourceKey
+    source_range: TimeRange
+    media_target: LocalSemanticMediaTarget
+    binding: ContainerStreamBinding | None
+    media_revision: int | None
+    presentation_offset: Time
+    sample_rate: int | None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.track_id, field_name="track_id")
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
+        _require_source_key(self.source, field_name="source", kind="audio")
+        _require_time_range(self.source_range, field_name="source_range")
+        if not isinstance(self.media_target, LocalSemanticMediaTarget):
+            raise TypeError(
+                "media_target must be a LocalSemanticMediaTarget"
+            )
+        _require_binding(
+            self.binding,
+            field_name="binding",
+            source=self.source,
+        )
+        _require_revision(self.media_revision, field_name="media_revision")
+        presentation_offset = _require_time(
+            self.presentation_offset,
+            field_name="presentation_offset",
+        )
+        if presentation_offset < Time.zero():
+            raise ValueError("presentation_offset must not be negative")
+        if self.sample_rate is not None and (
+            isinstance(self.sample_rate, bool)
+            or not isinstance(self.sample_rate, int)
+            or self.sample_rate <= 0
+        ):
+            raise ValueError(
+                "sample_rate must be a non-bool positive integer or None"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramExecutionWindowAudioSegment:
+    """One contiguous Program-time range with its ordered audio contributions."""
+
+    timeline_range: TimeRange
+    contributions: tuple[ProgramExecutionWindowAudio, ...]
+
+    def __post_init__(self) -> None:
+        timeline_range = _require_time_range(
+            self.timeline_range,
+            field_name="timeline_range",
+        )
+        if not isinstance(self.contributions, tuple):
+            raise TypeError("contributions must be a tuple")
+        if any(
+            not isinstance(value, ProgramExecutionWindowAudio)
+            for value in self.contributions
+        ):
+            raise TypeError(
+                "contributions must contain ProgramExecutionWindowAudio values"
+            )
+        for contribution in self.contributions:
+            if contribution.source_range.duration != timeline_range.duration:
+                raise ValueError(
+                    "audio source_range duration must equal the segment duration"
+                )
+
+
+def _rate_fraction(frame_rate: FrameRate) -> Fraction:
+    return Fraction(frame_rate.numerator, frame_rate.denominator)
+
+
+def _resolve_video_sample(
+    source_time: Time,
+    video: ProgramExecutionWindowVideo,
+) -> tuple[Time, int | None]:
+    """Map one exact source time to the canonical conformed sample."""
+
+    frame_rate = video.frame_rate
+    if video.conform is ConformPolicy.NONE:
+        if frame_rate is None:
+            return source_time, None
+        position = source_time.to_fraction() * _rate_fraction(frame_rate)
+        if position.denominator != 1:
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "conform=none Program source time must align to frame_rate",
+                entity_id=video.clip_id,
+            )
+        return source_time, position.numerator
+    if video.conform is not ConformPolicy.NEAREST_FRAME or frame_rate is None:
+        raise CoreError(
+            ErrorCode.UNSUPPORTED_CONFORM,
+            "Preview Program nearest_frame requires a known frame_rate",
+            entity_id=video.clip_id,
+        )
+    position = source_time.to_fraction() * _rate_fraction(frame_rate)
+    earlier = position.numerator // position.denominator
+    remainder = position.numerator % position.denominator
+    source_frame = (
+        earlier if remainder * 2 <= position.denominator else earlier + 1
+    )
+    if video.declared_duration is not None:
+        end_position = (
+            video.declared_duration.to_fraction() * _rate_fraction(frame_rate)
+        )
+        last_frame = -(-end_position.numerator // end_position.denominator) - 1
+        source_frame = min(source_frame, last_frame)
+    return Time.frames(source_frame, frame_rate), source_frame
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramExecutionWindow:
+    """An immutable, half-open, bounded Program-time execution window."""
+
+    correlation: ProgramInputCorrelation
+    range: TimeRange | None
+    edit_rate: FrameRate
+    duration: Time
+    video: tuple[ProgramExecutionWindowVideo, ...]
+    audio: tuple[ProgramExecutionWindowAudioSegment, ...]
+    has_audio_after_range: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.correlation, ProgramInputCorrelation):
+            raise TypeError("correlation must be a ProgramInputCorrelation")
+        if not isinstance(self.edit_rate, FrameRate):
+            raise TypeError("edit_rate must be a FrameRate")
+        duration = _require_time(self.duration, field_name="duration")
+        if duration < Time.zero():
+            raise ValueError("duration must not be negative")
+        if not isinstance(self.has_audio_after_range, bool):
+            raise TypeError("has_audio_after_range must be a bool")
+        if not isinstance(self.video, tuple):
+            raise TypeError("video must be a tuple")
+        if any(
+            not isinstance(value, ProgramExecutionWindowVideo)
+            for value in self.video
+        ):
+            raise TypeError(
+                "video must contain ProgramExecutionWindowVideo values"
+            )
+        if not isinstance(self.audio, tuple):
+            raise TypeError("audio must be a tuple")
+        if any(
+            not isinstance(value, ProgramExecutionWindowAudioSegment)
+            for value in self.audio
+        ):
+            raise TypeError(
+                "audio must contain ProgramExecutionWindowAudioSegment values"
+            )
+        if self.range is None:
+            if duration != Time.zero():
+                raise ValueError("a window without a range must be empty")
+            if self.video or self.audio:
+                raise ValueError("a window without a range has no contributions")
+            if self.has_audio_after_range:
+                raise ValueError(
+                    "a window without a range cannot have audio after it"
+                )
+            return
+
+        window_range = _require_time_range(self.range, field_name="range")
+        if duration <= Time.zero():
+            raise ValueError("a non-empty window requires a positive duration")
+        if window_range.end > duration:
+            raise ValueError("window range must not exceed the Program EOS")
+        expected = window_range.start
+        for segment in self.audio:
+            if segment.timeline_range.start != expected:
+                raise ValueError(
+                    "audio segments must be ordered and partition the range"
+                )
+            expected = segment.timeline_range.end
+        if expected != window_range.end:
+            raise ValueError(
+                "audio segments must partition the whole window range"
+            )
+        previous_end: Time | None = None
+        for value in self.video:
+            if value.timeline_range.start < window_range.start:
+                raise ValueError("video contribution must be inside the window")
+            if value.timeline_range.end > window_range.end:
+                raise ValueError("video contribution must be inside the window")
+            if (
+                previous_end is not None
+                and value.timeline_range.start < previous_end
+            ):
+                raise ValueError(
+                    "video contributions must be ordered and non-overlapping"
+                )
+            previous_end = value.timeline_range.end
+
+    def video_sample_at(self, at: Time) -> ProgramExecutionWindowVideoSample | None:
+        """Resolve the canonical video sample demand at one Program time."""
+
+        video = self._video_at(at)
+        if video is None:
+            return None
+        offset = at - video.timeline_range.start
+        source_time = video.source_range.start + offset
+        sample_time, source_frame = _resolve_video_sample(source_time, video)
+        return ProgramExecutionWindowVideoSample(
+            video=video,
+            program_time=at,
+            source_time=source_time,
+            sample_time=sample_time,
+            source_frame=source_frame,
+        )
+
+    def audio_segment_at(
+        self,
+        at: Time,
+    ) -> ProgramExecutionWindowAudioSegment | None:
+        """Return the audio segment covering one Program time, if any."""
+
+        if self.range is None or not self.range.contains(at):
+            return None
+        for segment in self.audio:
+            if segment.timeline_range.contains(at):
+                return segment
+        return None
+
+    def has_future_audio(self, at: Time) -> bool:
+        """True when any canonical audio contribution remains at or after ``at``."""
+
+        for segment in self.audio:
+            if segment.timeline_range.end > at and segment.contributions:
+                return True
+        return self.has_audio_after_range
+
+    def _video_at(self, at: Time) -> ProgramExecutionWindowVideo | None:
+        if self.range is None or not self.range.contains(at):
+            return None
+        for video in self.video:
+            if video.timeline_range.contains(at):
+                return video
+        return None
+
+
+def _dependency(
+    dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
+    source: ProgramSourceKey,
+) -> ProgramSourceDependency:
+    try:
+        return dependencies[source]
+    except KeyError as error:
+        raise CoreError(
+            ErrorCode.INVALID_PROJECT,
+            "Program source dependency is missing",
+            entity_id=source.asset_id,
+        ) from error
+
+
+def _video_contribution(
+    source: ProgramSourceKey,
+    *,
+    track_id: EntityId,
+    clip_id: EntityId,
+    element_id: EntityId,
+    timeline_range: TimeRange,
+    source_range: TimeRange,
+    conform: ConformPolicy,
+    dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
+    revisions: Mapping[str, int],
+) -> ProgramExecutionWindowVideo:
+    dependency = _dependency(dependencies, source)
+    display_transform = dependency.display_transform
+    if display_transform is None:
+        raise CoreError(
+            ErrorCode.INVALID_PROJECT,
+            "Program video dependency has no display transform",
+            entity_id=source.asset_id,
+        )
+    return ProgramExecutionWindowVideo(
+        track_id=track_id,
+        clip_id=clip_id,
+        element_id=element_id,
+        source=source,
+        timeline_range=timeline_range,
+        source_range=source_range,
+        conform=conform,
+        frame_rate=dependency.frame_rate,
+        declared_duration=dependency.declared_duration,
+        display_transform=display_transform,
+        media_target=dependency.semantic_media_target,
+        binding=dependency.binding,
+        media_revision=revisions.get(source.asset_id),
+    )
+
+
+def _audio_contribution(
+    source: ProgramSourceKey,
+    *,
+    track_id: EntityId,
+    clip_id: EntityId,
+    element_id: EntityId,
+    source_range: TimeRange,
+    dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
+    revisions: Mapping[str, int],
+) -> ProgramExecutionWindowAudio:
+    dependency = _dependency(dependencies, source)
+    return ProgramExecutionWindowAudio(
+        track_id=track_id,
+        clip_id=clip_id,
+        element_id=element_id,
+        source=source,
+        source_range=source_range,
+        media_target=dependency.semantic_media_target,
+        binding=dependency.binding,
+        media_revision=revisions.get(source.asset_id),
+        presentation_offset=dependency.presentation_offset,
+        sample_rate=dependency.declared_sample_rate,
+    )
+
+
+def compile_program_execution_window(
+    program: ProgramEvaluationSuccess,
+    *,
+    window_range: TimeRange | None = None,
+    source_revisions: Mapping[str, int] | None = None,
+) -> ProgramExecutionWindow:
+    """Compile one bounded execution window from a FULL Program value.
+
+    ``window_range`` selects a half-open Program-time range inside ``[0, EOS)``.
+    ``None`` selects the whole Program for non-empty Programs; an empty Program
+    always compiles to a window without a range.  ``source_revisions`` is a
+    pure asset-id to media observation revision mapping supplied by the caller;
+    a source without a revision is recorded as ``None`` and the consumer must
+    reject the corresponding demand instead of guessing.
+    """
+
+    if type(program) is not ProgramEvaluationSuccess:
+        raise TypeError("program must be an exact ProgramEvaluationSuccess")
+    semantics = program.semantics
+    if not isinstance(semantics, ProgramFullSemantics):
+        raise ValueError("execution window requires FULL Program semantics")
+    revisions = _canonical_source_revisions(source_revisions)
+    dependencies = {
+        dependency.source: dependency
+        for dependency in program.source_dependencies
+    }
+    header = semantics.header
+    if header.eos == Time.zero():
+        if window_range is not None:
+            raise ValueError("an empty Program has no execution range")
+        return ProgramExecutionWindow(
+            correlation=program.correlation,
+            range=None,
+            edit_rate=header.edit_rate,
+            duration=header.eos,
+            video=(),
+            audio=(),
+            has_audio_after_range=False,
+        )
+
+    if window_range is None:
+        window_range = TimeRange(Time.zero(), header.eos)
+    window_range = _require_time_range(window_range, field_name="window_range")
+    if window_range.end > header.eos:
+        raise ValueError("window range must not cross the Program EOS")
+
+    video: list[ProgramExecutionWindowVideo] = []
+    audio: list[ProgramExecutionWindowAudioSegment] = []
+    for segment in semantics.segments:
+        if not segment.timeline_range.overlaps(window_range):
+            continue
+        start = max(segment.timeline_range.start, window_range.start)
+        end = min(segment.timeline_range.end, window_range.end)
+        clipped = TimeRange(start, end - start)
+        offset = start - segment.timeline_range.start
+        span = segment.video
+        if span is not None:
+            video.append(
+                _video_contribution(
+                    span.source,
+                    track_id=span.track_id,
+                    clip_id=span.clip_id,
+                    element_id=span.element_id,
+                    timeline_range=clipped,
+                    source_range=TimeRange(
+                        span.source_range.start + offset,
+                        clipped.duration,
+                    ),
+                    conform=span.conform,
+                    dependencies=dependencies,
+                    revisions=revisions,
+                )
+            )
+        contributions = tuple(
+            _audio_contribution(
+                contribution.source,
+                track_id=contribution.track_id,
+                clip_id=contribution.clip_id,
+                element_id=contribution.element_id,
+                source_range=TimeRange(
+                    contribution.source_range.start + offset,
+                    clipped.duration,
+                ),
+                dependencies=dependencies,
+                revisions=revisions,
+            )
+            for contribution in segment.audio_contributions
+        )
+        audio.append(
+            ProgramExecutionWindowAudioSegment(
+                timeline_range=clipped,
+                contributions=contributions,
+            )
+        )
+
+    has_audio_after_range = any(
+        segment.audio_contributions
+        and segment.timeline_range.end > window_range.end
+        for segment in semantics.segments
+    )
+    return ProgramExecutionWindow(
+        correlation=program.correlation,
+        range=window_range,
+        edit_rate=header.edit_rate,
+        duration=header.eos,
+        video=tuple(video),
+        audio=tuple(audio),
+        has_audio_after_range=has_audio_after_range,
+    )
+
+
+__all__ = [
+    "ProgramExecutionWindow",
+    "ProgramExecutionWindowAudio",
+    "ProgramExecutionWindowAudioSegment",
+    "ProgramExecutionWindowVideo",
+    "ProgramExecutionWindowVideoSample",
+    "compile_program_execution_window",
+]

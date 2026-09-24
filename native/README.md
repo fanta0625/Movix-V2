@@ -11,6 +11,35 @@ cancellation, and RGB24 conversion.  It never reads Track/Clip/Transition
 semantics, owns no scheduler or demand acceptance, and does not modify the
 Project, history, dirty, revision, or selection.
 
+Cancellation has two cooperative layers.  The owning Qt worker polls a Python
+predicate between decode steps, and it can also flip a cross-thread
+`NativeCancelToken` (a shared atomic flag) from the UI thread.  When a session
+is opened with a token, the session installs that flag as the real FFmpeg
+format context's `AVIOInterruptCB`.  The callback only loads the atomic value
+and never acquires the GIL; an FFmpeg I/O failure observed while the flag is
+set maps to the distinct `PreviewVideoDecodeCancelled` result, not to a media
+failure, and clearing the flag leaves the session usable at exact PTS.
+
+### Cancellation evidence boundary
+
+| Action exercised by tests | Checkpoint that actually fires | Claim it supports |
+| --- | --- | --- |
+| `token.cancel()` before `decode_at` (seek path) | Rust `seek()` entry `is_interrupted()` guard | pre-set token maps to cancellation; exact-PTS recovery |
+| `token.cancel()` before a forward `decode_at` | Rust `read_next_raw()` loop guard | pre-set token aborts a forward read at the next checkpoint |
+| worker cancel/supersede/close during a 1080p long-GOP scan | the worker's Python `cancelled` predicate inside the native scan | real scan aborts at a scan checkpoint; old serial delivers nothing; worker reclaimed within the join bound |
+| close of a stuck (never-returning) session | none (join times out) | bounded detach and later reclaim; not a claim that blocking I/O always ends in time |
+| direct callback invocation | `interrupt_on_cancel` unit test | callback returns 1 iff the flag is set and is null-safe |
+
+`avformat_open_input`/`avformat_find_stream_info` run inside
+`ffmpeg::format::input` before the callback is installed, so a blocking open is
+not interruptible.  The tests cannot deterministically prove that a cancel
+flipped while `av_read_frame`/`av_seek_frame` is already blocked in OS I/O is
+observed by the callback rather than by the next cooperative checkpoint; that
+in-flight blocking-I/O interrupt latency is a design intent backed by FFmpeg's
+contract and by unit tests of the callback, not a directly measured result.
+`close()` therefore keeps its timeout-detach path and does not guarantee
+reclamation within the join bound for every blocking case.
+
 ## Provider provenance (Windows, verified 2026-09-23)
 
 | Item | Value |
@@ -42,7 +71,9 @@ python tools/native/build_native.py --release --bundle-dlls
 
 `tools/native/build_native.py` copies the compiled cdylib to
 `src/movix/_native.pyd` (Windows) and optionally bundles the provider runtime
-DLLs next to it.  Both are build artifacts and are git-ignored.
+DLLs next to it.  Both are build artifacts and are git-ignored.  The wrapper
+bridges `MOVIX_FFMPEG_DIR` to the crate build script's `FFMPEG_DIR` so one
+configured value drives both the build and the DLL bundling step.
 
 Rust unit tests:
 

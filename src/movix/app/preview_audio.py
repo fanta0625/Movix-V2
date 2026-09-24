@@ -92,10 +92,17 @@ def resolve_preview_audio_at(
     program: ProgramEvaluationSuccess,
     at: Time,
 ) -> PreviewAudioResolution:
-    """Resolve audio solely from one admitted FULL Program."""
-    from ._program_preview import _ProgramPreviewProjection
+    """Resolve audio solely from one admitted FULL Program window."""
+    from ._program_preview import (
+        _ProgramPreviewProjection,
+        compile_full_program_window,
+    )
 
-    return _ProgramPreviewProjection(program).resolve_audio_at(at)
+    projection = _ProgramPreviewProjection(
+        program,
+        compile_full_program_window(program),
+    )
+    return projection.resolve_audio_at(at)
 
 
 def has_future_preview_audio(
@@ -103,9 +110,9 @@ def has_future_preview_audio(
     at: Time = Time.zero(),
 ) -> bool:
     """Return whether an admitted FULL Program has audio after ``at``."""
-    from ._program_preview import _ProgramPreviewProjection
+    from ._program_preview import compile_full_program_window
 
-    return _ProgramPreviewProjection(program).has_future_audio(at)
+    return compile_full_program_window(program).has_future_audio(at)
 
 
 __all__ = [

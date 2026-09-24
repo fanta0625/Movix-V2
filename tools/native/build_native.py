@@ -149,6 +149,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     provider = _ffmpeg_dir()
+    # `ffmpeg-sys-next` locates a prebuilt provider through `FFMPEG_DIR`;
+    # bridge the documented `MOVIX_FFMPEG_DIR` name so one configured value
+    # drives both the crate build and the DLL bundling step.
+    os.environ.setdefault("FFMPEG_DIR", str(provider))
     print(f"FFmpeg provider: {provider}")
     if not os.environ.get("LIBCLANG_PATH"):
         print(

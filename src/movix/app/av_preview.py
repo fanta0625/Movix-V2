@@ -14,7 +14,10 @@ from movix.core import (
     TimeRange,
 )
 from movix.media import AudioSampleFormat, audio_sample_index_at_or_after
-from movix.program import ProgramEvaluationSuccess
+from movix.program import (
+    ProgramEvaluationSuccess,
+    compile_program_execution_window,
+)
 
 from .playback import (
     AVPlaybackTuning,
@@ -59,6 +62,9 @@ class _AVPreviewCloseStep(str, Enum):
     CLOSE_AUDIO_DEVICE = "close_audio_device"
     COMPLETE = "complete"
 
+
+_PREVIEW_WINDOW_HORIZON = Time(1, 1)
+"""Bounded forward Program-time horizon for one compiled execution window."""
 
 _PORT_PLAYBACK_TYPED_CODES = {
     (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_device_missing"),
@@ -116,13 +122,14 @@ class AVPreviewCoordinator:
             raise TypeError("initial_position must be a Time")
         if initial_position < Time.zero():
             raise ValueError("initial_position must not be negative")
-        self._program_projection = _ProgramPreviewProjection(
-            program,
-            source_revisions=source_revisions,
-        )
+        self._program = program
         self._source_revisions = dict(source_revisions or {})
-        self._project_id = self._program_projection.project_id
-        self._timeline_id = self._program_projection.timeline_id
+        self._duration = program.semantics.header.eos
+        self._edit_rate = program.semantics.header.edit_rate
+        self._window_position = initial_position
+        self._program_projection: _ProgramPreviewProjection | None = None
+        self._project_id = program.correlation.project_id
+        self._timeline_id = program.correlation.graph_id
         self._clock = clock
         self._audio_device = audio_device
         self._audio_decoder = audio_decoder
@@ -151,6 +158,7 @@ class AVPreviewCoordinator:
         self._monotonic_position_anchor = Time.zero()
         self._visual_lag_anchor: Time | None = None
         self._hard_exceeded_since: Time | None = None
+        self._ensure_window()
         aligned = _align_to_edit_rate(initial_position, self.edit_rate)
         if aligned >= self.duration:
             aligned = self.duration
@@ -166,7 +174,7 @@ class AVPreviewCoordinator:
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
-        return self._program_projection.program
+        return self._program
 
     @property
     def timeline_id(self) -> EntityId:
@@ -193,21 +201,82 @@ class AVPreviewCoordinator:
 
     @property
     def edit_rate(self) -> FrameRate:
-        return self._program_projection.edit_rate
+        return self._edit_rate
 
     @property
     def duration(self) -> Time:
-        return self._program_projection.duration
+        return self._duration
+
+    def _ensure_window(self, at: Time | None = None) -> None:
+        """Reuse the current execution window or compile the next one.
+
+        The left edge is anchored to the real playhead, so the current
+        floor-to-edit-rate video time and its one-frame lookahead are always
+        covered.  A forward audio query may extend only the right edge to
+        include the query cursor; it never moves the left edge and never adds
+        the high-watermark to the cursor.  The prefill target is derived from
+        the playhead, so the high-watermark is applied exactly once.  The
+        window is reused while it covers both edges and is recompiled only when
+        a real demand is not covered, so interleaved video/audio queries cannot
+        oscillate.  Recompilation is deterministic and does not change the
+        generation: a demand for the same Program time stays identical.
+        """
+
+        duration = self._duration
+        playhead = self._window_position
+        frame = self._edit_rate.frame_duration
+        reserve = max(self._tuning.high_watermark, frame)
+        left = playhead - frame
+        if left < Time.zero():
+            left = Time.zero()
+        if duration > Time.zero() and left > duration:
+            left = duration
+        # The audio prefill target comes from the playhead, not the cursor.
+        right = playhead + reserve
+        if duration > Time.zero() and right > duration:
+            right = duration
+        if at is not None and at < duration and at >= right:
+            # A forward query extends the right edge just enough to be strictly
+            # inside the half-open range; the left edge is unchanged.
+            right = min(at + frame, duration)
+        projection = self._program_projection
+        if projection is not None and projection.covers(left, right):
+            return
+        horizon = max(_PREVIEW_WINDOW_HORIZON, reserve + frame)
+        if duration > Time.zero():
+            end = min(left + horizon, duration)
+        else:
+            end = Time.zero()
+        if end < right:
+            end = right
+        if duration <= Time.zero() or end <= left:
+            window = compile_program_execution_window(
+                self._program,
+                source_revisions=self._source_revisions,
+            )
+        else:
+            window = compile_program_execution_window(
+                self._program,
+                window_range=TimeRange(left, end - left),
+                source_revisions=self._source_revisions,
+            )
+        self._program_projection = _ProgramPreviewProjection(
+            self._program,
+            window,
+        )
 
     @staticmethod
     def describe_program(
         program: ProgramEvaluationSuccess,
     ) -> tuple[FrameRate, Time, bool]:
-        projection = _ProgramPreviewProjection(program)
+        window = compile_program_execution_window(
+            program,
+            source_revisions={},
+        )
         return (
-            projection.edit_rate,
-            projection.duration,
-            projection.has_future_audio(),
+            window.edit_rate,
+            window.duration,
+            window.has_future_audio(Time.zero()),
         )
 
     def play(self) -> AVPreviewState:
@@ -443,17 +512,16 @@ class AVPreviewCoordinator:
         self._ensure_open()
         if source_revisions is not None:
             self._source_revisions = dict(source_revisions)
-        projection = _ProgramPreviewProjection(
-            program,
-            source_revisions=self._source_revisions,
-        )
         if (
-            projection.project_id != self._project_id
-            or projection.timeline_id != self._timeline_id
+            program.correlation.project_id != self._project_id
+            or program.correlation.graph_id != self._timeline_id
         ):
             raise ValueError("Preview Program identity cannot change")
         self._refresh_pending = False
-        self._program_projection = projection
+        self._program = program
+        self._duration = program.semantics.header.eos
+        self._edit_rate = program.semantics.header.edit_rate
+        self._program_projection = None
 
         execute_queued_retry = getattr(self, "_retry_pending", False)
         self._retry_pending = False
@@ -655,6 +723,7 @@ class AVPreviewCoordinator:
         if position > self.duration:
             position = self.duration
         self._last_processed_duration = processed
+        self._window_position = position
         self._state = replace(
             self._state,
             position=position,
@@ -919,6 +988,10 @@ class AVPreviewCoordinator:
         clear_error: bool = False,
         bump_generation: bool = True,
     ) -> AVPreviewState:
+        self._window_position = position
+        # A generation discontinuity (seek/scrub/retry/refresh) never reuses
+        # the previous window; it is recompiled from the current Program.
+        self._program_projection = None
         was_error = (
             hasattr(self, "_state")
             and self._state is not None
@@ -1429,6 +1502,7 @@ class AVPreviewCoordinator:
             self.duration,
         )
         self._last_processed_duration = processed
+        self._window_position = position
         self._state = replace(
             self._state,
             position=position,
@@ -1450,6 +1524,7 @@ class AVPreviewCoordinator:
         if position >= self.duration:
             self._finish_eos()
             return
+        self._window_position = position
         self._state = replace(self._state, position=position)
         self._sync_segment()
         self._sync_visual()
@@ -1495,6 +1570,7 @@ class AVPreviewCoordinator:
                 return self._set_caught_error(error, "port")
         self._cancel_workers(self._generation)
         duration = self.duration
+        self._window_position = duration
         self._pending_audio_request = None
         self._video_frames.clear()
         self._state = replace(
@@ -1593,6 +1669,7 @@ class AVPreviewCoordinator:
     def _resolve_visual(self, position: Time):
         if position >= self.duration:
             return position, VisualStatus.OUTSIDE, None
+        self._ensure_window(position)
         video_time = _floor_to_edit_rate(position, self.edit_rate)
         request = self._program_projection.resolve_video_request(
             video_time,
@@ -1779,9 +1856,11 @@ class AVPreviewCoordinator:
         return self._state.visual_status in (VisualStatus.FRAME, VisualStatus.GAP)
 
     def _resolve_audio_at(self, position: Time):
+        self._ensure_window(position)
         return self._program_projection.resolve_audio_at(position)
 
     def _has_future_audio(self, position: Time) -> bool:
+        self._ensure_window(position)
         return self._program_projection.has_future_audio(position)
 
     def _make_silence_blocks(

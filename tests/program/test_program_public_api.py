@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import movix.program as program
 import movix.program.evaluation as evaluation
+import movix.program.execution_window as execution_window
 import movix.program.models as models
 
 
@@ -10,6 +11,12 @@ EXPECTED_PROGRAM_PUBLIC_API = (
     "evaluate_full_program",
     "evaluate_program_at",
     "evaluate_program_range",
+    "compile_program_execution_window",
+    "ProgramExecutionWindow",
+    "ProgramExecutionWindowVideo",
+    "ProgramExecutionWindowVideoSample",
+    "ProgramExecutionWindowAudio",
+    "ProgramExecutionWindowAudioSegment",
     "ProgramInputCorrelation",
     "FullProgramQuery",
     "ProgramTimeQuery",
@@ -53,8 +60,8 @@ EXPECTED_PROGRAM_PUBLIC_API = (
 
 def test_program_package_root_has_exact_contract_public_api() -> None:
     assert program.__all__ == EXPECTED_PROGRAM_PUBLIC_API
-    assert len(program.__all__) == 42
-    assert len(set(program.__all__)) == 42
+    assert len(program.__all__) == 48
+    assert len(set(program.__all__)) == 48
     for name in EXPECTED_PROGRAM_PUBLIC_API:
         assert getattr(program, name) is not None
 
@@ -65,9 +72,22 @@ def test_program_package_root_exports_each_name_from_its_exact_owner() -> None:
         "evaluate_program_at",
         "evaluate_program_range",
     }
+    window_names = {
+        "compile_program_execution_window",
+        "ProgramExecutionWindow",
+        "ProgramExecutionWindowVideo",
+        "ProgramExecutionWindowVideoSample",
+        "ProgramExecutionWindowAudio",
+        "ProgramExecutionWindowAudioSegment",
+    }
 
     for name in EXPECTED_PROGRAM_PUBLIC_API:
-        owner = evaluation if name in evaluator_names else models
+        if name in evaluator_names:
+            owner = evaluation
+        elif name in window_names:
+            owner = execution_window
+        else:
+            owner = models
         assert name in vars(program)
         assert getattr(program, name) is getattr(owner, name)
 
