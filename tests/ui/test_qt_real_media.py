@@ -19,13 +19,21 @@ from typing import Any
 import pytest
 
 import movix.ui.qt.real_media as real_media
+from movix.app import PlaybackErrorKind
 from movix.core import (
+    ConformPolicy,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
     StreamKind,
     Time,
+    TimeRange,
     VideoDisplayTransform,
+)
+from movix.program import (
+    ProgramExecutionWindowVideo,
+    ProgramExecutionWindowVideoSample,
+    ProgramSourceKey,
 )
 from movix.ui import PreviewRequest
 
@@ -48,6 +56,9 @@ def _target(name: str) -> LocalSemanticMediaTarget:
     return LocalSemanticMediaTarget(_HOST_FLAVOR, normalized)
 
 
+_DEFAULT_BINDING = object()
+
+
 def _request(
     name: str,
     generation: int,
@@ -55,39 +66,127 @@ def _request(
     sample_time: Time = Time.zero(),
     stream_index: int = 0,
     format_stream_id: int | None = None,
-    binding: ContainerStreamBinding | None = None,
+    binding: Any = _DEFAULT_BINDING,
     display_transform: VideoDisplayTransform | None = None,
     source_revision: int = 1,
+    window_sample: Any = None,
 ) -> PreviewRequest:
+    target = _target(name)
     resolved_binding = (
-        binding
-        if binding is not None
-        else ContainerStreamBinding(
+        ContainerStreamBinding(
             stream_index,
             StreamKind.VIDEO,
             format_stream_id,
         )
+        if binding is _DEFAULT_BINDING
+        else binding
     )
+    if window_sample is None and resolved_binding is not None and resolved_binding.kind is not StreamKind.VIDEO:
+        resolved_sample = None
+        return PreviewRequest(
+            generation=generation,
+            timeline_id="test-timeline",
+            timeline_time=sample_time,
+            track_id="test-track",
+            clip_id="test-clip",
+            asset_id="test-asset",
+            stream_id="test-stream",
+            media_target=target,
+            source_time=sample_time,
+            sample_time=sample_time,
+            source_frame=None,
+            binding=resolved_binding,
+            display_transform=(
+                display_transform
+                if display_transform is not None
+                else VideoDisplayTransform()
+            ),
+            source_revision=source_revision,
+            window_sample=None,
+        )
+
+    if window_sample is None:
+        video = ProgramExecutionWindowVideo(
+            track_id="test-track",
+            clip_id="test-clip",
+            element_id="test-element",
+            source=ProgramSourceKey(
+                asset_id="test-asset",
+                stream_id="test-stream",
+                kind=StreamKind.VIDEO,
+            ),
+            timeline_range=TimeRange(sample_time, Time.seconds(10)),
+            source_range=TimeRange(sample_time, Time.seconds(10)),
+            conform=ConformPolicy.NONE,
+            frame_rate=None,
+            declared_duration=Time.seconds(10),
+            display_transform=(
+                display_transform
+                if display_transform is not None
+                else VideoDisplayTransform()
+            ),
+            media_target=target,
+            binding=resolved_binding,
+            media_revision=source_revision,
+        )
+        resolved_sample = ProgramExecutionWindowVideoSample(
+            video=video,
+            program_time=sample_time,
+            source_time=sample_time,
+            sample_time=sample_time,
+            source_frame=None,
+        )
+        return PreviewRequest(
+            generation=generation,
+            timeline_id="test-timeline",
+            timeline_time=sample_time,
+            track_id="test-track",
+            clip_id="test-clip",
+            asset_id="test-asset",
+            stream_id="test-stream",
+            media_target=target,
+            source_time=sample_time,
+            sample_time=sample_time,
+            source_frame=None,
+            binding=resolved_binding,
+            display_transform=(
+                display_transform
+                if display_transform is not None
+                else VideoDisplayTransform()
+            ),
+            source_revision=source_revision,
+            window_sample=resolved_sample,
+        )
+
     return PreviewRequest(
         generation=generation,
         timeline_id="test-timeline",
-        timeline_time=sample_time,
-        track_id="test-track",
-        clip_id="test-clip",
-        asset_id="test-asset",
-        stream_id="test-stream",
-        media_target=_target(name),
-        source_time=sample_time,
-        sample_time=sample_time,
-        source_frame=None,
-        binding=resolved_binding,
-        display_transform=(
-            display_transform
-            if display_transform is not None
-            else VideoDisplayTransform()
-        ),
-        source_revision=source_revision,
+        timeline_time=window_sample.program_time,
+        track_id=window_sample.video.track_id,
+        clip_id=window_sample.video.clip_id,
+        asset_id=window_sample.video.source.asset_id,
+        stream_id=window_sample.video.source.stream_id,
+        media_target=window_sample.video.media_target,
+        source_time=window_sample.source_time,
+        sample_time=window_sample.sample_time,
+        source_frame=window_sample.source_frame,
+        binding=window_sample.video.binding,
+        display_transform=window_sample.video.display_transform,
+        source_revision=window_sample.video.media_revision or 0,
+        window_sample=window_sample,
     )
+
+
+def _submit(adapter: Any, request: PreviewRequest) -> None:
+    """Submit through the port with the request's exact window sample."""
+
+    adapter.request(request, window_sample=request.window_sample)
+
+
+def _prefetch(adapter: Any, request: PreviewRequest) -> None:
+    """Best-effort lookahead through the port with the exact window sample."""
+
+    adapter.prefetch(request, window_sample=request.window_sample)
 
 
 def _wait_for(
@@ -130,7 +229,7 @@ def test_real_frame_is_decoded_with_exact_presentation_time(
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(
+        _submit(adapter,
             _request(
                 "preview_25fps.mp4",
                 1,
@@ -156,7 +255,7 @@ def test_sequential_requests_reuse_one_worker_session(
     recorder.attach(adapter)
     try:
         for index in range(6):
-            adapter.request(
+            _submit(adapter,
                 _request(
                     "preview_25fps.mp4",
                     1,
@@ -182,9 +281,9 @@ def test_source_switch_opens_a_fresh_session(qt_application: Any) -> None:
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(_request("preview_25fps.mp4", 1))
+        _submit(adapter, _request("preview_25fps.mp4", 1))
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.request(
+        _submit(adapter,
             _request(
                 "video_only.mp4",
                 2,
@@ -207,7 +306,7 @@ def test_source_revision_change_rebuilds_session_at_same_path(
     recorder.attach(adapter)
     sample = Time.seconds(Fraction(5, 25))
     try:
-        adapter.request(
+        _submit(adapter,
             _request(
                 "preview_25fps.mp4",
                 1,
@@ -216,7 +315,7 @@ def test_source_revision_change_rebuilds_session_at_same_path(
             )
         )
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.request(
+        _submit(adapter,
             _request(
                 "preview_25fps.mp4",
                 2,
@@ -239,11 +338,11 @@ def test_generation_refresh_forces_seek_without_reopening(
     recorder.attach(adapter)
     sample = Time.seconds(Fraction(5, 25))
     try:
-        adapter.request(_request("preview_25fps.mp4", 1, sample_time=sample))
+        _submit(adapter, _request("preview_25fps.mp4", 1, sample_time=sample))
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
         # A Workspace refresh bumps the generation at the same source identity;
         # the session is reused (the executor seeks/flushes internally).
-        adapter.request(_request("preview_25fps.mp4", 2, sample_time=sample))
+        _submit(adapter, _request("preview_25fps.mp4", 2, sample_time=sample))
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
     finally:
         adapter.close()
@@ -261,6 +360,30 @@ def test_decode_failure_maps_to_structured_playback_error(
     try:
         missing = tmp_path / "absent.mp4"
         normalized = str(missing).replace("\\", "/")
+        media_tgt = LocalSemanticMediaTarget(_HOST_FLAVOR, normalized)
+        bnd = ContainerStreamBinding(0, StreamKind.VIDEO)
+        vid = ProgramExecutionWindowVideo(
+            track_id="test-track",
+            clip_id="test-clip",
+            element_id="test-element",
+            source=ProgramSourceKey(asset_id="test-asset", stream_id="test-stream", kind=StreamKind.VIDEO),
+            timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
+            source_range=TimeRange(Time.zero(), Time.seconds(1)),
+            conform=ConformPolicy.NONE,
+            frame_rate=None,
+            declared_duration=Time.seconds(1),
+            display_transform=VideoDisplayTransform(),
+            media_target=media_tgt,
+            binding=bnd,
+            media_revision=1,
+        )
+        smp = ProgramExecutionWindowVideoSample(
+            video=vid,
+            program_time=Time.zero(),
+            source_time=Time.zero(),
+            sample_time=Time.zero(),
+            source_frame=None,
+        )
         request = PreviewRequest(
             generation=1,
             timeline_id="test-timeline",
@@ -269,15 +392,16 @@ def test_decode_failure_maps_to_structured_playback_error(
             clip_id="test-clip",
             asset_id="test-asset",
             stream_id="test-stream",
-            media_target=LocalSemanticMediaTarget(_HOST_FLAVOR, normalized),
+            media_target=media_tgt,
             source_time=Time.zero(),
             sample_time=Time.zero(),
             source_frame=None,
-            binding=ContainerStreamBinding(0, StreamKind.VIDEO),
+            binding=bnd,
             display_transform=VideoDisplayTransform(),
             source_revision=1,
+            window_sample=smp,
         )
-        adapter.request(request)
+        _submit(adapter, request)
         assert _wait_for(qt_application, lambda: bool(recorder.errors))
     finally:
         adapter.close()
@@ -292,7 +416,7 @@ def test_binding_failures_map_to_structured_errors(qt_application: Any) -> None:
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(
+        _submit(adapter,
             _request(
                 "av_multistream.mp4",
                 1,
@@ -300,10 +424,8 @@ def test_binding_failures_map_to_structured_errors(qt_application: Any) -> None:
             )
         )
         assert _wait_for(qt_application, lambda: bool(recorder.errors))
-        missing_binding = replace(
-            _request("preview_25fps.mp4", 2), binding=None
-        )
-        adapter.request(missing_binding)
+        missing_binding = _request("preview_25fps.mp4", 2, binding=None)
+        _submit(adapter, missing_binding)
         assert _wait_for(qt_application, lambda: len(recorder.errors) == 2)
     finally:
         adapter.close()
@@ -319,7 +441,7 @@ def test_rotation_transform_is_applied_to_the_qt_image(
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(
+        _submit(adapter,
             _request(
                 "preview_25fps.mp4",
                 1,
@@ -349,11 +471,11 @@ def test_delayed_a_b_a_frame_delivery_rejects_stale_serials(
             7,
             sample_time=Time.seconds(Fraction(1, 25)),
         )
-        adapter.request(first)  # serial 1
+        _submit(adapter, first)  # serial 1
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.request(other)  # serial 2
+        _submit(adapter, other)  # serial 2
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
-        adapter.request(first)  # serial 3: same value as serial 1
+        _submit(adapter, first)  # serial 3: same value as serial 1
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 3)
 
         for _ in range(10):
@@ -378,13 +500,13 @@ def test_superseded_request_never_publishes_stale_frame(
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(_request("preview_25fps.mp4", 1))
+        _submit(adapter, _request("preview_25fps.mp4", 1))
         newer = _request(
             "preview_25fps.mp4",
             2,
             sample_time=Time.seconds(Fraction(3, 25)),
         )
-        adapter.request(newer)
+        _submit(adapter, newer)
         assert _wait_for(qt_application, lambda: bool(recorder.frames))
         for _ in range(10):
             qt_application.processEvents()
@@ -399,7 +521,7 @@ def test_cancel_revokes_acceptance_of_late_result(qt_application: Any) -> None:
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(_request("preview_25fps.mp4", 1))
+        _submit(adapter, _request("preview_25fps.mp4", 1))
         adapter.cancel(generation=1)
         assert _wait_for(
             qt_application,
@@ -420,7 +542,7 @@ def test_close_is_bounded_and_leaves_no_retained_work(
 ) -> None:
     adapter = real_media.PyAVVideoDecoderAdapter()
     try:
-        adapter.request(_request("preview_25fps.mp4", 1))
+        _submit(adapter, _request("preview_25fps.mp4", 1))
         assert adapter.retained_tasks == 1
     finally:
         adapter.close()
@@ -438,7 +560,7 @@ def test_real_native_adapter_close_reclaims_without_late_delivery(
     adapter = real_media.PyAVVideoDecoderAdapter()
     recorder = _Recorder()
     recorder.attach(adapter)
-    adapter.request(_request("preview_25fps.mp4", 1))
+    _submit(adapter, _request("preview_25fps.mp4", 1))
     assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
 
     adapter.close()
@@ -465,11 +587,11 @@ def test_prefetch_retains_one_lookahead_without_delivering_to_panel(
         sample_time=Time.seconds(Fraction(1, 25)),
     )
     try:
-        adapter.request(
+        _submit(adapter,
             _request("preview_25fps.mp4", 1, sample_time=Time.zero())
         )
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.prefetch(next_request)
+        _prefetch(adapter, next_request)
         assert _wait_for(
             qt_application,
             lambda: adapter.retained_prefetch_frames == 1,
@@ -483,7 +605,7 @@ def test_prefetch_retains_one_lookahead_without_delivering_to_panel(
         assert len(recorder.finished) == 1
 
         # The exact matching authoritative request promotes the retained frame.
-        adapter.request(next_request)
+        _submit(adapter, next_request)
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
     finally:
         adapter.close()
@@ -507,18 +629,18 @@ def test_prefetched_frame_is_reused_by_the_next_request(
         sample_time=Time.seconds(Fraction(1, 25)),
     )
     try:
-        adapter.request(
+        _submit(adapter,
             _request("preview_25fps.mp4", 1, sample_time=Time.zero())
         )
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.prefetch(next_request)
+        _prefetch(adapter, next_request)
         assert _wait_for(
             qt_application,
             lambda: adapter.retained_prefetch_frames == 1,
         )
         assert len(recorder.frames) == 1
 
-        adapter.request(next_request)
+        _submit(adapter, next_request)
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
         assert adapter.retained_prefetch_frames == 0
     finally:
@@ -533,11 +655,11 @@ def test_close_drops_retained_prefetch_frames(qt_application: Any) -> None:
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(
+        _submit(adapter,
             _request("preview_25fps.mp4", 1, sample_time=Time.zero())
         )
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.prefetch(
+        _prefetch(adapter,
             _request(
                 "preview_25fps.mp4",
                 1,
@@ -560,7 +682,7 @@ def test_prefetch_after_close_is_ignored(qt_application: Any) -> None:
     adapter = real_media.PyAVVideoDecoderAdapter()
     adapter.close()
 
-    adapter.prefetch(
+    _prefetch(adapter,
         _request("preview_25fps.mp4", 1, sample_time=Time.zero())
     )
 
@@ -583,22 +705,22 @@ def test_replacement_prefetch_invalidates_completed_slot(
         "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(2, 25))
     )
     try:
-        adapter.request(first)
+        _submit(adapter, first)
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.prefetch(replaced)
+        _prefetch(adapter, replaced)
         assert _wait_for(
             qt_application,
             lambda: adapter.retained_prefetch_frames == 1,
         )
 
-        adapter.prefetch(replacement)
+        _prefetch(adapter, replacement)
         assert adapter.retained_prefetch_frames == 0
         assert _wait_for(
             qt_application,
             lambda: adapter.retained_prefetch_frames == 1,
         )
 
-        adapter.request(replacement)
+        _submit(adapter, replacement)
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
     finally:
         adapter.close()
@@ -616,11 +738,11 @@ def test_cancel_invalidates_completed_speculative_slot(
     recorder = _Recorder()
     recorder.attach(adapter)
     try:
-        adapter.request(
+        _submit(adapter,
             _request("preview_25fps.mp4", 1, sample_time=Time.zero())
         )
         assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
-        adapter.prefetch(
+        _prefetch(adapter,
             _request(
                 "preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))
             )
@@ -636,3 +758,405 @@ def test_cancel_invalidates_completed_speculative_slot(
         adapter.close()
 
     assert not recorder.errors
+
+def test_adapter_consumes_window_video_sample_directly(
+    qt_application: Any,
+) -> None:
+    from movix.core import (
+        ConformPolicy,
+        ContainerStreamBinding,
+        LocalSemanticMediaTarget,
+        MediaPathFlavor,
+        StreamKind,
+        Time,
+        TimeRange,
+        VideoDisplayTransform,
+    )
+    from movix.program import (
+        ProgramExecutionWindowVideo,
+        ProgramExecutionWindowVideoSample,
+        ProgramSourceKey,
+    )
+
+    media_target = _target("preview_25fps.mp4")
+    video = ProgramExecutionWindowVideo(
+        track_id="track-v1",
+        clip_id="clip-v1",
+        element_id="element-v1",
+        source=ProgramSourceKey(asset_id="asset-v1", stream_id="video-0", kind=StreamKind.VIDEO),
+        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        conform=ConformPolicy.NONE,
+        frame_rate=None,
+        declared_duration=Time.seconds(1),
+        display_transform=VideoDisplayTransform(),
+        media_target=media_target,
+        binding=ContainerStreamBinding(0, StreamKind.VIDEO, None),
+        media_revision=42,
+    )
+    sample = ProgramExecutionWindowVideoSample(
+        video=video,
+        program_time=Time.zero(),
+        source_time=Time.zero(),
+        sample_time=Time.zero(),
+        source_frame=0,
+    )
+    req = _request("preview_25fps.mp4", 1, sample_time=Time.zero(), window_sample=sample)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        adapter.request(req, window_sample=sample)
+        assert _wait_for(qt_application, lambda: bool(recorder.frames))
+    finally:
+        adapter.close()
+
+    assert not recorder.errors
+    frame = recorder.frames[0]
+    assert frame.request == req
+    assert frame.source_presentation_time == Time.zero()
+
+
+def test_adapter_encodes_exact_window_contribution_values() -> None:
+    from movix.core import (
+        ConformPolicy,
+        ContainerStreamBinding,
+        LocalSemanticMediaTarget,
+        MediaPathFlavor,
+        StreamKind,
+        Time,
+        TimeRange,
+        VideoDisplayTransform,
+    )
+    from movix.program import (
+        ProgramExecutionWindowVideo,
+        ProgramExecutionWindowVideoSample,
+        ProgramSourceKey,
+    )
+    from movix.media._native import load_native_module
+
+    module = load_native_module()
+    media_target = _target("preview_25fps.mp4")
+    video = ProgramExecutionWindowVideo(
+        track_id="track-v1",
+        clip_id="clip-v1",
+        element_id="element-v1",
+        source=ProgramSourceKey(asset_id="asset-v1", stream_id="video-0", kind=StreamKind.VIDEO),
+        timeline_range=TimeRange(Time(2, 25), Time(50, 25)),
+        source_range=TimeRange(Time(10, 25), Time(50, 25)),
+        conform=ConformPolicy.NONE,
+        frame_rate=None,
+        declared_duration=Time.seconds(2),
+        display_transform=VideoDisplayTransform(),
+        media_target=media_target,
+        binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+        media_revision=99,
+    )
+    native_contrib = real_media.encode_native_video_contribution(module, video)
+    assert native_contrib.clip_id == "clip-v1"
+    assert native_contrib.asset_id == "asset-v1"
+    assert native_contrib.stream_id == "video-0"
+    assert native_contrib.media_revision == 99
+    assert native_contrib.container_stream_index == 0
+    assert native_contrib.format_stream_id == 1
+    assert native_contrib.binding_kind == "video"
+    assert Fraction(native_contrib.timeline_start_num, native_contrib.timeline_start_den) == Fraction(2, 25)
+    assert Fraction(native_contrib.timeline_duration_num, native_contrib.timeline_duration_den) == Fraction(2, 1)
+
+    sample = ProgramExecutionWindowVideoSample(
+        video=video,
+        program_time=Time(5, 25),
+        source_time=Time(13, 25),
+        sample_time=Time(13, 25),
+        source_frame=13,
+    )
+    native_demand = real_media.encode_native_video_demand(
+        module, sample, generation=5, timeline_id="timeline-main"
+    )
+    assert native_demand.generation == 5
+    assert native_demand.timeline_id == "timeline-main"
+    assert native_demand.clip_id == "clip-v1"
+    assert native_demand.source_revision == 99
+    assert Fraction(native_demand.program_time_num, native_demand.program_time_den) == Fraction(1, 5)
+    assert Fraction(native_demand.source_time_num, native_demand.source_time_den) == Fraction(13, 25)
+    assert Fraction(native_demand.sample_time_num, native_demand.sample_time_den) == Fraction(13, 25)
+    assert native_demand.source_frame == 13
+
+
+def test_adapter_rejects_missing_media_revision_on_window_contribution() -> None:
+    from movix.core import (
+        ConformPolicy,
+        ContainerStreamBinding,
+        LocalSemanticMediaTarget,
+        MediaPathFlavor,
+        StreamKind,
+        Time,
+        TimeRange,
+        VideoDisplayTransform,
+    )
+    from movix.program import (
+        ProgramExecutionWindowVideo,
+        ProgramSourceKey,
+    )
+    from movix.media._native import load_native_module
+
+    module = load_native_module()
+    media_target = _target("preview_25fps.mp4")
+    video = ProgramExecutionWindowVideo(
+        track_id="track-v1",
+        clip_id="clip-v1",
+        element_id="element-v1",
+        source=ProgramSourceKey(asset_id="asset-v1", stream_id="video-0", kind=StreamKind.VIDEO),
+        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        conform=ConformPolicy.NONE,
+        frame_rate=None,
+        declared_duration=Time.seconds(1),
+        display_transform=VideoDisplayTransform(),
+        media_target=media_target,
+        binding=ContainerStreamBinding(0, StreamKind.VIDEO),
+        media_revision=None,
+    )
+    with pytest.raises(real_media._MediaDecodeError) as exc_info:
+        real_media.encode_native_video_contribution(module, video)
+    assert exc_info.value.code == "media_revision_missing"
+
+def test_missing_or_invalid_window_sample_on_request_is_structured_rejection(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        req = replace(_request("preview_25fps.mp4", 1), window_sample=None)
+        adapter.request(req, window_sample=None)
+        assert _wait_for(qt_application, lambda: bool(recorder.errors))
+        assert len(recorder.frames) == 0
+        assert recorder.errors[0].code == "media_window_sample_missing"
+        assert recorder.errors[0].kind is PlaybackErrorKind.MEDIA
+    finally:
+        adapter.close()
+
+
+def test_missing_window_sample_on_prefetch_silently_drops_without_decoding(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        req = replace(_request("preview_25fps.mp4", 1), window_sample=None)
+        adapter.prefetch(req, window_sample=None)
+        assert adapter.retained_prefetch_frames == 0
+        assert len(recorder.frames) == 0
+        assert len(recorder.errors) == 0
+    finally:
+        adapter.close()
+
+
+def test_old_preview_request_reconstruction_helpers_are_deleted() -> None:
+    assert not hasattr(real_media, "_sample_from_request")
+    assert not hasattr(real_media, "_demand_from_request")
+    root = Path(__file__).resolve().parents[2] / "src" / "movix"
+    for file_path in (root / "ui" / "qt" / "real_media.py", root / "app" / "av_preview.py"):
+        src = file_path.read_text(encoding="utf-8")
+        assert "_sample_from_request" not in src
+        assert "_demand_from_request" not in src
+        assert "except TypeError" not in src
+
+def test_conflicting_request_and_window_sample_is_rejected_without_frames(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        base_req = _request("preview_25fps.mp4", 1)
+
+        # 1. Binding conflict
+        binding_conflict = replace(
+            base_req,
+            binding=ContainerStreamBinding(99, StreamKind.VIDEO),
+        )
+        _submit(adapter, binding_conflict)
+        assert _wait_for(qt_application, lambda: len(recorder.errors) == 1)
+        assert recorder.errors[0].code == "request_window_sample_mismatch"
+        assert len(recorder.frames) == 0
+
+        # 2. Source identity conflict (clip_id)
+        clip_conflict = replace(base_req, clip_id="conflicting-clip")
+        _submit(adapter, clip_conflict)
+        assert _wait_for(qt_application, lambda: len(recorder.errors) == 2)
+        assert recorder.errors[1].code == "request_window_sample_mismatch"
+        assert len(recorder.frames) == 0
+
+        # 3. Timing conflict (timeline_time)
+        time_conflict = replace(base_req, timeline_time=Time.seconds(5))
+        _submit(adapter, time_conflict)
+        assert _wait_for(qt_application, lambda: len(recorder.errors) == 3)
+        assert recorder.errors[2].code == "request_window_sample_mismatch"
+        assert len(recorder.frames) == 0
+
+        # 4. Prefetch with conflict drops silently without decoding
+        prefetch_conflict = replace(base_req, clip_id="prefetch-conflict")
+        _prefetch(adapter, prefetch_conflict)
+        assert adapter.retained_prefetch_frames == 0
+        assert len(recorder.frames) == 0
+        assert len(recorder.errors) == 3
+    finally:
+        adapter.close()
+
+
+def test_port_does_not_fall_back_to_request_window_sample(
+    qt_application: Any,
+) -> None:
+    """Omitting the explicit port argument must never be implicitly accepted.
+
+    A ``PreviewRequest`` that carries a valid sample in its ``window_sample``
+    field cannot satisfy the port: the caller must pass the sample explicitly.
+    The port must reject the call at the call site rather than reading the
+    sample back out of the request.
+    """
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        request = _request("preview_25fps.mp4", 1)
+        assert isinstance(
+            request.window_sample,
+            ProgramExecutionWindowVideoSample,
+        )
+
+        with pytest.raises(TypeError):
+            adapter.request(request)
+        with pytest.raises(TypeError):
+            adapter.prefetch(request)
+
+        assert adapter.retained_tasks == 0
+        assert adapter.retained_prefetch_frames == 0
+        assert recorder.frames == []
+        assert recorder.errors == []
+    finally:
+        adapter.close()
+
+
+def test_explicit_invalid_window_sample_is_typed_rejection_not_decode(
+    qt_application: Any,
+) -> None:
+    """An explicit invalid sample is a typed media failure, never a decode."""
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        request = _request("preview_25fps.mp4", 1)
+
+        adapter.request(request, window_sample=None)
+        assert _wait_for(qt_application, lambda: bool(recorder.errors))
+        assert recorder.errors[0].code == "media_window_sample_missing"
+        assert recorder.errors[0].kind is PlaybackErrorKind.MEDIA
+
+        adapter.prefetch(request, window_sample=None)
+        assert adapter.retained_prefetch_frames == 0
+        assert len(recorder.frames) == 0
+        assert len(recorder.errors) == 1
+    finally:
+        adapter.close()
+
+
+def _equal_sample(
+    sample: ProgramExecutionWindowVideoSample,
+) -> ProgramExecutionWindowVideoSample:
+    """A distinct object with the same canonical sample values."""
+
+    return ProgramExecutionWindowVideoSample(
+        video=sample.video,
+        program_time=sample.program_time,
+        source_time=sample.source_time,
+        sample_time=sample.sample_time,
+        source_frame=sample.source_frame,
+    )
+
+
+def test_duplicate_request_validation_precedes_deduplication(
+    qt_application: Any,
+) -> None:
+    """An explicit invalid sample is validated before duplicate elision.
+
+    A value-identical repeat of the live authoritative demand must not let an
+    invalid or conflicting ``window_sample`` bypass the adapter validation. It
+    takes a fresh serial (so the earlier demand cannot deliver a late frame
+    across the acceptance boundary) and is rejected with the existing typed
+    MEDIA code. Only an identical demand with an equally valid sample dedups.
+    """
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    first = _request("preview_25fps.mp4", 1)
+    duplicate = _request("preview_25fps.mp4", 1)
+    assert duplicate == first
+    conflict_sample = ProgramExecutionWindowVideoSample(
+        video=replace(first.window_sample.video, clip_id="other-clip"),
+        program_time=first.window_sample.program_time,
+        source_time=first.window_sample.source_time,
+        sample_time=first.window_sample.sample_time,
+        source_frame=first.window_sample.source_frame,
+    )
+
+    def _prime_live() -> int:
+        assert adapter._has_live_request is False
+        adapter.request(first, window_sample=first.window_sample)
+        assert adapter._has_live_request is True
+        return adapter._latest_serial
+
+    try:
+        # A value-identical repeat with an explicit invalid sample is rejected
+        # instead of being elided as a duplicate of the live demand.
+        live_serial = _prime_live()
+        adapter.request(duplicate, window_sample=None)
+        assert adapter._latest_serial == live_serial + 1
+        # The earlier demand cannot deliver a late frame across the boundary.
+        assert adapter._accepts(live_serial) is False
+        assert adapter._accepts(adapter._latest_serial) is True
+        assert _wait_for(qt_application, lambda: len(recorder.errors) == 1)
+        assert recorder.errors[0].code == "media_window_sample_missing"
+        assert recorder.errors[0].kind is PlaybackErrorKind.MEDIA
+        assert _wait_for(
+            qt_application, lambda: not adapter._has_live_request
+        )
+
+        # A value-identical repeat with a conflicting contribution is rejected
+        # with the existing conflict code, never elided.
+        live_serial = _prime_live()
+        adapter.request(duplicate, window_sample=conflict_sample)
+        assert adapter._latest_serial == live_serial + 1
+        assert adapter._accepts(live_serial) is False
+        assert _wait_for(qt_application, lambda: len(recorder.errors) == 2)
+        assert recorder.errors[1].code == "request_window_sample_mismatch"
+        assert recorder.errors[1].kind is PlaybackErrorKind.MEDIA
+        assert _wait_for(
+            qt_application, lambda: not adapter._has_live_request
+        )
+
+        # A value-identical repeat with another valid sample is the same
+        # authoritative demand and remains deduplicated.
+        live_serial = _prime_live()
+        adapter.request(
+            duplicate,
+            window_sample=_equal_sample(first.window_sample),
+        )
+        assert adapter._latest_serial == live_serial
+        assert adapter._accepts(live_serial) is True
+
+        # Prefetch stays best-effort: invalid or conflicting samples are
+        # silently dropped without allocating speculative work.
+        adapter.prefetch(duplicate, window_sample=None)
+        adapter.prefetch(duplicate, window_sample=conflict_sample)
+        for _ in range(10):
+            qt_application.processEvents()
+        assert adapter.retained_prefetch_frames == 0
+    finally:
+        adapter.close()

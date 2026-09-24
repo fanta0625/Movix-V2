@@ -127,6 +127,7 @@ class _ProgramPreviewProjection:
             binding=video.binding,
             display_transform=video.display_transform,
             source_revision=self._video_revision(video.media_revision, video.clip_id),
+            window_sample=sample,
         )
 
     def resolve_video_lookahead(

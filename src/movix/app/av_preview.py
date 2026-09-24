@@ -16,6 +16,7 @@ from movix.core import (
 from movix.media import AudioSampleFormat, audio_sample_index_at_or_after
 from movix.program import (
     ProgramEvaluationSuccess,
+    ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
 
@@ -1726,8 +1727,13 @@ class AVPreviewCoordinator:
             return
         if self._video_request_pending == request:
             return
+        sample = request.window_sample
+        if not isinstance(sample, ProgramExecutionWindowVideoSample):
+            raise TypeError(
+                f"PreviewRequest must contain a ProgramExecutionWindowVideoSample, got {type(sample).__name__}"
+            )
         try:
-            self._video_decoder.request(request)
+            self._video_decoder.request(request, window_sample=sample)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
             return
@@ -1759,8 +1765,13 @@ class AVPreviewCoordinator:
         self._video_lookahead_request = lookahead
         if lookahead is None or self._video_decoder is None:
             return
+        sample = lookahead.window_sample
+        if not isinstance(sample, ProgramExecutionWindowVideoSample):
+            raise TypeError(
+                f"PreviewRequest must contain a ProgramExecutionWindowVideoSample, got {type(sample).__name__}"
+            )
         try:
-            self._video_decoder.prefetch(lookahead)
+            self._video_decoder.prefetch(lookahead, window_sample=sample)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
         except Exception as error:

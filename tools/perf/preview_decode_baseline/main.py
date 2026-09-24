@@ -54,7 +54,6 @@ from movix.media import (  # noqa: E402
     PreviewVideoSource,
     open_preview_video_session,
 )
-from movix.ui import PreviewRequest  # noqa: E402
 from movix.ui.qt import real_media  # noqa: E402
 
 
@@ -124,7 +123,7 @@ def _observe_decode_stages(
 ) -> Iterator[None]:
     original_open = av.open
     original_convert = real_media._video_frame_to_qimage
-    original_decode_convert = preview_video_module._to_decoded_frame
+    original_decode_convert = getattr(preview_video_module, "_to_decoded_frame", None)
     original_transform = real_media._apply_display_transform
 
     def measured_open(*args: Any, **kwargs: Any) -> _MeasuredContainer:
@@ -157,14 +156,16 @@ def _observe_decode_stages(
             observed.record("transform", perf_counter_ns() - started)
 
     av.open = measured_open
-    preview_video_module._to_decoded_frame = measured_session_convert
+    if original_decode_convert is not None:
+        preview_video_module._to_decoded_frame = measured_session_convert
     real_media._video_frame_to_qimage = measured_convert
     real_media._apply_display_transform = measured_transform
     try:
         yield
     finally:
         av.open = original_open
-        preview_video_module._to_decoded_frame = original_decode_convert
+        if original_decode_convert is not None:
+            preview_video_module._to_decoded_frame = original_decode_convert
         real_media._video_frame_to_qimage = original_convert
         real_media._apply_display_transform = original_transform
 
@@ -294,36 +295,6 @@ def _sample_positions(
     )
 
 
-def _request(
-    *,
-    media_path: Path,
-    stream_index: int,
-    generation: int,
-    source_revision: int,
-    position: Fraction,
-    rate: Fraction,
-) -> PreviewRequest:
-    normalized = str(media_path.resolve()).replace("\\", "/")
-    target = LocalSemanticMediaTarget(MediaPathFlavor.WINDOWS, normalized)
-    exact_time = Time.seconds(position)
-    return PreviewRequest(
-        generation=generation,
-        timeline_id="perf-timeline",
-        timeline_time=exact_time,
-        track_id="perf-track",
-        clip_id="perf-clip",
-        asset_id="perf-asset",
-        stream_id="perf-video",
-        media_target=target,
-        source_time=exact_time,
-        sample_time=exact_time,
-        source_frame=int(position * rate),
-        binding=ContainerStreamBinding(stream_index, StreamKind.VIDEO),
-        display_transform=VideoDisplayTransform(),
-        source_revision=source_revision,
-    )
-
-
 def _snapshot(observed: _StageObservation) -> tuple[dict[str, int], dict[str, int]]:
     return (
         {stage: observed.durations_ns.get(stage, 0) for stage in _STAGES},
@@ -348,8 +319,10 @@ def _delta(
 def _run_sample(
     observed: _StageObservation,
     session: Any,
-    request: PreviewRequest,
     *,
+    sample_time: Time,
+    generation: int,
+    display_transform: VideoDisplayTransform,
     pattern: str,
     sample_index: int,
 ) -> dict[str, Any]:
@@ -357,12 +330,12 @@ def _run_sample(
     started = perf_counter_ns()
     try:
         decoded = session.decode_at(
-            request.sample_time,
-            generation=request.generation,
+            sample_time,
+            generation=generation,
         )
         image = real_media._apply_display_transform(
             real_media._video_frame_to_qimage(decoded),
-            request.display_transform,
+            display_transform,
         )
     except Exception as error:  # The report must retain failed samples.
         total_ns = perf_counter_ns() - started
@@ -370,7 +343,7 @@ def _run_sample(
         return {
             "pattern": pattern,
             "sample_index": sample_index,
-            "position": _fraction_text(request.sample_time.to_fraction()),
+            "position": _fraction_text(sample_time.to_fraction()),
             "status": "error",
             "error_type": type(error).__name__,
             "error": str(error).replace(str(REPO_ROOT), "<repo>"),
@@ -383,7 +356,7 @@ def _run_sample(
     return {
         "pattern": pattern,
         "sample_index": sample_index,
-        "position": _fraction_text(request.sample_time.to_fraction()),
+        "position": _fraction_text(sample_time.to_fraction()),
         "status": "ok",
         "total_ms": total_ns / 1_000_000,
         "stage_ms": stage_ms,
@@ -506,14 +479,9 @@ def main() -> int:
                         _run_sample(
                             observed,
                             session,
-                            _request(
-                                media_path=media_path,
-                                stream_index=args.stream_index,
-                                generation=sample_generation,
-                                source_revision=1,
-                                position=position,
-                                rate=rate,
-                            ),
+                            sample_time=Time.seconds(position),
+                            generation=sample_generation,
+                            display_transform=VideoDisplayTransform(),
                             pattern=pattern,
                             sample_index=sample_index,
                         )

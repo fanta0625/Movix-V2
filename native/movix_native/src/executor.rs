@@ -38,44 +38,110 @@ pub const MAX_DELIVERIES: usize = 8;
 
 /// One resolved video demand derived from the Program execution window.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoDemand {
-    pub generation: i64,
-    pub timeline_id: String,
-    pub timeline: Rational,
+pub struct WindowVideoContribution {
     pub clip_id: String,
     pub asset_id: String,
     pub stream_id: String,
-    pub source_revision: i64,
+    pub timeline_start: Rational,
+    pub timeline_duration: Rational,
     pub media_path: String,
     pub container_stream_index: i64,
     pub format_stream_id: Option<i64>,
     pub binding_kind: String,
-    pub sample_time: Rational,
-    pub source_frame: Option<i64>,
+    pub media_revision: i64,
 }
 
-impl VideoDemand {
-    fn source_identity(&self) -> SourceIdentity {
+impl WindowVideoContribution {
+    pub fn source_identity(&self) -> SourceIdentity {
         SourceIdentity {
             media_path: self.media_path.clone(),
             container_stream_index: self.container_stream_index,
             format_stream_id: self.format_stream_id,
             binding_kind: self.binding_kind.clone(),
-            source_revision: self.source_revision,
+            source_revision: self.media_revision,
         }
+    }
+
+    pub fn contains_program_time(&self, time: Rational) -> bool {
+        let end = Rational::from_i128(
+            self.timeline_start.num as i128 * self.timeline_duration.den as i128
+                + self.timeline_duration.num as i128 * self.timeline_start.den as i128,
+            self.timeline_start.den as i128 * self.timeline_duration.den as i128,
+        );
+        time.cmp_to(&self.timeline_start) != std::cmp::Ordering::Less
+            && time.cmp_to(&end) == std::cmp::Ordering::Less
     }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct SourceIdentity {
-    media_path: String,
-    container_stream_index: i64,
-    format_stream_id: Option<i64>,
-    binding_kind: String,
-    source_revision: i64,
+pub struct SourceIdentity {
+    pub media_path: String,
+    pub container_stream_index: i64,
+    pub format_stream_id: Option<i64>,
+    pub binding_kind: String,
+    pub source_revision: i64,
 }
 
-/// Owned RGB24 payload for one decoded sample.
+/// One exact sample demand derived from the Program execution window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoDemand {
+    pub contribution: Arc<WindowVideoContribution>,
+    pub generation: i64,
+    pub timeline_id: String,
+    pub program_time: Rational,
+    pub source_time: Rational,
+    pub sample_time: Rational,
+    pub source_frame: Option<i64>,
+}
+
+impl VideoDemand {
+    #[inline]
+    pub fn clip_id(&self) -> &str {
+        &self.contribution.clip_id
+    }
+
+    #[inline]
+    pub fn asset_id(&self) -> &str {
+        &self.contribution.asset_id
+    }
+
+    #[inline]
+    pub fn stream_id(&self) -> &str {
+        &self.contribution.stream_id
+    }
+
+    #[inline]
+    pub fn media_path(&self) -> &str {
+        &self.contribution.media_path
+    }
+
+    #[inline]
+    pub fn container_stream_index(&self) -> i64 {
+        self.contribution.container_stream_index
+    }
+
+    #[inline]
+    pub fn format_stream_id(&self) -> Option<i64> {
+        self.contribution.format_stream_id
+    }
+
+    #[inline]
+    pub fn binding_kind(&self) -> &str {
+        &self.contribution.binding_kind
+    }
+
+    #[inline]
+    pub fn source_revision(&self) -> i64 {
+        self.contribution.media_revision
+    }
+
+    #[inline]
+    pub fn source_identity(&self) -> SourceIdentity {
+        self.contribution.source_identity()
+    }
+}
+
+
 pub struct FrameData {
     pub presentation: Rational,
     pub width: u32,
@@ -507,7 +573,7 @@ fn decode_task(
     order: &mut VecDeque<SourceIdentity>,
     task: &Task,
 ) -> Result<FrameData, DecodeError> {
-    if task.demand.binding_kind.is_empty() {
+    if task.demand.binding_kind().is_empty() {
         return Err(DecodeError::BindingMissing);
     }
     let identity = task.demand.source_identity();
@@ -521,10 +587,10 @@ fn decode_task(
             }
         }
         let session = VideoSourceSession::open(
-            &task.demand.media_path,
-            task.demand.container_stream_index,
-            &task.demand.binding_kind,
-            task.demand.format_stream_id,
+            task.demand.media_path(),
+            task.demand.container_stream_index(),
+            task.demand.binding_kind(),
+            task.demand.format_stream_id(),
             shared.forward_window,
             Some(Arc::clone(&shared.cancel_flag)),
         )?;
@@ -572,19 +638,28 @@ fn decode_task(
 mod tests {
     use super::*;
 
-    fn demand(generation: i64, asset: &str, timeline_num: i64) -> VideoDemand {
-        VideoDemand {
-            generation,
-            timeline_id: "timeline".to_string(),
-            timeline: Rational::new(timeline_num, 25),
+        fn contribution(asset: &str, revision: i64) -> Arc<WindowVideoContribution> {
+        Arc::new(WindowVideoContribution {
             clip_id: format!("clip-{asset}"),
             asset_id: asset.to_string(),
             stream_id: "video".to_string(),
-            source_revision: 1,
+            timeline_start: Rational::new(0, 25),
+            timeline_duration: Rational::new(100, 25),
             media_path: format!("/media/{asset}.mp4"),
             container_stream_index: 0,
             format_stream_id: Some(0),
             binding_kind: "video".to_string(),
+            media_revision: revision,
+        })
+    }
+
+    fn demand(generation: i64, asset: &str, timeline_num: i64) -> VideoDemand {
+        VideoDemand {
+            contribution: contribution(asset, 1),
+            generation,
+            timeline_id: "timeline".to_string(),
+            program_time: Rational::new(timeline_num, 25),
+            source_time: Rational::new(timeline_num, 25),
             sample_time: Rational::new(timeline_num, 25),
             source_frame: Some(timeline_num),
         }
@@ -607,7 +682,7 @@ mod tests {
         state.submit(demand(1, "a", 1), 2);
         let task = state.authoritative.take().expect("authoritative");
         assert_eq!(task.serial, 2);
-        assert_eq!(task.demand.timeline, Rational::new(1, 25));
+        assert_eq!(task.demand.program_time, Rational::new(1, 25));
     }
 
     #[test]
@@ -783,5 +858,41 @@ mod tests {
         let in_flight = task(1, true);
         shared.state.lock().unwrap().close();
         assert!(is_task_superseded(&shared, &in_flight));
+    }
+
+    #[test]
+    fn promotion_requires_exact_window_contribution_and_sample_match() {
+        let mut state = State::new();
+        let target = demand(1, "a", 1);
+        state.store_speculative(target.clone(), frame(42));
+
+        assert!(state.take_promotable(&demand(1, "b", 1)).is_none());
+        assert!(state.take_promotable(&demand(2, "a", 1)).is_none());
+        assert!(state.take_promotable(&demand(1, "a", 2)).is_none());
+
+        let diff_rev = VideoDemand {
+            contribution: contribution("a", 2),
+            generation: 1,
+            timeline_id: "timeline".to_string(),
+            program_time: Rational::new(1, 25),
+            source_time: Rational::new(1, 25),
+            sample_time: Rational::new(1, 25),
+            source_frame: Some(1),
+        };
+        assert!(state.take_promotable(&diff_rev).is_none());
+
+        let promoted = state.take_promotable(&target).expect("promoted");
+        assert_eq!(promoted.payload, vec![42, 42, 42]);
+        assert!(state.speculative_slot.is_none());
+    }
+
+    #[test]
+    fn window_video_contribution_contains_program_time_bounds() {
+        let contrib = contribution("a", 1);
+        assert!(contrib.contains_program_time(Rational::new(0, 25)));
+        assert!(contrib.contains_program_time(Rational::new(50, 25)));
+        assert!(contrib.contains_program_time(Rational::new(99, 25)));
+        assert!(!contrib.contains_program_time(Rational::new(100, 25)));
+        assert!(!contrib.contains_program_time(Rational::new(-1, 25)));
     }
 }

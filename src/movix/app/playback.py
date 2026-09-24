@@ -14,6 +14,7 @@ from movix.core import (
     TimeRange,
 )
 from movix.media import AudioOutputSpec
+from movix.program import ProgramExecutionWindowVideoSample
 from movix.ui import PreviewRequest
 
 from .preview_audio import PreviewAudioResolution
@@ -404,9 +405,19 @@ class AudioDecoderPort(Protocol):
 
 
 class VideoDecoderPort(Protocol):
-    def request(self, request: PreviewRequest) -> None: ...
+    def request(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None: ...
 
-    def prefetch(self, request: PreviewRequest) -> None: ...
+    def prefetch(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None: ...
 
     def cancel(self, *, generation: int) -> None: ...
 

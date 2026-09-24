@@ -2045,3 +2045,40 @@ def test_audio_prefill_target_uses_playhead_not_cursor(
     assert coordinator._program_projection.window is window
     assert window.range.start <= playhead - frame
     assert window.range.end >= min(playhead + reserve, coordinator.duration)
+
+def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
+    from movix.program import ProgramExecutionWindowVideoSample
+
+    recorded_requests: list[tuple[Any, Any]] = []
+    recorded_prefetches: list[tuple[Any, Any]] = []
+
+    class RecordingVideoDecoder:
+        def request(self, request: Any, *, window_sample: Any = None) -> None:
+            recorded_requests.append((request, window_sample))
+
+        def prefetch(self, request: Any, *, window_sample: Any = None) -> None:
+            recorded_prefetches.append((request, window_sample))
+
+        def cancel(self, *, generation: int) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    harness = _single_video_clip_harness(duration=Time.seconds(5))
+    harness.coordinator._video_decoder = RecordingVideoDecoder()
+    harness.coordinator.seek(Time.zero())
+
+    assert len(recorded_requests) >= 1
+    req, sample = recorded_requests[-1]
+    assert isinstance(sample, ProgramExecutionWindowVideoSample)
+    assert sample.program_time == Time.zero()
+    assert sample.video.clip_id == req.clip_id
+
+    # Now play to trigger lookahead prefetch
+    harness.coordinator.play()
+    assert len(recorded_prefetches) >= 1
+    pre_req, pre_sample = recorded_prefetches[-1]
+    assert isinstance(pre_sample, ProgramExecutionWindowVideoSample)
+    assert pre_sample.program_time == harness.coordinator.edit_rate.frame_duration
+    assert pre_sample.video.clip_id == pre_req.clip_id

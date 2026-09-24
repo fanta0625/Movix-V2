@@ -91,7 +91,7 @@ def test_fake_adapter_request_success_and_error_chain() -> None:
     adapter.frame_ready.connect(frames.append)
     adapter.error_ready.connect(errors.append)
 
-    adapter.request(first.request)
+    adapter.request(first.request, window_sample=first.request.window_sample)
     adapter.succeed(first.request)
     frame_state = coordinator.accept_frame(frames[-1])
 
@@ -102,7 +102,7 @@ def test_fake_adapter_request_success_and_error_chain() -> None:
 
     second = coordinator.seek(Time.frames(1, coordinator.edit_rate))
     assert second.request is not None
-    adapter.request(second.request)
+    adapter.request(second.request, window_sample=second.request.window_sample)
     adapter.fail(request=second.request, code="offline", message="offline fixture")
     error_state = coordinator.accept_error(errors[-1])
 
@@ -1017,7 +1017,7 @@ def test_rebuild_and_close_clear_qt_fake_adapter_transient_requests() -> None:
     from movix.ui.qt import FakeMediaAdapter
 
     adapter = FakeMediaAdapter(auto_complete=False)
-    adapter.request(initial.request)
+    adapter.request(initial.request, window_sample=initial.request.window_sample)
     refreshed = coordinator.refresh()
     adapter.clear()
 

@@ -42,6 +42,7 @@ class PreviewRequest:
     binding: ContainerStreamBinding | None
     display_transform: VideoDisplayTransform
     source_revision: int
+    window_sample: object
 
     def __post_init__(self) -> None:
         if (

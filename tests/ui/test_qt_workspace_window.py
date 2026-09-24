@@ -5160,10 +5160,37 @@ def test_preview_seek_callback_projects_accepted_video_time_to_timeline(
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._workspace_preview import PyAVVideoDecoderAdapter
 
+    from movix.program import ProgramExecutionWindowVideoSample
+    from movix.ui import PreviewRequest
+
+    def _fake_video_request(
+        _decoder: object,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
+        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
+        assert window_sample.video.clip_id == request.clip_id
+        assert window_sample.program_time == request.timeline_time
+
+    def _fake_video_prefetch(
+        _decoder: object,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
+        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
+        assert window_sample.video.clip_id == request.clip_id
+
     monkeypatch.setattr(
         PyAVVideoDecoderAdapter,
         "request",
-        lambda _decoder, _request: None,
+        _fake_video_request,
+    )
+    monkeypatch.setattr(
+        PyAVVideoDecoderAdapter,
+        "prefetch",
+        _fake_video_prefetch,
     )
 
     settings = ProgramSettings(

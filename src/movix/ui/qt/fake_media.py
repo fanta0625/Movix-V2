@@ -9,6 +9,7 @@ except ModuleNotFoundError as error:
         ) from error
     raise
 
+from movix.program import ProgramExecutionWindowVideoSample
 from movix.ui import (
     PreviewError,
     PreviewErrorKind,
@@ -51,9 +52,18 @@ class FakeMediaAdapter(QObject):
             return None
         return self._requests[-1]
 
-    def request(self, request: PreviewRequest) -> None:
+    def request(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
         if not isinstance(request, PreviewRequest):
             raise TypeError("request must be a PreviewRequest")
+        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
+            raise TypeError(
+                "window_sample must be a ProgramExecutionWindowVideoSample"
+            )
         if self._closed:
             raise RuntimeError("fake media adapter is closed")
         if self.latest_request == request:

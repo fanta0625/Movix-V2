@@ -99,10 +99,10 @@ class PreviewChainInstrumentation(AbstractContextManager):
                     "display_transform", perf_counter_ns() - started
                 )
 
-        def request(adapter: Any, preview_request: Any) -> None:
+        def request(adapter: Any, preview_request: Any, *args: Any, **kwargs: Any) -> None:
             superseded = adapter._has_live_request
             previous_serial = adapter._latest_serial
-            originals["request"](adapter, preview_request)
+            originals["request"](adapter, preview_request, *args, **kwargs)
             serial = adapter._latest_serial
             if serial == previous_serial:
                 # The adapter deduplicated a repeated live request; it is not
@@ -138,8 +138,8 @@ class PreviewChainInstrumentation(AbstractContextManager):
                 self._seen_sessions[id(adapter)] = current
             return accepted
 
-        def prefetch(adapter: Any, preview_request: Any) -> None:
-            originals["prefetch"](adapter, preview_request)
+        def prefetch(adapter: Any, preview_request: Any, *args: Any, **kwargs: Any) -> None:
+            originals["prefetch"](adapter, preview_request, *args, **kwargs)
             observation.increment("video_prefetches")
 
         def set_av_preview_frame(panel: Any, frame: Any) -> bool:

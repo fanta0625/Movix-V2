@@ -94,7 +94,8 @@ class QtAVPreviewController(QObject):
         # construction. Re-issuing is idempotent while a task is live and
         # recovers a result that finished before Qt signal wiring existed.
         if video_decoder is not None and coordinator.state.video_request is not None:
-            video_decoder.request(coordinator.state.video_request)
+            initial_req = coordinator.state.video_request
+            video_decoder.request(initial_req, window_sample=initial_req.window_sample)
 
     @property
     def coordinator(self) -> AVPreviewCoordinator:

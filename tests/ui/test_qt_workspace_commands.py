@@ -511,6 +511,8 @@ def _field_rows(fields):
 def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     import movix.media.observation_owner as observation_owner
     from movix.media import AssetObservedMedia
+    from movix.program import ProgramExecutionWindowVideoSample
+    from movix.ui import PreviewRequest
     from movix.ui.qt._workspace_preview import PyAVVideoDecoderAdapter
 
     def observe_accepted_media(asset_id, _target, *, location, **_kwargs):
@@ -521,10 +523,34 @@ def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
             _ten_second_expected_media_baseline(),
         )
 
+    def _fake_video_request(
+        _decoder: object,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
+        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
+        assert window_sample.video.clip_id == request.clip_id
+        assert window_sample.program_time == request.timeline_time
+
+    def _fake_video_prefetch(
+        _decoder: object,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
+        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
+        assert window_sample.video.clip_id == request.clip_id
+
     monkeypatch.setattr(
         PyAVVideoDecoderAdapter,
         "request",
-        lambda _decoder, _request: None,
+        _fake_video_request,
+    )
+    monkeypatch.setattr(
+        PyAVVideoDecoderAdapter,
+        "prefetch",
+        _fake_video_prefetch,
     )
     monkeypatch.setattr(
         observation_owner,

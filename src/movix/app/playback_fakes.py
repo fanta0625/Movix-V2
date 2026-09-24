@@ -6,6 +6,7 @@ from movix.media import (
     AudioSampleFormat,
     audio_sample_index_at_or_after,
 )
+from movix.program import ProgramExecutionWindowVideoSample
 from movix.ui import PreviewRequest
 
 from .playback import (
@@ -420,8 +421,17 @@ class FakeVideoDecoder:
             message,
         )
 
-    def request(self, request: PreviewRequest) -> None:
+    def request(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
         self._ensure_open()
+        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
+            raise TypeError(
+                "window_sample must be a ProgramExecutionWindowVideoSample"
+            )
         if self._failure is not None:
             failure = self._failure
             self._failure = None
@@ -431,9 +441,17 @@ class FakeVideoDecoder:
         self._pending = request
         self._requests.append(request)
 
-    def prefetch(self, request: PreviewRequest) -> None:
+    def prefetch(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
         self._ensure_open()
-        # Bounded to one future demand: a newer lookahead replaces the old one.
+        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
+            raise TypeError(
+                "window_sample must be a ProgramExecutionWindowVideoSample"
+            )
         if self._pending_prefetch is not None:
             self._cancelled.append(self._pending_prefetch)
         self._pending_prefetch = request

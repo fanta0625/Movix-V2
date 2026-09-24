@@ -403,3 +403,44 @@ def test_window_uses_strict_video_binding_from_the_dependency() -> None:
     assert window.video[0].binding.kind is StreamKind.VIDEO
     assert window.video[0].binding.format_stream_id == 7
     assert window.video[0].binding.container_stream_index == 2
+
+def test_window_video_sample_preserves_pure_contribution_values() -> None:
+    project = make_project()
+    binding = video_binding(0, 1)
+    add_asset(
+        project,
+        asset_id="v",
+        video_id="stream",
+        video_binding=binding,
+    )
+    add_track(project, "v1", TrackKind.MEDIA)
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="v",
+        stream_id="stream",
+        clip_id="clip-v1",
+        at=Time.zero(),
+        duration=Time.seconds(2),
+    )
+    program = _program(project)
+    window = compile_program_execution_window(
+        program,
+        source_revisions={"v": 10},
+    )
+    sample = window.video_sample_at(Time(1, 25))
+    assert sample is not None
+    assert sample.program_time == Time(1, 25)
+    assert sample.source_time == Time(1, 25)
+    assert sample.sample_time == Time(1, 25)
+    assert sample.source_frame == 1
+    video = sample.video
+    assert video.clip_id == "clip-v1"
+    assert video.source.asset_id == "v"
+    assert video.source.stream_id == "stream"
+    assert video.media_revision == 10
+    assert video.binding == binding
+    assert video.timeline_range.start == Time.zero()
+    assert video.timeline_range.duration == Time.seconds(2)
+    assert video.source_range.start == Time.zero()
+    assert video.source_range.duration == Time.seconds(2)

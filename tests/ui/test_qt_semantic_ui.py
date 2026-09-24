@@ -155,10 +155,37 @@ def test_semantic_preview_transport_survives_real_mouse_seek(
     ) -> AssetObservedMedia:
         return AssetObservedMedia(asset_id, location, accepted_baseline)
 
+    from movix.program import ProgramExecutionWindowVideoSample
+    from movix.ui import PreviewRequest
+
+    def _fake_video_request(
+        _decoder: object,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
+        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
+        assert window_sample.video.clip_id == request.clip_id
+        assert window_sample.program_time == request.timeline_time
+
+    def _fake_video_prefetch(
+        _decoder: object,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
+        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
+        assert window_sample.video.clip_id == request.clip_id
+
     monkeypatch.setattr(
         PyAVVideoDecoderAdapter,
         "request",
-        lambda _decoder, _request: None,
+        _fake_video_request,
+    )
+    monkeypatch.setattr(
+        PyAVVideoDecoderAdapter,
+        "prefetch",
+        _fake_video_prefetch,
     )
     monkeypatch.setattr(
         observation_owner,

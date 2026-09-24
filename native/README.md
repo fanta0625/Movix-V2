@@ -4,7 +4,8 @@
 Program Preview video decode session.  It is built as the `movix._native`
 extension and consumed by the formal Workspace Program Preview through the
 `movix.ui.qt.real_media` bridge, which drives `NativeVideoExecutor` with pure
-video demands resolved from the Program execution window by `movix.app`.
+video demands and `NativeExecutionWindowVideo` contributions directly from the
+Program execution window.
 
 The executor (`native/movix_native/src/executor.rs`) owns this batch's video
 execution: source-session reuse with an explicit budget (`MAX_SESSIONS = 1`),

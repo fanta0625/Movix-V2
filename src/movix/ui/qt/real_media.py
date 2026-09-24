@@ -19,12 +19,19 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.core import (
+    ConformPolicy,
     EntityId,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
     StreamKind,
     Time,
+    TimeRange,
     VideoDisplayTransform,
+)
+from movix.program import (
+    ProgramExecutionWindowVideo,
+    ProgramExecutionWindowVideoSample,
+    ProgramSourceKey,
 )
 from movix.app import (
     AVPreviewFrame,
@@ -148,7 +155,13 @@ class _PreviewVideoDecodeThread(QThread):
         self._latest_serial = 0
         self._closed = False
 
-    def submit(self, request: PreviewRequest, serial: int) -> None:
+    def submit(
+        self,
+        request: PreviewRequest,
+        serial: int,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
         with self._condition:
             if self._closed:
                 return
@@ -159,8 +172,12 @@ class _PreviewVideoDecodeThread(QThread):
                 if oldest == serial:
                     break
                 del self._requests[oldest]
+        failure = _window_sample_failure(request, window_sample)
+        if failure is not None:
+            self._defer_failure(request, serial, failure)
+            return
         try:
-            demand = self._demand(request)
+            demand = self._demand(request, window_sample=window_sample)
             executor = self._ensure_executor()
         except MediaError as error:
             self._defer_failure(
@@ -178,14 +195,22 @@ class _PreviewVideoDecodeThread(QThread):
             return
         executor.submit(demand, serial)
 
-    def prefetch(self, request: PreviewRequest, serial: int) -> None:
+    def prefetch(
+        self,
+        request: PreviewRequest,
+        serial: int,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
         """Best-effort same-source future demand for the live serial."""
 
         with self._condition:
             if self._closed or serial != self._latest_serial:
                 return
+        if _window_sample_failure(request, window_sample) is not None:
+            return
         try:
-            demand = self._demand(request)
+            demand = self._demand(request, window_sample=window_sample)
             executor = self._ensure_executor()
         except Exception:
             return
@@ -266,12 +291,22 @@ class _PreviewVideoDecodeThread(QThread):
                 self._executor.signal_close()
             return self._executor
 
-    def _demand(self, request: PreviewRequest):
+    def _demand(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ):
         module = self._module
         if module is None:
             module = load_native_module()
             self._module = module
-        return _demand_from_request(module, request)
+        return encode_native_video_demand(
+            module,
+            window_sample,
+            generation=request.generation,
+            timeline_id=request.timeline_id,
+        )
 
     def _handle_delivery(self, delivery: object) -> None:
         kind = delivery.kind
@@ -408,19 +443,41 @@ class PyAVVideoDecoderAdapter(QObject):
 
         return self._thread.sessions_opened
 
-    def request(self, request: PreviewRequest) -> None:
+    def request(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
         if not isinstance(request, PreviewRequest):
             raise TypeError("request must be a PreviewRequest")
         if self._closed:
             raise RuntimeError("PyAV video decoder adapter is closed")
-        if request == self._latest_request and self._has_live_request:
-            return
+        duplicate = (
+            request == self._latest_request and self._has_live_request
+        )
+        if duplicate:
+            # Only a value-identical demand that also passes sample validation
+            # is the same authoritative work. An explicit invalid or
+            # conflicting sample must still be rejected by the worker with a
+            # fresh serial instead of being swallowed as a repeat request.
+            if _window_sample_failure(request, window_sample) is None:
+                return
         self._latest_serial += 1
         self._latest_request = request
         self._has_live_request = True
-        self._thread.submit(request, self._latest_serial)
+        self._thread.submit(
+            request,
+            self._latest_serial,
+            window_sample=window_sample,
+        )
 
-    def prefetch(self, request: PreviewRequest) -> None:
+    def prefetch(
+        self,
+        request: PreviewRequest,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample,
+    ) -> None:
         """Best-effort decode of one same-source future Program demand.
 
         Unlike :meth:`request`, a lookahead does not establish or extend the
@@ -432,7 +489,11 @@ class PyAVVideoDecoderAdapter(QObject):
             raise TypeError("request must be a PreviewRequest")
         if self._closed:
             return
-        self._thread.prefetch(request, self._latest_serial)
+        self._thread.prefetch(
+            request,
+            self._latest_serial,
+            window_sample=window_sample,
+        )
 
     def cancel(self, *, generation: int) -> None:
         if self._closed:
@@ -505,15 +566,82 @@ class PyAVVideoDecoderAdapter(QObject):
         )
 
 
-def _demand_from_request(module: object, request: PreviewRequest) -> object:
-    """Encode one resolved window demand as a pure cross-language value."""
+def _window_sample_failure(
+    request: PreviewRequest,
+    window_sample: object,
+) -> _MediaDecodeError | None:
+    """Return the typed setup failure for one explicit window sample demand.
 
-    if not isinstance(request, PreviewRequest):
-        raise TypeError("request must be a PreviewRequest")
-    binding = request.binding
-    sample = request.sample_time.to_fraction()
-    timeline = request.timeline_time.to_fraction()
-    media_path = local_media_path_from_target(request.media_target)
+    This is the single validation order shared by the adapter and the worker.
+    A non-video binding, a missing/invalid sample, or a sample that conflicts
+    with the request is always rejected before any de-duplication decision, so
+    an explicit invalid sample can never be swallowed as a repeat demand.
+    """
+
+    if request.binding is not None and request.binding.kind is not StreamKind.VIDEO:
+        return _MediaDecodeError(
+            "media_binding_kind_mismatch",
+            "Preview binding kind is not video",
+        )
+    if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
+        return _MediaDecodeError(
+            "media_window_sample_missing",
+            "Video decode demand requires an exact ProgramExecutionWindowVideoSample",
+        )
+    mismatch = _check_request_sample_consistency(request, window_sample)
+    if mismatch is not None:
+        return _MediaDecodeError(
+            "request_window_sample_mismatch",
+            f"PreviewRequest conflicts with window sample: {mismatch}",
+        )
+    return None
+
+
+def _check_request_sample_consistency(
+    request: PreviewRequest,
+    sample: ProgramExecutionWindowVideoSample,
+) -> str | None:
+    video = sample.video
+    if request.clip_id != video.clip_id:
+        return f"clip_id mismatch: request={request.clip_id!r}, sample={video.clip_id!r}"
+    if request.asset_id != video.source.asset_id:
+        return f"asset_id mismatch: request={request.asset_id!r}, sample={video.source.asset_id!r}"
+    if request.stream_id != video.source.stream_id:
+        return f"stream_id mismatch: request={request.stream_id!r}, sample={video.source.stream_id!r}"
+    if request.binding != video.binding:
+        return f"binding mismatch: request={request.binding!r}, sample={video.binding!r}"
+    if request.source_revision != video.media_revision:
+        return f"source_revision mismatch: request={request.source_revision!r}, sample={video.media_revision!r}"
+    if request.media_target != video.media_target:
+        return f"media_target mismatch: request={request.media_target!r}, sample={video.media_target!r}"
+    if request.timeline_time != sample.program_time:
+        return f"timeline_time mismatch: request={request.timeline_time!r}, sample={sample.program_time!r}"
+    if request.source_time != sample.source_time:
+        return f"source_time mismatch: request={request.source_time!r}, sample={sample.source_time!r}"
+    if request.sample_time != sample.sample_time:
+        return f"sample_time mismatch: request={request.sample_time!r}, sample={sample.sample_time!r}"
+    if request.source_frame != sample.source_frame:
+        return f"source_frame mismatch: request={request.source_frame!r}, sample={sample.source_frame!r}"
+    if request.display_transform != video.display_transform:
+        return f"display_transform mismatch: request={request.display_transform!r}, sample={video.display_transform!r}"
+    return None
+
+
+def encode_native_video_contribution(
+    module: object,
+    video: ProgramExecutionWindowVideo,
+) -> object:
+    """Encode one immutable ProgramExecutionWindowVideo as a pure native value."""
+
+    if not isinstance(video, ProgramExecutionWindowVideo):
+        raise TypeError("video must be a ProgramExecutionWindowVideo")
+    if video.media_revision is None:
+        raise _MediaDecodeError(
+            "media_revision_missing",
+            "Program video contribution has no media observation revision",
+        )
+    media_path = local_media_path_from_target(video.media_target)
+    binding = video.binding
     if binding is None:
         binding_kind = ""
         container_stream_index = -1
@@ -527,22 +655,52 @@ def _demand_from_request(module: object, request: PreviewRequest) -> object:
         binding_kind = binding.kind.value
         container_stream_index = binding.container_stream_index
         format_stream_id = binding.format_stream_id
-    return module.NativeVideoDemand(
-        generation=request.generation,
-        timeline_id=request.timeline_id,
-        timeline_num=timeline.numerator,
-        timeline_den=timeline.denominator,
-        clip_id=request.clip_id,
-        asset_id=request.asset_id,
-        stream_id=request.stream_id,
-        source_revision=request.source_revision,
+
+    tl_start = video.timeline_range.start.to_fraction()
+    tl_dur = video.timeline_range.duration.to_fraction()
+
+    return module.NativeExecutionWindowVideo(
+        clip_id=video.clip_id,
+        asset_id=video.source.asset_id,
+        stream_id=video.source.stream_id,
+        timeline_start_num=tl_start.numerator,
+        timeline_start_den=tl_start.denominator,
+        timeline_duration_num=tl_dur.numerator,
+        timeline_duration_den=tl_dur.denominator,
         media_path=str(media_path),
         container_stream_index=container_stream_index,
-        format_stream_id=format_stream_id,
         binding_kind=binding_kind,
-        sample_num=sample.numerator,
-        sample_den=sample.denominator,
-        source_frame=request.source_frame,
+        media_revision=video.media_revision,
+        format_stream_id=format_stream_id,
+    )
+
+
+def encode_native_video_demand(
+    module: object,
+    sample: ProgramExecutionWindowVideoSample,
+    *,
+    generation: int,
+    timeline_id: str,
+) -> object:
+    """Encode one exact window sample demand as a pure cross-language value."""
+
+    if not isinstance(sample, ProgramExecutionWindowVideoSample):
+        raise TypeError("sample must be a ProgramExecutionWindowVideoSample")
+    native_video = encode_native_video_contribution(module, sample.video)
+    program = sample.program_time.to_fraction()
+    source = sample.source_time.to_fraction()
+    exact_sample = sample.sample_time.to_fraction()
+    return module.NativeVideoDemand(
+        native_video,
+        generation=generation,
+        timeline_id=timeline_id,
+        program_num=program.numerator,
+        program_den=program.denominator,
+        source_num=source.numerator,
+        source_den=source.denominator,
+        sample_num=exact_sample.numerator,
+        sample_den=exact_sample.denominator,
+        source_frame=sample.source_frame,
     )
 
 
@@ -690,6 +848,8 @@ __all__ = [
     "PyAVVideoDecoderAdapter",
     "QtAVPreviewFrame",
     "QtPreviewFrame",
+    "encode_native_video_contribution",
+    "encode_native_video_demand",
     "media_dependency_available",
     "local_media_path_from_target",
 ]

@@ -20,11 +20,17 @@ from movix.app import (
     PlaybackPortFailure,
 )
 from movix.core import (
+    ConformPolicy,
     ContainerStreamBinding,
     StreamKind,
     Time,
     TimeRange,
     VideoDisplayTransform,
+)
+from movix.program import (
+    ProgramExecutionWindowVideo,
+    ProgramExecutionWindowVideoSample,
+    ProgramSourceKey,
 )
 from movix.media import AudioOutputSpec, AudioSampleFormat
 from movix.ui import PreviewRequest
@@ -122,8 +128,8 @@ def test_fake_decoders_cancel_or_replace_pending_work_deterministically() -> Non
     video = FakeVideoDecoder()
     first = _video_request(generation=3, timeline_time=Time.zero())
     second = _video_request(generation=3, timeline_time=Time(1, 25))
-    video.request(first)
-    video.request(second)
+    video.request(first, window_sample=first.window_sample)
+    video.request(second, window_sample=second.window_sample)
 
     assert audio.retained_tasks == 0
     assert audio.cancelled_requests == (audio_request,)
@@ -184,6 +190,30 @@ def _audio_request() -> AudioDecodeRequest:
 
 
 def _video_request(*, generation: int, timeline_time: Time) -> PreviewRequest:
+    target = local_media_target("media/camera.mp4")
+    binding = ContainerStreamBinding(0, StreamKind.VIDEO, 10)
+    video = ProgramExecutionWindowVideo(
+        track_id="track-v1",
+        clip_id="clip-video",
+        element_id="element-v1",
+        source=ProgramSourceKey(asset_id="asset-1", stream_id="video-0", kind=StreamKind.VIDEO),
+        timeline_range=TimeRange(Time.zero(), Time.seconds(10)),
+        source_range=TimeRange(Time.zero(), Time.seconds(10)),
+        conform=ConformPolicy.NONE,
+        frame_rate=None,
+        declared_duration=Time.seconds(10),
+        display_transform=VideoDisplayTransform(),
+        media_target=target,
+        binding=binding,
+        media_revision=0,
+    )
+    sample = ProgramExecutionWindowVideoSample(
+        video=video,
+        program_time=timeline_time,
+        source_time=timeline_time,
+        sample_time=timeline_time,
+        source_frame=None,
+    )
     return PreviewRequest(
         generation=generation,
         timeline_id="timeline-1",
@@ -192,11 +222,12 @@ def _video_request(*, generation: int, timeline_time: Time) -> PreviewRequest:
         clip_id="clip-video",
         asset_id="asset-1",
         stream_id="video-0",
-        media_target=local_media_target("media/camera.mp4"),
+        media_target=target,
         source_time=timeline_time,
         sample_time=timeline_time,
         source_frame=None,
-        binding=ContainerStreamBinding(0, StreamKind.VIDEO, 10),
+        binding=binding,
         display_transform=VideoDisplayTransform(),
         source_revision=0,
+        window_sample=sample,
     )

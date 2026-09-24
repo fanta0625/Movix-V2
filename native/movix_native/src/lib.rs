@@ -16,7 +16,7 @@ use pyo3::types::PyBytes;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use executor::{Delivery, VideoDemand, VideoExecutor};
+use executor::{Delivery, VideoDemand, VideoExecutor, WindowVideoContribution};
 use rational::Rational;
 use session::{DecodeError, DecodedFrame, VideoSourceSession};
 
@@ -244,6 +244,135 @@ impl NativeVideoSourceSession {
     }
 }
 
+/// One canonical video contribution compiled into a Program execution window.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeExecutionWindowVideo {
+    inner: Arc<WindowVideoContribution>,
+}
+
+#[pymethods]
+impl NativeExecutionWindowVideo {
+    #[new]
+    #[pyo3(signature = (
+        clip_id,
+        asset_id,
+        stream_id,
+        timeline_start_num,
+        timeline_start_den,
+        timeline_duration_num,
+        timeline_duration_den,
+        media_path,
+        container_stream_index,
+        binding_kind,
+        media_revision,
+        format_stream_id=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        clip_id: String,
+        asset_id: String,
+        stream_id: String,
+        timeline_start_num: i64,
+        timeline_start_den: i64,
+        timeline_duration_num: i64,
+        timeline_duration_den: i64,
+        media_path: String,
+        container_stream_index: i64,
+        binding_kind: String,
+        media_revision: i64,
+        format_stream_id: Option<i64>,
+    ) -> PyResult<Self> {
+        if timeline_start_den == 0 || timeline_duration_den == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rational denominator must be non-zero",
+            ));
+        }
+        Ok(NativeExecutionWindowVideo {
+            inner: Arc::new(WindowVideoContribution {
+                clip_id,
+                asset_id,
+                stream_id,
+                timeline_start: Rational::new(timeline_start_num, timeline_start_den),
+                timeline_duration: Rational::new(timeline_duration_num, timeline_duration_den),
+                media_path,
+                container_stream_index,
+                format_stream_id,
+                binding_kind,
+                media_revision,
+            }),
+        })
+    }
+
+    #[getter]
+    fn clip_id(&self) -> &str {
+        &self.inner.clip_id
+    }
+
+    #[getter]
+    fn asset_id(&self) -> &str {
+        &self.inner.asset_id
+    }
+
+    #[getter]
+    fn stream_id(&self) -> &str {
+        &self.inner.stream_id
+    }
+
+    #[getter]
+    fn media_path(&self) -> &str {
+        &self.inner.media_path
+    }
+
+    #[getter]
+    fn container_stream_index(&self) -> i64 {
+        self.inner.container_stream_index
+    }
+
+    #[getter]
+    fn format_stream_id(&self) -> Option<i64> {
+        self.inner.format_stream_id
+    }
+
+    #[getter]
+    fn binding_kind(&self) -> &str {
+        &self.inner.binding_kind
+    }
+
+    #[getter]
+    fn media_revision(&self) -> i64 {
+        self.inner.media_revision
+    }
+
+    #[getter]
+    fn timeline_start_num(&self) -> i64 {
+        self.inner.timeline_start.num
+    }
+
+    #[getter]
+    fn timeline_start_den(&self) -> i64 {
+        self.inner.timeline_start.den
+    }
+
+    #[getter]
+    fn timeline_duration_num(&self) -> i64 {
+        self.inner.timeline_duration.num
+    }
+
+    #[getter]
+    fn timeline_duration_den(&self) -> i64 {
+        self.inner.timeline_duration.den
+    }
+
+    fn contains_program_time(&self, num: i64, den: i64) -> PyResult<bool> {
+        if den == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rational denominator must be non-zero",
+            ));
+        }
+        Ok(self.inner.contains_program_time(Rational::new(num, den)))
+    }
+}
+
 /// One resolved video demand derived from the Program execution window.
 ///
 /// This is the pure-value cross-language port value: video identity, exact
@@ -258,64 +387,126 @@ struct NativeVideoDemand {
 impl NativeVideoDemand {
     #[new]
     #[pyo3(signature = (
+        video,
         generation,
         timeline_id,
-        timeline_num,
-        timeline_den,
-        clip_id,
-        asset_id,
-        stream_id,
-        source_revision,
-        media_path,
-        container_stream_index,
-        format_stream_id,
-        binding_kind,
+        program_num,
+        program_den,
+        source_num,
+        source_den,
         sample_num,
         sample_den,
         source_frame=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
+        video: &NativeExecutionWindowVideo,
         generation: i64,
         timeline_id: String,
-        timeline_num: i64,
-        timeline_den: i64,
-        clip_id: String,
-        asset_id: String,
-        stream_id: String,
-        source_revision: i64,
-        media_path: String,
-        container_stream_index: i64,
-        format_stream_id: Option<i64>,
-        binding_kind: String,
+        program_num: i64,
+        program_den: i64,
+        source_num: i64,
+        source_den: i64,
         sample_num: i64,
         sample_den: i64,
         source_frame: Option<i64>,
     ) -> PyResult<Self> {
-        if timeline_den == 0 || sample_den == 0 {
+        if program_den == 0 || source_den == 0 || sample_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "rational denominator must be non-zero",
             ));
         }
         Ok(NativeVideoDemand {
             inner: VideoDemand {
+                contribution: Arc::clone(&video.inner),
                 generation,
                 timeline_id,
-                timeline: Rational::new(timeline_num, timeline_den),
-                clip_id,
-                asset_id,
-                stream_id,
-                source_revision,
-                media_path,
-                container_stream_index,
-                format_stream_id,
-                binding_kind,
+                program_time: Rational::new(program_num, program_den),
+                source_time: Rational::new(source_num, source_den),
                 sample_time: Rational::new(sample_num, sample_den),
                 source_frame,
             },
         })
     }
+
+    #[getter]
+    fn video(&self) -> NativeExecutionWindowVideo {
+        NativeExecutionWindowVideo {
+            inner: Arc::clone(&self.inner.contribution),
+        }
+    }
+
+    #[getter]
+    fn generation(&self) -> i64 {
+        self.inner.generation
+    }
+
+    #[getter]
+    fn timeline_id(&self) -> &str {
+        &self.inner.timeline_id
+    }
+
+    #[getter]
+    fn clip_id(&self) -> &str {
+        self.inner.clip_id()
+    }
+
+    #[getter]
+    fn asset_id(&self) -> &str {
+        self.inner.asset_id()
+    }
+
+    #[getter]
+    fn stream_id(&self) -> &str {
+        self.inner.stream_id()
+    }
+
+    #[getter]
+    fn media_path(&self) -> &str {
+        self.inner.media_path()
+    }
+
+    #[getter]
+    fn source_revision(&self) -> i64 {
+        self.inner.source_revision()
+    }
+
+    #[getter]
+    fn program_time_num(&self) -> i64 {
+        self.inner.program_time.num
+    }
+
+    #[getter]
+    fn program_time_den(&self) -> i64 {
+        self.inner.program_time.den
+    }
+
+    #[getter]
+    fn source_time_num(&self) -> i64 {
+        self.inner.source_time.num
+    }
+
+    #[getter]
+    fn source_time_den(&self) -> i64 {
+        self.inner.source_time.den
+    }
+
+    #[getter]
+    fn sample_time_num(&self) -> i64 {
+        self.inner.sample_time.num
+    }
+
+    #[getter]
+    fn sample_time_den(&self) -> i64 {
+        self.inner.sample_time.den
+    }
+
+    #[getter]
+    fn source_frame(&self) -> Option<i64> {
+        self.inner.source_frame
+    }
 }
+
 
 /// One completed delivery from the Rust video executor.
 #[pyclass(module = "movix._native", frozen)]
@@ -549,6 +740,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeVideoSourceSession>()?;
     module.add_class::<NativeDecodedFrame>()?;
     module.add_class::<NativeCancelToken>()?;
+    module.add_class::<NativeExecutionWindowVideo>()?;
     module.add_class::<NativeVideoDemand>()?;
     module.add_class::<NativeVideoDelivery>()?;
     module.add_class::<NativeVideoExecutor>()?;
