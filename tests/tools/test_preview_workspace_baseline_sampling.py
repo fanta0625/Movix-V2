@@ -148,7 +148,6 @@ def test_repeated_windows_do_not_leak_into_each_other() -> None:
 def test_instrumentation_restores_every_patched_attribute() -> None:
     pytest.importorskip("PySide6")
     pytest.importorskip("av")
-    import movix.media.preview_video as preview_video
     import movix.ui.qt.preview_panel as preview_panel
     import movix.ui.qt.real_media as real_media
 
@@ -157,38 +156,29 @@ def test_instrumentation_restores_every_patched_attribute() -> None:
         _TOOL_ROOT / "instrumentation.py",
     )
     before = {
-        "open_preview_video_session": real_media.open_preview_video_session,
-        "_video_frame_to_qimage": real_media._video_frame_to_qimage,
+        "_build_qt_frame": real_media._build_qt_frame,
         "_apply_display_transform": real_media._apply_display_transform,
     }
     before_class = {
-        "decode_at": preview_video.PreviewVideoSession.decode_at,
         "request": real_media.PyAVVideoDecoderAdapter.request,
+        "prefetch": real_media.PyAVVideoDecoderAdapter.prefetch,
         "_accepts": real_media.PyAVVideoDecoderAdapter._accepts,
-        "_process": real_media._PreviewVideoDecodeThread._process,
         "panel_frame": preview_panel.ReferencePreviewPanel.set_av_preview_frame,
     }
 
     observation = PreviewObservation()
     with instrumentation_module.PreviewChainInstrumentation(observation):
-        assert (
-            real_media._video_frame_to_qimage
-            is not before["_video_frame_to_qimage"]
-        )
+        assert real_media._build_qt_frame is not before["_build_qt_frame"]
         assert (
             real_media.PyAVVideoDecoderAdapter.request
             is not before_class["request"]
         )
 
-    assert real_media.open_preview_video_session is before["open_preview_video_session"]
-    assert real_media._video_frame_to_qimage is before["_video_frame_to_qimage"]
+    assert real_media._build_qt_frame is before["_build_qt_frame"]
     assert real_media._apply_display_transform is before["_apply_display_transform"]
-    assert preview_video.PreviewVideoSession.decode_at is before_class["decode_at"]
     assert real_media.PyAVVideoDecoderAdapter.request is before_class["request"]
+    assert real_media.PyAVVideoDecoderAdapter.prefetch is before_class["prefetch"]
     assert real_media.PyAVVideoDecoderAdapter._accepts is before_class["_accepts"]
-    assert (
-        real_media._PreviewVideoDecodeThread._process is before_class["_process"]
-    )
     assert (
         preview_panel.ReferencePreviewPanel.set_av_preview_frame
         is before_class["panel_frame"]

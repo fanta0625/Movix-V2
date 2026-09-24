@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.util import find_spec
@@ -9,7 +8,7 @@ from threading import Condition
 import os
 
 try:
-    from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
+    from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal, Slot
     from PySide6.QtGui import QImage, QTransform
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
@@ -34,15 +33,8 @@ from movix.app import (
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
 )
-from movix.media import (
-    DecodedVideoFrame,
-    MediaError,
-    PreviewVideoCancelToken,
-    PreviewVideoDecodeCancelled,
-    PreviewVideoSession,
-    PreviewVideoSource,
-    open_preview_video_session,
-)
+from movix.media import DecodedVideoFrame, MediaError
+from movix.media._native import load_native_module
 from movix.ui import PreviewFrame, PreviewRequest
 
 
@@ -50,13 +42,8 @@ _CLOSE_TIMEOUT_MS = 5_000
 _DEFAULT_FORWARD_WINDOW = Time(1, 1)
 """Largest forward PTS gap decoded sequentially before an explicit seek."""
 
-_MAX_PREFETCH_BYTES = 96 * 1024 * 1024
-"""Byte ceiling for the single retained lookahead frame; larger frames drop.
-
-The worker keeps exactly one completed lookahead frame (frame count bound 1)
-for reuse by the next authoritative request, so queue memory cannot grow with
-playback length or request count.
-"""
+_MAX_RETAINED_REQUESTS = 8
+"""Bound on the bridge's delivery-identity map (one authoritative + lookahead)."""
 
 # A worker that does not stop within the bounded join is detached here so the
 # Qt runtime never destroys a running QThread.  It removes itself once it
@@ -129,20 +116,6 @@ class _FinishedVideoRequest:
     cancelled: bool
 
 
-@dataclass(frozen=True, slots=True)
-class _SpeculativeFrame:
-    """One completed speculative frame awaiting exact-demand promotion.
-
-    The slot carries the demand identity it was decoded for together with the
-    prefetch token that was current when the work started, so a superseded,
-    replaced, cancelled, or closed prefetch can never be promoted later.
-    """
-
-    request: PreviewRequest
-    frame: QtAVPreviewFrame
-    prefetch_token: int
-
-
 class _VideoDecodeSignals(QObject):
     frame_ready = Signal(object)
     error_ready = Signal(object)
@@ -150,7 +123,13 @@ class _VideoDecodeSignals(QObject):
 
 
 class _PreviewVideoDecodeThread(QThread):
-    """One thread that owns the persistent session and decodes latest-wins."""
+    """Thin bridge from Program window demands to the Rust video executor.
+
+    The executor owns source-session reuse, the latest-wins authoritative task,
+    the bounded speculative slot and promotion, and cancellation.  This thread
+    only forwards demands, maps completed deliveries back to their request
+    identity, converts RGB24 to QImage, and emits the existing signals.
+    """
 
     def __init__(
         self,
@@ -162,134 +141,199 @@ class _PreviewVideoDecodeThread(QThread):
         self._signals = signals
         self._forward_window = forward_window
         self._condition = Condition()
-        self._pending: tuple[PreviewRequest, int] | None = None
-        self._closing = False
-        self._cancel_below = 0
+        self._executor = None
+        self._module = None
+        self._executor_error: Exception | None = None
+        self._requests: dict[int, PreviewRequest] = {}
         self._latest_serial = 0
-        self._session: PreviewVideoSession | None = None
-        self._session_revision: int | None = None
-        self._cancel_token: PreviewVideoCancelToken | None = None
-        self._active_generation: int | None = None
-        self._prefetch: tuple[PreviewRequest, int, int] | None = None
-        self._prefetched: _SpeculativeFrame | None = None
-        self._prefetch_token = 0
-        self._latest_prefetch_request: PreviewRequest | None = None
+        self._closed = False
 
     def submit(self, request: PreviewRequest, serial: int) -> None:
         with self._condition:
-            if self._closing:
+            if self._closed:
                 return
-            self._pending = (request, serial)
-            # A new authoritative request invalidates any queued lookahead; the
-            # adapter re-submits a fresh same-source lookahead right after.  A
-            # completed speculative slot remains only as a promotion candidate
-            # for a later exactly matching demand, never for this one unless
-            # the demand identity is equal.
-            self._prefetch = None
-            self._prefetch_token += 1
-            # Publishing the newest serial here is what makes an in-flight
-            # older request cooperative-cancel immediately, independent of
-            # its generation.
             self._latest_serial = serial
-            # A new authoritative request supersedes whatever the worker is
-            # decoding, including a blocking native read or seek.
-            self._interrupt_native()
-            self._condition.notify()
+            self._requests[serial] = request
+            while len(self._requests) > _MAX_RETAINED_REQUESTS:
+                oldest = min(self._requests)
+                if oldest == serial:
+                    break
+                del self._requests[oldest]
+        try:
+            demand = self._demand(request)
+            executor = self._ensure_executor()
+        except MediaError as error:
+            self._defer_failure(
+                request,
+                serial,
+                _MediaDecodeError(error.code, error.message),
+            )
+            return
+        except Exception as error:  # decoder/library failures are media failures
+            self._defer_failure(
+                request,
+                serial,
+                _decode_error(error),
+            )
+            return
+        executor.submit(demand, serial)
 
     def prefetch(self, request: PreviewRequest, serial: int) -> None:
-        """Queue one bounded, best-effort future demand for the live serial."""
+        """Best-effort same-source future demand for the live serial."""
 
         with self._condition:
-            if self._closing or serial != self._latest_serial:
+            if self._closed or serial != self._latest_serial:
                 return
-            self._prefetch_token += 1
-            self._prefetch = (request, serial, self._prefetch_token)
-            self._latest_prefetch_request = request
-            if (
-                self._prefetched is not None
-                and self._prefetched.request != request
-            ):
-                # A replacement lookahead invalidates the previous speculative
-                # result before it could be promoted under a stale demand.
-                self._prefetched = None
-            self._condition.notify()
+        try:
+            demand = self._demand(request)
+            executor = self._ensure_executor()
+        except Exception:
+            return
+        executor.prefetch(demand, serial)
 
     def cancel(self, generation: int) -> None:
         with self._condition:
-            if generation > self._cancel_below:
-                self._cancel_below = generation
-            if (
-                self._prefetch is not None
-                and self._prefetch[0].generation <= self._cancel_below
-            ):
-                self._prefetch = None
-                self._prefetch_token += 1
-            if (
-                self._prefetched is not None
-                and self._prefetched.request.generation <= self._cancel_below
-            ):
-                self._prefetched = None
-            # Only interrupt native work the cancel actually supersedes; a
-            # cancel for an older generation must not abort a newer in-flight
-            # request.
-            if (
-                self._active_generation is not None
-                and self._active_generation <= self._cancel_below
-            ):
-                self._interrupt_native()
-            self._condition.notify()
+            executor = self._executor
+            if self._closed or executor is None:
+                return
+        executor.cancel(generation)
 
     def request_close(self) -> None:
         with self._condition:
-            self._closing = True
-            self._pending = None
-            self._prefetch = None
-            self._prefetch_token += 1
-            self._prefetched = None
-            self._latest_prefetch_request = None
-            self._interrupt_native()
-            self._condition.notify()
+            self._closed = True
+            executor = self._executor
+        if executor is not None:
+            # Non-blocking: the bounded join and timeout detach stay in the
+            # Qt thread so close never blocks the UI thread.
+            executor.signal_close()
 
     def run(self) -> None:
+        with self._condition:
+            if self._closed:
+                return
+        try:
+            executor = self._ensure_executor()
+        except Exception:
+            return
         try:
             while True:
-                with self._condition:
-                    while (
-                        self._pending is None
-                        and self._prefetch is None
-                        and not self._closing
-                    ):
-                        self._condition.wait()
-                    if self._closing:
-                        break
-                    if self._pending is not None:
-                        pending = self._pending
-                        self._pending = None
-                        prefetch = None
-                    else:
-                        pending = None
-                        prefetch = self._prefetch
-                        self._prefetch = None
-                if pending is not None:
-                    request, serial = pending
-                    self._process(request, serial)
-                elif prefetch is not None:
-                    request, serial, token = prefetch
-                    self._process_prefetch(request, serial, token)
+                delivery = executor.run_next()
+                if delivery is None:
+                    break
+                self._handle_delivery(delivery)
         finally:
-            self._close_session()
+            self._close_executor()
 
-    def _process(self, request: PreviewRequest, serial: int) -> None:
-        completed = False
-        try:
-            if not self._begin_decode(serial, request.generation):
+    @property
+    def retained_prefetch_frames(self) -> int:
+        with self._condition:
+            executor = self._executor
+        if executor is None:
+            return 0
+        return int(executor.retained_speculative_frames)
+
+    @property
+    def sessions_opened(self) -> int:
+        with self._condition:
+            executor = self._executor
+        if executor is None:
+            return 0
+        return int(executor.sessions_opened)
+
+    def _executor_factory(self):
+        module = load_native_module()
+        fraction = self._forward_window.to_fraction()
+        self._module = module
+        return module.NativeVideoExecutor(
+            fraction.numerator,
+            fraction.denominator,
+        )
+
+    def _ensure_executor(self):
+        with self._condition:
+            if self._executor is not None:
+                return self._executor
+            if self._executor_error is not None:
+                raise self._executor_error
+            try:
+                self._executor = self._executor_factory()
+            except Exception as error:
+                self._executor_error = error
+                raise
+            if self._closed:
+                # `request_close` ran before this thread created the executor;
+                # close it now so the worker never waits forever.
+                self._executor.signal_close()
+            return self._executor
+
+    def _demand(self, request: PreviewRequest):
+        module = self._module
+        if module is None:
+            module = load_native_module()
+            self._module = module
+        return _demand_from_request(module, request)
+
+    def _handle_delivery(self, delivery: object) -> None:
+        kind = delivery.kind
+        if kind == "frame":
+            request = self._lookup_request(delivery.serial)
+            if request is None:
                 return
-            frame = self._decode(request, serial)
-        except PreviewVideoDecodeCancelled:
-            return
-        except (_MediaDecodeError, MediaError) as error:
-            if isinstance(error, MediaError):
-                self._close_session()
+            frame = _build_qt_frame(request, delivery)
+            self._signals.frame_ready.emit(
+                _VideoFrameDelivery(frame=frame, serial=delivery.serial)
+            )
+        elif kind == "error":
+            request = self._lookup_request(delivery.serial)
+            if request is None:
+                return
+            self._signals.error_ready.emit(
+                _PlaybackVideoFailure(
+                    request=request,
+                    serial=delivery.serial,
+                    error=PlaybackError(
+                        generation=request.generation,
+                        device_epoch=0,
+                        kind=PlaybackErrorKind.MEDIA,
+                        code=delivery.code,
+                        message=delivery.message,
+                    ),
+                )
+            )
+        elif kind == "finished":
+            request = self._take_request(delivery.serial)
+            if request is None:
+                return
+            self._signals.finished.emit(
+                _FinishedVideoRequest(
+                    request=request,
+                    serial=delivery.serial,
+                    cancelled=bool(delivery.cancelled),
+                )
+            )
+
+    def _lookup_request(self, serial: int) -> PreviewRequest | None:
+        with self._condition:
+            return self._requests.get(serial)
+
+    def _take_request(self, serial: int) -> PreviewRequest | None:
+        with self._condition:
+            return self._requests.pop(serial, None)
+
+    def _defer_failure(
+        self,
+        request: PreviewRequest,
+        serial: int,
+        error: _MediaDecodeError,
+    ) -> None:
+        """Deliver a setup failure off the caller's stack.
+
+        The demand never reached the executor, so the bridge fails this serial
+        asynchronously on the next event-loop turn instead of re-entering the
+        coordinator from inside its own request call.
+        """
+
+        def deliver() -> None:
             self._signals.error_ready.emit(
                 _PlaybackVideoFailure(
                     request=request,
@@ -303,239 +347,21 @@ class _PreviewVideoDecodeThread(QThread):
                     ),
                 )
             )
-        except Exception as error:  # decoder/library failures are media failures
-            self._close_session()
-            self._signals.error_ready.emit(
-                _PlaybackVideoFailure(
-                    request=request,
-                    serial=serial,
-                    error=PlaybackError(
-                        generation=request.generation,
-                        device_epoch=0,
-                        kind=PlaybackErrorKind.MEDIA,
-                        code="media_decode_failed",
-                        message=f"Unexpected video worker failure: {error}",
-                    ),
-                )
-            )
-        else:
-            completed = True
-            self._signals.frame_ready.emit(
-                _VideoFrameDelivery(frame=frame, serial=serial)
-            )
-        finally:
             self._signals.finished.emit(
                 _FinishedVideoRequest(
                     request=request,
                     serial=serial,
-                    cancelled=not completed
-                    or self._is_superseded(serial, request.generation),
+                    cancelled=True,
                 )
             )
 
-    def _decode(self, request: PreviewRequest, serial: int) -> QtAVPreviewFrame:
-        cached = self._take_prefetched(request)
-        if cached is not None:
-            return cached
-        if request.binding is None:
-            raise _MediaDecodeError(
-                "media_binding_missing",
-                "Core video stream has no physical container binding",
-            )
-        if request.binding.kind is not StreamKind.VIDEO:
-            raise _MediaDecodeError(
-                "media_binding_kind_mismatch",
-                "Preview binding kind is not video",
-            )
-        if not media_dependency_available():
-            raise _MediaDecodeError(
-                "media_dependency_missing",
-                "The native Program Preview video session is not built. Run "
-                "python tools/native/build_native.py with the FFmpeg provider "
-                "configured.",
-            )
-        media_path = local_media_path_from_target(request.media_target)
-        source = PreviewVideoSource(media_path, request.binding)
-        if (
-            self._session is None
-            or self._session.source != source
-            or self._session_revision != request.source_revision
-        ):
-            self._close_session()
-            cancel_token = self._ensure_cancel_token()
-            self._session = open_preview_video_session(
-                source,
-                forward_window=self._forward_window,
-                cancel_token=cancel_token,
-            )
-            self._session_revision = request.source_revision
-        decoded = self._session.decode_at(
-            request.sample_time,
-            generation=request.generation,
-            cancelled=self._cancellation_probe(serial, request.generation),
-        )
-        image = _apply_display_transform(
-            _video_frame_to_qimage(decoded),
-            request.display_transform,
-        )
-        return QtAVPreviewFrame(
-            request=request,
-            frame=AVPreviewFrame(
-                generation=request.generation,
-                clip_id=request.clip_id,
-                presentation_time=request.timeline_time,
-                label=_preview_frame_label(
-                    request.clip_id,
-                    request.source_frame,
-                    decoded.presentation_time,
-                ),
-            ),
-            image=image,
-            source_presentation_time=decoded.presentation_time,
-            source_frame=request.source_frame,
-            media_path=media_path,
-        )
+        QTimer.singleShot(0, deliver)
 
-    def _process_prefetch(
-        self,
-        request: PreviewRequest,
-        serial: int,
-        token: int,
-    ) -> None:
-        """Best-effort decode of one lookahead demand; never authoritative.
-
-        A lookahead failure is dropped without an error delivery: the current
-        accepted request already succeeded, and the next authoritative request
-        will surface a genuine media failure through the normal path.
-        """
-
-        if not self._begin_decode(serial, request.generation):
-            return
-        try:
-            frame = self._decode(request, serial)
-        except PreviewVideoDecodeCancelled:
-            return
-        except (_MediaDecodeError, MediaError):
-            return
-        except Exception:
-            return
-        # A speculative result stays in the bounded private slot.  It is not
-        # delivered to the coordinator or panel: only a later authoritative
-        # request that matches this demand exactly promotes it.
-        self._store_prefetched(token, request, frame)
-
-    def _store_prefetched(
-        self,
-        token: int,
-        request: PreviewRequest,
-        frame: QtAVPreviewFrame,
-    ) -> None:
+    def _close_executor(self) -> None:
         with self._condition:
-            if (
-                self._closing
-                or token != self._prefetch_token
-                or request.generation <= self._cancel_below
-            ):
-                # The prefetch was superseded, replaced, or cancelled while it
-                # was in flight; a late completion never becomes promotable.
-                return
-            if frame.image.sizeInBytes() > _MAX_PREFETCH_BYTES:
-                self._prefetched = None
-                return
-            self._prefetched = _SpeculativeFrame(request, frame, token)
-
-    def _take_prefetched(
-        self,
-        request: PreviewRequest,
-    ) -> QtAVPreviewFrame | None:
-        with self._condition:
-            slot = self._prefetched
-            if slot is None:
-                return None
-            if (
-                slot.request == request
-                and slot.request == self._latest_prefetch_request
-                and not self._closing
-                and slot.request.generation > self._cancel_below
-            ):
-                self._prefetched = None
-                return slot.frame
-            if (
-                slot.request != self._latest_prefetch_request
-                or self._closing
-                or slot.request.generation <= self._cancel_below
-            ):
-                # The speculative demand was replaced, cancelled, or closed;
-                # it can never be promoted again.
-                self._prefetched = None
-            return None
-
-    def _cancellation_probe(
-        self,
-        serial: int,
-        generation: int,
-    ) -> Callable[[], bool]:
-        def probe() -> bool:
-            return self._is_superseded(serial, generation)
-
-        return probe
-
-    def _is_superseded(self, serial: int, generation: int) -> bool:
-        with self._condition:
-            return (
-                self._closing
-                or serial != self._latest_serial
-                or generation <= self._cancel_below
-            )
-
-    def _begin_decode(self, serial: int, generation: int) -> bool:
-        """Reset the native interrupt flag for a request that is still current.
-
-        The reset happens under the same condition lock the owning thread uses
-        to set the flag, so a supersede/cancel arriving before this point is
-        observed by the cooperative predicate and one arriving afterwards is
-        observed by FFmpeg's interrupt callback.
-        """
-
-        with self._condition:
-            if (
-                self._closing
-                or serial != self._latest_serial
-                or generation <= self._cancel_below
-            ):
-                self._active_generation = None
-                return False
-            self._active_generation = generation
-            if self._cancel_token is not None:
-                self._cancel_token.reset()
-            return True
-
-    def _ensure_cancel_token(self) -> PreviewVideoCancelToken:
-        with self._condition:
-            if self._cancel_token is None:
-                self._cancel_token = PreviewVideoCancelToken()
-            return self._cancel_token
-
-    def _interrupt_native(self) -> None:
-        """Flip the shared native flag; must be called under the condition."""
-
-        token = self._cancel_token
-        if token is not None:
-            token.cancel()
-
-    @property
-    def retained_prefetch_frames(self) -> int:
-        with self._condition:
-            return 1 if self._prefetched is not None else 0
-
-    def _close_session(self) -> None:
-        session = self._session
-        self._session = None
-        self._session_revision = None
-        with self._condition:
-            self._prefetched = None
-        if session is not None:
-            session.close()
+            executor = self._executor
+        if executor is not None:
+            executor.close()
 
 
 class PyAVVideoDecoderAdapter(QObject):
@@ -572,9 +398,15 @@ class PyAVVideoDecoderAdapter(QObject):
 
     @property
     def retained_prefetch_frames(self) -> int:
-        """Completed lookahead frames retained by the worker (bounded to 1)."""
+        """Completed lookahead frames retained by the Rust executor (bounded)."""
 
         return self._thread.retained_prefetch_frames
+
+    @property
+    def sessions_opened(self) -> int:
+        """Diagnostic count of physical source sessions opened by the executor."""
+
+        return self._thread.sessions_opened
 
     def request(self, request: PreviewRequest) -> None:
         if not isinstance(request, PreviewRequest):
@@ -594,8 +426,6 @@ class PyAVVideoDecoderAdapter(QObject):
         Unlike :meth:`request`, a lookahead does not establish or extend the
         authoritative request lifecycle: it is queued for the most recent
         serial and dropped as soon as a newer authoritative request arrives.
-        It is therefore allowed while no request is in flight (for example
-        when Play is pressed after the paused frame already settled).
         """
 
         if not isinstance(request, PreviewRequest):
@@ -673,6 +503,92 @@ class PyAVVideoDecoderAdapter(QObject):
             and self._has_live_request
             and serial == self._latest_serial
         )
+
+
+def _demand_from_request(module: object, request: PreviewRequest) -> object:
+    """Encode one resolved window demand as a pure cross-language value."""
+
+    if not isinstance(request, PreviewRequest):
+        raise TypeError("request must be a PreviewRequest")
+    binding = request.binding
+    sample = request.sample_time.to_fraction()
+    timeline = request.timeline_time.to_fraction()
+    media_path = local_media_path_from_target(request.media_target)
+    if binding is None:
+        binding_kind = ""
+        container_stream_index = -1
+        format_stream_id = None
+    else:
+        if binding.kind is not StreamKind.VIDEO:
+            raise _MediaDecodeError(
+                "media_binding_kind_mismatch",
+                "Preview binding kind is not video",
+            )
+        binding_kind = binding.kind.value
+        container_stream_index = binding.container_stream_index
+        format_stream_id = binding.format_stream_id
+    return module.NativeVideoDemand(
+        generation=request.generation,
+        timeline_id=request.timeline_id,
+        timeline_num=timeline.numerator,
+        timeline_den=timeline.denominator,
+        clip_id=request.clip_id,
+        asset_id=request.asset_id,
+        stream_id=request.stream_id,
+        source_revision=request.source_revision,
+        media_path=str(media_path),
+        container_stream_index=container_stream_index,
+        format_stream_id=format_stream_id,
+        binding_kind=binding_kind,
+        sample_num=sample.numerator,
+        sample_den=sample.denominator,
+        source_frame=request.source_frame,
+    )
+
+
+def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFrame:
+    image = QImage(
+        bytes(delivery.payload),
+        delivery.width,
+        delivery.height,
+        delivery.line_size,
+        QImage.Format.Format_RGB888,
+    ).copy()
+    if image.isNull():
+        raise _MediaDecodeError(
+            "media_image_conversion_failed",
+            "Decoded video frame could not be converted to QImage",
+        )
+    image = _apply_display_transform(image, request.display_transform)
+    presentation = Time.seconds(
+        Fraction(delivery.presentation_num, delivery.presentation_den)
+    )
+    media_path = local_media_path_from_target(request.media_target)
+    return QtAVPreviewFrame(
+        request=request,
+        frame=AVPreviewFrame(
+            generation=request.generation,
+            clip_id=request.clip_id,
+            presentation_time=request.timeline_time,
+            label=_preview_frame_label(
+                request.clip_id,
+                request.source_frame,
+                presentation,
+            ),
+        ),
+        image=image,
+        source_presentation_time=presentation,
+        source_frame=request.source_frame,
+        media_path=media_path,
+    )
+
+
+def _decode_error(error: BaseException) -> _MediaDecodeError:
+    code = getattr(error, "code", None)
+    message = getattr(error, "message", None)
+    if isinstance(code, str) and code:
+        return _MediaDecodeError(code, str(message or error))
+    return _MediaDecodeError("media_decode_failed", str(error))
 
 
 def _retain_detached_thread(thread: QThread) -> None:

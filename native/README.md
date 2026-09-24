@@ -2,14 +2,21 @@
 
 `native/movix_native` is the local Rust execution boundary for the physical
 Program Preview video decode session.  It is built as the `movix._native`
-extension and consumed by the formal Workspace Program Preview through
-`movix.media.PreviewVideoSession` and the `movix.ui.qt` worker.
+extension and consumed by the formal Workspace Program Preview through the
+`movix.ui.qt.real_media` bridge, which drives `NativeVideoExecutor` with pure
+video demands resolved from the Program execution window by `movix.app`.
 
-It owns only physical decode: strict stream binding, exact PTS frame
+The executor (`native/movix_native/src/executor.rs`) owns this batch's video
+execution: source-session reuse with an explicit budget (`MAX_SESSIONS = 1`),
+the latest-wins authoritative task, the bounded single-slot same-source
+speculative cache with exact-demand promotion, cancellation, and bounded
+deliveries.  The underlying session owns strict stream binding, exact PTS frame
 selection, bounded sequential cursor/lookahead, seek/flush, cooperative
-cancellation, and RGB24 conversion.  It never reads Track/Clip/Transition
-semantics, owns no scheduler or demand acceptance, and does not modify the
-Project, history, dirty, revision, or selection.
+cancellation, and RGB24 conversion.  Neither layer reads Track/Clip/Transition
+semantics, chooses contributions or source mapping, owns UI demand acceptance,
+or modifies the Project, history, dirty, revision, or selection.  The canonical
+conform/frame-selection rule stays in `movix.program`; Rust only decodes the
+exact sample time it is given.
 
 Cancellation has two cooperative layers.  The owning Qt worker polls a Python
 predicate between decode steps, and it can also flip a cross-thread
@@ -26,7 +33,7 @@ failure, and clearing the flag leaves the session usable at exact PTS.
 | --- | --- | --- |
 | `token.cancel()` before `decode_at` (seek path) | Rust `seek()` entry `is_interrupted()` guard | pre-set token maps to cancellation; exact-PTS recovery |
 | `token.cancel()` before a forward `decode_at` | Rust `read_next_raw()` loop guard | pre-set token aborts a forward read at the next checkpoint |
-| worker cancel/supersede/close during a 1080p long-GOP scan | the worker's Python `cancelled` predicate inside the native scan | real scan aborts at a scan checkpoint; old serial delivers nothing; worker reclaimed within the join bound |
+| executor cancel/supersede/close during a 1080p long-GOP scan | the executor's Rust validity predicate inside the native scan | real scan aborts at a scan checkpoint; stale serial delivers nothing; worker reclaimed within the join bound |
 | close of a stuck (never-returning) session | none (join times out) | bounded detach and later reclaim; not a claim that blocking I/O always ends in time |
 | direct callback invocation | `interrupt_on_cancel` unit test | callback returns 1 iff the flag is set and is null-safe |
 

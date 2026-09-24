@@ -5,6 +5,7 @@
 //! media boundary maps onto `movix.media.MediaError` and
 //! `movix.media.PreviewVideoDecodeCancelled`.
 
+mod executor;
 mod rational;
 mod session;
 
@@ -15,6 +16,7 @@ use pyo3::types::PyBytes;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use executor::{Delivery, VideoDemand, VideoExecutor};
 use rational::Rational;
 use session::{DecodeError, DecodedFrame, VideoSourceSession};
 
@@ -242,11 +244,314 @@ impl NativeVideoSourceSession {
     }
 }
 
+/// One resolved video demand derived from the Program execution window.
+///
+/// This is the pure-value cross-language port value: video identity, exact
+/// sample time, strict binding and media observation revision.  It is never a
+/// Program model or a second interpreter.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeVideoDemand {
+    inner: VideoDemand,
+}
+
+#[pymethods]
+impl NativeVideoDemand {
+    #[new]
+    #[pyo3(signature = (
+        generation,
+        timeline_id,
+        timeline_num,
+        timeline_den,
+        clip_id,
+        asset_id,
+        stream_id,
+        source_revision,
+        media_path,
+        container_stream_index,
+        format_stream_id,
+        binding_kind,
+        sample_num,
+        sample_den,
+        source_frame=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        generation: i64,
+        timeline_id: String,
+        timeline_num: i64,
+        timeline_den: i64,
+        clip_id: String,
+        asset_id: String,
+        stream_id: String,
+        source_revision: i64,
+        media_path: String,
+        container_stream_index: i64,
+        format_stream_id: Option<i64>,
+        binding_kind: String,
+        sample_num: i64,
+        sample_den: i64,
+        source_frame: Option<i64>,
+    ) -> PyResult<Self> {
+        if timeline_den == 0 || sample_den == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rational denominator must be non-zero",
+            ));
+        }
+        Ok(NativeVideoDemand {
+            inner: VideoDemand {
+                generation,
+                timeline_id,
+                timeline: Rational::new(timeline_num, timeline_den),
+                clip_id,
+                asset_id,
+                stream_id,
+                source_revision,
+                media_path,
+                container_stream_index,
+                format_stream_id,
+                binding_kind,
+                sample_time: Rational::new(sample_num, sample_den),
+                source_frame,
+            },
+        })
+    }
+}
+
+/// One completed delivery from the Rust video executor.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeVideoDelivery {
+    kind: String,
+    serial: i64,
+    promoted: bool,
+    cancelled: bool,
+    presentation_num: i64,
+    presentation_den: i64,
+    width: u32,
+    height: u32,
+    line_size: usize,
+    payload: Vec<u8>,
+    code: String,
+    message: String,
+}
+
+impl From<Delivery> for NativeVideoDelivery {
+    fn from(delivery: Delivery) -> Self {
+        match delivery {
+            Delivery::Frame {
+                serial,
+                promoted,
+                presentation,
+                width,
+                height,
+                line_size,
+                payload,
+            } => NativeVideoDelivery {
+                kind: "frame".to_string(),
+                serial,
+                promoted,
+                cancelled: false,
+                presentation_num: presentation.num,
+                presentation_den: presentation.den,
+                width,
+                height,
+                line_size,
+                payload,
+                code: String::new(),
+                message: String::new(),
+            },
+            Delivery::Error {
+                serial,
+                code,
+                message,
+            } => NativeVideoDelivery {
+                kind: "error".to_string(),
+                serial,
+                promoted: false,
+                cancelled: false,
+                presentation_num: 0,
+                presentation_den: 1,
+                width: 0,
+                height: 0,
+                line_size: 0,
+                payload: Vec::new(),
+                code,
+                message,
+            },
+            Delivery::Finished { serial, cancelled } => NativeVideoDelivery {
+                kind: "finished".to_string(),
+                serial,
+                promoted: false,
+                cancelled,
+                presentation_num: 0,
+                presentation_den: 1,
+                width: 0,
+                height: 0,
+                line_size: 0,
+                payload: Vec::new(),
+                code: String::new(),
+                message: String::new(),
+            },
+        }
+    }
+}
+
+#[pymethods]
+impl NativeVideoDelivery {
+    #[getter]
+    fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    #[getter]
+    fn serial(&self) -> i64 {
+        self.serial
+    }
+
+    #[getter]
+    fn promoted(&self) -> bool {
+        self.promoted
+    }
+
+    #[getter]
+    fn cancelled(&self) -> bool {
+        self.cancelled
+    }
+
+    #[getter]
+    fn presentation_num(&self) -> i64 {
+        self.presentation_num
+    }
+
+    #[getter]
+    fn presentation_den(&self) -> i64 {
+        self.presentation_den
+    }
+
+    #[getter]
+    fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[getter]
+    fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[getter]
+    fn line_size(&self) -> usize {
+        self.line_size
+    }
+
+    #[getter]
+    fn payload<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.payload)
+    }
+
+    #[getter]
+    fn code(&self) -> &str {
+        &self.code
+    }
+
+    #[getter]
+    fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+/// Bounded Rust video executor for the Program Preview window demands.
+#[pyclass(module = "movix._native")]
+struct NativeVideoExecutor {
+    inner: VideoExecutor,
+}
+
+#[pymethods]
+impl NativeVideoExecutor {
+    #[new]
+    #[pyo3(signature = (forward_window_num=1, forward_window_den=1))]
+    fn new(forward_window_num: i64, forward_window_den: i64) -> PyResult<Self> {
+        if forward_window_den == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "forward window denominator must be non-zero",
+            ));
+        }
+        Ok(NativeVideoExecutor {
+            inner: VideoExecutor::new(Rational::new(
+                forward_window_num,
+                forward_window_den,
+            )),
+        })
+    }
+
+    fn submit(
+        &self,
+        py: Python<'_>,
+        demand: Py<NativeVideoDemand>,
+        serial: i64,
+    ) {
+        let demand = demand.borrow(py).inner.clone();
+        self.inner.submit(demand, serial);
+    }
+
+    fn prefetch(
+        &self,
+        py: Python<'_>,
+        demand: Py<NativeVideoDemand>,
+        serial: i64,
+    ) {
+        let demand = demand.borrow(py).inner.clone();
+        self.inner.prefetch(demand, serial);
+    }
+
+    fn cancel(&self, generation: i64) {
+        self.inner.cancel(generation);
+    }
+
+    /// Signal `close` without blocking; the bridge bounds the join itself.
+    fn signal_close(&self) {
+        self.inner.signal_close();
+    }
+
+    /// Signal and join the worker, releasing the GIL while joining.
+    fn close(&self, py: Python<'_>) {
+        self.inner.signal_close();
+        // Release the GIL before joining so a worker blocked on `attach`
+        // cannot deadlock against the closing thread.
+        py.detach(|| self.inner.join());
+    }
+
+    fn run_next(&self, py: Python<'_>) -> Option<NativeVideoDelivery> {
+        self.inner.run_next(py).map(NativeVideoDelivery::from)
+    }
+
+    #[getter]
+    fn closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
+    #[getter]
+    fn retained_speculative_frames(&self) -> usize {
+        self.inner.retained_speculative()
+    }
+
+    #[getter]
+    fn retained_sessions(&self) -> usize {
+        self.inner.retained_sessions()
+    }
+
+    #[getter]
+    fn sessions_opened(&self) -> usize {
+        self.inner.sessions_opened()
+    }
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeVideoSourceSession>()?;
     module.add_class::<NativeDecodedFrame>()?;
     module.add_class::<NativeCancelToken>()?;
+    module.add_class::<NativeVideoDemand>()?;
+    module.add_class::<NativeVideoDelivery>()?;
+    module.add_class::<NativeVideoExecutor>()?;
     module.add(
         "NativeMediaError",
         module.py().get_type::<NativeMediaError>(),

@@ -15,12 +15,10 @@ break the product.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-import threading
 from time import perf_counter_ns
 from types import TracebackType
 from typing import Any
 
-import movix.media.preview_video as _preview_video
 import movix.ui.qt.preview_panel as _preview_panel
 import movix.ui.qt.real_media as _real_media
 
@@ -38,16 +36,16 @@ def _request_key(request: Any) -> tuple:
 
 
 # Patch attribute name -> key of the captured original callable.
+#
+# Decode now runs inside the Rust video executor, so the only observable
+# Python boundaries are the bridge's request/accept entry points, the QImage
+# conversion, and the panel presentation.
 _ORIGINAL_FOR_ATTRIBUTE = {
-    "open_preview_video_session": "open_session",
-    "decode_at": "decode_at",
-    "_video_frame_to_qimage": "qimage",
+    "_build_qt_frame": "qimage",
     "_apply_display_transform": "transform",
     "request": "request",
     "prefetch": "prefetch",
-    "_process_prefetch": "process_prefetch",
     "_accepts": "accepts",
-    "_process": "process",
     "set_av_preview_frame": "panel_frame",
 }
 
@@ -59,83 +57,34 @@ class PreviewChainInstrumentation(AbstractContextManager):
         if not isinstance(observation, PreviewObservation):
             raise TypeError("observation must be a PreviewObservation")
         self._observation = observation
-        self._tls = threading.local()
         self._originals: dict[str, Any] = {}
         self._patches: list[tuple[Any, str]] = []
+        self._seen_sessions: dict[int, int] = {}
 
     @property
     def observation(self) -> PreviewObservation:
         return self._observation
-
-    @property
-    def _serial(self) -> int | None:
-        return getattr(self._tls, "serial", None)
 
     def install(self) -> None:
         if self._patches:
             raise RuntimeError("instrumentation is already installed")
         observation = self._observation
         originals = {
-            "open_session": _real_media.open_preview_video_session,
-            "decode_at": _preview_video.PreviewVideoSession.decode_at,
-            "qimage": _real_media._video_frame_to_qimage,
+            "qimage": _real_media._build_qt_frame,
             "transform": _real_media._apply_display_transform,
             "request": _real_media.PyAVVideoDecoderAdapter.request,
             "prefetch": _real_media.PyAVVideoDecoderAdapter.prefetch,
-            "process_prefetch": (
-                _real_media._PreviewVideoDecodeThread._process_prefetch
-            ),
             "accepts": _real_media.PyAVVideoDecoderAdapter._accepts,
-            "process": _real_media._PreviewVideoDecodeThread._process,
             "panel_frame": (
                 _preview_panel.ReferencePreviewPanel.set_av_preview_frame
             ),
         }
         self._originals = originals
 
-        def open_session(*args: Any, **kwargs: Any) -> Any:
+        def qimage(preview_request: Any, delivery: Any) -> Any:
             started = perf_counter_ns()
             try:
-                return originals["open_session"](*args, **kwargs)
-            finally:
-                observation.record_stage(
-                    "session_open", perf_counter_ns() - started
-                )
-                observation.increment("sessions_opened")
-
-        def decode_at(
-            session: Any,
-            source_time: Any,
-            *,
-            generation: int,
-            cancelled: Any = None,
-        ) -> Any:
-            started = perf_counter_ns()
-            serial = self._serial
-            try:
-                result = originals["decode_at"](
-                    session,
-                    source_time,
-                    generation=generation,
-                    cancelled=cancelled,
-                )
-            except _preview_video.PreviewVideoDecodeCancelled:
-                observation.increment("decode_cancelled")
-                if serial is not None:
-                    observation.outcome(serial, "cancelled")
-                raise
-            finally:
-                observation.record_stage(
-                    "decode_at", perf_counter_ns() - started
-                )
-            if serial is not None:
-                observation.decode_done(serial, perf_counter_ns())
-            return result
-
-        def qimage(frame: Any) -> Any:
-            started = perf_counter_ns()
-            try:
-                return originals["qimage"](frame)
+                return originals["qimage"](preview_request, delivery)
             finally:
                 observation.record_stage(
                     "qimage_convert", perf_counter_ns() - started
@@ -180,33 +129,18 @@ class PreviewChainInstrumentation(AbstractContextManager):
                 observation.accept(serial, perf_counter_ns())
             elif adapter._has_live_request and not adapter._closed:
                 observation.increment("stale_delivery_rejected")
+            # The Rust executor owns sessions internally; read its diagnostic
+            # counter delta so the report still shows physical session churn.
+            current = int(adapter.sessions_opened)
+            previous = self._seen_sessions.get(id(adapter), 0)
+            if current > previous:
+                observation.increment("sessions_opened", current - previous)
+                self._seen_sessions[id(adapter)] = current
             return accepted
-
-        def process(adapter: Any, preview_request: Any, serial: int) -> None:
-            self._tls.serial = serial
-            observation.increment("worker_starts")
-            observation.worker_start(serial, perf_counter_ns())
-            try:
-                originals["process"](adapter, preview_request, serial)
-            finally:
-                self._tls.serial = None
 
         def prefetch(adapter: Any, preview_request: Any) -> None:
             originals["prefetch"](adapter, preview_request)
             observation.increment("video_prefetches")
-
-        def process_prefetch(thread: Any, preview_request: Any, serial: int) -> None:
-            self._tls.serial = serial
-            started = perf_counter_ns()
-            try:
-                originals["process_prefetch"](
-                    thread, preview_request, serial
-                )
-            finally:
-                self._tls.serial = None
-                observation.record_stage(
-                    "prefetch_decode", perf_counter_ns() - started
-                )
 
         def set_av_preview_frame(panel: Any, frame: Any) -> bool:
             displayed = originals["panel_frame"](panel, frame)
@@ -217,19 +151,11 @@ class PreviewChainInstrumentation(AbstractContextManager):
             return displayed
 
         patches = [
-            (_real_media, "open_preview_video_session", open_session),
-            (_preview_video.PreviewVideoSession, "decode_at", decode_at),
-            (_real_media, "_video_frame_to_qimage", qimage),
+            (_real_media, "_build_qt_frame", qimage),
             (_real_media, "_apply_display_transform", transform),
             (_real_media.PyAVVideoDecoderAdapter, "request", request),
             (_real_media.PyAVVideoDecoderAdapter, "prefetch", prefetch),
-            (
-                _real_media._PreviewVideoDecodeThread,
-                "_process_prefetch",
-                process_prefetch,
-            ),
             (_real_media.PyAVVideoDecoderAdapter, "_accepts", accepts),
-            (_real_media._PreviewVideoDecodeThread, "_process", process),
             (
                 _preview_panel.ReferencePreviewPanel,
                 "set_av_preview_frame",

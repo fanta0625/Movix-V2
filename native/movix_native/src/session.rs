@@ -75,6 +75,7 @@ fn cancelled_if_interrupted(interrupted: bool, error: DecodeError) -> DecodeErro
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeError {
     Cancelled,
+    BindingMissing,
     BindingIndexMissing { index: usize },
     BindingKindMismatch { index: usize },
     BindingIdMismatch { index: usize },
@@ -94,6 +95,7 @@ impl DecodeError {
     pub fn code(&self) -> &'static str {
         match self {
             DecodeError::Cancelled => "media_decode_cancelled",
+            DecodeError::BindingMissing => "media_binding_missing",
             DecodeError::BindingIndexMissing { .. } => "media_binding_index_missing",
             DecodeError::BindingKindMismatch { .. } => "media_binding_kind_mismatch",
             DecodeError::BindingIdMismatch { .. } => "media_binding_id_mismatch",
@@ -113,6 +115,9 @@ impl DecodeError {
     pub fn message(&self) -> String {
         match self {
             DecodeError::Cancelled => "Preview video decode was cancelled".to_string(),
+            DecodeError::BindingMissing => {
+                "Core video stream has no physical container binding".to_string()
+            }
             DecodeError::BindingIndexMissing { index } => format!(
                 "Bound global container stream index is absent: {index}"
             ),

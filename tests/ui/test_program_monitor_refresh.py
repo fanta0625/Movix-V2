@@ -1271,28 +1271,6 @@ def test_workspace_refresh_rebuilds_video_decode_session(
     though the media path and binding are unchanged, so no stale container or
     cached frame survives the refresh.
     """
-    import movix.media as media_api
-    import movix.ui.qt.real_media as real_media
-
-    opened: list[Any] = []
-    real_open = media_api.open_preview_video_session
-
-    def counting_open(
-        source: Any,
-        *,
-        forward_window: Time,
-        cancel_token: Any = None,
-    ) -> Any:
-        session = real_open(
-            source,
-            forward_window=forward_window,
-            cancel_token=cancel_token,
-        )
-        opened.append(session)
-        return session
-
-    monkeypatch.setattr(real_media, "open_preview_video_session", counting_open)
-
     project_file = _prepare_preview_project(tmp_path)
     window = WorkspaceWindow()
     window.resize(1_920, 1_080)
@@ -1314,13 +1292,15 @@ def test_workspace_refresh_rebuilds_video_decode_session(
     coordinator = runtime.preview_runtime.coordinator
     assert coordinator is not None
     initial_generation = coordinator.state.generation
+    adapter = runtime.preview_runtime._video_decoder
+    assert adapter is not None
 
     driver.wait_for(
-        lambda: len(opened) >= 1,
+        lambda: adapter.sessions_opened >= 1,
         description="initial persistent video session",
         timeout_ms=10_000,
     )
-    initial_sessions = len(opened)
+    initial_sessions = adapter.sessions_opened
 
     timeline = driver.timeline()
     timeline.rename_track(0, "Renamed Video Track")
@@ -1328,11 +1308,10 @@ def test_workspace_refresh_rebuilds_video_decode_session(
     preview.wait_for_generation(initial_generation + 1)
 
     driver.wait_for(
-        lambda: len(opened) > initial_sessions,
+        lambda: adapter.sessions_opened > initial_sessions,
         description="rebuilt persistent video session after refresh",
         timeout_ms=10_000,
     )
-    assert opened[0].closed is True
     _close_tab_with_lifecycle(driver, 0)
     window.close()
 

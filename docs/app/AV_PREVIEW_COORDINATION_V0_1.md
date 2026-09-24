@@ -847,7 +847,7 @@ movix PATH_TO_PROJECT
 
 ### 27.5 首个生产闭环（集成未完成，不得合并或发布）
 
-> 当前分支 `integration/preview-engine` 是集成中间态：视频物理执行已从 PyAV `PreviewVideoSession` 原子切换到 `movix._native` 的本地 Rust session，并由正式 Workspace Program Preview 真实消费；`movix.program` 已编译并由 Preview 真实消费有界、不可变的 Program 执行窗口。但 Rust 执行器仍只执行单 source 同步游标，不调度独立视频/音频贡献，**集成未完成，不得合并或发布**。
+> 当前分支 `integration/preview-engine` 是集成中间态：视频物理执行已从 PyAV `PreviewVideoSession` 原子切换到 `movix._native` 的本地 Rust session；`movix.program` 已编译并由 Preview 真实消费有界、不可变的 Program 执行窗口；视频 session 复用、latest-wins 任务与同源 speculative 缓存/promotion 已迁入 Rust `NativeVideoExecutor`。但该执行器目前只消费 app 从窗口解析出的视频需求，不直接调度独立视频/音频贡献，**集成未完成，不得合并或发布**。
 
 **已落地**：同批删除旧 PyAV 视频 session 实现、旧测试 oracle 与临时入口，不存在双 decoder、shadow scheduler 或 fallback。`movix.program` 在现有 `ProgramEvaluationSuccess` 之上编译半开、有界的不可变执行窗口（`compile_program_execution_window`，§28），窗口分别携带可选视频贡献与独立有序 0..N 音频贡献、精确 source range、严格 binding 与 per-asset media observation revision；`movix.app` 只把窗口贡献映射到 `VideoDecoderPort`/`AudioDecoderPort`，不再逐点解释 `ProgramSegment`。`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead 与音频 high-watermark 填充：窗口左边界由真实播放位置决定（`position - frame`），前方音频 cursor 只能扩展右边界以包含该 cursor，不能排除当前视频或对 cursor 重复叠加 high-watermark；稳定播放逐帧复用同一窗口，仅当 `position + max(high_watermark, 单帧时长)` 接近窗口末端时才编译下一半开窗口，窗口范围不随播放长度无界增长，音视频交错查询不振荡；seek/scrub/retry/refresh 使旧窗口失效。视频需求的 `source_revision` 来自真实 media observation chain 的 per-asset revision，不再取 Project revision；speculative 预取只在 worker 有界私有单槽携带 demand 身份与有效性，只有逐值匹配且仍有效的新权威需求才能以新 serial 提升，取消/替换/关闭后的迟到完成不得提升。native session 把可跨线程翻转的 cancel token 安装为真实 FFmpeg format context 的 I/O interrupt callback（callback 只读原子值、不取 GIL）；**已验证**预置取消、worker 谓词在真实长 GOP 扫描检查点取消、取消后精确 PTS 恢复，以及 cancel/supersede/close 后 worker 有界回收（`close()` 仍保留超时 detach 路径）。**未直接验证**：`av_read_frame`/`av_seek_frame` 已阻塞于 OS I/O 后翻转 flag 的中断时延；`avformat_open_input`/`find_stream_info` 在 callback 安装前执行，阻塞打开不可中断。
 
@@ -865,17 +865,19 @@ AVPreviewCoordinator                         Python：transport / audio master /
         ↓                                    deadline / drop / rebuffer / EOS / 有界 buffer
 VideoDecoderPort.request/prefetch/cancel/close
         ↓
-_PreviewVideoDecodeThread                    Qt：唯一 worker、request serial 接受权、
-        ↓                                    speculative 单槽与 promotion、QImage 转换
-NativeVideoSourceSession                     Rust movix._native：物理 open/严格 binding/
-                                            精确 PTS/顺序窗口/raw lookahead/取消/回收/计数
+_PreviewVideoDecodeThread                    Qt：线程桥接、demand/identity 映射、
+        ↓                                    RGB24→QImage、最终 stale 结果防线
+NativeVideoExecutor                          Rust movix._native：session 复用（预算1）/latest-wins
+        ↓                                    权威任务/单槽同源 speculative + 逐值 promotion/取消
+NativeVideoSourceSession                     物理 open/严格 binding/精确 PTS/
+                                             顺序窗口/raw lookahead/取消/回收/计数
 ```
 
-保持不变的 owner：`movix.program` 仍是唯一 Program 解释者；`AVPreviewCoordinator` 仍是唯一 transport/master clock/generation/有界 buffer owner；共享 `movix.media` mixer 与 Qt 音频设备仍是音频唯一 owner，视频硬切不重选、不静音、不重启音频时钟；`movix.ui.qt` 仍只拥有 worker/线程亲和、request serial 接受权、QImage 转换与窗口生命周期。Rust session 不拥有 scheduler、demand 接受权或队列：cancel token 只用于请求中止当前物理 I/O，是否交付仍由 Qt worker 的 serial 与 live-request 判定。
+保持不变的 owner：`movix.program` 仍是唯一 Program 解释者；`AVPreviewCoordinator` 仍是唯一 transport/master clock/generation/有界 buffer owner；共享 `movix.media` mixer 与 Qt 音频设备仍是音频唯一 owner，视频硬切不重选、不静音、不重启音频时钟；`movix.ui.qt` 仍只拥有 worker/线程桥接、request serial 接受权、QImage 转换与窗口生命周期。Rust `NativeVideoExecutor` 拥有视频 source session 复用、latest-wins 权威任务、单槽同源 speculative 缓存与逐值 promotion，以及取消；它不接受权威需求选择，也不交付最终面板帧：交付接受仍由 Qt worker 的 serial 与 live-request 判定。
 
-**已建立**：`movix.program` 已编译不可变、有界的执行窗口，逐项记录规范贡献/source range/严格 binding/media observation revision/Program·project revision，并由正式 Workspace Program Preview 真实消费；Preview 不再逐点解释 `ProgramSegment` 来决定视频与音频贡献。
+**已建立**：`movix.program` 编译不可变、有界的执行窗口，逐项记录规范贡献/source range/严格 binding/media observation revision/Program·project revision，并由正式 Workspace Program Preview 真实消费；Preview 不再逐点解释 `ProgramSegment` 来决定视频与音频贡献。视频执行已由 `NativeVideoExecutor` 消费窗口解析出的纯值需求（video identity、exact sample time、strict binding、source revision），Qt worker 的 Python session/任务队列/speculative 缓存/promotion 算法已删除；规范取帧仍在 Program/app 侧完成，Rust 不维护第二套 conform 算法。
 
-**尚缺（下一真实 consumer 门）**：§27.1/§27.2 的 Rust 执行器尚未建立。当前 Rust session 仍是单 source 的同步游标，既不调度独立视频/音频贡献，也不管理 active source 集合、预热或合成；执行窗口由 Python `AVPreviewCoordinator` 消费，而不是由 Rust 执行器消费。下一接线门必须是：由 Rust 执行器只消费该窗口、不重新扫描 Track/Clip 或决定层序与 Transition，同时保持共享音频 DSP owner。在此之前不得声称 §27 完成、不得迁移音频、不得把逐帧 RGB24/Python/QImage 形状登记为长期引擎边界。
+**尚缺（下一真实 consumer 门）**：§27.1/§27.2 的完整 Rust 执行器尚未建立。当前 `NativeVideoExecutor` 只消费 app 从窗口解析出的视频需求，不直接编译/消费窗口，也不调度独立视频/音频贡献、active source 集合、预热或合成；音频仍由 Python `AVPreviewCoordinator`/共享 mixer/Qt device 拥有。下一接线门必须是：由 Rust 执行器直接消费 Program 执行窗口、不重新扫描 Track/Clip 或决定层序与 Transition，同时保持共享音频 DSP owner。在此之前不得声称 §27 完成、不得迁移音频、不得把逐帧 RGB24/Python/QImage 形状登记为长期引擎边界。
 
 provider 与构建证据见 [`native/README.md`](../../native/README.md)：Windows 采用 BtbN `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`（SHA-256 `92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97`，FFmpeg 8.1 LGPL shared），`ffmpeg-next`/`ffmpeg-sys-next` 8.1.0 与 `pyo3` 0.29.2；与 PyAV 17.1.0 的 FFmpeg 8.0 同主 ABI 共存。
 

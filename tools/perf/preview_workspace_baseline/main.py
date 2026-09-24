@@ -258,7 +258,7 @@ def _summary_line(result: ScenarioResult) -> str:
 
     return (
         f"{result.spec.name}: "
-        f"decode_p50_ms={p50('decode_at')} "
+        f"qimage_p50_ms={p50('qimage_convert')} "
         f"submit_to_accept_p50_ms={p50('submit_to_accept')} "
         f"drop={result.state.get('late_video_drop')} "
         f"buffering={result.state.get('buffering_entries')} "
@@ -355,31 +355,31 @@ def main() -> int:
         },
         "coverage": {
             "measured": [
-                "session_open",
-                "session_seek",
-                "decode_at",
-                "rgb_convert",
                 "qimage_convert",
                 "display_transform",
-                "submit_to_worker_start",
-                "worker_start_to_decode_done",
-                "decode_done_to_accept",
                 "accept_to_panel",
                 "submit_to_accept",
                 "submit_to_panel",
                 "play_start_to_first_frame",
                 "loading_gap",
                 "video_request_replaced",
-                "decode_cancelled",
                 "stale_delivery_rejected",
                 "video_prefetches",
-                "prefetch_decode",
                 "app_late_video_drop",
                 "buffering_entries",
                 "diagnostic_hard_video_rebuffer",
                 "diagnostic_audio_output_underrun",
             ],
             "not_measured": [
+                "session_open",
+                "session_seek",
+                "decode_at",
+                "prefetch_decode",
+                "rgb_convert",
+                "submit_to_worker_start",
+                "worker_start_to_decode_done",
+                "decode_done_to_accept",
+                "decode_cancelled",
                 "gpu_upload",
                 "physical_present_interval",
                 "physical_frame_pacing",

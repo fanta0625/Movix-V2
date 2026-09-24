@@ -58,19 +58,17 @@ in milliseconds as per-occurrence samples (p50/p95/max). They are **interval
 values**, not cumulative sums. Counters are **cumulative over the scenario
 window** unless noted as a delta of an owner counter.
 
+Decode now runs inside the Rust video executor, so the Python instrumentation
+only observes the app/bridge boundaries: request submission, delivery
+acceptance, RGB24 -> QImage conversion, and panel presentation.  Rust-internal
+session/decode timings are not sampled here; use the native diagnostic
+getters (`sessions_opened`) for coarse resource observation.
+
 | Metric | Owner boundary | Start -> end |
 | --- | --- | --- |
-| `session_open` | `movix.media.open_preview_video_session` | call -> container/stream ready |
-| `session_seek` | `PreviewVideoSession._seek` | explicit seek/flush call -> return |
-| `decode_at` | `PreviewVideoSession.decode_at` | exact-frame request -> frame returned |
-| `prefetch_decode` | `_PreviewVideoDecodeThread._process_prefetch` | bounded lookahead decode call -> return |
-| `rgb_convert` | `movix.media._to_decoded_frame` | RGB24 reformat call -> payload ready |
-| `qimage_convert` | `real_media._video_frame_to_qimage` | `QImage` conversion call -> return |
+| `qimage_convert` | `real_media._build_qt_frame` | delivery -> `QImage` ready |
 | `display_transform` | `real_media._apply_display_transform` | transform call -> return |
 | `loading_gap` | app `AVPreviewState.visual_status` (`FRAME`->`LOADING`->`FRAME`) | panel-clear state entered -> fresh `FRAME` published |
-| `submit_to_worker_start` | adapter request slot -> worker `_process` entry | main-thread submit -> worker pickup |
-| `worker_start_to_decode_done` | worker `_process` -> `decode_at` success | worker start -> decode finished |
-| `decode_done_to_accept` | `decode_at` success -> adapter `_accepts` accept | worker decode -> main-thread accept decision |
 | `accept_to_panel` | adapter accept -> `ReferencePreviewPanel.set_av_preview_frame` | accept -> panel frame update |
 | `submit_to_accept` | adapter request -> adapter accept | end-to-end request -> accepted |
 | `submit_to_panel` | adapter request -> panel frame update | end-to-end request -> panel |
