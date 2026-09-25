@@ -79,6 +79,8 @@ class PreviewObservation:
         self._closed = False
         self._truncated = False
         self._stage_ns: dict[str, list[int]] = {}
+        self._stream_ns: dict[str, list[int]] = {}
+        self._peaks: dict[str, float] = {}
         self._counters: dict[str, int] = {}
         self._notes: dict[str, object] = {}
         self._requests: dict[int, _RequestRecord] = {}
@@ -119,6 +121,37 @@ class PreviewObservation:
         if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
             return
         self._counters[counter] = self._counters.get(counter, 0) + amount
+
+    def record_timestamp(self, stream: str, timestamp_ns: int) -> None:
+        """Append one event timestamp for cadence/interval analysis.
+
+        Timestamps share the stage capacity bound; ``close()`` drops them.
+        """
+
+        if self._closed or not isinstance(stream, str) or not stream:
+            return
+        if (
+            isinstance(timestamp_ns, bool)
+            or not isinstance(timestamp_ns, int)
+            or timestamp_ns < 0
+        ):
+            return
+        samples = self._stream_ns.setdefault(stream, [])
+        if len(samples) >= self._max_stage_samples:
+            self._truncated = True
+            return
+        samples.append(timestamp_ns)
+
+    def observe_peak(self, name: str, value: float | int) -> None:
+        """Track the maximum of one scalar observation (CPU/RSS/threads)."""
+
+        if self._closed or not isinstance(name, str) or not name:
+            return
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return
+        current = self._peaks.get(name)
+        if current is None or value > current:
+            self._peaks[name] = float(value)
 
     def note(self, key: str, value: object) -> None:
         if self._closed or not isinstance(key, str) or not key:
@@ -197,6 +230,46 @@ class PreviewObservation:
             for stage, samples in sorted(self._stage_ns.items())
         }
 
+    def stream_intervals(self, stream: str) -> dict[str, float | int | None]:
+        """Summarize the gaps between consecutive timestamps of one stream.
+
+        This is the application-level cadence proxy: it is measured between
+        owner callbacks and label repaints, never between physical vblanks.
+        """
+
+        samples = self._stream_ns.get(stream, [])
+        if len(samples) < 2:
+            return {
+                "count": len(samples),
+                "samples": 0,
+                "span_ms": None,
+                "p50_ms": None,
+                "p95_ms": None,
+                "max_ms": None,
+                "gaps_over_2x_p50": 0,
+            }
+        ordered = sorted(samples)
+        diffs = [end - start for start, end in zip(ordered, ordered[1:])]
+        summary = summarize_durations_ns(diffs)
+        p50 = summary["p50_ms"]
+        summary["gaps_over_2x_p50"] = (
+            0
+            if not p50
+            else sum(1 for gap in diffs if gap / 1_000_000 > 2 * p50)
+        )
+        summary["count"] = len(ordered)
+        summary["span_ms"] = (ordered[-1] - ordered[0]) / 1_000_000
+        return summary
+
+    def stream_summary(self) -> dict[str, dict]:
+        return {
+            stream: self.stream_intervals(stream)
+            for stream in sorted(self._stream_ns)
+        }
+
+    def peaks(self) -> dict[str, float]:
+        return dict(self._peaks)
+
     def latency_summary(self) -> dict[str, dict]:
         pairs = {
             "submit_to_worker_start": ("submit_ns", "worker_start_ns"),
@@ -243,6 +316,8 @@ class PreviewObservation:
             "counters": self.counters(),
             "notes": dict(self._notes),
             "stages": self.stage_summary(),
+            "streams": self.stream_summary(),
+            "peaks": self.peaks(),
             "latencies": self.latency_summary(),
         }
 
@@ -253,6 +328,8 @@ class PreviewObservation:
             return
         self._closed = True
         self._stage_ns.clear()
+        self._stream_ns.clear()
+        self._peaks.clear()
         self._counters.clear()
         self._notes.clear()
         self._requests.clear()

@@ -41,6 +41,7 @@ class ScenarioStateCounters:
     end_position: Any = None
     final_status: str = ""
     final_visual: str = ""
+    final_clock_kind: str = ""
     peak_buffered_video_frames: int = 0
     peak_prefetch_frames: int = 0
 
@@ -151,6 +152,8 @@ class WorkspacePreviewHarness(AbstractContextManager):
         self._last_visual = state.visual_status.value
         self._state_counts.start_position = state.position
         self.controller.state_observed.connect(self._observe_state)
+        if self._instrumentation is not None:
+            self._instrumentation.attach_panel(self._panel)
 
     def end_observation_window(self) -> ScenarioStateCounters:
         if self._instrumentation is not None:
@@ -202,6 +205,7 @@ class WorkspacePreviewHarness(AbstractContextManager):
         counters.end_position = state.position
         counters.final_status = status
         counters.final_visual = visual
+        counters.final_clock_kind = state.clock_kind.value
         coordinator = self.coordinator
         if coordinator is not None:
             buffered = len(getattr(coordinator, "_video_frames", ()))

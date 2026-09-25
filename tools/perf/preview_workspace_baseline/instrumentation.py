@@ -19,6 +19,8 @@ from time import perf_counter_ns
 from types import TracebackType
 from typing import Any
 
+from PySide6.QtCore import QEvent, QObject
+
 import movix.ui.qt.preview_panel as _preview_panel
 import movix.ui.qt.real_media as _real_media
 
@@ -48,7 +50,26 @@ _ORIGINAL_FOR_ATTRIBUTE = {
     "prewarm": "prewarm",
     "_accepts": "accepts",
     "set_av_preview_frame": "panel_frame",
+    "_create_preview_source_pixmap": "source_pixmap",
+    "_scale_preview_pixmap": "scale_pixmap",
 }
+
+
+class _PanelPaintProbe(QObject):
+    """Timestamp label repaints on the real widget without touching it.
+
+    The probe observes Qt paint events; it is an application-level paint
+    cadence proxy, not physical scanout evidence.
+    """
+
+    def __init__(self, observation: PreviewObservation) -> None:
+        super().__init__()
+        self._observation = observation
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Paint:
+            self._observation.record_timestamp("panel_paint", perf_counter_ns())
+        return False
 
 
 class PreviewChainInstrumentation(AbstractContextManager):
@@ -63,6 +84,8 @@ class PreviewChainInstrumentation(AbstractContextManager):
         self._seen_sessions: dict[int, int] = {}
         self._seen_promotions: dict[int, int] = {}
         self._seen_yields: dict[int, int] = {}
+        self._paint_probe: _PanelPaintProbe | None = None
+        self._paint_target: QObject | None = None
 
     @property
     def observation(self) -> PreviewObservation:
@@ -81,6 +104,13 @@ class PreviewChainInstrumentation(AbstractContextManager):
             "accepts": _real_media.PyAVVideoDecoderAdapter._accepts,
             "panel_frame": (
                 _preview_panel.ReferencePreviewPanel.set_av_preview_frame
+            ),
+            "source_pixmap": (
+                _preview_panel.ReferencePreviewPanel
+                ._create_preview_source_pixmap
+            ),
+            "scale_pixmap": (
+                _preview_panel.ReferencePreviewPanel._scale_preview_pixmap
             ),
         }
         self._originals = originals
@@ -167,12 +197,57 @@ class PreviewChainInstrumentation(AbstractContextManager):
                 observation.increment("video_prewarms")
 
         def set_av_preview_frame(panel: Any, frame: Any) -> bool:
+            started = perf_counter_ns()
             displayed = originals["panel_frame"](panel, frame)
+            observation.record_stage(
+                "panel_apply_frame", perf_counter_ns() - started
+            )
             if displayed:
                 observation.panel_update(
                     _request_key(frame.request), perf_counter_ns()
                 )
             return displayed
+
+        def source_pixmap(panel: Any, frame: Any) -> Any:
+            started = perf_counter_ns()
+            try:
+                return originals["source_pixmap"](panel, frame)
+            finally:
+                observation.record_stage(
+                    "panel_source_pixmap", perf_counter_ns() - started
+                )
+
+        def scale_pixmap(
+            panel: Any,
+            source: Any,
+            target_size: Any,
+            device_pixel_ratio: Any,
+        ) -> Any:
+            started = perf_counter_ns()
+            try:
+                return originals["scale_pixmap"](
+                    panel, source, target_size, device_pixel_ratio
+                )
+            finally:
+                observation.record_stage(
+                    "panel_scale", perf_counter_ns() - started
+                )
+                try:
+                    width = max(
+                        1, round(target_size.width() * device_pixel_ratio)
+                    )
+                    height = max(
+                        1, round(target_size.height() * device_pixel_ratio)
+                    )
+                except (AttributeError, TypeError, ValueError):
+                    pass
+                else:
+                    observation.observe_peak(
+                        "panel_target_physical_width", width
+                    )
+                    observation.observe_peak(
+                        "panel_target_physical_height", height
+                    )
 
         patches = [
             (_real_media, "_build_qt_frame", qimage),
@@ -186,12 +261,50 @@ class PreviewChainInstrumentation(AbstractContextManager):
                 "set_av_preview_frame",
                 set_av_preview_frame,
             ),
+            (
+                _preview_panel.ReferencePreviewPanel,
+                "_create_preview_source_pixmap",
+                source_pixmap,
+            ),
+            (
+                _preview_panel.ReferencePreviewPanel,
+                "_scale_preview_pixmap",
+                scale_pixmap,
+            ),
         ]
         for target, name, replacement in patches:
             setattr(target, name, replacement)
             self._patches.append((target, name))
 
+    def attach_panel(self, panel: Any) -> None:
+        """Install the paint-cadence probe on the live preview label.
+
+        Called after the real window exists. ``uninstall`` removes it, so a
+        closed observation cannot keep observing a dead widget.
+        """
+
+        if self._paint_probe is not None:
+            return
+        label = getattr(panel, "_preview_label", None)
+        if label is None:
+            return
+        probe = _PanelPaintProbe(self._observation)
+        label.installEventFilter(probe)
+        self._paint_probe = probe
+        self._paint_target = label
+
     def uninstall(self) -> None:
+        if self._paint_probe is not None:
+            target = self._paint_target
+            if target is not None:
+                try:
+                    target.removeEventFilter(self._paint_probe)
+                except RuntimeError:
+                    # The watched C++ widget was already destroyed; the
+                    # filter dies with it and nothing needs to be removed.
+                    pass
+            self._paint_probe = None
+            self._paint_target = None
         if not self._patches:
             return
         for target, name in reversed(self._patches):
