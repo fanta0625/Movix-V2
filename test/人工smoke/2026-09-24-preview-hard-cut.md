@@ -50,20 +50,23 @@ movix tests\fixtures\media\preview_project.movix.json
 
 自动证据（本轮，仅覆盖入口可启动与无 traceback，不代表可见画面/声音）：
 
-- 正式入口 `python -m movix.application_entry tests/fixtures/media/preview_hard_cut_project.movix.json` 在物理 console 启动后存活 12s，stdout/stderr 无 traceback。
-- 自动门：Rust 44 单测、完整 `python -m pytest` 4170 passed；offscreen 语义 Driver 跨 V1→V2 硬切无 stale 帧。
-- offscreen 性能 A/B（3 次）：切点邻域 `submit_to_accept`/`loading_gap` p95 改善（p50 有波动），`late_video_drop=28/30` 为 offscreen 事件循环伪影，非物理证据。
+- 正式入口在物理 Windows console（P275MV 1920×1080 dpr2，默认音频 `扬声器 (USB2.0 Device)`）分别启动：
+  - `movix tests\fixtures\media\preview_hard_cut_project.movix.json` 存活 30s，stdout/stderr 无 traceback。
+  - `movix tests\fixtures\media\multi_audio_project.movix.json` 存活 30s，stdout/stderr 无 traceback。
+  - `movix tests\fixtures\media\preview_project.movix.json`（同源对照）存活 25s，无 traceback。
+- 自动门（前批已过）：Rust `cargo test` 49 passed、完整 `python -m pytest` 4172 passed；offscreen 语义 Driver 跨 V1→V2 硬切无 stale 帧。
+- opt-in Workspace 工具切点邻域（scenario B，offscreen，3 次，应用回调非物理 present）：`submit_to_accept` p50 8.3–18.2 / p95 18.0–26.0 ms，`loading_gap` p50 5.9–15.2 / p95 16.3–21.1 ms，`prewarm/promotion` 3/3 次均为 1，`sessions=2`；`late_video_drop=28/30` 为 offscreen 事件循环伪影。
 
 | 项 | 结果 | 备注 |
 | --- | --- | --- |
-| V1→V2 切点画面 | 待用户确认 | 需物理窗口目视 |
-| 无 stale/loading 闪烁 | 待用户确认 | offscreen 无 stale 已自动覆盖 |
-| Pause/Resume | 待用户确认 | |
-| 切点前后 seek/scrub | 待用户确认 | |
-| 编辑/Undo/Redo 刷新 | 待用户确认 | |
-| 切标签/Close/Exit | 待用户确认 | |
-| A1+A2 连续声音 | 待用户确认 | 需物理音频设备 |
-| A/V sync | 待用户确认 | |
-| 控制台 traceback | 自动入口冒烟无 traceback | 仅启动/退出，不代表完整交互 |
+| V1→V2 切点画面 | 用户确认通过（2026-09-25） | 正式物理 Windows 窗口目视 |
+| 无 stale/loading 闪烁 | 用户确认通过（2026-09-25） | 主观可见结果；非量化 present 采样 |
+| Pause/Resume | 用户确认通过（2026-09-25） | |
+| 切点前后 seek/scrub | 用户确认通过（2026-09-25） | |
+| 编辑/Undo/Redo 刷新 | 用户确认通过（2026-09-25） | |
+| 切标签/Close/Exit | 用户确认通过（2026-09-25） | |
+| A1+A2 连续声音 | 用户确认通过（2026-09-25） | 默认物理音频设备听取 |
+| A/V sync | 用户确认通过（2026-09-25） | 主观同步观察；非量化时延测量 |
+| 控制台 traceback | 三项入口冒烟无 traceback | 仅启动/退出，不代表完整交互 |
 
-机器/设备/工程/步骤/逐项结果由执行人填写；未执行项保持“待填写/待用户确认”，不得以 offscreen 结果替代。
+2026-09-25 用户回流“人工测试全部通过”，以上可见、可听及交互项据此记录为用户确认；agent 未独立目视或听取。正式入口的物理 present interval、音频延迟和持续资源占用仍无量化证据，不从主观通过推断性能保证。
