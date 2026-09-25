@@ -24,6 +24,8 @@ from PySide6.QtCore import QEvent, QObject
 import movix.ui.qt.preview_panel as _preview_panel
 import movix.ui.qt.real_media as _real_media
 
+from movix.app import VisualStatus
+
 from sampling import PreviewObservation
 
 
@@ -50,6 +52,7 @@ _ORIGINAL_FOR_ATTRIBUTE = {
     "prewarm": "prewarm",
     "_accepts": "accepts",
     "set_av_preview_frame": "panel_frame",
+    "set_av_preview_state": "panel_state",
     "_create_preview_source_pixmap": "source_pixmap",
     "_scale_preview_pixmap": "scale_pixmap",
 }
@@ -104,6 +107,9 @@ class PreviewChainInstrumentation(AbstractContextManager):
             "accepts": _real_media.PyAVVideoDecoderAdapter._accepts,
             "panel_frame": (
                 _preview_panel.ReferencePreviewPanel.set_av_preview_frame
+            ),
+            "panel_state": (
+                _preview_panel.ReferencePreviewPanel.set_av_preview_state
             ),
             "source_pixmap": (
                 _preview_panel.ReferencePreviewPanel
@@ -203,10 +209,30 @@ class PreviewChainInstrumentation(AbstractContextManager):
                 "panel_apply_frame", perf_counter_ns() - started
             )
             if displayed:
+                observation.increment("panel_frames_applied")
                 observation.panel_update(
                     _request_key(frame.request), perf_counter_ns()
                 )
             return displayed
+
+        def set_av_preview_state(panel: Any, state: Any) -> None:
+            # Measure the *rendered* panel, not only the app state.  A clear is
+            # counted only when the panel already held the exact frame that the
+            # app still reports as displayed, i.e. when the coordinator retains
+            # a same-contribution stable frame while its successor demand is in
+            # flight.  A clear caused by a genuinely new accepted frame or by
+            # gap/error/close is not this metric.
+            held = panel.qt_av_frame
+            originals["panel_state"](panel, state)
+            if state.visual_status is not VisualStatus.FRAME or state.frame is None:
+                return
+            observation.increment("panel_frame_state_samples")
+            if (
+                held is not None
+                and held.frame == state.frame
+                and panel.qt_av_frame is None
+            ):
+                observation.increment("panel_cleared_stable_frame")
 
         def source_pixmap(panel: Any, frame: Any) -> Any:
             started = perf_counter_ns()
@@ -260,6 +286,11 @@ class PreviewChainInstrumentation(AbstractContextManager):
                 _preview_panel.ReferencePreviewPanel,
                 "set_av_preview_frame",
                 set_av_preview_frame,
+            ),
+            (
+                _preview_panel.ReferencePreviewPanel,
+                "set_av_preview_state",
+                set_av_preview_state,
             ),
             (
                 _preview_panel.ReferencePreviewPanel,

@@ -555,7 +555,7 @@ def test_paused_epoch_ignores_late_progress_but_rebuilds_explicit_discontinuity(
     assert "audio_clock_epoch_discontinuity" in rebuilt.diagnostics
 
 
-def test_future_video_is_held_and_late_video_is_dropped() -> None:
+def test_displayed_frame_is_retained_while_successor_demand_is_pending() -> None:
     scenario = make_composite_scenario(source_rate=None)
     scenario.editor.insert_media_clip(
         track_id=scenario.video_track.id,
@@ -586,19 +586,190 @@ def test_future_video_is_held_and_late_video_is_dropped() -> None:
     assert held.frame is not None and held.frame.label == "zero"
     assert before.frame is not None and before.frame.label == "zero"
     assert reached.frame == future
+    assert reached.visual_status is VisualStatus.FRAME
 
-    harness.clock.advance(Time(3, 25))
-    coordinator.pump()
-    dropped_before = coordinator.state.dropped_video_frames
-    late = AVPreviewFrame(
+    # The successor demand for 4/25 is in flight and no newer frame is
+    # buffered, so the displayed frame ages two frame intervals past its own
+    # time. It is the stable frame and must not be reclassified as a late drop.
+    harness.clock.advance(Time(2, 25))
+    retained = coordinator.pump()
+    assert retained.position == Time(4, 25)
+    assert retained.visual_status is VisualStatus.FRAME
+    assert retained.frame == future
+    assert retained.dropped_video_frames == 0
+    pending = harness.video_decoder.pending_request
+    assert pending is not None and pending.timeline_time == Time(4, 25)
+
+    # A frame older than the displayed one is superseded silently and does not
+    # disturb the stable frame.
+    stale = AVPreviewFrame(
         generation=coordinator.state.generation,
         clip_id=current_request.clip_id,
         presentation_time=Time.zero(),
+        label="stale",
+    )
+    superseded = coordinator.accept_video_frame(stale)
+    assert superseded.visual_status is VisualStatus.FRAME
+    assert superseded.frame == future
+    assert superseded.dropped_video_frames == 0
+
+    # The pending authoritative 4/25 frame replaces the retained stable frame.
+    replacement = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="four")
+    )
+    assert replacement.visual_status is VisualStatus.FRAME
+    assert replacement.frame is not None
+    assert replacement.frame.presentation_time == Time(4, 25)
+    assert replacement.dropped_video_frames == 0
+
+
+def test_genuinely_late_frame_beyond_soft_tolerance_is_dropped() -> None:
+    scenario = make_composite_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(1)),
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    current_request = coordinator.state.video_request
+    assert current_request is not None
+    coordinator.accept_video_frame(harness.video_decoder.complete_next(label="zero"))
+    coordinator.play()
+
+    harness.clock.advance(Time(5, 25))
+    stable = coordinator.pump()
+    assert stable.frame is not None and stable.frame.label == "zero"
+    assert stable.dropped_video_frames == 0
+
+    # A frame that is newer than the displayed one but already two frame
+    # intervals behind the clock is a genuine late delivery and is not shown.
+    late = AVPreviewFrame(
+        generation=coordinator.state.generation,
+        clip_id=current_request.clip_id,
+        presentation_time=Time(3, 25),
         label="late",
     )
     dropped = coordinator.accept_video_frame(late)
-    assert dropped.dropped_video_frames > dropped_before
-    assert dropped.frame != late
+    assert dropped.visual_status is VisualStatus.LOADING
+    assert dropped.frame is None
+    assert dropped.dropped_video_frames == 1
+
+
+def test_adjacent_video_hard_cut_never_shows_the_previous_clip_frame() -> None:
+    project = _two_source_video_project()
+    harness = _harness(project, project.timeline.id)
+    coordinator = harness.coordinator
+    first_request = coordinator.state.video_request
+    assert first_request is not None and first_request.clip_id == "clip-a"
+    coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="a-frame")
+    )
+    coordinator.play()
+
+    # Cross the cut without delivering the clip-b frame. The clip-a frame is
+    # not eligible for the clip-b demand and must not survive the boundary.
+    harness.clock.advance(Time(26, 25))
+    crossed = coordinator.pump()
+    request = coordinator.state.video_request
+    assert request is not None and request.clip_id == "clip-b"
+    assert crossed.visual_status is VisualStatus.LOADING
+    assert crossed.frame is None
+    assert crossed.dropped_video_frames == 0
+
+    second = harness.video_decoder.complete_next(label="b-frame")
+    shown = coordinator.accept_video_frame(second)
+    assert shown.visual_status is VisualStatus.FRAME
+    assert shown.frame is not None and shown.frame.label == "b-frame"
+    assert shown.dropped_video_frames == 0
+
+
+def test_silent_video_stall_enters_waiting_and_freezes_position() -> None:
+    harness = _single_video_clip_harness(duration=Time.seconds(5))
+    coordinator = harness.coordinator
+    request = coordinator.state.video_request
+    assert request is not None
+    coordinator.accept_video_frame(harness.video_decoder.complete_next(label="n"))
+    playing = coordinator.play()
+    assert playing.playback_status is PlaybackStatus.PLAYING
+    assert playing.clock_kind is PlaybackClockKind.MONOTONIC
+    assert playing.frame is not None and playing.frame.label == "n"
+
+    frame = coordinator.edit_rate.frame_duration
+    # A normal one-frame wait keeps the stable frame and stays in playback; the
+    # successor demand is in flight but the displayed frame does not impersonate
+    # new content.
+    harness.clock.advance(frame)
+    brief = coordinator.pump()
+    assert brief.playback_status is PlaybackStatus.PLAYING
+    assert brief.visual_status is VisualStatus.FRAME
+    assert brief.frame is not None and brief.frame.label == "n"
+    assert brief.dropped_video_frames == 0
+
+    # The successor demand never returns.  Keep advancing the silent master
+    # clock past the hard threshold plus hold; a video-only run has no audio
+    # device epoch and must not manufacture one.
+    stalled = brief
+    steps = 0
+    while stalled.playback_status is PlaybackStatus.PLAYING and steps < 60:
+        harness.clock.advance(frame)
+        stalled = coordinator.pump()
+        steps += 1
+
+    assert stalled.playback_status is PlaybackStatus.BUFFERING
+    assert stalled.visual_status is VisualStatus.LOADING
+    assert stalled.frame is None
+    assert stalled.requested_playing is True
+    assert "hard_video_rebuffer" in stalled.diagnostics
+
+    # The audio device epoch is untouched and no silence was fabricated.
+    assert harness.device.effects == ()
+    assert harness.audio_decoder.requests == ()
+
+    frozen = stalled.position
+    assert frozen > Time(1, 5)
+
+    # The explainable confirmation position does not advance while waiting.
+    harness.clock.advance(Time.seconds(1))
+    waiting = coordinator.pump()
+    assert waiting.playback_status is PlaybackStatus.BUFFERING
+    assert waiting.position == frozen
+    assert waiting.frame is None
+
+
+def test_silent_video_stall_recovers_on_new_authoritative_frame() -> None:
+    harness = _single_video_clip_harness(duration=Time.seconds(5))
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next(label="n"))
+    coordinator.play()
+    frame = coordinator.edit_rate.frame_duration
+
+    stalled = coordinator.state
+    for _ in range(60):
+        harness.clock.advance(frame)
+        stalled = coordinator.pump()
+        if stalled.playback_status is PlaybackStatus.BUFFERING:
+            break
+
+    assert stalled.playback_status is PlaybackStatus.BUFFERING
+    assert stalled.frame is None
+    frozen = stalled.position
+    pending = harness.video_decoder.pending_request
+    assert pending is not None
+
+    # The authoritative frame for the frozen demand resumes the same run from
+    # the frozen position without a second clock or an audio epoch.
+    resumed = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="m")
+    )
+    assert resumed.playback_status is PlaybackStatus.PLAYING
+    assert resumed.visual_status is VisualStatus.FRAME
+    assert resumed.frame is not None and resumed.frame.label == "m"
+    assert resumed.position == frozen
+    assert harness.device.effects == ()
 
 
 def test_hard_video_lag_rebuffers_audio_without_changing_rate() -> None:

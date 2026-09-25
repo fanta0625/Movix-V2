@@ -8,9 +8,12 @@ from pathlib import Path
 import pytest
 
 from movix.app import (
+    AVPreviewCoordinator,
     AVPreviewFrame,
     AVPreviewState,
     AudioDeviceRunState,
+    FakePlaybackClock,
+    FakeVideoDecoder,
     PlaybackClockKind,
     PlaybackError,
     PlaybackErrorKind,
@@ -651,6 +654,366 @@ def test_reference_panel_reuses_av_frame_pixmaps_across_state_updates(
     assert panel._preview_source_pixmap is None
     assert panel._preview_scaled_pixmap is None
     assert len(style_refreshes) == 1
+    panel.close()
+
+
+def _scaled_center_color(panel) -> str:
+    pixmap = panel._preview_scaled_pixmap
+    assert pixmap is not None
+    image = pixmap.toImage()
+    return image.pixelColor(
+        image.width() // 2, image.height() // 2
+    ).name().upper()
+
+
+def _make_stable_av_frame_state():
+    """One accepted same-contribution frame plus its successor demand."""
+
+    coordinator = _make_preview_coordinator()
+    request = coordinator.state.request
+    assert request is not None
+    displayed = AVPreviewFrame(
+        generation=request.generation,
+        clip_id=request.clip_id,
+        presentation_time=request.timeline_time,
+        label="stable frame",
+    )
+    stable_state = replace(
+        _make_av_preview_state(),
+        generation=request.generation,
+        position=request.timeline_time,
+        video_time=request.timeline_time,
+        playback_status=PlaybackStatus.PLAYING,
+        requested_playing=True,
+        video_request=request,
+        frame=displayed,
+    )
+    frame_duration = coordinator.edit_rate.frame_duration
+    next_time = request.timeline_time + frame_duration
+    next_request = replace(
+        request,
+        timeline_time=next_time,
+        source_time=request.source_time + frame_duration,
+        sample_time=request.sample_time + frame_duration,
+        source_frame=None,
+    )
+    retained_state = replace(
+        stable_state,
+        position=next_time,
+        video_time=next_time,
+        video_request=next_request,
+    )
+    return coordinator, stable_state, retained_state, request, displayed
+
+
+def test_reference_panel_keeps_stable_frame_across_same_contribution_demand() -> None:
+    """The coordinator retains the displayed frame while the next demand for
+    the same contribution is in flight; the real panel must keep rendering that
+    exact image instead of clearing it on every demand change."""
+
+    application = _ensure_app()
+
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    (
+        coordinator,
+        stable_state,
+        retained_state,
+        request,
+        displayed,
+    ) = _make_stable_av_frame_state()
+
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    panel.set_av_preview_state(stable_state)
+
+    red = QImage(160, 90, QImage.Format.Format_RGB32)
+    red.fill(QColor("red"))
+    stable_qt_frame = QtAVPreviewFrame(
+        request=request,
+        frame=displayed,
+        image=red,
+        source_presentation_time=request.source_time,
+        source_frame=request.source_frame,
+        media_path=Path("stable-frame.mp4"),
+    )
+    assert panel.set_av_preview_frame(stable_qt_frame) is True
+    application.processEvents()
+    assert panel.has_preview_image is True
+    source_key = panel._preview_source_pixmap.cacheKey()
+    scaled_key = panel._preview_scaled_pixmap.cacheKey()
+    assert _scaled_center_color(panel) == QColor("red").name().upper()
+
+    panel.set_av_preview_state(retained_state)
+    application.processEvents()
+    assert panel.qt_av_frame is stable_qt_frame
+    assert panel.has_preview_image is True
+    assert panel._preview_source_pixmap is not None
+    assert panel._preview_source_pixmap.cacheKey() == source_key
+    assert panel._preview_scaled_pixmap is not None
+    assert panel._preview_scaled_pixmap.cacheKey() == scaled_key
+    assert _scaled_center_color(panel) == QColor("red").name().upper()
+
+    next_request = retained_state.video_request
+    assert next_request is not None
+    next_frame = replace(
+        displayed,
+        presentation_time=next_request.timeline_time,
+        label="next frame",
+    )
+    blue = QImage(160, 90, QImage.Format.Format_RGB32)
+    blue.fill(QColor("blue"))
+    next_qt_frame = replace(
+        stable_qt_frame,
+        request=next_request,
+        frame=next_frame,
+        image=blue,
+        source_presentation_time=next_request.source_time,
+    )
+    panel.set_av_preview_state(replace(retained_state, frame=next_frame))
+    assert panel.set_av_preview_frame(next_qt_frame) is True
+    application.processEvents()
+    assert panel.qt_av_frame is next_qt_frame
+    assert panel._preview_source_pixmap is not None
+    assert panel._preview_source_pixmap.cacheKey() != source_key
+    assert _scaled_center_color(panel) == QColor("blue").name().upper()
+    panel.close()
+
+
+def test_reference_panel_clears_stable_frame_on_invalidation() -> None:
+    """A different contribution, a new generation or a non-frame status must
+    clear the retained image; only the exact same contribution may keep it."""
+
+    application = _ensure_app()
+
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    (
+        coordinator,
+        stable_state,
+        retained_state,
+        request,
+        displayed,
+    ) = _make_stable_av_frame_state()
+    next_request = retained_state.video_request
+    assert next_request is not None
+
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    red = QImage(160, 90, QImage.Format.Format_RGB32)
+    red.fill(QColor("red"))
+    stable_qt_frame = QtAVPreviewFrame(
+        request=request,
+        frame=displayed,
+        image=red,
+        source_presentation_time=request.source_time,
+        source_frame=request.source_frame,
+        media_path=Path("stable-frame.mp4"),
+    )
+
+    def show_stable() -> None:
+        panel.set_av_preview_state(stable_state)
+        assert panel.set_av_preview_frame(stable_qt_frame) is True
+        application.processEvents()
+        assert panel.has_preview_image is True
+
+    invalidating_states = (
+        # Different Clip on the same track.
+        replace(
+            retained_state,
+            video_request=replace(next_request, clip_id="clip-other"),
+        ),
+        # Different physical source but same Clip identity.
+        replace(
+            retained_state,
+            video_request=replace(next_request, asset_id="asset-other"),
+        ),
+        # Same path but a different media observation revision.
+        replace(
+            retained_state,
+            video_request=replace(
+                next_request,
+                source_revision=next_request.source_revision + 1,
+            ),
+        ),
+        # A new generation with a new accepted frame (seek/refresh/edit).
+        replace(
+            retained_state,
+            generation=next_request.generation + 1,
+            video_request=replace(
+                next_request, generation=next_request.generation + 1
+            ),
+            frame=replace(
+                displayed,
+                generation=displayed.generation + 1,
+                presentation_time=next_request.timeline_time,
+            ),
+        ),
+        # Gap clears the frame and the image.
+        replace(
+            retained_state,
+            visual_status=VisualStatus.GAP,
+            video_request=None,
+            frame=None,
+        ),
+        # Loading means no accepted frame.
+        replace(
+            retained_state,
+            visual_status=VisualStatus.LOADING,
+            frame=None,
+        ),
+        # Error must not keep any pixel of the old contribution.
+        replace(
+            retained_state,
+            visual_status=VisualStatus.ERROR,
+            playback_status=PlaybackStatus.ERROR,
+            requested_playing=False,
+            frame=None,
+            error=PlaybackError(
+                generation=next_request.generation,
+                device_epoch=retained_state.device_epoch,
+                kind=PlaybackErrorKind.MEDIA,
+                code="media_open_failed",
+                message="preview failed",
+            ),
+        ),
+        # Closed transport clears the surface.
+        replace(
+            retained_state,
+            visual_status=VisualStatus.OUTSIDE,
+            playback_status=PlaybackStatus.CLOSED,
+            requested_playing=False,
+            video_request=None,
+            frame=None,
+        ),
+    )
+
+    for invalidated in invalidating_states:
+        show_stable()
+        panel.set_av_preview_state(invalidated)
+        application.processEvents()
+        assert panel.has_preview_image is False
+        assert panel._preview_source_pixmap is None
+        assert panel._preview_scaled_pixmap is None
+        assert panel.set_av_preview_frame(stable_qt_frame) is False
+
+    panel.close()
+
+
+def _make_video_only_av_coordinator():
+    scenario = make_composite_scenario(source_rate=None)
+    scenario.editor.insert_media_clip(
+        clip_id="clip-video",
+        track_id=scenario.video_track.id,
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(5)),
+    )
+    program = _program(scenario)
+    clock = FakePlaybackClock()
+    decoder = FakeVideoDecoder()
+    coordinator = AVPreviewCoordinator(
+        program=program,
+        clock=clock,
+        video_decoder=decoder,
+        source_revisions=_source_revisions(program),
+    )
+    return coordinator, clock, decoder
+
+
+def test_reference_panel_clears_stable_frame_after_sustained_video_only_stall() -> None:
+    """A real coordinator drives the real panel: a normal inter-pump wait keeps
+    the accepted pixels, while a sustained video-only stall enters the explicit
+    waiting state and the panel drops the stale image."""
+
+    application = _ensure_app()
+
+    from PySide6.QtGui import QColor, QImage
+
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator, clock, decoder = _make_video_only_av_coordinator()
+    request = coordinator.state.video_request
+    assert request is not None
+    displayed = decoder.complete_next(label="n")
+    state = coordinator.accept_video_frame(displayed)
+    state = coordinator.play()
+    assert state.playback_status is PlaybackStatus.PLAYING
+    assert state.clock_kind is PlaybackClockKind.MONOTONIC
+
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    panel.set_av_preview_state(state)
+
+    red = QImage(160, 90, QImage.Format.Format_RGB32)
+    red.fill(QColor("red"))
+    qt_frame = QtAVPreviewFrame(
+        request=request,
+        frame=displayed,
+        image=red,
+        source_presentation_time=request.source_time,
+        source_frame=request.source_frame,
+        media_path=Path("video-only-stall.mp4"),
+    )
+    assert panel.set_av_preview_frame(qt_frame) is True
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel._preview_source_pixmap is not None
+    stable_key = panel._preview_source_pixmap.cacheKey()
+
+    # A normal 5-20 ms inter-pump wait with the successor demand in flight must
+    # not clear the stable pixels.
+    clock.advance(Time(1, 100))  # 10 ms
+    brief = coordinator.pump()
+    panel.set_av_preview_state(brief)
+    application.processEvents()
+    assert brief.playback_status is PlaybackStatus.PLAYING
+    assert brief.visual_status is VisualStatus.FRAME
+    assert brief.frame == displayed
+    assert panel.has_preview_image is True
+    assert panel._preview_source_pixmap.cacheKey() == stable_key
+
+    # The successor demand never returns: past hard + hold the coordinator owns
+    # an explicit waiting state and the stale pixels are gone.
+    frame = coordinator.edit_rate.frame_duration
+    stalled = brief
+    for _ in range(60):
+        clock.advance(frame)
+        stalled = coordinator.pump()
+        panel.set_av_preview_state(stalled)
+        if stalled.playback_status is PlaybackStatus.BUFFERING:
+            break
+    application.processEvents()
+    assert stalled.playback_status is PlaybackStatus.BUFFERING
+    assert stalled.visual_status is VisualStatus.LOADING
+    assert stalled.frame is None
+    assert panel.has_preview_image is False
+    assert panel._preview_source_pixmap is None
+    assert panel._preview_scaled_pixmap is None
+    assert panel.set_av_preview_frame(qt_frame) is False
     panel.close()
 
 

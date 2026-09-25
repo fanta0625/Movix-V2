@@ -1882,8 +1882,15 @@ class AVPreviewCoordinator:
             for value in self._video_frames
             if value.presentation_time.to_fraction() >= frame_time
         ]
+        # The frame already being displayed is the stable frame.  Its age
+        # crossing the soft tolerance while the successor demand is still in
+        # flight is not a late delivery: retaining it is the Product's
+        # "stable frame that does not impersonate new content"
+        # (PM-REQ-064).  Only a frame that is not yet on screen can be rejected
+        # as late, so a genuinely late decode still drops and rebuffers.
+        retained = self._state.frame is not None and frame == self._state.frame
         lag = self._state.position - frame.presentation_time
-        if lag > self._soft_sync_tolerance:
+        if lag > self._soft_sync_tolerance and not retained:
             self._video_frames.remove(frame)
             self._state = replace(
                 self._state,
@@ -1900,12 +1907,15 @@ class AVPreviewCoordinator:
             frame=frame,
         )
         self._visual_lag_anchor = frame.presentation_time
-        self._hard_exceeded_since = None
+        if not retained:
+            # A fresh accepted frame proves the stream is caught up; a
+            # retained stable frame must keep accumulating the hard-lag hold
+            # so a genuinely stalled stream still reaches explicit rebuffering.
+            self._hard_exceeded_since = None
 
     def _check_hard_video_lag(self) -> None:
         if (
-            self._state.clock_kind is not PlaybackClockKind.AUDIO_DEVICE
-            or self._state.playback_status is not PlaybackStatus.PLAYING
+            self._state.playback_status is not PlaybackStatus.PLAYING
             or not self._state.requested_playing
             or self._state.visual_status is VisualStatus.GAP
             or self._state.video_request is None
@@ -1928,7 +1938,40 @@ class AVPreviewCoordinator:
             self._hard_exceeded_since = self._state.position
             return
         if self._state.position - self._hard_exceeded_since >= self._tuning.hard_sync_hold:
-            self._rebuffer_from_current("hard_video_rebuffer")
+            self._enter_hard_video_wait()
+
+    def _enter_hard_video_wait(self) -> AVPreviewState:
+        """Freeze a sustained video stall into an explicit waiting state.
+
+        Audio-master playback rebuilds its device epoch through the existing
+        audio rebuffer path, which is the AV Preview §9 hard condition for a
+        run whose master clock is the audio device.  A silent/video-only run
+        owns a monotonic clock instead: there is no device epoch to rebuild, so
+        it freezes the last explainable confirmation position, enters
+        BUFFERING and drops the stale frame.  The old pixels are never labelled
+        as currently played content (``PM-REQ-018``/``PM-REQ-064``).  This path
+        must not reset the audio device, fabricate silence, or start a second
+        clock; a new authoritative frame resumes the same monotonic run from
+        the frozen position.
+        """
+
+        if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+            return self._rebuffer_from_current("hard_video_rebuffer")
+        self._video_frames.clear()
+        self._visual_lag_anchor = None
+        self._hard_exceeded_since = None
+        self._state = replace(
+            self._state,
+            playback_status=(
+                PlaybackStatus.BUFFERING
+                if self._state.requested_playing
+                else PlaybackStatus.PAUSED
+            ),
+            visual_status=VisualStatus.LOADING,
+            frame=None,
+            diagnostics=self._state.diagnostics + ("hard_video_rebuffer",),
+        )
+        return self._state
 
     @property
     def _soft_sync_tolerance(self) -> Time:

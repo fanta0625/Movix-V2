@@ -61,6 +61,28 @@ optional `psutil`; when it is absent the report records
 `gap`/`EOS` are covered by the committed fixtures inside A/B/D/G. Transitions
 and Effects are not implemented and are not simulated.
 
+## Frame attribution trace (opt-in)
+
+`frame_trace.py` is a separate, opt-in companion that wraps the app owner's
+existing decision points (`_sync_visual`, `_select_video_frame`,
+`accept_video_frame`, `_issue_video_request`) and records, per selection and
+delivery, the program position, demand time, buffered frame times, displayed
+frame and resulting visual state. It classifies every `dropped_video_frames`
+increment as a drop of the already-displayed stable frame, of a newer
+candidate, or of an older candidate, and it counts any displayed frame whose
+clip does not match the current demand (a wrong-side frame). It is
+analysis-only, imports nothing into `src/`, and is not part of the baseline
+report.
+
+```powershell
+python tools/perf/preview_workspace_baseline/frame_trace.py --scenario A_single_long_gop --repeats 3
+```
+
+Its purpose is attribution, not scoring: it separates a state-policy drop (a
+displayed frame reclassified as late while its successor demand is still in
+flight) from a genuine transport/decode late delivery and from a demand that
+never arrived before the hard threshold.
+
 ## Metric definitions
 
 All durations are measured with `time.perf_counter_ns()` (process monotonic
@@ -136,6 +158,19 @@ Counters:
   lookahead.
 - `peak_prefetch_frames` — scenario peak of completed lookahead frames
   retained by the decode worker (bounded to one).
+- `panel_cleared_stable_frame` — how many times the **real panel**
+  (`ReferencePreviewPanel.set_av_preview_state`) dropped an image that exactly
+  matched the frame the app still reports as `state.frame`, i.e. the retained
+  same-contribution stable frame was cleared while its successor demand was in
+  flight. This is a panel-render observation, not an app counter. It is zero
+  when the panel keeps the stable frame and only replaces it on a new accepted
+  frame.
+- `panel_frames_applied` — accepted frames the real panel actually rendered
+  (`set_av_preview_frame` returned True). It shows the visible image advances
+  even when the coordinator retains the previous one.
+- `panel_frame_state_samples` — `set_av_preview_state` calls with
+  `visual_status == FRAME` and a non-null `state.frame`; the denominator that
+  shows how much of the run was in a frame state.
 
 ## What is not measured
 
@@ -247,6 +282,47 @@ repeats drifted upward); the ranges above come from isolated processes, and
 one `A` repeat reached 427% CPU (~4.3 of 12 logical cores). The 1080p fixture
 is a low-complexity synthetic workload. No physical present, DPI/RHI backend or
 sound measurement is included.
+
+### Post-fix steady-state observation (2026-09-25, current branch)
+
+The attribution trace showed that on 3aaca4f every `A_single_long_gop` drop
+was a drop of the **already-displayed** stable frame: the frame's lag crossed
+the one-frame soft tolerance at the instant the next demand was submitted,
+before the successor (typically delivered 5-20 ms later, well inside the 40 ms
+frame budget) arrived. `_select_video_frame` therefore cleared a fresh,
+correct-side frame on every boundary. After the app-owner fix (retain the
+displayed stable frame while a successor is pending; still drop a genuinely
+late delivery and still rebuffer at the hard threshold), the same fixture,
+machine and offscreen configuration gave `late_video_drop = 0`,
+`frame_to_loading = 0` and unchanged frame advance for `A` and `B` (3 repeats
+each), with `submit_to_accept` p50 unchanged (8.4-11.2 ms). CPU/RSS peaks
+remained noisy across in-process repeats and are not claimed as an
+improvement. The table above is preserved as the pre-fix historical baseline.
+
+### Post-fix panel observation (2026-09-26, current branch)
+
+With the app owner retaining the stable frame, the real panel still cleared it,
+because `_qt_av_frame_matches_state` required the Qt frame's stored request to
+equal the *current* demand. The panel now keeps the exact previously accepted
+frame while the current demand belongs to the same contribution (generation,
+Clip, asset, stream, media target, binding, observation revision, display
+transform) and still replaces it with the new authoritative frame. Same
+fixture/machine/offscreen, 3 repeats, `--scenario
+A_single_long_gop,B_hard_cut_source_switch`:
+
+| Scenario | `late_video_drop` | `panel_cleared_stable_frame` | `panel_frames_applied` | `frame_to_loading` |
+| --- | --- | --- | --- | --- |
+| A, retained only (pre-fix panel) | 0/0/0 | 133/105/119 | 134/106/120 | 0/0/0 |
+| A, panel fix | 0/0/0 | 0/0/0 | 128/133/137 | 0/0/0 |
+| B, retained only (pre-fix panel) | 0/0/0 | 24/13/26 | 26/14/28 | 1/1/1 |
+| B, panel fix | 0/0/0 | 0/0/0 | 25/21/27 | 1/1/1 |
+
+The pre-fix-panel rows were produced with the previous matcher injected by a
+throwaway wrapper (analysis only); `src/` never contained two matchers. The
+app `late_video_drop` is already 0 in both rows because the coordinator fix
+from the previous batch is in the working tree; the panel metric is what this
+observation separates. Offscreen only: these are callback renders, not physical
+scanout, sound or DPI/RHI evidence.
 
 ## Limits and honesty
 

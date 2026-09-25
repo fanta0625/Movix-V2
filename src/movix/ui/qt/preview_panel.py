@@ -41,7 +41,7 @@ from movix.app import (
     PlaybackStatus,
     VisualStatus,
 )
-from movix.ui import PreviewState, PreviewStatus
+from movix.ui import PreviewRequest, PreviewState, PreviewStatus
 
 from .real_media import QtAVPreviewFrame, QtPreviewFrame
 from .semantic_theme import (
@@ -1142,18 +1142,54 @@ def _preview_text(state: PreviewState) -> str:
     return state.status.value.upper()
 
 
+def _same_video_contribution(
+    left: PreviewRequest,
+    right: PreviewRequest,
+) -> bool:
+    """True when two demands still address the same video contribution.
+
+    The coordinator keeps the displayed stable frame while the *next* demand of
+    the same contribution is in flight; the demand differs by timeline/source
+    sample only.  A different generation, Clip, asset, stream, media target,
+    binding, observation revision or display transform is a different (or
+    invalidated) contribution and must never reuse the old pixels.
+    """
+
+    return (
+        left.generation == right.generation
+        and left.timeline_id == right.timeline_id
+        and left.track_id == right.track_id
+        and left.clip_id == right.clip_id
+        and left.asset_id == right.asset_id
+        and left.stream_id == right.stream_id
+        and left.media_target == right.media_target
+        and left.binding == right.binding
+        and left.source_revision == right.source_revision
+        and left.display_transform == right.display_transform
+    )
+
+
 def _qt_av_frame_matches_state(
     frame: QtAVPreviewFrame,
     state: AVPreviewState,
 ) -> bool:
-    return (
-        state.visual_status is VisualStatus.FRAME
-        and state.video_request is not None
-        and state.frame is not None
-        and frame.request == state.video_request
-        and frame.frame == state.frame
-        and frame.frame.generation == state.generation
-    )
+    if (
+        state.visual_status is not VisualStatus.FRAME
+        or state.video_request is None
+        or state.frame is None
+    ):
+        return False
+    if frame.frame != state.frame:
+        return False
+    if frame.frame.generation != state.generation:
+        return False
+    if frame.request == state.video_request:
+        return True
+    # The coordinator owns one accepted stable frame across the same
+    # contribution; the panel may keep its exact pixels until a new
+    # authoritative frame replaces them, but never across a different or
+    # invalidated contribution.
+    return _same_video_contribution(frame.request, state.video_request)
 
 
 def _av_preview_text(state: AVPreviewState) -> str:

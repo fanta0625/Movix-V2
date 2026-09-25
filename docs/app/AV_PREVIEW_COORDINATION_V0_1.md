@@ -229,9 +229,10 @@ hard condition hold = 100 ms master progress
 ```
 
 - future frame 在其 presentation time 前只进入 bounded future queue，不提前显示。
-- 当前 frame 落后超过 soft 时丢弃并增加 `dropped_video_frames`；音频不等待或变速。
+- 一个尚未显示的 frame 被选中时的 lag 超过 soft（`lag = position - frame.presentation_time`，`soft = max(one edit frame, 40 ms)`）才丢弃并增加 `dropped_video_frames`；音频不等待或变速。已在显示的稳定 frame 不因后续 demand 在途而在每次 pump 中被重新判定为 late：它是最近稳定画面（`PM-REQ-064`），继续保留到有更新的 frame 到达或 hard 条件成立，其累积 lag 仍用于 hard 判定。真实迟到（到达时已超过 soft）的 frame 仍被丢弃并计入计数，不由保留规则隐藏。
 - cut/gap 重新解析当前 visual；gap 清 frame，不能保留上一 Clip。
-- 无可用目标 frame或旧 frame 落后超过 hard，并持续 hold 时间时，冻结最后确认 position、reset device、device_epoch+1、进入 BUFFERING 并从绝对 grid 重建。
+- Qt 呈现边界只接受已接受且与 `state.frame` 逐值对应的帧：其 request 等于当前 demand，或与当前 demand 属于同一贡献（generation、Clip、asset、stream、media target、binding、media observation revision、display transform 全等）。同贡献下一 demand 在途时允许保留该帧的像素，新权威帧到达后替换；不同贡献/generation、gap/EOS、seek/scrub、refresh/Undo/Redo、标签切换、错误或 close 一律清除，speculative 帧不得进入面板，worker 的 serial/权威接受权不变。
+- 无可用目标 frame或旧 frame 落后超过 hard，并持续 hold 时间时，冻结最后确认 position 并进入 BUFFERING。audio-device master 按绝对 grid `reset device`、`device_epoch+1` 并从绝对 grid 重建；silent/video-only run 没有 audio-device epoch，只冻结确认 position、进入 BUFFERING 并清除旧 frame（`visual_status=LOADING`、`frame=None`），不得 reset device、制造静音或启动第二时钟。两种路径都保留最后确认 position，不把旧 frame 标作当前已播放内容；有效新权威 frame 到达后从冻结 position 恢复同一 run。
 - monotonic 只负责 silent run；audio run 的 wall clock 不修正 device observation。
 
 ## 10. Underrun、clock discontinuity 与错误
