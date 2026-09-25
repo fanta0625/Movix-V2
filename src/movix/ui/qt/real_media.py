@@ -153,6 +153,7 @@ class _PreviewVideoDecodeThread(QThread):
         self._executor_error: Exception | None = None
         self._requests: dict[int, PreviewRequest] = {}
         self._latest_serial = 0
+        self._promotions = 0
         self._closed = False
 
     def submit(
@@ -215,6 +216,39 @@ class _PreviewVideoDecodeThread(QThread):
         except Exception:
             return
         executor.prefetch(demand, serial)
+
+    def prewarm(
+        self,
+        request: PreviewRequest | None,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample | None,
+    ) -> None:
+        """Set or clear the bounded cross-source cut prewarm target.
+
+        Unlike :meth:`prefetch` this is not tied to the latest authoritative
+        serial: the cut prewarm must survive the steady authoritative frames
+        until its exact demand arrives, it is replaced or it is cancelled.  The
+        executor owns the bounded cache and the promotion rule.
+        """
+
+        with self._condition:
+            if self._closed:
+                return
+        if request is None:
+            try:
+                executor = self._ensure_executor()
+            except Exception:
+                return
+            executor.prewarm(None)
+            return
+        if _window_sample_failure(request, window_sample) is not None:
+            return
+        try:
+            demand = self._demand(request, window_sample=window_sample)
+            executor = self._ensure_executor()
+        except Exception:
+            return
+        executor.prewarm(demand)
 
     def cancel(self, generation: int) -> None:
         with self._condition:
@@ -308,12 +342,40 @@ class _PreviewVideoDecodeThread(QThread):
             timeline_id=request.timeline_id,
         )
 
+    @property
+    def promoted_frames(self) -> int:
+        """Diagnostic count of authoritative frames promoted from a prewarm."""
+
+        return self._promotions
+
+    @property
+    def promoted_prewarms(self) -> int:
+        """Diagnostic count of cut-prewarm promotions (executor-owned)."""
+
+        with self._condition:
+            executor = self._executor
+        if executor is None:
+            return 0
+        return int(executor.promoted_prewarms)
+
+    @property
+    def yielded_speculatives(self) -> int:
+        """Diagnostic count of speculative decodes yielded to an authoritative frame."""
+
+        with self._condition:
+            executor = self._executor
+        if executor is None:
+            return 0
+        return int(executor.yielded_speculatives)
+
     def _handle_delivery(self, delivery: object) -> None:
         kind = delivery.kind
         if kind == "frame":
             request = self._lookup_request(delivery.serial)
             if request is None:
                 return
+            if bool(getattr(delivery, "promoted", False)):
+                self._promotions += 1
             frame = _build_qt_frame(request, delivery)
             self._signals.frame_ready.emit(
                 _VideoFrameDelivery(frame=frame, serial=delivery.serial)
@@ -443,6 +505,24 @@ class PyAVVideoDecoderAdapter(QObject):
 
         return self._thread.sessions_opened
 
+    @property
+    def promoted_frames(self) -> int:
+        """Diagnostic count of authoritative frames promoted from a prewarm."""
+
+        return self._thread.promoted_frames
+
+    @property
+    def promoted_prewarms(self) -> int:
+        """Diagnostic count of cut-prewarm promotions."""
+
+        return self._thread.promoted_prewarms
+
+    @property
+    def yielded_speculatives(self) -> int:
+        """Diagnostic count of speculative decodes yielded to an authoritative frame."""
+
+        return self._thread.yielded_speculatives
+
     def request(
         self,
         request: PreviewRequest,
@@ -494,6 +574,26 @@ class PyAVVideoDecoderAdapter(QObject):
             self._latest_serial,
             window_sample=window_sample,
         )
+
+    def prewarm(
+        self,
+        request: PreviewRequest | None,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample | None,
+    ) -> None:
+        """Set or clear the cross-source cut prewarm target.
+
+        A prewarm is a bounded, best-effort future decode for the next Program
+        contribution's cut point.  It never becomes the displayed frame without
+        a matching authoritative request, and it is dropped on a new
+        generation, close or explicit clear.
+        """
+
+        if request is not None and not isinstance(request, PreviewRequest):
+            raise TypeError("request must be a PreviewRequest or None")
+        if self._closed:
+            return
+        self._thread.prewarm(request, window_sample=window_sample)
 
     def cancel(self, *, generation: int) -> None:
         if self._closed:

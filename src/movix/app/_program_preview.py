@@ -13,6 +13,8 @@ from movix.program import (
     ProgramEvaluationSuccess,
     ProgramExecutionWindow,
     ProgramExecutionWindowAudio,
+    ProgramExecutionWindowVideo,
+    ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
 from movix.ui import PreviewRequest
@@ -163,6 +165,62 @@ class _ProgramPreviewProjection:
         if not _same_video_source(current, candidate):
             return None
         return candidate
+
+    def resolve_video_cut_prewarm(
+        self,
+        current: PreviewRequest,
+        *,
+        generation: int,
+    ) -> PreviewRequest | None:
+        """Resolve the exact cut-point sample of the directly adjacent cut.
+
+        The target is only the video contribution that starts exactly at the
+        current contribution's end (a direct hard cut), is explicitly present
+        in the bounded window, and carries a valid binding and media
+        observation revision.  A gap (V1 -> gap -> V2), EOS, a window that does
+        not yet reach the cut, or a missing binding/revision all resolve to
+        ``None``: the decoder never guesses a neighbouring clip, prewarms
+        across a gap or fills the cut with the previous contribution's frame.
+        """
+
+        if not isinstance(current, PreviewRequest):
+            raise TypeError("current must be a PreviewRequest")
+        if self._window.range is None:
+            return None
+        sample = current.window_sample
+        if not isinstance(sample, ProgramExecutionWindowVideoSample):
+            return None
+        next_video = self._next_adjacent_video(sample.video)
+        if next_video is None:
+            return None
+        if next_video.binding is None or next_video.media_revision is None:
+            return None
+        cut = next_video.timeline_range.start
+        if cut <= current.timeline_time:
+            return None
+        try:
+            candidate = self.resolve_video_request(cut, generation=generation)
+        except CoreError:
+            return None
+        if candidate is None or candidate == current:
+            return None
+        return candidate
+
+    def _next_adjacent_video(
+        self,
+        current_video: ProgramExecutionWindowVideo,
+    ) -> ProgramExecutionWindowVideo | None:
+        """Return the video contribution starting exactly at the current end.
+
+        A gap or a window that does not reach the cut yields ``None``; only a
+        direct adjacent hard cut is prewarmed.
+        """
+
+        end = current_video.timeline_range.end
+        for video in self._window.video:
+            if video.timeline_range.start == end:
+                return video
+        return None
 
     def resolve_audio_at(self, at: Time) -> PreviewAudioResolution:
         if not isinstance(at, Time) or at < Time.zero():

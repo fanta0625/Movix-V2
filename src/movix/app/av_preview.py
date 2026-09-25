@@ -67,6 +67,9 @@ class _AVPreviewCloseStep(str, Enum):
 _PREVIEW_WINDOW_HORIZON = Time(1, 1)
 """Bounded forward Program-time horizon for one compiled execution window."""
 
+_PREVIEW_PREWARM_LEAD = Time(1, 1)
+"""Forward margin so a near cut is inside the bounded window before it arrives."""
+
 _PORT_PLAYBACK_TYPED_CODES = {
     (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_device_missing"),
     (PlaybackErrorKind.AUDIO_DEVICE, "audio_output_fatal"),
@@ -153,6 +156,7 @@ class AVPreviewCoordinator:
         self._video_frames: list[AVPreviewFrame] = []
         self._video_request_pending = None
         self._video_lookahead_request = None
+        self._video_cut_prewarm_request = None
         self._playback_failure_observer = None
         self._pending_playback_failure = None
         self._monotonic_anchor = clock.now
@@ -243,7 +247,11 @@ class AVPreviewCoordinator:
         projection = self._program_projection
         if projection is not None and projection.covers(left, right):
             return
-        horizon = max(_PREVIEW_WINDOW_HORIZON, reserve + frame)
+        horizon = max(
+            _PREVIEW_WINDOW_HORIZON,
+            reserve + frame,
+            _PREVIEW_PREWARM_LEAD + frame,
+        )
         if duration > Time.zero():
             end = min(left + horizon, duration)
         else:
@@ -300,6 +308,7 @@ class AVPreviewCoordinator:
 
         self._state = replace(self._state, requested_playing=True)
         self._sync_video_lookahead()
+        self._sync_video_cut_prewarm()
         if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
             return self._play_with_audio_clock()
         return self._play_with_monotonic_clock()
@@ -443,6 +452,7 @@ class AVPreviewCoordinator:
         self._video_frames.clear()
         self._video_request_pending = None
         self._video_lookahead_request = None
+        self._video_cut_prewarm_request = None
         self._epoch_prepared = False
         self._refresh_pending = True
         self._retry_pending = False
@@ -1036,6 +1046,7 @@ class AVPreviewCoordinator:
         self._video_frames.clear()
         self._video_request_pending = None
         self._video_lookahead_request = None
+        self._video_cut_prewarm_request = None
         self._visual_lag_anchor = None
         self._hard_exceeded_since = None
         self._buffer_cursor = position
@@ -1155,6 +1166,7 @@ class AVPreviewCoordinator:
             return self._set_port_error(reset_failure)
         self._issue_video_request(video_request)
         self._sync_video_lookahead()
+        self._sync_video_cut_prewarm()
         if requested_playing:
             if clock_kind is PlaybackClockKind.AUDIO_DEVICE:
                 return self._play_with_audio_clock()
@@ -1709,6 +1721,7 @@ class AVPreviewCoordinator:
         )
         if request is None:
             self._video_lookahead_request = None
+            self._clear_video_cut_prewarm()
             self._visual_lag_anchor = None
             self._hard_exceeded_since = None
             return
@@ -1719,6 +1732,7 @@ class AVPreviewCoordinator:
         ):
             self._issue_video_request(request)
         self._sync_video_lookahead()
+        self._sync_video_cut_prewarm()
         self._select_video_frame()
         self._check_hard_video_lag()
 
@@ -1772,6 +1786,68 @@ class AVPreviewCoordinator:
             )
         try:
             self._video_decoder.prefetch(lookahead, window_sample=sample)
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+        except Exception as error:
+            self._set_caught_error(error, "port")
+
+    def _clear_video_cut_prewarm(self) -> None:
+        """Drop the current cross-source cut prewarm without a generation bump."""
+
+        if self._video_cut_prewarm_request is None:
+            return
+        self._video_cut_prewarm_request = None
+        if self._video_decoder is None:
+            return
+        try:
+            self._video_decoder.prewarm(None, window_sample=None)
+        except PlaybackPortFailure as error:
+            self._set_port_error(error)
+        except Exception as error:
+            self._set_caught_error(error, "port")
+
+    def _sync_video_cut_prewarm(self) -> None:
+        """Issue at most one canonical cross-source cut prewarm demand.
+
+        The target is the exact cut-point sample of the next video contribution
+        the bounded window explicitly contains.  There is no guess: a gap, EOS,
+        a missing binding/revision or a window that does not yet reach the next
+        contribution clears the prewarm.  It is a bounded best-effort future
+        decode; it can never become the displayed frame without a matching
+        authoritative demand.
+        """
+
+        request = self._state.video_request
+        if request is None or not self._state.requested_playing:
+            self._clear_video_cut_prewarm()
+            return
+        try:
+            prewarm = self._program_projection.resolve_video_cut_prewarm(
+                request,
+                generation=self._generation,
+            )
+        except CoreError as error:
+            self._video_cut_prewarm_request = None
+            self._set_error(
+                PlaybackErrorKind.CORE,
+                error.code.value,
+                error.message,
+            )
+            return
+        if prewarm == self._video_cut_prewarm_request:
+            return
+        self._video_cut_prewarm_request = prewarm
+        if self._video_decoder is None:
+            return
+        window_sample = None if prewarm is None else prewarm.window_sample
+        if prewarm is not None and not isinstance(
+            window_sample, ProgramExecutionWindowVideoSample
+        ):
+            raise TypeError(
+                "PreviewRequest must contain a ProgramExecutionWindowVideoSample"
+            )
+        try:
+            self._video_decoder.prewarm(prewarm, window_sample=window_sample)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
         except Exception as error:

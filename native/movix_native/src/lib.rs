@@ -693,6 +693,15 @@ impl NativeVideoExecutor {
         self.inner.prefetch(demand, serial);
     }
 
+    /// Set or clear the cross-source cut prewarm target.  Passing `None`
+    /// clears the queued/in-flight prewarm without touching the authoritative
+    /// demand or the same-source lookahead.
+    #[pyo3(signature = (demand=None))]
+    fn prewarm(&self, py: Python<'_>, demand: Option<Py<NativeVideoDemand>>) {
+        let demand = demand.map(|value| value.borrow(py).inner.clone());
+        self.inner.set_prewarm(demand);
+    }
+
     fn cancel(&self, generation: i64) {
         self.inner.cancel(generation);
     }
@@ -722,6 +731,16 @@ impl NativeVideoExecutor {
     #[getter]
     fn retained_speculative_frames(&self) -> usize {
         self.inner.retained_speculative()
+    }
+
+    #[getter]
+    fn promoted_prewarms(&self) -> u64 {
+        self.inner.promoted_prewarms()
+    }
+
+    #[getter]
+    fn yielded_speculatives(&self) -> usize {
+        self.inner.yielded_speculatives()
     }
 
     #[getter]

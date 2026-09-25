@@ -159,6 +159,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [2026-09-28 Timeline Video Clip filmstrip](../test/人工smoke/2026-09-28-timeline-filmstrip.md) | Timeline 可见 Video/linked Clip 真实连续画面、zoom/scroll 重采样、遮挡/编辑/revision/切标签、缓存驻留与 Preview/Export 竞争的正式 Windows 物理 console 验收 |
 | [2026-09-28 Timeline 编辑与视野体验修复](../test/人工smoke/2026-09-28-timeline-editing-viewport-ux.md) | 主轨左拉手恢复、内容缩短后收缩导航范围/修正播放头、默认约5分钟视野与连续播放头线的正式 Windows 物理 console 验收 |
 | [2026-09-29 Timeline 音频波形](../test/人工smoke/2026-09-29-timeline-waveform.md) | linked 单边/独立 Audio 双边、静音与失败、Unlink/Undo 不重解码、zoom/scroll、trim/slip、媒体变化与切标签、filmstrip/状态/边框/拉手共存的正式 Windows 物理 console 验收 |
+| [2026-09-24 Program Preview 双源硬切与独立音频连续播放](../test/人工smoke/2026-09-24-preview-hard-cut.md) | 双物理文件 V1→V2 硬切画面、无 stale/loading 闪烁、Pause/Resume、切点前后 seek/scrub、编辑/Undo/Redo、切标签/Close 与 A1+A2 连续声音/A-V sync 的正式 Windows 物理 console 验收 |
 
 ### 外部参考快照
 

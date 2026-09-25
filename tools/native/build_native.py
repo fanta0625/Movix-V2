@@ -40,6 +40,16 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from native_env import (  # noqa: E402
+    CARGO_TARGET_DIR as DEFAULT_CARGO_TARGET_DIR,
+    FFMPEG_DIR as DEFAULT_FFMPEG_DIR,
+    LIBCLANG_DIR as DEFAULT_LIBCLANG_DIR,
+    cargo_executable,
+    msvc_environment,
+)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CRATE_DIR = REPO_ROOT / "native" / "movix_native"
@@ -66,21 +76,20 @@ def _library_name(release: bool) -> str:
 
 
 def _cargo_command() -> str:
-    return os.environ.get("CARGO", "cargo")
+    configured = os.environ.get("CARGO")
+    if configured:
+        return configured
+    return str(cargo_executable())
 
 
 def _ffmpeg_dir() -> Path:
     configured = os.environ.get(_FFMPEG_DIR_ENV)
-    if not configured:
-        raise SystemExit(
-            f"{_FFMPEG_DIR_ENV} must point at an FFmpeg shared development "
-            "provider directory (with include/, lib/ and bin/)."
-        )
-    provider = Path(configured)
+    provider = Path(configured) if configured else DEFAULT_FFMPEG_DIR
     if not (provider / "include").is_dir() or not (provider / "lib").is_dir():
         raise SystemExit(
             f"{_FFMPEG_DIR_ENV}={provider} does not look like an FFmpeg "
-            "development provider (include/ and lib/ are required)."
+            "development provider (include/ and lib/ are required). Run "
+            "'python tools/native/prepare_native_env.py --from <cache>' first."
         )
     return provider
 
@@ -96,12 +105,12 @@ def _run_cargo(release: bool, extra: list[str]) -> None:
         command.append("--release")
     command.extend(extra)
     print("running:", " ".join(command))
-    subprocess.run(command, cwd=CRATE_DIR, check=True)
+    subprocess.run(command, cwd=CRATE_DIR, check=True, env=msvc_environment())
 
 
 def _target_dir(release: bool) -> Path:
     configured = os.environ.get("MOVIX_NATIVE_TARGET_DIR")
-    target = Path(configured) if configured else CRATE_DIR / "target"
+    target = Path(configured) if configured else DEFAULT_CARGO_TARGET_DIR
     return target / ("release" if release else "debug")
 
 
@@ -153,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     # bridge the documented `MOVIX_FFMPEG_DIR` name so one configured value
     # drives both the crate build and the DLL bundling step.
     os.environ.setdefault("FFMPEG_DIR", str(provider))
+    os.environ.setdefault("LIBCLANG_PATH", str(DEFAULT_LIBCLANG_DIR))
     print(f"FFmpeg provider: {provider}")
     if not os.environ.get("LIBCLANG_PATH"):
         print(

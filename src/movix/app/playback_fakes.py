@@ -386,6 +386,8 @@ class FakeVideoDecoder:
         self._pending: PreviewRequest | None = None
         self._prefetched: list[PreviewRequest] = []
         self._pending_prefetch: PreviewRequest | None = None
+        self._prewarmed: list[PreviewRequest] = []
+        self._pending_prewarm: PreviewRequest | None = None
         self._cancelled: list[PreviewRequest] = []
         self._failure: PlaybackPortFailure | None = None
         self._closed = False
@@ -405,6 +407,14 @@ class FakeVideoDecoder:
     @property
     def pending_prefetch(self) -> PreviewRequest | None:
         return self._pending_prefetch
+
+    @property
+    def prewarmed_requests(self) -> tuple[PreviewRequest, ...]:
+        return tuple(self._prewarmed)
+
+    @property
+    def pending_prewarm(self) -> PreviewRequest | None:
+        return self._pending_prewarm
 
     @property
     def cancelled_requests(self) -> tuple[PreviewRequest, ...]:
@@ -457,6 +467,25 @@ class FakeVideoDecoder:
         self._pending_prefetch = request
         self._prefetched.append(request)
 
+    def prewarm(
+        self,
+        request: PreviewRequest | None,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample | None,
+    ) -> None:
+        self._ensure_open()
+        if self._pending_prewarm is not None:
+            self._cancelled.append(self._pending_prewarm)
+            self._pending_prewarm = None
+        if request is None:
+            return
+        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
+            raise TypeError(
+                "window_sample must be a ProgramExecutionWindowVideoSample"
+            )
+        self._pending_prewarm = request
+        self._prewarmed.append(request)
+
     def complete_next(self, *, label: str = "fake video frame") -> AVPreviewFrame:
         self._ensure_open()
         if self._pending is None:
@@ -494,6 +523,12 @@ class FakeVideoDecoder:
         ):
             self._cancelled.append(self._pending_prefetch)
             self._pending_prefetch = None
+        if (
+            self._pending_prewarm is not None
+            and self._pending_prewarm.generation == generation
+        ):
+            self._cancelled.append(self._pending_prewarm)
+            self._pending_prewarm = None
 
     def close(self) -> None:
         if self._closed:
@@ -505,6 +540,9 @@ class FakeVideoDecoder:
         if self._pending_prefetch is not None:
             self._cancelled.append(self._pending_prefetch)
             self._pending_prefetch = None
+        if self._pending_prewarm is not None:
+            self._cancelled.append(self._pending_prewarm)
+            self._pending_prewarm = None
 
     def _ensure_open(self) -> None:
         if self._closed:

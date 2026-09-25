@@ -1600,13 +1600,13 @@ def compile_program_execution_window(
 - `video_sample_at` 使用与 canonical §26.4/§27.7 相同的取帧规则：`conform=none` 必须精确对齐 `frame_rate`，否则 `CoreError(FRAME_MISALIGNED)`；`nearest_frame` 按半帧取最近帧（ties 向下）并在有 `declared_duration` 时钳制最后一帧；未知 conform 为 `CoreError(UNSUPPORTED_CONFORM)`。
 - `has_future_audio(at)` 由窗口内 `at` 之后的贡献或 `has_audio_after_range` 决定，因此一个有界窗口仍能正确回答 Program 级“之后是否还有音频”，不需要消费方回退到完整 semantics。
 - 缺少 observation revision 的贡献记录 `media_revision=None`；需要 revision 的视频消费者必须结构化拒绝，不得猜测。
-- 窗口是短时有界值：其 `range.duration` 不超过消费方的有界 horizon，且不随播放时长或 tick 数增长。连续播放复用同一窗口；只有真实播放位置加 forward reserve（单帧 lookahead 与音频 high-watermark 的较大者）超出窗口末端时才编译下一窗口。
+- 窗口是短时有界值：其 `range.duration` 不超过消费方的有界 horizon，且不随播放时长或 tick 数增长。连续播放复用同一窗口；只有真实播放位置加 forward reserve（单帧 lookahead 与音频 high-watermark 的较大者）超出窗口末端时才编译下一窗口。Preview 消费方额外用一个有界的切点预热前向余量（`_PREVIEW_PREWARM_LEAD`）扩大 horizon，使当前时间之后确定存在的下一视频贡献在切点前进入窗口；它只扩大有界 horizon，不改变窗口左边界、不随播放增长。
 - 窗口左边界由真实播放位置决定（`playhead - frame`），不以任何前方查询时间推导；一个位于播放头前方的音频 cursor 只能把右边界扩展到包含该 cursor，不得把左边界前移，也不得对 cursor 重复叠加 high-watermark。因此当前帧、下一帧 lookahead 与音频预填目标在同一窗口内同时成立。
 
 ### 28.4 消费者义务
 
 - Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。
-- 正式 Workspace admission 仍提供同一批已接受的 per-asset media observation revision；`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead 与音频 high-watermark 填充。窗口在左边界 `playhead - frame` 与右需求 `playhead + reserve`（`reserve = max(high_watermark, edit-frame duration)`）都落在窗口内时逐帧复用；音频 cursor 只影响右需求的包含判断，预填终点始终由 `playhead` 导出。每次续窗的 `range` 以 `playhead - frame` 为起点、以有界 horizon 为终点，因此编译频率是每 horizon 量级。音视频交错查询在窗口覆盖全部实际需求时不触发重编译，不会前后振荡。seek/scrub/retry/refresh 使 generation 失效并丢弃旧窗口，不得复用。
+- 正式 Workspace admission 仍提供同一批已接受的 per-asset media observation revision；`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead、跨源切点预热与音频 high-watermark 填充。切点预热仅取窗口内与当前视频贡献**直接相邻**（`next.timeline_range.start == current.timeline_range.end`）的下一贡献在其起点的精确样本（`resolve_video_cut_prewarm`），V1→gap→V2、无下一视频/EOS、缺 binding 或 revision、窗口尚未覆盖切点均返回 `None`，不得猜测、跨 gap 预热或填上一贡献的帧。窗口在左边界 `playhead - frame` 与右需求 `playhead + reserve`（`reserve = max(high_watermark, edit-frame duration)`）都落在窗口内时逐帧复用；音频 cursor 只影响右需求的包含判断，预填终点始终由 `playhead` 导出。每次续窗的 `range` 以 `playhead - frame` 为起点、以有界 horizon 为终点，因此编译频率是每 horizon 量级。音视频交错查询在窗口覆盖全部实际需求时不触发重编译，不会前后振荡。seek/scrub/retry/refresh 使 generation 失效并丢弃旧窗口，不得复用。
 - 视频 hard cut 不重选、不静音、不重启独立音频 clock；失败的实际音频贡献不得降级为零贡献 silence。
 
 ### 28.5 当前实现与验证证据

@@ -1,0 +1,63 @@
+{
+  "schema": "movix.native_env.v1",
+  "platform": "windows-x64",
+  "description": "Provenance for the local Rust Program Preview build environment. Regenerate/verify with tools/native/prepare_native_env.py and tools/native/check_native_env.py. Downloaded tools and providers live under the git-ignored .native-deps/ and are never shipped in a user install.",
+  "python": {
+    "abi": "abi3-py311",
+    "minimum": "3.11"
+  },
+  "msvc": {
+    "product": "Visual Studio 2019 Build Tools",
+    "vcvars": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat"
+  },
+  "rust": {
+    "channel": "stable-x86_64-pc-windows-msvc",
+    "rustc": "1.98.1",
+    "cargo": "1.98.1",
+    "crate_versions": {
+      "ffmpeg-next": "8.1.0",
+      "ffmpeg-sys-next": "8.1.0",
+      "pyo3": "0.29.2"
+    },
+    "rustup_home": "%USERPROFILE%\\.rustup",
+    "cargo_home": "%USERPROFILE%\\.cargo",
+    "rustup_init_url": "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe",
+    "rustup_init_sha256": "6f4bef66261261fcb43131be8720bab817d403a09edec7455c371974b90bdb7e"
+  },
+  "ffmpeg": {
+    "provider": "BtbN/FFmpeg-Builds",
+    "version": "8.1",
+    "asset": "ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip",
+    "sha256": "92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97",
+    "install_dir": ".native-deps/ffmpeg/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1",
+    "license": "LGPL-2.1-or-later (shared; no GPL/nonfree components)",
+    "libraries": {
+      "libavcodec": "62.28.103",
+      "libavutil": "60.26.103",
+      "libavformat": "62.12.103"
+    }
+  },
+  "libclang": {
+    "provider": "PyPI libclang (bindings for the LLVM/Clang C API)",
+    "package": "libclang",
+    "version": "18.1.1",
+    "url": "https://pypi.org/project/libclang/18.1.1/",
+    "install_dir": ".native-deps/llvm/bin/libclang.dll",
+    "sha256": "b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d",
+    "required_by": "ffmpeg-sys-next bindgen build script"
+  },
+  "environment_variables": {
+    "RUSTUP_HOME": "%USERPROFILE%\\.rustup",
+    "CARGO_HOME": "%USERPROFILE%\\.cargo",
+    "MOVIX_FFMPEG_DIR": ".native-deps/ffmpeg/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1",
+    "LIBCLANG_PATH": ".native-deps/llvm/bin",
+    "CARGO_TARGET_DIR": ".native-deps/target"
+  },
+  "commands": {
+    "prepare": "python tools/native/prepare_native_env.py",
+    "check": "python tools/native/check_native_env.py",
+    "build": "python tools/native/build_native.py --release --bundle-dlls",
+    "test": "python tools/native/run_cargo.py test --manifest-path native/movix_native/Cargo.toml"
+  }
+}

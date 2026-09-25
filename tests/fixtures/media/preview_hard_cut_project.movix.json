@@ -1,0 +1,222 @@
+{
+  "schema": "movix.project.v0.5",
+  "id": "project-preview-hard-cut",
+  "name": "Movix dual-source hard-cut fixture",
+  "metadata": {},
+  "assets": [
+    {
+      "id": "asset-hard-cut-a",
+      "name": "Source A frame-number video",
+      "uri_kind": "project_relative",
+      "uri": "preview_25fps.mp4",
+      "expected_media_baseline": null,
+      "confirmed_stream_ids": [
+        "video-a"
+      ],
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "video",
+          "id": "video-a",
+          "duration": {
+            "value": 2,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "frame_rate_mode": "constant",
+          "frame_rate": {
+            "numerator": 25,
+            "denominator": 1
+          },
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
+          "metadata": {}
+        }
+      ]
+    },
+    {
+      "id": "asset-hard-cut-b",
+      "name": "Source B video",
+      "uri_kind": "project_relative",
+      "uri": "video_only.mp4",
+      "expected_media_baseline": null,
+      "confirmed_stream_ids": [
+        "video-b"
+      ],
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "video",
+          "id": "video-b",
+          "duration": {
+            "value": 2,
+            "timescale": 5
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "frame_rate_mode": "constant",
+          "frame_rate": {
+            "numerator": 25,
+            "denominator": 1
+          },
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
+          "metadata": {}
+        }
+      ]
+    }
+  ],
+  "sequence": {
+    "id": "sequence-main",
+    "name": "Program",
+    "timeline_id": "timeline-main",
+    "program_settings": {
+      "edit_rate": {
+        "numerator": 25,
+        "denominator": 1
+      },
+      "canvas": {
+        "width_pixels": 1920,
+        "height_pixels": 1080,
+        "pixel_aspect_ratio": {
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    },
+    "markers": [],
+    "main_media_track_id": "track-v1"
+  },
+  "timeline": {
+    "id": "timeline-main",
+    "name": "Dual-source hard cut",
+    "metadata": {},
+    "tracks": [
+      {
+        "id": "track-v1",
+        "name": "V1",
+        "kind": "media",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "clip",
+            "id": "clip-a",
+            "name": "Source A",
+            "primary_element_id": "clip-a-element",
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 13,
+                "timescale": 25
+              }
+            },
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-a-element",
+                "asset_id": "asset-hard-cut-a",
+                "stream_id": "video-a",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 13,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 13,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              }
+            ],
+            "metadata": {}
+          },
+          {
+            "type": "clip",
+            "id": "clip-b",
+            "name": "Source B",
+            "primary_element_id": "clip-b-element",
+            "timeline_range": {
+              "start": {
+                "value": 13,
+                "timescale": 25
+              },
+              "duration": {
+                "value": 10,
+                "timescale": 25
+              }
+            },
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-b-element",
+                "asset_id": "asset-hard-cut-b",
+                "stream_id": "video-b",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 10,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              }
+            ],
+            "metadata": {}
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -302,6 +302,14 @@ def main() -> int:
         default=DEFAULT_WORKSPACE,
         help="task-local directory for generated fixtures and projects",
     )
+    parser.add_argument(
+        "--no-prewarm",
+        action="store_true",
+        help=(
+            "disable the cross-source cut prewarm for a same-build A/B "
+            "comparison of the hard-cut neighborhood"
+        ),
+    )
     args = parser.parse_args()
 
     if sys.platform != "win32":
@@ -319,11 +327,23 @@ def main() -> int:
         specs = selected
 
     results: list[ScenarioResult] = []
-    for spec in specs:
-        print(f"running {spec.name} ...")
-        result = _run_scenario(spec, offscreen=not args.native)
-        results.append(result)
-        print("  " + _summary_line(result))
+    import movix.app.av_preview as _av_preview
+
+    original_prewarm = _av_preview.AVPreviewCoordinator._sync_video_cut_prewarm
+    if args.no_prewarm:
+        _av_preview.AVPreviewCoordinator._sync_video_cut_prewarm = (
+            lambda self: None
+        )
+    try:
+        for spec in specs:
+            print(f"running {spec.name} ...")
+            result = _run_scenario(spec, offscreen=not args.native)
+            results.append(result)
+            print("  " + _summary_line(result))
+    finally:
+        _av_preview.AVPreviewCoordinator._sync_video_cut_prewarm = (
+            original_prewarm
+        )
 
     long_gop = ensure_long_gop_fixture(
         workspace_dir / "fixture" / LONG_GOP_FILENAME
@@ -349,6 +369,7 @@ def main() -> int:
             "scenarios": [spec.name for spec in specs],
             "run_ms": {spec.name: spec.run_ms for spec in specs},
             "cut_seconds": "3/5",
+            "cut_prewarm_enabled": not args.no_prewarm,
             "sampling_default_off_in_product": True,
             "tool_timer_only_paces_intents": True,
             "os_cache_cold_not_claimed": True,
@@ -365,6 +386,9 @@ def main() -> int:
                 "video_request_replaced",
                 "stale_delivery_rejected",
                 "video_prefetches",
+                "video_prewarms",
+                "prewarm_promotions",
+                "speculative_yields",
                 "app_late_video_drop",
                 "buffering_entries",
                 "diagnostic_hard_video_rebuffer",

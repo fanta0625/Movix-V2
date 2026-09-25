@@ -45,6 +45,7 @@ _ORIGINAL_FOR_ATTRIBUTE = {
     "_apply_display_transform": "transform",
     "request": "request",
     "prefetch": "prefetch",
+    "prewarm": "prewarm",
     "_accepts": "accepts",
     "set_av_preview_frame": "panel_frame",
 }
@@ -60,6 +61,8 @@ class PreviewChainInstrumentation(AbstractContextManager):
         self._originals: dict[str, Any] = {}
         self._patches: list[tuple[Any, str]] = []
         self._seen_sessions: dict[int, int] = {}
+        self._seen_promotions: dict[int, int] = {}
+        self._seen_yields: dict[int, int] = {}
 
     @property
     def observation(self) -> PreviewObservation:
@@ -74,6 +77,7 @@ class PreviewChainInstrumentation(AbstractContextManager):
             "transform": _real_media._apply_display_transform,
             "request": _real_media.PyAVVideoDecoderAdapter.request,
             "prefetch": _real_media.PyAVVideoDecoderAdapter.prefetch,
+            "prewarm": _real_media.PyAVVideoDecoderAdapter.prewarm,
             "accepts": _real_media.PyAVVideoDecoderAdapter._accepts,
             "panel_frame": (
                 _preview_panel.ReferencePreviewPanel.set_av_preview_frame
@@ -136,11 +140,31 @@ class PreviewChainInstrumentation(AbstractContextManager):
             if current > previous:
                 observation.increment("sessions_opened", current - previous)
                 self._seen_sessions[id(adapter)] = current
+            promotions = int(adapter.promoted_prewarms)
+            seen_promotions = self._seen_promotions.get(id(adapter), 0)
+            if promotions > seen_promotions:
+                observation.increment(
+                    "prewarm_promotions", promotions - seen_promotions
+                )
+                self._seen_promotions[id(adapter)] = promotions
+            yields = int(adapter.yielded_speculatives)
+            seen_yields = self._seen_yields.get(id(adapter), 0)
+            if yields > seen_yields:
+                observation.increment(
+                    "speculative_yields", yields - seen_yields
+                )
+                self._seen_yields[id(adapter)] = yields
             return accepted
 
         def prefetch(adapter: Any, preview_request: Any, *args: Any, **kwargs: Any) -> None:
             originals["prefetch"](adapter, preview_request, *args, **kwargs)
             observation.increment("video_prefetches")
+
+        def prewarm(adapter: Any, preview_request: Any, *args: Any, **kwargs: Any) -> None:
+            originals["prewarm"](adapter, preview_request, *args, **kwargs)
+            # Only a set target is a submission; clearing (None) is not.
+            if preview_request is not None:
+                observation.increment("video_prewarms")
 
         def set_av_preview_frame(panel: Any, frame: Any) -> bool:
             displayed = originals["panel_frame"](panel, frame)
@@ -155,6 +179,7 @@ class PreviewChainInstrumentation(AbstractContextManager):
             (_real_media, "_apply_display_transform", transform),
             (_real_media.PyAVVideoDecoderAdapter, "request", request),
             (_real_media.PyAVVideoDecoderAdapter, "prefetch", prefetch),
+            (_real_media.PyAVVideoDecoderAdapter, "prewarm", prewarm),
             (_real_media.PyAVVideoDecoderAdapter, "_accepts", accepts),
             (
                 _preview_panel.ReferencePreviewPanel,

@@ -1,0 +1,247 @@
+"""Provision the local Rust Program Preview build environment (idempotent).
+
+The script prepares three resources without touching the machine/user
+environment permanently:
+
+* a standard ``rustup`` installation under ``%USERPROFILE%\\.rustup`` and
+  ``%USERPROFILE%\\.cargo`` (copied from a cache or installed via
+  ``rustup-init``),
+* the BtbN FFmpeg 8.1 LGPL shared development provider under the git-ignored
+  ``.native-deps/ffmpeg``,
+* ``libclang`` 18.1.1 under ``.native-deps/llvm/bin`` for ``ffmpeg-sys-next``.
+
+Run ``python tools/native/prepare_native_env.py --from <cache>`` to copy from an
+existing cache (e.g. a previous task's toolchain directory) or
+``--download`` to fetch the pinned artifacts from their canonical URLs.  Both
+paths verify the SHA-256 recorded in ``native/env_manifest.json``.
+
+Use ``--print-env bash|cmd`` to emit process-level environment variables for an
+interactive build shell, or ``--activate`` to run a command with them applied.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from native_env import (  # noqa: E402  (path inserted above)
+    CARGO_TARGET_DIR,
+    FFMPEG_ARCHIVE,
+    FFMPEG_ARCHIVE_NAME,
+    FFMPEG_DIR,
+    FFMPEG_PROVIDER_DIRNAME,
+    FFMPEG_SHA256,
+    FFMPEG_URL,
+    LIBCLANG_DIR,
+    LIBCLANG_DLL,
+    LIBCLANG_DLL_SHA256,
+    LIBCLANG_PACKAGE,
+    NATIVE_DEPS,
+    RUSTUP_INIT_SHA256,
+    RUSTUP_INIT_URL,
+    cargo_home,
+    environment,
+    installed_rustc,
+    rustup_home,
+)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify(path: Path, expected: str, label: str) -> None:
+    actual = _sha256(path)
+    if actual != expected:
+        raise SystemExit(
+            f"{label} SHA-256 mismatch:\n  expected {expected}\n  actual   {actual}\n"
+            f"  file     {path}"
+        )
+    print(f"verified {label}: {actual}")
+
+
+def _download(url: str, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    print(f"downloading {url}")
+    import urllib.request
+
+    with urllib.request.urlopen(url) as response, destination.open("wb") as handle:
+        shutil.copyfileobj(response, handle)
+
+
+def _copy_tree(source: Path, destination: Path) -> None:
+    if destination.exists():
+        shutil.rmtree(destination)
+    shutil.copytree(source, destination)
+    print(f"copied {source} -> {destination}")
+
+
+def _provision_rust(cache: Path | None, download: bool, force: bool) -> None:
+    if installed_rustc().exists() and not force:
+        print(f"rust toolchain already present: {installed_rustc()}")
+        return
+    rustup_source_root = cache / "rustup" if cache is not None else None
+    cargo_source_root = cache / "cargo" if cache is not None else None
+    if (
+        rustup_source_root is not None
+        and (rustup_source_root / "toolchains").is_dir()
+        and cargo_source_root is not None
+        and (cargo_source_root / "bin").is_dir()
+    ):
+        _copy_tree(rustup_source_root, rustup_home())
+        _copy_tree(cargo_source_root, cargo_home())
+        print(f"installed rust toolchain into {rustup_home()}")
+        return
+    if not download:
+        raise SystemExit(
+            "Rust toolchain is missing and no usable cache was provided. Pass "
+            "--from <cache-dir> or --download."
+        )
+    with tempfile.TemporaryDirectory(prefix="movix-rustup-") as tmp:
+        init = Path(tmp) / "rustup-init.exe"
+        _download(RUSTUP_INIT_URL, init)
+        _verify(init, RUSTUP_INIT_SHA256, "rustup-init.exe")
+        subprocess.run(
+            [
+                str(init),
+                "-y",
+                "--default-toolchain",
+                "stable",
+                "--profile",
+                "minimal",
+                "--no-modify-path",
+            ],
+            check=True,
+        )
+    if not installed_rustc().exists():
+        raise SystemExit(f"rustup did not install {installed_rustc()}")
+
+
+def _provision_ffmpeg(cache: Path | None, download: bool, force: bool) -> None:
+    provider_ready = (FFMPEG_DIR / "include").is_dir() and (FFMPEG_DIR / "lib").is_dir()
+    if provider_ready and not force:
+        print(f"ffmpeg provider already present: {FFMPEG_DIR}")
+        return
+    if not FFMPEG_ARCHIVE.exists() and cache is not None:
+        cached_archive = cache / FFMPEG_ARCHIVE_NAME
+        if cached_archive.is_file():
+            FFMPEG_ARCHIVE.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cached_archive, FFMPEG_ARCHIVE)
+            print(f"copied {cached_archive} -> {FFMPEG_ARCHIVE}")
+    if not FFMPEG_ARCHIVE.exists():
+        if not download:
+            raise SystemExit(
+                f"{FFMPEG_ARCHIVE} is missing. Pass --from <cache-dir> or --download."
+            )
+        _download(FFMPEG_URL, FFMPEG_ARCHIVE)
+    _verify(FFMPEG_ARCHIVE, FFMPEG_SHA256, FFMPEG_ARCHIVE_NAME)
+    FFMPEG_DIR.parent.mkdir(parents=True, exist_ok=True)
+    if FFMPEG_DIR.exists():
+        shutil.rmtree(FFMPEG_DIR)
+    with zipfile.ZipFile(FFMPEG_ARCHIVE) as archive:
+        archive.extractall(FFMPEG_DIR.parent)
+    if not (FFMPEG_DIR / "include").is_dir():
+        raise SystemExit(f"unexpected FFmpeg archive layout, missing {FFMPEG_DIR}")
+    print(f"installed ffmpeg provider into {FFMPEG_DIR}")
+
+
+def _provision_libclang(cache: Path | None, download: bool, force: bool) -> None:
+    if LIBCLANG_DLL.is_file() and not force:
+        print(f"libclang already present: {LIBCLANG_DLL}")
+        return
+    LIBCLANG_DIR.mkdir(parents=True, exist_ok=True)
+    cached = cache / "pylibs" / "clang" / "native" / "libclang.dll" if cache else None
+    if cached is not None and cached.is_file():
+        shutil.copy2(cached, LIBCLANG_DLL)
+    elif download:
+        with tempfile.TemporaryDirectory(prefix="movix-libclang-") as tmp:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "download",
+                    LIBCLANG_PACKAGE,
+                    "--only-binary=:all:",
+                    "--no-deps",
+                    "-d",
+                    tmp,
+                ],
+                check=True,
+            )
+            wheels = list(Path(tmp).glob("libclang-*.whl"))
+            if not wheels:
+                raise SystemExit("pip download produced no libclang wheel")
+            with zipfile.ZipFile(wheels[0]) as archive:
+                member = "clang/native/libclang.dll"
+                with archive.open(member) as source, LIBCLANG_DLL.open("wb") as target:
+                    shutil.copyfileobj(source, target)
+    else:
+        raise SystemExit(
+            "libclang is missing and no usable cache was provided. Pass "
+            "--from <cache-dir> or --download."
+        )
+    _verify(LIBCLANG_DLL, LIBCLANG_DLL_SHA256, "libclang.dll")
+    print(f"installed libclang into {LIBCLANG_DLL}")
+
+
+def _print_environment(style: str) -> None:
+    for key, value in environment().items():
+        if style == "bash":
+            print(f'export {key}="{value}"')
+        else:
+            print(f'set "{key}={value}"')
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--from",
+        dest="cache",
+        type=Path,
+        default=None,
+        help="read-only cache directory containing rustup/, cargo/, ffmpeg-n8.1.zip and pylibs/clang",
+    )
+    parser.add_argument(
+        "--download",
+        action="store_true",
+        help="fetch pinned artifacts from their canonical URLs when no cache is available",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="reinstall resources even when they already exist",
+    )
+    parser.add_argument(
+        "--print-env",
+        choices=("none", "bash", "cmd"),
+        default="none",
+        help="print process-level environment variables for a build shell",
+    )
+    args = parser.parse_args(argv)
+
+    NATIVE_DEPS.mkdir(parents=True, exist_ok=True)
+    CARGO_TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    _provision_rust(args.cache, args.download, args.force)
+    _provision_ffmpeg(args.cache, args.download, args.force)
+    _provision_libclang(args.cache, args.download, args.force)
+    if args.print_env != "none":
+        _print_environment(args.print_env)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -48,7 +48,12 @@ contract and by unit tests of the callback, not a directly measured result.
 `close()` therefore keeps its timeout-detach path and does not guarantee
 reclamation within the join bound for every blocking case.
 
-## Provider provenance (Windows, verified 2026-09-23)
+## Provider provenance (Windows, verified 2026-09-24)
+
+The pinned versions, download sources and SHA-256 hashes below are owned by
+[`native/env_manifest.json`](env_manifest.json); the table mirrors it for
+readers.  `tools/native/prepare_native_env.py` provisions the resources and
+verifies every hash, and `tools/native/check_native_env.py` re-verifies them.
 
 | Item | Value |
 | --- | --- |
@@ -56,8 +61,9 @@ reclamation within the join bound for every blocking case.
 | SHA-256 | `92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97` |
 | FFmpeg | 8.1 (LGPL, shared; headers + MSVC import libraries + runtime DLLs) |
 | libavcodec / libavutil / libavformat | 62.28.103 / 60.26.103 / 62.12.103 |
+| `libclang` (bindgen) | PyPI `libclang` 18.1.1; `libclang.dll` SHA-256 `b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d` |
+| Rust toolchain | stable-x86_64-pc-windows-msvc, `rustc`/`cargo` 1.98.1 |
 | PyAV coexistence | PyAV 17.1.0 bundles FFmpeg 8.0 (libavcodec 62.28.101, libavutil 60.26.101); same major ABI, distinct hashed DLL names |
-| Rust toolchain | stable-x86_64-pc-windows-msvc 1.98.1 |
 | Crates | `ffmpeg-next` 8.1.0, `ffmpeg-sys-next` 8.1.0, `pyo3` 0.29.2 (`abi3-py311`) |
 
 The provider is LGPL without GPL/nonfree components.  Windows finds the
@@ -65,29 +71,44 @@ runtime DLLs either next to the extension (bundled by the build tool) or via
 `MOVIX_FFMPEG_DLL_DIR`, which `movix.media._native` adds with
 `os.add_dll_directory` before importing the module.
 
-## Building
+## Reproducible build environment
 
 The build needs an FFmpeg shared development provider, `libclang` for
-`ffmpeg-sys-next`'s bindgen step, and an active MSVC toolchain on Windows.
+`ffmpeg-sys-next`'s bindgen step, and an MSVC toolchain.  Downloaded tools and
+providers live under the git-ignored `.native-deps/`; the Rust toolchain lives
+in the standard per-user `rustup` locations.  No downloaded tool or provider is
+shipped in a user install.
 
 ```powershell
-# from a shell where vcvars64.bat has run
-$env:MOVIX_FFMPEG_DIR = "C:\ffmpeg-n8.1-latest-win64-lgpl-shared-8.1"
-$env:LIBCLANG_PATH = "C:\llvm\bin"
+# One-time provisioning.  Copy from an existing read-only cache (preferred,
+# no network) or fetch the pinned artifacts with --download.
+python tools/native/prepare_native_env.py --from <cache-dir>
+
+# Re-verify the prepared environment (exits non-zero on any gap).
+python tools/native/check_native_env.py
+
+# Build and install the extension, bundling the provider runtime DLLs.
 python tools/native/build_native.py --release --bundle-dlls
+
+# Rust unit tests (activates vcvars64 and the prepared environment).
+python tools/native/run_cargo.py test --manifest-path native/movix_native/Cargo.toml
 ```
+
+`prepare_native_env.py` copies a valid `rustup`/`cargo` install into
+`%USERPROFILE%\.rustup` and `%USERPROFILE%\.cargo`, the FFmpeg provider into
+`.native-deps/ffmpeg/`, and `libclang.dll` into `.native-deps/llvm/bin`.  The
+three tools apply their environment per process (never mutating the machine
+environment); pass `--print-env bash|cmd` to ``prepare_native_env.py`` to emit
+the variables for an interactive shell.
 
 `tools/native/build_native.py` copies the compiled cdylib to
 `src/movix/_native.pyd` (Windows) and optionally bundles the provider runtime
 DLLs next to it.  Both are build artifacts and are git-ignored.  The wrapper
-bridges `MOVIX_FFMPEG_DIR` to the crate build script's `FFMPEG_DIR` so one
-configured value drives both the build and the DLL bundling step.
-
-Rust unit tests:
-
-```powershell
-cargo test --manifest-path native/movix_native/Cargo.toml
-```
+defaults `MOVIX_FFMPEG_DIR`/`LIBCLANG_PATH` to the prepared `.native-deps`
+locations and bridges `MOVIX_FFMPEG_DIR` to the crate build script's
+`FFMPEG_DIR` so one configured value drives both the build and the DLL bundling
+step.  It builds into the git-ignored `.native-deps/target` via
+`CARGO_TARGET_DIR` to keep the working tree clean.
 
 The `extension-module` feature is enabled only for the production cdylib; the
 test build links the interpreter so `cargo test` can run.

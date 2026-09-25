@@ -1641,16 +1641,20 @@ def test_generation_change_clears_lookahead_and_cancels_prefetch() -> None:
 def test_execution_window_is_bounded_and_recompiles_across_playback() -> None:
     """The Preview playhead consumes a short window, never a growing one."""
 
-    from movix.app.av_preview import _PREVIEW_WINDOW_HORIZON
+    from movix.app.av_preview import _PREVIEW_PREWARM_LEAD, _PREVIEW_WINDOW_HORIZON
 
     harness = _single_video_clip_harness(duration=Time.seconds(5))
     coordinator = harness.coordinator
+    horizon = max(
+        _PREVIEW_WINDOW_HORIZON,
+        _PREVIEW_PREWARM_LEAD + coordinator.edit_rate.frame_duration,
+    )
     coordinator.play()
     coordinator.accept_video_frame(harness.video_decoder.complete_next())
 
     first = coordinator._program_projection.window
     assert first.range is not None
-    assert first.range.duration <= _PREVIEW_WINDOW_HORIZON
+    assert first.range.duration <= horizon
 
     harness.clock.advance(Time.seconds(2))
     coordinator.pump()
@@ -1658,7 +1662,7 @@ def test_execution_window_is_bounded_and_recompiles_across_playback() -> None:
     second = coordinator._program_projection.window
     assert second.range is not None
     assert second.range.start > first.range.start
-    assert second.range.duration <= _PREVIEW_WINDOW_HORIZON
+    assert second.range.duration <= horizon
     assert second.range.end <= coordinator.duration
     request = coordinator.state.video_request
     assert request is not None
@@ -1990,7 +1994,9 @@ def test_forward_query_extends_only_the_right_edge(
     window = coordinator._program_projection.window
     assert window.range is not None
     left = max(Time.zero(), playhead - frame)
-    horizon = max(Time(1, 1), reserve + frame)
+    from movix.app.av_preview import _PREVIEW_PREWARM_LEAD
+
+    horizon = max(Time(1, 1), reserve + frame, _PREVIEW_PREWARM_LEAD + frame)
     assert window.range.start <= left
     assert window.range.contains(playhead)
     assert window.range.contains(far_cursor)
@@ -2008,7 +2014,9 @@ def test_window_capacity_stays_within_the_bounded_horizon(
     coordinator = harness.coordinator
     frame = coordinator.edit_rate.frame_duration
     reserve = max(coordinator.tuning.high_watermark, frame)
-    horizon = max(Time(1, 1), reserve + frame)
+    from movix.app.av_preview import _PREVIEW_PREWARM_LEAD
+
+    horizon = max(Time(1, 1), reserve + frame, _PREVIEW_PREWARM_LEAD + frame)
 
     for index in range(0, 120, 5):
         playhead = Time.frames(index, coordinator.edit_rate)
@@ -2051,6 +2059,7 @@ def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
 
     recorded_requests: list[tuple[Any, Any]] = []
     recorded_prefetches: list[tuple[Any, Any]] = []
+    recorded_prewarms: list[tuple[Any, Any]] = []
 
     class RecordingVideoDecoder:
         def request(self, request: Any, *, window_sample: Any = None) -> None:
@@ -2058,6 +2067,9 @@ def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
 
         def prefetch(self, request: Any, *, window_sample: Any = None) -> None:
             recorded_prefetches.append((request, window_sample))
+
+        def prewarm(self, request: Any, *, window_sample: Any = None) -> None:
+            recorded_prewarms.append((request, window_sample))
 
         def cancel(self, *, generation: int) -> None:
             pass
@@ -2082,3 +2094,103 @@ def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
     assert isinstance(pre_sample, ProgramExecutionWindowVideoSample)
     assert pre_sample.program_time == harness.coordinator.edit_rate.frame_duration
     assert pre_sample.video.clip_id == pre_req.clip_id
+
+
+def _two_source_video_project(*, second_at: Time = Time.seconds(1)):
+    from tests.program._evaluation_support import (
+        add_asset,
+        add_track,
+        insert_video,
+        make_project,
+        video_binding,
+    )
+
+    binding = video_binding(0, 0)
+    project = make_project()
+    add_asset(project, asset_id="a", video_id="v-a", video_binding=binding)
+    add_asset(project, asset_id="b", video_id="v-b", video_binding=binding)
+    add_track(project, "v1", TrackKind.MEDIA)
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="a",
+        stream_id="v-a",
+        clip_id="clip-a",
+        at=Time.zero(),
+        duration=Time.seconds(1),
+    )
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="b",
+        stream_id="v-b",
+        clip_id="clip-b",
+        at=second_at,
+        duration=Time.seconds(1),
+    )
+    return project
+
+
+def test_cross_source_cut_prewarm_targets_the_next_clip_while_playing() -> None:
+    project = _two_source_video_project()
+    harness = _harness(project, project.timeline.id)
+    coordinator = harness.coordinator
+
+    # Paused: no speculative work at all.
+    assert harness.video_decoder.pending_prewarm is None
+
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+    harness.clock.advance(Time(1, 5))
+    state = coordinator.pump()
+
+    assert state.playback_status is PlaybackStatus.PLAYING
+    prewarm = harness.video_decoder.pending_prewarm
+    assert prewarm is not None
+    assert prewarm.clip_id == "clip-b"
+    assert prewarm.timeline_time == Time.seconds(1)
+    assert prewarm.generation == coordinator._generation
+
+
+def test_cut_prewarm_is_cleared_on_seek_and_generation_change() -> None:
+    from movix.app.playback_fakes import FakeVideoDecoder
+
+    project = _two_source_video_project()
+    harness = _harness(project, project.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+    harness.clock.advance(Time(1, 5))
+    coordinator.pump()
+    assert harness.video_decoder.pending_prewarm is not None
+
+    previous_generation = coordinator._generation
+    previous_prewarm = harness.video_decoder.pending_prewarm
+    coordinator.seek(Time.zero())
+
+    assert coordinator._generation != previous_generation
+    assert previous_prewarm in harness.video_decoder.cancelled_requests
+    current = harness.video_decoder.pending_prewarm
+    if current is not None:
+        assert current.generation == coordinator._generation
+    assert isinstance(harness.video_decoder, FakeVideoDecoder)
+
+
+def test_cut_prewarm_is_cleared_when_the_playhead_reaches_the_next_clip() -> None:
+    project = _two_source_video_project()
+    harness = _harness(project, project.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+    harness.clock.advance(Time(1, 5))
+    coordinator.pump()
+    assert harness.video_decoder.pending_prewarm is not None
+
+    # Cross the cut: the authoritative demand becomes clip-b and the prewarm
+    # has no further target in the bounded window.
+    harness.clock.advance(Time(1, 1))
+    coordinator.pump()
+
+    request = harness.video_decoder.pending_request
+    assert request is not None and request.clip_id == "clip-b"
+    assert harness.video_decoder.pending_prewarm is None

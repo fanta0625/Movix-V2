@@ -17,6 +17,9 @@ dist/
 
 save/
 
+# Downloaded native build dependencies (FFmpeg dev provider, libclang, target).
+/.native-deps/
+
 # Native Program Preview build artifacts (built by tools/native/build_native.py).
 /src/movix/_native*.pyd
 /src/movix/_native*.so

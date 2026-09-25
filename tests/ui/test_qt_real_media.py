@@ -56,6 +56,11 @@ def _target(name: str) -> LocalSemanticMediaTarget:
     return LocalSemanticMediaTarget(_HOST_FLAVOR, normalized)
 
 
+def _target_path(path: Path) -> LocalSemanticMediaTarget:
+    normalized = str(path.resolve()).replace("\\", "/")
+    return LocalSemanticMediaTarget(_HOST_FLAVOR, normalized)
+
+
 _DEFAULT_BINDING = object()
 
 
@@ -70,8 +75,9 @@ def _request(
     display_transform: VideoDisplayTransform | None = None,
     source_revision: int = 1,
     window_sample: Any = None,
+    media_path: Path | None = None,
 ) -> PreviewRequest:
-    target = _target(name)
+    target = _target_path(media_path) if media_path is not None else _target(name)
     resolved_binding = (
         ContainerStreamBinding(
             stream_index,
@@ -1160,3 +1166,353 @@ def test_duplicate_request_validation_precedes_deduplication(
         assert adapter.retained_prefetch_frames == 0
     finally:
         adapter.close()
+
+
+def _prewarm(adapter: Any, request: Any) -> None:
+    """Best-effort cut prewarm through the port with the exact window sample."""
+
+    adapter.prewarm(request, window_sample=request.window_sample)
+
+
+def test_cross_source_prewarm_opens_the_next_session_without_delivering(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        assert adapter.sessions_opened == 1
+
+        # Prewarm the next physical source at its cut point.
+        _prewarm(
+            adapter,
+            _request(
+                "video_only.mp4",
+                1,
+                sample_time=Time.seconds(Fraction(0, 25)),
+            ),
+        )
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames >= 1,
+        ), recorder.errors
+
+        # The prewarm decoded the next source but never delivered it to the
+        # panel and never opened a second worker.
+        assert len(recorder.frames) == 1
+        assert adapter.sessions_opened == 2
+        assert not recorder.errors
+    finally:
+        adapter.close()
+    assert not recorder.errors
+
+
+def test_cross_source_prewarm_is_promoted_by_the_matching_authoritative_request(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    cut = Time.seconds(Fraction(4, 25))
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+
+        next_source = _request("video_only.mp4", 1, sample_time=cut)
+        _prewarm(adapter, next_source)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames >= 1,
+        ), recorder.errors
+        sessions_after_prewarm = adapter.sessions_opened
+        assert sessions_after_prewarm == 2
+
+        # The exact authoritative demand consumes the prewarmed frame without
+        # opening another session or re-decoding the source.
+        _submit(adapter, next_source)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+    finally:
+        adapter.close()
+
+    assert not recorder.errors
+    assert adapter.sessions_opened == sessions_after_prewarm
+    assert recorder.frames[1].media_path == (
+        MEDIA_ROOT / "video_only.mp4"
+    ).resolve()
+
+
+def test_clearing_the_prewarm_drops_the_retained_speculative_frame(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        _prewarm(adapter, _request("video_only.mp4", 1))
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames >= 1,
+        ), recorder.errors
+
+        adapter.prewarm(None, window_sample=None)
+
+        assert adapter.retained_prefetch_frames == 0
+        assert len(recorder.frames) == 1
+        assert not recorder.errors
+    finally:
+        adapter.close()
+
+
+def test_failed_prewarm_does_not_surface_as_an_authoritative_error(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+
+        # A missing next source fails only the speculation.
+        _prewarm(adapter, _request("movix_missing_media.mp4", 1))
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.sessions_opened >= 2,
+            timeout_ms=2_000,
+        ) or True
+        qt_application.processEvents()
+
+        assert not recorder.errors
+        assert len(recorder.frames) == 1
+
+        # The authoritative path still reports a real media failure.
+        _submit(adapter, _request("movix_missing_media.mp4", 2))
+        assert _wait_for(qt_application, lambda: len(recorder.errors) == 1)
+    finally:
+        adapter.close()
+
+    assert recorder.errors[0].code in {
+        "media_open_failed",
+        "media_file_missing",
+        "media_not_file",
+    }
+
+
+def _write_long_gop(
+    path: Path,
+    *,
+    frames: int = 3000,
+    gop_size: int = 3000,
+) -> None:
+    """Encode a single-keyframe MP4 so a far seek needs a long forward scan.
+
+    ``libx264`` with a large ``keyint``/``min-keyint`` and ``scenecut=0``
+    places only one keyframe, so decoding a far frame scans the whole GOP.
+    """
+
+    import av
+
+    width, height = 320, 180
+    with av.open(str(path), mode="w") as container:
+        stream = container.add_stream("libx264", rate=25)
+        stream.width = width
+        stream.height = height
+        stream.pix_fmt = "yuv420p"
+        stream.codec_context.gop_size = gop_size
+        stream.options = {
+            "preset": "veryfast",
+            "crf": "28",
+            "keyint": str(gop_size),
+            "min-keyint": str(gop_size),
+            "scenecut": "0",
+        }
+        for index in range(frames):
+            frame = av.VideoFrame(width, height, "yuv420p")
+            frame.pts = index
+            frame.time_base = Fraction(1, 25)
+            value = 32 + (index * 3) % 180
+            for plane in frame.planes:
+                plane.update(bytes((value,)) * plane.buffer_size)
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+
+
+def test_in_flight_prewarm_yields_to_an_authoritative_frame(
+    qt_application: Any,
+    tmp_path: Path,
+) -> None:
+    """A long in-flight prewarm must not block the next authoritative frame.
+
+    The cut target is preserved (the prewarm is requeued and later completes),
+    but the authoritative frame is decoded first instead of waiting for the
+    prewarm's full scan.
+    """
+
+    long_gop = tmp_path / "long_gop.mp4"
+    _write_long_gop(long_gop)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    far = Time.seconds(Fraction(2999, 25))
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+
+        _prewarm(
+            adapter,
+            _request("long_gop.mp4", 1, sample_time=far, media_path=long_gop),
+        )
+        # Wait until the prewarm session is open, i.e. the scan is in flight.
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.sessions_opened >= 2,
+            timeout_ms=5_000,
+        )
+
+        # A newer authoritative frame arrives while the prewarm is scanning.
+        _submit(
+            adapter,
+            _request("preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))),
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+
+        assert adapter.yielded_speculatives >= 1
+        # The cut target is preserved: the requeued prewarm still completes.
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames >= 1,
+            timeout_ms=15_000,
+        ), recorder.errors
+        assert not recorder.errors
+    finally:
+        adapter.close()
+
+    assert not recorder.errors
+    assert recorder.frames[1].media_path == (
+        MEDIA_ROOT / "preview_25fps.mp4"
+    ).resolve()
+
+
+def test_prewarm_clear_during_in_flight_never_retains_or_promotes(
+    qt_application: Any,
+    tmp_path: Path,
+) -> None:
+    """Clearing while the prewarm scans must not retain or promote its result."""
+
+    long_gop = tmp_path / "long_gop_clear.mp4"
+    _write_long_gop(long_gop)
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    far = Time.seconds(Fraction(2999, 25))
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+
+        _prewarm(
+            adapter,
+            _request("long_gop.mp4", 1, sample_time=far, media_path=long_gop),
+        )
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.sessions_opened >= 2,
+            timeout_ms=5_000,
+        )
+        adapter.prewarm(None, window_sample=None)
+
+        # Clearing supersedes the in-flight scan: nothing is retained.
+        assert adapter.retained_prefetch_frames == 0
+        assert not recorder.errors
+        # An exact authoritative demand for the cleared target must not promote.
+        _submit(
+            adapter,
+            _request("long_gop.mp4", 1, sample_time=far, media_path=long_gop),
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert adapter.promoted_prewarms == 0
+    finally:
+        adapter.close()
+    assert not recorder.errors
+
+
+def test_matching_prewarm_promotes_after_submit_then_clear(
+    qt_application: Any,
+) -> None:
+    """Production order: submit the matching authoritative, then clear the target.
+
+    The completed speculative frame becomes owned by the pending authoritative
+    demand, so clearing the old cut target must not discard it before the
+    worker promotes it.
+    """
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    v2 = _request("video_only.mp4", 1, sample_time=Time.seconds(Fraction(3, 25)))
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+
+        _prewarm(adapter, v2)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames >= 1,
+        ), recorder.errors
+        sessions_after_prewarm = adapter.sessions_opened
+
+        _submit(adapter, v2)
+        adapter.prewarm(None, window_sample=None)
+
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert adapter.promoted_prewarms == 1
+        assert adapter.sessions_opened == sessions_after_prewarm
+    finally:
+        adapter.close()
+
+    assert not recorder.errors
+    assert recorder.frames[1].media_path == (
+        MEDIA_ROOT / "video_only.mp4"
+    ).resolve()
+
+
+def test_prewarm_slot_is_not_promoted_by_a_different_identity(
+    qt_application: Any,
+) -> None:
+    """A->B->A: only the exact matching authoritative may consume the slot."""
+
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    v2 = _request("video_only.mp4", 1, sample_time=Time.seconds(Fraction(3, 25)))
+    try:
+        _submit(adapter, _request("preview_25fps.mp4", 1))
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 1)
+        _prewarm(adapter, v2)
+        assert _wait_for(
+            qt_application,
+            lambda: adapter.retained_prefetch_frames >= 1,
+        ), recorder.errors
+
+        # A different identity (the old source) must not consume the V2 slot.
+        _submit(
+            adapter,
+            _request("preview_25fps.mp4", 1, sample_time=Time.seconds(Fraction(1, 25))),
+        )
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
+        assert adapter.promoted_prewarms == 0
+
+        # The matching identity then promotes the retained slot.
+        _submit(adapter, v2)
+        assert _wait_for(qt_application, lambda: len(recorder.frames) == 3)
+        assert adapter.promoted_prewarms == 1
+    finally:
+        adapter.close()
+    assert not recorder.errors

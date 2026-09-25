@@ -419,6 +419,15 @@ class VideoDecoderPort(Protocol):
         window_sample: ProgramExecutionWindowVideoSample,
     ) -> None: ...
 
+    def prewarm(
+        self,
+        request: PreviewRequest | None,
+        *,
+        window_sample: ProgramExecutionWindowVideoSample | None,
+    ) -> None:
+        """Set (or clear with ``None``) the cross-source cut prewarm target."""
+        ...
+
     def cancel(self, *, generation: int) -> None: ...
 
     def close(self) -> None: ...
