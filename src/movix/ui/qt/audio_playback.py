@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from threading import Event
+from pathlib import Path
+from threading import Condition
 from typing import Callable
 
 try:
-    from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal, Slot
+    from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
     from PySide6.QtMultimedia import (
         QAudioDevice,
         QAudioFormat,
@@ -32,7 +33,7 @@ from movix.app import (
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
 )
-from movix.core import Time
+from movix.core import ContainerStreamBinding, StreamKind, Time, TimeRange
 from movix.media import (
     AudioDecodeCancelled,
     AudioMixContribution,
@@ -43,6 +44,7 @@ from movix.media import (
     audio_sample_index_at_or_after,
     decode_and_mix_audio,
 )
+from movix.media._native import load_native_module
 
 from .real_media import _MediaDecodeError, local_media_path_from_target
 
@@ -105,72 +107,329 @@ def select_qt_audio_output_format(
     )
 
 
-class _DecodeSignals(QObject):
-    decoded = Signal(object)
-    error = Signal(object)
-    finished = Signal(object)
+_AUDIO_CLOSE_TIMEOUT_MS = 5_000
+
+# A worker that does not stop within the bounded join is detached here so the
+# Qt runtime never destroys a running QThread.  It removes itself once it
+# finally returns; this is recovery bookkeeping, not a second scheduling route.
+_DETACHED_AUDIO_THREADS: set[QThread] = set()
 
 
-class _AudioDecodeTask(QRunnable):
+class _AudioDecodeSignals(QObject):
+    pcm_buffered = Signal(object)
+    error_ready = Signal(object)
+    worker_finished = Signal(object)
+
+
+@dataclass(frozen=True, slots=True)
+class _QueuedAudioDelivery:
+    """One worker result queued for the UI with its scheduling identity.
+
+    The scheduling serial travels with the payload so the bridge can
+    re-verify it with the native executor at the true delivery boundary,
+    after the owning worker already called ``finish``.  Without it a queued
+    PCM/error/finished result whose request was cancelled or superseded
+    while it waited on the Qt event loop would still be forwarded.
+    """
+
+    serial: int
+    local_failure: bool
+    payload: object
+
+
+class _PreviewAudioDecodeThread(QThread):
+    """Thin bridge that executes the work the native scheduler selected.
+
+    ``NativeAudioExecutor`` owns the bounded Preview audio work queue, the
+    latest-wins authoritative task, generation cancellation and result
+    acceptance.  This thread only waits for one work item, runs the shared
+    Preview/Export DSP (``decode_and_mix_audio``) on it, and forwards the
+    result the executor accepted.  It has no queue, no latest-wins rule and no
+    acceptance decision of its own, so it is not a second scheduler.
+    """
+
     def __init__(
         self,
-        request: AudioDecodeRequest,
-        mix_request: AudioMixRequest,
+        signals: _AudioDecodeSignals,
+        block_target: Time,
+        parent: QObject | None = None,
     ) -> None:
-        super().__init__()
-        self.setAutoDelete(False)
-        self.request = request
-        self.mix_request = mix_request
-        self.cancelled = Event()
-        self.signals = _DecodeSignals()
+        super().__init__(parent)
+        self._signals = signals
+        self._block_target = block_target
+        self._condition = Condition()
+        self._executor = None
+        self._module = None
+        self._executor_error: Exception | None = None
+        self._closed = False
+        # Request-serial bookkeeping for the delivery boundary.  The native
+        # executor owns scheduling and valid-task identity; these fields only
+        # let the bridge reject a queued delivery whose request was cancelled,
+        # replaced or closed before the UI consumed it, and give a typed
+        # pre-native failure (encode/init) a cancellation/replacement/close
+        # meaning without inventing a second work queue.
+        self._latest_serial = 0
+        self._latest_generation: int | None = None
+        self._cancelled_serial: int | None = None
 
-    @Slot()
+    @property
+    def retained_tasks(self) -> int:
+        with self._condition:
+            executor = self._executor
+        if executor is None:
+            return 0
+        return 1 if executor.in_flight else 0
+
+    @property
+    def pending_work(self) -> int:
+        with self._condition:
+            executor = self._executor
+        if executor is None:
+            return 0
+        return int(executor.pending_work)
+
+    def submit(self, request: AudioDecodeRequest, serial: int) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            previous_generation = self._latest_generation
+            self._latest_serial = serial
+            self._latest_generation = request.generation
+            self._cancelled_serial = None
+        try:
+            demand = self._demand(request)
+            executor = self._ensure_executor()
+        except Exception as error:
+            # The request never became a native work item, so no Rust task
+            # identity exists for it.  Revoke any older native work (the
+            # executor's current generation is the previously submitted one)
+            # and deliver the typed failure through the bridge's own
+            # request-serial boundary.
+            with self._condition:
+                executor = self._executor
+            if executor is not None and previous_generation is not None:
+                executor.cancel(previous_generation)
+            self._defer_failure(request, serial, error)
+            return
+        executor.submit(demand, serial)
+
+    def cancel(self, generation: int) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            if self._latest_generation == generation:
+                self._cancelled_serial = self._latest_serial
+            executor = self._executor
+        if executor is not None:
+            executor.cancel(generation)
+
+    def is_request_current(self, serial: int) -> bool:
+        """Whether a request that never reached the executor is still live.
+
+        Used for the typed encode/init failure path, where no native task
+        identity exists and the bridge's own request serial is the only
+        acceptance authority.
+        """
+        with self._condition:
+            return (
+                not self._closed
+                and serial == self._latest_serial
+                and serial != self._cancelled_serial
+            )
+
+    def is_delivery_accepted(self, serial: int) -> bool:
+        """Re-verify a native result with the scheduling owner at delivery.
+
+        ``NativeAudioExecutor`` owns the valid task identity; this asks it
+        again at the boundary where the UI actually consumes the queued
+        result.  The bridge serial is checked first so a delivery whose
+        request was cancelled or replaced (including by a later request that
+        failed to encode) can never be accepted merely because the native
+        executor had not yet observed it.
+        """
+        with self._condition:
+            if self._closed or serial != self._latest_serial:
+                return False
+            if serial == self._cancelled_serial:
+                return False
+            executor = self._executor
+        if executor is None:
+            return False
+        return bool(executor.is_current(serial))
+
+    def request_close(self) -> None:
+        with self._condition:
+            self._closed = True
+            executor = self._executor
+        if executor is not None:
+            executor.close()
+
     def run(self) -> None:
         try:
+            executor = self._ensure_executor()
+        except Exception:
+            return
+        while True:
+            work = executor.acquire_work()
+            if work is None:
+                break
+            self._execute(executor, work)
+
+    def _execute(self, executor, work) -> None:
+        demand = work.demand
+        serial = work.serial
+        try:
+            mix_request = _mix_request_from_demand(demand)
             mixed = decode_and_mix_audio(
-                self.mix_request,
-                cancelled=self.cancelled.is_set,
+                mix_request,
+                cancelled=lambda: not executor.is_current(serial),
             )
         except AudioDecodeCancelled:
-            pass
+            executor.finish(serial)
+            return
         except MediaError as error:
-            self.signals.error.emit(_playback_media_error(self.request, error))
+            if executor.finish(serial):
+                self._signals.error_ready.emit(
+                    _QueuedAudioDelivery(
+                        serial,
+                        False,
+                        _playback_media_error(
+                            demand.generation,
+                            demand.device_epoch,
+                            error,
+                        ),
+                    )
+                )
+                self._emit_finished(demand, serial)
+            return
         except Exception as error:
-            self.signals.error.emit(
-                PlaybackError(
-                    generation=self.request.generation,
-                    device_epoch=self.request.device_epoch,
-                    kind=PlaybackErrorKind.MEDIA,
-                    code="media_decode_failed",
-                    message=f"Unexpected audio worker failure: {error}",
+            if executor.finish(serial):
+                self._signals.error_ready.emit(
+                    _QueuedAudioDelivery(
+                        serial,
+                        False,
+                        PlaybackError(
+                            generation=demand.generation,
+                            device_epoch=demand.device_epoch,
+                            kind=PlaybackErrorKind.MEDIA,
+                            code="media_decode_failed",
+                            message=f"Unexpected audio worker failure: {error}",
+                        ),
+                    )
                 )
+                self._emit_finished(demand, serial)
+            return
+        if not executor.finish(serial):
+            return
+        blocks = tuple(
+            PCMBlock(
+                generation=demand.generation,
+                device_epoch=demand.device_epoch,
+                output_start_frame=block.output_start_frame,
+                output_end_frame=block.output_end_frame,
+                payload=block.payload,
             )
-        else:
-            blocks = tuple(
-                PCMBlock(
-                    generation=self.request.generation,
-                    device_epoch=self.request.device_epoch,
-                    output_start_frame=block.output_start_frame,
-                    output_end_frame=block.output_end_frame,
-                    payload=block.payload,
-                )
-                for block in mixed.blocks
-            )
-            self.signals.decoded.emit(
+            for block in mixed.blocks
+        )
+        self._signals.pcm_buffered.emit(
+            _QueuedAudioDelivery(
+                serial,
+                False,
                 PCMBuffered(
-                    generation=self.request.generation,
-                    device_epoch=self.request.device_epoch,
-                    request_id=self.request.request_id,
-                    timeline_range=self.request.timeline_range,
+                    generation=demand.generation,
+                    device_epoch=demand.device_epoch,
+                    request_id=demand.request_id,
+                    timeline_range=mixed.timeline_range,
                     blocks=blocks,
+                ),
+            )
+        )
+        self._emit_finished(demand, serial)
+
+    def _emit_finished(self, demand, serial: int) -> None:
+        self._signals.worker_finished.emit(
+            _QueuedAudioDelivery(
+                serial,
+                False,
+                PlaybackWorkerFinished(
+                    generation=demand.generation,
+                    device_epoch=demand.device_epoch,
+                    kind=PlaybackWorkerKind.AUDIO,
+                ),
+            )
+        )
+
+    def _demand(self, request: AudioDecodeRequest) -> object:
+        module = self._module
+        if module is None:
+            module = load_native_module()
+            self._module = module
+        return _encode_native_audio_demand(module, request, self._block_target)
+
+    def _ensure_executor(self):
+        with self._condition:
+            if self._executor is not None:
+                return self._executor
+            if self._executor_error is not None:
+                raise self._executor_error
+            try:
+                self._executor = load_native_module().NativeAudioExecutor()
+            except Exception as error:
+                self._executor_error = error
+                raise
+            if self._closed:
+                # `request_close` ran before the executor existed; close it now
+                # so a worker that starts later never waits forever.
+                self._executor.close()
+            return self._executor
+
+    def _defer_failure(
+        self,
+        request: AudioDecodeRequest,
+        serial: int,
+        error: Exception,
+    ) -> None:
+        code = getattr(error, "code", "media_decode_failed")
+        message = getattr(error, "message", str(error))
+
+        def deliver() -> None:
+            if not self.is_request_current(serial):
+                return
+            self._signals.error_ready.emit(
+                _QueuedAudioDelivery(
+                    serial,
+                    True,
+                    PlaybackError(
+                        generation=request.generation,
+                        device_epoch=request.device_epoch,
+                        kind=PlaybackErrorKind.MEDIA,
+                        code=code,
+                        message=message,
+                    ),
                 )
             )
-        finally:
-            self.signals.finished.emit(self)
+            self._signals.worker_finished.emit(
+                _QueuedAudioDelivery(
+                    serial,
+                    True,
+                    PlaybackWorkerFinished(
+                        generation=request.generation,
+                        device_epoch=request.device_epoch,
+                        kind=PlaybackWorkerKind.AUDIO,
+                    ),
+                )
+            )
+
+        QTimer.singleShot(0, deliver)
 
 
 class PyAVAudioDecoderAdapter(QObject):
-    """One-worker Qt adapter implementing the app AudioDecoderPort."""
+    """Bridge from ``AudioDecoderPort`` to the native audio scheduler.
+
+    The class name is historical: the shared DSP it executes is still PyAV
+    based, but the Preview work queue, latest-wins selection, cancellation and
+    result acceptance now live in ``movix._native.NativeAudioExecutor``.
+    """
 
     pcm_buffered = Signal(object)
     error_ready = Signal(object)
@@ -186,127 +445,96 @@ class PyAVAudioDecoderAdapter(QObject):
         if not isinstance(block_target, Time) or block_target <= Time.zero():
             raise ValueError("block_target must be a positive Time")
         self._block_target = block_target
-        self._latest_identity: tuple[int, int, int] | None = None
-        self._tasks: set[_AudioDecodeTask] = set()
+        self._latest_serial = 0
         self._closed = False
-        self._thread_pool = QThreadPool(self)
-        self._thread_pool.setMaxThreadCount(1)
+        self._signals = _AudioDecodeSignals()
+        self._thread = _PreviewAudioDecodeThread(self._signals, block_target)
+        self._signals.pcm_buffered.connect(self._forward_pcm_buffered)
+        self._signals.error_ready.connect(self._forward_error_ready)
+        self._signals.worker_finished.connect(self._forward_worker_finished)
+        self._thread.start()
 
     @property
     def retained_tasks(self) -> int:
-        return len(self._tasks)
+        return self._thread.retained_tasks
 
     @property
-    def latest_identity(self) -> tuple[int, int, int] | None:
-        return self._latest_identity
+    def pending_work(self) -> int:
+        return self._thread.pending_work
 
     def request(self, request: AudioDecodeRequest) -> None:
         if not isinstance(request, AudioDecodeRequest):
             raise TypeError("request must be an AudioDecodeRequest")
         self._ensure_open()
-        identity = _request_identity(request)
-        if identity == self._latest_identity:
-            return
-        self._cancel_all_tasks()
-        self._latest_identity = identity
-        try:
-            contributions = _mix_contributions(request)
-        except _MediaDecodeError as error:
-            raise PlaybackPortFailure(
-                PlaybackErrorKind.MEDIA,
-                error.code,
-                error.message,
-            ) from error
-        mix_request = AudioMixRequest(
-            timeline_range=request.timeline_range,
-            output_spec=request.output_spec,
-            contributions=contributions,
-            block_target=self._block_target,
-        )
-        task = _AudioDecodeTask(request, mix_request)
-        task.signals.decoded.connect(self._forward_decoded)
-        task.signals.error.connect(self._forward_error)
-        task.signals.finished.connect(self._task_finished)
-        self._tasks.add(task)
-        self._thread_pool.start(task)
+        self._latest_serial += 1
+        self._thread.submit(request, self._latest_serial)
 
     def cancel(self, *, generation: int) -> None:
         if self._closed:
             return
-        for task in tuple(self._tasks):
-            if task.request.generation != generation:
-                continue
-            task.cancelled.set()
-            if self._thread_pool.tryTake(task):
-                self._release_task(task)
-        identity = self._latest_identity
-        if identity is not None and identity[0] == generation:
-            self._latest_identity = None
+        self._thread.cancel(generation)
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
-        self._latest_identity = None
-        self._cancel_all_tasks()
-        self._thread_pool.waitForDone(-1)
-        for task in tuple(self._tasks):
-            self._release_task(task)
-
-    @Slot(object)
-    def _forward_decoded(self, buffered: PCMBuffered) -> None:
-        if self._matches(buffered.generation, buffered.device_epoch, buffered.request_id):
-            self.pcm_buffered.emit(buffered)
-
-    @Slot(object)
-    def _forward_error(self, error: PlaybackError) -> None:
-        identity = self._latest_identity
-        if (
-            not self._closed
-            and identity is not None
-            and error.generation == identity[0]
-            and error.device_epoch == identity[1]
+        for signal, slot in (
+            (self._signals.pcm_buffered, self._forward_pcm_buffered),
+            (self._signals.error_ready, self._forward_error_ready),
+            (self._signals.worker_finished, self._forward_worker_finished),
         ):
-            self.error_ready.emit(error)
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self._thread.request_close()
+        if not self._thread.wait(_AUDIO_CLOSE_TIMEOUT_MS):
+            _retain_detached_thread(self._thread)
 
     @Slot(object)
-    def _task_finished(self, task: _AudioDecodeTask) -> None:
-        if (
-            not task.cancelled.is_set()
-            and self._matches(*_request_identity(task.request))
-        ):
-            self.worker_finished.emit(
-                PlaybackWorkerFinished(
-                    generation=task.request.generation,
-                    device_epoch=task.request.device_epoch,
-                    kind=PlaybackWorkerKind.AUDIO,
-                )
-            )
-        self._release_task(task)
-
-    def _cancel_all_tasks(self) -> None:
-        for task in tuple(self._tasks):
-            task.cancelled.set()
-            if self._thread_pool.tryTake(task):
-                self._release_task(task)
-
-    def _release_task(self, task: _AudioDecodeTask) -> None:
-        if task not in self._tasks:
+    def _forward_pcm_buffered(self, delivery: _QueuedAudioDelivery) -> None:
+        if not self._delivery_is_current(delivery):
             return
-        task.signals.decoded.disconnect(self._forward_decoded)
-        task.signals.error.disconnect(self._forward_error)
-        task.signals.finished.disconnect(self._task_finished)
-        self._tasks.remove(task)
+        self.pcm_buffered.emit(delivery.payload)
 
-    def _matches(self, generation: int, epoch: int, request_id: int) -> bool:
-        return (
-            not self._closed
-            and self._latest_identity == (generation, epoch, request_id)
-        )
+    @Slot(object)
+    def _forward_error_ready(self, delivery: _QueuedAudioDelivery) -> None:
+        if not self._delivery_is_current(delivery):
+            return
+        self.error_ready.emit(delivery.payload)
+
+    @Slot(object)
+    def _forward_worker_finished(
+        self,
+        delivery: _QueuedAudioDelivery,
+    ) -> None:
+        if not self._delivery_is_current(delivery):
+            return
+        self.worker_finished.emit(delivery.payload)
+
+    def _delivery_is_current(self, delivery: _QueuedAudioDelivery) -> bool:
+        """Accept a queued result only while its identity is still valid.
+
+        Native results are re-checked with ``NativeAudioExecutor`` (the
+        scheduling owner); a typed failure that never reached the executor is
+        checked against the bridge's request serial instead.  This runs at
+        the point the UI consumes the result, not when the worker produced
+        it, so a cancel/supersede/close that lands in between is honored.
+        """
+        if self._closed:
+            return False
+        if delivery.local_failure:
+            return self._thread.is_request_current(delivery.serial)
+        return self._thread.is_delivery_accepted(delivery.serial)
 
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("PyAV audio decoder adapter is closed")
+
+
+def _retain_detached_thread(thread: QThread) -> None:
+    _DETACHED_AUDIO_THREADS.add(thread)
+    thread.finished.connect(lambda: _DETACHED_AUDIO_THREADS.discard(thread))
 
 
 class QtAudioDeviceAdapter(QObject):
@@ -603,42 +831,139 @@ class QtAudioDeviceAdapter(QObject):
             raise RuntimeError("Qt audio device adapter is closed")
 
 
-def _mix_contributions(
+def _encode_native_audio_demand(
+    module: object,
     request: AudioDecodeRequest,
-) -> tuple[AudioMixContribution, ...]:
-    return tuple(
-        AudioMixContribution(
-            media_path=local_media_path_from_target(contribution.media_target),
-            source_range=contribution.source_range,
-            binding=contribution.binding,
-            physical_first_presentation_time=(
-                contribution.physical_first_presentation_time
-            ),
-            source_sample_rate=contribution.source_sample_rate,
+    block_target: Time,
+) -> object:
+    """Encode one AudioDecodeRequest as a pure native audio demand value."""
+
+    contributions = []
+    for contribution in request.contributions:
+        binding = contribution.binding
+        if binding is None or binding.kind is not StreamKind.AUDIO:
+            raise _MediaDecodeError(
+                "media_binding_kind_mismatch",
+                "Preview audio binding is not an exact audio stream",
+            )
+        media_path = local_media_path_from_target(contribution.media_target)
+        source_start = contribution.source_range.start.to_fraction()
+        source_duration = contribution.source_range.duration.to_fraction()
+        first_pts = contribution.physical_first_presentation_time.to_fraction()
+        contributions.append(
+            module.NativeAudioContribution(
+                clip_id=contribution.clip_id,
+                asset_id=contribution.asset_id,
+                stream_id=contribution.stream_id,
+                media_path=str(media_path),
+                source_start_num=source_start.numerator,
+                source_start_den=source_start.denominator,
+                source_duration_num=source_duration.numerator,
+                source_duration_den=source_duration.denominator,
+                physical_first_presentation_time_num=first_pts.numerator,
+                physical_first_presentation_time_den=first_pts.denominator,
+                source_sample_rate=contribution.source_sample_rate,
+                binding_kind=binding.kind.value,
+                container_stream_index=binding.container_stream_index,
+                format_stream_id=binding.format_stream_id,
+            )
         )
-        for contribution in request.contributions
+    timeline_start = request.timeline_range.start.to_fraction()
+    timeline_duration = request.timeline_range.duration.to_fraction()
+    block = block_target.to_fraction()
+    return module.NativeAudioDemand(
+        generation=request.generation,
+        device_epoch=request.device_epoch,
+        request_id=request.request_id,
+        timeline_id=request.timeline_id,
+        timeline_start_num=timeline_start.numerator,
+        timeline_start_den=timeline_start.denominator,
+        timeline_duration_num=timeline_duration.numerator,
+        timeline_duration_den=timeline_duration.denominator,
+        output_sample_rate=request.output_spec.sample_rate,
+        output_channel_count=request.output_spec.channel_count,
+        output_sample_format=request.output_spec.sample_format.value,
+        block_target_num=block.numerator,
+        block_target_den=block.denominator,
+        contributions=contributions,
     )
 
 
+def _mix_request_from_demand(demand: object) -> AudioMixRequest:
+    """Rebuild the shared DSP request from a native audio work demand."""
+
+    return AudioMixRequest(
+        timeline_range=TimeRange(
+            _time_from_rational(
+                demand.timeline_start_num,
+                demand.timeline_start_den,
+            ),
+            _time_from_rational(
+                demand.timeline_duration_num,
+                demand.timeline_duration_den,
+            ),
+        ),
+        output_spec=AudioOutputSpec(
+            demand.output_sample_rate,
+            demand.output_channel_count,
+            AudioSampleFormat(demand.output_sample_format),
+        ),
+        contributions=tuple(
+            AudioMixContribution(
+                media_path=Path(contribution.media_path),
+                source_range=TimeRange(
+                    _time_from_rational(
+                        contribution.source_start_num,
+                        contribution.source_start_den,
+                    ),
+                    _time_from_rational(
+                        contribution.source_duration_num,
+                        contribution.source_duration_den,
+                    ),
+                ),
+                binding=ContainerStreamBinding(
+                    contribution.container_stream_index,
+                    StreamKind(contribution.binding_kind),
+                    contribution.format_stream_id,
+                ),
+                physical_first_presentation_time=_time_from_rational(
+                    contribution.physical_first_presentation_time_num,
+                    contribution.physical_first_presentation_time_den,
+                ),
+                source_sample_rate=contribution.source_sample_rate,
+            )
+            for contribution in demand.contributions
+        ),
+        block_target=_time_from_rational(
+            demand.block_target_num,
+            demand.block_target_den,
+        ),
+    )
+
+
+def _time_from_rational(num: int, den: int) -> Time:
+    return Time(num, den)
+
+
 def _playback_media_error(
-    request: AudioDecodeRequest,
+    generation: int,
+    device_epoch: int,
     error: MediaError,
 ) -> PlaybackError:
     details = error.details
     if error.container_stream_index is not None:
-        details = (*details, ("container_stream_index", str(error.container_stream_index)))
+        details = (
+            *details,
+            ("container_stream_index", str(error.container_stream_index)),
+        )
     return PlaybackError(
-        generation=request.generation,
-        device_epoch=request.device_epoch,
+        generation=generation,
+        device_epoch=device_epoch,
         kind=PlaybackErrorKind.MEDIA,
         code=error.code,
         message=error.message,
         details=details,
     )
-
-
-def _request_identity(request: AudioDecodeRequest) -> tuple[int, int, int]:
-    return request.generation, request.device_epoch, request.request_id
 
 
 def _preferred_candidate(preferred: QAudioFormat) -> QAudioFormat | None:

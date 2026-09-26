@@ -1605,7 +1605,7 @@ def compile_program_execution_window(
 
 ### 28.4 消费者义务
 
-- Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。
+- Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。Preview 音频的 work 队列/latest-wins/取消/结果接受由 `movix._native.NativeAudioExecutor` 直接消费窗口的有序 0..N 音频贡献（`NativeAudioDemand`/`NativeAudioContribution`）；共享 `movix.media.decode_and_mix_audio` DSP 由 Qt 线程桥接为该 executor 选中的 work item 执行，Export 离线调度不受影响。
 - 正式 Workspace admission 仍提供同一批已接受的 per-asset media observation revision；`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead、跨源切点预热与音频 high-watermark 填充。切点预热仅取窗口内与当前视频贡献**直接相邻**（`next.timeline_range.start == current.timeline_range.end`）的下一贡献在其起点的精确样本（`resolve_video_cut_prewarm`），V1→gap→V2、无下一视频/EOS、缺 binding 或 revision、窗口尚未覆盖切点均返回 `None`，不得猜测、跨 gap 预热或填上一贡献的帧。窗口在左边界 `playhead - frame` 与右需求 `playhead + reserve`（`reserve = max(high_watermark, edit-frame duration)`）都落在窗口内时逐帧复用；音频 cursor 只影响右需求的包含判断，预填终点始终由 `playhead` 导出。每次续窗的 `range` 以 `playhead - frame` 为起点、以有界 horizon 为终点，因此编译频率是每 horizon 量级。音视频交错查询在窗口覆盖全部实际需求时不触发重编译，不会前后振荡。seek/scrub/retry/refresh 使 generation 失效并丢弃旧窗口，不得复用。
 - 视频 hard cut 不重选、不静音、不重启独立音频 clock；失败的实际音频贡献不得降级为零贡献 silence。
 
@@ -1614,4 +1614,5 @@ def compile_program_execution_window(
 - `movix.program.__all__` 为48项；执行窗口6项由 `movix.program.execution_window` 拥有，并由 `tests/program/test_program_public_api.py` 的 owner 映射验证。
 - `tests/program/test_program_execution_window.py` 逐值比较窗口与 canonical `ProgramEvaluationSuccess`（可选视频、0..N 独立音频、严格 binding、精确 source range、裁剪边界、空 Program、缺 revision、`has_future_audio`、conform 取帧）。
 - `tests/app/test_av_preview_coordinator.py` 覆盖窗口有界性与按播放位置重编译；`tests/app/test_preview_audio.py`、`tests/app/test_preview_program_preflight_adapter.py`、`tests/ui/test_qt_preview*.py`、`tests/ui/test_program_monitor_refresh.py` 覆盖 app 映射、lookahead/取消/refresh 与真实 Workspace semantic Driver。
+- `tests/ui/test_qt_audio_playback.py` 覆盖 native work 队列经真实 PyAV 共享 DSP 的多贡献混合、latest-wins/取消/离线错误与关闭；`tests/media/test_native_audio_executor.py` 覆盖有序 0..N 贡献与零贡献 demand、latest-wins、A→B→A serial stale、generation cancel 与 close 释放阻塞 `acquire_work`。
 - 正式 `movix PATH_TO_PROJECT` 的可见画面、声音/A-V sync、present interval、DPI/RHI 与持续资源表现仍 `DEFERRED`；offscreen 结果不替代。

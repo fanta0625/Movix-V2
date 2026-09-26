@@ -32,10 +32,18 @@ from movix.media import AudioOutputSpec, AudioSampleFormat
 
 PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
+NATIVE_AVAILABLE = importlib.util.find_spec("movix._native") is not None
 pytestmark = [
     pytest.mark.skipif(not PYSIDE6_AVAILABLE, reason="PySide6 is not installed"),
     pytest.mark.skipif(not PYAV_AVAILABLE, reason="PyAV is not installed"),
 ]
+_requires_native = pytest.mark.skipif(
+    not NATIVE_AVAILABLE,
+    reason=(
+        "native audio executor is not built; "
+        "run tools/native/build_native.py"
+    ),
+)
 MEDIA_ROOT = Path(__file__).parents[1] / "fixtures" / "media"
 
 
@@ -203,6 +211,7 @@ def test_real_qaudiosink_writable_device_records_actual_buffer() -> None:
     adapter.close()
 
 
+@_requires_native
 def test_pyav_audio_worker_emits_real_bounded_pcm_and_finished() -> None:
     _ensure_app()
     from movix.ui.qt import PyAVAudioDecoderAdapter
@@ -228,6 +237,7 @@ def test_pyav_audio_worker_emits_real_bounded_pcm_and_finished() -> None:
     assert adapter.retained_tasks == 0
 
 
+@_requires_native
 def test_pyav_audio_worker_mixes_multiple_contributions_on_one_grid() -> None:
     _ensure_app()
     from movix.media import (
@@ -313,6 +323,7 @@ def _load_project(name: str):
     return project_from_bytes(path.read_bytes(), source_context=context)
 
 
+@_requires_native
 def test_preview_coordinator_feeds_real_mixed_pcm_for_multiple_contributions() -> None:
     _ensure_app()
     from movix.app import (
@@ -378,6 +389,7 @@ def test_preview_coordinator_feeds_real_mixed_pcm_for_multiple_contributions() -
     adapter.close()
 
 
+@_requires_native
 def test_pyav_audio_worker_rapid_replace_never_emits_stale_pcm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -417,6 +429,73 @@ def test_pyav_audio_worker_rapid_replace_never_emits_stale_pcm(
     assert adapter.retained_tasks == 0
 
 
+@_requires_native
+def test_pyav_audio_worker_cancel_drops_in_flight_pcm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ensure_app()
+    import movix.ui.qt.audio_playback as playback
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    original = playback.decode_and_mix_audio
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_decode(request, *, cancelled):
+        started.set()
+        assert release.wait(5)
+        return original(request, cancelled=cancelled)
+
+    monkeypatch.setattr(playback, "decode_and_mix_audio", blocking_decode)
+    adapter = PyAVAudioDecoderAdapter()
+    buffered = []
+    errors = []
+    finished = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    adapter.worker_finished.connect(finished.append)
+    request = _decode_request()
+    adapter.request(request)
+    assert started.wait(2)
+    adapter.cancel(generation=request.generation)
+    release.set()
+
+    _wait_until(lambda: adapter.retained_tasks == 0)
+    _process_events(50)
+
+    assert buffered == []
+    assert errors == []
+    assert finished == []
+    adapter.close()
+    assert adapter.retained_tasks == 0
+
+
+@_requires_native
+def test_pyav_audio_worker_allows_same_generation_resubmission_after_cancel() -> None:
+    _ensure_app()
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    adapter = PyAVAudioDecoderAdapter()
+    buffered = []
+    errors = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    first = _decode_request()
+    adapter.request(first)
+    # Pause/rebuffer cancels the current generation and then re-submits it.
+    adapter.cancel(generation=first.generation)
+    second = replace(first, request_id=first.request_id + 1)
+    adapter.request(second)
+
+    _wait_until(lambda: bool(buffered or errors))
+
+    assert errors == []
+    assert len(buffered) == 1
+    assert buffered[0].request_id == second.request_id
+    adapter.close()
+
+
+@_requires_native
 def test_pyav_audio_worker_maps_offline_error_and_close_is_idempotent() -> None:
     _ensure_app()
     from movix.ui.qt import PyAVAudioDecoderAdapter
@@ -447,6 +526,280 @@ def test_pyav_audio_worker_maps_offline_error_and_close_is_idempotent() -> None:
     adapter.close()
     adapter.close()
     assert adapter.retained_tasks == 0
+
+
+class _DeliveryBarrier:
+    """Observe a worker emit before the Qt event loop consumes it.
+
+    The connection is direct, so the slot runs on the emitting worker
+    thread.  Waiting on ``event`` proves the worker already reached the
+    native ``finish`` acceptance for that serial; the queued UI delivery is
+    still pending because the event loop has not run.
+    """
+
+    def __init__(self, signal) -> None:
+        from PySide6.QtCore import Qt
+
+        self.event = threading.Event()
+        self._signal = signal
+        self._slot = lambda *_: self.event.set()
+        signal.connect(self._slot, Qt.ConnectionType.DirectConnection)
+
+    def wait(self, timeout: float = 5.0) -> bool:
+        return self.event.wait(timeout)
+
+    def disconnect(self) -> None:
+        try:
+            self._signal.disconnect(self._slot)
+        except (RuntimeError, TypeError):
+            pass
+
+
+@_requires_native
+def test_queued_pcm_after_accept_is_dropped_when_cancelled() -> None:
+    _ensure_app()
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    adapter = PyAVAudioDecoderAdapter()
+    barrier = _DeliveryBarrier(adapter._signals.pcm_buffered)
+    buffered = []
+    finished = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.worker_finished.connect(finished.append)
+    request = _decode_request()
+    try:
+        adapter.request(request)
+        assert barrier.wait(), "worker never queued PCM"
+        # The executor already accepted the result; cancel must still win
+        # because the UI has not consumed the queued delivery yet.
+        adapter.cancel(generation=request.generation)
+        _process_events(50)
+        assert buffered == []
+        assert finished == []
+    finally:
+        barrier.disconnect()
+        adapter.close()
+
+
+@_requires_native
+def test_queued_error_after_accept_is_dropped_when_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ensure_app()
+    import movix.ui.qt.audio_playback as playback
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    def fail(request, *, cancelled):
+        raise RuntimeError("controlled worker failure")
+
+    monkeypatch.setattr(playback, "decode_and_mix_audio", fail)
+    adapter = PyAVAudioDecoderAdapter()
+    barrier = _DeliveryBarrier(adapter._signals.error_ready)
+    errors = []
+    finished = []
+    adapter.error_ready.connect(errors.append)
+    adapter.worker_finished.connect(finished.append)
+    request = _decode_request()
+    try:
+        adapter.request(request)
+        assert barrier.wait(), "worker never queued an error"
+        adapter.cancel(generation=request.generation)
+        _process_events(50)
+        assert errors == []
+        assert finished == []
+    finally:
+        barrier.disconnect()
+        adapter.close()
+
+
+@_requires_native
+def test_same_generation_request_replaces_queued_delivery() -> None:
+    _ensure_app()
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    adapter = PyAVAudioDecoderAdapter()
+    barrier = _DeliveryBarrier(adapter._signals.pcm_buffered)
+    buffered = []
+    errors = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    first = _decode_request()
+    second = replace(first, request_id=first.request_id + 1)
+    try:
+        adapter.request(first)
+        assert barrier.wait(), "worker never queued PCM"
+        # Same generation and epoch, newer request: the queued older result
+        # must not be forwarded even though it was already accepted.
+        adapter.request(second)
+        _wait_until(lambda: bool(buffered or errors))
+        assert errors == []
+        assert [result.request_id for result in buffered] == [second.request_id]
+    finally:
+        barrier.disconnect()
+        adapter.close()
+
+
+@_requires_native
+def test_aba_same_value_delivery_is_stale_at_boundary() -> None:
+    _ensure_app()
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    adapter = PyAVAudioDecoderAdapter()
+    barrier = _DeliveryBarrier(adapter._signals.pcm_buffered)
+    buffered = []
+    errors = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    first = _decode_request()
+    second = replace(
+        first,
+        generation=first.generation + 1,
+        request_id=first.request_id + 1,
+    )
+    third = first  # identical value to first, but a new scheduling serial
+    try:
+        adapter.request(first)
+        assert barrier.wait(), "worker never queued PCM"
+        adapter.request(second)
+        adapter.request(third)
+        _wait_until(lambda: bool(buffered or errors))
+        assert errors == []
+        assert len(buffered) == 1
+        assert buffered[0].generation == first.generation
+        assert buffered[0].request_id == first.request_id
+    finally:
+        barrier.disconnect()
+        adapter.close()
+
+
+@_requires_native
+def test_encode_failure_honors_cancel_replace_and_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ensure_app()
+    import movix.ui.qt.audio_playback as playback
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("controlled encode failure")
+
+    monkeypatch.setattr(playback, "_encode_native_audio_demand", fail)
+    request = _decode_request()
+
+    adapter = PyAVAudioDecoderAdapter()
+    errors = []
+    adapter.error_ready.connect(errors.append)
+    try:
+        adapter.request(request)
+        adapter.cancel(generation=request.generation)
+        _process_events(50)
+        assert errors == []
+    finally:
+        adapter.close()
+
+    adapter = PyAVAudioDecoderAdapter()
+    errors = []
+    adapter.error_ready.connect(errors.append)
+    first = request
+    second = replace(
+        request,
+        generation=request.generation + 1,
+        request_id=request.request_id + 1,
+    )
+    try:
+        adapter.request(first)
+        adapter.request(second)
+        _wait_until(lambda: bool(errors))
+        assert [error.generation for error in errors] == [second.generation]
+    finally:
+        adapter.close()
+
+    adapter = PyAVAudioDecoderAdapter()
+    errors = []
+    adapter.error_ready.connect(errors.append)
+    try:
+        adapter.request(request)
+        adapter.close()
+        _process_events(50)
+        assert errors == []
+    finally:
+        adapter.close()
+
+
+@_requires_native
+def test_encode_failure_revokes_older_in_flight_acceptance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ensure_app()
+    import movix.ui.qt.audio_playback as playback
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    original = playback.decode_and_mix_audio
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_decode(request, *, cancelled):
+        started.set()
+        assert release.wait(5)
+        return original(request, cancelled=cancelled)
+
+    monkeypatch.setattr(playback, "decode_and_mix_audio", blocking_decode)
+    adapter = PyAVAudioDecoderAdapter()
+    buffered = []
+    errors = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    first = _decode_request()
+    second = replace(first, request_id=first.request_id + 1)
+    try:
+        adapter.request(first)
+        assert started.wait(5)
+        # A newer request that cannot even be encoded must still revoke the
+        # older in-flight task's acceptance instead of leaving it current.
+        def fail(*args, **kwargs):
+            raise RuntimeError("controlled encode failure")
+
+        monkeypatch.setattr(playback, "_encode_native_audio_demand", fail)
+        adapter.request(second)
+        release.set()
+        _wait_until(lambda: bool(errors))
+        assert buffered == []
+        assert [error.generation for error in errors] == [second.generation]
+    finally:
+        adapter.close()
+
+
+@_requires_native
+def test_valid_delivery_and_same_generation_resubmit_recovers() -> None:
+    _ensure_app()
+    from movix.ui.qt import PyAVAudioDecoderAdapter
+
+    adapter = PyAVAudioDecoderAdapter()
+    buffered = []
+    errors = []
+    finished = []
+    adapter.pcm_buffered.connect(buffered.append)
+    adapter.error_ready.connect(errors.append)
+    adapter.worker_finished.connect(finished.append)
+    first = _decode_request()
+    second = replace(first, request_id=first.request_id + 1)
+    try:
+        adapter.request(first)
+        _wait_until(lambda: bool(buffered))
+        assert [result.request_id for result in buffered] == [first.request_id]
+        assert errors == []
+        assert finished
+
+        # Cancel and re-submit the same generation/epoch: the fresh serial
+        # must be accepted and recover normal delivery.
+        buffered.clear()
+        adapter.cancel(generation=first.generation)
+        adapter.request(second)
+        _wait_until(lambda: bool(buffered))
+        assert [result.request_id for result in buffered] == [second.request_id]
+        assert errors == []
+    finally:
+        adapter.close()
 
 
 class _FormatDevice:

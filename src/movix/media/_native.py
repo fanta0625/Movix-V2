@@ -1,7 +1,8 @@
-"""Loader for the optional local native Program Preview video session.
+"""Loader for the optional local native Program Preview execution boundary.
 
 The Rust extension is built as ``movix._native`` by
-``tools/native/build_native.py``.  On Windows its FFmpeg provider DLLs must be
+``tools/native/build_native.py``. It owns the physical video decode session and
+the Preview audio work scheduler.  On Windows its FFmpeg provider DLLs must be
 discoverable; this loader adds the package directory and any explicitly
 configured provider directory with ``os.add_dll_directory`` before importing.
 It never falls back to a second decoder: a missing module is a typed media

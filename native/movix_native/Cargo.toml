@@ -3,7 +3,7 @@ name = "movix-native"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Local Rust execution boundary for Movix Program Preview video decode."
+description = "Local Rust execution boundary for Movix Program Preview work."
 license = "LGPL-2.1-or-later"
 
 [lib]

@@ -70,3 +70,43 @@ movix tests\fixtures\media\preview_project.movix.json
 | 控制台 traceback | 三项入口冒烟无 traceback | 仅启动/退出，不代表完整交互 |
 
 2026-09-25 用户回流“人工测试全部通过”，以上可见、可听及交互项据此记录为用户确认；agent 未独立目视或听取。正式入口的物理 present interval、音频延迟和持续资源占用仍无量化证据，不从主观通过推断性能保证。
+
+## 2026-09-25 Preview 音频执行调度迁入 Rust（集成中间态；物理证据 DEFERRED）
+
+### 能力与范围
+
+- 能力：正式 Workspace Program Preview 的音频 work 队列/latest-wins/取消/结果接受已由 `movix._native.NativeAudioExecutor` 拥有，直接消费 Program 执行窗口的独立有序 0..N 音频贡献；共享 `movix.media.decode_and_mix_audio` DSP、`AVPreviewCoordinator` transport/master 与 Qt `QAudioSink` 设备 owner 不变。
+- 直接 owner/契约：[AV Preview §24.1/§27.5](../../docs/app/AV_PREVIEW_COORDINATION_V0_1.md)、[Program §28.4](../../docs/program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Audio Playback §13–14](../../docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)。
+- 证据边界：本批只改变 Preview 音频调度 owner，不改 DSP 算法、输出格式与 Export 离线调度；offscreen/QTest 通过不替代物理声音、A/V sync、present interval 与持续资源证据。
+
+### 前置环境
+
+- 同上一节：Windows 物理 console（非 SSH/offscreen），默认音频设备可用。
+- `python -m pip install -e ".[dev,desktop-preview]"`；`import movix._native` 成功；`python tools/native/check_native_env.py` 全部 `ok`。
+- fixture：`tests/fixtures/media/multi_audio_project.movix.json`（A1+A2）、`preview_hard_cut_project.movix.json`（跨视频切点）、`preview_project.movix.json`（同源对照）。
+
+### 正式入口命令
+
+```powershell
+movix tests\fixtures\media\multi_audio_project.movix.json
+movix tests\fixtures\media\preview_hard_cut_project.movix.json
+movix tests\fixtures\media\preview_project.movix.json
+```
+
+### 交互步骤与预期可见结果
+
+1. 打开 `multi_audio_project.movix.json`，Play：A1+A2 连续混音，无爆音/变速/静音跳变；跨视频切点 A/V 同步稳定。
+2. BUFFERING 期间 Pause 后 Resume（同 generation 重提交）：声音从正确位置继续，无卡死。
+3. 播放中触发一次 audio clock underrun/epoch rebuffer（可短暂占用或在外部暂停设备输出）：恢复后声音连续、grid 不跳、无旧 generations 残留声。
+4. 切点前后 seek/scrub、编辑后 refresh、Undo/Redo：无 stale PCM，无重复/缺失块。
+5. 切标签、Close 与 Exit：无 traceback，进程退出干净，无滞留 worker/线程。
+
+### 控制台/artifact 检查
+
+- `movix --debug` 下无 traceback、无未捕获异常；失败只显示 typed `PlaybackError` 文案。
+- 连续多次 seek/rebuffer 后 `NativeAudioExecutor` 的队列/接受身份有界，不累积旧 work。
+
+### 结果记录
+
+- 自动证据（本轮）：`cargo test` 54 passed（含音频 executor 5 条）；`tests/ui/test_qt_audio_playback.py` 13 条、`tests/media/test_native_audio_executor.py` 6 条覆盖真实 PyAV 多贡献混合、latest-wins、A→B→A serial stale、同 generation 重提交、取消、离线错误与关闭；完整 `python -m pytest` 通过（详见交付）。
+- 物理 Windows 可见窗口/声音/present interval/A-V sync/资源：`DEFERRED`，等待本地 Windows 物理 console 集中验收。

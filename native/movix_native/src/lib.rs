@@ -5,6 +5,7 @@
 //! media boundary maps onto `movix.media.MediaError` and
 //! `movix.media.PreviewVideoDecodeCancelled`.
 
+mod audio_executor;
 mod executor;
 mod rational;
 mod session;
@@ -16,6 +17,7 @@ use pyo3::types::PyBytes;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
 use executor::{Delivery, VideoDemand, VideoExecutor, WindowVideoContribution};
 use rational::Rational;
 use session::{DecodeError, DecodedFrame, VideoSourceSession};
@@ -754,6 +756,392 @@ impl NativeVideoExecutor {
     }
 }
 
+/// One ordered audio contribution compiled into a Program execution window.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeAudioContribution {
+    inner: WindowAudioContribution,
+}
+
+#[pymethods]
+impl NativeAudioContribution {
+    #[new]
+    #[pyo3(signature = (
+        clip_id,
+        asset_id,
+        stream_id,
+        media_path,
+        source_start_num,
+        source_start_den,
+        source_duration_num,
+        source_duration_den,
+        physical_first_presentation_time_num,
+        physical_first_presentation_time_den,
+        source_sample_rate,
+        binding_kind,
+        container_stream_index,
+        format_stream_id=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        clip_id: String,
+        asset_id: String,
+        stream_id: String,
+        media_path: String,
+        source_start_num: i64,
+        source_start_den: i64,
+        source_duration_num: i64,
+        source_duration_den: i64,
+        physical_first_presentation_time_num: i64,
+        physical_first_presentation_time_den: i64,
+        source_sample_rate: i64,
+        binding_kind: String,
+        container_stream_index: i64,
+        format_stream_id: Option<i64>,
+    ) -> PyResult<Self> {
+        if source_start_den == 0
+            || source_duration_den == 0
+            || physical_first_presentation_time_den == 0
+        {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rational denominator must be non-zero",
+            ));
+        }
+        Ok(NativeAudioContribution {
+            inner: WindowAudioContribution {
+                clip_id,
+                asset_id,
+                stream_id,
+                media_path,
+                source_start: Rational::new(source_start_num, source_start_den),
+                source_duration: Rational::new(source_duration_num, source_duration_den),
+                physical_first_presentation_time: Rational::new(
+                    physical_first_presentation_time_num,
+                    physical_first_presentation_time_den,
+                ),
+                source_sample_rate,
+                binding_kind,
+                container_stream_index,
+                format_stream_id,
+            },
+        })
+    }
+
+    #[getter]
+    fn clip_id(&self) -> &str {
+        &self.inner.clip_id
+    }
+
+    #[getter]
+    fn asset_id(&self) -> &str {
+        &self.inner.asset_id
+    }
+
+    #[getter]
+    fn stream_id(&self) -> &str {
+        &self.inner.stream_id
+    }
+
+    #[getter]
+    fn media_path(&self) -> &str {
+        &self.inner.media_path
+    }
+
+    #[getter]
+    fn source_start_num(&self) -> i64 {
+        self.inner.source_start.num
+    }
+
+    #[getter]
+    fn source_start_den(&self) -> i64 {
+        self.inner.source_start.den
+    }
+
+    #[getter]
+    fn source_duration_num(&self) -> i64 {
+        self.inner.source_duration.num
+    }
+
+    #[getter]
+    fn source_duration_den(&self) -> i64 {
+        self.inner.source_duration.den
+    }
+
+    #[getter]
+    fn physical_first_presentation_time_num(&self) -> i64 {
+        self.inner.physical_first_presentation_time.num
+    }
+
+    #[getter]
+    fn physical_first_presentation_time_den(&self) -> i64 {
+        self.inner.physical_first_presentation_time.den
+    }
+
+    #[getter]
+    fn source_sample_rate(&self) -> i64 {
+        self.inner.source_sample_rate
+    }
+
+    #[getter]
+    fn binding_kind(&self) -> &str {
+        &self.inner.binding_kind
+    }
+
+    #[getter]
+    fn container_stream_index(&self) -> i64 {
+        self.inner.container_stream_index
+    }
+
+    #[getter]
+    fn format_stream_id(&self) -> Option<i64> {
+        self.inner.format_stream_id
+    }
+}
+
+/// One exact audio execution demand derived from the Program execution window.
+///
+/// This is the pure-value cross-language port value: consumer output spec, the
+/// exact Timeline range and the independently ordered 0..N exact audio
+/// contributions.  It is never a Program model or a second interpreter.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeAudioDemand {
+    inner: Arc<AudioDemand>,
+}
+
+#[pymethods]
+impl NativeAudioDemand {
+    #[new]
+    #[pyo3(signature = (
+        generation,
+        device_epoch,
+        request_id,
+        timeline_id,
+        timeline_start_num,
+        timeline_start_den,
+        timeline_duration_num,
+        timeline_duration_den,
+        output_sample_rate,
+        output_channel_count,
+        output_sample_format,
+        block_target_num,
+        block_target_den,
+        contributions,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        py: Python<'_>,
+        generation: i64,
+        device_epoch: i64,
+        request_id: i64,
+        timeline_id: String,
+        timeline_start_num: i64,
+        timeline_start_den: i64,
+        timeline_duration_num: i64,
+        timeline_duration_den: i64,
+        output_sample_rate: i64,
+        output_channel_count: i64,
+        output_sample_format: String,
+        block_target_num: i64,
+        block_target_den: i64,
+        contributions: Vec<Py<NativeAudioContribution>>,
+    ) -> PyResult<Self> {
+        if timeline_start_den == 0 || timeline_duration_den == 0 || block_target_den == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rational denominator must be non-zero",
+            ));
+        }
+        let mut values = Vec::with_capacity(contributions.len());
+        for contribution in contributions {
+            values.push(contribution.bind(py).borrow().inner.clone());
+        }
+        Ok(NativeAudioDemand {
+            inner: Arc::new(AudioDemand {
+                generation,
+                device_epoch,
+                request_id,
+                timeline_id,
+                timeline_start: Rational::new(timeline_start_num, timeline_start_den),
+                timeline_duration: Rational::new(timeline_duration_num, timeline_duration_den),
+                output_sample_rate,
+                output_channel_count,
+                output_sample_format,
+                block_target: Rational::new(block_target_num, block_target_den),
+                contributions: values,
+            }),
+        })
+    }
+
+    #[getter]
+    fn generation(&self) -> i64 {
+        self.inner.generation
+    }
+
+    #[getter]
+    fn device_epoch(&self) -> i64 {
+        self.inner.device_epoch
+    }
+
+    #[getter]
+    fn request_id(&self) -> i64 {
+        self.inner.request_id
+    }
+
+    #[getter]
+    fn timeline_id(&self) -> &str {
+        &self.inner.timeline_id
+    }
+
+    #[getter]
+    fn timeline_start_num(&self) -> i64 {
+        self.inner.timeline_start.num
+    }
+
+    #[getter]
+    fn timeline_start_den(&self) -> i64 {
+        self.inner.timeline_start.den
+    }
+
+    #[getter]
+    fn timeline_duration_num(&self) -> i64 {
+        self.inner.timeline_duration.num
+    }
+
+    #[getter]
+    fn timeline_duration_den(&self) -> i64 {
+        self.inner.timeline_duration.den
+    }
+
+    #[getter]
+    fn output_sample_rate(&self) -> i64 {
+        self.inner.output_sample_rate
+    }
+
+    #[getter]
+    fn output_channel_count(&self) -> i64 {
+        self.inner.output_channel_count
+    }
+
+    #[getter]
+    fn output_sample_format(&self) -> &str {
+        &self.inner.output_sample_format
+    }
+
+    #[getter]
+    fn block_target_num(&self) -> i64 {
+        self.inner.block_target.num
+    }
+
+    #[getter]
+    fn block_target_den(&self) -> i64 {
+        self.inner.block_target.den
+    }
+
+    #[getter]
+    fn contribution_count(&self) -> usize {
+        self.inner.contributions.len()
+    }
+
+    #[getter]
+    fn contributions(&self) -> Vec<NativeAudioContribution> {
+        self.inner
+            .contributions
+            .iter()
+            .cloned()
+            .map(|inner| NativeAudioContribution { inner })
+            .collect()
+    }
+}
+
+/// One valid work item the executor selected for the shared DSP to execute.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeAudioWork {
+    serial: i64,
+    demand: Arc<AudioDemand>,
+}
+
+#[pymethods]
+impl NativeAudioWork {
+    #[getter]
+    fn serial(&self) -> i64 {
+        self.serial
+    }
+
+    #[getter]
+    fn demand(&self) -> NativeAudioDemand {
+        NativeAudioDemand {
+            inner: Arc::clone(&self.demand),
+        }
+    }
+}
+
+/// Bounded Rust scheduler for the Program Preview audio work queue.
+#[pyclass(module = "movix._native")]
+struct NativeAudioExecutor {
+    inner: AudioExecutor,
+}
+
+#[pymethods]
+impl NativeAudioExecutor {
+    #[new]
+    fn new() -> Self {
+        NativeAudioExecutor {
+            inner: AudioExecutor::new(),
+        }
+    }
+
+    fn submit(&self, py: Python<'_>, demand: Py<NativeAudioDemand>, serial: i64) {
+        let demand = demand.borrow(py).inner.as_ref().clone();
+        self.inner.submit(demand, serial);
+    }
+
+    /// Block until the next valid work item, releasing the GIL while waiting.
+    fn acquire_work(&self, py: Python<'_>) -> Option<NativeAudioWork> {
+        let (serial, demand) = self.inner.acquire_work(py)?;
+        Some(NativeAudioWork { serial, demand })
+    }
+
+    fn is_current(&self, serial: i64) -> bool {
+        self.inner.is_current(serial)
+    }
+
+    /// Accept or reject one completed result; `true` may be forwarded.
+    fn finish(&self, serial: i64) -> bool {
+        self.inner.finish(serial)
+    }
+
+    fn cancel(&self, generation: i64) {
+        self.inner.cancel(generation);
+    }
+
+    fn close(&self) {
+        self.inner.close();
+    }
+
+    #[getter]
+    fn closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
+    #[getter]
+    fn pending_work(&self) -> usize {
+        self.inner.pending_work()
+    }
+
+    #[getter]
+    fn in_flight(&self) -> bool {
+        self.inner.in_flight()
+    }
+
+    #[getter]
+    fn submissions(&self) -> u64 {
+        self.inner.submissions()
+    }
+
+    #[getter]
+    fn superseded(&self) -> u64 {
+        self.inner.superseded()
+    }
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeVideoSourceSession>()?;
@@ -763,6 +1151,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeVideoDemand>()?;
     module.add_class::<NativeVideoDelivery>()?;
     module.add_class::<NativeVideoExecutor>()?;
+    module.add_class::<NativeAudioContribution>()?;
+    module.add_class::<NativeAudioDemand>()?;
+    module.add_class::<NativeAudioWork>()?;
+    module.add_class::<NativeAudioExecutor>()?;
     module.add(
         "NativeMediaError",
         module.py().get_type::<NativeMediaError>(),

@@ -1,13 +1,12 @@
-# Native Program Preview video session
+# Native Program Preview execution boundary
 
 `native/movix_native` is the local Rust execution boundary for the physical
-Program Preview video decode session.  It is built as the `movix._native`
-extension and consumed by the formal Workspace Program Preview through the
-`movix.ui.qt.real_media` bridge, which drives `NativeVideoExecutor` with pure
-video demands and `NativeExecutionWindowVideo` contributions directly from the
-Program execution window.
+Program Preview work.  It is built as the `movix._native` extension and
+consumed by the formal Workspace Program Preview through the
+`movix.ui.qt.real_media` video bridge and the `movix.ui.qt.audio_playback`
+audio bridge.
 
-The executor (`native/movix_native/src/executor.rs`) owns this batch's video
+The video executor (`native/movix_native/src/executor.rs`) owns the video
 execution: source-session reuse with an explicit budget (`MAX_SESSIONS = 1`),
 the latest-wins authoritative task, the bounded single-slot same-source
 speculative cache with exact-demand promotion, cancellation, and bounded
@@ -18,6 +17,20 @@ semantics, chooses contributions or source mapping, owns UI demand acceptance,
 or modifies the Project, history, dirty, revision, or selection.  The canonical
 conform/frame-selection rule stays in `movix.program`; Rust only decodes the
 exact sample time it is given.
+
+The audio executor (`native/movix_native/src/audio_executor.rs`) owns the
+Preview audio work management: the bounded work queue, the latest-wins
+authoritative task selection, generation cancellation and the result acceptance
+identity.  It directly consumes `NativeAudioDemand` values derived from the
+Program execution window, which carry the consumer `AudioOutputSpec`, the exact
+Timeline range and the independently ordered 0..N exact `NativeAudioContribution`
+values.  It never re-scans Track/Clip, never re-derives contribution order,
+never decodes or mixes, and never touches the audio device.  The shared
+Preview/Export DSP (`movix.media.decode_and_mix_audio`) is executed by the Qt
+thread bridge for the single work item the executor selected; that bridge has no
+queue, no latest-wins rule and no acceptance decision of its own.  The Qt
+`QAudioSink` device and its processed-duration master observation remain the
+only device owner.
 
 Cancellation has two cooperative layers.  The owning Qt worker polls a Python
 predicate between decode steps, and it can also flip a cross-thread
