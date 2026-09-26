@@ -1,0 +1,685 @@
+{
+  "vector_schema": "movix.audio_playback.vector.v0.1",
+  "evidence": "provider_reference",
+  "authority": "docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md#13-accepted后继source-independent-audio-stream-decode",
+  "generated_by": "tests/vectors/audio_playback/generate_audio_execution_candidates.py",
+  "reference_kind": "provider_build_pcm_reference",
+  "captured_from": "movix.media.decode_audio_with_pyav",
+  "environment": {
+    "pyav": "17.1.0",
+    "platform": "win32",
+    "machine": "AMD64",
+    "libavutil": [
+      60,
+      26,
+      101
+    ],
+    "libavcodec": [
+      62,
+      28,
+      101
+    ],
+    "libavformat": [
+      62,
+      12,
+      101
+    ],
+    "libavdevice": [
+      62,
+      3,
+      101
+    ],
+    "libavfilter": [
+      11,
+      14,
+      101
+    ],
+    "libswscale": [
+      9,
+      5,
+      101
+    ],
+    "libswresample": [
+      6,
+      3,
+      101
+    ]
+  },
+  "media_provenance": [
+    {
+      "file": "av_cfr_offset.mp4",
+      "sha256": "d81369da2673ac2de02a6c7b80ed2aa14959cb1004b004b41394378758294989"
+    },
+    {
+      "file": "av_multistream.mp4",
+      "sha256": "f589507023e90c94f696e073ad220e9311b5d110f87075762e6ef4e4beaa863e"
+    },
+    {
+      "file": "av_sync_preview.mp4",
+      "sha256": "74e55038b3a0dcc61857d6183b25aa5b79918aaf1f9d7ed5300590e2ac8c962b"
+    }
+  ],
+  "cases": [
+    {
+      "name": "absolute_grid_48k_stereo_contiguous_blocks",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 4
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 4
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "decoded_segment",
+        "window": {
+          "source_sample_range": {
+            "start": 0,
+            "end": 12000,
+            "count": 12000
+          },
+          "output_frame_range": {
+            "start": 0,
+            "end": 12000,
+            "count": 12000
+          }
+        },
+        "payload_bytes": 48000
+      },
+      "reference": {
+        "payload_sha256": "e64e9dc86724310f9825bfe27074bdd5e02589a304f80ef613cd0383f8972bb3",
+        "phase_time_base": {
+          "value": 1,
+          "timescale": 48000
+        },
+        "first_rebased_input_time": {
+          "value": 0,
+          "timescale": 1
+        }
+      }
+    },
+    {
+      "name": "fractional_phase_44100_to_48000",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 3,
+          "kind": "audio",
+          "format_stream_id": 4
+        },
+        "source_sample_rate": 44100,
+        "timeline_range": {
+          "start": {
+            "value": 1,
+            "timescale": 30000
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 5
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 1,
+            "timescale": 88200
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 5
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "decoded_segment",
+        "window": {
+          "source_sample_range": {
+            "start": 1,
+            "end": 8821,
+            "count": 8820
+          },
+          "output_frame_range": {
+            "start": 2,
+            "end": 9602,
+            "count": 9600
+          }
+        },
+        "payload_bytes": 38400
+      },
+      "reference": {
+        "payload_sha256": "7f476baee172f9575ea04b40e646d0769b405443883cc5f384fe0c034d5ac863",
+        "phase_time_base": {
+          "value": 1,
+          "timescale": 35280000
+        },
+        "first_rebased_input_time": {
+          "value": 97,
+          "timescale": 4410000
+        }
+      }
+    },
+    {
+      "name": "nonzero_first_pts_48000_to_44100_mono",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_cfr_offset.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 1,
+            "timescale": 30000
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 5
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 1,
+            "timescale": 88200
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 5
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 1,
+          "timescale": 4
+        },
+        "output_spec": {
+          "sample_rate": 44100,
+          "channel_count": 1,
+          "sample_format": "float32"
+        }
+      },
+      "expected": {
+        "kind": "decoded_segment",
+        "window": {
+          "source_sample_range": {
+            "start": 1,
+            "end": 9601,
+            "count": 9600
+          },
+          "output_frame_range": {
+            "start": 2,
+            "end": 8822,
+            "count": 8820
+          }
+        },
+        "payload_bytes": 35280
+      },
+      "reference": {
+        "payload_sha256": "39dba67da1c79e515238e64685f7cebdb019967a88da1dd396ef65af317f2167",
+        "phase_time_base": {
+          "value": 1,
+          "timescale": 35280000
+        },
+        "first_rebased_input_time": {
+          "value": 97,
+          "timescale": 4410000
+        }
+      }
+    },
+    {
+      "name": "trimmed_nonzero_source_and_timeline_windows",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_sync_preview.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 1,
+            "timescale": 2
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 3,
+            "timescale": 2
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "decoded_segment",
+        "window": {
+          "source_sample_range": {
+            "start": 72000,
+            "end": 76800,
+            "count": 4800
+          },
+          "output_frame_range": {
+            "start": 24000,
+            "end": 28800,
+            "count": 4800
+          }
+        },
+        "payload_bytes": 19200
+      },
+      "reference": {
+        "payload_sha256": "17744bb6a4ed1d9d51d85d7eb645cde30352530d494233c434027f9e3193bae4",
+        "phase_time_base": {
+          "value": 1,
+          "timescale": 48000
+        },
+        "first_rebased_input_time": {
+          "value": 37,
+          "timescale": 75
+        }
+      }
+    },
+    {
+      "name": "sub_sample_boundaries_44_1k_output",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 1,
+            "timescale": 7
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 5
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 1,
+            "timescale": 7
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 5
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 44100,
+          "channel_count": 1,
+          "sample_format": "float32"
+        }
+      },
+      "expected": {
+        "kind": "decoded_segment",
+        "window": {
+          "source_sample_range": {
+            "start": 6858,
+            "end": 16458,
+            "count": 9600
+          },
+          "output_frame_range": {
+            "start": 6300,
+            "end": 15120,
+            "count": 8820
+          }
+        },
+        "payload_bytes": 35280
+      },
+      "reference": {
+        "payload_sha256": "fc053cc8992dfc944c765f39127c260c0be075f1e2f44ecf74252e5d3f5caf2d",
+        "phase_time_base": {
+          "value": 1,
+          "timescale": 7056000
+        },
+        "first_rebased_input_time": {
+          "value": 16,
+          "timescale": 125
+        }
+      }
+    },
+    {
+      "name": "binding_id_mismatch_is_structural",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 3,
+          "kind": "audio",
+          "format_stream_id": 999
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_binding_id_mismatch"
+      }
+    },
+    {
+      "name": "binding_kind_mismatch_is_structural",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 2,
+          "kind": "audio",
+          "format_stream_id": 3
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_binding_kind_mismatch"
+      }
+    },
+    {
+      "name": "rate_mismatch_is_structural",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 44100,
+        "timeline_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_sample_rate_mismatch"
+      }
+    },
+    {
+      "name": "first_pts_mismatch_is_structural",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 1,
+          "timescale": 4
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_timing_unavailable"
+      }
+    },
+    {
+      "name": "source_range_beyond_media_reports_short_output",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "av_multistream.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 2,
+            "timescale": 1
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 2,
+            "timescale": 1
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_resample_output_short"
+      }
+    },
+    {
+      "name": "missing_media_is_structural",
+      "operation": "decode_exact_audio_stream",
+      "input": {
+        "media_file": "missing-audio-reference.mp4",
+        "binding": {
+          "container_stream_index": 1,
+          "kind": "audio",
+          "format_stream_id": 2
+        },
+        "source_sample_rate": 48000,
+        "timeline_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "source_range": {
+          "start": {
+            "value": 0,
+            "timescale": 1
+          },
+          "duration": {
+            "value": 1,
+            "timescale": 10
+          }
+        },
+        "physical_first_presentation_time": {
+          "value": 0,
+          "timescale": 1
+        },
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_file_missing"
+      }
+    }
+  ]
+}

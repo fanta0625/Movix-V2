@@ -5,6 +5,7 @@ from movix.core._project_snapshot import (
 )
 
 import json
+from array import array
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from movix.media import (
     MediaError,
     audio_sample_index_at_or_after,
     map_audio_physical_time_to_timeline,
+    mix_pcm_payloads,
     resolve_audio_sample_window,
 )
 from movix.program import (
@@ -38,16 +40,52 @@ from tests.core.support import load_vector_project
 
 VECTOR_ROOT = Path(__file__).parents[1] / "vectors" / "audio_playback" / "v0_1"
 VECTOR_SCHEMA = "movix.audio_playback.vector.v0.1"
+PURE_OPERATIONS = frozenset(
+    {
+        "resolve_preview_audio",
+        "sample_index",
+        "sample_window",
+        "physical_time_to_timeline",
+        "partition",
+        "mix_pcm",
+    }
+)
+PROVIDER_REFERENCE_OPERATIONS = frozenset({"decode_exact_audio_stream"})
+
+
+def _documents() -> list[tuple[Path, dict[str, Any]]]:
+    documents: list[tuple[Path, dict[str, Any]]] = []
+    for path in sorted(VECTOR_ROOT.glob("*.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        assert document["vector_schema"] == VECTOR_SCHEMA
+        documents.append((path, document))
+    return documents
 
 
 def _vectors() -> list[tuple[Path, dict[str, Any], dict[str, Any]]]:
     vectors: list[tuple[Path, dict[str, Any], dict[str, Any]]] = []
-    for path in sorted(VECTOR_ROOT.glob("*.json")):
-        document = json.loads(path.read_text(encoding="utf-8"))
-        assert document["vector_schema"] == VECTOR_SCHEMA
+    for path, document in _documents():
+        if document.get("evidence", "contract_exact") != "contract_exact":
+            continue
         for case in document["cases"]:
             vectors.append((path, document, case))
     return vectors
+
+
+def test_audio_playback_vector_documents_are_well_formed() -> None:
+    seen: set[str] = set()
+    for path, document in _documents():
+        evidence = document.get("evidence", "contract_exact")
+        assert evidence in {"contract_exact", "provider_reference"}
+        assert document["cases"], path
+        for case in document["cases"]:
+            assert case["name"] not in seen, case["name"]
+            seen.add(case["name"])
+            assert "expected" in case and "kind" in case["expected"]
+            if evidence == "contract_exact":
+                assert case["operation"] in PURE_OPERATIONS
+            else:
+                assert case["operation"] in PROVIDER_REFERENCE_OPERATIONS
 
 
 @pytest.mark.parametrize(
@@ -141,7 +179,38 @@ def _execute(
         }
     if operation == "partition":
         return _partition_to_json(case["input"])
+    if operation == "mix_pcm":
+        request = case["input"]
+        payloads = tuple(
+            bytes.fromhex(contribution["float32_le_hex"])
+            for contribution in request["contributions"]
+        )
+        mixed = mix_pcm_payloads(
+            payloads,
+            frame_count=request["frame_count"],
+            output_spec=_output_spec(request["output_spec"]),
+        )
+        return {
+            "kind": "mixed_pcm",
+            "payload_hex": mixed.hex(),
+            "values": _decode_values(
+                mixed,
+                request["output_spec"]["sample_format"],
+            ),
+        }
     raise AssertionError(f"Unsupported vector operation: {operation}")
+
+
+def _decode_values(payload: bytes, sample_format: str) -> list[Any]:
+    typecode = {
+        "float32": "f",
+        "int16": "h",
+        "int32": "i",
+        "uint8": "B",
+    }[sample_format]
+    values = array(typecode)
+    values.frombytes(payload)
+    return list(values)
 
 
 def _window(value: dict[str, Any]) -> AudioSampleWindow:

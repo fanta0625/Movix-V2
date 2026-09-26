@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover；§14已实现共享多贡献mixer，Preview与Export在同一算法上执行完整有序audio contributions。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；完整Audio Product、meter、level/pan与正式GUI/声音验收不属于本批。
+- 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover；§14已实现共享多贡献mixer，Preview与Export在同一算法上执行完整有序audio contributions；§15固定共享decode/resample/mix的语言无关执行向量与证据分类。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；完整Audio Product、meter、level/pan与正式GUI/声音验收不属于本批。
 - 公共导入路径：`movix.app` 的 preview audio policy，以及 `movix.media` 的纯 sample/time API。
 - 前置契约：当前Core/v0.4 Project Contract、`PROGRAM_SEMANTIC_EVALUATION_V0_1.md`、`PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md`与`MEDIA_PROBE_IMPORT_V0_1.md`。旧`TIMELINE_CORE_V0_2.md`及v0.1-v0.3格式只作Historical/Superseded背景。
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 3、5、9、17 节。
@@ -469,3 +469,55 @@ class AudioMixRequest:
 - `tests/app/test_preview_audio.py`、`tests/media/test_independent_audio_product_fixtures.py`：Preview解析出有序mix、final preflight READY，以及已知>2声道observed layout启动前`media_audio_layout_unsupported`阻塞。
 - `tests/ui/test_qt_audio_playback.py`：真实PyAV worker、真实coordinator把多贡献混合为一个`PCMBuffered`并写入device port，且与独立逐项解码和相等。
 - `tests/export/test_pyav_export_backend.py`：Export对多贡献plan以同一mixer生成编码前PCM，并新增**两个可区分真实音源**的audio-only导出：解码最终MP4，用基于源包络的独立oracle检查两份贡献、时序窗口、时长与尾块误差（AAC有损容差）。
+
+## 15. Accepted后继：共享 decode/resample/mix 的语言无关执行向量
+
+### 15.1 范围、schema 与证据分类
+
+`tests/vectors/audio_playback/v0_1/` 继续使用唯一的 `movix.audio_playback.vector.v0.1` schema，不新增版本或平行体系；新增文档以 `evidence` 字段区分证据强度，缺省为 `contract_exact`：
+
+- `contract_exact`（缺省）：Contract 直接要求的精确值，任何实现之间必须一致。操作包括既有 `sample_index`、`sample_window`、`physical_time_to_timeline`、`partition`、`resolve_preview_audio`，以及新增 `mix_pcm`。
+- 解析/合成结果并入 `contract_exact` 的 `mix_pcm` 用例：DC/常量、反相抵消、above-full-scale headroom、整数饱和无回绕、`uint8` 无符号中心与 `float32` clamp。预期由独立参考实现按 §14.3 生成，不是当前 owner 输出的回放。
+- `provider_reference`：`decode_reference.json` 固定特定 provider/build 的执行参考。每个 case 分离 provider-independent 的 `expected`（规范 `window`/`payload_bytes` 与稳定错误 `code`）和 provider/build 相关的 `reference`（PCM `payload_sha256`、`phase_time_base`、`first_rebased_input_time`）。环境指纹只门控 `reference`；规范 window/count、完整连续覆盖与稳定错误码只要 decoder 可用就始终断言，不因环境漂移跳过。fixture SHA-256 由独立 provenance 断言比对，不匹配是明确失败而非 skip。参考不引入浮点容差，也不要求跨 provider PCM 逐位一致；它不是 PCM 契约，缺失 bit-exact 不构成失败。
+
+生成器 `tests/vectors/audio_playback/generate_audio_execution_candidates.py` 只把候选结果写到显式 `--out` 目录；正常 pytest 只读冻结向量，不运行生成器、不重写 golden。
+
+### 15.2 `mix_pcm` 执行向量
+
+`mix_pcm` 直接执行唯一 kernel `mix_pcm_payloads()`：输入 N 个归一化 `float32` 小端 payload（十六进制）、`frame_count` 与 `output_spec`，预期为按 §14.3 在 float64 累加器中按贡献顺序求和、再做一次四舍五入与饱和/clamp 后的 payload 及解码样本值。它覆盖 mono/stereo 交织、0..N 独立有序贡献、求和非平均/非首项/非重复、headroom 保留、反相抵消与最终量化；0 项为同一 grid 的规范静音。`payload` 长度不符为 `media_audio_mix_invalid`，`output_spec` 非法为 `media_audio_output_spec_invalid`。该操作不打开媒体、不依赖 provider，是 Rust cutover 最直接复用的 oracle。
+
+### 15.3 指定非零 PTS 案例的 Contract 推导
+
+以 `decode_reference` 的 `nonzero_first_pts_48000_to_44100_mono` 为例：`T0 = 1/30000`、`S0 = 1/88200`、`duration = 1/5`、`Rsrc = 48000`、`Rout = 44100`、`physical_first_presentation_time = 1/4`。start/end/count 完全由 §6 的 `Q_R(t) = ceil(t * R)` 推导，与 first PTS 无关：
+
+```text
+source_start = Q_48000(1/88200)      = ceil(48000/88200)   = 1
+source_end   = Q_48000(1/88200+1/5)  = ceil(9600.544...)   = 9601   -> count 9600
+out_start    = Q_44100(1/30000)      = ceil(1.47)          = 2
+out_end      = Q_44100(1/30000+1/5)  = ceil(8821.47)       = 8822   -> count 8820
+```
+
+`physical_first_presentation_time` 只进入 §7 的重基：首个被喂入的 source frame `p = first_pts` 得到 `first_rebased_input_time = T0 - S0 = 97/4410000`，而每个 output frame 的物理相位仍为 `p(k) = first_pts + source_time(k)`。因此非零/分数 first PTS 不改写 ownership count，也不被写回 Project；它只平移 resampler 的输入时间基准。
+
+### 15.4 仍依赖具体 resampler 的属性与证据缺口
+
+Contract 固定时间、ownership、count 与相位，但以下属性仍依赖 provider/build，不作为跨实现要求：
+
+- 44.1k↔48k rate conversion 的实际 PCM 样本值（libswresample filter/cutoff/phase 相关）；`provider_reference` 只对冻结环境记录 SHA-256。
+- `DecodedPCMBlock` 的 block 切分与 `first_rebased_input_time` 的 provider 侧取值：Contract 只要求 block 非空、连续且完整覆盖 `[output_start_frame, output_end_frame)`，允许任意合法切分，不冻结 `block_count`；`first_rebased_input_time` 属 build 相关元数据。`source_time(k)` 与物理相位仍由 §7 固定。
+- `phase_time_base` 是 Python backend 为 `AudioResampler` 选择内部精确有理时间基的实现细节；Contract 只固定 §7 的 `source_time(k)` 与物理相位，Rust 实现可用不同分母，参考向量不把它作为跨实现要求。
+
+当前证据缺口（未覆盖，需 crafted/corrupt media 或 FFmpeg rational 溢出，暂不作为本批向量）：
+
+- `media_audio_pts_discontinuity`：需要解码帧 PTS 非严格递增/非 sample-contiguous 的媒体。
+- `media_audio_sample_unavailable`、`media_resample_failed`、`media_decode_failed`：需要 seek/解码失败或空内容的可控注入口。
+- `media_resample_phase_unrepresentable`：需要 lcm 分母超过 `2_147_483_647` 的时间基组合。
+
+`layout`/`short-output` 已由运行时可触发路径覆盖：`decode_reference` 以超出媒体时长得到 `media_resample_output_short`，`tests/media/test_audio_decode_reference_vectors.py` 以真实 6 声道 WAV 得到 `media_audio_layout_unsupported`。`binding`/`rate`/first-`PTS` 错误以结构化参考向量固定稳定 `code`。所有错误向量只比较稳定 `code`，不比较 message 或 backend 诊断文本。
+
+### 15.5 验证入口
+
+- `tests/app/test_audio_playback_vectors.py`：`contract_exact` 向量（含 `mix_pcm`）的逐值断言、schema 良构与全局唯一 name。
+- `tests/media/test_audio_decode_reference_vectors.py`：fixture SHA-256 provenance、纯 §6 window 校验、decoder 可用时始终运行的规范 window/count/完整连续覆盖与稳定错误码断言、环境指纹门控的 `provider_reference` PCM SHA-256 与实现元数据，以及 multichannel layout 错误。
+- `tests/vectors/audio_playback/test_generate_audio_execution_candidates.py`：生成器拒绝冻结向量目录（含 `..` 与 symlink）且拒绝时 golden 不变，以及 `--only mix_execution` 不依赖 PyAV/解码生成器。
+- `tests/media/test_playback_audio.py`、`tests/media/test_audio_mix.py`：当前唯一生产 owner 的直接回归。

@@ -1,0 +1,389 @@
+{
+  "vector_schema": "movix.audio_playback.vector.v0.1",
+  "evidence": "contract_exact",
+  "authority": "docs/media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md#143-求和headroom与量化政策",
+  "generated_by": "tests/vectors/audio_playback/generate_audio_execution_candidates.py",
+  "cases": [
+    {
+      "name": "zero_contributions_is_canonical_silence",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        },
+        "frame_count": 3,
+        "contributions": []
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "000000000000000000000000",
+        "values": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "single_contribution_quantizes_once",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 1,
+          "sample_format": "int16"
+        },
+        "frame_count": 4,
+        "contributions": [
+          {
+            "float32_le_hex": "000000bf0000803e0000803f0000c0bf"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "00c00020ff7f0080",
+        "values": [
+          -16384,
+          8192,
+          32767,
+          -32768
+        ]
+      }
+    },
+    {
+      "name": "two_ordered_contributions_sum_not_average_or_first",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        },
+        "frame_count": 2,
+        "contributions": [
+          {
+            "float32_le_hex": "0000003f000080bf0000803e000000be"
+          },
+          {
+            "float32_le_hex": "0000803e000000bf000000be0000003f"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "0060008000100030",
+        "values": [
+          24576,
+          -32768,
+          4096,
+          12288
+        ]
+      }
+    },
+    {
+      "name": "three_contributions_sum_in_order_not_duplicated",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        },
+        "frame_count": 1,
+        "contributions": [
+          {
+            "float32_le_hex": "0000003f0000803e"
+          },
+          {
+            "float32_le_hex": "0000803e0000003e"
+          },
+          {
+            "float32_le_hex": "0000003e0000803d"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "00700038",
+        "values": [
+          28672,
+          14336
+        ]
+      }
+    },
+    {
+      "name": "above_full_scale_headroom_preserved_before_float32_quantization",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 1,
+          "sample_format": "float32"
+        },
+        "frame_count": 1,
+        "contributions": [
+          {
+            "float32_le_hex": "0000c03f"
+          },
+          {
+            "float32_le_hex": "000040bf"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "0000403f",
+        "values": [
+          0.75
+        ]
+      }
+    },
+    {
+      "name": "above_full_scale_headroom_preserved_before_int16_quantization",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 1,
+          "sample_format": "int16"
+        },
+        "frame_count": 1,
+        "contributions": [
+          {
+            "float32_le_hex": "0000c03f"
+          },
+          {
+            "float32_le_hex": "000040bf"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "0060",
+        "values": [
+          24576
+        ]
+      }
+    },
+    {
+      "name": "inverted_contributions_cancel_to_exact_zero",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 1,
+          "sample_format": "int16"
+        },
+        "frame_count": 2,
+        "contributions": [
+          {
+            "float32_le_hex": "0000c03f9a99193f"
+          },
+          {
+            "float32_le_hex": "0000c0bf9a9919bf"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "00000000",
+        "values": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "int16_saturation_never_wraps",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        },
+        "frame_count": 2,
+        "contributions": [
+          {
+            "float32_le_hex": "0000c03f0000003f0000c0bf000000bf"
+          },
+          {
+            "float32_le_hex": "0000c03f000000bf0000c0bf0000003f"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "ff7f000000800000",
+        "values": [
+          32767,
+          0,
+          -32768,
+          0
+        ]
+      }
+    },
+    {
+      "name": "int32_saturation_never_wraps",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 1,
+          "sample_format": "int32"
+        },
+        "frame_count": 2,
+        "contributions": [
+          {
+            "float32_le_hex": "0000c03f0000c0bf"
+          },
+          {
+            "float32_le_hex": "0000c03f0000c0bf"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "ffffff7f00000080",
+        "values": [
+          2147483647,
+          -2147483648
+        ]
+      }
+    },
+    {
+      "name": "uint8_keeps_unsigned_center_and_saturates",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 1,
+          "sample_format": "uint8"
+        },
+        "frame_count": 3,
+        "contributions": [
+          {
+            "float32_le_hex": "0000103f00000000000080bf"
+          },
+          {
+            "float32_le_hex": "0000103f0000103f000080bf"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "ffc800",
+        "values": [
+          255,
+          200,
+          0
+        ]
+      }
+    },
+    {
+      "name": "float32_clamps_after_summing",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 1,
+          "sample_format": "float32"
+        },
+        "frame_count": 3,
+        "contributions": [
+          {
+            "float32_le_hex": "0000003f000040bf6666663f"
+          },
+          {
+            "float32_le_hex": "0000803e000000bf0000003f"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "0000403f000080bf0000803f",
+        "values": [
+          0.75,
+          -1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "stereo_interleaving_is_per_channel",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        },
+        "frame_count": 1,
+        "contributions": [
+          {
+            "float32_le_hex": "0000803e000080be"
+          },
+          {
+            "float32_le_hex": "0000803e0000803e"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "mixed_pcm",
+        "payload_hex": "00400000",
+        "values": [
+          16384,
+          0
+        ]
+      }
+    },
+    {
+      "name": "payload_length_mismatch_is_rejected",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 2,
+          "sample_format": "int16"
+        },
+        "frame_count": 2,
+        "contributions": [
+          {
+            "float32_le_hex": "00000000"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_mix_invalid"
+      }
+    },
+    {
+      "name": "mix_output_spec_rejects_more_than_stereo",
+      "operation": "mix_pcm",
+      "input": {
+        "output_spec": {
+          "sample_rate": 48000,
+          "channel_count": 6,
+          "sample_format": "int16"
+        },
+        "frame_count": 1,
+        "contributions": [
+          {
+            "float32_le_hex": "00000000"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "error",
+        "code": "media_audio_output_spec_invalid"
+      }
+    }
+  ]
+}
