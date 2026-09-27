@@ -314,6 +314,28 @@ def _begin_body_move(
     assert timeline.drag_overlay_geometries(), "move ghost did not arm"
 
 
+def _card_x(timeline: Any, visual_key: str) -> float:
+    return timeline.rendered_card_geometry(visual_key)["x"]
+
+
+def _wait_for_card_x(
+    workspace: WorkspaceDriver,
+    timeline: Any,
+    visual_key: str,
+    expected_x: float,
+    *,
+    timeout_ms: int = 2_000,
+) -> None:
+    """Wait until the real QML card settles at its preview position."""
+
+    workspace.wait_for(
+        lambda: abs(_card_x(timeline, visual_key) - expected_x) <= 1.0,
+        description=f"card {visual_key} to move to {expected_x}",
+        observe=lambda: _card_x(timeline, visual_key),
+        timeout_ms=timeout_ms,
+    )
+
+
 def _inserted_duration(window: Any, clip_id: str) -> Time:
     project = _session(window).observe().project
     item = project.timeline.get_clip(clip_id)
@@ -641,10 +663,18 @@ def test_semantic_magnetic_media_drop_inserts_at_boundary(
 
         media = workspace.media_panel()
         asset_id = media.root.projections[0].asset_id
+        clip_b_key = timeline.card_key_for_clip("clip-b")
+        clip_b_before = _card_x(timeline, clip_b_key)
         point = timeline.lane_global_point(0, _seconds(4))
         media.drag_asset_over(asset_id, (point,))
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True
+        workspace.wait_for(
+            lambda: _card_x(timeline, clip_b_key) > clip_b_before + 1.0,
+            description="magnetic preview moves downstream card right",
+            observe=lambda: _card_x(timeline, clip_b_key),
+            timeout_ms=2_000,
+        )
         workspace.release_media_drag_at(point)
         workspace.wait_for(
             lambda: len(
@@ -844,13 +874,19 @@ def test_semantic_magnetic_move_out_inserts_and_pushes_target(
         )
         clip_key = timeline.card_key_for_clip("clip-a")
         overlay_key = timeline.card_key_for_clip("overlay-downstream")
+        scale = timeline.viewport_scale()
         ghost = {
             key: x for key, x, _width in timeline.drag_overlay_geometries()
         }
         assert abs(ghost[clip_key] - 7 * pixels_per_second) <= 1
-        # Presentation-only preview: the pushed Clip already shows its final
-        # target-Track position before release.
-        assert abs(ghost[overlay_key] - 10 * pixels_per_second) <= 1
+        # Presentation-only preview: the real pushed card has moved to its
+        # final target-Track position before release, not just an overlay.
+        _wait_for_card_x(
+            workspace,
+            timeline,
+            overlay_key,
+            float(10 * pixels_per_second * scale),
+        )
         assert timeline.root._commit_target_track_id == "track-v2"
         assert timeline.root._rejection_visual is None
         timeline.release_drag_pointer()
@@ -970,9 +1006,22 @@ def test_semantic_magnetic_move_out_clip_keeps_elements(
             "linked-video",
             target_index=timeline.track_index("track-v2"),
         )
-        # One dragged ghost plus a presentation-only preview of every V2 Clip
-        # the magnetic insert displaces (overlay-downstream and secondary-video).
-        assert len(timeline.drag_overlay_visual_keys()) == 3
+        # Only the dragged ghost stays an overlay; every V2 Clip the magnetic
+        # insert displaces moves its real card to its final position.
+        scale = timeline.viewport_scale()
+        assert len(timeline.drag_overlay_visual_keys()) == 1
+        _wait_for_card_x(
+            workspace,
+            timeline,
+            timeline.card_key_for_clip("overlay-downstream"),
+            float(9 * timeline.pixels_per_second() * scale),
+        )
+        _wait_for_card_x(
+            workspace,
+            timeline,
+            timeline.card_key_for_clip("secondary-video"),
+            float(22 * timeline.pixels_per_second() * scale),
+        )
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _starts(window, "track-v2").get("linked-video")
@@ -1205,6 +1254,8 @@ def test_semantic_magnetic_cross_track_escape_cancel_has_no_side_effect(
         timeline = workspace.timeline()
         session = _session(window)
         entry_count = session.observe().editing.history.entry_count
+        pushed_key = timeline.card_key_for_clip("overlay-downstream")
+        pushed_before = _card_x(timeline, pushed_key)
 
         _begin_body_move(
             workspace,
@@ -1212,8 +1263,16 @@ def test_semantic_magnetic_cross_track_escape_cancel_has_no_side_effect(
             "clip-b",
             target_index=timeline.track_index("track-v2"),
         )
+        # The give-way preview is live during the drag...
+        workspace.wait_for(
+            lambda: _card_x(timeline, pushed_key) != pushed_before,
+            description="target card to preview its give-way position",
+            observe=lambda: _card_x(timeline, pushed_key),
+        )
         timeline.cancel_drag_with_escape()
         assert timeline.root.has_active_drag is False
+        # ...and Escape restores the card without touching the Project.
+        assert _card_x(timeline, pushed_key) == pytest.approx(pushed_before)
         assert session.observe().editing.history.entry_count == entry_count
         assert _starts(window, "track-v1").get("clip-b") == _seconds(3)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(7)
@@ -1671,6 +1730,14 @@ def test_semantic_secondary_track_magnetic_reorder(
             target_index=timeline.track_index("track-v2"),
             dx=-4 * pixels_per_second,
         )
+        # The secondary magnetic insert really gives way during the drag: the
+        # pushed sibling card already sits at its final V2 position.
+        _wait_for_card_x(
+            workspace,
+            timeline,
+            timeline.card_key_for_clip("secondary-head"),
+            float(5 * pixels_per_second * timeline.viewport_scale()),
+        )
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _starts(window, "track-v2").get("overlay-downstream")
@@ -1716,6 +1783,12 @@ def test_semantic_target_magnetic_off_collision_is_rejected(
         assert timeline.root._commit_target_track_id is None
         assert timeline.root._rejection_visual is not None
         assert timeline.root._rejection_visual["code"] == "clip_overlap"
+        # Magnetic off never previews give-way: the target card stays put.
+        assert _card_x(
+            timeline, timeline.card_key_for_clip("overlay-downstream")
+        ) == pytest.approx(
+            float(7 * timeline.pixels_per_second() * timeline.viewport_scale())
+        )
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: timeline.root.has_active_drag is False,
@@ -1746,6 +1819,10 @@ def test_semantic_main_drag_out_keeps_source_layout_until_commit(
         # Two-phase feedback exception: dragging off the main Track shows the
         # target insert/push preview, but never a source-Track compaction
         # preview. The source compacts only in the commit transaction.
+        source_before = {
+            clip_id: _card_x(timeline, timeline.card_key_for_clip(clip_id))
+            for clip_id in ("clip-b", "clip-c")
+        }
         _begin_body_move(
             workspace,
             timeline,
@@ -1753,13 +1830,18 @@ def test_semantic_main_drag_out_keeps_source_layout_until_commit(
             target_index=timeline.track_index("track-v2"),
             dx=7 * pixels_per_second,
         )
-        overlay = timeline.root._input_envelope().drag_overlay.clips
-        modes = {item.visual_key: item.mode for item in overlay}
-        assert modes[timeline.card_key_for_clip("overlay-downstream")] == (
-            "magnetic_push"
+        # The target Track really gives way: the pushed V2 card moves to its
+        # final position, while the main source Track never previews compaction.
+        _wait_for_card_x(
+            workspace,
+            timeline,
+            timeline.card_key_for_clip("overlay-downstream"),
+            float(10 * pixels_per_second * timeline.viewport_scale()),
         )
-        assert timeline.card_key_for_clip("clip-b") not in modes
-        assert timeline.card_key_for_clip("clip-c") not in modes
+        for clip_id, before_x in source_before.items():
+            assert _card_x(
+                timeline, timeline.card_key_for_clip(clip_id)
+            ) == pytest.approx(before_x)
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _starts(window, "track-v2").get("clip-a") == _seconds(7),

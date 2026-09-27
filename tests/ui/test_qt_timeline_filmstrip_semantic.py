@@ -366,6 +366,19 @@ class _SampleContinuity:
         )
 
 
+def _visible_filmstrip_image_count(timeline: object) -> int:
+    """Count instantiated, visible QML filmstrip images."""
+
+    root = timeline.qml_root
+    count = 0
+    stack = list(root.childItems())
+    while stack:
+        item = stack.pop()
+        if item.objectName() == "timelineFilmstripImage" and item.isVisible():
+            count += 1
+        stack.extend(item.childItems())
+    return count
+
 def test_formal_workspace_scroll_keeps_samples_and_delegates(
     qt_application: object,
     tmp_path: Path,
@@ -380,6 +393,11 @@ def test_formal_workspace_scroll_keeps_samples_and_delegates(
         # Zoom in so the Timeline really overflows the viewport and the
         # horizontal scrollbar is a live user control.
         resource = _prepare_scrollable_filmstrip(driver, window, timeline)
+        driver.wait_for(
+            lambda: _visible_filmstrip_image_count(timeline) > 0,
+            description="visible QML filmstrip image",
+            timeout_ms=5_000,
+        )
 
         root = timeline.root._quick_view.rootObject()
         assert root is not None
@@ -642,3 +660,99 @@ def _clip_id_for_asset_absent(session: object, asset_id: str) -> bool:
     except AssertionError:
         return True
     return False
+
+
+def _force_1x(driver: object, timeline: object) -> None:
+    from fractions import Fraction
+
+    if timeline.root._input_envelope().viewport.horizontal_scale == Fraction(1, 1):
+        return
+    timeline.root._propose_horizontal_scale(Fraction(1, 1))
+    driver.wait_for(
+        lambda: timeline.root._input_envelope().viewport.horizontal_scale
+        == Fraction(1, 1),
+        description="1x horizontal scale",
+        timeout_ms=5_000,
+    )
+
+
+def _assert_no_stale_ready_samples(resource: object) -> None:
+    """Every resident ready token must still belong to the current plan."""
+
+    desired = set(resource._filmstrip_requests)
+    assert set(resource._filmstrip_images) <= desired
+    assert set(resource._filmstrip_states) <= desired
+    for visual in resource.filmstrip_visuals:
+        for sample in visual.samples:
+            if sample.state == "ready":
+                assert sample.token in desired
+
+
+def test_formal_workspace_save_close_reopen_and_tab_switch_regenerate_filmstrip(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Cold open, Save/Close/Reopen and tab switch re-derive fresh samples.
+
+    ``TE-REQ-085``/``TE-REQ-123``/``PPC-REQ-063``: there is no disk cache, so a
+    reopened tab must show an operable card and then progressively fetch the
+    visible frames again, and a late delivery from a closed tab must never be
+    accepted by the new one.
+    """
+
+    from movix.core import FrameRate
+    from tests.core.support import make_empty_project
+    from tests.ui.support import WorkspaceDriver
+
+    project_file = _filmstrip_workspace_project(tmp_path)
+    window, driver, timeline = _open_workspace(qt_application, project_file)
+    try:
+        resource = _wait_for_filmstrip(driver, window, minimum=2)
+        _force_1x(driver, timeline)
+        resource = _wait_for_filmstrip(driver, window, minimum=2)
+        cold_ready = _ready_tokens(resource)
+        assert cold_ready
+        _assert_no_stale_ready_samples(resource)
+
+        # Save, close the real tab, and reopen the same file.
+        window._actions["save"].trigger()
+        qt_application.processEvents()
+        driver.close_tab(0)
+        qt_application.processEvents()
+
+        assert window.open_project(project_file) is not None
+        window.show()
+        qt_application.processEvents()
+        driver2 = WorkspaceDriver(window, application=qt_application)
+        timeline2 = driver2.timeline()
+        driver2.wait_for(
+            lambda: timeline2.visible_track_count() >= 1,
+            description="reopened tracks to render",
+        )
+        _force_1x(driver2, timeline2)
+        reopened = _wait_for_filmstrip(driver2, window, minimum=2)
+        assert _ready_tokens(reopened)
+        # The reopened runtime owns its own plan and no stale token survives.
+        _assert_no_stale_ready_samples(reopened)
+
+        # Open a second tab, switch away and back: the filmstrip is re-derived
+        # for the foreground tab and the background tab's late results cannot
+        # leak into it.
+        other = tmp_path / "other.movix"
+        make_empty_project(
+            name="Other",
+            project_id="other-project",
+            edit_rate=FrameRate(25, 1),
+        ).save_json(other)
+        assert window.open_project(other) is not None
+        qt_application.processEvents()
+        driver2.select_tab(1)
+        driver2.select_tab(0)
+        timeline3 = driver2.timeline()
+        _force_1x(driver2, timeline3)
+        returned = _wait_for_filmstrip(driver2, window, minimum=2)
+        assert _ready_tokens(returned)
+        _assert_no_stale_ready_samples(returned)
+        assert timeline3.root._filmstrip_image_token_count >= 1
+    finally:
+        _dispose(window, qt_application)

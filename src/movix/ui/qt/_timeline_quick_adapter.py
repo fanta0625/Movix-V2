@@ -640,6 +640,7 @@ class _TimelineQuickAdapter(QWidget):
         self._qml_cards_model: object | None = None
         self._qml_card_visuals: dict[str, object] = {}
         self._qml_card_geometry: dict[str, object] = {}
+        self._qml_card_move_preview: dict[str, object] = {}
         self._qml_card_filmstrip: dict[str, object] = {}
         self._qml_card_waveform: dict[str, object] = {}
         self._qml_card_resources: dict[str, object] = {}
@@ -2490,12 +2491,31 @@ class _TimelineQuickAdapter(QWidget):
             ),
         }
 
+    def _publish_card_move_preview(self) -> None:
+        """Publish magnetic offsets immediately for a live drag gesture."""
+
+        quick_view = self._quick_view
+        envelope = self._accepted_render_envelope
+        if quick_view is None or envelope is None:
+            return
+        try:
+            root = quick_view.rootObject()
+        except RuntimeError:
+            return
+        if root is None:
+            return
+        root.setProperty(
+            "cardMovePreview",
+            self._build_move_preview_offsets(envelope),
+        )
+
     def _publish_media_drop_visual(
         self,
         placement: _MediaDropPlacement | None,
     ) -> None:
         payload = self._media_drop_visual_payload(placement)
         self._media_drop_visual = payload
+        self._publish_card_move_preview()
         quick_view = self._quick_view
         if quick_view is None:
             return
@@ -3394,63 +3414,83 @@ class _TimelineQuickAdapter(QWidget):
         self._move_preview_moves = ()
         self._move_preview_track_id = None
 
-    def _build_move_preview_visuals(
+    def _build_move_preview_offsets(
         self,
         envelope: _TimelineRenderEnvelope,
-        selected_clip_ids: tuple[str, ...],
-    ) -> list[_TimelineDragOverlayVisual]:
-        """Presentation-only preview of the Clips the magnetic insert displaces.
+    ) -> dict[str, object]:
+        """Presentation-only offset for the Clips the magnetic insert displaces.
 
-        The geometry is read straight from the app candidate's exact
+        The target geometry is read straight from the app candidate's exact
         ``MoveClipsEdit`` (the same final-state plan the release commits), so
         the preview and the committed target-Track layout are value-identical.
-        The dragged selection is drawn by the move ghost instead, and a move out
-        of the main Track never previews source-Track compaction (the two-phase
+        The leaf moves the *real* displaced card by this content-space delta
+        instead of drawing a second translucent block, so the user sees the
+        following cards reorder to their final positions. The dragged
+        selection is drawn by the move ghost instead, and a move out of the
+        main Track never previews source-Track compaction (the two-phase
         feedback exception); only target-Track moves are shown.
         """
 
-        if not self._move_preview_moves or self._move_preview_track_id is None:
-            return []
+        placement = self._media_drop_placement
+        context = self._media_drag_context
+        media_preview_active = (
+            placement is not None
+            and placement.valid
+            and context is not None
+            and placement.track_id is not None
+            and self._main_track_id() == placement.track_id
+            and context.duration is not None
+            and context.duration > Time.zero()
+        )
+        if not self._move_preview_moves and not media_preview_active:
+            return {}
         projection = self._render_owner.projection
         if projection is None:
-            return []
-        selected = set(selected_clip_ids)
+            return {}
+        selected = set(self._selected_clip_ids)
         pixels_per_second = projection._pixels_per_second
-        preview: list[_TimelineDragOverlayVisual] = []
-        seen: set[str] = set()
-        for move in self._move_preview_moves:
-            clip_id = getattr(move, "clip_id", None)
-            if clip_id is None or clip_id in selected:
-                continue
-            if getattr(move, "target_track_id", None) != self._move_preview_track_id:
-                continue
-            try:
-                visual_key = str(projection._resolve_visual_key(clip_id))
-            except (KeyError, TypeError):
-                continue
-            if visual_key in seen:
-                continue
-            card = self._card_for_key(envelope, visual_key)
-            if card is None:
-                continue
-            seen.add(visual_key)
-            at = getattr(move, "at", None)
-            if at is None:
-                continue
-            preview.append(
-                _TimelineDragOverlayVisual(
-                    visual_key=visual_key,
-                    geometry=_PixelGeometry(
-                        x=at.to_fraction() * pixels_per_second,
-                        y=card.geometry.y,
-                        width=card.geometry.width,
-                        height=card.geometry.height,
-                    ),
-                    mode="magnetic_push",
-                    state="active",
-                    z_order=25,
+        preview: dict[str, object] = {}
+        if self._move_preview_track_id is not None:
+            for move in self._move_preview_moves:
+                clip_id = getattr(move, "clip_id", None)
+                if clip_id is None or clip_id in selected:
+                    continue
+                if getattr(move, "target_track_id", None) != self._move_preview_track_id:
+                    continue
+                try:
+                    visual_key = str(projection._resolve_visual_key(clip_id))
+                except (KeyError, TypeError):
+                    continue
+                if visual_key in preview:
+                    continue
+                card = self._card_for_key(envelope, visual_key)
+                if card is None:
+                    continue
+                at = getattr(move, "at", None)
+                if at is None:
+                    continue
+                target_x = at.to_fraction() * pixels_per_second
+                preview[visual_key] = {
+                    "x": float(target_x - card.geometry.x),
+                    "y": 0.0,
+                }
+
+        # Media Panel insertion has no existing MoveClipsEdit until release,
+        # but its magnetic placement still has to show the same final spacing
+        # while the pointer is held. Shift the rendered cards at or after the
+        # insertion boundary by the incoming composite Clip duration.
+        if media_preview_active:
+            insert_x = placement.at.to_fraction() * pixels_per_second
+            shift_x = context.duration.to_fraction() * pixels_per_second
+            for card in envelope.snapshot.clips:
+                if card.geometry.x < insert_x:
+                    continue
+                if projection._member_track_id(card.visual_key) != placement.track_id:
+                    continue
+                preview.setdefault(
+                    card.visual_key,
+                    {"x": float(shift_x), "y": 0.0},
                 )
-            )
         return preview
 
     def _publish_move_candidate_feedback(
@@ -4561,9 +4601,6 @@ class _TimelineQuickAdapter(QWidget):
                     z_order=25,
                 )
             )
-        visuals.extend(
-            self._build_move_preview_visuals(envelope, tuple(selected))
-        )
         return _TimelineDragOverlay(tuple(visuals))
 
     def _build_slip_drag_overlay(
@@ -7868,6 +7905,7 @@ class _TimelineQuickAdapter(QWidget):
         self._qml_cards_model = None
         self._qml_card_visuals = {}
         self._qml_card_geometry = {}
+        self._qml_card_move_preview = {}
         self._qml_card_filmstrip = {}
         self._qml_card_waveform = {}
         self._qml_card_resources = {}
@@ -7941,6 +7979,16 @@ class _TimelineQuickAdapter(QWidget):
             if core != previous_core:
                 root.setProperty("projection", core)
                 self._qml_core_projection = core
+
+        # A magnetic insert preview is presentation-only card movement derived
+        # from the same app candidate the release commits. It is published
+        # separately from the structural projection and from the card
+        # geometry so the leaf animates the real displaced cards without
+        # rebuilding their delegates or drawing a second translucent block.
+        move_preview = self._build_move_preview_offsets(envelope)
+        if move_preview != self._qml_card_move_preview:
+            root.setProperty("cardMovePreview", move_preview)
+            self._qml_card_move_preview = move_preview
 
         if previous_snapshot is None or snapshot.ticks is not previous_snapshot.ticks:
             ticks = [_qml_tick(tick) for tick in snapshot.ticks]

@@ -59,6 +59,10 @@ Item {
     property var cardsModel: null
     property var cardVisuals: ({})
     property var cardGeometry: ({})
+    // Presentation-only content-space offset for the Clips a magnetic insert
+    // displaces; the real card moves to its final position instead of a
+    // second translucent overlay being drawn. Cleared on cancel/reject/stale.
+    property var cardMovePreview: ({})
     property var cardFilmstrip: ({})
     property var cardWaveform: ({})
     property var cardResources: ({})
@@ -141,7 +145,6 @@ Item {
 
     function dragOverlayColor(mode) {
         if (mode === "move") return root.themeColor("warning")
-        if (mode === "magnetic_push") return root.themeColor("accent_violet")
         if (mode === "slip" || mode === "slide")
             return root.themeColor("accent_violet")
         return root.themeColor("error")
@@ -369,6 +372,21 @@ Item {
         for (var i = 0; i < root.selectionVisual.length; i++) {
             var selected = root.selectionVisual[i]
             if (selected.visualKey === visualKey && selected.tokens.indexOf(token) >= 0) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function magneticSourceHidden(visualKey) {
+        if (Object.keys(root.cardMovePreview).length === 0) {
+            return false
+        }
+        if (!selectionHas(visualKey, "selected")) {
+            return false
+        }
+        for (var i = 0; i < root.projection.dragOverlay.length; i++) {
+            if (root.projection.dragOverlay[i].mode === "move") {
                 return true
             }
         }
@@ -942,9 +960,32 @@ Item {
                     property string pointerEdge: pointerState === null
                         ? ""
                         : (pointerState.edge || "")
-                    x: geometry.x * cardScale
-                    y: geometry.y
+                    readonly property var movePreview:
+                        root.cardMovePreview[cardKey] || null
+                    readonly property bool magneticSourceHidden:
+                        root.magneticSourceHidden(cardKey)
+                    x: (geometry.x
+                        + (movePreview ? movePreview.x : 0)) * cardScale
+                    y: geometry.y + (movePreview ? movePreview.y : 0)
                         - root.projection.ruler.geometry.height
+                    opacity: card.magneticSourceHidden ? 0 : 1
+                    // A magnetic give-way moves the real card to its final
+                    // position with a short OutCubic settle. The dragged ghost
+                    // still follows the pointer directly, so it never lags.
+                    Behavior on x {
+                        enabled: card.movePreview !== null
+                        NumberAnimation {
+                            duration: 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    Behavior on y {
+                        enabled: card.movePreview !== null
+                        NumberAnimation {
+                            duration: 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
                     width: Math.max(1, geometry.width * cardScale)
                     height: Math.max(1, geometry.height)
                     radius: 2
@@ -964,11 +1005,9 @@ Item {
                         id: cardBackground
                         anchors.fill: parent
                         color: root.themeColor(card.visual.themeToken)
-                        opacity: 0.94
-                        radius: 2
+                        opacity: card.magneticSourceHidden ? 0 : 1
                     }
-
-                    Item {
+                    Rectangle {
                         id: filmstripLayer
                         anchors.left: parent.left
                         anchors.right: parent.right
@@ -976,7 +1015,7 @@ Item {
                         height: card.filmstripRegionHeight
                         clip: true
                         visible: card.filmstripSamples !== null
-                            && card.filmstripSamples.count() > 0
+                            && card.filmstripSamples.sampleCount > 0
 
                         Repeater {
                             objectName: "timelineFilmstripSamples"
@@ -1040,7 +1079,7 @@ Item {
                         anchors.fill: parent
                         clip: true
                         visible: card.waveformSamples !== null
-                            && card.waveformSamples.count() > 0
+                            && card.waveformSamples.sampleCount > 0
                         readonly property int laneCount: card.waveformSamples === null
                             ? 1
                             : Math.max(1, card.waveformSamples.laneCount)
@@ -1315,24 +1354,10 @@ Item {
                     width: Math.max(1, modelData.geometry.width * root.projectionViewport.scaleX)
                     height: Math.max(1, modelData.geometry.height)
                     z: modelData.layerZ
-                    // A magnetic insert preview expresses cause: the displaced
-                    // Clips settle with a short OutCubic, never a decorative
-                    // bounce. The dragged ghost still follows the pointer
-                    // directly so it never lags the cursor.
-                    Behavior on x {
-                        enabled: moveGhost.modelData.mode === "magnetic_push"
-                        NumberAnimation {
-                            duration: 160
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                    Behavior on y {
-                        enabled: moveGhost.modelData.mode === "magnetic_push"
-                        NumberAnimation {
-                            duration: 160
-                            easing.type: Easing.OutCubic
-                        }
-                    }
+                    // The dragged ghost follows the pointer directly so it
+                    // never lags the cursor. A magnetic give-way is drawn by
+                    // moving the real displaced card (``cardMovePreview``),
+                    // not by a second translucent overlay here.
                     Rectangle {
                         anchors.fill: parent
                         color: root.dragOverlayColor(moveGhost.modelData.mode)

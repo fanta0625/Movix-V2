@@ -210,6 +210,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._filmstrip_suspended = False
         self._filmstrip_retry_scheduled = False
         self._filmstrip_retry_attempts = 0
+        self._observation_delivery_retry_attempts = 0
         self._filmstrip_desired_signature: tuple[str, ...] | None = None
         self._capacity_listener_token: str | None = None
         self._waveform_generation = 0
@@ -252,6 +253,11 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                 self._signals.waveform_capacity.emit
             )
         )
+        # The first viewport can be published immediately before this runtime
+        # is constructed during direct project launch. Re-plan once after the
+        # event loop has settled so that startup does not depend on a later
+        # resize or scroll to create visible filmstrip requests.
+        QTimer.singleShot(250, self._plan_filmstrip)
 
     @property
     def is_closed(self) -> bool:
@@ -458,6 +464,12 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._project = project
         self._project_revision = _revision(project_revision, "project_revision")
         self._start(project, self._project_revision)
+        # A reactivated tab must never keep the previous activation's ``ready``
+        # visuals whose provider images were dropped on revoke. Re-plan the
+        # visible cells now so the leaf shows honest pending placeholders until
+        # the fresh observation delivery arrives and fills them progressively.
+        self._plan_filmstrip()
+        self._plan_waveform()
 
     def revoke(self, *, stale: bool = True, keep_images: bool = False) -> None:
         if self._closed and not self._active:
@@ -593,6 +605,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             plan=plan,
             subscription_id=subscription.subscription_id,
         )
+        self._observation_delivery_retry_attempts = 0
 
     @Slot(object)
     def _accept_delivery(self, delivery: object) -> None:
@@ -637,10 +650,18 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             )
         except (TypeError, ValueError, KeyError):
             return
-        self._subscription = None
-        self._gate = None
         owner_envelope = getattr(self._render_owner, "envelope", None)
         if not isinstance(owner_envelope, _TimelineRenderEnvelope):
+            # The formal launcher can deliver media observation before the
+            # QQuick Timeline has published its first render envelope. Keep
+            # the gate alive and retry after renderer startup instead of
+            # losing the one-shot delivery and leaving filmstrip pending
+            # forever. The delay avoids an event-loop retry storm, while the
+            # active/gate checks above make the retry harmless after teardown.
+            QTimer.singleShot(
+                50,
+                lambda value=delivery: self._accept_delivery(value),
+            )
             return
         accepted = self._render_owner.publish_resource_visuals(
             visuals,
@@ -651,6 +672,9 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return
         if not self._render_view._set_render_envelope(accepted):
             return
+        self._subscription = None
+        self._gate = None
+        self._observation_delivery_retry_attempts = 0
         self._accepted_evidence = evidence
         self._accepted_media = accepted_media
         self._plan_filmstrip()
@@ -770,7 +794,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                     token=classification.token,
                     status_text=classification.status_text,
                 )
-            if classification.token in {"match", "unverified"} and isinstance(
+            if classification.token in {"match", "unverified", "changed"} and isinstance(
                 member.result, AssetObservedMedia
             ):
                 accepted_media[clip_binding.asset_id] = (
@@ -832,6 +856,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             if classification is not None and classification.token in {
                 "match",
                 "unverified",
+                "changed",
             }:
                 continue
             del self._accepted_media[asset_id]
