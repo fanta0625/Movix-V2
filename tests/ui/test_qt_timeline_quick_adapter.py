@@ -919,9 +919,9 @@ def test_qml_places_ticks_only_in_the_ruler_layer() -> None:
     body_start = source.index("id: bodyViewport")
     body_source = source[body_start:]
 
-    assert source.count("model: root.projection.ticks") == 1
+    assert source.count("model: root.projectionTicks") == 1
     assert ruler_ticks in source[:body_start]
-    assert "root.projection.ticks" not in body_source
+    assert "root.projectionTicks" not in body_source
     assert "timeline_grid" not in body_source
     assert 'objectName: "timelineTrackLanes"' in body_source
 
@@ -4889,6 +4889,41 @@ def _run_follow_animation(adapter: object, application: object) -> None:
         _process_events(application)
         time.sleep(0.005)
     _process_events(application)
+
+
+def test_playhead_update_does_not_reconvert_media_samples(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.ui.qt import _timeline_quick_adapter as module
+
+    owner, adapter, _proposals, _accept = _ready_scrollbar_adapter(
+        qt_application
+    )
+    calls = []
+
+    def unexpected_conversion(value):
+        calls.append(value)
+        return []
+
+    try:
+        monkeypatch.setattr(
+            module, "_qml_card_filmstrip", unexpected_conversion
+        )
+        monkeypatch.setattr(
+            module, "_qml_card_waveform", unexpected_conversion
+        )
+        _publish_playhead(
+            owner,
+            adapter,
+            _follow_trigger_time(owner, adapter, fraction=Fraction(1, 2)),
+        )
+        assert calls == []
+        assert abs(_playhead_fraction(adapter) - 0.5) < 0.02
+    finally:
+        adapter.close()
+        adapter.deleteLater()
+        _process_events(qt_application)
 
 
 def test_playhead_follow_pan_returns_past_trigger_to_reset_fraction(

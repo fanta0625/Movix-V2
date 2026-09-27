@@ -116,6 +116,9 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
   归约对 zoom 单调：粗粒度聚合不会隐藏细粒度已覆盖的尖峰。
 - cell 网格锚定在绝对源时间：同一 zoom 下滚动不改变既定采样窗口；左侧 trim/slip 只在边界增删 cell；
   move 不改变源窗口；zoom 改变 step，因此重新聚合但不重新解码已缓存 base bucket。
+- 同 zoom 的 viewport 更新可保留有界预取范围：建立范围时两侧各至多四分之一视口，且每 lane 总计不超过既有 1024-cell 预算，优先覆盖可见区域。视口仍落在该范围内时复用 cells、已接受样本和 leaf 行；超出范围时更新边缘样本。缩放或源映射变化不得复用不匹配窗口；垂直不可见轨不规划。
+- 同长度的连续平移可移动并重新赋值离开范围的 leaf 行，复用其 delegate；重叠样本的行身份与峰值必须保持。其他插入按连续范围通知，不改变真实重排语义。
+- scope、generation 和媒体 evidence 未变时，同一精确 cell 可复用已接受 ready 聚合及 chunk 请求；复用集合只保留当前计划中的 cells，取消时清空。完整 ready 计划未变时可直接复用结果；pending/failed 不得阻止重试。
 - 边界部分 cell 只覆盖其与 Clip source range 相交的部分；cell 窗口内任一采样未被真实数据覆盖时不返回 ready，
   已解码 chunk 上出现真实覆盖缺口时该 cell 诚实标记 `failed`，不会无限 pending 或伪装为 ready 静音。
 - chunk 可跨越 Clip 边界与缩放边界；跨 Clip/标签复用只依赖 identity，不依赖 card/zoom 几何。
@@ -143,8 +146,10 @@ Core/Project 对象或 raw exception。真实解码复用既有 optional PyAV �
   手势结束后重新规划可见 cell（已接受峰值保留）。
 - 迟到丢弃：交付携带精确 request；Qt 侧只有在 token 仍在当前 plan、且 `request` 与登记请求逐值相等时才接受。
   旧 revision/旧窗口/旧标签的 token 不在当前 plan，直接丢弃；`stale` 不是可发布的 leaf 状态。
-- 原子发布：viewport/工程投影被接受时，runtime 在同一次调用内完成对账并发布 waveform（不靠下一 tick 补回）；
-  「仅呈现方式变化」（linked→unlink→Undo）不新建 chunk、不重新订阅，因此不重复解码。
+- 原子发布：单个 settled viewport/工程投影被接受时，runtime 在同一次调用内完成对账并发布 waveform（不靠下一 tick 补回）；
+  「仅呈现方式变化」（linked→unlink→Undo）不新建 chunk、不重新订阅，因此不重复解码。快速连续的 viewport 变化
+  （`TE-REQ-039A` 平滑 follow pan、滚轮/滚动条连发）合并到**最后一个 settled accepted viewport** 上执行一次同样的原子对账；
+  期间已接受峰值保留在屏，最终 viewport 仍完整补齐，且过期中间 plan 不会建立订阅或覆盖最新结果。
 
 ## 7. 缓存、容量与 leaf 驻留
 

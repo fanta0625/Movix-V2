@@ -56,6 +56,15 @@ def _common_key_subsequence(
     therefore delegates) for any insert/delete/reorder combination.
     """
 
+    # Scrolling adds/removes boundary samples without reordering the overlap.
+    # Ready deliveries likewise change roles, not keys. Avoid the quadratic
+    # matrix for these hot paths (waveform lanes can contain 1024 cells).
+    common = set(previous).intersection(current)
+    previous_common = [key for key in previous if key in common]
+    current_common = [key for key in current if key in common]
+    if previous_common == current_common:
+        return common
+
     rows = len(previous)
     columns = len(current)
     lengths = [[0] * (columns + 1) for _ in range(rows + 1)]
@@ -127,17 +136,21 @@ class _TimelineKeyedRows:
             self.endRemoveRows()
 
         cursor = 0
-        for row in current:
+        while cursor < len(current):
+            row = current[cursor]
             key = str(row[key_role])
             if key in kept:
                 if str(rows[cursor][key_role]) != key:
                     raise ValueError("retained row order drifted")
                 cursor += 1
                 continue
-            self.beginInsertRows(QModelIndex(), cursor, cursor)
-            rows.insert(cursor, row)
+            end = cursor + 1
+            while end < len(current) and str(current[end][key_role]) not in kept:
+                end += 1
+            self.beginInsertRows(QModelIndex(), cursor, end - 1)
+            rows[cursor:cursor] = current[cursor:end]
             self.endInsertRows()
-            cursor += 1
+            cursor = end
 
         desired_by_key = {str(row[key_role]): row for row in current}
         for index, row in enumerate(rows):
@@ -436,6 +449,55 @@ class _TimelineWaveformSamplesModel(_TimelineKeyedRows, QAbstractListModel):
         self._layout = str(layout)
         self._mode = str(mode)
         self.waveformLayoutChanged.emit()
+
+    def _reuse_scrolled_rows(self, current: list[dict[int, object]]) -> bool:
+        """Recycle departed edge rows while keeping overlapping rows alive."""
+
+        rows = self._rows
+        if not rows or len(rows) != len(current):
+            return False
+        role = self.SampleKeyRole
+        previous_keys = [row[role] for row in rows]
+        current_keys = [row[role] for row in current]
+        if previous_keys == current_keys:
+            return False
+        count = len(rows)
+        if current_keys[0] in previous_keys:
+            shift = previous_keys.index(current_keys[0])
+            if not shift or previous_keys[shift:] != current_keys[:-shift]:
+                return False
+            first, last, destination = 0, shift - 1, count
+            rotated = rows[shift:] + rows[:shift]
+        elif previous_keys[0] in current_keys:
+            shift = current_keys.index(previous_keys[0])
+            if not shift or previous_keys[:-shift] != current_keys[shift:]:
+                return False
+            first, last, destination = count - shift, count - 1, 0
+            rotated = rows[-shift:] + rows[:-shift]
+        else:
+            return False
+        if not self.beginMoveRows(
+            QModelIndex(), first, last, QModelIndex(), destination
+        ):
+            return False
+        rows[:] = rotated
+        self.endMoveRows()
+        for index, desired in enumerate(current):
+            changed = [
+                key for key, value in desired.items()
+                if rows[index].get(key) != value
+            ]
+            if changed:
+                rows[index] = desired
+                self.dataChanged.emit(
+                    self.index(index, 0), self.index(index, 0), changed
+                )
+        return True
+
+    def apply_keyed_rows(self, current: list[dict[int, object]]) -> bool:
+        if self._reuse_scrolled_rows(current):
+            return True
+        return super().apply_keyed_rows(current)
 
     def set_samples(self, samples: object) -> None:
         current = [

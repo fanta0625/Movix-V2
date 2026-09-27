@@ -250,7 +250,9 @@ def _waveform_summary(adapter):
     )
 
 
-def test_real_waveform_reaches_the_qml_leaf(qt_application: object) -> None:
+def test_real_waveform_reaches_the_qml_leaf(
+    qt_application: object, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     project = _audio_only_project()
     render_owner, adapter = _rendered_timeline(project)
     runtime = _runtime(project, render_owner, adapter)
@@ -287,6 +289,33 @@ def test_real_waveform_reaches_the_qml_leaf(qt_application: object) -> None:
         assert any(
             sample.maximum - sample.minimum > 0.01 for sample in ready
         )
+        # Replanning an unchanged ready horizon must not reduce its peaks again.
+        def unexpected_reduction(*args, **kwargs):
+            raise AssertionError("unchanged ready cells were recomputed")
+
+        reduction = runtime._waveform_cell_envelope
+        monkeypatch.setattr(
+            runtime, "_waveform_cell_envelope", unexpected_reduction
+        )
+        before = runtime.waveform_visuals
+        runtime.on_viewport_changed()
+        assert runtime.waveform_visuals == before
+        calls = []
+
+        def record_reduction(*args, **kwargs):
+            calls.append(args[1].sample_key)
+            return reduction(*args, **kwargs)
+
+        monkeypatch.setattr(
+            runtime, "_waveform_cell_envelope", record_reduction
+        )
+        # Keeping decoded chunks across cancellation must not keep stale
+        # generation-scoped reductions or their subscription requests.
+        runtime._cancel_waveform(stale=True, keep_data=True)
+        visuals, unresolved = runtime._reconcile_waveform()
+        assert calls
+        assert not unresolved
+        assert visuals == before
     finally:
         runtime.close()
 

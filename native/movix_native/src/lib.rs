@@ -7,6 +7,7 @@
 
 mod audio_executor;
 mod executor;
+mod ffmpeg_log;
 mod rational;
 mod session;
 

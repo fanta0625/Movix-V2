@@ -61,6 +61,22 @@ contract and by unit tests of the callback, not a directly measured result.
 `close()` therefore keeps its timeout-detach path and does not guarantee
 reclamation within the join bound for every blocking case.
 
+### Bounded FFmpeg log boundary
+
+`native/movix_native/src/ffmpeg_log.rs` installs one process-wide FFmpeg log
+callback from `ensure_ffmpeg_initialized`, before any container can be opened.
+The mov demuxer emits a benign `UDTA parsing failed retrying raw` warning once
+per malformed metadata string while opening an MP4; the same physical source is
+legitimately opened by more than one Preview consumer and reopened on session
+invalidation, so the identical warning would otherwise repeat on the terminal
+for every open.  The callback forwards every other message through FFmpeg's own
+`av_log_default_callback` unchanged (the global log level is never lowered), so
+real open/decode errors and all other warnings keep flowing to stderr.  Only
+the exact benign format string is deduplicated: its first occurrence is printed
+verbatim and later occurrences are collapsed into bounded aggregate lines at
+widening milestones (`1, 4, 16, 64, 256, 1024, 4096, ...`).  This affects only
+the native module's FFmpeg DLLs; PyAV's separate provider is untouched.
+
 ## Provider provenance (Windows, verified 2026-09-24)
 
 The pinned versions, download sources and SHA-256 hashes below are owned by

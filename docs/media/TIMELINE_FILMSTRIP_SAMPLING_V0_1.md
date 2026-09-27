@@ -144,8 +144,10 @@ display_width_pixels, display_height_pixels, implementation_revision
 - 接受权重建时的 freshness 对账：每次重新规划前，runtime 用**当前** Project 的 Asset baseline/binding 和已接受的 observation
   重新分类；只有仍为可消费的 Asset 才保留其 image，变化/失效的 Asset 立即丢掉旧像素。因此 Project 变更不会先清空再补回，
   但 Replace/Relink/Reselect、媒体失效或 `close_scope` 也不会让旧 revision 的图冒充当前样本。
-- 原子发布：viewport/工程投影被接受时，runtime 在同一次调用内完成对账并发布 filmstrip（不靠下一 tick 补回），
-  使 leaf 不会观察到「全部 pending」的中间帧；新进入区域仍按需异步补齐。
+- 原子发布：单个 settled viewport/工程投影被接受时，runtime 在同一次调用内完成对账并发布 filmstrip（不靠下一 tick 补回），
+  使 leaf 不会观察到「全部 pending」的中间帧；新进入区域仍按需异步补齐。快速连续的 viewport 变化（`TE-REQ-039A` 平滑 follow pan、
+  滚轮/滚动条连发）不在每个中间 offset 上逐帧重规划，而是合并到**最后一个 settled accepted viewport** 上执行一次同样的原子对账；
+  期间已接受像素保留在屏，最终 viewport 仍完整补齐，且过期中间 plan 不会建立订阅或覆盖最新结果。
 - 失败恢复：owner 把 `MediaError.code` 映射为 `MediaSampleState`（offline/changed/binding_mismatch/unsupported/
   decode_failure）；Qt 侧把该 token 记为 `failed`，不再自动重试同一 identity（避免失败风暴）。媒体 revision 或
   mapping 变化会生成新 identity/token，从而自然重试。

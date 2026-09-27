@@ -163,15 +163,20 @@ def _viewport_payload(
     horizontal_scale: Fraction = Fraction(2, 1),
     offset: tuple[Fraction, Fraction] = (Fraction(12, 1), Fraction(8, 1)),
     framing_inset_x: Fraction = Fraction(0, 1),
+    visible_time_range: TimeRange | None = None,
 ) -> _TimelineViewportPayload:
     return _TimelineViewportPayload(
         horizontal_scale=horizontal_scale,
         offset=offset,
         logical_viewport_size=(Fraction(640, 1), Fraction(360, 1)),
         normalized_dpr=Fraction(5, 4),
-        visible_time_range=TimeRange(
-            Time.seconds(Fraction(1, 2)),
-            Time.seconds(Fraction(4, 1)),
+        visible_time_range=(
+            TimeRange(
+                Time.seconds(Fraction(1, 2)),
+                Time.seconds(Fraction(4, 1)),
+            )
+            if visible_time_range is None
+            else visible_time_range
         ),
         framing_inset_x=framing_inset_x,
     )
@@ -1225,18 +1230,18 @@ def test_qml_projection_contains_only_opaque_visual_state() -> None:
     )
     assert envelope is not None
     core = _qml_projection_core(envelope)
+    # The volatile playhead/viewport/ticks are published as dedicated QML
+    # properties so they never force a re-conversion of the structural map.
     assert set(core) == {
         "contentWidth",
         "contentHeight",
         "gutterWidth",
         "ruler",
         "tracks",
-        "ticks",
-        "playhead",
         "markers",
         "dragOverlay",
-        "viewport",
     }
+    assert envelope.snapshot.ticks
     resources_by_key = {
         visual.visual_key: visual
         for visual in envelope.snapshot.resource_visuals
@@ -1337,3 +1342,64 @@ def test_projection_media_tracks_are_independent_composite_lanes() -> None:
         len(clip_view.elements) == 2 if hasattr(clip_view, "elements") else True
         for clip_view in view_model.clips
     )
+
+
+def test_viewport_reuses_tick_horizon_inside_a_smooth_pan() -> None:
+    """A smooth pan keeps the ruler tick set stable inside its horizon.
+
+    Rebuilding ticks for every intermediate pan offset re-converts and
+    re-publishes the whole tick list to QML even though the visible window only
+    slid inside the existing horizon. The projection must reuse the exact tick
+    tuple for such a rightward pan and rebuild only on zoom or when the pan
+    reveals content left of the cached horizon.
+    """
+
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    envelope = _publish_owner_view_model(owner, _linked_view_model())
+    assert envelope is not None
+    first = _publish_owner_viewport(owner, envelope, _viewport_payload())
+    assert first is not None
+    ticks = first.snapshot.ticks
+    assert ticks
+
+    # Same right edge, shifted start: the visible window only slid inside the
+    # cached horizon (TimeRange carries a duration, not an end).
+    panned_range = TimeRange(
+        Time.seconds(Fraction(1, 1)), Time.seconds(Fraction(7, 2))
+    )
+    panned = _publish_owner_viewport(
+        owner,
+        first,
+        _viewport_payload(visible_time_range=panned_range),
+    )
+    assert panned is not None
+    assert panned.snapshot.ticks is ticks
+
+    zoomed = _publish_owner_viewport(
+        owner,
+        panned,
+        _viewport_payload(
+            horizontal_scale=Fraction(4, 1),
+            visible_time_range=panned_range,
+        ),
+    )
+    assert zoomed is not None
+    assert zoomed.snapshot.ticks is not ticks
+
+    rebuilt = _publish_owner_viewport(
+        owner,
+        zoomed,
+        _viewport_payload(
+            horizontal_scale=Fraction(4, 1),
+            visible_time_range=TimeRange(
+                Time.zero(), Time.seconds(Fraction(7, 2))
+            ),
+        ),
+    )
+    assert rebuilt is not None
+    assert rebuilt.snapshot.ticks is not zoomed.snapshot.ticks

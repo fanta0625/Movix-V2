@@ -18,32 +18,37 @@ Item {
     property var snapFeedback: ({})
     property string markerSelectionId: ""
     property var markerDrag: ({})
+    // The structural projection (ruler/tracks/markers/dragOverlay) changes
+    // only on edit or zoom. Its volatile parts are published as separate
+    // properties so an advancing playhead or a smooth pan updates a small
+    // value instead of re-sending the whole structural map, which would
+    // re-convert and re-evaluate every tick/track on the QML side.
     property var projection: ({
         contentWidth: 0,
         contentHeight: 0,
         gutterWidth: 128,
         ruler: { geometry: { x: 0, y: 0, width: 0, height: 0 }, label: "", themeToken: "timeline_ruler", layerZ: 0 },
         tracks: [],
-        ticks: [],
-        playhead: {
-            line: { x: 0, y: 0, width: 0, height: 0 },
-            handle: { x: 0, y: 0, width: 0, height: 0 },
-            label: "",
-            themeToken: "playhead",
-            layerZ: 0
-        },
         markers: [],
-        dragOverlay: [],
-        viewport: {
-            width: 640,
-            height: 360,
-            scrollX: 0,
-            scrollY: 0,
-            scaleX: 1,
-            dpr: 1,
-            framingInsetX: 0,
-            visibleScene: { x: 0, y: 0, width: 640, height: 360 }
-        }
+        dragOverlay: []
+    })
+    property var projectionTicks: []
+    property var projectionPlayhead: ({
+        line: { x: 0, y: 0, width: 0, height: 0 },
+        handle: { x: 0, y: 0, width: 0, height: 0 },
+        label: "",
+        themeToken: "playhead",
+        layerZ: 0
+    })
+    property var projectionViewport: ({
+        width: 640,
+        height: 360,
+        scrollX: 0,
+        scrollY: 0,
+        scaleX: 1,
+        dpr: 1,
+        framingInsetX: 0,
+        visibleScene: { x: 0, y: 0, width: 640, height: 360 }
     })
     // Cards are a stable private list model; per-card visuals, geometry,
     // filmstrip sample models, resource state and selection are separate
@@ -73,7 +78,7 @@ Item {
     property var placementVisual: ({})
     property int renderedCardCount: cardsModel ? cardsModel.cardCount : 0
     property int renderedTrackCount: projection.tracks.length
-    property int renderedTickCount: projection.ticks.length
+    property int renderedTickCount: projectionTicks.length
     property string renderedSelectionKeys: selectionKeySummary()
     property string renderedDragSummary: dragSummary()
     property string renderedResourceTokenSummary: resourceTokenSummary()
@@ -82,14 +87,14 @@ Item {
     property int renderedFilmstripSampleCount: filmstripSampleCount()
     property string renderedWaveformModeSummary: waveformModeSummary()
     property int renderedWaveformSampleCount: waveformSampleCount()
-    property real renderedViewportScale: projection.viewport.scaleX
-    property real renderedViewportScrollX: projection.viewport.scrollX
-    property real renderedViewportScrollY: projection.viewport.scrollY
-    property real renderedViewportDpr: projection.viewport.dpr
-    property real renderedViewportFramingInsetX: projection.viewport.framingInsetX
+    property real renderedViewportScale: projectionViewport.scaleX
+    property real renderedViewportScrollX: projectionViewport.scrollX
+    property real renderedViewportScrollY: projectionViewport.scrollY
+    property real renderedViewportDpr: projectionViewport.dpr
+    property real renderedViewportFramingInsetX: projectionViewport.framingInsetX
     property real renderedTimelineGutterWidth: timelineGutterWidth
-    property real renderedVisibleSceneX: projection.viewport.visibleScene.x
-    property real renderedPlayheadX: projection.playhead.line.x
+    property real renderedVisibleSceneX: projectionViewport.visibleScene.x
+    property real renderedPlayheadX: projectionPlayhead.line.x
     property string renderedPointerSummary: pointerSummary()
     property string renderedMarkerSummary: markerSummary()
     property int renderedMarkerCount: projection.markers.length
@@ -582,8 +587,8 @@ Item {
     Item {
         id: viewportBounds
         objectName: "timelineViewportVisual"
-        width: root.projection.viewport.width
-        height: root.projection.viewport.height
+        width: root.projectionViewport.width
+        height: root.projectionViewport.height
         clip: true
 
         Item {
@@ -627,15 +632,15 @@ Item {
                 id: rulerContent
                 objectName: "timelineRulerContent"
                 x: root.timelineGutterWidth
-                    + root.projection.viewport.framingInsetX
-                    - root.projection.viewport.scrollX
+                    + root.projectionViewport.framingInsetX
+                    - root.projectionViewport.scrollX
                 y: 0
                 width: Math.max(
                     0,
                     root.projection.ruler.geometry.width
                         - root.timelineGutterWidth
                 )
-                    * root.projection.viewport.scaleX
+                    * root.projectionViewport.scaleX
                 height: root.projection.ruler.geometry.height
                 clip: true
 
@@ -647,7 +652,7 @@ Item {
                         root.projection.ruler.geometry.width
                             - root.timelineGutterWidth
                     )
-                        * root.projection.viewport.scaleX
+                        * root.projectionViewport.scaleX
                     height: root.projection.ruler.geometry.height
                     color: root.themeColor(root.projection.ruler.themeToken)
                     z: root.projection.ruler.layerZ
@@ -655,12 +660,12 @@ Item {
 
                 Repeater {
                     objectName: "timelineRulerTicks"
-                    model: root.projection.ticks
+                    model: root.projectionTicks
                     delegate: Item {
                         required property var modelData
                         required property int index
                         x: modelData.geometry.x
-                            * root.projection.viewport.scaleX
+                            * root.projectionViewport.scaleX
                         y: 0
                         width: 1
                         height: parent.height
@@ -706,7 +711,7 @@ Item {
                         property real contentX: markerDragging
                             ? root.markerDrag.x
                             : modelData.x
-                        x: contentX * root.projection.viewport.scaleX - width / 2
+                        x: contentX * root.projectionViewport.scaleX - width / 2
                         y: 0
                         width: 12
                         height: parent.height
@@ -768,7 +773,7 @@ Item {
                     acceptedButtons: Qt.RightButton
                     onClicked: function(mouse) {
                         var contentX = mouse.x
-                            / root.projection.viewport.scaleX
+                            / root.projectionViewport.scaleX
                         root.openMarkerActionMenu(
                             "",
                             contentX,
@@ -784,43 +789,43 @@ Item {
                 objectName: "timelinePlayheadHandle"
                 x: {
                     var exactX = root.timelineGutterWidth
-                        + root.projection.viewport.framingInsetX
-                        - root.projection.viewport.scrollX
+                        + root.projectionViewport.framingInsetX
+                        - root.projectionViewport.scrollX
                         + (
-                            root.projection.playhead.handle.x
-                            + root.projection.playhead.handle.width / 2
-                        ) * root.projection.viewport.scaleX
+                            root.projectionPlayhead.handle.x
+                            + root.projectionPlayhead.handle.width / 2
+                        ) * root.projectionViewport.scaleX
                         - width / 2
                     return Math.max(
                         0,
                         Math.min(parent.width - width, exactX)
                     )
                 }
-                y: root.projection.playhead.handle.y
-                width: Math.max(1, root.projection.playhead.handle.width)
-                height: root.projection.playhead.handle.height
+                y: root.projectionPlayhead.handle.y
+                width: Math.max(1, root.projectionPlayhead.handle.width)
+                height: root.projectionPlayhead.handle.height
                 radius: 2
-                color: root.themeColor(root.projection.playhead.themeToken)
-                z: root.projection.playhead.layerZ + 3
+                color: root.themeColor(root.projectionPlayhead.themeToken)
+                z: root.projectionPlayhead.layerZ + 3
             }
 
             Rectangle {
                 objectName: "timelinePlayheadRulerStem"
                 x: {
                     var exactX = root.timelineGutterWidth
-                        + root.projection.viewport.framingInsetX
-                        - root.projection.viewport.scrollX
-                        + root.projection.playhead.line.x * root.projection.viewport.scaleX
+                        + root.projectionViewport.framingInsetX
+                        - root.projectionViewport.scrollX
+                        + root.projectionPlayhead.line.x * root.projectionViewport.scaleX
                     return exactX
                 }
-                y: root.projection.playhead.handle.height
-                width: Math.max(1, root.projection.playhead.line.width)
+                y: root.projectionPlayhead.handle.height
+                width: Math.max(1, root.projectionPlayhead.line.width)
                 height: Math.max(
                     0,
-                    root.projection.ruler.geometry.height - root.projection.playhead.handle.height
+                    root.projection.ruler.geometry.height - root.projectionPlayhead.handle.height
                 )
-                color: root.themeColor(root.projection.playhead.themeToken)
-                z: root.projection.playhead.layerZ + 3
+                color: root.themeColor(root.projectionPlayhead.themeToken)
+                z: root.projectionPlayhead.layerZ + 3
             }
 
             Rectangle {
@@ -849,14 +854,14 @@ Item {
                 id: sceneLayer
                 objectName: "timelineLayer"
                 x: root.timelineGutterWidth
-                    + root.projection.viewport.framingInsetX
-                    - root.projection.viewport.scrollX
-                y: -root.projection.viewport.scrollY
+                    + root.projectionViewport.framingInsetX
+                    - root.projectionViewport.scrollX
+                y: -root.projectionViewport.scrollY
                 width: Math.max(
                     1,
                     root.projection.ruler.geometry.width
                         - root.timelineGutterWidth
-                ) * root.projection.viewport.scaleX
+                ) * root.projectionViewport.scaleX
                 height: Math.max(
                     0,
                     root.projection.contentHeight
@@ -871,14 +876,14 @@ Item {
                     required property var modelData
                     required property int index
                     objectName: "timelineTrackLane-" + modelData.visualKey
-                    x: modelData.geometry.x * root.projection.viewport.scaleX
+                    x: modelData.geometry.x * root.projectionViewport.scaleX
                     y: modelData.geometry.y
                         - root.projection.ruler.geometry.height
                     width: Math.max(
                         1,
                         modelData.geometry.width
                             - root.timelineGutterWidth
-                    ) * root.projection.viewport.scaleX
+                    ) * root.projectionViewport.scaleX
                     height: modelData.geometry.height
                     color: root.themeColor(modelData.themeToken)
                     border.width: 0
@@ -912,7 +917,7 @@ Item {
                     readonly property var resourceSamples:
                         root.cardResources[cardKey] || []
                     objectName: "timelineCard-" + cardKey
-                    property real cardScale: root.projection.viewport.scaleX
+                    property real cardScale: root.projectionViewport.scaleX
                     property var pointerState: root.pointerFor(cardKey)
                     property bool pointerHighlighted: pointerState !== null
                         && pointerState.highlighted === true
@@ -1304,10 +1309,10 @@ Item {
                 delegate: Item {
                     id: moveGhost
                     required property var modelData
-                    x: modelData.geometry.x * root.projection.viewport.scaleX
+                    x: modelData.geometry.x * root.projectionViewport.scaleX
                     y: modelData.geometry.y
                         - root.projection.ruler.geometry.height
-                    width: Math.max(1, modelData.geometry.width * root.projection.viewport.scaleX)
+                    width: Math.max(1, modelData.geometry.width * root.projectionViewport.scaleX)
                     height: Math.max(1, modelData.geometry.height)
                     z: modelData.layerZ
                     // A magnetic insert preview expresses cause: the displaced
@@ -1354,7 +1359,7 @@ Item {
                 visible: root.bladeVisual.active === true
                 x: (root.bladeVisual.active === true
                     ? root.bladeVisual.x
-                    : 0) * root.projection.viewport.scaleX
+                    : 0) * root.projectionViewport.scaleX
                 y: (root.bladeVisual.active === true
                     ? root.bladeVisual.y
                     : 0) - root.projection.ruler.geometry.height
@@ -1389,7 +1394,7 @@ Item {
                 visible: placementGhost.ghostActive
                 x: (placementGhost.ghostActive === true
                     ? root.placementVisual.x
-                    : 0) * root.projection.viewport.scaleX
+                    : 0) * root.projectionViewport.scaleX
                 y: (placementGhost.ghostActive === true
                     ? root.placementVisual.y
                     : 0) - root.projection.ruler.geometry.height
@@ -1397,7 +1402,7 @@ Item {
                     1,
                     (placementGhost.ghostActive === true
                         ? root.placementVisual.width
-                        : 1) * root.projection.viewport.scaleX
+                        : 1) * root.projectionViewport.scaleX
                 )
                 height: Math.max(
                     1,
@@ -1479,7 +1484,7 @@ Item {
                     var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
                     return geometry === undefined
                         ? 0
-                        : geometry.x * root.projection.viewport.scaleX
+                        : geometry.x * root.projectionViewport.scaleX
                 }
                 y: {
                     var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
@@ -1491,7 +1496,7 @@ Item {
                     var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
                     return geometry === undefined
                         ? 1
-                        : Math.max(1, geometry.width * root.projection.viewport.scaleX)
+                        : Math.max(1, geometry.width * root.projectionViewport.scaleX)
                 }
                 height: {
                     var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
@@ -1529,14 +1534,14 @@ Item {
 
                 Rectangle {
                     objectName: "timelinePlayheadLine"
-                    x: root.projection.viewport.framingInsetX
-                        - root.projection.viewport.scrollX
-                        + root.projection.playhead.line.x * root.projection.viewport.scaleX
+                    x: root.projectionViewport.framingInsetX
+                        - root.projectionViewport.scrollX
+                        + root.projectionPlayhead.line.x * root.projectionViewport.scaleX
                     y: 0
-                    width: Math.max(1, root.projection.playhead.line.width)
+                    width: Math.max(1, root.projectionPlayhead.line.width)
                     height: parent.height
-                    color: root.themeColor(root.projection.playhead.themeToken)
-                    z: root.projection.playhead.layerZ
+                    color: root.themeColor(root.projectionPlayhead.themeToken)
+                    z: root.projectionPlayhead.layerZ
                 }
             }
 
@@ -1554,7 +1559,7 @@ Item {
                     id: trackHeaderScene
                     objectName: "timelineTrackHeaderScene"
                     x: 0
-                    y: -root.projection.viewport.scrollY
+                    y: -root.projectionViewport.scrollY
                     width: parent.width
                     height: Math.max(
                         0,
@@ -1937,10 +1942,10 @@ Item {
             objectName: "timelineSnapGuide"
             visible: root.snapFeedback.active === true
             x: root.timelineGutterWidth
-                + root.projection.viewport.framingInsetX
-                - root.projection.viewport.scrollX
+                + root.projectionViewport.framingInsetX
+                - root.projectionViewport.scrollX
                 + (root.snapFeedback.x || 0)
-                    * root.projection.viewport.scaleX
+                    * root.projectionViewport.scaleX
             width: 1
             height: parent.height
             z: 900

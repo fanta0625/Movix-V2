@@ -310,6 +310,56 @@ def test_program_panel_scrub_disarms_follow(qt_application: object, tmp_path: Pa
         _dispose(window, qt_application)
 
 
+def test_preview_play_restores_playhead_left_of_scrolled_viewport(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        before = _project_fingerprint(session)
+        preview = driver.preview()
+        preview.seek_to_time(Time.seconds(Fraction(1, 2)))
+        driver.wait_for(
+            lambda: timeline.playhead() > Time.zero(),
+            description="Preview positioned away from start before scrub",
+        )
+        timeline.drag_horizontal_scrollbar(
+            float(timeline.root._horizontal_scrollbar.width())
+        )
+        driver.wait_for(
+            lambda: timeline.viewport_offset_x() > 0,
+            description="Timeline manually scrolled away from start",
+        )
+        offset = timeline.viewport_offset_x()
+        preview = driver.preview()
+        preview.press_playhead_slider()
+        preview.move_playhead_slider(0.0)
+        preview.release_playhead_slider(0.0)
+        driver.wait_for(
+            lambda: timeline.playhead() == Time.zero(),
+            description="Preview scrub returns Program position to start",
+        )
+        assert timeline.viewport_offset_x() == offset
+        assert timeline.playhead_window_fraction() < 0
+        driver.wait_for(
+            lambda: preview.root.play_enabled,
+            description="Preview ready to resume",
+        )
+        preview.click_play()
+        driver.wait_for(
+            lambda: (
+                timeline.viewport_offset_x() < offset
+                and 0 <= timeline.playhead_window_fraction() < 1
+            ),
+            description="Play restores the off-left playhead to view",
+        )
+        assert timeline.root.playhead_follow_armed
+        assert _project_fingerprint(session) == before
+        preview.click_pause()
+    finally:
+        _dispose(window, qt_application)
+
+
 @pytest.mark.parametrize("initially_armed", [True, False])
 def test_failed_seek_keeps_stable_playhead_and_preserves_follow_ready(
     qt_application: object,

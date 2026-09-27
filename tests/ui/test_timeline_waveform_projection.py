@@ -120,6 +120,48 @@ def _card_key_for(projection, label: str) -> str:
     )
 
 
+def test_waveform_pan_reuses_bounded_horizon_and_zoom_rebuilds() -> None:
+    from dataclasses import replace
+
+    projection = _projection(
+        _waveform_project(), scale=Fraction(4), offset_x=Fraction(150),
+        viewport_width=Fraction(400),
+    )
+    payload = _TimelineViewportPayload(
+        horizontal_scale=Fraction(4),
+        offset=(Fraction(151), Fraction(0)),
+        logical_viewport_size=(Fraction(400), Fraction(360)),
+        normalized_dpr=Fraction(1),
+        visible_time_range=TimeRange(Time.seconds(1), Time.seconds(2)),
+    )
+    panned = projection._with_viewport(payload)
+    key = next(key for key, plan in projection._waveform_plans.items()
+               if plan.linked)
+    before = projection._waveform_plans[key].lanes[0].cells
+    after = panned._waveform_plans[key].lanes[0].cells
+    assert before
+    assert len(after) == len(before) <= 1024
+    assert all(a is b for a, b in zip(before, after))
+    assert (
+        panned.snapshot.waveform_visuals
+        == projection.snapshot.waveform_visuals
+    )
+    zoomed = panned._with_viewport(
+        replace(payload, horizontal_scale=Fraction(8))
+    )
+    assert not set(cell.sample_key for cell in before).intersection(
+        cell.sample_key for cell in zoomed._waveform_plans[key].lanes[0].cells
+    )
+    far = panned._with_viewport(
+        replace(payload, offset=(Fraction(350), Fraction(0)))
+    )
+    cells = far._waveform_plans[key].lanes[0].cells
+    assert 0 < len(cells) <= 1024
+    assert cells != before
+    assert all(Time.seconds(2) <= cell.source_start < cell.source_end
+               <= Time.seconds(6) for cell in cells)
+
+
 def test_waveform_plan_covers_linked_card_and_independent_audio_card() -> None:
     projection = _projection(_waveform_project())
     plans = projection._waveform_plans

@@ -1212,6 +1212,7 @@ class _TimelineRenderProjection:
         "_playhead",
         "_pixels_per_second",
         "_snapshot",
+        "_tick_horizon",
         "_track_key_namespace",
         "_track_targets_by_visual_key",
         "_visual_keys_by_clip_id",
@@ -1252,6 +1253,7 @@ class _TimelineRenderProjection:
             view_model,
             clip_key_registry=clip_key_registry,
         )
+        self._tick_horizon: tuple[Fraction, Fraction, Fraction, Fraction] | None = None
 
     @property
     def snapshot(self) -> _TimelineRenderSnapshot:
@@ -1280,6 +1282,7 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._tick_horizon = self._tick_horizon
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = dict(self._filmstrip_plans)
         projection._waveform_sources = dict(self._waveform_sources)
@@ -1328,6 +1331,7 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._tick_horizon = self._tick_horizon
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = dict(self._filmstrip_plans)
         projection._waveform_sources = dict(self._waveform_sources)
@@ -1385,14 +1389,38 @@ class _TimelineRenderProjection:
             (ruler_width - Fraction(TIMELINE_GUTTER_WIDTH))
             / self._pixels_per_second,
         )
-        ticks = _build_render_ticks(
-            edit_rate=self._edit_rate,
-            pixels_per_second=self._pixels_per_second,
-            horizontal_scale=payload.horizontal_scale,
-            visible_start=visible_start,
-            visible_end=tick_horizon_end,
-            ruler_height=self._snapshot.ruler.geometry.height,
+        # A smooth pan only slides the visible window inside the existing
+        # ruler horizon. Reusing that horizon keeps the whole tick set (and its
+        # QML conversion) stable across the pan; the horizon is rebuilt when a
+        # pan reveals content left of it or when the ruler was density-capped.
+        ruler_height = self._snapshot.ruler.geometry.height
+        cached_horizon = self._tick_horizon
+        reuse_ticks = (
+            cached_horizon is not None
+            and cached_horizon[2] == payload.horizontal_scale
+            and cached_horizon[3] == ruler_height
+            and len(self._snapshot.ticks) < _RULER_MAX_TICK_COUNT
+            and visible_start >= cached_horizon[0]
+            and tick_horizon_end <= cached_horizon[1]
         )
+        if reuse_ticks:
+            ticks = self._snapshot.ticks
+            tick_horizon = cached_horizon
+        else:
+            ticks = _build_render_ticks(
+                edit_rate=self._edit_rate,
+                pixels_per_second=self._pixels_per_second,
+                horizontal_scale=payload.horizontal_scale,
+                visible_start=visible_start,
+                visible_end=tick_horizon_end,
+                ruler_height=ruler_height,
+            )
+            tick_horizon = (
+                visible_start,
+                tick_horizon_end,
+                payload.horizontal_scale,
+                ruler_height,
+            )
         tracks = tuple(
             replace(
                 track,
@@ -1418,6 +1446,7 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._tick_horizon = tick_horizon
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = plans = _filmstrip_plans(
             self._filmstrip_sources,
@@ -1430,6 +1459,7 @@ class _TimelineRenderProjection:
             self._waveform_sources,
             payload,
             pixels_per_second=self._pixels_per_second,
+            previous_plans=self._waveform_plans,
         )
         projection._snapshot = replace(
             self._snapshot,
@@ -1498,6 +1528,7 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._tick_horizon = self._tick_horizon
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = dict(self._filmstrip_plans)
         projection._waveform_sources = dict(self._waveform_sources)
@@ -1559,6 +1590,7 @@ class _TimelineRenderProjection:
             self._track_targets_by_visual_key
         )
         projection._track_key_namespace = self._track_key_namespace
+        projection._tick_horizon = self._tick_horizon
         projection._filmstrip_sources = dict(self._filmstrip_sources)
         projection._filmstrip_plans = dict(self._filmstrip_plans)
         projection._waveform_sources = dict(self._waveform_sources)
@@ -3413,6 +3445,7 @@ def _waveform_plans(
     payload: _TimelineViewportPayload,
     *,
     pixels_per_second: int,
+    previous_plans: dict[str, _TimelineWaveformPlan] | None = None,
 ) -> dict[str, _TimelineWaveformPlan]:
     """Plan visible waveform cells for one accepted viewport.
 
@@ -3461,6 +3494,11 @@ def _waveform_plans(
             ),
         )
         lanes: list[_TimelineWaveformLane] = []
+        previous_plan = (previous_plans or {}).get(card_visual_key)
+        previous_lanes = {
+            lane.lane_index: lane
+            for lane in (() if previous_plan is None else previous_plan.lanes)
+        }
         for source in card_sources:
             if source.card_width <= 0 or source.duration <= Time.zero():
                 continue
@@ -3470,6 +3508,14 @@ def _waveform_plans(
                 visible_end=visible_end,
                 step_source=step_source,
                 pixels_per_second=pixels_per_second,
+                previous_cells={
+                    cell.sample_key: cell
+                    for cell in (
+                        previous_lanes[source.lane_index].cells
+                        if source.lane_index in previous_lanes else ()
+                    )
+                },
+                retain_horizon=previous_plans is not None,
             )
             lanes.append(
                 _TimelineWaveformLane(
@@ -3532,6 +3578,8 @@ def _waveform_lane_cells(
     visible_end: Fraction,
     step_source: Fraction,
     pixels_per_second: int,
+    previous_cells: dict[str, _TimelineWaveformCell] | None = None,
+    retain_horizon: bool = False,
 ) -> list[_TimelineWaveformCell]:
     """Visible cells for one Audio Element lane, in its own source window."""
 
@@ -3554,7 +3602,38 @@ def _waveform_lane_cells(
     )
     cells: list[_TimelineWaveformCell] = []
     lane_key = source.element_id or f"lane-{source.lane_index}"
+    key_prefix = f"{source.card_visual_key}|{lane_key}|{step_source}|"
+    if retain_horizon and last_cell > first_cell:
+        if (
+            previous_cells
+            and f"{key_prefix}{first_cell}" in previous_cells
+            and f"{key_prefix}{last_cell - 1}" in previous_cells
+        ):
+            return list(previous_cells.values())
+        # Bound overscan by both a quarter viewport on each side and the
+        # existing per-lane cell budget. Never evict visible cells for overscan.
+        margin = min(
+            (last_cell - first_cell) // 4,
+            (_WAVEFORM_MAX_CELLS_PER_CARD - last_cell + first_cell) // 2,
+        )
+        first_cell = max(
+            first_cell - margin,
+            _floor_fraction(source_start / step_source),
+        )
+        last_cell = min(
+            last_cell + margin,
+            _ceil_fraction(source_end / step_source),
+        )
     for index in range(first_cell, last_cell):
+        sample_key = (
+            f"{source.card_visual_key}|{lane_key}|{step_source}|{index}"
+        )
+        # Only viewport updates pass prior cells from these unchanged sources.
+        # The key includes the exact zoom grid; a zoom cannot reuse old cells.
+        previous = (previous_cells or {}).get(sample_key)
+        if previous is not None:
+            cells.append(previous)
+            continue
         cell_source_start = step_source * index
         cell_source_end = cell_source_start + step_source
         if cell_source_end <= source_start or cell_source_start >= source_end:
@@ -3578,19 +3657,18 @@ def _waveform_lane_cells(
         if local_width <= 0:
             continue
         cell_start_x = source.card_x + local_x
-        if cell_start_x >= visible_end:
-            break
-        if cell_start_x + local_width <= visible_start:
-            continue
+        if not retain_horizon:
+            if cell_start_x >= visible_end:
+                break
+            if cell_start_x + local_width <= visible_start:
+                continue
         cells.append(
             _TimelineWaveformCell(
                 local_x=local_x,
                 local_width=local_width,
                 source_start=Time.seconds(clamped_start),
                 source_end=Time.seconds(clamped_end),
-                sample_key=(
-                    f"{source.card_visual_key}|{lane_key}|{step_source}|{index}"
-                ),
+                sample_key=sample_key,
             )
         )
     return cells
@@ -3630,6 +3708,9 @@ def _carry_over_waveform_visuals(
         plan = plans[card_visual_key]
         previous_plan = previous_plans.get(card_visual_key)
         previous_visual = visuals_by_key.get(card_visual_key)
+        if previous_visual is not None and previous_plan == plan:
+            carried.append(previous_visual)
+            continue
         previous_lane_cells: dict[int, dict[str, _TimelineWaveformCell]] = {}
         previous_lane_samples: dict[int, dict[str, _TimelineWaveformSample]] = {}
         if previous_plan is not None and previous_visual is not None:
@@ -3671,6 +3752,13 @@ def _carry_over_waveform_visuals(
                     and previous_cell.source_start == cell.source_start
                     and previous_cell.source_end == cell.source_end
                 ):
+                    if (
+                        sample.local_x == cell.local_x
+                        and sample.local_width == cell.local_width
+                        and sample.lane_count == plan.lane_count
+                    ):
+                        samples.append(sample)
+                        continue
                     samples.append(
                         _TimelineWaveformSample(
                             state=sample.state,

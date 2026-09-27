@@ -51,6 +51,11 @@ class _Recorder:
                 ("chg", top_left.row(), tuple(roles))
             )
         )
+        model.rowsMoved.connect(
+            lambda _p, first, last, _q, dest: self.events.append(
+                ("move", first, last, dest)
+            )
+        )
         model.modelReset.connect(lambda: self.events.append(("reset",)))
 
     def clear(self) -> None:
@@ -151,6 +156,72 @@ def test_card_insert_and_delete_are_single_row_changes() -> None:
     model.set_keys(["c0", "c1", "c2"])
     assert recorder.events == [("rem", 0, 0)]
     assert model.keys() == ["c0", "c1", "c2"]
+
+
+@pytest.mark.parametrize("shift", [0, 10, -10])
+def test_waveform_overlap_reconciliation_uses_linear_comparisons(
+    shift: int,
+) -> None:
+    from movix.ui.qt._timeline_card_models import _common_key_subsequence
+
+    comparisons = 0
+
+    class CountedKey(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            nonlocal comparisons
+            comparisons += 1
+            return super().__eq__(other)
+
+    count = 1024
+    previous = [CountedKey(str(index)) for index in range(count)]
+    current = [CountedKey(str(index + shift)) for index in range(count)]
+    kept = _common_key_subsequence(previous, current)
+    assert len(kept) == count - abs(shift)
+    # Pin work growth, not a machine-dependent timing threshold.
+    assert comparisons < 10 * count
+
+
+def test_waveform_scroll_preserves_retained_rows_and_peaks() -> None:
+    from movix.ui.qt._timeline_card_models import _TimelineWaveformSamplesModel
+
+    model = _TimelineWaveformSamplesModel()
+    recorder = _Recorder(model)
+    samples = [
+        {
+            "sampleKey": str(index),
+            "x": index * 3,
+            "width": 3,
+            "state": "ready",
+            "minimum": -0.5,
+            "maximum": 0.75,
+        }
+        for index in range(610)
+    ]
+    model.set_samples(samples[:600])
+    from PySide6.QtCore import QPersistentModelIndex
+
+    retained = QPersistentModelIndex(model.index(10, 0))
+    recorder.clear()
+    model.set_samples(samples[10:])
+    assert retained.isValid()
+    assert retained.row() == 0
+    assert retained.data(model.SampleKeyRole) == "10"
+    assert recorder.events[0] == ("move", 0, 9, 600)
+    assert recorder.kinds() == ["move"] + ["chg"] * 10
+    assert model.sampleKey(0) == "10"
+    assert model.rowCount() == 600
+    assert model.data(model.index(0), model.MinRole) == -0.5
+    assert model.data(model.index(0), model.MaxRole) == 0.75
+    recorder.clear()
+    model.set_samples(samples[:600])
+    assert recorder.events[0] == ("move", 590, 599, 0)
+    assert recorder.kinds() == ["move"] + ["chg"] * 10
+    assert model.sampleKey(0) == "0"
+    assert model.sampleKey(599) == "599"
+    assert retained.row() == 10
+    assert retained.data(model.SampleKeyRole) == "10"
 
 
 def test_card_reorder_keeps_the_common_rows_without_reset() -> None:

@@ -107,6 +107,12 @@ class _TimelineResourceSignals(QObject):
 _FILMSTRIP_RETRY_DELAY_MS = 250
 _FILMSTRIP_MAX_RETRY_ATTEMPTS = 8
 
+# Rapid viewport changes (the smooth follow pan, wheel scroll) are coalesced so
+# the expensive visible-sample re-plan runs once on the settled viewport
+# instead of on every intermediate offset.  The interval spans several follow
+# steps (16 ms each) while staying imperceptible after a manual scroll stops.
+_VIEWPORT_PLAN_COALESCE_MS = 48
+
 
 class _WorkspaceTimelineResourceRuntime(QObject):
     """Per-label Timeline consumer of the Workspace media observation owner."""
@@ -181,6 +187,8 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         )
         self._closed = False
         self._active = False
+        self._viewport_plan_pending = False
+        self._viewport_plan_token = 0
         self._generation = 0
         self._plan: _TimelineMediaObservationPlan | None = None
         self._subscription: MediaObservationBatchSubscription | None = None
@@ -216,6 +224,16 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         ] = {}
         self._waveform_failed: set[str] = set()
         self._waveform_plan_signature: tuple[str, ...] | None = None
+        self._waveform_ready_inputs: tuple[object, ...] | None = None
+        self._waveform_ready_visuals: tuple[_TimelineWaveformVisual, ...] = ()
+        self._waveform_cell_context: tuple[object, ...] | None = None
+        self._waveform_ready_cells: dict[
+            tuple[str, str, int],
+            tuple[
+                _TimelineWaveformCell, tuple[str, float, float],
+                dict[str, TimelineWaveformChunkRequest],
+            ],
+        ] = {}
         self._waveform_publish_pending = False
         self._waveform_suspended = False
         self._waveform_retry_scheduled = False
@@ -309,8 +327,51 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         return len(self._waveform_artifacts)
 
     def on_viewport_changed(self) -> None:
-        """Re-plan visible derived samples for one accepted viewport."""
+        """Re-plan visible derived samples for one accepted viewport now."""
 
+        if self._closed or not self._active:
+            return
+        self._viewport_plan_token += 1
+        self._viewport_plan_pending = False
+        self._plan_filmstrip()
+        self._plan_waveform()
+
+    def on_viewport_changed_coalesced(self) -> None:
+        """Defer the visible-sample re-plan to the settled viewport.
+
+        A smooth follow pan or a wheel scroll publishes many intermediate
+        offsets; planning each one would re-subscribe and re-decode samples
+        that scroll straight back out.  Only the latest accepted viewport is
+        planned, once the change stream stops.  Retained pixels/peaks stay
+        visible meanwhile and the final viewport is filled normally.
+        """
+
+        if self._closed or not self._active:
+            return
+        self._viewport_plan_pending = True
+        self._viewport_plan_token += 1
+        token = self._viewport_plan_token
+        QTimer.singleShot(
+            _VIEWPORT_PLAN_COALESCE_MS,
+            lambda: self._flush_coalesced_viewport_plan(token),
+        )
+
+    def flush_viewport_plan(self) -> None:
+        """Run any pending coalesced viewport plan immediately."""
+
+        if not self._viewport_plan_pending:
+            return
+        self._viewport_plan_token += 1
+        self._viewport_plan_pending = False
+        if self._closed or not self._active:
+            return
+        self._plan_filmstrip()
+        self._plan_waveform()
+
+    def _flush_coalesced_viewport_plan(self, token: int) -> None:
+        if token != self._viewport_plan_token:
+            return
+        self._viewport_plan_pending = False
         if self._closed or not self._active:
             return
         self._plan_filmstrip()
@@ -403,6 +464,8 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             return
         self._generation += 1
         self._active = False
+        self._viewport_plan_token += 1
+        self._viewport_plan_pending = False
         subscription = self._subscription
         self._subscription = None
         self._gate = None
@@ -470,6 +533,10 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         self._waveform_retry_scheduled = False
         self._waveform_retry_attempts = 0
         self._waveform_plan_signature = None
+        self._waveform_ready_inputs = None
+        self._waveform_ready_visuals = ()
+        self._waveform_cell_context = None
+        self._waveform_ready_cells.clear()
         subscriptions = tuple(self._waveform_subscriptions.values())
         self._waveform_subscriptions.clear()
         self._waveform_requests.clear()
@@ -1142,6 +1209,9 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         media: tuple[AssetObservedMedia, int],
         scope: object,
         desired: dict[str, TimelineWaveformChunkRequest],
+        chunk_requests: dict[
+            int, tuple[str, TimelineWaveformChunkRequest] | None
+        ],
     ) -> tuple[str, float, float]:
         """Aggregate one cell from accepted peak chunks.
 
@@ -1168,20 +1238,27 @@ class _WorkspaceTimelineResourceRuntime(QObject):
         first_chunk = start_sample // WAVEFORM_CHUNK_SAMPLES
         last_chunk = (end_sample - 1) // WAVEFORM_CHUNK_SAMPLES
         for chunk_index in range(first_chunk, last_chunk + 1):
-            identity = self._waveform_chunk_identity(
-                lane, chunk_index, stream, media
-            )
-            if identity is None:
+            if chunk_index not in chunk_requests:
+                identity = self._waveform_chunk_identity(
+                    lane, chunk_index, stream, media
+                )
+                if identity is None:
+                    chunk_requests[chunk_index] = None
+                else:
+                    token = _waveform_token(identity)
+                    request = self._waveform_requests.get(token)
+                    if request is None:
+                        request = TimelineWaveformChunkRequest(
+                            scope=scope,
+                            generation=self._waveform_generation,
+                            identity=identity,
+                        )
+                    chunk_requests[chunk_index] = (token, request)
+            entry = chunk_requests[chunk_index]
+            if entry is None:
                 pending_missing = True
                 continue
-            token = _waveform_token(identity)
-            existing = self._waveform_requests.get(token)
-            if existing is None:
-                existing = TimelineWaveformChunkRequest(
-                    scope=scope,
-                    generation=self._waveform_generation,
-                    identity=identity,
-                )
+            token, existing = entry
             desired[token] = existing
             chunk_first_sample = chunk_index * WAVEFORM_CHUNK_SAMPLES
             local_start = max(start_sample, chunk_first_sample) - (
@@ -1227,6 +1304,19 @@ class _WorkspaceTimelineResourceRuntime(QObject):
     ) -> tuple[tuple[_TimelineWaveformVisual, ...], bool]:
         plans = self._current_waveform_plans()
         scope = None if self._plan is None else self._plan.scope
+        ready_inputs = (
+            plans,
+            scope,
+            self._waveform_generation,
+            dict(self._accepted_media),
+        )
+        if ready_inputs == self._waveform_ready_inputs:
+            return self._waveform_ready_visuals, False
+        cell_context = ready_inputs[1:]
+        if cell_context != self._waveform_cell_context:
+            self._waveform_ready_cells.clear()
+        self._waveform_cell_context = cell_context
+        next_ready_cells = {}
         desired: dict[str, TimelineWaveformChunkRequest] = {}
         visuals: list[_TimelineWaveformVisual] = []
         for card_visual_key in sorted(plans):
@@ -1235,21 +1325,33 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             for lane in plan.lanes:
                 media = self._accepted_media.get(lane.asset_id)
                 stream = self._waveform_stream(lane)
+                # All cells in this lane share the same media identity. Resolve
+                # each chunk once per reconciliation, including ready chunks.
+                chunk_requests: dict[
+                    int, tuple[str, TimelineWaveformChunkRequest] | None
+                ] = {}
                 for cell in lane.cells:
                     if media is None or stream is None or scope is None:
                         samples.append(
                             _waveform_sample("pending", cell, lane=lane, plan=plan)
                         )
                         continue
-                    state, minimum, maximum = self._waveform_cell_envelope(
-                        lane,
-                        cell,
-                        stream,
-                        media,
-                        scope,
-                        desired,
-                    )
+                    cache_key = (lane.asset_id, lane.stream_id, id(cell))
+                    cached = self._waveform_ready_cells.get(cache_key)
+                    if cached is not None and cached[0] is cell:
+                        _, result, cell_requests = cached
+                    else:
+                        cell_requests = {}
+                        result = self._waveform_cell_envelope(
+                            lane, cell, stream, media, scope,
+                            cell_requests, chunk_requests,
+                        )
+                    desired.update(cell_requests)
+                    state, minimum, maximum = result
                     if state == "ready":
+                        next_ready_cells[cache_key] = (
+                            cell, result, cell_requests
+                        )
                         samples.append(
                             _waveform_sample(
                                 "ready", cell, minimum, maximum, lane=lane, plan=plan
@@ -1268,6 +1370,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                     lane_count=plan.lane_count,
                 )
             )
+        self._waveform_ready_cells = next_ready_cells
         signature = tuple(sorted(desired))
         if signature != self._waveform_plan_signature:
             self._waveform_plan_signature = signature
@@ -1309,7 +1412,18 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             and token not in self._waveform_failed
             for token in desired
         )
-        return tuple(visuals), unresolved
+        result = tuple(visuals)
+        if all(
+            sample.state == "ready"
+            for visual in result
+            for sample in visual.samples
+        ) and not unresolved:
+            self._waveform_ready_inputs = ready_inputs
+            self._waveform_ready_visuals = result
+        else:
+            self._waveform_ready_inputs = None
+            self._waveform_ready_visuals = ()
+        return result, unresolved
 
     @Slot()
     def _on_waveform_capacity(self) -> None:

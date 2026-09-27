@@ -6346,7 +6346,7 @@ class WorkspaceWindow(QMainWindow):
             return False
         applied = runtime.timeline._set_render_envelope(envelope)
         if applied and runtime.timeline_resource_runtime is not None:
-            runtime.timeline_resource_runtime.on_viewport_changed()
+            runtime.timeline_resource_runtime.on_viewport_changed_coalesced()
         return applied
 
     def _execute_timeline_viewport_effect(

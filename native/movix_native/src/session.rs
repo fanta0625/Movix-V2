@@ -30,6 +30,9 @@ static FFMPEG_INIT: Once = Once::new();
 fn ensure_ffmpeg_initialized() -> Result<(), DecodeError> {
     let mut result = Ok(());
     FFMPEG_INIT.call_once(|| {
+        // Install the bounded log filter before any container can be opened so
+        // every Preview consumer shares one process-wide routing boundary.
+        crate::ffmpeg_log::install();
         result = ffmpeg::init().map_err(|error| DecodeError::OpenFailed {
             detail: error.to_string(),
         });

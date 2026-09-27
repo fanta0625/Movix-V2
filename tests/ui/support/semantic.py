@@ -2831,7 +2831,7 @@ class TimelineDriver(QtSemanticDriver):
 
         area = self._quick_item("timelineRulerMarkerMenuArea")
         scale = float(
-            self.qml_root.property("projection")["viewport"]["scaleX"]
+            self.qml_root.property("projectionViewport")["scaleX"]
         )
         point = area.mapToItem(
             self.qml_root,

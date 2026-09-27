@@ -472,6 +472,80 @@ def test_timeline_runtime_discards_delivery_after_binding_change(
         observation_owner.close()
 
 
+def test_viewport_plan_coalesces_to_one_settled_replan(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A burst of viewport changes must plan once, on the latest viewport.
+
+    The smooth follow pan publishes one accepted offset per 16 ms step; the
+    resource runtime must not re-plan (and re-subscribe samples) for each
+    intermediate offset, but must still fill the final viewport.  Revoke
+    cancels any plan that has not run yet.
+    """
+
+    from movix.media import AssetObservedMedia
+    from movix.media import observation_owner as owner_module
+    from tests.app.test_timeline_media_observation_planning import _timeline_project
+
+    project = _timeline_project()
+    render_owner, adapter = _rendered_timeline(project)
+
+    def observe(asset_id, _target, *, location, **_kwargs):
+        return AssetObservedMedia(asset_id, location, _baseline_for_test())
+
+    monkeypatch.setattr(owner_module, "observe_media_target", observe)
+    observation_owner = owner_module.MediaObservationOwner(max_workers=2)
+    runtime = _resource_runtime(
+        project,
+        render_owner,
+        adapter,
+        observation_owner,
+        session=_resource_session(project=project),
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        runtime, "_plan_filmstrip", lambda: calls.append("filmstrip")
+    )
+    monkeypatch.setattr(
+        runtime, "_plan_waveform", lambda: calls.append("waveform")
+    )
+    try:
+        # Wait for the initial observation delivery to finish so no later
+        # delivery can satisfy the call counter out from under the assertion.
+        _wait_until(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        calls.clear()
+        runtime.on_viewport_changed_coalesced()
+        runtime.on_viewport_changed_coalesced()
+        runtime.on_viewport_changed_coalesced()
+        # Nothing is planned while the offset stream is still moving.
+        assert calls == []
+        assert runtime._viewport_plan_pending is True
+        # The single deferred plan runs on the settled viewport.
+        _wait_until(
+            qt_application,
+            lambda: calls == ["filmstrip", "waveform"],
+        )
+        assert runtime._viewport_plan_pending is False
+        # An explicit flush is idempotent once the deferred plan already ran.
+        runtime.flush_viewport_plan()
+        assert calls == ["filmstrip", "waveform"]
+
+        # Revoke invalidates a pending plan before it can run.
+        runtime.on_viewport_changed_coalesced()
+        assert runtime._viewport_plan_pending is True
+        runtime.revoke(stale=False)
+        assert runtime._viewport_plan_pending is False
+        runtime.flush_viewport_plan()
+        assert calls == ["filmstrip", "waveform"]
+    finally:
+        runtime.close()
+        observation_owner.close()
+
+
 def _baseline_for_test():
     from tests.preflight.expected_media_support import expected_media_baseline
 

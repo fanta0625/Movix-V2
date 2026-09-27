@@ -627,6 +627,9 @@ class _TimelineQuickAdapter(QWidget):
         self._diagnostics_observer = diagnostics_observer
         self._accepted_render_envelope: _TimelineRenderEnvelope | None = None
         self._qml_core_projection: dict[str, object] | None = None
+        self._qml_projection_ticks: list[object] = []
+        self._qml_projection_playhead: dict[str, object] | None = None
+        self._qml_projection_viewport: dict[str, object] | None = None
         self._cards_model = _TimelineCardsModel(self)
         self._filmstrip_models: dict[
             str, _TimelineFilmstripSamplesModel
@@ -3592,13 +3595,13 @@ class _TimelineQuickAdapter(QWidget):
         self._playhead_follow_animation = None
 
     def apply_playhead_follow(self) -> bool:
-        """Start a short horizontal pan that returns a past-75% playhead to 35%.
+        """Pan an off-left or past-75% playhead back into the visible canvas.
 
         The pan publishes a bounded sequence of exact viewport proposals so the
         offset transitions visibly and continuously; the playhead itself is
         never interpolated and remains the owner's accepted value. It is a
         no-op while a pointer gesture is active, when follow is disarmed, when
-        the playhead has not reached the trigger, or when the target offset is
+        the playhead is visible below the trigger, or the target offset is
         not expressible.
         """
 
@@ -3632,7 +3635,8 @@ class _TimelineQuickAdapter(QWidget):
             + framing_inset
             + canvas_width * _PLAYHEAD_FOLLOW_TRIGGER
         )
-        if playhead_window_x < trigger_x:
+        canvas_left = _TIMELINE_GUTTER_WIDTH + framing_inset
+        if canvas_left <= playhead_window_x < trigger_x:
             return False
         visible_scene_width = canvas_width / scale
         playhead_scene_x = envelope.snapshot.playhead.line_geometry.x
@@ -7837,6 +7841,9 @@ class _TimelineQuickAdapter(QWidget):
             root = quick_view.rootObject()
             if root is not None:
                 root.setProperty("projection", _empty_qml_projection())
+                root.setProperty("projectionTicks", [])
+                root.setProperty("projectionPlayhead", _empty_qml_playhead())
+                root.setProperty("projectionViewport", _empty_qml_viewport())
                 root.setProperty("cardVisuals", {})
                 root.setProperty("cardGeometry", {})
                 root.setProperty("cardFilmstrip", {})
@@ -7855,6 +7862,9 @@ class _TimelineQuickAdapter(QWidget):
                 model.deleteLater()
         self._waveform_models.clear()
         self._qml_core_projection = None
+        self._qml_projection_ticks = []
+        self._qml_projection_playhead = None
+        self._qml_projection_viewport = None
         self._qml_cards_model = None
         self._qml_card_visuals = {}
         self._qml_card_geometry = {}
@@ -7895,22 +7905,82 @@ class _TimelineQuickAdapter(QWidget):
         """
 
         snapshot = envelope.snapshot
-        core = _qml_projection_core(envelope)
+        previous_envelope = self._accepted_render_envelope
+        previous_snapshot = (
+            None if previous_envelope is None else previous_envelope.snapshot
+        )
+        # The structural projection no longer carries the volatile playhead /
+        # viewport / ticks, so an advancing playhead or a smooth pan updates a
+        # small dedicated property instead of re-converting and re-evaluating
+        # the whole structural map (and every tick) on the QML side. Each part
+        # is also short-circuited by snapshot identity: a playhead-only frame
+        # never re-converts unchanged ticks/tracks/markers at all.
         previous_core = self._qml_core_projection
-        if previous_core is not None:
-            for key in (
-                "ruler",
-                "tracks",
-                "ticks",
-                "playhead",
-                "markers",
-                "dragOverlay",
-                "viewport",
-            ):
-                core[key] = _reuse_equal(previous_core.get(key), core[key])
-        if core != previous_core:
-            root.setProperty("projection", core)
-            self._qml_core_projection = core
+        structural_unchanged = (
+            previous_envelope is not None
+            and previous_snapshot is not None
+            and snapshot.ruler is previous_snapshot.ruler
+            and snapshot.tracks is previous_snapshot.tracks
+            and snapshot.markers is previous_snapshot.markers
+            and envelope.drag_overlay is previous_envelope.drag_overlay
+            and snapshot.content_width == previous_snapshot.content_width
+            and snapshot.content_height == previous_snapshot.content_height
+        )
+        if structural_unchanged and previous_core is not None:
+            core = previous_core
+        else:
+            core = _qml_projection_core(envelope)
+            if previous_core is not None:
+                for key in (
+                    "ruler",
+                    "tracks",
+                    "markers",
+                    "dragOverlay",
+                ):
+                    core[key] = _reuse_equal(previous_core.get(key), core[key])
+            if core != previous_core:
+                root.setProperty("projection", core)
+                self._qml_core_projection = core
+
+        if previous_snapshot is None or snapshot.ticks is not previous_snapshot.ticks:
+            ticks = [_qml_tick(tick) for tick in snapshot.ticks]
+            if ticks != self._qml_projection_ticks:
+                root.setProperty("projectionTicks", ticks)
+                self._qml_projection_ticks = ticks
+
+        if (
+            previous_snapshot is None
+            or snapshot.playhead is not previous_snapshot.playhead
+        ):
+            playhead = _qml_playhead(snapshot.playhead)
+            if playhead != self._qml_projection_playhead:
+                root.setProperty("projectionPlayhead", playhead)
+                self._qml_projection_playhead = playhead
+
+        if (
+            previous_envelope is None
+            or envelope.viewport_visual is not previous_envelope.viewport_visual
+        ):
+            viewport = _qml_viewport(envelope.viewport_visual)
+            if viewport != self._qml_projection_viewport:
+                root.setProperty("projectionViewport", viewport)
+                self._qml_projection_viewport = viewport
+
+        # Transport-only updates must not reconvert media samples or touch
+        # their Qt models. Selection is independent of the card projection.
+        selection = _qml_selection(envelope.selection_visual)
+        if selection != self._qml_selection_visual:
+            root.setProperty("selectionVisual", selection)
+            self._qml_selection_visual = selection
+        if (
+            previous_snapshot is not None
+            and self._qml_cards_model is self._cards_model
+            and snapshot.cards is previous_snapshot.cards
+            and snapshot.resource_visuals is previous_snapshot.resource_visuals
+            and snapshot.filmstrip_visuals is previous_snapshot.filmstrip_visuals
+            and snapshot.waveform_visuals is previous_snapshot.waveform_visuals
+        ):
+            return
 
         if self._qml_cards_model is not self._cards_model:
             root.setProperty("cardsModel", self._cards_model)
@@ -7929,6 +7999,20 @@ class _TimelineQuickAdapter(QWidget):
         waveform_by_key = {
             visual.card_visual_key: visual
             for visual in snapshot.waveform_visuals
+        }
+        previous_filmstrip = {
+            visual.card_visual_key: visual
+            for visual in (
+                previous_snapshot.filmstrip_visuals
+                if previous_snapshot is not None else ()
+            )
+        }
+        previous_waveform = {
+            visual.card_visual_key: visual
+            for visual in (
+                previous_snapshot.waveform_visuals
+                if previous_snapshot is not None else ()
+            )
         }
         visuals: dict[str, object] = {}
         geometry: dict[str, object] = {}
@@ -7955,7 +8039,12 @@ class _TimelineQuickAdapter(QWidget):
             if model is None:
                 model = _TimelineFilmstripSamplesModel(self)
                 self._filmstrip_models[key] = model
-            model.set_samples(_qml_card_filmstrip(filmstrip_by_key.get(key)))
+            filmstrip_visual = filmstrip_by_key.get(key)
+            if (
+                key not in self._qml_card_filmstrip
+                or filmstrip_visual != previous_filmstrip.get(key)
+            ):
+                model.set_samples(_qml_card_filmstrip(filmstrip_visual))
             filmstrips[key] = model
             live_models[key] = model
             waveform_model = self._waveform_models.get(key)
@@ -7967,12 +8056,16 @@ class _TimelineQuickAdapter(QWidget):
                 waveform_model = _TimelineWaveformSamplesModel(self)
                 self._waveform_models[key] = waveform_model
             waveform_visual = waveform_by_key.get(key)
-            waveform_model.set_layout(
-                waveform_visual.layout, waveform_visual.mode
-            )
-            waveform_model.set_samples(
-                _qml_card_waveform(waveform_visual)
-            )
+            if (
+                key not in self._qml_card_waveform
+                or waveform_visual != previous_waveform.get(key)
+            ):
+                waveform_model.set_layout(
+                    waveform_visual.layout, waveform_visual.mode
+                )
+                waveform_model.set_samples(
+                    _qml_card_waveform(waveform_visual)
+                )
             waveforms[key] = waveform_model
             live_waveform_models[key] = waveform_model
         for key in tuple(self._filmstrip_models):
@@ -8002,10 +8095,6 @@ class _TimelineQuickAdapter(QWidget):
         if resources != self._qml_card_resources:
             root.setProperty("cardResources", resources)
             self._qml_card_resources = resources
-        selection = _qml_selection(envelope.selection_visual)
-        if selection != self._qml_selection_visual:
-            root.setProperty("selectionVisual", selection)
-            self._qml_selection_visual = selection
 
     def _set_filmstrip_images(self, images: dict[str, QImage]) -> None:
         """Publish the complete live filmstrip token set to the leaf."""
@@ -8232,6 +8321,42 @@ def _offset_for_scrollbar_value(
     return maximum_offset * Fraction(bounded_value, _SCROLLBAR_MAXIMUM)
 
 
+def _empty_qml_playhead() -> dict[str, object]:
+    empty_geometry = {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 0.0,
+        "height": 0.0,
+    }
+    return {
+        "line": empty_geometry.copy(),
+        "handle": empty_geometry.copy(),
+        "label": "",
+        "themeToken": "playhead",
+        "temporalToken": "empty",
+        "layerZ": 0,
+    }
+
+
+def _empty_qml_viewport() -> dict[str, object]:
+    empty_geometry = {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 0.0,
+        "height": 0.0,
+    }
+    return {
+        "width": 0.0,
+        "height": 0.0,
+        "scrollX": 0.0,
+        "scrollY": 0.0,
+        "scaleX": 1.0,
+        "dpr": 1.0,
+        "framingInsetX": 0.0,
+        "visibleScene": empty_geometry.copy(),
+    }
+
+
 def _empty_qml_projection() -> dict[str, object]:
     empty_geometry = {
         "x": 0.0,
@@ -8253,29 +8378,8 @@ def _empty_qml_projection() -> dict[str, object]:
         "gutterWidth": float(TIMELINE_GUTTER_WIDTH),
         "ruler": empty_layer.copy(),
         "tracks": [],
-        "ticks": [],
-        "cards": [],
-        "playhead": {
-            "line": empty_geometry.copy(),
-            "handle": empty_geometry.copy(),
-            "label": "",
-            "themeToken": "playhead",
-            "temporalToken": "empty",
-            "layerZ": 0,
-        },
-        "selection": [],
         "markers": [],
         "dragOverlay": [],
-        "viewport": {
-            "width": 0.0,
-            "height": 0.0,
-            "scrollX": 0.0,
-            "scrollY": 0.0,
-            "scaleX": 1.0,
-            "dpr": 1.0,
-            "framingInsetX": 0.0,
-            "visibleScene": empty_geometry.copy(),
-        },
     }
 
 
@@ -8629,11 +8733,8 @@ def _qml_projection_core(envelope: _TimelineRenderEnvelope) -> dict[str, object]
         "gutterWidth": float(TIMELINE_GUTTER_WIDTH),
         "ruler": _qml_ruler(snapshot.ruler),
         "tracks": [_qml_track(track) for track in snapshot.tracks],
-        "ticks": [_qml_tick(tick) for tick in snapshot.ticks],
-        "playhead": _qml_playhead(snapshot.playhead),
         "markers": [_qml_marker(marker) for marker in snapshot.markers],
         "dragOverlay": _qml_drag_overlay(envelope.drag_overlay),
-        "viewport": _qml_viewport(envelope.viewport_visual),
     }
 
 
