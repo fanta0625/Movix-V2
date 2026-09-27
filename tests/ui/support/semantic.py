@@ -80,6 +80,57 @@ def wait_for(
         time.sleep(0.001)
 
 
+def close_workspace_preview_runtimes(window: Any) -> None:
+    """Stop the Preview decode workers of a test-owned Workspace window.
+
+    Tests drop their ``WorkspaceWindow`` with ``deleteLater`` rather than the
+    user-facing Exit transaction.  Its per-tab Preview runtimes own decode
+    ``QThread`` workers, and if they are not stopped the thread outlives the
+    window; Qt then aborts at interpreter shutdown with ``QThread: Destroyed
+    while thread is still running`` (Windows ``0xC0000409``).  Closing each
+    runtime through its owner ``close()`` mirrors the production Preview close
+    order and never mutates Project, history, dirty or revision.
+    """
+
+    for runtime in _tab_runtimes(window):
+        _safe_close(getattr(runtime, "preview_runtime", None))
+
+
+def _tab_runtimes(window: Any) -> tuple[Any, ...]:
+    runtimes = getattr(window, "_tabs_by_id", None)
+    if not runtimes:
+        return ()
+    return tuple(runtimes.values())
+
+
+def _safe_close(owner: Any) -> None:
+    """Close one runtime owner, tolerating only a destroyed Qt wrapper.
+
+    A test can drop its window with ``deleteLater`` and keep pumping events, so
+    a runtime's Python wrapper may outlive its C++ object.  Any other ``close``
+    failure (for example a decode thread that refused to stop) must propagate:
+    silently ignoring it would let a leaked worker pass the suite and abort at
+    interpreter exit.
+    """
+
+    if owner is None:
+        return
+    try:
+        close = getattr(owner, "close", None)
+        if callable(close):
+            close()
+    except RuntimeError as error:
+        if not _is_deleted_qt_object_error(error):
+            raise
+
+
+def _is_deleted_qt_object_error(error: RuntimeError) -> bool:
+    """Match Shiboken's error for a Python wrapper whose C++ object is gone."""
+
+    text = str(error)
+    return "Internal C++ object" in text and "already deleted" in text
+
+
 class QtSemanticDriver:
     """Common object lookup, event pumping, and QWidget pointer actions."""
 

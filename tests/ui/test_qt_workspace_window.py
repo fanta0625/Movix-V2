@@ -4143,6 +4143,7 @@ def test_last_tab_close_failure_keeps_editor_until_terminal_remove(
     window.new_project((tmp_path / "close-fail.movix").resolve())
     tab = window.workspace.observe().tabs[0]
     preview = window._tabs_by_id[tab.tab_id].preview_runtime
+    real_teardown = preview.teardown_preview
     monkeypatch.setattr(window, "_schedule_teardown_retry", lambda: None)
     monkeypatch.setattr(
         preview,
@@ -4158,6 +4159,9 @@ def test_last_tab_close_failure_keeps_editor_until_terminal_remove(
     assert state.tabs[0].status.value == "closing"
     assert window._page_host.currentWidget() is window.tab_widget
     assert window.tab_widget.count() == 1
+    # The simulated failure leaves the real teardown unrun; restore it so the
+    # harness can stop the runtime when this test drops the window.
+    monkeypatch.setattr(preview, "teardown_preview", real_teardown)
     _dispose_window(window, app)
 
 

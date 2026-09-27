@@ -7,10 +7,13 @@ from typing import Any
 
 import pytest
 
+from tests.ui.support import close_workspace_preview_runtimes
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
+_DELETE_LATER_PATCHED = False
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -28,10 +31,12 @@ def qt_application() -> Iterator[Any | None]:
     if not isinstance(application, QApplication):
         raise RuntimeError("UI tests require QApplication, not QCoreApplication")
 
-    yield application
-
-    _dispose_top_level_widgets(application)
-    _drain_qt_events(application)
+    _install_delete_later_disposer()
+    try:
+        yield application
+    finally:
+        _dispose_top_level_widgets(application)
+        _drain_qt_events(application)
 
 
 @pytest.fixture
@@ -91,8 +96,37 @@ def _clean_qt_test_boundary(qt_application: Any | None) -> Iterator[None]:
     _drain_qt_events(qt_application)
 
 
+def _install_delete_later_disposer() -> None:
+    """Stop Preview workers whenever a test drops its Workspace window.
+
+    A test may ``deleteLater`` a window and then keep pumping Qt events, which
+    can destroy the widget tree before the autouse cleanup fixture reaches it.
+    Hooking the owner method (rather than an application-wide event filter)
+    keeps event dispatch untouched so timing-sensitive UI tests stay stable.
+    """
+    global _DELETE_LATER_PATCHED
+
+    if _DELETE_LATER_PATCHED:
+        return
+    from movix.ui.qt import WorkspaceWindow
+
+    original_delete_later = WorkspaceWindow.deleteLater
+
+    def deleteLater(self: Any) -> None:
+        close_workspace_preview_runtimes(self)
+        original_delete_later(self)
+
+    WorkspaceWindow.deleteLater = deleteLater
+    _DELETE_LATER_PATCHED = True
+
+
 def _dispose_top_level_widgets(application: Any) -> None:
     for widget in tuple(application.topLevelWidgets()):
+        # A test-owned WorkspaceWindow is dropped with deleteLater rather than
+        # the user-facing Exit transaction, so stop its Preview decode workers
+        # before Qt destroys the widget tree.  Other tab runtimes are owned by
+        # the widget tree and are destroyed with it.
+        close_workspace_preview_runtimes(widget)
         widget.hide()
         widget.deleteLater()
 
