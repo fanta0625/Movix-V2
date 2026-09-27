@@ -121,11 +121,16 @@ def evaluate_media_asset_removal(
     references: list[MediaAssetRemovalReference] = []
     for track in project.timeline.tracks:
         for item in track.items:
-            for element in item.elements:
-                if not isinstance(element, (VideoElement, AudioElement)):
-                    continue
-                if element.asset_id != asset.id:
-                    continue
+            element = next(
+                (
+                    value
+                    for value in item.elements
+                    if isinstance(value, (VideoElement, AudioElement))
+                    and value.asset_id == asset.id
+                ),
+                None,
+            )
+            if element is not None:
                 references.append(
                     MediaAssetRemovalReference(
                         clip_id=item.id,

@@ -36,7 +36,11 @@ from movix.core import (
 from movix.core._project_codec import project_to_bytes
 from movix.editing import ProjectEditStatus
 
-from tests.core.support import insert_media_clip, make_empty_project
+from tests.core.support import (
+    insert_av_clip,
+    insert_media_clip,
+    make_empty_project,
+)
 
 
 def _settings() -> ProgramSettings:
@@ -279,6 +283,72 @@ def test_reference_check_covers_every_track_and_reports_exact_clips(
     assert missing.reason_codes == (
         MediaAssetRemovalReasonCode.ASSET_NOT_FOUND,
     )
+
+
+def test_composite_clip_references_asset_once_and_router_rejects_removal(
+    tmp_path: Path,
+) -> None:
+    project = make_empty_project(
+        name="Composite removal", project_id="composite-remove"
+    )
+    asset = project.add_asset(
+        asset_id="asset-av",
+        name="Camera with sound",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX, "/media/asset-av.mov"
+        ),
+        streams=(
+            VideoStream(
+                id="asset-av-video",
+                duration=Time.seconds(2),
+                frame_rate=FrameRate(25),
+            ),
+            AudioStream(
+                id="asset-av-audio",
+                duration=Time.seconds(2),
+                sample_rate=48_000,
+            ),
+        ),
+        confirmed_stream_ids=("asset-av-video", "asset-av-audio"),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="media-track", name="V1", kind=TrackKind.MEDIA)
+    insert_av_clip(
+        editor,
+        video_track_id="media-track",
+        asset_id=asset.id,
+        video_stream_id="asset-av-video",
+        audio_stream_id="asset-av-audio",
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        video_clip_id="clip-av",
+    )
+    path = tmp_path / "composite.movix"
+    project.save_json(path)
+    workspace, router = _open_project(path)
+    before = _observe(workspace, router)
+
+    check = evaluate_media_asset_removal(before.project, asset_id=asset.id)
+    assert not check.accepted
+    assert check.reason_codes == (
+        MediaAssetRemovalReasonCode.ASSET_REFERENCED,
+    )
+    assert tuple(reference.clip_id for reference in check.references) == (
+        "clip-av",
+    )
+    assert check.references[0].stream_id == "asset-av-video"
+
+    result = _dispatch_remove(router, asset.id)
+    assert result.status is CommandResultStatus.REJECTED
+    assert result.command_rejection is not None
+    assert dict(result.command_rejection.details)["referencing_clip_ids"] == (
+        "clip-av"
+    )
+    after = _observe(workspace, router)
+    assert after.project.assets == before.project.assets
+    assert after.project.timeline == before.project.timeline
+    assert after.state == before.state
+    assert after.editing == before.editing
 
 
 def test_referenced_asset_removal_is_rejected_without_any_side_effect(
