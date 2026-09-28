@@ -1,0 +1,127 @@
+{
+  "target_pid": 502076,
+  "top_level": [
+    {
+      "hwnd": "0x15410de",
+      "pid": 502076,
+      "class": "Qt6111QWindowIcon",
+      "title": "Movix - Preview present attribution (long playback)",
+      "visible": true,
+      "rect": [
+        100,
+        50,
+        3000,
+        2190
+      ],
+      "dpi": 192,
+      "parent": "0x0"
+    },
+    {
+      "hwnd": "0x440034",
+      "pid": 502076,
+      "class": "_q_titlebar",
+      "title": "_q_titlebar",
+      "visible": false,
+      "rect": [
+        0,
+        0,
+        2874,
+        71
+      ],
+      "dpi": 192,
+      "parent": "0x0"
+    },
+    {
+      "hwnd": "0x4e0c8a",
+      "pid": 502076,
+      "class": "_q_titlebar",
+      "title": "_q_titlebar",
+      "visible": false,
+      "rect": [
+        0,
+        0,
+        2400,
+        71
+      ],
+      "dpi": 192,
+      "parent": "0x0"
+    },
+    {
+      "hwnd": "0x1520b92",
+      "pid": 502076,
+      "class": "Qt6111ThemeChangeObserverWindow",
+      "title": "",
+      "visible": false,
+      "rect": [
+        343,
+        343,
+        2880,
+        1511
+      ],
+      "dpi": 192,
+      "parent": "0x0"
+    },
+    {
+      "hwnd": "0x17d04dc",
+      "pid": 502076,
+      "class": "Qt6111ScreenChangeObserverWindow",
+      "title": "",
+      "visible": false,
+      "rect": [
+        294,
+        294,
+        2880,
+        1511
+      ],
+      "dpi": 192,
+      "parent": "0x0"
+    },
+    {
+      "hwnd": "0x1e0dee",
+      "pid": 502076,
+      "class": "MSCTFIME UI",
+      "title": "MSCTFIME UI",
+      "visible": false,
+      "rect": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "dpi": 192,
+      "parent": "0x13c0b66"
+    },
+    {
+      "hwnd": "0x13c0b66",
+      "pid": 502076,
+      "class": "IME",
+      "title": "Default IME",
+      "visible": false,
+      "rect": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "dpi": 192,
+      "parent": "0x15410de"
+    }
+  ],
+  "children": [
+    {
+      "hwnd": "0x391050",
+      "pid": 502076,
+      "class": "Qt6111QWindowIcon",
+      "title": "Movix",
+      "visible": true,
+      "rect": [
+        100,
+        1356,
+        3000,
+        844
+      ],
+      "dpi": 192,
+      "parent": "0x15410de"
+    }
+  ]
+}

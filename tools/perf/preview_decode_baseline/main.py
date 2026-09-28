@@ -1,4 +1,13 @@
-"""Measure the current Windows Preview single-frame decode boundary."""
+"""Measure the current Windows Preview single-frame decode boundary.
+
+Production video decode now runs inside the Rust ``NativeVideoExecutor``, so
+the Python ``av.open``/``seek``/``decode`` wrappers this tool installs no longer
+intercept the live path. Those stages are reported as **not captured** on this
+boundary (``coverage.not_captured`` and per-stage ``captured: false``) with null
+percentiles; a zero call count is never reported as a zero-duration
+measurement. The Python boundary, total and conversion stages still fire and
+remain measured.
+"""
 
 from __future__ import annotations
 
@@ -364,7 +373,39 @@ def _run_sample(
     }
 
 
-def _summaries(samples: list[dict[str, Any]]) -> dict[str, Any]:
+_NOT_CAPTURED_REASON = (
+    "no call observed at this boundary; the production video decode owner is "
+    "the Rust NativeVideoExecutor, so the Python av.open/seek/decode wrappers "
+    "no longer intercept the live open/seek/decode path"
+)
+
+
+def _captured_stages(
+    samples: list[dict[str, Any]],
+    session_totals: dict[str, Any],
+) -> dict[str, bool]:
+    """Report which stages actually produced at least one call.
+
+    A stage with zero observed calls is *not captured* on this boundary; its
+    zero is an absence of instrumentation, never a zero-duration measurement.
+    """
+
+    calls = {stage: 0 for stage in _STAGES}
+    for sample in samples:
+        if sample["status"] != "ok":
+            continue
+        for stage, count in sample.get("stage_calls", {}).items():
+            calls[stage] = calls.get(stage, 0) + count
+    for totals in session_totals.values():
+        calls["open"] += totals.get("open_calls", 0)
+        calls["close"] += totals.get("close_calls", 0)
+    return {stage: calls[stage] > 0 for stage in _STAGES}
+
+
+def _summaries(
+    samples: list[dict[str, Any]],
+    captured: dict[str, bool],
+) -> dict[str, Any]:
     successful = [sample for sample in samples if sample["status"] == "ok"]
     result: dict[str, Any] = {
         "requested_samples": len(samples),
@@ -377,9 +418,13 @@ def _summaries(samples: list[dict[str, Any]]) -> dict[str, Any]:
         "stages": {},
     }
     for stage in _STAGES:
-        result["stages"][stage] = _summary(
+        summary = _summary(
             [sample["stage_ms"][stage] for sample in successful]
+            if captured[stage]
+            else []
         )
+        summary["captured"] = captured[stage]
+        result["stages"][stage] = summary
     return result
 
 
@@ -491,13 +536,17 @@ def main() -> int:
             "close_ms": close_ms["close"],
             "open_calls": open_calls["open"],
             "close_calls": close_calls["close"],
+            "open_captured": open_calls["open"] > 0,
+            "close_captured": close_calls["close"] > 0,
             "seek_count": session.seek_count,
             "decoded_frame_count": session.decoded_frame_count,
         }
 
+    captured = _captured_stages(samples, session_totals)
     by_pattern = {
         pattern: _summaries(
-            [sample for sample in samples if sample["pattern"] == pattern]
+            [sample for sample in samples if sample["pattern"] == pattern],
+            captured,
         )
         for pattern in patterns
     }
@@ -531,8 +580,14 @@ def main() -> int:
         },
         "sessions": session_totals,
         "coverage": {
-            "measured": list(_STAGES) + ["total", "python_boundary"],
-            "open_close_measured_once_per_session": True,
+            "measured": [stage for stage in _STAGES if captured[stage]]
+            + ["total", "python_boundary"],
+            "not_captured": {
+                stage: _NOT_CAPTURED_REASON
+                for stage in _STAGES
+                if not captured[stage]
+            },
+            "open_close_measured_once_per_session": captured["open"],
             "not_measured": [
                 "queue_depth",
                 "video_drop",

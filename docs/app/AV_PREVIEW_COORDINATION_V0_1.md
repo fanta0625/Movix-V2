@@ -653,7 +653,7 @@ cache identity至少关联Program/source revision、时间范围、质量、颜�
 ### 25.5 实施顺序与完成证据
 
 1. **Presentation hot path（已实现）**：同一accepted frame不重复`QImage -> QPixmap -> scale`，状态样式只在实际变化时repolish；resize/DPI从缓存源图重建物理像素投影，不改变5ms scheduler、state或公开API。
-2. **Observation（进行中）**：Windows-only `tools/perf/preview_decode_baseline/`与 `tools/perf/preview_workspace_baseline/`已分项记录 source open/seek/decode、QImage 转换、正式 Workspace 的 queue/drop/rebuffer 与 audio underrun 观察。它们不是 Product 验收，仍未覆盖 Qt/GPU 物理 present interval、声音与真实 frame pacing；后续观察继续留在 `tools/perf/`或正式 performance artifact，不进入默认 pytest。
+2. **Observation（进行中）**：Windows-only `tools/perf/preview_decode_baseline/`与 `tools/perf/preview_workspace_baseline/`已分项记录 QImage 转换、正式 Workspace 的 queue/drop/rebuffer 与 audio underrun 观察；decode baseline 的 `open`/`seek`/`decode` 分项在物理 decode owner 迁入 Rust `NativeVideoExecutor` 后不再被 Python 包装捕获，记为未捕获而非零耗时。它们不是 Product 验收，仍未覆盖 Qt/GPU 物理 present interval、声音与真实 frame pacing；后续观察继续留在 `tools/perf/`或正式 performance artifact，不进入默认 pytest。
 3. **Persistent decode cutover（已实现）**：以真实生产consumer原子替换逐帧open/seek/close路线；顺序播放不随帧增加open/seek，seek/scrub/latest-wins、stale、cancel、close与typed error逐值保持。未保留运行时fallback或第二decoder产品路线。
 4. **Bounded lookahead（仅未复审工作树实现同源lookahead与play-start prefill）**：app从canonical Program解析当前demand及至多一个同源未来demand，经`VideoDecoderPort.prefetch`交给持久session顺序完成；该工作树并非已验证基线，cut/Transition预热仍待交付（见§25.7与当前§27）。
 5. **Compositor/GPU/硬解**：Windows 平台 backend 依实际 decode、copy/upload、present 与效果负载证据选择；当前采用 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md) 的独立贡献边界，不把某一 decoder/RGB24 接口预定为长期合成边界。provider、ABI、许可与真实设备验证不可省略。
@@ -854,7 +854,13 @@ movix PATH_TO_PROJECT
 
 > 当前分支 `integration/preview-engine` 是集成中间态：视频物理执行已从 PyAV `PreviewVideoSession` 原子切换到 `movix._native` 的本地 Rust session；`movix.program` 已编译并由 Preview 真实消费有界、不可变的 Program 执行窗口；视频 session 复用、latest-wins 任务与同源 speculative 缓存/promotion 已迁入 Rust `NativeVideoExecutor`。该执行器已直接消费窗口视频贡献与精确样本需求，并在 Rust 内生成可选 0..1 视频贡献的最终画面（Core `VideoDisplayTransform` + `ProgramCanvasIntent` fit/center/black 画布构图）；Preview 音频的工作队列/latest-wins/取消/结果接受也已由 Rust `NativeAudioExecutor` 直接消费窗口的独立有序 0..N 音频贡献，共享 DSP 执行已由 Rust `NativeAudioMixer` 拥有，Qt 设备仍由 Qt 持有，多视频/Transition/Effect 合成仍未在 Rust 内执行，**集成未完成，不得合并或发布**。
 
-**已落地**：同批删除旧 PyAV 视频 session 实现、旧测试 oracle 与临时入口，不存在双 decoder、shadow scheduler 或 fallback。`movix.program` 在现有 `ProgramEvaluationSuccess` 之上编译半开、有界的不可变执行窗口（`compile_program_execution_window`，§28），窗口分别携带可选视频贡献与独立有序 0..N 音频贡献、精确 source range、严格 binding 与 per-asset media observation revision；`movix.app` 只把窗口贡献映射到 `VideoDecoderPort`/`AudioDecoderPort`，不再逐点解释 `ProgramSegment`。`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead 与音频 high-watermark 填充：窗口左边界由真实播放位置决定（`position - frame`），前方音频 cursor 只能扩展右边界以包含该 cursor，不能排除当前视频或对 cursor 重复叠加 high-watermark；稳定播放逐帧复用同一窗口，仅当 `position + max(high_watermark, 单帧时长)` 接近窗口末端时才编译下一半开窗口，窗口范围不随播放长度无界增长，音视频交错查询不振荡；seek/scrub/retry/refresh 使旧窗口失效。视频需求的 `source_revision` 来自真实 media observation chain 的 per-asset revision，不再取 Project revision；speculative 预取只在 worker 有界私有单槽携带 demand 身份与有效性，只有逐值匹配且仍有效的新权威需求才能以新 serial 提升，取消/替换/关闭后的迟到完成不得提升。native session 把可跨线程翻转的 cancel token 安装为真实 FFmpeg format context 的 I/O interrupt callback（callback 只读原子值、不取 GIL）；**已验证**预置取消、worker 谓词在真实长 GOP 扫描检查点取消、取消后精确 PTS 恢复，以及 cancel/supersede/close 后 worker 有界回收（`close()` 仍保留超时 detach 路径）。**未直接验证**：`av_read_frame`/`av_seek_frame` 已阻塞于 OS I/O 后翻转 flag 的中断时延；`avformat_open_input`/`find_stream_info` 在 callback 安装前执行，阻塞打开不可中断。
+按 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md) 与 §27.3，首个生产里程碑必须由正式 Workspace Program Preview 消费，并以“可选视频 + 0..N 独立音频”为回归基线；长期全链路执行器是后续目标。为避免把长期目标当作当前实施范围，本节的关闭条件按下述三类分开记录，**首个里程碑完成不等于完整 §27、整个 Preview/Product 或发布完成**：
+
+- **已接入正式 Workspace 的首个里程碑能力**：Program 唯一解释者与不可变执行窗口编译；Rust `NativeVideoExecutor` 直接消费窗口视频贡献与精确需求，拥有 session 复用/latest-wins/同源 speculative 与跨源切点预热，并生成可选 0..1 视频贡献的最终 canvas 画面；Rust `NativeAudioExecutor` 拥有 Preview 音频 work 队列/latest-wins/取消/结果接受；Rust `NativeAudioMixer` 是 Preview/Export 共享 decode/resample/mix owner；`AVPreviewCoordinator` 仍是唯一 transport/master clock/generation/buffer owner；Qt `QAudioSink` 仍是唯一音频设备 owner。生产调用链与逐条证据见下。音频 decode/DSP 原子迁移已落地；它超出首个里程碑的最小允许范围（§27.3 允许首版保留既有音频 owner），但不改变 owner 不变量。
+- **首个里程碑仍须补齐的验证与实际阻塞**：见下“首个里程碑关闭条件与实际状态”。
+- **后续范围（不属于首个里程碑）**：见下“后续范围（不属于首个里程碑）”。
+
+**已落地**：同批删除旧 PyAV 视频 session 实现、旧测试 oracle 与临时入口，不存在双 decoder、shadow scheduler 或 fallback。`movix.program` 在现有 `ProgramEvaluationSuccess` 之上编译半开、有界的不可变执行窗口（`compile_program_execution_window`，§28），窗口分别携带可选视频贡献与独立有序 0..N 音频贡献、精确 source range、严格 binding 与 per-asset media observation revision；`movix.app` 只把窗口贡献映射到 `VideoDecoderPort`/`AudioDecoderPort`，不再逐点解释 `ProgramSegment`。`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead 与音频 high-watermark 填充：窗口左边界由真实播放位置决定（`position - frame`），前方音频 cursor 只能扩展右边界以包含该 cursor，不能排除当前视频或对 cursor 重复叠加 high-watermark；稳定播放逐帧复用同一窗口，仅当 `position + max(high_watermark, 单帧时长)` 接近窗口末端时才编译下一半开窗口，窗口范围不随播放长度无界增长，音视频交错查询不振荡；seek/scrub/retry/refresh 使旧窗口失效。视频需求的 `source_revision` 来自真实 media observation chain 的 per-asset revision，不再取 Project revision；speculative 预取只在 worker 有界私有单槽携带 demand 身份与有效性，只有逐值匹配且仍有效的新权威需求才能以新 serial 提升，取消/替换/关闭后的迟到完成不得提升。native session 把可跨线程翻转的 cancel token 安装为真实 FFmpeg format context 的 I/O interrupt callback（callback 只读原子值、不取 GIL）；**已验证**预置取消、worker 谓词在真实长 GOP 扫描检查点取消、取消后精确 PTS 恢复，以及 cancel/supersede/close 后 worker 有界回收（`close()` 仍保留超时 detach 路径）。**未直接验证**（已知限制，见下“已知限制与证据边界”，不作为合入阻塞）：`av_read_frame`/`av_seek_frame` 已阻塞于 OS I/O 后翻转 flag 的中断时延；`avformat_open_input`/`find_stream_info` 在 callback 安装前执行，阻塞打开不可中断。
 
 生产调用链：
 
@@ -908,8 +914,36 @@ QtAudioDeviceAdapter                         Qt：唯一 QAudioSink 设备 owner
 
 **音频 decode/DSP owner 切换（2026-09-26）**：Preview 与 Export 共同消费的唯一音频 decode/resample/mix 执行已从 PyAV/Python 原子迁移到 Rust `movix._native.NativeAudioMixer`（`native/movix_native/src/audio.rs`）。`movix.media.playback_audio.decode_audio_with_pyav` 与 `movix.media.audio_mix.mix_pcm_payloads` 保留同名公共入口，但只映射到 native `decode_segment`/`mix_pcm_payloads`，不再包含 PyAV audio decode 或 Python mix 算术；`decode_and_mix_audio` 仍是共享编排入口。Rust decoder 严格选流、校验冻结首 PTS/sample rate、按 `Q_R(t)` 绝对 grid 与 §7 phase 重基（`swr_next_pts` 延时补偿与 libavfilter `aresample` 对齐）并按 block 切分；seek 到含 preroll 的 decode 窗口起点，使分片 decode 与连续 decode 字节一致。`PyAVAudioDecoderAdapter`（Preview 调度桥）与 Export PyAV backend 消费同一适配器；Rust `NativeAudioExecutor` 仍唯一拥有 Preview work 队列/latest-wins/cancel/结果接受，Qt `QAudioSink` 仍唯一拥有设备与 `processed_duration` master。Export H.264/AAC 编码、mux 与 profile/provider 政策未变。
 
-**尚缺（下一真实 consumer 门）**：§27.1/§27.2 的完整全链路执行器尚未建立。Rust executor 现已直接消费窗口视频贡献与精确样本需求、拥有跨源切点预热并在 Rust 内生成可选 0..1 视频贡献的最终画面，并由 `NativeAudioExecutor` 直接消费窗口的独立有序 0..N 音频贡献（work 队列/latest-wins/取消/结果接受）；音频 decode/resample/mix 执行也已由 Rust `NativeAudioMixer` 拥有。但 Qt `QAudioSink` 设备边界与多视频/Transition/Effect 合成仍未在 Rust 内执行（单源 `ProgramCanvasIntent` fit/center/black 画布构图已由 `NativeVideoExecutor` 执行）。设备 owner 迁移时仍须同批切换全部 consumer、删除旧实现并更新契约；不得另建第二 mix 算法、双 decoder 或 fallback。在此之前不得声称 §27 完成、不得把逐帧 RGB24/Python/QImage 形状登记为长期引擎边界。
+**首个里程碑关闭条件与实际状态**：首个里程碑已由正式 Workspace Program Preview 真实消费，并按 §27.3 保留“可选视频 + 0..N 独立音频”基线。下列 [§27.4](#274-验证与平台停止线) 与 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md) 的要求按当前证据状态分开记录；**存在验证要求不等于尚未通过，历史记录也不自动证明当前二进制**：
+
+- **已验证且对应范围可复用**：
+  - provider 版本/hash：由 [`native/env_manifest.json`](../../native/env_manifest.json) 固定（BtbN FFmpeg 8.1 LGPL shared，SHA-256 `92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97`），`tools/native/check_native_env.py` 可随时复验；[`native/README.md`](../../native/README.md) 记录 2026-09-24 provenance。
+  - 缺失时 typed 失败门：自动回归覆盖 `media_dependency_missing` 与启动前 `BLOCKED`（`tests/media/test_preview_video_session.py`、`tests/media/test_real_probe.py`、`tests/ui/test_qt_media_import_review.py`、`tests/media/test_independent_audio_product_fixtures.py`）。
+  - 语言无关向量与生产门自动部分：`contract_exact` 向量、semantic Driver 生产门（play/pause/resume、seek/scrub、edit/Undo/Redo、切标签/close、stale/ABA、取消后恢复、有界队列/缓存）与旧路线删除扫描均有已登记自动证据；尚未注入覆盖的错误矩阵由 [Audio Contract §15.4](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md#154-仍依赖具体-resampler-的属性与证据缺口) 等 owner 拥有。
+- **当前构建/环境已核验（2026-09-28，HEAD `0c016d8`）**：`python tools/native/check_native_env.py --json` 退出 0（rustup 1.98.1 / MSVC vcvars / BtbN FFmpeg 8.1 provider / libclang）；用 `tools/native/build_native.py --release` 对 clean 的当前 native 源码强制重编并安装 `.pyd`（`cargo test` 106 passed），随后在新进程经生产 loader `movix.media._native.load_native_module()` 导入成功并与 PyAV 17.1.0（libavcodec 62.28.101）共存。命令、退出码与证据边界见 [hard-cut smoke](../../test/人工smoke/2026-09-24-preview-hard-cut.md#本轮-native-重建与-windows-正式入口复验2026-09-28)。
+- **正式入口物理 console 验证（2026-09-28，用户经正式 `movix` 确认）**：Canvas 横竖/PAR/旋转/镜像、Canvas 编辑·Undo/Redo·Save/Reopen、Preview/Export canvas 构图一致性与非 1:1 Canvas PAR 的 `export_preset_unsupported` 拒绝、双源硬切、A1+A2 连续声音、audio-only/video-only、gap/EOS、play/pause/resume·seek/scrub·编辑刷新·标签切换·Close/Exit，以及 changed media 的 Recheck/撤销/Strict Replace 恢复均通过；确认基于当前 HEAD `0c016d8` + 本轮重建的 native 二进制。逐项清单与证据边界见 [hard-cut smoke](../../test/人工smoke/2026-09-24-preview-hard-cut.md#累计人工验收清单)。
+- **物理性能门证据部分补齐、门本身仍未关闭（ADR-0011 `Status` 与 `Ownership And Cutover`；§27.4）**：2026-09-25 的 [preview_workspace_baseline](../../tools/perf/preview_workspace_baseline/README.md) 的单机物理 console 应用级基线（原始报告 `tests/.tmp/preview-perf-physical-baseline/`，代码态 `3aaca4f`，2026-09-25，`offscreen=false`），覆盖 worker→Qt accept、app late-drop/rebuffer、audio underrun、CPU/RSS/threads 与 paint cadence 代理（`coverage.not_measured` 明确未含 session open/seek/decode 等 Rust 内部阶段）；2026-09-28 已对当前 HEAD `0c016d8` 的**正式 `movix`** 用官方 PresentMon 2.6.0 采集目标 PID 捕获的 DXGI swapchain present interval，并用 PDH/psutil 采集 GPU engine 与进程 CPU/RSS 峰值；同日返修进一步确认该 swapchain 属于 Timeline `QQuickView` 子窗口表面，本次配置下未取得可归属 Preview 的呈现事件（其他 Windows 呈现事件能否覆盖当前 Qt raster 路径尚未验证），故“Preview 物理 present interval 已补齐”不成立。较旧描述“GPU 利用率峰值未测得”已作废；present interval 对 Preview 仍未测得。实现、数值、测量层与仍未覆盖项见 [hard-cut smoke §物理性能门](../../test/人工smoke/2026-09-24-preview-hard-cut.md#物理性能门已有证据与最小剩余工作2026-09-28)。**
+
+因此**首个里程碑尚未关闭**：C01–C06 与 C07 已观察项目的功能验收已完成，ADR-0011 物理门此前缺失的 GPU 峰值证据已由 2026-09-28 正式采样补齐；present interval 事件已采集，但捕获到的 DXGI swapchain 经返修归属为 Timeline `QQuickView` 子窗口表面，Preview 呈现仍缺物理 present 证据（返修清洁段只给出 Timeline 表面 p50≈38ms），须在最终复审显式评估，且最终集成复审未完成；Qt `QAudioSink` 设备/transport 迁移与多视频/Transition/Effect compositor 属后续范围，**不是**当前合入前置。
+
+**已知限制与证据边界（不新增关闭门、不弱化既有契约）**：以下为已接受的物理层边界，不作为合入或里程碑关闭的阻塞条件，也不得据此新增“打开中断”实施任务：
+
+- `av_read_frame`/`av_seek_frame` 已阻塞于 OS I/O 后再翻转 cancel flag 的中断时延未直接测得。FFmpeg 中断回调与 Movix 协作检查点是两条取消机制；现有测试不能确定在途阻塞 I/O 场景由回调还是后续协作检查点响应取消，因此不声称已验证该场景的中断时延。
+- `avformat_open_input`/`find_stream_info` 在 callback 安装前执行，callback 安装前打开的阻塞不可中断。
+- `close()` 保留有界等待与超时 detach，不能承诺所有阻塞情形都在 join bound 内立即回收。
+
+有效契约要求保持不变：协作取消、旧结果接受权撤销、取消后精确 PTS 恢复与关闭安全性仍须验证（§27.3；已验证预置取消、长 GOP 扫描检查点取消与精确 PTS 恢复，`close()` 的超时 detach 是已登记的有界回收路径）。只有当现有限制确实违反有效契约时才新增门，且须指出具体条款与触发证据。证据边界见 [`native/README.md` 的 Cancellation evidence boundary](../../native/README.md#cancellation-evidence-boundary)。
+
+累计人工验收清单与当前状态见 [hard-cut smoke](../../test/人工smoke/2026-09-24-preview-hard-cut.md#累计人工验收清单)。
+
+**后续范围（不属于首个里程碑）**：§27.1/§27.2 的完整全链路执行器尚未建立，包含：
+
+- Qt `QAudioSink` 设备边界与（如适用）transport owner 迁移；设备 owner 迁移时仍须同批切换全部 consumer、删除旧实现并更新契约，不得另建第二 mix 算法、双 decoder 或 fallback。
+- 多视频/Transition/Effect compositor；需先有正式 Program/Product 契约，不能以测试向量偷渡实现。
+- 单一 CPU 呈现路径之外的 GPU/硬解/零拷贝，以及 proxy/pre-render。
+
+在此之前不得声称 §27 完成、不得把逐帧 RGB24/Python/QImage 形状登记为长期引擎边界，也不得把首个里程碑完成等同于整个 Preview/Product 或发布完成。
 
 provider 与构建证据见 [`native/README.md`](../../native/README.md)：Windows 采用 BtbN `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`（SHA-256 `92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97`，FFmpeg 8.1 LGPL shared），`ffmpeg-next`/`ffmpeg-sys-next` 8.1.0 与 `pyo3` 0.29.2；与 PyAV 17.1.0 的 FFmpeg 8.0 同主 ABI 共存。
 
-本批仍为单一 CPU 呈现路径，不声称硬解或零拷贝。正式 `movix PATH_TO_PROJECT` 的可见窗口、物理声音/A-V sync、present interval、DPI/RHI 与持续资源表现仍 `DEFERRED`；offscreen/QTest 结果不替代该证据，也不证明物理流畅度。
+本批仍为单一 CPU 呈现路径，不声称硬解或零拷贝。正式 `movix PATH_TO_PROJECT` 的可见窗口、物理声音、主观 A/V sync、DPI/RHI 呈现与功能交互已由用户于 2026-09-28 经物理 Windows console 确认通过（**不是** `DEFERRED`）；**尚未测量**的物理性能指标（Preview 帧呈现的物理 present——PresentMon/DXGI 在本次配置下只捕获到 Timeline `QQuickView` 表面且未取得可归属 Preview 的呈现事件、音频设备端物理延迟、外部光学 present、正式进程内部 drop/rebuffer 计数）见 §27.5 与 [hard-cut smoke](../../test/人工smoke/2026-09-24-preview-hard-cut.md#物理性能门已有证据与最小剩余工作2026-09-28)。offscreen/QTest 结果不替代物理设备证据，也不证明物理流畅度。

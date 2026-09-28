@@ -8,6 +8,15 @@ time spent in container open, seek, decode iteration, QImage conversion,
 display transform and close, plus the single-session open/close and
 seek/decode counts. It does not implement another frame-selection algorithm.
 
+Production video decode now runs inside the Rust `NativeVideoExecutor`, so the
+Python `av.open`/`seek`/`decode` wrappers this tool installs no longer
+intercept the live path. Those stages are therefore reported as **not
+captured** (`coverage.not_captured`, and `captured: false` with null
+percentiles per stage); the zero call count is never a zero-duration
+measurement. The Python boundary, total decode-call cost and conversion stages
+still fire and remain measured; session `seek_count`/`decoded_frame_count` are
+the Rust session's own counters.
+
 Generate the private deterministic workload from the repository root:
 
 ```powershell

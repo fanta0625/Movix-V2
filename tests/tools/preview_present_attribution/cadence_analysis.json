@@ -1,0 +1,168 @@
+[
+  {
+    "path": "tests\\tools\\preview_present_attribution\\playback_clean_present.csv",
+    "rows": 667,
+    "time_span_ms": 28428.9,
+    "window_ms": null,
+    "surface_count": 1,
+    "mixed_input": false,
+    "surfaces": [
+      {
+        "process_id": "502076",
+        "swap_chain_address": "0x1D0314E6860",
+        "rows": 667,
+        "first_time_ms": 1532.3,
+        "last_time_ms": 29961.2,
+        "identity": {
+          "SwapChainAddress": {
+            "0x1D0314E6860": 667
+          },
+          "PresentRuntime": {
+            "DXGI": 667
+          },
+          "PresentMode": {
+            "Composed: Flip": 667
+          },
+          "ProcessID": {
+            "502076": 667
+          },
+          "VidPnSourceId": {
+            "0": 667
+          },
+          "LayerIndex": {
+            "0": 667
+          }
+        },
+        "na_presents": 0,
+        "na_display": 0,
+        "boundary_excluded": 1,
+        "gap_threshold_ms": 1500.0,
+        "gap_segments": [
+          {
+            "start_ms": 1532.3,
+            "end_ms": 29961.2,
+            "duration_ms": 28428.9,
+            "count": 667
+          }
+        ],
+        "primary_gap_segment": {
+          "start_ms": 1532.3,
+          "end_ms": 29961.2,
+          "duration_ms": 28428.9,
+          "count": 667
+        },
+        "ms_between_presents": {
+          "count": 666,
+          "mean_ms": 42.686,
+          "min_ms": 10.116,
+          "p50_ms": 38.267,
+          "p90_ms": 61.663,
+          "p95_ms": 66.015,
+          "p99_ms": 79.65,
+          "max_ms": 114.418,
+          "gt80ms": 6
+        },
+        "ms_between_display_change": {
+          "count": 666,
+          "mean_ms": 42.681,
+          "min_ms": 12.505,
+          "p50_ms": 37.507,
+          "p90_ms": 62.496,
+          "p95_ms": 68.73,
+          "p99_ms": 75.032,
+          "max_ms": 112.505,
+          "gt80ms": 5
+        }
+      }
+    ]
+  },
+  {
+    "path": "tests\\tools\\preview_present_attribution\\timeline_select_present.csv",
+    "rows": 29,
+    "time_span_ms": 8854.7,
+    "window_ms": null,
+    "surface_count": 1,
+    "mixed_input": false,
+    "surfaces": [
+      {
+        "process_id": "502076",
+        "swap_chain_address": "0x1D0314E6860",
+        "rows": 29,
+        "first_time_ms": 1090.4,
+        "last_time_ms": 9945.1,
+        "identity": {
+          "SwapChainAddress": {
+            "0x1D0314E6860": 29
+          },
+          "PresentRuntime": {
+            "DXGI": 29
+          },
+          "PresentMode": {
+            "Composed: Flip": 29
+          },
+          "ProcessID": {
+            "502076": 29
+          },
+          "VidPnSourceId": {
+            "0": 29
+          },
+          "LayerIndex": {
+            "0": 29
+          }
+        },
+        "na_presents": 0,
+        "na_display": 0,
+        "boundary_excluded": 1,
+        "gap_threshold_ms": 1500.0,
+        "gap_segments": [
+          {
+            "start_ms": 1090.4,
+            "end_ms": 2962.1,
+            "duration_ms": 1871.7,
+            "count": 9
+          },
+          {
+            "start_ms": 4773.5,
+            "end_ms": 6765.3,
+            "duration_ms": 1991.8,
+            "count": 12
+          },
+          {
+            "start_ms": 8579.9,
+            "end_ms": 9945.1,
+            "duration_ms": 1365.2,
+            "count": 8
+          }
+        ],
+        "primary_gap_segment": {
+          "start_ms": 4773.5,
+          "end_ms": 6765.3,
+          "duration_ms": 1991.8,
+          "count": 12
+        },
+        "ms_between_presents": {
+          "count": 28,
+          "mean_ms": 316.238,
+          "min_ms": 6.093,
+          "p50_ms": 98.193,
+          "p90_ms": 620.51,
+          "p95_ms": 1811.404,
+          "p99_ms": 1814.557,
+          "max_ms": 1814.557,
+          "gt80ms": 18
+        },
+        "ms_between_display_change": {
+          "count": 28,
+          "mean_ms": 316.298,
+          "min_ms": 6.248,
+          "p50_ms": 93.763,
+          "p90_ms": 618.747,
+          "p95_ms": 1812.512,
+          "p99_ms": 1818.78,
+          "max_ms": 1818.78,
+          "gt80ms": 18
+        }
+      }
+    ]
+  }
+]

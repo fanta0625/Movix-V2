@@ -2,6 +2,8 @@
 
 状态：共享 Rust 音频 DSP 切换的本轮正式入口清单已由用户确认通过，范围见下节；其余未执行用例继续待验收。
 
+版本与累计状态：本页确认只属于 V-audio（DSP 工作树基于 `68c8a17`，落为 `8c4d0af`）。后续 `ee4fde4`/`f9a085b`（Rust 最终帧 + 原生画布构图）与 `0c016d8`（changed media）不改变音频 owner，因此不推翻本页音频结论，但也**不自动覆盖** Canvas/PAR 与 changed media；当前里程碑的 2026-09-28 用户正式入口确认、复验项与物理指标状态见 [Preview 累计人工验收清单](2026-09-24-preview-hard-cut.md#累计人工验收清单)。下文本轮记录的 filmstrip 回归失败 `test_media_revision_change_drops_retained_images` 后来已由 `0c016d8` 修复；此处旧数字保留历史含义，不追溯改写。
+
 ## 共享 Rust 音频 DSP 切换复验
 
 用户在 R1/R2/R3 返修回流后确认“人工测试通过了”。验证对象为基于 `68c8a178e57e2c9b0e0050e870b7aaa76ec50145` 的音频 DSP 工作树（已删除原生组合入口并修复音频权限错误分类）；agent 未独立目视或听取。
@@ -203,6 +205,7 @@ traceback；`--debug` 日志复用既有 Diagnostics grammar、无敏感路径�
   Export 编码前 PCM 等于逐项解码和；`tests/media/test_independent_audio_product_fixtures.py`
   的多贡献 Preview/Export final preflight READY。
 - 以上自动证据不是物理声音证据，也不关闭完整 Audio / Preview / Export 产品门。
+- 当前里程碑累计清单、版本归属、确认状态与物理指标状态统一见 [Preview 累计人工验收清单](2026-09-24-preview-hard-cut.md#累计人工验收清单)；本节不重复维护。
 - SSH/offscreen 不执行物理验收；本轮用户确认的有限范围见本文“共享 Rust 音频 DSP 切换复验”，其余用例仍待正式入口逐项验收。
 - 仍属 `DEFERRED` 的相邻范围：Video Visible、Track/master meter、Clip/Track
   level、pan/channel-intent 编辑 UI、fade/effect/limiter/normalization、speed/
