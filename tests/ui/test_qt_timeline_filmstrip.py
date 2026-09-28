@@ -1659,7 +1659,309 @@ def test_media_revision_change_drops_retained_images(
         runtime._plan_filmstrip()
         assert "asset-film" not in runtime._accepted_media
         assert not (stale_tokens & set(runtime._filmstrip_images))
+        assert not (stale_tokens & set(runtime._filmstrip_requests))
+        assert runtime._filmstrip_subscriptions == {}
+        assert adapter._filmstrip_image_token_count == 0
         assert not any(
+            sample.state == "ready"
+            for visual in runtime.filmstrip_visuals
+            for sample in visual.samples
+        )
+    finally:
+        runtime.close()
+        _close_filmstrip_owner(filmstrip_owner)
+        observation_owner.close()
+
+
+def test_first_observation_classified_changed_never_starts_sampling(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A changed first observation must not become a sampling identity."""
+
+    from types import SimpleNamespace
+
+    import movix.ui.qt._workspace_timeline_resource as runtime_module
+    from movix.media import MediaObservationOwner, TimelineFilmstripOwner
+    from movix.ui.qt._workspace_timeline_resource import (
+        _WorkspaceTimelineResourceRuntime,
+    )
+
+    project = _real_filmstrip_project()
+    render_owner, adapter = _rendered_timeline(project)
+    # The very first owner delivery classifies the Asset against its Project
+    # baseline as changed, so no successful sampling path may be armed.
+    monkeypatch.setattr(
+        runtime_module,
+        "_classify_timeline_media_against_asset",
+        lambda **_kwargs: SimpleNamespace(
+            token="changed",
+            status_text="Media changed",
+        ),
+    )
+    observation_owner = MediaObservationOwner(max_workers=2)
+    filmstrip_owner = TimelineFilmstripOwner()
+    runtime = _WorkspaceTimelineResourceRuntime(
+        tab_id="tab-filmstrip",
+        session_id="session-filmstrip",
+        runtime_id="runtime-filmstrip",
+        runtime_generation=1,
+        project=project,
+        project_revision=0,
+        session=_session(project),
+        render_owner=render_owner,
+        render_view=adapter,
+        filmstrip_owner=filmstrip_owner,
+        observation_owner=observation_owner,
+        parent=adapter,
+    )
+    try:
+        _wait_until(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None
+            and any(
+                visual.token == "changed"
+                for visual in runtime.resource_visuals
+            ),
+        )
+        runtime.on_viewport_changed()
+        # Planning with no accepted media is synchronous: wait for the leaf to
+        # settle on honest pending placeholders instead of a fixed sleep.
+        _wait_until(
+            qt_application,
+            lambda: bool(runtime.filmstrip_visuals)
+            and all(
+                sample.state == "pending"
+                for visual in runtime.filmstrip_visuals
+                for sample in visual.samples
+            ),
+        )
+        assert "asset-film" not in runtime._accepted_media
+        assert runtime._filmstrip_requests == {}
+        assert runtime._filmstrip_subscriptions == {}
+        assert runtime._filmstrip_images == {}
+        assert adapter._filmstrip_image_token_count == 0
+        assert not any(
+            sample.state == "ready"
+            for visual in runtime.filmstrip_visuals
+            for sample in visual.samples
+        )
+    finally:
+        runtime.close()
+        _close_filmstrip_owner(filmstrip_owner)
+        observation_owner.close()
+
+
+def test_changed_media_late_delivery_never_refills_images(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A real READY staged before a changed Asset may not fill pixels."""
+
+    from threading import Lock
+
+    import movix.ui.qt._workspace_timeline_resource as runtime_module
+    from PySide6.QtCore import Qt
+    from movix.media import (
+        MediaObservationOwner,
+        MediaSampleLifecycle,
+        TimelineFilmstripOwner,
+    )
+    from movix.ui.qt._workspace_timeline_resource import (
+        _WorkspaceTimelineResourceRuntime,
+        _filmstrip_token,
+    )
+
+    staged: list[object] = []
+    staged_lock = Lock()
+    holding = {"active": True}
+    real_subscribe = TimelineFilmstripOwner.subscribe_batch
+
+    def subscribe_batch(self, requests, continuation):
+        # Stage the owner's real continuation at the Qt delivery boundary so a
+        # genuinely decoded READY can be held before it reaches acceptance.
+        def stage(delivery):
+            with staged_lock:
+                if holding["active"]:
+                    staged.append(delivery)
+                    return
+            continuation(delivery)
+
+        return real_subscribe(self, requests, stage)
+
+    monkeypatch.setattr(
+        TimelineFilmstripOwner, "subscribe_batch", subscribe_batch
+    )
+    project = _real_filmstrip_project()
+    render_owner, adapter = _rendered_timeline(project)
+    observation_owner = MediaObservationOwner(max_workers=2)
+    filmstrip_owner = TimelineFilmstripOwner()
+    runtime = _WorkspaceTimelineResourceRuntime(
+        tab_id="tab-filmstrip",
+        session_id="session-filmstrip",
+        runtime_id="runtime-filmstrip",
+        runtime_generation=1,
+        project=project,
+        project_revision=0,
+        session=_session(project),
+        render_owner=render_owner,
+        render_view=adapter,
+        filmstrip_owner=filmstrip_owner,
+        observation_owner=observation_owner,
+        parent=adapter,
+    )
+    forward = runtime._signals.filmstrip_delivery.emit
+    accepted: list[object] = []
+    runtime._signals.filmstrip_delivery.connect(
+        lambda delivery: accepted.append(delivery),
+        Qt.ConnectionType.QueuedConnection,
+    )
+    try:
+        _wait_until(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        runtime.on_viewport_changed()
+
+        def _ready_staged() -> list[object]:
+            with staged_lock:
+                return [
+                    delivery
+                    for delivery in staged
+                    if delivery.lifecycle is MediaSampleLifecycle.READY
+                    and delivery.result.artifact is not None
+                    and _filmstrip_token(delivery.request.identity)
+                    in runtime._filmstrip_requests
+                ]
+
+        # Wait for a real, decoded READY that still matches the live request.
+        _wait_until(qt_application, lambda: bool(_ready_staged()))
+        ready = _ready_staged()
+        stale_tokens = {
+            _filmstrip_token(delivery.request.identity)
+            for delivery in ready
+        }
+        assert stale_tokens
+
+        # While that READY sits staged, the Asset becomes changed and the
+        # runtime re-plans, revoking acceptance for the old revision.
+        monkeypatch.setattr(
+            runtime_module,
+            "_classify_timeline_media_against_asset",
+            lambda **_kwargs: SimpleNamespace(
+                token="changed",
+                status_text="Media changed",
+            ),
+        )
+        runtime._plan_filmstrip()
+        assert "asset-film" not in runtime._accepted_media
+        assert not (stale_tokens & set(runtime._filmstrip_requests))
+        assert not (stale_tokens & set(runtime._filmstrip_images))
+        assert adapter._filmstrip_image_token_count == 0
+
+        # Release the already-decoded READY through the existing Qt signal and
+        # prove each one reaches the acceptance slot.
+        with staged_lock:
+            holding["active"] = False
+            to_forward = list(staged)
+        for delivery in to_forward:
+            forward(delivery)
+        _wait_until(
+            qt_application,
+            lambda: len(accepted) >= len(to_forward),
+        )
+        # The recorder slot is connected after the runtime's acceptance slot,
+        # so seeing the stale tokens here proves the old READY reached and was
+        # processed by the Qt acceptance path rather than being dropped early.
+        assert stale_tokens & {
+            _filmstrip_token(delivery.request.identity)
+            for delivery in accepted
+        }
+
+        assert not (stale_tokens & set(runtime._filmstrip_images))
+        assert adapter._filmstrip_image_token_count == 0
+        assert not any(
+            sample.state == "ready"
+            for visual in runtime.filmstrip_visuals
+            for sample in visual.samples
+        )
+    finally:
+        with staged_lock:
+            holding["active"] = False
+        runtime.close()
+        _close_filmstrip_owner(filmstrip_owner)
+        observation_owner.close()
+
+
+def test_valid_observation_after_changed_resamples_filmstrip(
+    qt_application: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recovering to a valid observation rebuilds the samples honestly."""
+
+    from types import SimpleNamespace
+
+    import movix.ui.qt._workspace_timeline_resource as runtime_module
+    from movix.media import MediaObservationOwner, TimelineFilmstripOwner
+    from movix.ui.qt._workspace_timeline_resource import (
+        _WorkspaceTimelineResourceRuntime,
+    )
+
+    original = runtime_module._classify_timeline_media_against_asset
+    project = _real_filmstrip_project()
+    render_owner, adapter = _rendered_timeline(project)
+    observation_owner = MediaObservationOwner(max_workers=2)
+    filmstrip_owner = TimelineFilmstripOwner()
+    runtime = _WorkspaceTimelineResourceRuntime(
+        tab_id="tab-filmstrip",
+        session_id="session-filmstrip",
+        runtime_id="runtime-filmstrip",
+        runtime_generation=1,
+        project=project,
+        project_revision=0,
+        session=_session(project),
+        render_owner=render_owner,
+        render_view=adapter,
+        filmstrip_owner=filmstrip_owner,
+        observation_owner=observation_owner,
+        parent=adapter,
+    )
+    try:
+        _wait_until(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+        )
+        runtime.on_viewport_changed()
+        _wait_until(
+            qt_application,
+            lambda: adapter._filmstrip_image_token_count >= 1,
+        )
+
+        monkeypatch.setattr(
+            runtime_module,
+            "_classify_timeline_media_against_asset",
+            lambda **_kwargs: SimpleNamespace(
+                token="changed",
+                status_text="Media changed",
+            ),
+        )
+        runtime._plan_filmstrip()
+        assert "asset-film" not in runtime._accepted_media
+        assert adapter._filmstrip_image_token_count == 0
+
+        # A fresh, valid observation delivery re-establishes acceptance.
+        monkeypatch.setattr(
+            runtime_module,
+            "_classify_timeline_media_against_asset",
+            original,
+        )
+        runtime.refresh_project(project, 0)
+        _wait_until(
+            qt_application,
+            lambda: adapter._filmstrip_image_token_count >= 1,
+        )
+        assert "asset-film" in runtime._accepted_media
+        assert any(
             sample.state == "ready"
             for visual in runtime.filmstrip_visuals
             for sample in visual.samples

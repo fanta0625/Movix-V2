@@ -794,7 +794,7 @@ class _WorkspaceTimelineResourceRuntime(QObject):
                     token=classification.token,
                     status_text=classification.status_text,
                 )
-            if classification.token in {"match", "unverified", "changed"} and isinstance(
+            if classification.token in {"match", "unverified"} and isinstance(
                 member.result, AssetObservedMedia
             ):
                 accepted_media[clip_binding.asset_id] = (
@@ -856,7 +856,6 @@ class _WorkspaceTimelineResourceRuntime(QObject):
             if classification is not None and classification.token in {
                 "match",
                 "unverified",
-                "changed",
             }:
                 continue
             del self._accepted_media[asset_id]

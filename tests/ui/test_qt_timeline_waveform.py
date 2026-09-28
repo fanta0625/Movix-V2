@@ -320,6 +320,59 @@ def test_real_waveform_reaches_the_qml_leaf(
         runtime.close()
 
 
+def test_changed_media_drops_accepted_waveform_evidence(
+    qt_application: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Waveform shares accepted media, so a changed Asset drops its peaks."""
+
+    import movix.ui.qt._workspace_timeline_resource as runtime_module
+
+    project = _audio_only_project()
+    render_owner, adapter = _rendered_timeline(project)
+    runtime = _runtime(project, render_owner, adapter)
+    try:
+        _wait(
+            qt_application,
+            lambda: runtime.accepted_evidence is not None,
+            description="accepted media evidence",
+        )
+        runtime.on_viewport_changed()
+        _wait(
+            qt_application,
+            lambda: any(
+                sample.state == "ready"
+                for visual in runtime.waveform_visuals
+                for sample in visual.samples
+            ),
+            description="ready waveform cells",
+        )
+        stale_tokens = set(runtime._waveform_requests)
+        assert stale_tokens
+        assert runtime.waveform_artifact_count > 0
+
+        monkeypatch.setattr(
+            runtime_module,
+            "_classify_timeline_media_against_asset",
+            lambda **_kwargs: SimpleNamespace(
+                token="changed",
+                status_text="Media changed",
+            ),
+        )
+        runtime._plan_waveform()
+
+        assert not runtime._accepted_media
+        assert not (stale_tokens & set(runtime._waveform_requests))
+        assert not (stale_tokens & set(runtime._waveform_artifacts))
+        assert runtime.waveform_artifact_count == 0
+        assert not any(
+            sample.state == "ready"
+            for visual in runtime.waveform_visuals
+            for sample in visual.samples
+        )
+    finally:
+        runtime.close()
+
+
 def test_linked_card_is_single_sided_and_audio_card_two_sided(
     qt_application: object,
 ) -> None:

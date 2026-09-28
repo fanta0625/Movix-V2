@@ -280,3 +280,43 @@ def test_timeline_binding_classification_is_derived_from_accepted_observation() 
         expected_asset_id="asset-a",
         expected_binding=ContainerStreamBinding(1, StreamKind.VIDEO, 12),
     ).token == "binding_mismatch"
+
+
+def test_timeline_binding_classification_reports_changed_revision() -> None:
+    from dataclasses import replace
+
+    from movix.media import (
+        AssetObservedMedia,
+        MediaLocationObservation,
+        MediaUriKind,
+    )
+    from tests.preflight.expected_media_support import expected_media_baseline
+
+    baseline = expected_media_baseline()
+    location = MediaLocationObservation(
+        "/project/media/asset-a.mov",
+        MediaUriKind.ABSOLUTE_LOCAL,
+        "asset-a-location",
+    )
+    binding = ContainerStreamBinding(0, StreamKind.VIDEO, 11)
+    matching = AssetObservedMedia("asset-a", location, baseline)
+    changed = AssetObservedMedia(
+        "asset-a",
+        location,
+        replace(baseline, size_bytes=baseline.size_bytes + 1),
+    )
+
+    assert planning._classify_timeline_media_against_asset(
+        asset_baseline=baseline,
+        observation=matching,
+        expected_asset_id="asset-a",
+        expected_binding=binding,
+    ).token == "match"
+    changed_classification = planning._classify_timeline_media_against_asset(
+        asset_baseline=baseline,
+        observation=changed,
+        expected_asset_id="asset-a",
+        expected_binding=binding,
+    )
+    assert changed_classification.token == "changed"
+    assert changed_classification.status_text == "Media changed"
