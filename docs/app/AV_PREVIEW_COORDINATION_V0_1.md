@@ -231,7 +231,7 @@ hard condition hold = 100 ms master progress
 - future frame 在其 presentation time 前只进入 bounded future queue，不提前显示。
 - 一个尚未显示的 frame 被选中时的 lag 超过 soft（`lag = position - frame.presentation_time`，`soft = max(one edit frame, 40 ms)`）才丢弃并增加 `dropped_video_frames`；音频不等待或变速。已在显示的稳定 frame 不因后续 demand 在途而在每次 pump 中被重新判定为 late：它是最近稳定画面（`PM-REQ-064`），继续保留到有更新的 frame 到达或 hard 条件成立，其累积 lag 仍用于 hard 判定。真实迟到（到达时已超过 soft）的 frame 仍被丢弃并计入计数，不由保留规则隐藏。
 - cut/gap 重新解析当前 visual；gap 清 frame，不能保留上一 Clip。
-- Qt 呈现边界只接受已接受且与 `state.frame` 逐值对应的帧：其 request 等于当前 demand，或与当前 demand 属于同一贡献（generation、Clip、asset、stream、media target、binding、media observation revision、display transform 全等）。同贡献下一 demand 在途时允许保留该帧的像素，新权威帧到达后替换；不同贡献/generation、gap/EOS、seek/scrub、refresh/Undo/Redo、标签切换、错误或 close 一律清除，speculative 帧不得进入面板，worker 的 serial/权威接受权不变。
+- Qt 呈现边界只接受已接受且与 `state.frame` 逐值对应的帧：其 request 等于当前 demand，或与当前 demand 属于同一贡献（generation、Clip、asset、stream、media target、binding、media observation revision、display transform、canvas、source pixel aspect 全等）。同贡献下一 demand 在途时允许保留该帧的像素，新权威帧到达后替换；不同贡献/generation、gap/EOS、seek/scrub、refresh/Undo/Redo、标签切换、错误或 close 一律清除，speculative 帧不得进入面板，worker 的 serial/权威接受权不变。
 - 无可用目标 frame或旧 frame 落后超过 hard，并持续 hold 时间时，冻结最后确认 position 并进入 BUFFERING。audio-device master 按绝对 grid `reset device`、`device_epoch+1` 并从绝对 grid 重建；silent/video-only run 没有 audio-device epoch，只冻结确认 position、进入 BUFFERING 并清除旧 frame（`visual_status=LOADING`、`frame=None`），不得 reset device、制造静音或启动第二时钟。两种路径都保留最后确认 position，不把旧 frame 标作当前已播放内容；有效新权威 frame 到达后从冻结 position 恢复同一 run。
 - monotonic 只负责 silent run；audio run 的 wall clock 不修正 device observation。
 
@@ -355,7 +355,7 @@ WorkspaceCommandRouter             只保存command observation，不拥有trans
 | New / Open | 每个新READY标签创建自己的稳定`_WorkspacePreviewRuntime`和exact `AVPreviewCoordinator`；当前代码Open只接受`movix.project.v0.4` | 不复用其他标签runtime，不从current tab推断Project |
 | Play / Pause / seek / Retry | Play/Pause、从头开始和Retry经唯一Router绑定exact origin；panel seek只接受当前exact runtime。ERROR中Play/Pause禁用，Retry启用；`AVPreviewCoordinator.retry()`在非ERROR时不建立新generation | Retry不是从头开始或普通Play；Qt timer只调用`pump()`，不推进第二状态 |
 | 编辑后的fresh refresh | exact标签Project revision实际变化时，同一Preview runtime读取该标签fresh Project并建立一个新generation；Trim、Move、Undo等成功提交路径已覆盖。当前rejected/no-op编辑不建立新generation，因此只完成`PM-SC-034`的成功提交refresh子集 | ProjectSession/history先提交；Preview只消费commit后观察，不参与事务。Product要求的rejected-edit重新观察边界仍未实现 |
-| ProgramSettings / edit rate | coordinator、seek对齐和panel timeline配置均读取`Project.sequence.program_settings.edit_rate`及Timeline duration。Canvas的持久owner和Project JSON round trip已实现，含Canvas的fresh Project也会随refresh进入同一coordinator | 当前`_configure_project()`不向panel提供Canvas，Qt渲染只按Widget矩形缩放图片；Program Preview尚未消费Canvas宽高、方向或fit/center/black构图 |
+| ProgramSettings / edit rate | coordinator、seek对齐和panel timeline配置均读取`Project.sequence.program_settings.edit_rate`及Timeline duration。Canvas的持久owner和Project JSON round trip已实现，含Canvas的fresh Project也会随refresh进入同一coordinator；执行窗口携带`ProgramCanvasIntent`，native最终帧按§11 fit/center/black构图，Qt只做呈现区适配 | 多视频/Transition/Effect合成、safe area/zoom/100% pixel inspection等P1/P2监看能力仍未实现 |
 | Save | 普通Save不替换Preview runtime；成功且Project revision未变时不伪造refresh，失败保持runtime、path、generation和Project观察 | baseline/dirty由ProjectSession拥有，Preview state不进入Save |
 | Save As | publication成功后只刷新exact origin标签的`project_path`、video/audio decoder媒体目录与同一coordinator generation；即使期间切到B，也不刷新B或替换A/B runtime | path与publication由Workspace/ProjectSession拥有；Preview只消费committed path |
 | 标签切换 / foreground loss | Workspace commit current tab之前，旧前台exact Preview先捕获稳定position并暂停；切回不自动播放，也不关闭或重建两个标签runtime | 旧声音工作不跨标签继续；新标签不继承requested-playing |
@@ -367,10 +367,10 @@ WorkspaceCommandRouter             只保存command observation，不拥有trans
 
 | Product锚点 | 当前已实现子集 | 仍未完成 |
 | --- | --- | --- |
-| `PM-REQ-005`–`PM-REQ-006`、`PM-REQ-091`–`PM-REQ-098` | Program Preview绑定exact Project/Sequence，读取持久ProgramSettings的edit rate并消费Timeline duration；Canvas作为同一ProgramSettings的持久字段及round trip已实现。画面内容仍只来自当前有限top-visible/linked-audio resolver | Program Preview对Canvas的视觉消费、横竖方向、fit、center、black一致性、`PM-SC-040`–`PM-SC-042`及完整Program Semantic Evaluation均未实现 |
+| `PM-REQ-005`–`PM-REQ-006`、`PM-REQ-091`–`PM-REQ-098` | Program Preview绑定exact Project/Sequence，读取持久ProgramSettings的edit rate并消费Timeline duration；Canvas作为同一ProgramSettings的持久字段及round trip已实现，且执行窗口携带`ProgramCanvasIntent`、native最终帧按§11 fit/center/black构图，Workspace semantic driver覆盖`PM-SC-040`–`PM-SC-042`的单视频情形。画面内容仍只来自当前有限top-visible resolver | Source Monitor的素材自身display transform、完整Program Semantic Evaluation、多视频/Transition/Effect与safe area/zoom等监看能力仍未实现 |
 | `PM-REQ-011`–`PM-REQ-022`、`PM-SC-001`–`PM-SC-006` | Program Play/Pause、seek、ENDED重启、position与错误状态已有transport和Qt投影 | 完整逐帧、scrub、专业timecode以及完整Source transport |
 | `PM-REQ-059`–`PM-REQ-083`、`PM-SC-017`–`PM-SC-026` | linked A/V、gap/EOS、structured error、ERROR-only Retry、成功提交编辑后的fresh refresh和stale隔离已有代码/测试 | rejected/no-op编辑后的重新观察、完整媒体状态与恢复产品面、更多设备/监看能力及全部专业质量门 |
-| `PM-REQ-084`–`PM-REQ-090`、`PM-SC-034`–`PM-SC-044` | 当前准确完成`PM-SC-038`、`PM-SC-039`、`PM-SC-044`，以及`PM-SC-034`中成功提交编辑后的fresh refresh子集；对应per-tab runtime、foreground-loss pause、Save As目录刷新、exact Close/Exit teardown及active Export隔离已接入WorkspaceWindow | `PM-SC-034`的rejected-edit分支、`PM-SC-035`–`PM-SC-037`及`PM-SC-040`–`PM-SC-043`未因本批完成；完整Source Monitor、Source range/transport和后续P1/P2 monitoring能力仍是差距 |
+| `PM-REQ-084`–`PM-REQ-090`、`PM-SC-034`–`PM-SC-044` | 当前准确完成`PM-SC-038`、`PM-SC-039`、`PM-SC-044`，以及`PM-SC-034`中成功提交编辑后的fresh refresh子集；对应per-tab runtime、foreground-loss pause、Save As目录刷新、exact Close/Exit teardown及active Export隔离已接入WorkspaceWindow。执行窗口携带`ProgramCanvasIntent`后，`PM-SC-040`–`PM-SC-042`的单视频构图由Workspace semantic driver覆盖 | `PM-SC-034`的rejected-edit分支、`PM-SC-035`–`PM-SC-037`及`PM-SC-043`未因本批完成；完整Source Monitor、Source range/transport和后续P1/P2 monitoring能力仍是差距 |
 
 ## 18. 验收证据、剩余差距与NPE-CUT停止线
 
@@ -384,7 +384,7 @@ WorkspaceCommandRouter             只保存command observation，不拥有trans
 - 完整逐帧、scrub和专业timecode交互；
 - 完整媒体状态、诊断与恢复产品面；
 - Product定义的P1/P2 monitoring能力；
-- Program Preview对持久Canvas的实际视觉投影，以及与Export的fit/center/black一致性；
+- Program Preview已于单视频路径消费持久Canvas并接入fit/center/black构图；多视频/Transition/Effect合成与P1/P2监看能力仍未实现；
 - rejected/no-op编辑后的Product要求重新观察边界；
 - 多轨Program Semantic Evaluation、效果、混音与色彩语义；
 - `OPEN-012`正式性能基线。
@@ -823,7 +823,7 @@ movix PATH_TO_PROJECT
 
 ## 27. Accepted：独立贡献驱动的 Program Preview 执行边界
 
-本节落实 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)，取代 §26 的未实施单点视频 session 路线；§25.6 描述当前已提交实现，§25.7 描述未最终复审的工作树，均不与本节形成并列的未来架构 authority。视频物理执行已切换到 `movix._native` 本地 Rust session，并由 `NativeVideoExecutor` 直接消费 Program 执行窗口的视频贡献与精确样本需求；Preview 音频的 work 队列/latest-wins/取消/结果接受由 Rust `NativeAudioExecutor` 拥有，Preview/Export 共享 decode/resample/mix 执行由 Rust `NativeAudioMixer` 拥有，Qt `QAudioSink` 仍是唯一设备 owner，`AVPreviewCoordinator` 仍是唯一 transport/master clock/generation/buffer owner；完整全链路执行器（设备边界迁移、多视频/Transition/Effect compositor、`ProgramCanvasIntent` 画布适配）尚未建立。当前分支为集成中间态，**集成未完成，不得合并或发布**。此处定义运行行为与 owner，不预登记尚不存在的 Python/Rust 公共 API 或具体 provider。
+本节落实 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)，取代 §26 的未实施单点视频 session 路线；§25.6 描述当前已提交实现，§25.7 描述未最终复审的工作树，均不与本节形成并列的未来架构 authority。视频物理执行已切换到 `movix._native` 本地 Rust session，并由 `NativeVideoExecutor` 直接消费 Program 执行窗口的视频贡献与精确样本需求；Preview 音频的 work 队列/latest-wins/取消/结果接受由 Rust `NativeAudioExecutor` 拥有，Preview/Export 共享 decode/resample/mix 执行由 Rust `NativeAudioMixer` 拥有，Qt `QAudioSink` 仍是唯一设备 owner，`AVPreviewCoordinator` 仍是唯一 transport/master clock/generation/buffer owner；完整全链路执行器（设备边界迁移、多视频/Transition/Effect compositor）尚未建立，单源 `ProgramCanvasIntent` fit/center/black 画布构图已由 Rust executor 执行。当前分支为集成中间态，**集成未完成，不得合并或发布**。此处定义运行行为与 owner，不预登记尚不存在的 Python/Rust 公共 API 或具体 provider。
 
 ### 27.1 唯一 Program 与独立贡献
 
@@ -835,7 +835,7 @@ movix PATH_TO_PROJECT
 
 - 最终本地 Rust 执行器分别调度视频 source 取帧与音频 contribution 解码/混音，管理 active source session、工作队列、预热、帧/cache 生命周期与视频合成；Qt 是 Windows 音频设备和画面 surface 的平台 adapter，不解释 Program。各 owner 保持唯一：`AVPreviewCoordinator` 拥有 transport/master clock/generation/有界 buffer，Rust `NativeAudioExecutor` 拥有 Preview 音频 work 队列/latest-wins/取消/结果接受，Rust `NativeAudioMixer` 拥有共享 decode/resample/mix 执行，Qt `QAudioSink` 仍是唯一设备 owner；不得并行运行两套 transport、mixer 或 decoder。
 - 有声 run 沿用音频设备 processed-duration observation 为 master；规范静音区间不切换 clock，audio-only 没有视频请求。late video 可以丢弃或明确 buffering，不能延缓、变速或回拨音频，也不能用上一 Clip 的帧填 gap。当前零贡献 silence 与存在但失败的音频贡献必须区分，后者不得降级为静音成功。
-- 有界性以每标签和全局的时间窗口、active source、在途任务、帧数、字节、音频预填与 temporal-effect 邻域预算表达；**不是**一条音频、一个视频或一个物理 session 的内容上限。多个合法贡献超预算时按 Product 明确降 Preview 质量、建议 fresh proxy/pre-render、丢过期视频或进入 buffering，不能静默删贡献/效果或修改 Export 结果。pause 不产生无界未来工作。
+- 有界性以每标签和全局的时间窗口、active source、在途任务、帧数、字节、音频预填与 temporal-effect 邻域预算表达；**不是**一条音频、一个视频或一个物理 session 的内容上限。多个合法贡献超预算时按 Product 明确降 Preview 质量、建议 fresh proxy/pre-render、丢过期视频或进入 buffering，不能静默删贡献/效果或修改 Export 结果。pause 不产生无界未来工作。Rust executor 对最终 canvas 合成另设显式上限：canvas raster 每边不超过 `MAX_CANVAS_DIMENSION`，per-frame 不超过 `MAX_CANVAS_FRAME_BYTES`，一次 `decode_task` 内 `finalize_frame`/`compose_canvas_frame` 的真实同时存活峰值（本次持有的输入 payload、stride padding、紧密副本、缩放结果、输出）不超过 `MAX_CANVAS_WORKING_BYTES`；检查按实际 ownership/lifetime 分阶段在每次分配前进行，并显式 `drop` 已消费缓冲区（stride-tight 输入直接 move 复用），不依赖编译器提前释放。三者为同一次 Preview 操作的瞬时预算，与 decoder 自身缓冲、`MAX_SPECULATIVE_*` 帧/cache 保留预算相互独立、不得相加或互相代替。source/canvas PAR 与尺寸不可表示或超限时返回既有 typed `media_image_conversion_failed`，不截断、不降低分辨率、不伪造帧；authoritative、speculative 与在途合成都经同一门。大画布像素循环协作轮询同一 supersede/close 谓词，使取消/关闭能及时回收 worker。
 
 ### 27.3 分阶段原子切换与失败边界
 
@@ -846,13 +846,13 @@ movix PATH_TO_PROJECT
 
 ### 27.4 验证与平台停止线
 
-- 语言无关向量覆盖：视频 V1→V2 hard cut 与持续独立 A1+A2 混音、video-only、audio-only、gap、零贡献 silence、两个异步音频起止、multi-element 音频、mute/solo、严格绑定、精确 PTS/VFR/B-frame/非零首 PTS、source revision，以及失败时不填假帧/假静音。未来双视频 Transition 与效果必须先有正式 Program/Product 契约，不能以测试向量偷渡实现。
+- 语言无关向量覆盖：视频 V1→V2 hard cut 与持续独立 A1+A2 混音、video-only、audio-only、gap、零贡献 silence、两个异步音频起止、multi-element 音频、mute/solo、严格绑定、精确 PTS/VFR/B-frame/非零首 PTS、source revision、非方形 source PAR（含 0/90/180/270° 与横竖 canvas）、几何边界/超预算拒绝与取消恢复，以及失败时不填假帧/假静音。未来双视频 Transition 与效果必须先有正式 Program/Product 契约，不能以测试向量偷渡实现。
 - 生产门覆盖 play/pause/resume、seek/scrub、edit/Undo/Redo、切标签/close、stale/ABA、取消后恢复、有界队列与缓存、完整受影响回归和旧路线删除扫描；正式 Workspace 用户操作使用现有 semantic Driver。Windows native import、provider 版本/hash、DLL/ABI、与未迁移 PyAV owner 共存及缺失时 typed 失败是实际切换前必过门。
 - 同 fixture/hash、设备、cold/warm 与竞争条件观察 open/seek/decode、音频设备/underrun、copy/upload、panel/present interval、drop/rebuffer、CPU/GPU/内存峰值；应用回调/offscreen 不冒充正式 `movix` 物理窗口、声音、DPI/RHI 与持续流畅度证据。当前只要求 Windows 验证，跨平台接口不等于其它平台已支持。
 
 ### 27.5 首个生产闭环（集成未完成，不得合并或发布）
 
-> 当前分支 `integration/preview-engine` 是集成中间态：视频物理执行已从 PyAV `PreviewVideoSession` 原子切换到 `movix._native` 的本地 Rust session；`movix.program` 已编译并由 Preview 真实消费有界、不可变的 Program 执行窗口；视频 session 复用、latest-wins 任务与同源 speculative 缓存/promotion 已迁入 Rust `NativeVideoExecutor`。该执行器已直接消费窗口视频贡献与精确样本需求，并在 Rust 内生成可选 0..1 视频贡献的最终画面（Core `VideoDisplayTransform`：先水平镜像、再顺时针旋转）；Preview 音频的工作队列/latest-wins/取消/结果接受也已由 Rust `NativeAudioExecutor` 直接消费窗口的独立有序 0..N 音频贡献，共享 DSP 执行已由 Rust `NativeAudioMixer` 拥有，Qt 设备仍由 Qt 持有，多视频合成/画布适配仍未在 Rust 内执行，**集成未完成，不得合并或发布**。
+> 当前分支 `integration/preview-engine` 是集成中间态：视频物理执行已从 PyAV `PreviewVideoSession` 原子切换到 `movix._native` 的本地 Rust session；`movix.program` 已编译并由 Preview 真实消费有界、不可变的 Program 执行窗口；视频 session 复用、latest-wins 任务与同源 speculative 缓存/promotion 已迁入 Rust `NativeVideoExecutor`。该执行器已直接消费窗口视频贡献与精确样本需求，并在 Rust 内生成可选 0..1 视频贡献的最终画面（Core `VideoDisplayTransform` + `ProgramCanvasIntent` fit/center/black 画布构图）；Preview 音频的工作队列/latest-wins/取消/结果接受也已由 Rust `NativeAudioExecutor` 直接消费窗口的独立有序 0..N 音频贡献，共享 DSP 执行已由 Rust `NativeAudioMixer` 拥有，Qt 设备仍由 Qt 持有，多视频/Transition/Effect 合成仍未在 Rust 内执行，**集成未完成，不得合并或发布**。
 
 **已落地**：同批删除旧 PyAV 视频 session 实现、旧测试 oracle 与临时入口，不存在双 decoder、shadow scheduler 或 fallback。`movix.program` 在现有 `ProgramEvaluationSuccess` 之上编译半开、有界的不可变执行窗口（`compile_program_execution_window`，§28），窗口分别携带可选视频贡献与独立有序 0..N 音频贡献、精确 source range、严格 binding 与 per-asset media observation revision；`movix.app` 只把窗口贡献映射到 `VideoDecoderPort`/`AudioDecoderPort`，不再逐点解释 `ProgramSegment`。`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead 与音频 high-watermark 填充：窗口左边界由真实播放位置决定（`position - frame`），前方音频 cursor 只能扩展右边界以包含该 cursor，不能排除当前视频或对 cursor 重复叠加 high-watermark；稳定播放逐帧复用同一窗口，仅当 `position + max(high_watermark, 单帧时长)` 接近窗口末端时才编译下一半开窗口，窗口范围不随播放长度无界增长，音视频交错查询不振荡；seek/scrub/retry/refresh 使旧窗口失效。视频需求的 `source_revision` 来自真实 media observation chain 的 per-asset revision，不再取 Project revision；speculative 预取只在 worker 有界私有单槽携带 demand 身份与有效性，只有逐值匹配且仍有效的新权威需求才能以新 serial 提升，取消/替换/关闭后的迟到完成不得提升。native session 把可跨线程翻转的 cancel token 安装为真实 FFmpeg format context 的 I/O interrupt callback（callback 只读原子值、不取 GIL）；**已验证**预置取消、worker 谓词在真实长 GOP 扫描检查点取消、取消后精确 PTS 恢复，以及 cancel/supersede/close 后 worker 有界回收（`close()` 仍保留超时 detach 路径）。**未直接验证**：`av_read_frame`/`av_seek_frame` 已阻塞于 OS I/O 后翻转 flag 的中断时延；`avformat_open_input`/`find_stream_info` 在 callback 安装前执行，阻塞打开不可中断。
 
@@ -875,7 +875,7 @@ _PreviewVideoDecodeThread                    Qt：线程桥接、纯值编码（
 NativeVideoExecutor                          Rust movix._native：直接消费 NativeExecutionWindowVideo
         ↓                                    与精确样本需求；session 复用（预算2）/latest-wins
         ↓                                    权威任务/单槽同源 speculative + 逐值 promotion/取消/
-        ↓                                    最终画面生成（Core display transform）
+        ↓                                    最终画面生成（Core display transform + ProgramCanvasIntent fit/center/black）
 NativeVideoSourceSession                     物理 open/严格 binding/精确 PTS/
                                              顺序窗口/raw lookahead/取消/回收/计数
         ────────────────────────────────────  音频（同一 AVPreviewCoordinator）
@@ -896,7 +896,9 @@ QtAudioDeviceAdapter                         Qt：唯一 QAudioSink 设备 owner
 
 保持不变的 owner：`movix.program` 仍是唯一 Program 解释者；`AVPreviewCoordinator` 仍是唯一 transport/master clock/generation/有界 buffer owner；共享音频 decode/resample/mix 的唯一执行 owner 现为 Rust `movix._native.NativeAudioMixer`（`native/movix_native/src/audio.rs`），`movix.media` 保留纯值 DTO 与薄适配器，Qt 音频设备仍是唯一设备 owner，视频硬切不重选、不静音、不重启音频时钟；`movix.ui.qt` 仍只拥有 worker/线程桥接、request serial 接受权、QImage 转换与窗口生命周期。Rust `NativeVideoExecutor` 拥有视频 source session 复用、latest-wins 权威任务、单槽同源 speculative 缓存与逐值 promotion、取消，以及可选 0..1 视频贡献的最终画面生成（Core `VideoDisplayTransform`）；它不接受权威需求选择，面板交付接受仍由 Qt worker 的 serial 与 live-request 判定。Rust `NativeAudioExecutor` 拥有音频 work 队列、latest-wins、generation 取消与结果接受；`_PreviewAudioDecodeThread` 只是执行循环，没有自己的队列、latest-wins 规则或调度/接受决策，只在投递边界向该 owner 复核身份，因此不是第二个调度 authority。
 
-**已建立**：`movix.program` 编译不可变、有界的执行窗口，逐项记录规范贡献/source range/严格 binding/media observation revision/Program·project revision，并由正式 Workspace Program Preview 真实消费；Preview 不再逐点解释 `ProgramSegment` 来决定视频与音频贡献。视频执行已建立跨语言 ExecutionWindow video port，由 Rust `NativeVideoExecutor` 直接接收窗口视频贡献（`NativeExecutionWindowVideo`）与精确样本需求（`NativeVideoDemand`），在 Rust 内完成当前视频贡献的有界调度，删除了逐个从 PreviewRequest 重新组装 Rust 需求的重复语义；Qt worker 仅保留纯值编码、线程桥接、RGB24→QImage 与最终 stale 结果防线。Rust executor 在解码结果入槽/交付前应用 Core `VideoDisplayTransform`（先水平镜像、再顺时针旋转），因此交付的已是可选 0..1 视频贡献的最终显示帧；Qt 不再解释或重做 display transform。规范取帧仍由 Program 拥有，Rust 不维护第二套 conform 算法。
+**已建立**：`movix.program` 编译不可变、有界的执行窗口，逐项记录规范贡献/source range/严格 binding/media observation revision/Program·project revision，并由正式 Workspace Program Preview 真实消费；Preview 不再逐点解释 `ProgramSegment` 来决定视频与音频贡献。视频执行已建立跨语言 ExecutionWindow video port，由 Rust `NativeVideoExecutor` 直接接收窗口视频贡献（`NativeExecutionWindowVideo`）与精确样本需求（`NativeVideoDemand`），在 Rust 内完成当前视频贡献的有界调度，删除了逐个从 PreviewRequest 重新组装 Rust 需求的重复语义；Qt worker 仅保留纯值编码、线程桥接、RGB24→QImage 与最终 stale 结果防线。Rust executor 在解码结果入槽/交付前应用 Core `VideoDisplayTransform`（先水平镜像、再顺时针旋转）并按窗口 `ProgramCanvasIntent` 的精确有理数 fit/center/black 公式（含 90/270° display extent 交换与非方形 source/canvas PAR，仅在取样边界舍入）生成 canvas 显示帧，因此交付的已是可选 0..1 视频贡献的最终 canvas 画面；Qt 不再解释或重做 display transform 或第二次节目 fit。规范取帧仍由 Program 拥有，Rust 不维护第二套 conform 算法。
+
+**非方形 source PAR 构图一致性（2026-09-30）**：Preview 与 Export 消费同一 Program §11 fit：source PAR 是 admission 取得的物理源事实，不覆盖 Program Canvas。Preview 把已接受 source pixel aspect 放入 demand 身份，native 在 display transform 后按公式（0/180° 作用于 width，90/270° 作用于 display height）等比适配、居中、black 填充；Export backend 读取 bound stream 的 sample aspect ratio，用显式 content raster 缩放后 `setsar=1` 归一到已接受的 square `OutputColorContract`，预取/输出 SAR 校验仍生效。真实验证的 source PAR 范围为 `1/16`–`16`（含 0/90/180/270° 与横竖 canvas）；超出范围或不可表示的几何返回 typed failure，不猜测、不静默降级。非 1:1 Program Canvas PAR 仍只由 Preview 支持，Export plan 层继续以 `export_preset_unsupported` 拒绝。
 
 **独立音频执行调度（2026-09-25）**：Preview 音频的**任务选择、队列、latest-wins、取消与结果接受**已从 Python `PyAVAudioDecoderAdapter` 的 `_latest_identity`/`QThreadPool` 迁入 Rust `NativeAudioExecutor`，同批删除该 Python/Qt 调度路径，不存在 shadow scheduler、第二 mixer 或双解码 fallback。`movix.app` 仍把窗口音频贡献映射为 `AudioDecodeRequest`；`PyAVAudioDecoderAdapter` 把它编码为纯值 `NativeAudioDemand`（消费者 `AudioOutputSpec`、精确 Timeline range、按 Program 规范顺序的 0..N 项 `NativeAudioContribution`），由 `NativeAudioExecutor` 拥有 work 队列与接受身份。`_PreviewAudioDecodeThread` 只等待 Rust 选中的 work item、调用既有共享 `movix.media.decode_and_mix_audio` 入口完成该 work item（当时 DSP 算术仍在 `movix.media`）、并把 Rust 接受的结果转发为既有 `PCMBuffered`/`PlaybackError`/`worker_finished`；它没有自己的队列、latest-wins 或接受权。一次提交替换 queued/in-flight work（serial 严格递增，A→B→A 即使值相同也 stale），`cancel(generation)` 一次性使当前 generation 的 work 与接受身份失效并协作中止在途 decode（coordinator 在 pause/rebuffer 后会以同一 generation 重新提交，该新提交仍有效），`close()` 释放阻塞的 `acquire_work` 后有界回收。共享 `movix.media` mixer 编排入口与 Qt `QtAudioDeviceAdapter`（唯一设备与 processed-duration master 来源）当时保持不变（DSP 执行 owner 随后由下一条 2026-09-26 记录切换到 Rust `NativeAudioMixer`），Export 的离线调度不受影响；音频-only/video-only/0..N/零贡献静音/mute·solo/绝对 sample grid/device epoch/seek·close/EOS 语义由既有 coordinator 与共享 mixer 保持。
 
@@ -906,7 +908,7 @@ QtAudioDeviceAdapter                         Qt：唯一 QAudioSink 设备 owner
 
 **音频 decode/DSP owner 切换（2026-09-26）**：Preview 与 Export 共同消费的唯一音频 decode/resample/mix 执行已从 PyAV/Python 原子迁移到 Rust `movix._native.NativeAudioMixer`（`native/movix_native/src/audio.rs`）。`movix.media.playback_audio.decode_audio_with_pyav` 与 `movix.media.audio_mix.mix_pcm_payloads` 保留同名公共入口，但只映射到 native `decode_segment`/`mix_pcm_payloads`，不再包含 PyAV audio decode 或 Python mix 算术；`decode_and_mix_audio` 仍是共享编排入口。Rust decoder 严格选流、校验冻结首 PTS/sample rate、按 `Q_R(t)` 绝对 grid 与 §7 phase 重基（`swr_next_pts` 延时补偿与 libavfilter `aresample` 对齐）并按 block 切分；seek 到含 preroll 的 decode 窗口起点，使分片 decode 与连续 decode 字节一致。`PyAVAudioDecoderAdapter`（Preview 调度桥）与 Export PyAV backend 消费同一适配器；Rust `NativeAudioExecutor` 仍唯一拥有 Preview work 队列/latest-wins/cancel/结果接受，Qt `QAudioSink` 仍唯一拥有设备与 `processed_duration` master。Export H.264/AAC 编码、mux 与 profile/provider 政策未变。
 
-**尚缺（下一真实 consumer 门）**：§27.1/§27.2 的完整全链路执行器尚未建立。Rust executor 现已直接消费窗口视频贡献与精确样本需求、拥有跨源切点预热并在 Rust 内生成可选 0..1 视频贡献的最终画面，并由 `NativeAudioExecutor` 直接消费窗口的独立有序 0..N 音频贡献（work 队列/latest-wins/取消/结果接受）；音频 decode/resample/mix 执行也已由 Rust `NativeAudioMixer` 拥有。但 Qt `QAudioSink` 设备边界、多视频/Transition/Effect 合成与画布适配（`ProgramCanvasIntent` fit/center/black）仍未在 Rust 内执行。设备 owner 迁移时仍须同批切换全部 consumer、删除旧实现并更新契约；不得另建第二 mix 算法、双 decoder 或 fallback。在此之前不得声称 §27 完成、不得把逐帧 RGB24/Python/QImage 形状登记为长期引擎边界。
+**尚缺（下一真实 consumer 门）**：§27.1/§27.2 的完整全链路执行器尚未建立。Rust executor 现已直接消费窗口视频贡献与精确样本需求、拥有跨源切点预热并在 Rust 内生成可选 0..1 视频贡献的最终画面，并由 `NativeAudioExecutor` 直接消费窗口的独立有序 0..N 音频贡献（work 队列/latest-wins/取消/结果接受）；音频 decode/resample/mix 执行也已由 Rust `NativeAudioMixer` 拥有。但 Qt `QAudioSink` 设备边界与多视频/Transition/Effect 合成仍未在 Rust 内执行（单源 `ProgramCanvasIntent` fit/center/black 画布构图已由 `NativeVideoExecutor` 执行）。设备 owner 迁移时仍须同批切换全部 consumer、删除旧实现并更新契约；不得另建第二 mix 算法、双 decoder 或 fallback。在此之前不得声称 §27 完成、不得把逐帧 RGB24/Python/QImage 形状登记为长期引擎边界。
 
 provider 与构建证据见 [`native/README.md`](../../native/README.md)：Windows 采用 BtbN `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`（SHA-256 `92fabe2238defb168c0a65f7850398f9dd5dd69cac82a78ab25fa5c5ceb45c97`，FFmpeg 8.1 LGPL shared），`ffmpeg-next`/`ffmpeg-sys-next` 8.1.0 与 `pyo3` 0.29.2；与 PyAV 17.1.0 的 FFmpeg 8.0 同主 ABI 共存。
 

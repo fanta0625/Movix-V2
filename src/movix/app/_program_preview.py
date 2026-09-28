@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from fractions import Fraction
 
 from movix.core import (
     CoreError,
@@ -54,6 +55,9 @@ class _ProgramPreviewProjection:
         self,
         program: ProgramEvaluationSuccess,
         window: ProgramExecutionWindow,
+        *,
+        source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
+        | None = None,
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -61,6 +65,9 @@ class _ProgramPreviewProjection:
             raise TypeError("window must be a ProgramExecutionWindow")
         self._program = program
         self._window = window
+        self._source_pixel_aspect_ratios = dict(
+            source_pixel_aspect_ratios or {}
+        )
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -130,6 +137,8 @@ class _ProgramPreviewProjection:
             display_transform=video.display_transform,
             source_revision=self._video_revision(video.media_revision, video.clip_id),
             window_sample=sample,
+            canvas=self._window.canvas_intent.canvas,
+            source_pixel_aspect_ratio=self._source_pixel_aspect_ratio(video),
         )
 
     def resolve_video_lookahead(
@@ -311,6 +320,25 @@ class _ProgramPreviewProjection:
                 entity_id=clip_id,
             )
         return revision
+
+    def _source_pixel_aspect_ratio(
+        self,
+        video: ProgramExecutionWindowVideo,
+    ) -> Fraction | None:
+        """Return the admitted exact source pixel aspect for one contribution.
+
+        The value is a resource fact recorded by admission/preflight, keyed by
+        the bound container stream.  Missing facts stay ``None``; the native
+        executor structurally rejects the demand instead of guessing square
+        pixels or falling back to another geometry.
+        """
+
+        binding = video.binding
+        if binding is None:
+            return None
+        return self._source_pixel_aspect_ratios.get(
+            (video.source.asset_id, binding.container_stream_index)
+        )
 
 
 def _same_video_source(

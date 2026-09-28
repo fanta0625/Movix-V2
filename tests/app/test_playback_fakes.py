@@ -3,6 +3,7 @@ from __future__ import annotations
 from tests.core.support import local_media_target
 
 from dataclasses import FrozenInstanceError
+from fractions import Fraction
 
 import pytest
 
@@ -22,6 +23,7 @@ from movix.app import (
 from movix.core import (
     ConformPolicy,
     ContainerStreamBinding,
+    ProgramCanvas,
     StreamKind,
     Time,
     TimeRange,
@@ -230,4 +232,5 @@ def _video_request(*, generation: int, timeline_time: Time) -> PreviewRequest:
         display_transform=VideoDisplayTransform(),
         source_revision=0,
         window_sample=sample,
+        canvas=ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
     )

@@ -1401,3 +1401,114 @@ def _gap_and_marker_levels(path: Path) -> tuple[float, float]:
         return sum(abs(value) for value in values) / len(values)
 
     return level(0.45, 0.55), level(0.605, 0.635)
+
+
+def _anamorphic_request(
+    tmp_path: Path,
+    *,
+    rotation: int,
+    canvas: ProgramCanvas,
+    preset_id: ExportPresetId,
+) -> tuple[ExportBackendRequest, Path]:
+    project, timeline_id = make_backend_project(
+        media_name="preview_anamorphic_2to1.mp4",
+        video_index=0,
+        video_format_id=1,
+        audio_index=None,
+        transform=VideoDisplayTransform(rotation_degrees_cw=rotation),
+        canvas=canvas,
+        duration=Time(1, 5),
+    )
+    target = tmp_path / f"anamorphic_rot{rotation}.mp4"
+    return (
+        make_backend_request(project, timeline_id, target, preset_id=preset_id),
+        target,
+    )
+
+
+def _decode_export_frame(path: Path) -> tuple[object, object]:
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        sar = stream.sample_aspect_ratio
+        image = next(container.decode(video=0)).to_image()
+    return sar, image
+
+
+def _rgb(image: object, x: int, y: int) -> tuple[int, int, int]:
+    pixel = image.getpixel((x, y))  # type: ignore[attr-defined]
+    return (int(pixel[0]), int(pixel[1]), int(pixel[2]))
+
+
+def _is_black(value: tuple[int, int, int]) -> bool:
+    return max(value) <= 24
+
+
+def _is_dominant(value: tuple[int, int, int], channel: int) -> bool:
+    return value[channel] >= 160 and value[channel] == max(value)
+
+
+def test_anamorphic_source_par_fits_and_letterboxes_in_square_output(
+    tmp_path: Path,
+) -> None:
+    request, target = _anamorphic_request(
+        tmp_path,
+        rotation=0,
+        canvas=ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        preset_id=ExportPresetId.LANDSCAPE_1080P_V0_1,
+    )
+    export_with_pyav(request)
+
+    sar, image = _decode_export_frame(target)
+    assert sar is None or Fraction(sar) == 1
+    assert image.width == 1_920 and image.height == 1_080  # type: ignore[attr-defined]
+    # A 2:1 160x96 source has a 320x96 display extent; fitting it into 1920x1080
+    # yields 1920x576 content centered with a 252-pixel letterbox.
+    assert _is_black(_rgb(image, 960, 0))
+    assert _is_black(_rgb(image, 960, 1_079))
+    assert _is_dominant(_rgb(image, 100, 540), 0)
+    assert _is_dominant(_rgb(image, 960, 540), 1)
+    assert _is_dominant(_rgb(image, 1_820, 540), 2)
+
+
+def test_anamorphic_source_par_moves_to_display_height_after_quarter_turn(
+    tmp_path: Path,
+) -> None:
+    request, target = _anamorphic_request(
+        tmp_path,
+        rotation=90,
+        canvas=ProgramCanvas(1_080, 1_920, Fraction(1, 1)),
+        preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+    )
+    export_with_pyav(request)
+
+    sar, image = _decode_export_frame(target)
+    assert sar is None or Fraction(sar) == 1
+    assert image.width == 1_080 and image.height == 1_920  # type: ignore[attr-defined]
+    # A quarter turn swaps the raster and moves the 2:1 source PAR onto the
+    # display height: 96x320 -> content 576x1920 with a 252-pixel pillarbox.
+    assert _is_black(_rgb(image, 0, 960))
+    assert _is_black(_rgb(image, 1_079, 960))
+    # Clockwise rotation sends the source left band (red) to the output top.
+    assert _is_dominant(_rgb(image, 540, 100), 0)
+    assert _is_dominant(_rgb(image, 540, 960), 1)
+    assert _is_dominant(_rgb(image, 540, 1_820), 2)
+
+
+def test_anamorphic_source_par_quarter_turn_other_direction(tmp_path: Path) -> None:
+    request, target = _anamorphic_request(
+        tmp_path,
+        rotation=270,
+        canvas=ProgramCanvas(1_080, 1_920, Fraction(1, 1)),
+        preset_id=ExportPresetId.PORTRAIT_1080P_V0_1,
+    )
+    export_with_pyav(request)
+
+    sar, image = _decode_export_frame(target)
+    assert sar is None or Fraction(sar) == 1
+    assert image.width == 1_080 and image.height == 1_920  # type: ignore[attr-defined]
+    assert _is_black(_rgb(image, 0, 960))
+    assert _is_black(_rgb(image, 1_079, 960))
+    # Counter-clockwise rotation sends the source left band (red) to the bottom.
+    assert _is_dominant(_rgb(image, 540, 1_820), 0)
+    assert _is_dominant(_rgb(image, 540, 960), 1)
+    assert _is_dominant(_rgb(image, 540, 100), 2)

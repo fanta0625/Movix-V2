@@ -712,6 +712,7 @@ class _VideoSegmentSession:
                 selected,
                 self._source,
                 self._spec,
+                source_pixel_aspect=_stream_pixel_aspect_ratio(self._stream),
             )
         output = self._transformer.convert(selected)
         _set_video_descriptor(output, descriptor, self._spec)
@@ -757,6 +758,84 @@ class _VideoSegmentSession:
         _close_after_failure(self._container)
 
 
+def _stream_pixel_aspect_ratio(stream: Any) -> Fraction:
+    """Read the bound stream's exact square/non-square pixel aspect ratio.
+
+    An absent or unreadable sample aspect ratio is the explicit square-pixel
+    normalization already used by media observation; an explicit non-1:1 value
+    is preserved.  The value describes the physical source only and never
+    overrides the Program canvas.
+    """
+
+    value = getattr(stream, "sample_aspect_ratio", None)
+    if value is None:
+        value = getattr(getattr(stream, "codec_context", None), "sample_aspect_ratio", None)
+    try:
+        ratio = Fraction(value) if value is not None else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        ratio = None
+    if ratio is None or ratio <= 0:
+        return Fraction(1, 1)
+    return ratio
+
+
+def _even(value: int) -> int:
+    return value if value % 2 == 0 else value + 1
+
+
+def _canvas_content_size(
+    *,
+    raster_width: int,
+    raster_height: int,
+    rotation_degrees_cw: int,
+    source_pixel_aspect: Fraction,
+    target_width: int,
+    target_height: int,
+) -> tuple[int, int]:
+    """Resolve the Program §11 content raster in canvas display coordinates.
+
+    The source display extent uses the coded raster and the source pixel aspect
+    ratio; a quarter turn swaps the raster and moves the horizontal pixel
+    aspect to the display height.  The result is a uniform fit, rounded to an
+    even raster at this single sampling boundary, so the caller can scale with
+    explicit dimensions and normalize the output to square pixels.
+    """
+
+    if raster_width <= 0 or raster_height <= 0:
+        raise _export_backend_error(
+            ExportBackendErrorCode.DECODER_FAILED,
+            "Decoded video frame has an empty raster",
+            ExportPhase.RENDER,
+            details={
+                "raster_width": str(raster_width),
+                "raster_height": str(raster_height),
+            },
+        )
+    if source_pixel_aspect <= 0:
+        source_pixel_aspect = Fraction(1, 1)
+    if rotation_degrees_cw in (90, 270):
+        display_width = Fraction(raster_height)
+        display_height = Fraction(raster_width) * source_pixel_aspect
+    else:
+        display_width = Fraction(raster_width) * source_pixel_aspect
+        display_height = Fraction(raster_height)
+    scale = min(
+        Fraction(target_width) / display_width,
+        Fraction(target_height) / display_height,
+    )
+    content_width = _even(max(2, _round_half_up(display_width * scale)))
+    content_height = _even(max(2, _round_half_up(display_height * scale)))
+    return (
+        min(content_width, target_width),
+        min(content_height, target_height),
+    )
+
+
+def _round_half_up(value: Fraction) -> int:
+    shifted = value + Fraction(1, 2)
+    return shifted.numerator // shifted.denominator
+
+
 class _FrameTransformer:
     def __init__(
         self,
@@ -764,6 +843,8 @@ class _FrameTransformer:
         template: Any,
         source: VideoRenderSource,
         spec: ResolvedEncodingSpec,
+        *,
+        source_pixel_aspect: Fraction,
     ) -> None:
         graph = av.filter.Graph()
         first = graph.add_buffer(template=template)
@@ -777,13 +858,25 @@ class _FrameTransformer:
             nodes.extend((graph.add("transpose", "clock"), graph.add("transpose", "clock")))
         elif rotation == 270:
             nodes.append(graph.add("transpose", "cclock"))
+        content_width, content_height = _canvas_content_size(
+            raster_width=int(template.width),
+            raster_height=int(template.height),
+            rotation_degrees_cw=rotation,
+            source_pixel_aspect=source_pixel_aspect,
+            target_width=spec.width,
+            target_height=spec.height,
+        )
+        # Resize with the explicit display-axis dimensions, then normalize to
+        # square pixels before centering on the canvas.  This preserves the
+        # Program §11 uniform fit and applies a non-square source PAR to the
+        # correct axis without relying on the decoder's implicit SAR handling.
         nodes.append(
             graph.add(
                 "scale",
-                f"{spec.width}:{spec.height}:force_original_aspect_ratio=decrease:"
-                "force_divisible_by=2:in_range=tv:out_range=tv",
+                f"{content_width}:{content_height}:flags=bicubic:in_range=tv:out_range=tv",
             )
         )
+        nodes.append(graph.add("setsar", "1"))
         nodes.append(
             graph.add(
                 "pad",

@@ -25,6 +25,7 @@ from movix.core import (
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
+    ProgramCanvas,
     StreamKind,
     Time,
     TimeRange,
@@ -62,6 +63,7 @@ def _target_path(path: Path) -> LocalSemanticMediaTarget:
 
 
 _DEFAULT_BINDING = object()
+_DEFAULT_CANVAS = ProgramCanvas(160, 96, Fraction(1, 1))
 
 
 def _request(
@@ -76,8 +78,11 @@ def _request(
     source_revision: int = 1,
     window_sample: Any = None,
     media_path: Path | None = None,
+    canvas: ProgramCanvas | None = None,
+    pixel_aspect_ratio: Fraction | None = Fraction(1, 1),
 ) -> PreviewRequest:
     target = _target_path(media_path) if media_path is not None else _target(name)
+    resolved_canvas = _DEFAULT_CANVAS if canvas is None else canvas
     resolved_binding = (
         ContainerStreamBinding(
             stream_index,
@@ -109,6 +114,8 @@ def _request(
             ),
             source_revision=source_revision,
             window_sample=None,
+            canvas=resolved_canvas,
+            source_pixel_aspect_ratio=pixel_aspect_ratio,
         )
 
     if window_sample is None:
@@ -162,6 +169,8 @@ def _request(
             ),
             source_revision=source_revision,
             window_sample=resolved_sample,
+            canvas=resolved_canvas,
+            source_pixel_aspect_ratio=pixel_aspect_ratio,
         )
 
     return PreviewRequest(
@@ -180,6 +189,8 @@ def _request(
         display_transform=window_sample.video.display_transform,
         source_revision=window_sample.video.media_revision or 0,
         window_sample=window_sample,
+        canvas=resolved_canvas,
+        source_pixel_aspect_ratio=pixel_aspect_ratio,
     )
 
 
@@ -406,6 +417,8 @@ def test_decode_failure_maps_to_structured_playback_error(
             display_transform=VideoDisplayTransform(),
             source_revision=1,
             window_sample=smp,
+            canvas=_DEFAULT_CANVAS,
+            source_pixel_aspect_ratio=Fraction(1, 1),
         )
         _submit(adapter, request)
         assert _wait_for(qt_application, lambda: bool(recorder.errors))
@@ -454,6 +467,7 @@ def test_rotation_transform_is_applied_to_the_qt_image(
                 display_transform=VideoDisplayTransform(
                     rotation_degrees_cw=90
                 ),
+                canvas=ProgramCanvas(96, 160, Fraction(1, 1)),
             )
         )
         assert _wait_for(qt_application, lambda: bool(recorder.frames))
@@ -462,6 +476,35 @@ def test_rotation_transform_is_applied_to_the_qt_image(
 
     image = recorder.frames[0].image
     assert (image.width(), image.height()) == (96, 160)
+
+
+def test_canvas_composition_applies_source_pixel_aspect_and_letterbox(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        # A 160x96 square source with an admitted 2:1 pixel aspect has a 320x96
+        # display extent; a 640x96 canvas centers it with a 160-pixel pillarbox.
+        _submit(adapter,
+            _request(
+                "preview_25fps.mp4",
+                1,
+                canvas=ProgramCanvas(640, 96, Fraction(1, 1)),
+                pixel_aspect_ratio=Fraction(2, 1),
+            )
+        )
+        assert _wait_for(qt_application, lambda: bool(recorder.frames))
+    finally:
+        adapter.close()
+
+    image = recorder.frames[0].image
+    assert (image.width(), image.height()) == (640, 96)
+    assert image.pixelColor(0, 48).getRgb()[:3] == (0, 0, 0)
+    assert image.pixelColor(639, 48).getRgb()[:3] == (0, 0, 0)
+    center = image.pixelColor(320, 48)
+    assert (center.red(), center.green(), center.blue()) != (0, 0, 0)
 
 
 def test_delayed_a_b_a_frame_delivery_rejects_stale_serials(
@@ -862,7 +905,11 @@ def test_adapter_encodes_exact_window_contribution_values() -> None:
         binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
         media_revision=99,
     )
-    native_contrib = real_media.encode_native_video_contribution(module, video)
+    native_contrib = real_media.encode_native_video_contribution(
+        module,
+        video,
+        canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+    )
     assert native_contrib.clip_id == "clip-v1"
     assert native_contrib.asset_id == "asset-v1"
     assert native_contrib.stream_id == "video-0"
@@ -872,6 +919,10 @@ def test_adapter_encodes_exact_window_contribution_values() -> None:
     assert native_contrib.binding_kind == "video"
     assert native_contrib.mirrored_horizontally is True
     assert native_contrib.rotation_degrees_cw == 90
+    assert native_contrib.canvas_width_pixels == 1920
+    assert native_contrib.canvas_height_pixels == 1080
+    assert native_contrib.canvas_pixel_aspect_num == 1
+    assert native_contrib.canvas_pixel_aspect_den == 1
     assert Fraction(native_contrib.timeline_start_num, native_contrib.timeline_start_den) == Fraction(2, 25)
     assert Fraction(native_contrib.timeline_duration_num, native_contrib.timeline_duration_den) == Fraction(2, 1)
 
@@ -883,7 +934,12 @@ def test_adapter_encodes_exact_window_contribution_values() -> None:
         source_frame=13,
     )
     native_demand = real_media.encode_native_video_demand(
-        module, sample, generation=5, timeline_id="timeline-main"
+        module,
+        sample,
+        generation=5,
+        timeline_id="timeline-main",
+        canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        source_pixel_aspect_ratio=Fraction(4, 3),
     )
     assert native_demand.generation == 5
     assert native_demand.timeline_id == "timeline-main"
@@ -930,7 +986,11 @@ def test_adapter_rejects_missing_media_revision_on_window_contribution() -> None
         media_revision=None,
     )
     with pytest.raises(real_media._MediaDecodeError) as exc_info:
-        real_media.encode_native_video_contribution(module, video)
+        real_media.encode_native_video_contribution(
+            module,
+            video,
+            canvas=ProgramCanvas(1920, 1080, Fraction(1, 1)),
+        )
     assert exc_info.value.code == "media_revision_missing"
 
 def test_missing_or_invalid_window_sample_on_request_is_structured_rejection(
@@ -1521,3 +1581,63 @@ def test_prewarm_slot_is_not_promoted_by_a_different_identity(
     finally:
         adapter.close()
     assert not recorder.errors
+
+
+def test_real_anamorphic_source_fits_and_letterboxes_in_preview(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        _submit(adapter,
+            _request(
+                "preview_anamorphic_2to1.mp4",
+                1,
+                canvas=ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+                pixel_aspect_ratio=Fraction(2, 1),
+            )
+        )
+        assert _wait_for(qt_application, lambda: bool(recorder.frames))
+    finally:
+        adapter.close()
+
+    image = recorder.frames[0].image
+    assert (image.width(), image.height()) == (1_920, 1_080)
+    # The 2:1 160x96 source has a 320x96 display extent, so a 1920x1080 canvas
+    # yields 1920x576 content with a 252-pixel letterbox.
+    assert image.pixelColor(960, 0).getRgb()[:3] == (0, 0, 0)
+    assert image.pixelColor(960, 1_079).getRgb()[:3] == (0, 0, 0)
+    assert image.pixelColor(100, 540).red() >= 160
+    assert image.pixelColor(960, 540).green() >= 160
+    assert image.pixelColor(1_820, 540).blue() >= 160
+
+
+def test_real_anamorphic_source_par_moves_to_display_height_after_quarter_turn(
+    qt_application: Any,
+) -> None:
+    adapter = real_media.PyAVVideoDecoderAdapter()
+    recorder = _Recorder()
+    recorder.attach(adapter)
+    try:
+        _submit(adapter,
+            _request(
+                "preview_anamorphic_2to1.mp4",
+                1,
+                display_transform=VideoDisplayTransform(rotation_degrees_cw=90),
+                canvas=ProgramCanvas(1_080, 1_920, Fraction(1, 1)),
+                pixel_aspect_ratio=Fraction(2, 1),
+            )
+        )
+        assert _wait_for(qt_application, lambda: bool(recorder.frames))
+    finally:
+        adapter.close()
+
+    image = recorder.frames[0].image
+    assert (image.width(), image.height()) == (1_080, 1_920)
+    assert image.pixelColor(0, 960).getRgb()[:3] == (0, 0, 0)
+    assert image.pixelColor(1_079, 960).getRgb()[:3] == (0, 0, 0)
+    # Clockwise rotation sends the source left band (red) to the output top.
+    assert image.pixelColor(540, 100).red() >= 160
+    assert image.pixelColor(540, 960).green() >= 160
+    assert image.pixelColor(540, 1_820).blue() >= 160

@@ -23,6 +23,7 @@ from movix.core import (
     EntityId,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
+    ProgramCanvas,
     StreamKind,
     Time,
     TimeRange,
@@ -339,6 +340,8 @@ class _PreviewVideoDecodeThread(QThread):
             window_sample,
             generation=request.generation,
             timeline_id=request.timeline_id,
+            canvas=request.canvas,
+            source_pixel_aspect_ratio=request.source_pixel_aspect_ratio,
         )
 
     @property
@@ -693,6 +696,11 @@ def _window_sample_failure(
             "request_window_sample_mismatch",
             f"PreviewRequest conflicts with window sample: {mismatch}",
         )
+    if request.source_pixel_aspect_ratio is None:
+        return _MediaDecodeError(
+            "video_pixel_aspect_ratio_missing",
+            "Video decode demand requires an admitted source pixel aspect ratio",
+        )
     return None
 
 
@@ -729,11 +737,21 @@ def _check_request_sample_consistency(
 def encode_native_video_contribution(
     module: object,
     video: ProgramExecutionWindowVideo,
+    *,
+    canvas: ProgramCanvas,
 ) -> object:
-    """Encode one immutable ProgramExecutionWindowVideo as a pure native value."""
+    """Encode one immutable ProgramExecutionWindowVideo as a pure native value.
+
+    The Core-issued canvas intent is carried with the contribution so the native
+    executor can produce the final canvas-composed Program frame; the source
+    pixel aspect travels on the demand because it is an admitted resource fact,
+    not part of the Program contribution.
+    """
 
     if not isinstance(video, ProgramExecutionWindowVideo):
         raise TypeError("video must be a ProgramExecutionWindowVideo")
+    if not isinstance(canvas, ProgramCanvas):
+        raise TypeError("canvas must be a ProgramCanvas")
     if video.media_revision is None:
         raise _MediaDecodeError(
             "media_revision_missing",
@@ -758,6 +776,7 @@ def encode_native_video_contribution(
     tl_start = video.timeline_range.start.to_fraction()
     tl_dur = video.timeline_range.duration.to_fraction()
     display_transform = video.display_transform
+    canvas_par = canvas.pixel_aspect_ratio
 
     return module.NativeExecutionWindowVideo(
         clip_id=video.clip_id,
@@ -774,6 +793,10 @@ def encode_native_video_contribution(
         format_stream_id=format_stream_id,
         mirrored_horizontally=display_transform.mirrored_horizontally,
         rotation_degrees_cw=display_transform.rotation_degrees_cw,
+        canvas_width_pixels=canvas.width_pixels,
+        canvas_height_pixels=canvas.height_pixels,
+        canvas_pixel_aspect_num=canvas_par.numerator,
+        canvas_pixel_aspect_den=canvas_par.denominator,
     )
 
 
@@ -783,12 +806,25 @@ def encode_native_video_demand(
     *,
     generation: int,
     timeline_id: str,
+    canvas: ProgramCanvas,
+    source_pixel_aspect_ratio: Fraction | None,
 ) -> object:
     """Encode one exact window sample demand as a pure cross-language value."""
 
     if not isinstance(sample, ProgramExecutionWindowVideoSample):
         raise TypeError("sample must be a ProgramExecutionWindowVideoSample")
-    native_video = encode_native_video_contribution(module, sample.video)
+    if not isinstance(canvas, ProgramCanvas):
+        raise TypeError("canvas must be a ProgramCanvas")
+    if source_pixel_aspect_ratio is None:
+        raise _MediaDecodeError(
+            "video_pixel_aspect_ratio_missing",
+            "Video decode demand requires an admitted source pixel aspect ratio",
+        )
+    native_video = encode_native_video_contribution(
+        module,
+        sample.video,
+        canvas=canvas,
+    )
     program = sample.program_time.to_fraction()
     source = sample.source_time.to_fraction()
     exact_sample = sample.sample_time.to_fraction()
@@ -803,6 +839,8 @@ def encode_native_video_demand(
         sample_num=exact_sample.numerator,
         sample_den=exact_sample.denominator,
         source_frame=sample.source_frame,
+        source_pixel_aspect_num=source_pixel_aspect_ratio.numerator,
+        source_pixel_aspect_den=source_pixel_aspect_ratio.denominator,
     )
 
 

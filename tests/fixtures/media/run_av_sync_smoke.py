@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import platform
+from fractions import Fraction
 from pathlib import Path
 from time import monotonic
 
@@ -13,7 +14,7 @@ from movix.app import (
     AVPreviewCoordinator,
     PlaybackStatus,
 )
-from movix.core import Time
+from movix.core import StreamKind, Time
 from movix.core import Project
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
@@ -125,6 +126,12 @@ def run_smoke(
             dependency.source.asset_id: 1
             for dependency in program.source_dependencies
         },
+        source_pixel_aspect_ratios={
+            (dependency.source.asset_id, dependency.binding.container_stream_index): Fraction(1, 1)
+            for dependency in program.source_dependencies
+            if dependency.source.kind is StreamKind.VIDEO
+            and dependency.binding is not None
+        },
     )
     decoder.pcm_buffered.connect(coordinator.accept_pcm_buffered)
     decoder.error_ready.connect(coordinator.accept_error)
@@ -186,7 +193,10 @@ def run_smoke(
 
     def observe_qt_frame(result) -> None:
         report["decoded_video_frames"] += 1
-        color = result.image.pixelColor(80, 48)
+        color = result.image.pixelColor(
+            result.image.width() // 2,
+            result.image.height() // 2,
+        )
         if min(color.red(), color.green(), color.blue()) >= 240:
             marker = str(result.frame.presentation_time.to_fraction())
             if marker not in report["flash_frames_seen"]:

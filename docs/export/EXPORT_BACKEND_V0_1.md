@@ -97,12 +97,12 @@ chroma subsampling  = 4:2:0
 
 `STANDARD_H264_SDR_V2(profile_revision=2)`使用`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。`SourceColorObservation`以`UNSPECIFIED/TARGET/CONFLICTING`三态保存dynamic-range派生、primaries、transfer、matrix与range，并保留原始FFmpeg整数值；不得再把缺失和明确冲突都压成`None`。V2只在以下条件全部满足时补齐缺失字段：
 
-- decoded source为8-bit 4:2:0且明确SAR 1:1；
+- decoded source为8-bit 4:2:0；source pixel aspect ratio可为square（1:1）或bounded anamorphic（`1/16`–`16`），anamorphic source由Program §11 fit负责归一化为square输出；
 - `max(width,height) >= 1280`且`min(width,height) >= 720`，允许横竖互换；
 - primaries/transfer/matrix/range每个字段只能是TARGET或UNSPECIFIED；已声明字段必须为目标值；
 - 至少一个字段UNSPECIFIED，补齐值固定为BT.709 primaries/transfer/matrix与limited range。
 
-任一明确full range、BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB、非方形像素或未声明颜色的SD/低分辨率素材继续结构化拒绝。FFmpeg把unknown/BT.709/BT.2020/P3、PQ/HLG和limited/full表达为不同值；Movix先分类再决策，不能依赖filter/provider默认值。
+任一明确full range、BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB、超出`1/16`–`16`的source PAR或未声明颜色的SD/低分辨率素材继续结构化拒绝。source PAR是物理源事实，不覆盖Program Canvas：当前profile仍只接受square-pixel Program Canvas（非1:1 Canvas PAR在plan层以`export_preset_unsupported`拒绝），因此anamorphic parity只覆盖source侧。FFmpeg把unknown/BT.709/BT.2020/P3、PQ/HLG和limited/full表达为不同值；Movix先分类再决策，不能依赖filter/provider默认值。
 
 成功使用V2假设时，`ExportReceipt.color_assumptions`包含结构化`SourceColorAssumption(code="assumed_bt709_limited", asset_id, core_stream_id, uri, assumed_fields, width, height)`；`receipt.source_color_policy`从完整spec公开。完全声明的BT.709 limited source不产生assumption。通过政策检查后，backend仍显式指定input/output BT.709 limited并验证输出metadata。
 
@@ -258,7 +258,7 @@ v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无�
 - AAC tail门槛已验证当前FFmpeg组合；跨允许版本仍需CI/发布矩阵。
 - 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
-- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。当前Preview尚未按Program Canvas执行fit/center/black视觉构图，不能声称Preview/Export Canvas parity；该差距不再绑定旧“v0.12.3”排期承诺。
+- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。Preview已按同一Program Canvas执行单视频fit/center/black视觉构图（见[`AV_PREVIEW_COORDINATION_V0_1.md` §27](../app/AV_PREVIEW_COORDINATION_V0_1.md#27-accepted独立贡献驱动的-program-preview-执行边界)）；anamorphic source PAR（`1/16`–`16`）已在Preview与Export同时验证：两者按Program §11把source PAR作用于正确display轴、等比适配、居中并输出square SAR。仍不在当前范围内的是非1:1 Program Canvas PAR（Export plan层拒绝）与完整多视频/Transition/Effect parity。
 - backend只执行冻结`ExportPlan`的可选video与有序audio contributions，并在音频侧调用共享`movix.media` mixer；完整Program Semantic Evaluation/mix/effects/titles/captions/color与完整Product preflight/媒体恢复面仍未完成，不能由真实MP4成功推断完整Export / Delivery Product完成。
 - replace intent尚未绑定overwrite确认时的目标revision/identity；确认后的外部目标变化stale保护仍需满足`EDL-REQ-028`。
 - 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。按ADR-0002，受控build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批是正式分发硬门禁；两者均未获正式发布批准。

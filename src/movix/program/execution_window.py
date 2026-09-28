@@ -33,6 +33,7 @@ from movix.core import (
 )
 
 from .models import (
+    ProgramCanvasIntent,
     ProgramEvaluationSuccess,
     ProgramFullSemantics,
     ProgramInputCorrelation,
@@ -343,12 +344,21 @@ def _resolve_video_sample(
 
 @dataclass(frozen=True, slots=True)
 class ProgramExecutionWindow:
-    """An immutable, half-open, bounded Program-time execution window."""
+    """An immutable, half-open, bounded Program-time execution window.
+
+    The window also carries the exact `ProgramCanvasIntent` frozen by Program
+    semantics.  It is the single place an executor learns the canvas fit,
+    alignment, background and crop/stretch policy without reinterpreting
+    Track/Clip or guessing from the window, widget or source.  The source pixel
+    aspect remains an admission/preflight resource fact carried by the preview
+    demand.
+    """
 
     correlation: ProgramInputCorrelation
     range: TimeRange | None
     edit_rate: FrameRate
     duration: Time
+    canvas_intent: ProgramCanvasIntent
     video: tuple[ProgramExecutionWindowVideo, ...]
     audio: tuple[ProgramExecutionWindowAudioSegment, ...]
     has_audio_after_range: bool
@@ -358,6 +368,8 @@ class ProgramExecutionWindow:
             raise TypeError("correlation must be a ProgramInputCorrelation")
         if not isinstance(self.edit_rate, FrameRate):
             raise TypeError("edit_rate must be a FrameRate")
+        if not isinstance(self.canvas_intent, ProgramCanvasIntent):
+            raise TypeError("canvas_intent must be a ProgramCanvasIntent")
         duration = _require_time(self.duration, field_name="duration")
         if duration < Time.zero():
             raise ValueError("duration must not be negative")
@@ -581,6 +593,7 @@ def compile_program_execution_window(
             range=None,
             edit_rate=header.edit_rate,
             duration=header.eos,
+            canvas_intent=header.canvas_intent,
             video=(),
             audio=(),
             has_audio_after_range=False,
@@ -651,6 +664,7 @@ def compile_program_execution_window(
         range=window_range,
         edit_rate=header.edit_rate,
         duration=header.eos,
+        canvas_intent=header.canvas_intent,
         video=tuple(video),
         audio=tuple(audio),
         has_audio_after_range=has_audio_after_range,

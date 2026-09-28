@@ -33,10 +33,13 @@ class PreviewCoordinator:
         *,
         program: ProgramEvaluationSuccess,
         source_revisions: Mapping[str, int] | None = None,
+        source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
+        | None = None,
     ) -> None:
         self._program_projection = _ProgramPreviewProjection(
             program,
             compile_full_program_window(program, source_revisions),
+            source_pixel_aspect_ratios=source_pixel_aspect_ratios,
         )
         self._project_id = self._program_projection.project_id
         self._timeline_id = self._program_projection.timeline_id

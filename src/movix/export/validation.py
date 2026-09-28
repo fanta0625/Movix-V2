@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
+from fractions import Fraction
 
 from movix.core import LocalSemanticMediaTarget
 
@@ -10,6 +11,16 @@ from .errors import ExportBackendErrorCode, ExportPhase, _export_backend_error
 from .models import ExportChromaSubsampling
 from .profiles import SourceColorPolicy
 from .resolving import ResolvedEncodingSpec
+
+
+MAX_SOURCE_PIXEL_ASPECT = 16
+"""Largest source pixel aspect ratio the export renderer normalizes to square.
+
+The source envelope policy accepts a real anamorphic source within this range
+because the display transform/fit resolves the source display extent and then
+normalizes the output to the square-pixel `OutputColorContract`; it is not a
+licence to emit a non-square output.
+"""
 
 
 class SourceColorFieldState(str, Enum):
@@ -201,6 +212,24 @@ class _AudioBlockPartitionValidator:
             )
 
 
+def _source_pixel_aspect_supported(observation: SourceColorObservation) -> bool:
+    """True when the renderer can normalize this source pixel aspect ratio.
+
+    A missing fact is the explicit square-pixel normalization used elsewhere.
+    An explicit ratio is accepted only when it is positive and within the
+    bounded anamorphic range the fit step can normalize to square output.
+    """
+
+    numerator = observation.sample_aspect_ratio_numerator
+    denominator = observation.sample_aspect_ratio_denominator
+    if numerator is None or denominator is None:
+        return True
+    if numerator <= 0 or denominator <= 0:
+        return False
+    ratio = Fraction(numerator, denominator)
+    return Fraction(1, MAX_SOURCE_PIXEL_ASPECT) <= ratio <= MAX_SOURCE_PIXEL_ASPECT
+
+
 def validate_source_color(
     observation: SourceColorObservation,
     spec: ResolvedEncodingSpec,
@@ -210,8 +239,7 @@ def validate_source_color(
     if not isinstance(spec, ResolvedEncodingSpec):
         raise TypeError("spec must be a ResolvedEncodingSpec")
     envelope_supported = (
-        observation.sample_aspect_ratio_numerator == 1
-        and observation.sample_aspect_ratio_denominator == 1
+        _source_pixel_aspect_supported(observation)
         and observation.bit_depth == 8
         and observation.chroma_subsampling is ExportChromaSubsampling.YUV420
     )

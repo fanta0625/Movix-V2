@@ -90,26 +90,40 @@ def test_workspace_dual_source_hard_cut_is_program_read_only(
     assert prewarm.clip_id == "clip-b"
     assert prewarm.timeline_time == _CUT
 
+    # AV Preview §9/§27.5: crossing the cut clears the previous contribution's
+    # frame and the next contribution's frame is accepted asynchronously (the
+    # cut prewarm is bounded best-effort), so `video_time > CUT` alone does not
+    # mean the V2 frame has been accepted yet.  Observe every state sample from
+    # before the cut until a V2 frame matching the current demand is accepted
+    # and presented, and check the whole window for a stale V1 frame.
     observed: list[tuple[Time, str | None]] = []
 
-    def record_state() -> bool:
+    def v2_accepted_and_presented() -> bool:
         state = coordinator.state
-        observed.append(
-            (
-                state.video_time,
-                None if state.frame is None else state.frame.clip_id,
-            )
+        request = state.video_request
+        accepted_clip = None if state.frame is None else state.frame.clip_id
+        observed.append((state.video_time, accepted_clip))
+        presented = preview.root.qt_av_frame
+        presented_clip = None if presented is None else presented.frame.clip_id
+        return (
+            state.video_time >= _CUT
+            and request is not None
+            and request.clip_id == "clip-b"
+            and accepted_clip == "clip-b"
+            and presented_clip == "clip-b"
         )
-        return state.video_time > _CUT
 
     driver.wait_for(
-        record_state,
-        description="Program playhead to cross the V1 -> V2 cut",
+        v2_accepted_and_presented,
+        description=(
+            "V2 frame to be accepted and presented at or after the V1 -> V2 cut"
+        ),
         timeout_ms=15_000,
     )
 
     # After the cut the authoritative Program contribution is V2, and no
-    # accepted frame from V1 is ever presented at or past the cut.
+    # accepted frame from V1 is observed at or past the cut for the whole
+    # window up to (and including) V2 acceptance.
     assert coordinator.state.video_request is not None
     assert coordinator.state.video_request.clip_id == "clip-b"
     stale = [
@@ -118,7 +132,10 @@ def test_workspace_dual_source_hard_cut_is_program_read_only(
         if video_time >= _CUT and clip_id == "clip-a"
     ]
     assert stale == [], f"stale V1 frames past the cut: {stale}"
-    assert any(clip_id == "clip-b" for _, clip_id in observed)
+    assert any(
+        video_time >= _CUT and clip_id == "clip-b"
+        for video_time, clip_id in observed
+    )
 
     preview.click_pause()
     preview.wait_for_playing(False)

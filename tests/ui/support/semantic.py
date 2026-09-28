@@ -287,6 +287,55 @@ class WorkspaceDriver(QtSemanticDriver):
             raise AssertionError("current project page has no Preview panel")
         return PreviewDriver(panel, application=self.application)
 
+    def set_program_canvas(
+        self,
+        *,
+        width: int,
+        height: int,
+        par_numerator: int = 1,
+        par_denominator: int = 1,
+    ) -> None:
+        """Type a new exact canvas into the real Program Settings panel and Apply.
+
+        The intent is the real Apply button; the values are entered through
+        QTest key events on the stable editor object names, not by assigning
+        control values directly.
+        """
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget
+
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        panel = page.findChild(QWidget, "movix-program-settings-panel")
+        if panel is None:
+            raise AssertionError("current project page has no Program Settings panel")
+        for object_name, value in (
+            ("program-settings-width", width),
+            ("program-settings-height", height),
+            ("program-settings-par-numerator", par_numerator),
+            ("program-settings-par-denominator", par_denominator),
+        ):
+            editor = panel.findChild(QLineEdit, object_name)
+            if editor is None:
+                raise AssertionError(
+                    f"Program Settings panel has no editor {object_name!r}"
+                )
+            editor.setFocus()
+            QTest.keyClick(
+                editor,
+                Qt.Key.Key_A,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+            QTest.keyClicks(editor, str(value))
+            self.process_events()
+        apply_button = panel.findChild(QPushButton, "program-settings-apply")
+        if apply_button is None:
+            raise AssertionError("Program Settings panel has no Apply button")
+        self._click_widget(apply_button, description="Program Settings Apply")
+
     def media_panel(self) -> MediaPanelDriver:
         from PySide6.QtWidgets import QWidget
 
@@ -3521,6 +3570,23 @@ class PreviewDriver(QtSemanticDriver):
 
     def has_preview_image(self) -> bool:
         return self.root.has_preview_image
+
+    def displayed_frame_size(self) -> tuple[int, int] | None:
+        """Return the accepted Program frame size shown by the panel, if any."""
+
+        frame = self.root.qt_av_frame
+        if frame is None:
+            return None
+        return (frame.image.width(), frame.image.height())
+
+    def displayed_pixel_rgb(self, x: int, y: int) -> tuple[int, int, int] | None:
+        """Return one RGB pixel of the accepted Program frame, if any."""
+
+        frame = self.root.qt_av_frame
+        if frame is None:
+            return None
+        color = frame.image.pixelColor(x, y)
+        return (color.red(), color.green(), color.blue())
 
     def position(self) -> Any:
         state = self.root.av_state

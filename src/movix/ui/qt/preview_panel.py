@@ -1166,6 +1166,8 @@ def _same_video_contribution(
         and left.binding == right.binding
         and left.source_revision == right.source_revision
         and left.display_transform == right.display_transform
+        and left.canvas == right.canvas
+        and left.source_pixel_aspect_ratio == right.source_pixel_aspect_ratio
     )
 
 

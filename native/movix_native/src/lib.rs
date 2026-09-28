@@ -275,6 +275,10 @@ impl NativeExecutionWindowVideo {
         container_stream_index,
         binding_kind,
         media_revision,
+        canvas_width_pixels,
+        canvas_height_pixels,
+        canvas_pixel_aspect_num,
+        canvas_pixel_aspect_den,
         format_stream_id=None,
         mirrored_horizontally=false,
         rotation_degrees_cw=0,
@@ -292,6 +296,10 @@ impl NativeExecutionWindowVideo {
         container_stream_index: i64,
         binding_kind: String,
         media_revision: i64,
+        canvas_width_pixels: i64,
+        canvas_height_pixels: i64,
+        canvas_pixel_aspect_num: i64,
+        canvas_pixel_aspect_den: i64,
         format_stream_id: Option<i64>,
         mirrored_horizontally: bool,
         rotation_degrees_cw: i64,
@@ -304,6 +312,16 @@ impl NativeExecutionWindowVideo {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "rotation_degrees_cw must be one of 0, 90, 180, or 270",
+            ));
+        }
+        if canvas_width_pixels <= 0 || canvas_height_pixels <= 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "canvas pixel dimensions must be positive",
+            ));
+        }
+        if canvas_pixel_aspect_num <= 0 || canvas_pixel_aspect_den <= 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "canvas pixel aspect ratio must be positive",
             ));
         }
         Ok(NativeExecutionWindowVideo {
@@ -320,6 +338,12 @@ impl NativeExecutionWindowVideo {
                 media_revision,
                 mirrored_horizontally,
                 rotation_degrees_cw,
+                canvas_width_pixels,
+                canvas_height_pixels,
+                canvas_pixel_aspect: Rational::new(
+                    canvas_pixel_aspect_num,
+                    canvas_pixel_aspect_den,
+                ),
             }),
         })
     }
@@ -375,6 +399,26 @@ impl NativeExecutionWindowVideo {
     }
 
     #[getter]
+    fn canvas_width_pixels(&self) -> i64 {
+        self.inner.canvas_width_pixels
+    }
+
+    #[getter]
+    fn canvas_height_pixels(&self) -> i64 {
+        self.inner.canvas_height_pixels
+    }
+
+    #[getter]
+    fn canvas_pixel_aspect_num(&self) -> i64 {
+        self.inner.canvas_pixel_aspect.num
+    }
+
+    #[getter]
+    fn canvas_pixel_aspect_den(&self) -> i64 {
+        self.inner.canvas_pixel_aspect.den
+    }
+
+    #[getter]
     fn timeline_start_num(&self) -> i64 {
         self.inner.timeline_start.num
     }
@@ -427,6 +471,8 @@ impl NativeVideoDemand {
         source_den,
         sample_num,
         sample_den,
+        source_pixel_aspect_num,
+        source_pixel_aspect_den,
         source_frame=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -440,11 +486,18 @@ impl NativeVideoDemand {
         source_den: i64,
         sample_num: i64,
         sample_den: i64,
+        source_pixel_aspect_num: i64,
+        source_pixel_aspect_den: i64,
         source_frame: Option<i64>,
     ) -> PyResult<Self> {
         if program_den == 0 || source_den == 0 || sample_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "rational denominator must be non-zero",
+            ));
+        }
+        if source_pixel_aspect_num <= 0 || source_pixel_aspect_den <= 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "source pixel aspect ratio must be positive",
             ));
         }
         Ok(NativeVideoDemand {
@@ -456,6 +509,10 @@ impl NativeVideoDemand {
                 source_time: Rational::new(source_num, source_den),
                 sample_time: Rational::new(sample_num, sample_den),
                 source_frame,
+                source_pixel_aspect: Rational::new(
+                    source_pixel_aspect_num,
+                    source_pixel_aspect_den,
+                ),
             },
         })
     }

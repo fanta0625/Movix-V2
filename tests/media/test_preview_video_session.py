@@ -474,6 +474,10 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
         container_stream_index=0,
         binding_kind="video",
         media_revision=7,
+        canvas_width_pixels=1920,
+        canvas_height_pixels=1080,
+        canvas_pixel_aspect_num=1,
+        canvas_pixel_aspect_den=1,
         format_stream_id=1,
         mirrored_horizontally=True,
         rotation_degrees_cw=90,
@@ -488,6 +492,10 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
     assert video.binding_kind == "video"
     assert video.mirrored_horizontally is True
     assert video.rotation_degrees_cw == 90
+    assert video.canvas_width_pixels == 1920
+    assert video.canvas_height_pixels == 1080
+    assert video.canvas_pixel_aspect_num == 1
+    assert video.canvas_pixel_aspect_den == 1
     from fractions import Fraction
     assert Fraction(video.timeline_start_num, video.timeline_start_den) == Fraction(0, 1)
     assert Fraction(video.timeline_duration_num, video.timeline_duration_den) == Fraction(4, 1)
@@ -504,6 +512,8 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
         source_den=25,
         sample_num=15,
         sample_den=25,
+        source_pixel_aspect_num=4,
+        source_pixel_aspect_den=3,
         source_frame=15,
     )
     assert demand.generation == 3
@@ -524,6 +534,8 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
             timeline_duration_num=1, timeline_duration_den=25,
             media_path="/p", container_stream_index=0,
             binding_kind="video", media_revision=1,
+            canvas_width_pixels=1920, canvas_height_pixels=1080,
+            canvas_pixel_aspect_num=1, canvas_pixel_aspect_den=1,
         )
 
     with pytest.raises(ValueError, match="rotation_degrees_cw"):
@@ -533,6 +545,8 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
             timeline_duration_num=1, timeline_duration_den=25,
             media_path="/p", container_stream_index=0,
             binding_kind="video", media_revision=1,
+            canvas_width_pixels=1920, canvas_height_pixels=1080,
+            canvas_pixel_aspect_num=1, canvas_pixel_aspect_den=1,
             rotation_degrees_cw=45,
         )
 

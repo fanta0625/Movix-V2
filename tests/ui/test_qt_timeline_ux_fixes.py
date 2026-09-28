@@ -18,6 +18,7 @@ from movix.core import (
     FrameRate,
     MediaPathFlavor,
     ProjectDocumentContext,
+    StreamKind,
     Time,
     TimeRange,
     TrackKind,
@@ -913,6 +914,15 @@ def test_preview_position_preserved_during_refresh_and_clamped_on_shorten(
             {
                 dependency.source.asset_id: 1
                 for dependency in current_program.source_dependencies
+            },
+            {
+                (
+                    dependency.source.asset_id,
+                    dependency.binding.container_stream_index,
+                ): Fraction(1, 1)
+                for dependency in current_program.source_dependencies
+                if dependency.source.kind is StreamKind.VIDEO
+                and dependency.binding is not None
             },
         )
         assert preview._coordinator is not None

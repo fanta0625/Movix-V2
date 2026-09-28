@@ -1,0 +1,285 @@
+{
+  "schema": "movix.project.v0.5",
+  "id": "project-real-preview-anamorphic",
+  "name": "Movix Anamorphic 2:1 Preview Fixture",
+  "metadata": {},
+  "assets": [
+    {
+      "id": "asset-preview",
+      "name": "Generated anamorphic 2:1 video",
+      "uri_kind": "project_relative",
+      "uri": "preview_anamorphic_2to1.mp4",
+      "expected_media_baseline": null,
+      "confirmed_stream_ids": [
+        "video-preview"
+      ],
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "video",
+          "id": "video-preview",
+          "duration": {
+            "value": 2,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "frame_rate_mode": "constant",
+          "frame_rate": {
+            "numerator": 25,
+            "denominator": 1
+          },
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
+          "metadata": {}
+        }
+      ]
+    }
+  ],
+  "sequence": {
+    "id": "sequence-main",
+    "name": "Program",
+    "timeline_id": "timeline-main",
+    "program_settings": {
+      "edit_rate": {
+        "numerator": 25,
+        "denominator": 1
+      },
+      "canvas": {
+        "width_pixels": 1920,
+        "height_pixels": 1080,
+        "pixel_aspect_ratio": {
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    },
+    "markers": [],
+    "main_media_track_id": null
+  },
+  "timeline": {
+    "id": "timeline-main",
+    "name": "Real Preview Acceptance",
+    "metadata": {},
+    "tracks": [
+      {
+        "id": "track-v1",
+        "name": "V1",
+        "kind": "media",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "clip",
+            "id": "clip-base-a",
+            "name": "Base crop A",
+            "primary_element_id": "clip-base-a-element",
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 5
+              }
+            },
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-base-a-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 1,
+                    "timescale": 5
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 5
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 5
+                  }
+                },
+                "conform": "none"
+              }
+            ],
+            "metadata": {}
+          },
+          {
+            "type": "clip",
+            "id": "clip-base-b",
+            "name": "Base crop B",
+            "primary_element_id": "clip-base-b-element",
+            "timeline_range": {
+              "start": {
+                "value": 1,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 2,
+                "timescale": 5
+              }
+            },
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-base-b-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 1,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "conform": "none"
+              }
+            ],
+            "metadata": {}
+          },
+          {
+            "type": "clip",
+            "id": "clip-base-c",
+            "name": "Adjacent crop C",
+            "primary_element_id": "clip-base-c-element",
+            "timeline_range": {
+              "start": {
+                "value": 7,
+                "timescale": 5
+              },
+              "duration": {
+                "value": 2,
+                "timescale": 5
+              }
+            },
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-base-c-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 3,
+                    "timescale": 5
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 2,
+                    "timescale": 5
+                  }
+                },
+                "conform": "none"
+              }
+            ],
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "track-v2",
+        "name": "V2 visible overlay",
+        "kind": "media",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "clip",
+            "id": "clip-overlay",
+            "name": "Upper-track crop",
+            "primary_element_id": "clip-overlay-element",
+            "timeline_range": {
+              "start": {
+                "value": 1,
+                "timescale": 5
+              },
+              "duration": {
+                "value": 8,
+                "timescale": 25
+              }
+            },
+            "elements": [
+              {
+                "kind": "video",
+                "id": "clip-overlay-element",
+                "asset_id": "asset-preview",
+                "stream_id": "video-preview",
+                "source_range": {
+                  "start": {
+                    "value": 7,
+                    "timescale": 5
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 8,
+                    "timescale": 25
+                  }
+                },
+                "conform": "none"
+              }
+            ],
+            "metadata": {}
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -117,6 +117,8 @@ class AVPreviewCoordinator:
         tuning: AVPlaybackTuning = AVPlaybackTuning(),
         initial_position: Time = Time.zero(),
         source_revisions: Mapping[str, int] | None = None,
+        source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
+        | None = None,
     ) -> None:
         if not isinstance(clock.now, Time):
             raise TypeError("clock.now must be a Time")
@@ -128,6 +130,9 @@ class AVPreviewCoordinator:
             raise ValueError("initial_position must not be negative")
         self._program = program
         self._source_revisions = dict(source_revisions or {})
+        self._source_pixel_aspect_ratios = dict(
+            source_pixel_aspect_ratios or {}
+        )
         self._duration = program.semantics.header.eos
         self._edit_rate = program.semantics.header.edit_rate
         self._window_position = initial_position
@@ -272,6 +277,7 @@ class AVPreviewCoordinator:
         self._program_projection = _ProgramPreviewProjection(
             self._program,
             window,
+            source_pixel_aspect_ratios=self._source_pixel_aspect_ratios,
         )
 
     @staticmethod
@@ -518,11 +524,17 @@ class AVPreviewCoordinator:
         position: Time | None = None,
         requested_playing: bool | None = None,
         source_revisions: Mapping[str, int] | None = None,
+        source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
+        | None = None,
     ) -> AVPreviewState:
         """Bind freshly admitted Program and complete refresh with final generation."""
         self._ensure_open()
         if source_revisions is not None:
             self._source_revisions = dict(source_revisions)
+        if source_pixel_aspect_ratios is not None:
+            self._source_pixel_aspect_ratios = dict(
+                source_pixel_aspect_ratios
+            )
         if (
             program.correlation.project_id != self._project_id
             or program.correlation.graph_id != self._timeline_id

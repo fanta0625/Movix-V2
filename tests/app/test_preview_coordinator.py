@@ -92,3 +92,32 @@ def test_close_invalidates_preview_without_mutating_project() -> None:
     assert closed.generation > generation
     assert not closed.is_playing
     assert create_project_semantic_snapshot(scenario.project) == before
+
+
+
+def test_request_carries_program_canvas_and_admitted_source_pixel_aspect() -> None:
+    from fractions import Fraction
+
+    from tests.core.support import make_av_clip_scenario
+
+    scenario = make_av_clip_scenario(video_bound=True)
+    program = _program(scenario)
+    coordinator = PreviewCoordinator(
+        program=program,
+        source_revisions={
+            dependency.source.asset_id: 1
+            for dependency in program.source_dependencies
+        },
+        source_pixel_aspect_ratios={
+            (dependency.source.asset_id, dependency.binding.container_stream_index): (
+                Fraction(4, 3)
+            )
+            for dependency in program.source_dependencies
+            if dependency.binding is not None
+            and dependency.source.kind.value == "video"
+        },
+    )
+    request = coordinator.state.request
+    assert request is not None
+    assert request.canvas == scenario.project.sequence.program_settings.canvas
+    assert request.source_pixel_aspect_ratio == Fraction(4, 3)

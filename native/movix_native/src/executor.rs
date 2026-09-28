@@ -51,6 +51,20 @@ pub const MAX_SPECULATIVE_TOTAL_BYTES: usize = 192 * 1024 * 1024;
 pub const MAX_SPECULATIVE_SLOTS: usize = 2;
 /// Bound on queued deliveries so a slow bridge cannot grow memory.
 pub const MAX_DELIVERIES: usize = 8;
+/// Upper bound on either Program canvas raster dimension.
+///
+/// A `ProgramCanvas` is a Core project value with no renderer-specific limit,
+/// so the native renderer bounds its own capability here instead of changing
+/// the persisted schema or rejecting the project edit.
+pub const MAX_CANVAS_DIMENSION: u32 = 16_384;
+/// Per-composed-frame byte ceiling.  A frame the executor could not retain
+/// within the speculative per-frame budget is never composed at all.
+pub const MAX_CANVAS_FRAME_BYTES: usize = MAX_SPECULATIVE_BYTES;
+/// Simultaneous working-buffer ceiling for one composition: the tight source
+/// copy, the resampled content and the canvas output can coexist.
+pub const MAX_CANVAS_WORKING_BYTES: usize = 192 * 1024 * 1024;
+/// Rows between cooperative cancellation checks during composition.
+const CANVAS_CANCEL_CHECK_ROWS: usize = 16;
 
 /// One resolved video demand derived from the Program execution window.
 ///
@@ -71,6 +85,12 @@ pub struct WindowVideoContribution {
     pub media_revision: i64,
     pub mirrored_horizontally: bool,
     pub rotation_degrees_cw: i64,
+    /// Core Program canvas raster width in pixels (`ProgramCanvas.width_pixels`).
+    pub canvas_width_pixels: i64,
+    /// Core Program canvas raster height in pixels (`ProgramCanvas.height_pixels`).
+    pub canvas_height_pixels: i64,
+    /// Core Program canvas pixel aspect ratio (`ProgramCanvas.pixel_aspect_ratio`).
+    pub canvas_pixel_aspect: Rational,
 }
 
 impl WindowVideoContribution {
@@ -115,6 +135,12 @@ pub struct VideoDemand {
     pub source_time: Rational,
     pub sample_time: Rational,
     pub source_frame: Option<i64>,
+    /// Admitted source pixel aspect ratio for the bound stream.
+    ///
+    /// This is a media observation resource fact, not Program semantics.  It is
+    /// part of the demand identity so a changed pixel aspect can never promote
+    /// a cached frame composed under the previous geometry.
+    pub source_pixel_aspect: Rational,
 }
 
 impl VideoDemand {
@@ -191,34 +217,79 @@ fn finalize_frame(
     frame: FrameData,
     mirrored_horizontally: bool,
     rotation_degrees_cw: i64,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<FrameData, DecodeError> {
     if !mirrored_horizontally && rotation_degrees_cw == 0 {
         return Ok(frame);
     }
     if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
-        return Err(DecodeError::ImageConversionFailed {
-            detail: format!(
-                "Video rotation must be one of 0, 90, 180, or 270 degrees: {rotation_degrees_cw}"
-            ),
-        });
+        return Err(canvas_error(format!(
+            "Video rotation must be one of 0, 90, 180, or 270 degrees: {rotation_degrees_cw}"
+        )));
     }
-    let width = frame.width as usize;
-    let height = frame.height as usize;
-    let stride = frame.line_size;
-    if stride < width * 3 || frame.payload.len() < stride * height {
-        return Err(DecodeError::ImageConversionFailed {
-            detail: "Decoded RGB24 frame has an invalid layout".to_string(),
-        });
+    let FrameData {
+        presentation,
+        width,
+        height,
+        line_size: stride,
+        payload,
+    } = frame;
+    let width = width as usize;
+    let height = height as usize;
+    let row_bytes = width
+        .checked_mul(3)
+        .ok_or_else(|| canvas_error("Source row size is not representable"))?;
+    let source_len = stride
+        .checked_mul(height)
+        .ok_or_else(|| canvas_error("Source frame size is not representable"))?;
+    if stride < row_bytes || payload.len() < source_len {
+        return Err(canvas_error("Decoded RGB24 frame has an invalid layout"));
     }
-    // Tight, top-down RGB24 rows independent of the decoder stride.
-    let row_bytes = width * 3;
-    let mut pixels = vec![0u8; row_bytes * height];
-    for y in 0..height {
-        let source = &frame.payload[y * stride..y * stride + row_bytes];
-        pixels[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(source);
+    let input_bytes = payload.len();
+    let tight_bytes = row_bytes
+        .checked_mul(height)
+        .ok_or_else(|| canvas_error("Source frame size is not representable"))?;
+    let (out_width, out_height) = match rotation_degrees_cw {
+        90 | 270 => (height, width),
+        _ => (width, height),
+    };
+    let out_row_bytes = out_width
+        .checked_mul(3)
+        .ok_or_else(|| canvas_error("Output row size is not representable"))?;
+    // A stride-tight input is moved into the tight buffer; only a padded input
+    // needs a copy, which is released as soon as the tight rows exist.
+    let reuse_input = stride == row_bytes;
+    let writes_output = rotation_degrees_cw != 0;
+    let budget = display_transform_budget(
+        input_bytes,
+        tight_bytes,
+        reuse_input,
+        writes_output,
+    )?;
+    if cancel() {
+        return Err(DecodeError::Cancelled);
     }
+    let mut pixels = if budget.reuse_input {
+        payload
+    } else {
+        let mut pixels = vec![0u8; budget.tight_bytes];
+        for y in 0..height {
+            if y % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                return Err(DecodeError::Cancelled);
+            }
+            let source = &payload[y * stride..y * stride + row_bytes];
+            pixels[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(source);
+        }
+        // The padded input is consumed by the tight copy; release it before any
+        // rotated output is allocated so the peak matches the budget model.
+        drop(payload);
+        pixels
+    };
     if mirrored_horizontally {
         for y in 0..height {
+            if y % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                return Err(DecodeError::Cancelled);
+            }
             let row = &mut pixels[y * row_bytes..(y + 1) * row_bytes];
             for x in 0..width / 2 {
                 let left = x * 3;
@@ -229,16 +300,23 @@ fn finalize_frame(
             }
         }
     }
-    let (out_width, out_height) = match rotation_degrees_cw {
-        90 | 270 => (height, width),
-        _ => (width, height),
-    };
-    let out_row_bytes = out_width * 3;
-    let mut output = vec![0u8; out_row_bytes * out_height];
+    if !writes_output {
+        // Mirror-only: the tight buffer is the result; no second allocation.
+        return Ok(FrameData {
+            presentation,
+            width: out_width as u32,
+            height: out_height as u32,
+            line_size: out_row_bytes,
+            payload: pixels,
+        });
+    }
+    let mut output = vec![0u8; budget.tight_bytes];
     match rotation_degrees_cw {
-        0 => output.copy_from_slice(&pixels),
         90 => {
             for out_y in 0..out_height {
+                if out_y % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
                 for out_x in 0..out_width {
                     let source = (height - 1 - out_x) * row_bytes + out_y * 3;
                     let target = out_y * out_row_bytes + out_x * 3;
@@ -247,7 +325,11 @@ fn finalize_frame(
             }
         }
         180 => {
+            let check_stride = CANVAS_CANCEL_CHECK_ROWS * width.max(1);
             for index in 0..width * height {
+                if index % check_stride == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
                 let source = (width * height - 1 - index) * 3;
                 let target = index * 3;
                 output[target..target + 3].copy_from_slice(&pixels[source..source + 3]);
@@ -255,6 +337,9 @@ fn finalize_frame(
         }
         270 => {
             for out_y in 0..out_height {
+                if out_y % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
                 for out_x in 0..out_width {
                     let source = out_x * row_bytes + (width - 1 - out_y) * 3;
                     let target = out_y * out_row_bytes + out_x * 3;
@@ -264,13 +349,500 @@ fn finalize_frame(
         }
         _ => unreachable!("rotation was validated above"),
     }
+    // The tight source buffer is consumed by the rotated output.
+    drop(pixels);
     Ok(FrameData {
-        presentation: frame.presentation,
+        presentation,
         width: out_width as u32,
         height: out_height as u32,
         line_size: out_row_bytes,
         payload: output,
     })
+}
+
+/// Exact canvas geometry resolved at the renderer sampling boundary.
+///
+/// Every value is an exact rational until [`canvas_layout`] rounds the output
+/// raster, the uniform display scale and the centered content rectangle.  All
+/// dimension conversions and byte budgets are checked before any allocation,
+/// so an unrepresentable or oversized canvas becomes a typed failure instead
+/// of a truncated value or an unbounded allocation.  The native executor is
+/// the only place the Program canvas composition is applied to pixels; the Qt
+/// panel only adapts the final canvas frame to its widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CanvasLayout {
+    canvas_width: u32,
+    canvas_height: u32,
+    content_width: u32,
+    content_height: u32,
+    offset_x: u32,
+    offset_y: u32,
+    tight_bytes: usize,
+    content_bytes: usize,
+    output_bytes: usize,
+}
+
+fn canvas_error(detail: impl Into<String>) -> DecodeError {
+    DecodeError::ImageConversionFailed {
+        detail: detail.into(),
+    }
+}
+
+/// Validate and convert one rounded exact geometry value into a bounded raster
+/// dimension.
+fn checked_dimension(value: Option<i64>, field: &str) -> Result<u32, DecodeError> {
+    let value = value
+        .ok_or_else(|| canvas_error(format!("Canvas {field} is not representable")))?;
+    if value <= 0 {
+        return Err(canvas_error(format!("Canvas {field} must be positive")));
+    }
+    let value = u32::try_from(value)
+        .map_err(|_| canvas_error(format!("Canvas {field} is out of range: {value}")))?;
+    if value > MAX_CANVAS_DIMENSION {
+        return Err(canvas_error(format!(
+            "Canvas {field} {value} exceeds the maximum supported dimension {MAX_CANVAS_DIMENSION}"
+        )));
+    }
+    Ok(value)
+}
+
+/// Checked RGB24 byte size of one tightly packed raster.
+fn raster_bytes(width: u32, height: u32) -> Result<usize, DecodeError> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(3))
+        .ok_or_else(|| canvas_error("RGB24 frame size is not representable"))
+}
+
+fn checked_sum(a: usize, b: usize, what: &str) -> Result<usize, DecodeError> {
+    a.checked_add(b)
+        .ok_or_else(|| canvas_error(format!("{what} is not representable")))
+}
+
+fn enforce_working_peak(
+    peak_bytes: usize,
+    operation: &str,
+) -> Result<(), DecodeError> {
+    if peak_bytes > MAX_CANVAS_WORKING_BYTES {
+        return Err(canvas_error(format!(
+            "{operation} peak {peak_bytes} bytes is above the preview working budget {MAX_CANVAS_WORKING_BYTES}"
+        )));
+    }
+    Ok(())
+}
+
+/// True simultaneous-buffer peak for one display transform (mirror/rotation).
+///
+/// The model follows the actual ownership: `input_and_tight` is the input
+/// `frame.payload` together with the tightly packed copy (or only the reused
+/// payload), while `tight_and_output` is the tight buffer together with the
+/// rotated output.  `writes_output` is false for a mirror-only transform, which
+/// mutates and returns the tight buffer in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DisplayTransformBudget {
+    input_bytes: usize,
+    tight_bytes: usize,
+    reuse_input: bool,
+    input_and_tight: usize,
+    tight_and_output: usize,
+    peak_bytes: usize,
+}
+
+fn display_transform_budget(
+    input_bytes: usize,
+    tight_bytes: usize,
+    reuse_input: bool,
+    writes_output: bool,
+) -> Result<DisplayTransformBudget, DecodeError> {
+    // When the input is stride-tight it is moved into the tight buffer, so the
+    // retained buffer is its real (possibly larger) length; otherwise the
+    // padded input and the new tight copy coexist.
+    let retained_tight = if reuse_input { input_bytes } else { tight_bytes };
+    let input_and_tight = if reuse_input {
+        input_bytes
+    } else {
+        checked_sum(input_bytes, tight_bytes, "Display transform tight-copy peak")?
+    };
+    let tight_and_output = if writes_output {
+        checked_sum(retained_tight, tight_bytes, "Display transform output peak")?
+    } else {
+        retained_tight
+    };
+    let peak_bytes = input_and_tight.max(tight_and_output);
+    enforce_working_peak(peak_bytes, "Display transform")?;
+    Ok(DisplayTransformBudget {
+        input_bytes,
+        tight_bytes,
+        reuse_input,
+        input_and_tight,
+        tight_and_output,
+        peak_bytes,
+    })
+}
+
+/// True simultaneous-buffer peak for one canvas composition.
+///
+/// Stages mirror the real lifetime: `input_and_tight` counts the still-live
+/// input payload beside the tight copy (or only the reused payload);
+/// `tight_and_content` counts the tight buffer beside the resampled content
+/// (only when a resampling happens); `content_and_output` counts the content
+/// beside the canvas output after the tight buffer has been released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CanvasCompositionBudget {
+    input_bytes: usize,
+    tight_bytes: usize,
+    content_bytes: usize,
+    output_bytes: usize,
+    reuse_input: bool,
+    scale_needed: bool,
+    input_and_tight: usize,
+    tight_and_content: usize,
+    content_and_output: usize,
+    peak_bytes: usize,
+}
+
+fn canvas_composition_budget(
+    input_bytes: usize,
+    tight_bytes: usize,
+    content_bytes: usize,
+    output_bytes: usize,
+    reuse_input: bool,
+    scale_needed: bool,
+) -> Result<CanvasCompositionBudget, DecodeError> {
+    // The retained tight buffer is the moved input when stride-tight, otherwise
+    // the freshly packed copy.  Its real length is what later stages hold.
+    let retained_tight = if reuse_input { input_bytes } else { tight_bytes };
+    let input_and_tight = if reuse_input {
+        input_bytes
+    } else {
+        checked_sum(input_bytes, tight_bytes, "Canvas tight-copy peak")?
+    };
+    let (tight_and_content, content_and_output) = if scale_needed {
+        (
+            checked_sum(retained_tight, content_bytes, "Canvas resample peak")?,
+            checked_sum(content_bytes, output_bytes, "Canvas output peak")?,
+        )
+    } else {
+        (
+            retained_tight,
+            checked_sum(retained_tight, output_bytes, "Canvas output peak")?,
+        )
+    };
+    let peak_bytes = input_and_tight
+        .max(tight_and_content)
+        .max(content_and_output);
+    enforce_working_peak(peak_bytes, "Canvas composition")?;
+    Ok(CanvasCompositionBudget {
+        input_bytes,
+        tight_bytes,
+        content_bytes,
+        output_bytes,
+        reuse_input,
+        scale_needed,
+        input_and_tight,
+        tight_and_content,
+        content_and_output,
+        peak_bytes,
+    })
+}
+
+fn canvas_layout(
+    raster_width: u32,
+    raster_height: u32,
+    rotation_degrees_cw: i64,
+    source_pixel_aspect: Rational,
+    canvas_width_pixels: i64,
+    canvas_height_pixels: i64,
+    canvas_pixel_aspect: Rational,
+) -> Result<CanvasLayout, DecodeError> {
+    if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
+        return Err(canvas_error(format!(
+            "Video rotation must be one of 0, 90, 180, or 270 degrees: {rotation_degrees_cw}"
+        )));
+    }
+    if raster_width == 0 || raster_height == 0 {
+        return Err(canvas_error("Decoded video raster must be non-empty"));
+    }
+    if canvas_width_pixels <= 0 || canvas_height_pixels <= 0 {
+        return Err(canvas_error("Program canvas dimensions must be positive"));
+    }
+    if !source_pixel_aspect.is_positive() || !canvas_pixel_aspect.is_positive() {
+        return Err(canvas_error("Pixel aspect ratios must be positive"));
+    }
+    let raster_w = Rational::from_u32(raster_width);
+    let raster_h = Rational::from_u32(raster_height);
+    // The source display extent after the clockwise rotation: 90/270 swap the
+    // coded raster and move the horizontal pixel aspect to the display height.
+    let (display_w, display_h) = if rotation_degrees_cw == 90 || rotation_degrees_cw == 270 {
+        (
+            raster_w,
+            raster_h
+                .checked_mul(&source_pixel_aspect)
+                .ok_or_else(|| canvas_error("Source display extent is not representable"))?,
+        )
+    } else {
+        (
+            raster_w
+                .checked_mul(&source_pixel_aspect)
+                .ok_or_else(|| canvas_error("Source display extent is not representable"))?,
+            raster_h,
+        )
+    };
+    if !display_w.is_positive() || !display_h.is_positive() {
+        return Err(canvas_error("Source display extent must be positive"));
+    }
+    let canvas_display_w = Rational::from_i64(canvas_width_pixels)
+        .checked_mul(&canvas_pixel_aspect)
+        .ok_or_else(|| canvas_error("Canvas display extent is not representable"))?;
+    let canvas_display_h = Rational::from_i64(canvas_height_pixels);
+
+    let canvas_width = checked_dimension(canvas_display_w.checked_round_to_i64(), "width")?;
+    let canvas_height = checked_dimension(canvas_display_h.checked_round_to_i64(), "height")?;
+
+    let scale_w = canvas_display_w
+        .checked_div(&display_w)
+        .ok_or_else(|| canvas_error("Canvas fit scale is not representable"))?;
+    let scale_h = canvas_display_h
+        .checked_div(&display_h)
+        .ok_or_else(|| canvas_error("Canvas fit scale is not representable"))?;
+    let scale = if scale_w.cmp_to(&scale_h) == std::cmp::Ordering::Greater {
+        scale_h
+    } else {
+        scale_w
+    };
+    let content_value = |extent: &Rational| -> Result<u32, DecodeError> {
+        checked_dimension(
+            extent
+                .checked_mul(&scale)
+                .and_then(|value| value.checked_round_to_i64()),
+            "content",
+        )
+    };
+    let content_width = content_value(&display_w)?.min(canvas_width);
+    let content_height = content_value(&display_h)?.min(canvas_height);
+    let offset_x = (canvas_width - content_width) / 2;
+    let offset_y = (canvas_height - content_height) / 2;
+
+    // The per-frame ceiling is independent of the working-set model: a frame
+    // the executor cannot retain is never composed.  The simultaneous-buffer
+    // budget is enforced by the caller's `canvas_composition_budget`, which
+    // knows the live input payload and the actual reuse/scale path.
+    let tight_bytes = raster_bytes(raster_width, raster_height)?;
+    let content_bytes = raster_bytes(content_width, content_height)?;
+    let output_bytes = raster_bytes(canvas_width, canvas_height)?;
+    if output_bytes > MAX_CANVAS_FRAME_BYTES {
+        return Err(canvas_error(format!(
+            "Program canvas frame requires {output_bytes} bytes, above the preview frame budget {MAX_CANVAS_FRAME_BYTES}"
+        )));
+    }
+    Ok(CanvasLayout {
+        canvas_width,
+        canvas_height,
+        content_width,
+        content_height,
+        offset_x,
+        offset_y,
+        tight_bytes,
+        content_bytes,
+        output_bytes,
+    })
+}
+
+/// Compose one display-transformed RGB24 frame onto the Program canvas.
+///
+/// The frame has already had the Core display transform (mirror first, then
+/// clockwise rotation) applied.  It is uniformly scaled to fit the canvas
+/// display extent, centered, and left on a black background with no crop and no
+/// anisotropic stretch.  Source and canvas pixel aspect ratios are applied as
+/// exact display geometry before the single resampling step.  Geometry and
+/// buffer budgets are validated before allocation, and the pixel loops poll
+/// `cancel` so a supersede/close can reclaim the worker instead of waiting for
+/// a large canvas to finish.
+fn compose_canvas_frame(
+    frame: FrameData,
+    rotation_degrees_cw: i64,
+    source_pixel_aspect: Rational,
+    canvas_width_pixels: i64,
+    canvas_height_pixels: i64,
+    canvas_pixel_aspect: Rational,
+    cancel: &dyn Fn() -> bool,
+) -> Result<FrameData, DecodeError> {
+    let layout = canvas_layout(
+        frame.width,
+        frame.height,
+        rotation_degrees_cw,
+        source_pixel_aspect,
+        canvas_width_pixels,
+        canvas_height_pixels,
+        canvas_pixel_aspect,
+    )?;
+    if cancel() {
+        return Err(DecodeError::Cancelled);
+    }
+    if layout.content_width == frame.width
+        && layout.content_height == frame.height
+        && layout.offset_x == 0
+        && layout.offset_y == 0
+        && layout.canvas_width == frame.width
+        && layout.canvas_height == frame.height
+    {
+        return Ok(frame);
+    }
+    let FrameData {
+        presentation,
+        width,
+        height,
+        line_size: stride,
+        payload,
+    } = frame;
+    let width = width as usize;
+    let height = height as usize;
+    let source_row = width
+        .checked_mul(3)
+        .ok_or_else(|| canvas_error("Source row size is not representable"))?;
+    let source_len = stride
+        .checked_mul(height)
+        .ok_or_else(|| canvas_error("Source frame size is not representable"))?;
+    if stride < source_row || payload.len() < source_len {
+        return Err(canvas_error("Decoded RGB24 frame has an invalid layout"));
+    }
+    let reuse_input = stride == source_row;
+    let scale_needed = !(layout.content_width == width as u32
+        && layout.content_height == height as u32);
+    // Validate the true simultaneous-buffer peak before the first allocation.
+    let budget = canvas_composition_budget(
+        payload.len(),
+        layout.tight_bytes,
+        layout.content_bytes,
+        layout.output_bytes,
+        reuse_input,
+        scale_needed,
+    )?;
+    // Stage 1: tight rows.  A stride-tight input is moved; a padded input is
+    // copied and then released so it does not overlap the later buffers.
+    let tight = if budget.reuse_input {
+        payload
+    } else {
+        let mut tight = vec![0u8; budget.tight_bytes];
+        for y in 0..height {
+            if y % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                return Err(DecodeError::Cancelled);
+            }
+            let start = y * stride;
+            tight[y * source_row..(y + 1) * source_row]
+                .copy_from_slice(&payload[start..start + source_row]);
+        }
+        drop(payload);
+        tight
+    };
+    // Stage 2: resample, or reuse the tight buffer when the content size
+    // matches.  The tight source is explicitly released once resampling is
+    // complete so the output stage peak matches the budget model.
+    let content = if budget.scale_needed {
+        let scaled = scale_rgb24(
+            &tight,
+            width,
+            height,
+            layout.content_width as usize,
+            layout.content_height as usize,
+            budget.content_bytes,
+            cancel,
+        )?;
+        drop(tight);
+        scaled
+    } else {
+        tight
+    };
+    if cancel() {
+        return Err(DecodeError::Cancelled);
+    }
+    let canvas_row = budget
+        .output_bytes
+        .checked_div(layout.canvas_height as usize)
+        .ok_or_else(|| canvas_error("Canvas row size is not representable"))?;
+    let content_row = (layout.content_width as usize)
+        .checked_mul(3)
+        .ok_or_else(|| canvas_error("Content row size is not representable"))?;
+    let mut output = vec![0u8; budget.output_bytes];
+    for y in 0..layout.content_height as usize {
+        if y % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let source = &content[y * content_row..(y + 1) * content_row];
+        let target_start =
+            (layout.offset_y as usize + y) * canvas_row + layout.offset_x as usize * 3;
+        output[target_start..target_start + content_row].copy_from_slice(source);
+    }
+    // The resampled content is consumed by the canvas output.
+    drop(content);
+    Ok(FrameData {
+        presentation,
+        width: layout.canvas_width,
+        height: layout.canvas_height,
+        line_size: canvas_row,
+        payload: output,
+    })
+}
+
+/// Bilinear RGB24 resampling for the canvas composition.
+///
+/// This is the single renderer-owned filtering step; it never changes the
+/// canvas geometry, alignment or background decided by `canvas_layout`.  The
+/// caller has already validated the exact `output_bytes` budget.
+fn scale_rgb24(
+    source: &[u8],
+    source_width: usize,
+    source_height: usize,
+    target_width: usize,
+    target_height: usize,
+    output_bytes: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, DecodeError> {
+    if source_width == target_width && source_height == target_height {
+        return Ok(source.to_vec());
+    }
+    let mut output = vec![0u8; output_bytes];
+    let scale_x = if target_width > 1 && source_width > 1 {
+        (source_width as f64 - 1.0) / (target_width as f64 - 1.0)
+    } else {
+        0.0
+    };
+    let scale_y = if target_height > 1 && source_height > 1 {
+        (source_height as f64 - 1.0) / (target_height as f64 - 1.0)
+    } else {
+        0.0
+    };
+    let max_x = source_width.saturating_sub(1);
+    let max_y = source_height.saturating_sub(1);
+    for ty in 0..target_height {
+        if ty % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let sample_y = ty as f64 * scale_y;
+        let y0 = sample_y.floor() as usize;
+        let y1 = (y0 + 1).min(max_y);
+        let fy = sample_y - y0 as f64;
+        for tx in 0..target_width {
+            let sample_x = tx as f64 * scale_x;
+            let x0 = sample_x.floor() as usize;
+            let x1 = (x0 + 1).min(max_x);
+            let fx = sample_x - x0 as f64;
+            let p00 = (y0 * source_width + x0) * 3;
+            let p01 = (y0 * source_width + x1) * 3;
+            let p10 = (y1 * source_width + x0) * 3;
+            let p11 = (y1 * source_width + x1) * 3;
+            let target = (ty * target_width + tx) * 3;
+            for channel in 0..3 {
+                let top = source[p00 + channel] as f64 * (1.0 - fx)
+                    + source[p01 + channel] as f64 * fx;
+                let bottom = source[p10 + channel] as f64 * (1.0 - fx)
+                    + source[p11 + channel] as f64 * fx;
+                let value = top * (1.0 - fy) + bottom * fy;
+                output[target + channel] = value.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Ok(output)
 }
 
 /// One completed delivery for the Qt bridge.
@@ -1076,8 +1648,14 @@ fn decode_task(
             &mut cancel,
         )
     });
+    let contribution = &task.demand.contribution;
+    // Composition runs after the decode predicate returns; poll the same
+    // supersede/close predicate so a large canvas cannot monopolise the worker.
+    let composition_cancel = || {
+        shared.cancel_flag.load(Ordering::SeqCst) || task_should_abort(shared, task)
+    };
     decode_result.and_then(|frame| {
-        finalize_frame(
+        let display = finalize_frame(
             FrameData {
                 presentation: frame.presentation,
                 width: frame.width,
@@ -1085,8 +1663,18 @@ fn decode_task(
                 line_size: frame.line_size,
                 payload: frame.payload,
             },
-            task.demand.contribution.mirrored_horizontally,
-            task.demand.contribution.rotation_degrees_cw,
+            contribution.mirrored_horizontally,
+            contribution.rotation_degrees_cw,
+            &composition_cancel,
+        )?;
+        compose_canvas_frame(
+            display,
+            contribution.rotation_degrees_cw,
+            task.demand.source_pixel_aspect,
+            contribution.canvas_width_pixels,
+            contribution.canvas_height_pixels,
+            contribution.canvas_pixel_aspect,
+            &composition_cancel,
         )
     })
 }
@@ -1109,6 +1697,9 @@ mod tests {
             media_revision: revision,
             mirrored_horizontally: false,
             rotation_degrees_cw: 0,
+            canvas_width_pixels: 100,
+            canvas_height_pixels: 40,
+            canvas_pixel_aspect: Rational::new(1, 1),
         })
     }
 
@@ -1121,6 +1712,7 @@ mod tests {
             source_time: Rational::new(timeline_num, 25),
             sample_time: Rational::new(timeline_num, 25),
             source_frame: Some(timeline_num),
+            source_pixel_aspect: Rational::new(1, 1),
         }
     }
 
@@ -1285,12 +1877,33 @@ mod tests {
             source_time: Rational::new(1, 25),
             sample_time: Rational::new(1, 25),
             source_frame: Some(1),
+            source_pixel_aspect: Rational::new(1, 1),
         };
         assert!(state.take_promotable(&diff_rev).is_none());
 
         let promoted = state.take_promotable(&target).expect("promoted");
         assert_eq!(promoted.payload, vec![42, 42, 42]);
         assert!(state.slots.is_empty());
+    }
+
+    #[test]
+    fn promotion_rejects_changed_canvas_or_source_pixel_aspect() {
+        let mut state = State::new();
+        let target = demand(1, "a", 1);
+        state.store_speculative(target.clone(), frame(7));
+
+        let mut changed_canvas = demand(1, "a", 1);
+        let mut contribution = (*contribution("a", 1)).clone();
+        contribution.canvas_width_pixels = 200;
+        changed_canvas.contribution = Arc::new(contribution);
+        assert!(state.take_promotable(&changed_canvas).is_none());
+
+        let mut changed_par = demand(1, "a", 1);
+        changed_par.source_pixel_aspect = Rational::new(2, 1);
+        assert!(state.take_promotable(&changed_par).is_none());
+
+        let promoted = state.take_promotable(&target).expect("promoted");
+        assert_eq!(promoted.payload, vec![7, 7, 7]);
     }
 
     #[test]
@@ -1799,7 +2412,7 @@ mod tests {
     #[test]
     fn identity_transform_keeps_the_frame() {
         let frame = rgb_frame(3, 2, 0);
-        let out = finalize_frame(frame, false, 0).expect("identity");
+        let out = finalize_frame(frame, false, 0, &never_cancel).expect("identity");
         assert_eq!((out.width, out.height, out.line_size), (3, 2, 9));
         assert_eq!(pixel(&out, 0, 0), 0);
         assert_eq!(pixel(&out, 2, 1), 5);
@@ -1807,7 +2420,7 @@ mod tests {
 
     #[test]
     fn horizontal_mirror_reverses_each_row() {
-        let out = finalize_frame(rgb_frame(3, 2, 0), true, 0).expect("mirror");
+        let out = finalize_frame(rgb_frame(3, 2, 0), true, 0, &never_cancel).expect("mirror");
         assert_eq!((out.width, out.height), (3, 2));
         assert_eq!(pixel(&out, 0, 0), 2);
         assert_eq!(pixel(&out, 1, 0), 1);
@@ -1818,7 +2431,7 @@ mod tests {
 
     #[test]
     fn rotation_90_swaps_dimensions_and_maps_clockwise() {
-        let out = finalize_frame(rgb_frame(3, 2, 0), false, 90).expect("rotate 90");
+        let out = finalize_frame(rgb_frame(3, 2, 0), false, 90, &never_cancel).expect("rotate 90");
         assert_eq!((out.width, out.height, out.line_size), (2, 3, 6));
         assert_eq!(pixel(&out, 0, 0), 3);
         assert_eq!(pixel(&out, 1, 0), 0);
@@ -1830,12 +2443,12 @@ mod tests {
 
     #[test]
     fn rotation_180_and_270_map_pixels() {
-        let out180 = finalize_frame(rgb_frame(3, 2, 0), false, 180).expect("rotate 180");
+        let out180 = finalize_frame(rgb_frame(3, 2, 0), false, 180, &never_cancel).expect("rotate 180");
         assert_eq!((out180.width, out180.height), (3, 2));
         assert_eq!(pixel(&out180, 0, 0), 5);
         assert_eq!(pixel(&out180, 2, 1), 0);
 
-        let out270 = finalize_frame(rgb_frame(3, 2, 0), false, 270).expect("rotate 270");
+        let out270 = finalize_frame(rgb_frame(3, 2, 0), false, 270, &never_cancel).expect("rotate 270");
         assert_eq!((out270.width, out270.height, out270.line_size), (2, 3, 6));
         assert_eq!(pixel(&out270, 0, 0), 2);
         assert_eq!(pixel(&out270, 1, 0), 5);
@@ -1845,7 +2458,7 @@ mod tests {
 
     #[test]
     fn finalize_frame_strips_decoder_stride_padding() {
-        let out = finalize_frame(rgb_frame(3, 2, 5), true, 0).expect("padded mirror");
+        let out = finalize_frame(rgb_frame(3, 2, 5), true, 0, &never_cancel).expect("padded mirror");
         assert_eq!(out.line_size, 9);
         assert_eq!(pixel(&out, 0, 0), 2);
         assert_eq!(pixel(&out, 2, 1), 3);
@@ -1861,13 +2474,313 @@ mod tests {
             payload: vec![0u8; 8],
         };
         assert!(matches!(
-            finalize_frame(broken, true, 0),
+            finalize_frame(broken, true, 0, &never_cancel),
             Err(DecodeError::ImageConversionFailed { .. })
         ));
-        let unsupported = finalize_frame(rgb_frame(3, 2, 0), false, 45);
+        let unsupported = finalize_frame(rgb_frame(3, 2, 0), false, 45, &never_cancel);
         assert!(matches!(
             unsupported,
             Err(DecodeError::ImageConversionFailed { .. })
+        ));
+    }
+
+    fn one() -> Rational {
+        Rational::new(1, 1)
+    }
+
+    #[test]
+    fn canvas_layout_is_identity_for_matching_square_raster() {
+        let layout = canvas_layout(4, 4, 0, one(), 4, 4, one()).expect("layout");
+        assert_eq!(layout.canvas_width, 4);
+        assert_eq!(layout.canvas_height, 4);
+        assert_eq!(layout.content_width, 4);
+        assert_eq!(layout.content_height, 4);
+        assert_eq!(layout.offset_x, 0);
+        assert_eq!(layout.offset_y, 0);
+    }
+
+    #[test]
+    fn canvas_layout_letterboxes_a_wide_source() {
+        let layout = canvas_layout(4, 2, 0, one(), 4, 4, one()).expect("layout");
+        assert_eq!(layout.content_width, 4);
+        assert_eq!(layout.content_height, 2);
+        assert_eq!(layout.offset_x, 0);
+        assert_eq!(layout.offset_y, 1);
+    }
+
+    #[test]
+    fn canvas_layout_pillarboxes_a_tall_source() {
+        let layout = canvas_layout(2, 4, 0, one(), 4, 4, one()).expect("layout");
+        assert_eq!(layout.content_width, 2);
+        assert_eq!(layout.content_height, 4);
+        assert_eq!(layout.offset_x, 1);
+        assert_eq!(layout.offset_y, 0);
+    }
+
+    #[test]
+    fn canvas_layout_applies_non_square_source_pixel_aspect() {
+        // A 4x4 raster with 2:1 pixels has an 8x4 display extent and fills an
+        // 8x4 square-pixel canvas without any letterbox.
+        let layout = canvas_layout(4, 4, 0, Rational::new(2, 1), 8, 4, one()).expect("layout");
+        assert_eq!((layout.canvas_width, layout.canvas_height), (8, 4));
+        assert_eq!((layout.content_width, layout.content_height), (8, 4));
+        assert_eq!((layout.offset_x, layout.offset_y), (0, 0));
+    }
+
+    #[test]
+    fn canvas_layout_moves_source_par_to_height_after_quarter_turn() {
+        // Rotation 90/270 is already applied when the frame reaches the
+        // composition, so the raster is the swapped 2x4 and the horizontal
+        // pixel aspect becomes a display-height factor: 2 x (4 * 2) = 2 x 8.
+        let layout = canvas_layout(2, 4, 90, Rational::new(2, 1), 2, 8, one()).expect("layout");
+        assert_eq!(layout.content_width, 2);
+        assert_eq!(layout.content_height, 8);
+        assert_eq!((layout.offset_x, layout.offset_y), (0, 0));
+    }
+
+    #[test]
+    fn canvas_layout_applies_non_square_canvas_pixel_aspect() {
+        let layout = canvas_layout(4, 4, 0, one(), 4, 4, Rational::new(2, 1)).expect("layout");
+        assert_eq!((layout.canvas_width, layout.canvas_height), (8, 4));
+        assert_eq!((layout.content_width, layout.content_height), (4, 4));
+        assert_eq!((layout.offset_x, layout.offset_y), (2, 0));
+    }
+
+    #[test]
+    fn canvas_layout_rejects_degenerate_geometry() {
+        assert!(matches!(
+            canvas_layout(4, 4, 0, one(), 0, 4, one()),
+            Err(DecodeError::ImageConversionFailed { .. })
+        ));
+        assert!(matches!(
+            canvas_layout(4, 4, 0, Rational::new(-1, 1), 4, 4, one()),
+            Err(DecodeError::ImageConversionFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn canvas_layout_handles_every_rotation_orientation() {
+        // Post-rotation raster for an original 4x2 source is 4x2 at 0/180 and
+        // 2x4 at 90/270; a square-par source keeps its display extent.
+        let at_0 = canvas_layout(4, 2, 0, one(), 8, 8, one()).expect("0");
+        let at_180 = canvas_layout(4, 2, 180, one(), 8, 8, one()).expect("180");
+        let at_90 = canvas_layout(2, 4, 90, one(), 8, 8, one()).expect("90");
+        let at_270 = canvas_layout(2, 4, 270, one(), 8, 8, one()).expect("270");
+        assert_eq!((at_0.content_width, at_0.content_height), (8, 4));
+        assert_eq!((at_180.content_width, at_180.content_height), (8, 4));
+        assert_eq!((at_0.offset_x, at_0.offset_y), (0, 2));
+        assert_eq!((at_180.offset_x, at_180.offset_y), (0, 2));
+        assert_eq!((at_90.content_width, at_90.content_height), (4, 8));
+        assert_eq!((at_270.content_width, at_270.content_height), (4, 8));
+        assert_eq!((at_90.offset_x, at_90.offset_y), (2, 0));
+        assert_eq!((at_270.offset_x, at_270.offset_y), (2, 0));
+    }
+
+    fn never_cancel() -> bool {
+        false
+    }
+
+    #[test]
+    fn compose_canvas_frame_centers_content_on_black() {
+        let frame = rgb_frame(4, 2, 0);
+        let out = compose_canvas_frame(frame, 0, one(), 4, 4, one(), &never_cancel)
+            .expect("compose");
+        assert_eq!((out.width, out.height, out.line_size), (4, 4, 12));
+        // The 4x2 source fills a 4x2 content box at (0, 1); rows 0 and 3 are black.
+        assert_eq!(pixel(&out, 0, 0), 0);
+        assert_eq!(pixel(&out, 3, 3), 0);
+        assert_eq!(pixel(&out, 0, 1), 0);
+        assert_eq!(pixel(&out, 3, 1), 3);
+        assert_eq!(pixel(&out, 3, 2), 7);
+    }
+
+    #[test]
+    fn compose_canvas_frame_is_a_no_op_when_geometry_matches() {
+        let frame = rgb_frame(4, 4, 0);
+        let out = compose_canvas_frame(frame, 0, one(), 4, 4, one(), &never_cancel)
+            .expect("compose");
+        assert_eq!((out.width, out.height, out.line_size), (4, 4, 12));
+        assert_eq!(pixel(&out, 0, 0), 0);
+        assert_eq!(pixel(&out, 3, 3), 15);
+    }
+
+    #[test]
+    fn canvas_layout_rejects_unrepresentable_geometry_without_panicking() {
+        // A huge canvas display extent overflows the checked i64 rational.
+        assert!(canvas_layout(
+            4,
+            4,
+            0,
+            one(),
+            i64::MAX,
+            4,
+            Rational::new(i64::MAX, 1),
+        )
+        .is_err());
+        // A huge source pixel aspect overflows the source display extent.
+        assert!(canvas_layout(
+            4,
+            4,
+            0,
+            Rational::new(i64::MAX, 1),
+            4,
+            4,
+            Rational::new(i64::MAX, 1),
+        )
+        .is_err());
+        // A non-positive canvas dimension is rejected, not coerced.
+        assert!(canvas_layout(4, 4, 0, one(), 0, 4, one()).is_err());
+    }
+
+    #[test]
+    fn canvas_layout_rejects_dimensions_above_the_renderer_limit() {
+        assert!(matches!(
+            canvas_layout(4, 4, 0, one(), MAX_CANVAS_DIMENSION as i64 + 1, 4, one()),
+            Err(DecodeError::ImageConversionFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn canvas_layout_rejects_frames_above_the_frame_budget() {
+        // 16384x16384 RGB24 is far above the 96 MiB per-frame budget; the check
+        // happens before any allocation.
+        assert!(matches!(
+            canvas_layout(
+                4,
+                4,
+                0,
+                one(),
+                MAX_CANVAS_DIMENSION as i64,
+                MAX_CANVAS_DIMENSION as i64,
+                one(),
+            ),
+            Err(DecodeError::ImageConversionFailed { .. })
+        ));
+    }
+
+    fn bytes(width: u32, height: u32) -> usize {
+        raster_bytes(width, height).expect("raster bytes")
+    }
+
+    #[test]
+    fn canvas_composition_budget_counts_the_live_input_payload() {
+        // 4096x4096 input beside a 4608x4608 content/output: the per-frame cap
+        // and the old tight+content+output sum both pass, but the input payload
+        // must still be counted while its tight copy exists.
+        let input = bytes(4_096, 4_096);
+        let tight = bytes(4_096, 4_096);
+        let content = bytes(4_608, 4_608);
+        let output = bytes(4_608, 4_608);
+        assert!(output <= MAX_CANVAS_FRAME_BYTES);
+        assert!(tight + content + output <= MAX_CANVAS_WORKING_BYTES);
+        // The leak the old check missed: input alive through the whole pipeline.
+        assert!(input + tight + content + output > MAX_CANVAS_WORKING_BYTES);
+
+        // A padded input is copied and then explicitly released before the
+        // rotated/scaled work, so the modeled peak is the output stage.
+        let budget = canvas_composition_budget(input, tight, content, output, false, true)
+            .expect("optimized peak stays within budget");
+        assert_eq!(budget.input_and_tight, input + tight);
+        assert_eq!(budget.tight_and_content, tight + content);
+        assert_eq!(budget.content_and_output, content + output);
+        assert_eq!(budget.peak_bytes, content + output);
+        assert!(budget.peak_bytes < input + tight + content + output);
+        assert!(budget.peak_bytes <= MAX_CANVAS_WORKING_BYTES);
+
+        // A stride-tight input is moved, so the first stage does not double it.
+        let reused = canvas_composition_budget(tight, tight, content, output, true, true)
+            .expect("reused input stays within budget");
+        assert_eq!(reused.input_and_tight, tight);
+        assert_eq!(reused.peak_bytes, content + output);
+    }
+
+    #[test]
+    fn canvas_composition_budget_rejects_peaks_above_the_working_budget() {
+        let tight = bytes(9_000, 4_000);
+        let content = bytes(8_000, 4_000);
+        let output = bytes(8_000, 4_000);
+        assert!(output <= MAX_CANVAS_FRAME_BYTES);
+        // Copying the padded input already exceeds the budget.
+        assert!(canvas_composition_budget(
+            tight + 4_000,
+            tight,
+            content,
+            output,
+            false,
+            true,
+        )
+        .is_err());
+        // Even a reused stride-tight input cannot hold tight + content.
+        assert!(canvas_composition_budget(tight, tight, content, output, true, true).is_err());
+    }
+
+    #[test]
+    fn display_transform_budget_counts_the_padded_input_and_output() {
+        let tight = bytes(8_000, 4_000);
+        // Padded input plus its tight copy exceeds the budget.
+        assert!(display_transform_budget(tight + 10_000_000, tight, false, true).is_err());
+        // A stride-tight reused input only ever holds tight + output, which the
+        // model reports exactly.
+        let budget = display_transform_budget(tight, tight, true, true)
+            .expect("reused input transform stays within budget");
+        assert_eq!(budget.input_and_tight, tight);
+        assert_eq!(budget.tight_and_output, tight + tight);
+        assert_eq!(budget.peak_bytes, tight + tight);
+        // A mirror-only transform never allocates the rotated output.
+        let mirror = display_transform_budget(tight, tight, true, false)
+            .expect("mirror-only transform stays within budget");
+        assert_eq!(mirror.tight_and_output, tight);
+        assert_eq!(mirror.peak_bytes, tight);
+    }
+
+    #[test]
+    fn canvas_layout_reports_bounded_byte_fields_for_a_normal_canvas() {
+        let layout = canvas_layout(4, 4, 0, one(), 8, 8, one()).expect("layout");
+        assert_eq!(layout.output_bytes, 8 * 8 * 3);
+        assert_eq!(layout.content_bytes, layout.content_width as usize * layout.content_height as usize * 3);
+        assert_eq!(layout.tight_bytes, 4 * 4 * 3);
+    }
+
+    #[test]
+    fn finalize_frame_honours_cooperative_cancellation() {
+        use std::cell::Cell;
+
+        assert!(matches!(
+            finalize_frame(rgb_frame(4, 4, 0), true, 0, &|| true),
+            Err(DecodeError::Cancelled)
+        ));
+        let calls = Cell::new(0u32);
+        let cancel = || {
+            let next = calls.get() + 1;
+            calls.set(next);
+            next >= 2
+        };
+        assert!(matches!(
+            finalize_frame(rgb_frame(64, 64, 0), false, 90, &cancel),
+            Err(DecodeError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn compose_canvas_frame_honours_cooperative_cancellation() {
+        use std::cell::Cell;
+
+        // A pre-cancelled composition never allocates a canvas frame.
+        assert!(matches!(
+            compose_canvas_frame(rgb_frame(4, 2, 0), 0, one(), 8, 8, one(), &|| true),
+            Err(DecodeError::Cancelled)
+        ));
+
+        // Cancellation during the pixel loops stops before the frame is built.
+        let calls = Cell::new(0u32);
+        let cancel = || {
+            let next = calls.get() + 1;
+            calls.set(next);
+            next >= 2
+        };
+        assert!(matches!(
+            compose_canvas_frame(rgb_frame(4, 2, 0), 0, one(), 8, 8, one(), &cancel),
+            Err(DecodeError::Cancelled)
         ));
     }
 }

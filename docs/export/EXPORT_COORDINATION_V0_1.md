@@ -222,7 +222,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 
 | Product锚点/场景 | 当前已由代码、测试或上述既有人工证据证明的子集 | 仍未完成，不得扩写为通过 |
 | --- | --- | --- |
-| `EDL-REQ-001`–`007`、`016`–`024`、`109`–`115`、`146`；`EDL-SC-001`–`018`、`041`相关部分 | 当前Project v0.4只有一个Sequence/Timeline；Start冻结Project语义、edit rate、精确Canvas、当前有限节目partition、媒体binding/revision requests、profile/provider与target；后续编辑/Save/切标签不改active/retry request | `EDL-REQ-109/114`要求的完整mix/effects/titles/captions/color与Program Semantic Evaluation尚未实现；当前Preview也没有Canvas视觉一致性 |
+| `EDL-REQ-001`–`007`、`016`–`024`、`109`–`115`、`146`；`EDL-SC-001`–`018`、`041`相关部分 | 当前Project v0.4只有一个Sequence/Timeline；Start冻结Project语义、edit rate、精确Canvas、当前有限节目partition、媒体binding/revision requests、profile/provider与target；后续编辑/Save/切标签不改active/retry request；Preview已按同一Program Canvas执行单视频fit/center/black构图，anamorphic source PAR（`1/16`–`16`）在Preview与Export一致归一化为square输出 | `EDL-REQ-109/114`要求的完整mix/effects/titles/captions/color与Program Semantic Evaluation尚未实现；非1:1 Program Canvas PAR（Export plan层拒绝）与完整多视频Canvas一致性仍未覆盖 |
 | `EDL-REQ-009`–`015`、`034`–`047`；`EDL-SC-005`–`018`相关部分 | 结构化job状态/progress、全应用一个active lease、其他标签可编辑、Panel隐藏不停止、Cancel等待terminal、verified+atomic publication、exact receipt Open Output、origin Close/aggregate Exit均有实现 | 完整Product preflight、媒体恢复面、任务中心与所有错误/恢复场景未完成；不能由单任务闭环推断整组场景通过 |
 | `EDL-REQ-025`–`033`；`EDL-SC-006`–`010`相关部分 | exact `.mp4`目标、existing-target确认、no-clobber竞态失败、replace/no-clobber原子publication已实现 | 覆盖确认后的外部目标变化没有使授权stale，`EDL-REQ-028`未完整满足；完整空间/路径/媒体/capability Product preflight UI也未完成 |
 | `EDL-REQ-048`–`060`；`EDL-SC-016`–`018` | error/cancelled可用同一冻结request生成新job identity重试；当前工程可通过新Start形成新冻结任务；Open Output与Retry分离 | 产品尚未完整表达“重试原任务”“按当前工程新建”“旧版本新目标”三动作，旧版本新目标没有完整入口/确认/报告 |
@@ -237,7 +237,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - coordinator 不强杀第三方调用；若 PyAV/FFmpeg 长期不返回，close 也必须等待，subprocess 强取消需后续 ADR；
 - ExportPlan 不冻结媒体 bytes，轻量 revision observation 仍有 v0.11.2 已记录的原地改写漏检风险；
 - 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批按ADR-0002仍是正式分发硬门禁；
-- 当前Preview尚未按Program Canvas执行视觉构图，不能声称Preview/Export Canvas parity；该真实差距不绑定旧v0.12.3排期；
+- Preview已按同一Program Canvas执行单视频fit/center/black构图（见[`AV_PREVIEW_COORDINATION_V0_1.md`](../app/AV_PREVIEW_COORDINATION_V0_1.md) §27）；anamorphic source PAR（`1/16`–`16`）在Preview与Export同时验证（正确display轴、等比适配、居中、square输出SAR），非1:1 Program Canvas PAR与多视频/Transition/Effect parity仍不在当前范围内；
 - 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、overwrite stale protection、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out以及真实 media performance 观察均保持未完成；不存在另行待执行的固定 R 档或数值 campaign 门；
 - 既有Export job/backend证据仍有效，v0.4-only Media Admission reset已由当前代码实现并通过001D2完整自动门；2026-08-12用户通过正式`movix`使用新目标完成Export并通过Open Output人工验证，目标为`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`，文件大小438389 bytes；不得把该直接smoke子集扩写为完整Export / Delivery Product完成。001D4正式入口综合复验已通过，v0.4-only Media cutover已提交为`21c54e4`。
 

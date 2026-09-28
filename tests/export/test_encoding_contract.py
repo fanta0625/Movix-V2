@@ -250,7 +250,7 @@ def test_v2_assumes_only_unspecified_hd_bt709_limited_fields(
         ({"bit_depth": 10, "pixel_format": "yuv420p10le"}, "10-bit"),
         ({"chroma_subsampling": None, "pixel_format": "yuv422p"}, "4:2:2"),
         ({"chroma_subsampling": None, "pixel_format": "rgb24"}, "rgb"),
-        ({"sample_aspect_ratio_numerator": 4}, "non-square"),
+        ({"sample_aspect_ratio_numerator": 17}, "anamorphic-out-of-range"),
         (
             {
                 "width": 640,
@@ -294,3 +294,50 @@ def test_canonical_frame_and_audio_descriptors_reject_timestamp_gaps() -> None:
             expected_sample_count=4_802,
         )
     assert gap.value.code is ExportBackendErrorCode.TIMESTAMP_VIOLATION
+
+
+def test_source_pixel_aspect_accepts_bounded_anamorphic_and_normalizes_output() -> None:
+    spec = resolve_encoding_spec(
+        _plan(),
+        STANDARD_H264_SDR_V1,
+        LIBX264_REFERENCE_V1,
+    )
+    decision = validate_source_color(
+        replace(
+            _bt709_observation(),
+            sample_aspect_ratio_numerator=2,
+            sample_aspect_ratio_denominator=1,
+        ),
+        spec,
+    )
+    assert not decision.assumed_bt709_limited
+
+    # A missing source pixel aspect is the explicit square-pixel normalization.
+    decision = validate_source_color(
+        replace(
+            _bt709_observation(),
+            sample_aspect_ratio_numerator=None,
+            sample_aspect_ratio_denominator=None,
+        ),
+        spec,
+    )
+    assert not decision.assumed_bt709_limited
+
+
+def test_source_pixel_aspect_rejects_out_of_range_anamorphic() -> None:
+    spec = resolve_encoding_spec(
+        _plan(),
+        STANDARD_H264_SDR_V1,
+        LIBX264_REFERENCE_V1,
+    )
+    for numerator, denominator in ((17, 1), (1, 17)):
+        with pytest.raises(ExportBackendError) as exc_info:
+            validate_source_color(
+                replace(
+                    _bt709_observation(),
+                    sample_aspect_ratio_numerator=numerator,
+                    sample_aspect_ratio_denominator=denominator,
+                ),
+                spec,
+            )
+        assert exc_info.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED

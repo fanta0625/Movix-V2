@@ -45,6 +45,7 @@ from movix.app.media_observation_planning import (
 )
 from movix.core import EntityId, Project, Time
 from movix.media import (
+    AssetObservedMedia,
     MediaObservationBatchDelivery,
     MediaObservationBatchSubscription,
     MediaObservationFailureReason,
@@ -1166,10 +1167,21 @@ class _WorkspacePreviewRuntime(QObject):
             member.request.asset_id: member.revision
             for member in delivery_members
         }
+        source_pixel_aspect_ratios = _source_pixel_aspect_ratios(
+            delivery_members
+        )
         if self._coordinator is not None and self._controller is not None:
-            self._refresh_stack(preflight.program, source_revisions)
+            self._refresh_stack(
+                preflight.program,
+                source_revisions,
+                source_pixel_aspect_ratios,
+            )
         else:
-            self._start_stack(preflight.program, source_revisions)
+            self._start_stack(
+                preflight.program,
+                source_revisions,
+                source_pixel_aspect_ratios,
+            )
         self._finish_admission(admission)
 
     def _is_current_admission(self, admission: _PreviewAdmission) -> bool:
@@ -1240,9 +1252,14 @@ class _WorkspacePreviewRuntime(QObject):
         self,
         program: object,
         source_revisions: Mapping[str, int],
+        source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction],
     ) -> None:
         if self._coordinator is None or self._controller is None:
-            self._start_stack(program, source_revisions)
+            self._start_stack(
+                program,
+                source_revisions,
+                source_pixel_aspect_ratios,
+            )
             return
 
         target_position = (
@@ -1259,6 +1276,7 @@ class _WorkspacePreviewRuntime(QObject):
                 False if not self._is_foreground else None
             ),
             source_revisions=source_revisions,
+            source_pixel_aspect_ratios=source_pixel_aspect_ratios,
         )
         self._controller.display_state(state)
 
@@ -1337,6 +1355,7 @@ class _WorkspacePreviewRuntime(QObject):
         self,
         program: object,
         source_revisions: Mapping[str, int],
+        source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction],
     ) -> None:
         video_decoder = PyAVVideoDecoderAdapter(self._owner)
         audio_decoder = None
@@ -1361,6 +1380,7 @@ class _WorkspacePreviewRuntime(QObject):
             video_decoder=video_decoder,
             initial_position=target_position,
             source_revisions=source_revisions,
+            source_pixel_aspect_ratios=source_pixel_aspect_ratios,
         )
         coordinator._set_playback_failure_observer(
             self._observe_preview_playback_failure
@@ -1584,6 +1604,30 @@ def _failure_reason_code(failure: object) -> str | None:
     reason = getattr(failure, "reason", None)
     value = getattr(reason, "value", None)
     return value if type(value) is str else None
+
+
+def _source_pixel_aspect_ratios(
+    delivery_members: object,
+) -> dict[tuple[str, int], Fraction]:
+    """Collect admitted video pixel aspect ratios keyed by bound stream.
+
+    The value is a pure preview-runtime mapping: the native executor structurally
+    rejects a video demand whose bound stream has no admitted geometry instead of
+    guessing square pixels.  The mapping never enters the Project or history.
+    """
+
+    ratios: dict[tuple[str, int], Fraction] = {}
+    for member in delivery_members:
+        result = getattr(member, "result", None)
+        if not isinstance(result, AssetObservedMedia):
+            continue
+        asset_id = result.asset_id
+        for stream in result.revision_signature.physical_streams:
+            ratio = stream.pixel_aspect_ratio
+            if ratio is None:
+                continue
+            ratios[(asset_id, stream.container_stream_index)] = Fraction(ratio)
+    return ratios
 
 
 def _safe_preview_admission_error(

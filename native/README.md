@@ -7,23 +7,39 @@ consumed by the formal Workspace Program Preview through the
 audio bridge.
 
 The video executor (`native/movix_native/src/executor.rs`) owns the video
-execution: source-session reuse with an explicit budget (`MAX_SESSIONS = 1`),
-the latest-wins authoritative task, the bounded single-slot same-source
+execution: source-session reuse with an explicit budget (`MAX_SESSIONS = 2`),
+the latest-wins authoritative task, the bounded same-source/cross-source
 speculative cache with exact-demand promotion, cancellation, and bounded
 deliveries.  It also owns the final CPU Program frame: each decoded RGB24 frame
 is passed through the Core `VideoDisplayTransform` (horizontal mirror first,
-then clockwise rotation) before it is cached or delivered, so the returned
-payload is already the display-oriented Program picture and the Qt bridge only
-converts it to a `QImage`.  The underlying session owns strict stream binding,
+then clockwise rotation) and then composed onto the Core `ProgramCanvasIntent`
+(uniform fit, centered, black background, exact source and canvas pixel aspect)
+before it is cached or delivered, so the returned payload is already the
+canvas-oriented Program picture at the canvas display raster and the Qt bridge
+only converts it to a `QImage`.  Every canvas dimension conversion and byte
+budget is checked before allocation: an unrepresentable or oversized canvas
+returns the existing typed `media_image_conversion_failed` instead of a
+truncated value or an unbounded allocation, and the composition pixel loops
+poll the same supersede/close predicate as the decode so a large canvas cannot
+monopolise the worker.  The working-set model follows the real ownership: each
+`finalize_frame`/`compose_canvas_frame` stage counts the still-live input
+payload (including stride padding), the tight copy, the resampled content and
+the canvas output, and asserts the checked stage peak against
+`MAX_CANVAS_WORKING_BYTES` before the next allocation.  A stride-tight input is
+moved into the tight buffer and consumed buffers are dropped explicitly, so the
+peak is not a naive sum; this per-operation peak is separate from the decoder's
+own buffers and from the `MAX_SPECULATIVE_*` retained-frame/cache budget.  The
+underlying session owns strict stream
+binding,
 exact PTS frame selection, bounded sequential cursor/lookahead, seek/flush,
 cooperative cancellation, and RGB24 conversion.  Neither layer reads
 Track/Clip/Transition semantics, chooses contributions or source mapping, owns
 UI demand acceptance, or modifies the Project, history, dirty, revision, or
 selection.  The canonical conform/frame-selection rule stays in `movix.program`;
-Rust only decodes the exact sample time it is given.  Canvas fitting, multiple
-visual contributions, and color conversion remain outside this boundary, so the
-RGB24 frame shape is a first-milestone CPU path rather than a long-term engine
-contract.
+Rust only decodes the exact sample time it is given.  Multiple visual
+contributions, transitions/effects and color conversion remain outside this
+boundary, so the RGB24 frame shape is a first-milestone CPU path rather than a
+long-term engine contract.
 
 The audio executor (`native/movix_native/src/audio_executor.rs`) owns the
 Preview audio work management: the bounded work queue, the latest-wins

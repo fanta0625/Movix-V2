@@ -444,3 +444,29 @@ def test_window_video_sample_preserves_pure_contribution_values() -> None:
     assert video.timeline_range.duration == Time.seconds(2)
     assert video.source_range.start == Time.zero()
     assert video.source_range.duration == Time.seconds(2)
+
+
+def test_window_carries_the_exact_program_canvas_intent() -> None:
+    project = make_project()
+    add_asset(project, asset_id="av", video_id="v", audio_id="a")
+    add_track(project, "v1", TrackKind.MEDIA)
+    insert_video(
+        project,
+        track_id="v1",
+        asset_id="av",
+        stream_id="v",
+        clip_id="clip-v",
+        at=Time.zero(),
+        duration=Time.seconds(2),
+    )
+    program = _program(project)
+    window = compile_program_execution_window(program)
+    header = program.semantics.header
+    assert window.canvas_intent is header.canvas_intent
+    assert window.canvas_intent.canvas == header.canvas_intent.canvas
+    # The empty Program branch carries the same canvas intent without a range.
+    empty = make_project()
+    empty_program = _program(empty)
+    empty_window = compile_program_execution_window(empty_program)
+    assert empty_window.range is None
+    assert empty_window.canvas_intent is empty_program.semantics.header.canvas_intent

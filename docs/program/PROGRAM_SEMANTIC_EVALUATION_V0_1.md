@@ -617,7 +617,7 @@ canvas display extent = (CW * CP, CH)
 uniform scale = min((CW * CP) / SW, CH / SH)
 ```
 
-结果在Canvas display coordinates中居中；未覆盖区域使用black background。计算保持精确有理数到renderer取样边界，不crop、不分别缩放X/Y。具体pixel filter属于renderer能力，不改变上述构图。
+结果在Canvas display coordinates中居中；未覆盖区域使用black background。计算保持精确有理数到renderer取样边界，不crop、不分别缩放X/Y。具体pixel filter属于renderer能力，不改变上述构图。`source_pixel_aspect_ratio`的支持范围由consumer声明：Preview执行器接受任何正有理数source PAR；Export接受`1/16`–`16`的source PAR并在fit后把输出归一化为square SAR。非方形Canvas PAR（`canvas.pixel_aspect_ratio != 1`）由Preview支持，但当前Export profile在plan层以`export_preset_unsupported`拒绝，不得写成两侧全部支持。
 
 ### 11.3 black语义不得混淆
 
@@ -1574,7 +1574,7 @@ runner必须继续逐值比较tuple顺序、exact rational、dependency、capabi
 
 - `movix.program` 仍是 Project/Timeline、视频可见性、独立有序音频贡献、source mapping、层序与精确时间的唯一解释者。它在现有 `ProgramEvaluationSuccess`（FULL semantics）之上编译一个半开、有界的不可变执行窗口；窗口不是第二 Program 模型，也不重新解释 Track/Clip。
 - `movix.program.execution_window` 只依赖 `movix.core`、`movix.program.models` 与标准库；不依赖 `movix.media`/`movix.preflight`/`movix.app`/`movix.ui`/Qt/PyAV。它不执行媒体 I/O、不拥有 scheduler/decoder/transport，也不修改 Project/history/dirty/revision/selection。
-- 窗口是运行时数据：不进入 Project JSON、Save/Reopen 或任何持久字段。调用方提供纯值 `asset_id → media observation revision` 映射；窗口只记录，不观察媒体。
+- 窗口是运行时数据：不进入 Project JSON、Save/Reopen 或任何持久字段。调用方提供纯值 `asset_id → media observation revision` 映射；窗口只记录，不观察媒体。窗口同时携带 Program 语义已冻结的 `canvas_intent`；每个视频贡献的 source pixel aspect 仍是 admission/preflight 取得的资源事实，由调用方按绑定的 container stream 作为纯值映射提供给 Preview 需求，缺失时执行器结构化拒绝而非猜方形像素。
 
 ### 28.2 公共形状
 
@@ -1587,7 +1587,7 @@ def compile_program_execution_window(
 ) -> ProgramExecutionWindow: ...
 ```
 
-- `ProgramExecutionWindow` 携带 `correlation`（Program/project identity 与 `project_revision`）、`range: TimeRange | None`、`edit_rate`、`duration`、有序 `video: tuple[ProgramExecutionWindowVideo, ...]`、`audio: tuple[ProgramExecutionWindowAudioSegment, ...]` 与 `has_audio_after_range: bool`。
+- `ProgramExecutionWindow` 携带 `correlation`（Program/project identity 与 `project_revision`）、`range: TimeRange | None`、`edit_rate`、`duration`、来自 `ProgramHeader` 的 `canvas_intent: ProgramCanvasIntent`、有序 `video: tuple[ProgramExecutionWindowVideo, ...]`、`audio: tuple[ProgramExecutionWindowAudioSegment, ...]` 与 `has_audio_after_range: bool`。
 - `ProgramExecutionWindowVideo` 记录 `(track_id, clip_id, element_id)`、`ProgramSourceKey`、窗口裁剪后的 `timeline_range`/`source_range`、`conform`、`frame_rate`、`declared_duration`、`display_transform`、严格 `binding`、`media_target` 与 `media_revision: int | None`。
 - `ProgramExecutionWindowAudioSegment` 记录一个连续 Program-time 子区间与其按 Program 规范顺序排列的 `ProgramExecutionWindowAudio`；每项记录 `(track_id, clip_id, element_id)`、`ProgramSourceKey`、覆盖整段的 `source_range`、`binding`、`media_target`、`media_revision`、`presentation_offset` 与 `sample_rate`。
 - `ProgramExecutionWindowVideoSample` 由 `video_sample_at(at)` 返回，记录 `program_time`、`source_time`、`sample_time` 与 `source_frame`。音频的 source time 由窗口 `source_range` 与段 `timeline_range` 的仿射差一次性得到，消费方只做平移，不重新选择贡献。
@@ -1605,7 +1605,7 @@ def compile_program_execution_window(
 
 ### 28.4 消费者义务
 
-- Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。视频需求携带窗口贡献的 `display_transform`，由 `movix._native.NativeVideoExecutor` 在结果入槽/交付前应用（先水平镜像、再顺时针旋转），产出可选 0..1 视频贡献的最终显示帧；Qt 边界只做 `QImage` 格式桥接，不再重做 display transform。Preview 音频的 work 队列/latest-wins/取消/结果接受由 `movix._native.NativeAudioExecutor` 直接消费窗口的有序 0..N 音频贡献（`NativeAudioDemand`/`NativeAudioContribution`）；共享 `movix.media.decode_and_mix_audio` 编排入口由 Qt 线程桥接为该 executor 选中的 work item 调用，decode/resample/mix 算术由 Rust `movix._native.NativeAudioMixer` 执行，Export 离线调度不受影响。
+- Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。视频需求携带窗口贡献的 `display_transform` 与窗口 `canvas_intent`，以及绑定 stream 的已接受 source pixel aspect；`movix._native.NativeVideoExecutor` 在结果入槽/交付前先应用 Core display transform（先水平镜像、再顺时针旋转），再按 §11 精确有理数公式做 canvas fit/center/black（含 90/270° 的 display extent 交换与非方形 source/canvas PAR，只在取样边界舍入），产出可选 0..1 视频贡献的最终 canvas 显示帧；Qt 边界只做 `QImage` 格式桥接与呈现区适配，不再重做 display transform 或第二次节目 fit。Export backend 消费同一 §11 语义，先按显示轴把 source PAR 计入等比 fit，再 `setsar=1` 归一到已接受的 square-pixel `OutputColorContract`。Preview 音频的 work 队列/latest-wins/取消/结果接受由 `movix._native.NativeAudioExecutor` 直接消费窗口的有序 0..N 音频贡献（`NativeAudioDemand`/`NativeAudioContribution`）；共享 `movix.media.decode_and_mix_audio` 编排入口由 Qt 线程桥接为该 executor 选中的 work item 调用，decode/resample/mix 算术由 Rust `movix._native.NativeAudioMixer` 执行，Export 离线调度不受影响。
 - 正式 Workspace admission 仍提供同一批已接受的 per-asset media observation revision；`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead、跨源切点预热与音频 high-watermark 填充。切点预热仅取窗口内与当前视频贡献**直接相邻**（`next.timeline_range.start == current.timeline_range.end`）的下一贡献在其起点的精确样本（`resolve_video_cut_prewarm`），V1→gap→V2、无下一视频/EOS、缺 binding 或 revision、窗口尚未覆盖切点均返回 `None`，不得猜测、跨 gap 预热或填上一贡献的帧。窗口在左边界 `playhead - frame` 与右需求 `playhead + reserve`（`reserve = max(high_watermark, edit-frame duration)`）都落在窗口内时逐帧复用；音频 cursor 只影响右需求的包含判断，预填终点始终由 `playhead` 导出。每次续窗的 `range` 以 `playhead - frame` 为起点、以有界 horizon 为终点，因此编译频率是每 horizon 量级。音视频交错查询在窗口覆盖全部实际需求时不触发重编译，不会前后振荡。seek/scrub/retry/refresh 使 generation 失效并丢弃旧窗口，不得复用。
 - 视频 hard cut 不重选、不静音、不重启独立音频 clock；失败的实际音频贡献不得降级为零贡献 silence。
 
