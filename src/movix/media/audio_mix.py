@@ -1,10 +1,14 @@
 """Shared exact-Audio-Stream mixing for Program Preview and Export.
 
-This module owns the single program-audio mixing algorithm. It consumes the
-ordered, already-decided audio contributions produced by ``movix.program`` and
-never inspects the Project, Timeline or media controls. Program
-keeps contribution selection, ordering and source mapping; this owner only
-executes the resulting contributions on one exact output sample grid.
+This module owns the shared program-audio mixing *public API and orchestration*.
+Its decode/resample/mix **execution** is the single Rust DSP owner
+(``movix._native.NativeAudioMixer`` in ``native/movix_native/src/audio.rs``);
+this module keeps the pure value DTOs and the thin adapters that map one
+``AudioMixRequest`` onto that owner. It consumes the ordered, already-decided
+audio contributions produced by ``movix.program`` and never inspects the
+Project, Timeline or media controls. Program keeps contribution selection,
+ordering and source mapping; the shared DSP only executes the resulting
+contributions on one exact output sample grid.
 
 Mixing policy:
 
@@ -23,13 +27,13 @@ Mixing policy:
 
 from __future__ import annotations
 
-from array import array
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from movix.core import ContainerStreamBinding, StreamKind, Time, TimeRange
 
+from ._native import load_native_module
 from .audio_time import (
     AudioOutputSpec,
     AudioSampleFormat,
@@ -45,13 +49,6 @@ from .playback_audio import (
 )
 
 _NORMALIZED_SAMPLE_BYTES = 4
-_INT16_MIN = -32_768
-_INT16_MAX = 32_767
-_INT32_MIN = -2_147_483_648
-_INT32_MAX = 2_147_483_647
-_UINT8_SILENCE = 128
-_UINT8_MIN = 0
-_UINT8_MAX = 255
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,9 +198,9 @@ def mix_pcm_payloads(
 
     Every payload must be interleaved ``float32`` normalized PCM covering exactly
     ``frame_count`` frames at ``output_spec.sample_rate`` and
-    ``output_spec.channel_count``. The sum is accumulated in ``float64`` so a
-    contribution's headroom is preserved until the single final conversion; an
-    empty tuple produces canonical silence.
+    ``output_spec.channel_count``. The single shared Rust kernel accumulates in
+    ``float64`` so a contribution's headroom is preserved until the final
+    conversion; an empty tuple produces canonical silence.
     """
     if (
         isinstance(frame_count, bool)
@@ -227,15 +224,27 @@ def mix_pcm_payloads(
                     "actual_bytes": len(payload),
                 },
             )
-    return _mix_to_output(frozen, output_spec=output_spec, frame_count=frame_count)
+    return load_native_module().NativeAudioMixer().mix_pcm_payloads(
+        list(frozen),
+        frame_count,
+        output_spec.sample_rate,
+        output_spec.channel_count,
+        output_spec.sample_format.value,
+    )
 
 
 def decode_and_mix_audio(
     request: AudioMixRequest,
     *,
     cancelled: Callable[[], bool] | None = None,
+    mixer: object | None = None,
 ) -> MixedAudioChunk:
-    """Decode each ordered contribution and mix it onto the output grid."""
+    """Decode each ordered contribution and mix it onto the output grid.
+
+    ``mixer`` optionally supplies the caller-owned native DSP session owner so
+    consecutive chunks of the same sources reuse their open containers; when
+    omitted each contribution keeps the previous per-call open semantics.
+    """
     if not isinstance(request, AudioMixRequest):
         raise TypeError("request must be an AudioMixRequest")
     is_cancelled = cancelled or _never_cancelled
@@ -256,6 +265,7 @@ def decode_and_mix_audio(
         segment = decode_audio_with_pyav(
             _contribution_request(contribution, request, internal_spec),
             cancelled=is_cancelled,
+            mixer=mixer,
         )
         payloads.append(_segment_payload(segment, frame_count))
     mixed = mix_pcm_payloads(
@@ -316,69 +326,6 @@ def _segment_payload(segment: DecodedAudioSegment, frame_count: int) -> bytes:
             },
         )
     return b"".join(block.payload for block in segment.blocks)
-
-
-def _mix_to_output(
-    payloads: tuple[bytes, ...],
-    *,
-    output_spec: AudioOutputSpec,
-    frame_count: int,
-) -> bytes:
-    item_count = frame_count * output_spec.channel_count
-    totals = [0.0] * item_count
-    for payload in payloads:
-        samples = array("f")
-        samples.frombytes(payload)
-        for index, value in enumerate(samples):
-            totals[index] += value
-    if output_spec.sample_format is AudioSampleFormat.FLOAT32:
-        mixed = array("f")
-        for total in totals:
-            mixed.append(-1.0 if total < -1.0 else 1.0 if total > 1.0 else total)
-        return mixed.tobytes()
-    if output_spec.sample_format is AudioSampleFormat.INT16:
-        return _quantize_signed(totals, 32_768.0, _INT16_MIN, _INT16_MAX, "h")
-    if output_spec.sample_format is AudioSampleFormat.INT32:
-        return _quantize_signed(
-            totals, 2_147_483_648.0, _INT32_MIN, _INT32_MAX, "i"
-        )
-    return _quantize_uint8(totals)
-
-
-def _quantize_signed(
-    totals: list[float],
-    scale: float,
-    minimum: int,
-    maximum: int,
-    typecode: str,
-) -> bytes:
-    mixed = array(typecode)
-    for total in totals:
-        value = _round_half_away(total * scale)
-        if value < minimum:
-            value = minimum
-        elif value > maximum:
-            value = maximum
-        mixed.append(value)
-    return mixed.tobytes()
-
-
-def _quantize_uint8(totals: list[float]) -> bytes:
-    mixed = array("B")
-    for total in totals:
-        value = _round_half_away(total * _UINT8_SILENCE) + _UINT8_SILENCE
-        if value < _UINT8_MIN:
-            value = _UINT8_MIN
-        elif value > _UINT8_MAX:
-            value = _UINT8_MAX
-        mixed.append(value)
-    return mixed.tobytes()
-
-
-def _round_half_away(value: float) -> int:
-    if value >= 0:
-        return int(value + 0.5)
-    return int(value - 0.5)
 
 
 def _split_payload(

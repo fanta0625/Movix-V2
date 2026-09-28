@@ -5,19 +5,25 @@
 //! media boundary maps onto `movix.media.MediaError` and
 //! `movix.media.PreviewVideoDecodeCancelled`.
 
+mod audio;
 mod audio_executor;
 mod executor;
 mod ffmpeg_log;
 mod rational;
 mod session;
 
+use std::ffi::c_int;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ffmpeg::ffi;
+use ffmpeg_next as ffmpeg;
+use pyo3::exceptions::PyValueError;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-
+use audio::{AudioSpec, BlockingIo, SampleFormat};
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
 use executor::{Delivery, VideoDemand, VideoExecutor, WindowVideoContribution};
 use rational::Rational;
@@ -1143,6 +1149,307 @@ impl NativeAudioExecutor {
     }
 }
 
+/// One half-open PCM block produced by the shared audio DSP.
+#[pyclass(module = "movix._native", frozen)]
+struct NativePcmBlock {
+    output_start_frame: i64,
+    output_end_frame: i64,
+    payload: Vec<u8>,
+}
+
+impl From<audio::PcmBlock> for NativePcmBlock {
+    fn from(block: audio::PcmBlock) -> Self {
+        NativePcmBlock {
+            output_start_frame: block.output_start_frame,
+            output_end_frame: block.output_end_frame,
+            payload: block.payload,
+        }
+    }
+}
+
+#[pymethods]
+impl NativePcmBlock {
+    #[getter]
+    fn output_start_frame(&self) -> i64 {
+        self.output_start_frame
+    }
+
+    #[getter]
+    fn output_end_frame(&self) -> i64 {
+        self.output_end_frame
+    }
+
+    #[getter]
+    fn payload<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.payload)
+    }
+}
+
+/// One exact-Audio-Stream decode result from the shared Rust decoder.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeAudioSegmentResult {
+    output_start_frame: i64,
+    output_end_frame: i64,
+    phase_time_base_num: i64,
+    phase_time_base_den: i64,
+    first_rebased_input_time: Option<(i64, i64)>,
+    blocks: Vec<NativePcmBlock>,
+}
+
+impl From<audio::DecodedSegment> for NativeAudioSegmentResult {
+    fn from(segment: audio::DecodedSegment) -> Self {
+        NativeAudioSegmentResult {
+            output_start_frame: segment.output_start_frame,
+            output_end_frame: segment.output_end_frame,
+            phase_time_base_num: segment.phase_time_base.num,
+            phase_time_base_den: segment.phase_time_base.den,
+            first_rebased_input_time: segment
+                .first_rebased_input_time
+                .map(|value| (value.num, value.den)),
+            blocks: segment.blocks.into_iter().map(NativePcmBlock::from).collect(),
+        }
+    }
+}
+
+#[pymethods]
+impl NativeAudioSegmentResult {
+    #[getter]
+    fn output_start_frame(&self) -> i64 {
+        self.output_start_frame
+    }
+
+    #[getter]
+    fn output_end_frame(&self) -> i64 {
+        self.output_end_frame
+    }
+
+    #[getter]
+    fn phase_time_base_num(&self) -> i64 {
+        self.phase_time_base_num
+    }
+
+    #[getter]
+    fn phase_time_base_den(&self) -> i64 {
+        self.phase_time_base_den
+    }
+
+    #[getter]
+    fn first_rebased_input_time_num(&self) -> Option<i64> {
+        self.first_rebased_input_time.map(|value| value.0)
+    }
+
+    #[getter]
+    fn first_rebased_input_time_den(&self) -> Option<i64> {
+        self.first_rebased_input_time.map(|value| value.1)
+    }
+
+    #[getter]
+    fn blocks(&self) -> Vec<NativePcmBlock> {
+        self.blocks
+            .iter()
+            .map(|block| NativePcmBlock {
+                output_start_frame: block.output_start_frame,
+                output_end_frame: block.output_end_frame,
+                payload: block.payload.clone(),
+            })
+            .collect()
+    }
+}
+
+/// Blocking FFmpeg I/O that releases the Python GIL around each call.
+struct DetachedIo<'py> {
+    py: Python<'py>,
+}
+
+impl BlockingIo for DetachedIo<'_> {
+    fn read_frame(
+        &self,
+        context: *mut ffi::AVFormatContext,
+        packet: *mut ffi::AVPacket,
+    ) -> c_int {
+        let context = context as usize;
+        let packet = packet as usize;
+        self.py.detach(move || unsafe {
+            ffi::av_read_frame(context as *mut _, packet as *mut _)
+        })
+    }
+
+    fn seek_frame(
+        &self,
+        context: *mut ffi::AVFormatContext,
+        stream_index: c_int,
+        timestamp: i64,
+    ) -> c_int {
+        let context = context as usize;
+        self.py.detach(move || unsafe {
+            ffi::av_seek_frame(
+                context as *mut _,
+                stream_index,
+                timestamp,
+                AVSEEK_FLAG_BACKWARD,
+            )
+        })
+    }
+
+    fn detached<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R {
+        self.py.detach(f)
+    }
+}
+
+const AVSEEK_FLAG_BACKWARD: c_int = 1;
+
+fn to_audio_pyerr(error: audio::AudioError) -> PyErr {
+    if error.is_cancelled() {
+        return NativeDecodeCancelled::new_err(());
+    }
+    NativeMediaError::new_err((
+        error.code().to_string(),
+        error.message(),
+        error.container_stream_index(),
+    ))
+}
+
+fn audio_spec(
+    sample_rate: i64,
+    channel_count: i64,
+    sample_format: &str,
+) -> PyResult<AudioSpec> {
+    let sample_format = SampleFormat::from_code(sample_format).ok_or_else(|| {
+        PyValueError::new_err(format!("unknown audio sample format: {sample_format}"))
+    })?;
+    if sample_rate <= 0 || (channel_count != 1 && channel_count != 2) {
+        return Err(PyValueError::new_err("invalid audio output spec"));
+    }
+    Ok(AudioSpec {
+        sample_rate,
+        channel_count,
+        sample_format,
+    })
+}
+
+fn decode_request(
+    demand: &AudioDemand,
+    contribution: &WindowAudioContribution,
+    output: AudioSpec,
+) -> audio::DecodeRequest {
+    audio::DecodeRequest {
+        media_path: contribution.media_path.clone(),
+        timeline_start: demand.timeline_start,
+        timeline_duration: demand.timeline_duration,
+        source_start: contribution.source_start,
+        source_duration: contribution.source_duration,
+        physical_first_presentation_time: contribution.physical_first_presentation_time,
+        source_sample_rate: contribution.source_sample_rate,
+        binding_kind: contribution.binding_kind.clone(),
+        container_stream_index: contribution.container_stream_index,
+        format_stream_id: contribution.format_stream_id,
+        output,
+        block_target: demand.block_target,
+    }
+}
+
+/// The single shared local decode/resample/mix implementation.
+///
+/// Both Program Preview and Export consume this one owner; it holds only a
+/// bounded cache of open decode sessions so consecutive segments of the same
+/// source reuse one demuxer/decoder instead of re-opening the container on
+/// every request.  It never interprets Program semantics.
+#[pyclass(module = "movix._native")]
+struct NativeAudioMixer {
+    sessions: Mutex<audio::SessionCache>,
+}
+
+#[pymethods]
+impl NativeAudioMixer {
+    #[new]
+    fn new() -> Self {
+        NativeAudioMixer {
+            sessions: Mutex::new(audio::SessionCache::new(2)),
+        }
+    }
+
+    /// Decode exactly one contribution from a resolved audio demand.
+    #[pyo3(signature = (demand, cancelled=None))]
+    fn decode_segment(
+        &self,
+        py: Python<'_>,
+        demand: Py<NativeAudioDemand>,
+        cancelled: Option<Py<PyAny>>,
+    ) -> PyResult<NativeAudioSegmentResult> {
+        let (inner, output) = {
+            let demand = demand.borrow(py);
+            (
+                Arc::clone(&demand.inner),
+                audio_spec(
+                    demand.inner.output_sample_rate,
+                    demand.inner.output_channel_count,
+                    &demand.inner.output_sample_format,
+                )?,
+            )
+        };
+        if inner.contributions.len() != 1 {
+            return Err(PyValueError::new_err(
+                "decode_segment requires exactly one contribution",
+            ));
+        }
+        let request = decode_request(&inner, &inner.contributions[0], output);
+        let io = DetachedIo { py };
+        let mut cancel = make_cancel(py, &cancelled);
+        let mut cache = self.sessions.lock().unwrap();
+        audio::decode_segment(&request, &mut cache, &io, &mut cancel)
+            .map(NativeAudioSegmentResult::from)
+            .map_err(to_audio_pyerr)
+    }
+
+    /// The single shared sum/quantize kernel.
+    fn mix_pcm_payloads(
+        &self,
+        py: Python<'_>,
+        payloads: Vec<Vec<u8>>,
+        frame_count: i64,
+        output_sample_rate: i64,
+        output_channel_count: i64,
+        output_sample_format: String,
+    ) -> PyResult<Py<PyBytes>> {
+        let output = audio_spec(
+            output_sample_rate,
+            output_channel_count,
+            &output_sample_format,
+        )?;
+        let mixed = audio::mix_pcm_payloads(&payloads, frame_count, &output)
+            .map_err(to_audio_pyerr)?;
+        Ok(PyBytes::new(py, &mixed).unbind())
+    }
+
+    /// Release every cached open session (tab switch and close boundary).
+    fn close(&self) {
+        self.sessions.lock().unwrap().clear();
+    }
+
+    #[getter]
+    fn retained_sessions(&self) -> usize {
+        self.sessions.lock().unwrap().retained()
+    }
+
+    #[getter]
+    fn sessions_opened(&self) -> u64 {
+        self.sessions.lock().unwrap().opened()
+    }
+}
+
+fn make_cancel<'a>(
+    py: Python<'a>,
+    cancelled: &'a Option<Py<PyAny>>,
+) -> impl FnMut() -> bool + 'a {
+    move || match cancelled {
+        Some(callback) => match callback.bind(py).call0() {
+            Ok(value) => value.is_truthy().unwrap_or(true),
+            Err(_) => true,
+        },
+        None => false,
+    }
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeVideoSourceSession>()?;
@@ -1156,6 +1463,9 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeAudioDemand>()?;
     module.add_class::<NativeAudioWork>()?;
     module.add_class::<NativeAudioExecutor>()?;
+    module.add_class::<NativePcmBlock>()?;
+    module.add_class::<NativeAudioSegmentResult>()?;
+    module.add_class::<NativeAudioMixer>()?;
     module.add(
         "NativeMediaError",
         module.py().get_type::<NativeMediaError>(),

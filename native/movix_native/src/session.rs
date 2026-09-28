@@ -27,7 +27,7 @@ const AVSEEK_FLAG_BACKWARD: c_int = 1;
 
 static FFMPEG_INIT: Once = Once::new();
 
-fn ensure_ffmpeg_initialized() -> Result<(), DecodeError> {
+pub(crate) fn ensure_ffmpeg_initialized() -> Result<(), DecodeError> {
     let mut result = Ok(());
     FFMPEG_INIT.call_once(|| {
         // Install the bounded log filter before any container can be opened so

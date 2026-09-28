@@ -235,6 +235,7 @@ def test_pyav_audio_worker_emits_real_bounded_pcm_and_finished() -> None:
     assert buffered[0].blocks[0].output_start_frame == 0
     assert buffered[0].blocks[-1].output_end_frame == 4_800
     assert adapter.retained_tasks == 0
+    adapter.close()
 
 
 @_requires_native
@@ -401,10 +402,10 @@ def test_pyav_audio_worker_rapid_replace_never_emits_stale_pcm(
     started = threading.Event()
     release = threading.Event()
 
-    def blocking_decode(request, *, cancelled):
+    def blocking_decode(request, *, cancelled, mixer=None):
         started.set()
         assert release.wait(5)
-        return original(request, cancelled=cancelled)
+        return original(request, cancelled=cancelled, mixer=mixer)
 
     monkeypatch.setattr(playback, "decode_and_mix_audio", blocking_decode)
     adapter = PyAVAudioDecoderAdapter()
@@ -441,10 +442,10 @@ def test_pyav_audio_worker_cancel_drops_in_flight_pcm(
     started = threading.Event()
     release = threading.Event()
 
-    def blocking_decode(request, *, cancelled):
+    def blocking_decode(request, *, cancelled, mixer=None):
         started.set()
         assert release.wait(5)
-        return original(request, cancelled=cancelled)
+        return original(request, cancelled=cancelled, mixer=mixer)
 
     monkeypatch.setattr(playback, "decode_and_mix_audio", blocking_decode)
     adapter = PyAVAudioDecoderAdapter()
@@ -589,7 +590,7 @@ def test_queued_error_after_accept_is_dropped_when_cancelled(
     import movix.ui.qt.audio_playback as playback
     from movix.ui.qt import PyAVAudioDecoderAdapter
 
-    def fail(request, *, cancelled):
+    def fail(request, *, cancelled, mixer=None):
         raise RuntimeError("controlled worker failure")
 
     monkeypatch.setattr(playback, "decode_and_mix_audio", fail)
@@ -738,10 +739,10 @@ def test_encode_failure_revokes_older_in_flight_acceptance(
     started = threading.Event()
     release = threading.Event()
 
-    def blocking_decode(request, *, cancelled):
+    def blocking_decode(request, *, cancelled, mixer=None):
         started.set()
         assert release.wait(5)
-        return original(request, cancelled=cancelled)
+        return original(request, cancelled=cancelled, mixer=mixer)
 
     monkeypatch.setattr(playback, "decode_and_mix_audio", blocking_decode)
     adapter = PyAVAudioDecoderAdapter()

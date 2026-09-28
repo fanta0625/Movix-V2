@@ -2,7 +2,7 @@
 
 ## 1. 文档状态与范围
 
-- 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover；§14已实现共享多贡献mixer，Preview与Export在同一算法上执行完整有序audio contributions；§15固定共享decode/resample/mix的语言无关执行向量与证据分类。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；完整Audio Product、meter、level/pan与正式GUI/声音验收不属于本批。
+- 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover；§14已实现共享多贡献mixer，Preview与Export在同一算法上执行完整有序audio contributions；§15固定共享decode/resample/mix的语言无关执行向量与证据分类；§16记录decode/resample/mix执行owner原子迁移到唯一Rust `movix._native.NativeAudioMixer`。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；完整Audio Product、meter、level/pan与正式GUI/声音验收不属于本批。
 - 公共导入路径：`movix.app` 的 preview audio policy，以及 `movix.media` 的纯 sample/time API。
 - 前置契约：当前Core/v0.4 Project Contract、`PROGRAM_SEMANTIC_EVALUATION_V0_1.md`、`PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md`与`MEDIA_PROBE_IMPORT_V0_1.md`。旧`TIMELINE_CORE_V0_2.md`及v0.1-v0.3格式只作Historical/Superseded背景。
 - 阶段来源：`MOVIX_V2_V0_10_PLAN.md` 第 3、5、9、17 节。
@@ -390,23 +390,25 @@ Core `presentation_offset`继续是Asset内的声明事实，但其与物理obse
 
 Program最终DTO、Preview/Export consumer、shared preflight和source-independent decoder request/backend已在同一破坏性cutover完成：`PyAVAudioDecodeRequest`只接收批准的Audio binding、物理首PTS、source sample rate及既有时间范围，`DecodedAudioSegment`不再携带关联video事实。多贡献mixer已由§14在同一`movix.media` owner内实现并接入Preview/Export；正式产品/GUI/物理声音验收仍是剩余停止线。
 
+物理 decode/resample 执行已从 PyAV 原子迁移到唯一 Rust DSP owner `native/movix_native/src/audio.rs`（公开为 `movix._native.NativeAudioMixer.decode_segment`）。`movix.media.playback_audio.decode_audio_with_pyav` 保留同名公共 DTO 与入口，但只把已校准请求映射到 native decoder，不再包含任何 PyAV audio decode/resample 算法；`select_bound_pyav_stream` 仍由 Export video 路径消费。
+
 ## 14. Accepted后继：共享多贡献节目混音
 
 ### 14.1 owner、公共API与依赖方向
 
-共享DSP owner为`movix.media.audio_mix`，从`movix.media`根公开：
+共享DSP的公共API与编排owner为`movix.media.audio_mix`，从`movix.media`根公开；decode/resample/mix的**执行**owner现为唯一Rust `movix._native.NativeAudioMixer`（`native/movix_native/src/audio.rs`，见§15、§16）：
 
 ```text
 movix.program           贡献选择/顺序/source mapping（不改变）
         ↓  有序 exact Audio contributions + capability
 movix.app Preview final realtime      movix.export final offline
         ↓ READY                              ↓ READY
-movix.media.audio_mix   唯一求和/量化算法
-        ↓
-PyAVAudioDecodeRequest/decode_audio_with_pyav  每项exact Audio Stream解码/重采样
+movix.media.audio_mix   公共API与编排（无DSP算术）
+        ↓  decode_audio_with_pyav / mix_pcm_payloads（纯值薄适配器）
+NativeAudioMixer        Rust movix._native：唯一decode/resample/mix执行owner
 ```
 
-- `movix.media.audio_mix`只依赖`movix.core`、`movix.media`既有纯值与标准库；不依赖program/preflight/app/export/Qt。
+- `movix.media.audio_mix`只依赖`movix.core`、`movix.media`既有纯值和可选`movix._native`；不依赖program/preflight/app/export/Qt。native缺失时由Preview/Export final preflight在启动前`BLOCKED`，不fallback到第二实现。
 - Program继续拥有“哪些贡献、按什么顺序、各自source mapping”；mixer只执行已确定的贡献，不遍历Project、Timeline或`AVClipLink`，不重新解释mute/solo。
 - Preview与Export分别持有device/codec/scheduling/cancel/lifecycle；它们向同一`AudioMixRequest`提供同一`AudioOutputSpec`、同一Timeline range与各自贡献；不建立第二mixer实现。
 - mix不写Project、history、dirty、revision或内容EOS。
@@ -447,8 +449,8 @@ class AudioMixRequest:
 
 ### 14.4 实时/离线复用与能力
 
-- 语义与算法只实现一次（`decode_and_mix_audio()` + `mix_pcm_payloads()`）；Preview的`PyAVAudioDecoderAdapter`在worker线程调用，Export的PyAV backend在render循环调用，二者绝不各自实现求和。
-- `AUDIO_CONTRIBUTION_MIX`由Preview/Export各自final preflight evidence独立声明`SUPPORTED`；任一端backend缺失或依赖不可用时由自身preflight`BLOCKED`。当前两端evidence：Preview `movix.qt.pyav-preview.v0.1`、Export `movix.export.pyav.v0.1`；两者都在构建evidence时检查PyAV实际可用（`importlib.util.find_spec`），缺依赖时不再宣称支持。
+- 语义与算法只实现一次（`decode_and_mix_audio()` + `mix_pcm_payloads()`）；两者的执行现由唯一 Rust DSP owner `native/movix_native/src/audio.rs` 承担（`NativeAudioMixer.decode_segment` 与 `mix_pcm_payloads`），`movix.media` 只保留纯值 DTO 与薄适配器。Preview的`PyAVAudioDecoderAdapter`在worker线程经该适配器调用native DSP，Export的PyAV backend在render循环同样调用该适配器；二者绝不各自实现求和。
+- `AUDIO_CONTRIBUTION_MIX`由Preview/Export各自final preflight evidence独立声明`SUPPORTED`；任一端backend缺失或依赖不可用时由自身preflight`BLOCKED`。当前两端evidence：Preview `movix.qt.pyav-preview.v0.1`、Export `movix.export.pyav.v0.1`。构建evidence时必须检查真实执行栈：Preview 的视频/音频执行均为 `movix._native`，故以 `native_module_available()` 门控（PyAV 只用于导入时的媒体 observation，不是 Preview 执行依赖）；Export 的编码/mux 仍用 PyAV、解码/混音用 `movix._native`，故要求 `find_spec("av")` 与 `native_module_available()` 同时可用。任一缺失在启动前 `BLOCKED`，不会先进入 READY 再在执行阶段失败。
 - 当前可证明范围：任意source sample rate的重采样到consumer`AudioOutputSpec`、`UINT8/INT16/INT32/FLOAT32`输出、mono/stereo source layout、任意贡献数量与任意block切分。
 - **已知/未知layout启动前阻塞**：observed AUDIO `PhysicalStreamSignature.channel_count`为已知值且不在`SUPPORTED_AUDIO_CHANNEL_COUNTS`（mono/stereo）内时，shared preflight以`media_audio_layout_unsupported`在启动前`BLOCKED`；显式`null`（未知）时以`media_audio_layout_unknown`同样在启动前`BLOCKED`（`RECHECK_MEDIA`恢复）。两者都不创建coordinator/decoder/job，不取前两声道、不fallback。`channel_count`是owner-issued media evidence（Core expected baseline与`movix.media` observation共同拥有），不是Program mix intent；JSON必须包含该键，缺字段由codec拒绝。
 - 贡献顺序来自Program规范tuple；求和按该顺序逐样本进行，结果对同一冻结输入与同一block/输出spec可重复。
@@ -461,13 +463,13 @@ class AudioMixRequest:
 | `AudioDecodeCancelled` | 协作取消，不映射为媒体失败，不产生Project/history/dirty |
 | 贡献duration与Timeline range不等长，或payload长度与window不符 | `media_audio_mix_invalid` |
 | 零贡献 | 同一grid的规范静音，不创建decoder |
-| 容器/decoder | 每项`decode_audio_with_pyav()`在`finally`关闭container；mixer不缓存decoder或resampler |
+| 容器/decoder | `decode_audio_with_pyav()` 由调用方决定是否提供长生命周期的 `NativeAudioMixer`；提供时，同一 source/binding 的连续请求复用已打开的 container（有界 LRU，预算 2，超出按最近使用淘汰），`close()`/切标签/关闭时显式释放；**每次 decode 仍新建 decoder/resampler**，因此解码器打开语义（codec priming/delay）与逐次打开完全一致。未提供 mixer 的调用（Export 默认路径）保持每次打开并在调用结束关闭 container |
 
 ### 14.6 验证入口
 
 - `tests/media/test_audio_mix.py`：0/1/2/3+贡献、求和非平均/非首项/非重复、**above-full-scale headroom在求和后保留**、反相抵消、最终整数饱和无回绕、float clamp、block切分无关、subrange与连续mix对齐、不同source sample rate、真实float WAV 1.5+(-0.75)回归、取消、失败不补零。
 - `tests/app/test_preview_audio.py`、`tests/media/test_independent_audio_product_fixtures.py`：Preview解析出有序mix、final preflight READY，以及已知>2声道observed layout启动前`media_audio_layout_unsupported`阻塞。
-- `tests/ui/test_qt_audio_playback.py`：真实PyAV worker、真实coordinator把多贡献混合为一个`PCMBuffered`并写入device port，且与独立逐项解码和相等。
+- `tests/ui/test_qt_audio_playback.py`：真实worker（共享native DSP）、真实coordinator把多贡献混合为一个`PCMBuffered`并写入device port，且与独立逐项解码和相等。
 - `tests/export/test_pyav_export_backend.py`：Export对多贡献plan以同一mixer生成编码前PCM，并新增**两个可区分真实音源**的audio-only导出：解码最终MP4，用基于源包络的独立oracle检查两份贡献、时序窗口、时长与尾块误差（AAC有损容差）。
 
 ## 15. Accepted后继：共享 decode/resample/mix 的语言无关执行向量
@@ -517,7 +519,22 @@ Contract 固定时间、ownership、count 与相位，但以下属性仍依赖 p
 
 ### 15.5 验证入口
 
-- `tests/app/test_audio_playback_vectors.py`：`contract_exact` 向量（含 `mix_pcm`）的逐值断言、schema 良构与全局唯一 name。
-- `tests/media/test_audio_decode_reference_vectors.py`：fixture SHA-256 provenance、纯 §6 window 校验、decoder 可用时始终运行的规范 window/count/完整连续覆盖与稳定错误码断言、环境指纹门控的 `provider_reference` PCM SHA-256 与实现元数据，以及 multichannel layout 错误。
-- `tests/vectors/audio_playback/test_generate_audio_execution_candidates.py`：生成器拒绝冻结向量目录（含 `..` 与 symlink）且拒绝时 golden 不变，以及 `--only mix_execution` 不依赖 PyAV/解码生成器。
+- `tests/app/test_audio_playback_vectors.py`：`contract_exact` 向量（含 `mix_pcm`）的逐值断言、schema 良构与全局唯一 name。向量执行唯一 kernel `mix_pcm_payloads()`，该 kernel 现由 Rust owner 提供。
+- `tests/media/test_audio_decode_reference_vectors.py`：fixture SHA-256 provenance、纯 §6 window 校验、decoder 可用时始终运行的规范 window/count/完整连续覆盖与稳定错误码断言、环境指纹门控的 `provider_reference` PCM SHA-256 与实现元数据，以及 multichannel layout 错误。`decode_reference.json` 的 PCM digest 是该 provider 的历史 build 参考；Rust cutover 后 `_actual_environment()` 记录 `provider = movix._native`，因此该 digest 断言对旧 PyAV build 明确 skip，不要求跨实现逐位一致，也不改写 golden。
+- `native/movix_native/src/audio.rs` 的 `cargo test`：`mix_pcm` kernel 求和/headroom/饱和/量化/静音与长度失败；真实 fixture 上的精确 output grid、非零首 PTS phase 重基、分片 decode 与连续 decode 的逐字节 phase 一致性（不是仅比较 count）、`UINT8/INT16/INT32/FLOAT32` 目标样本值与独立量化参考逐字节一致、单贡献 INT16 decode 与 `mix_pcm_payloads` 一致，以及 open 失败分类（`EACCES`/`EPERM`→`media_access_denied`，其余→`media_open_failed`）。
+- `tests/media/test_playback_audio.py::test_real_decode_quantizes_samples_to_the_requested_format`：公共 API 上验证整数目标样本值是 float32 decode 的量化，防回归“float32 字节误标为 int16”。
+- `tests/media/test_independent_audio_product_fixtures.py::test_missing_native_dsp_blocks_audio_mix_before_start` 及 `test_export_missing_pyav_blocks_before_start`：Preview/Export preflight 在 `movix._native` 或 PyAV 缺失时于启动前 `BLOCKED`。
+- `tests/media/test_native_audio_executor.py::test_native_decode_segment_int16_output_reuses_one_session`：在真实消费的 `decode_segment` 边界以 INT16 输出解码，结果宽度为整数目标、重复解码确定，且复用单个 open container 并由 `close()` 释放。
 - `tests/media/test_playback_audio.py`、`tests/media/test_audio_mix.py`：当前唯一生产 owner 的直接回归。
+
+## 16. Rust 共享 decode/DSP owner 切换实施记录
+
+`movix.media.playback_audio` 与 `movix.media.audio_mix` 的 decode/resample/mix **算法**已原子切换到 `native/movix_native/src/audio.rs`，由 `movix._native` 暴露：
+
+- `NativeAudioMixer.decode_segment`：单贡献 exact-Audio-Stream demux/decode、严格 binding、冻结首 PTS、绝对 `Q_R(t)` grid、§7 phase 重基（`swr_next_pts` 延时补偿与 libavfilter `aresample` 对齐）、preroll 与有界连续 block。它 seek 到含 preroll 的 decode 窗口起点，使分片 decode 与连续 decode 相位一致。容器/路径 open 失败区分权限拒绝（`media_access_denied`）与一般 open 失败（`media_open_failed`），与 Preview `audio_worker` typed-code 闭集一致。重采样固定输出**未钳位 packed float32**；`Float32` 目标直接输出该信号以保留 headroom，`UINT8/INT16/INT32` 目标按唯一量化政策（round half away from zero 后饱和）单次转换，不再按目标字节数截断 float32 字节。
+- `NativeAudioMixer.mix_pcm_payloads`：唯一求和/量化 kernel（unity float64 累加、单次四舍五入与饱和/clamp）。
+- `NativeAudioMixer` 还拥有一个有界（预算 2、LRU）的 **open decode session 缓存**：同一 `media_path` + container stream index + format stream id 的连续请求复用已打开的 container，避免连续播放时反复解析同一容器（并把容器元数据提示限制为每个 source 打开一次）；`close()` 显式清空。每次 decode 仍从缓存的 stream parameters 新建 decoder，因此与逐次打开的解码结果逐字节一致；请求的冻结 first PTS/sample rate 在复用命中时仍逐值校验，不匹配即结构化失败而不重开。`NativeAudioMixer.decode_segment` 在 `av_read_frame`/`av_seek_frame` 与容器打开、解码、重采样边界释放 GIL（`DetachedIo`），取消谓词仍在 GIL 持有下求值。
+- `movix.media.decode_and_mix_audio` 逐项调用 `decode_segment` 后再调用该 kernel（Preview 传入长生命周期 mixer，Export 使用逐次打开），不存在第二个原生组合入口。
+- preflight capability evidence 与真实执行栈一致：Preview 以 `movix._native` 可用性门控，Export 要求 PyAV 与 `movix._native` 同时可用，缺依赖在启动前 `BLOCKED`。
+- `movix.media` 只保留纯值 DTO（`PyAVAudioDecodeRequest`、`DecodedAudioSegment`、`DecodedPCMBlock`、`AudioMixRequest`、`MixedAudioChunk`）与薄适配器；PyAV audio decode/resample 与 Python mix 算术已删除，不存在双 decoder、双 mixer 或 fallback。
+- `PyAVAudioDecoderAdapter`（Preview调度桥）与 Export PyAV backend 消费同一适配器；Rust `NativeAudioExecutor` 仍是 Preview work 队列/latest-wins/cancel/结果接受 owner，Qt `QAudioSink` 仍是唯一设备与 `processed_duration` master 来源。Export H.264/AAC 编码、mux 与 profile/provider 政策不在本批变化。

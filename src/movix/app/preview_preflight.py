@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from importlib.util import find_spec
 
 from movix.core._project import Project
 from movix.core._project_snapshot import (
@@ -12,6 +11,7 @@ from movix.core._project_snapshot import (
 from movix.media import (
     MediaObservationBatchDelivery,
 )
+from movix.media._native import native_module_available
 from movix.preflight import (
     CapabilityEvidenceScope,
     CapabilitySupport,
@@ -133,9 +133,14 @@ def _preview_capability_evidence(
 
 
 def _preview_backend_available() -> bool:
-    """Report whether the realtime PyAV execution backend is installed."""
+    """Report whether the realtime native execution backend is built.
 
-    return find_spec("av") is not None
+    Program Preview decodes video and audio and mixes audio through
+    ``movix._native``; PyAV is only used for import-time media observation and
+    is not a Preview execution dependency.
+    """
+
+    return native_module_available()
 
 
 __all__ = ["PreviewProgramPreflightResult", "evaluate_preview_program_preflight"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import struct
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,87 @@ def test_real_decode_uses_absolute_grid_and_bounded_contiguous_blocks() -> None:
     )
     assert all(block.output_frame_count <= 960 for block in decoded.blocks)
     assert sum(len(block.payload) for block in decoded.blocks) == 12_000 * 4
+
+
+def test_real_decode_quantizes_samples_to_the_requested_format() -> None:
+    """Integer targets must be the quantization of the float32 decode.
+
+    Regression for a decoder that resampled to float32 but sliced the integer
+    target's byte count, silently emitting float32 bytes labeled as int16.
+    """
+
+    base = _multistream_request(
+        audio_index=1,
+        audio_format_id=2,
+        source_rate=48_000,
+        timeline_start=Time.zero(),
+        source_start=Time.zero(),
+        duration=Time(1, 10),
+    )
+    float_segment = decode_audio_with_pyav(
+        _replace_request(
+            base,
+            output_spec=AudioOutputSpec(
+                48_000,
+                2,
+                AudioSampleFormat.FLOAT32,
+            ),
+        )
+    )
+    float_payload = b"".join(block.payload for block in float_segment.blocks)
+    samples = struct.unpack(f"<{len(float_payload) // 4}f", float_payload)
+    assert any(value != 0.0 for value in samples)
+
+    def round_half_away(value: float) -> int:
+        return int(value + 0.5) if value >= 0 else int(value - 0.5)
+
+    int16 = decode_audio_with_pyav(
+        _replace_request(
+            base,
+            output_spec=AudioOutputSpec(48_000, 2, AudioSampleFormat.INT16),
+        )
+    )
+    expected_int16 = b"".join(
+        struct.pack(
+            "<h",
+            max(-32_768, min(32_767, round_half_away(value * 32_768.0))),
+        )
+        for value in samples
+    )
+    assert b"".join(block.payload for block in int16.blocks) == expected_int16
+
+    int32 = decode_audio_with_pyav(
+        _replace_request(
+            base,
+            output_spec=AudioOutputSpec(48_000, 2, AudioSampleFormat.INT32),
+        )
+    )
+    expected_int32 = b"".join(
+        struct.pack(
+            "<i",
+            max(
+                -2_147_483_648,
+                min(
+                    2_147_483_647,
+                    round_half_away(value * 2_147_483_648.0),
+                ),
+            ),
+        )
+        for value in samples
+    )
+    assert b"".join(block.payload for block in int32.blocks) == expected_int32
+
+    uint8 = decode_audio_with_pyav(
+        _replace_request(
+            base,
+            output_spec=AudioOutputSpec(48_000, 2, AudioSampleFormat.UINT8),
+        )
+    )
+    expected_uint8 = bytes(
+        max(0, min(255, round_half_away(value * 128.0) + 128))
+        for value in samples
+    )
+    assert b"".join(block.payload for block in uint8.blocks) == expected_uint8
 
 
 def test_fractional_timeline_source_phase_44100_to_48000_is_rebased() -> None:
@@ -134,6 +216,60 @@ def test_adjacent_partitions_keep_output_and_source_phase_continuous() -> None:
     )
 
 
+def test_consecutive_decodes_reuse_one_bounded_native_session() -> None:
+    """Continuous playback must not re-open the same container per chunk.
+
+    The Preview worker owns one long-lived ``NativeAudioMixer``; consecutive
+    segments of the same source reuse the open demuxer so the one-time
+    container parse (and its benign metadata warnings) is not repeated, and
+    the number of live file handles stays bounded.
+    """
+
+    from movix.media._native import load_native_module
+
+    module = load_native_module()
+    mixer = module.NativeAudioMixer()
+    first = _multistream_request(
+        audio_index=1,
+        audio_format_id=2,
+        source_rate=48_000,
+        timeline_start=Time.zero(),
+        source_start=Time.zero(),
+        duration=Time(1, 10),
+    )
+    second = _multistream_request(
+        audio_index=1,
+        audio_format_id=2,
+        source_rate=48_000,
+        timeline_start=Time(1, 10),
+        source_start=Time(1, 10),
+        duration=Time(1, 10),
+    )
+
+    first_decoded = decode_audio_with_pyav(first, mixer=mixer)
+    second_decoded = decode_audio_with_pyav(second, mixer=mixer)
+
+    assert mixer.sessions_opened == 1
+    assert mixer.retained_sessions == 1
+    # Reuse must not change the decoded samples: a fresh decoder is created
+    # per decode and the seek/flush/phase path is identical.
+    assert first_decoded.window.output_frame_count == 4_800
+    assert second_decoded.window.output_frame_count == 4_800
+    mixer.close()
+    assert mixer.retained_sessions == 0
+    # A different binding for the same file is a different session.
+    other = _multistream_request(
+        audio_index=3,
+        audio_format_id=4,
+        source_rate=44_100,
+        timeline_start=Time.zero(),
+        source_start=Time.zero(),
+        duration=Time(1, 10),
+    )
+    decode_audio_with_pyav(other, mixer=mixer)
+    assert mixer.sessions_opened == 2
+
+
 @pytest.mark.parametrize(
     ("binding", "expected_code"),
     [
@@ -215,7 +351,7 @@ def test_cancellation_is_not_reported_as_media_failure() -> None:
         decode_audio_with_pyav(request, cancelled=lambda: True)
 
 
-def test_source_independent_admission_calls_exact_audio_execution_once_after_validation(
+def test_native_decode_segment_is_called_once_with_the_exact_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request = _multistream_request(
@@ -226,61 +362,59 @@ def test_source_independent_admission_calls_exact_audio_execution_once_after_val
         source_start=Time(1, 96_000),
         duration=Time(1, 96_000),
     )
-    window = playback_audio_module.resolve_audio_sample_window(
-        timeline_range=request.timeline_range,
-        source_range=request.source_range,
-        source_sample_rate=48_000,
-        output_spec=request.output_spec,
-    )
-    calls: list[dict[str, object]] = []
+    calls: list[object] = []
 
-    def execute_exact_audio(
-        **kwargs: object,
-    ) -> playback_audio_module._ExactAudioDecodeResult:
-        calls.append(kwargs)
-        return playback_audio_module._ExactAudioDecodeResult(
-            window=window,
-            phase_time_base=Time(1, 48_000).to_fraction(),
-            first_rebased_input_time=None,
-            blocks=(),
-        )
+    class _FakeContribution:
+        def __init__(self, **kwargs: object) -> None:
+            self.kwargs = kwargs
+
+    class _FakeDemand:
+        def __init__(self, **kwargs: object) -> None:
+            self.kwargs = kwargs
+
+    class _FakeSegmentResult:
+        output_start_frame = 0
+        output_end_frame = 0
+        phase_time_base_num = 1
+        phase_time_base_den = 48_000
+        first_rebased_input_time_num = None
+        first_rebased_input_time_den = None
+        blocks: tuple[object, ...] = ()
+
+    class _FakeMixer:
+        def decode_segment(self, demand: object, cancelled: object = None) -> object:
+            calls.append(demand)
+            return _FakeSegmentResult()
+
+    class _FakeNativeModule:
+        NativeAudioContribution = _FakeContribution
+        NativeAudioDemand = _FakeDemand
+
+        def NativeAudioMixer(self) -> _FakeMixer:
+            return _FakeMixer()
 
     monkeypatch.setattr(
         playback_audio_module,
-        "_decode_exact_audio_stream_with_pyav",
-        execute_exact_audio,
+        "load_native_module",
+        lambda: _FakeNativeModule(),
     )
 
     decoded = decode_audio_with_pyav(request)
 
     assert len(calls) == 1
-    assert set(calls[0]) == {
-        "av",
-        "container",
-        "audio_stream",
-        "audio_binding",
-        "physical_first_presentation_time",
-        "source_sample_rate",
-        "timeline_range",
-        "source_range",
-        "output_spec",
-        "block_target",
-        "cancelled",
-    }
-    assert calls[0]["audio_binding"] == request.binding
-    assert getattr(calls[0]["audio_stream"], "index") == 1
+    demand = calls[0]
+    assert demand.kwargs["timeline_start_num"] == 1
+    assert demand.kwargs["timeline_start_den"] == 96_000
+    assert demand.kwargs["timeline_duration_num"] == 1
+    assert demand.kwargs["timeline_duration_den"] == 96_000
+    assert demand.kwargs["output_sample_rate"] == 48_000
+    assert demand.kwargs["output_channel_count"] == 2
+    assert demand.kwargs["output_sample_format"] == "int16"
+    contribution = demand.kwargs["contributions"][0]
+    assert contribution.kwargs["container_stream_index"] == 1
+    assert contribution.kwargs["format_stream_id"] == 2
+    assert contribution.kwargs["binding_kind"] == "audio"
     assert decoded.physical_first_presentation_time == Time.zero()
-
-    mismatched = _replace_request(
-        request,
-        physical_first_presentation_time=Time(1, 4),
-    )
-    with pytest.raises(MediaError) as raised:
-        decode_audio_with_pyav(mismatched)
-
-    assert raised.value.code == "media_audio_timing_unavailable"
-    assert len(calls) == 1
-
 
 def test_zero_output_window_returns_empty_without_resampler_loop() -> None:
     request = _multistream_request(

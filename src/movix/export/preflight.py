@@ -10,6 +10,7 @@ from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
 from movix.media import MediaObservationBatchDelivery
+from movix.media._native import native_module_available
 from movix.preflight import (
     CapabilityEvidenceScope,
     CapabilitySupport,
@@ -131,9 +132,14 @@ def _export_capability_evidence(
 
 
 def _export_backend_available() -> bool:
-    """Report whether the real offline PyAV execution backend is installed."""
+    """Report whether the real offline execution backend is installed.
 
-    return find_spec("av") is not None
+    Export encodes/muxes through PyAV and decodes/mixes program audio through
+    the shared ``movix._native`` DSP, so a missing either dependency must block
+    admission before any job starts.
+    """
+
+    return find_spec("av") is not None and native_module_available()
 
 
 def _export_result_issue_code(result: object) -> str | None:

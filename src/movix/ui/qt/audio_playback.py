@@ -160,6 +160,7 @@ class _PreviewAudioDecodeThread(QThread):
         self._condition = Condition()
         self._executor = None
         self._module = None
+        self._mixer = None
         self._executor_error: Exception | None = None
         self._closed = False
         # Request-serial bookkeeping for the delivery boundary.  The native
@@ -267,13 +268,17 @@ class _PreviewAudioDecodeThread(QThread):
     def run(self) -> None:
         try:
             executor = self._ensure_executor()
+            self._ensure_mixer()
         except Exception:
             return
-        while True:
-            work = executor.acquire_work()
-            if work is None:
-                break
-            self._execute(executor, work)
+        try:
+            while True:
+                work = executor.acquire_work()
+                if work is None:
+                    break
+                self._execute(executor, work)
+        finally:
+            self._close_mixer()
 
     def _execute(self, executor, work) -> None:
         demand = work.demand
@@ -283,6 +288,7 @@ class _PreviewAudioDecodeThread(QThread):
             mixed = decode_and_mix_audio(
                 mix_request,
                 cancelled=lambda: not executor.is_current(serial),
+                mixer=self._mixer,
             )
         except AudioDecodeCancelled:
             executor.finish(serial)
@@ -366,6 +372,26 @@ class _PreviewAudioDecodeThread(QThread):
             self._module = module
         return _encode_native_audio_demand(module, request, self._block_target)
 
+    def _ensure_mixer(self):
+        """Create the worker-thread-owned decode session owner.
+
+        The mixer lives for the whole worker lifetime so consecutive chunks of
+        the same source reuse one open container; it is released on the same
+        thread when the worker exits.  ``run`` is the only caller.
+        """
+        if self._mixer is None:
+            self._mixer = load_native_module().NativeAudioMixer()
+        return self._mixer
+
+    def _close_mixer(self) -> None:
+        mixer = self._mixer
+        self._mixer = None
+        if mixer is not None:
+            try:
+                mixer.close()
+            except Exception:
+                pass
+
     def _ensure_executor(self):
         with self._condition:
             if self._executor is not None:
@@ -426,9 +452,10 @@ class _PreviewAudioDecodeThread(QThread):
 class PyAVAudioDecoderAdapter(QObject):
     """Bridge from ``AudioDecoderPort`` to the native audio scheduler.
 
-    The class name is historical: the shared DSP it executes is still PyAV
-    based, but the Preview work queue, latest-wins selection, cancellation and
-    result acceptance now live in ``movix._native.NativeAudioExecutor``.
+    The class name is historical: the shared DSP it executes is the Rust
+    ``movix._native.NativeAudioMixer`` (decode/resample/mix), while the Preview
+    work queue, latest-wins selection, cancellation and result acceptance live
+    in ``movix._native.NativeAudioExecutor``.
     """
 
     pcm_buffered = Signal(object)

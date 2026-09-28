@@ -109,4 +109,4 @@ movix tests\fixtures\media\preview_project.movix.json
 ### 结果记录
 
 - 自动证据（本轮）：`cargo test` 54 passed（含音频 executor 5 条）；`tests/ui/test_qt_audio_playback.py` 13 条、`tests/media/test_native_audio_executor.py` 6 条覆盖真实 PyAV 多贡献混合、latest-wins、A→B→A serial stale、同 generation 重提交、取消、离线错误与关闭；完整 `python -m pytest` 通过（详见交付）。
-- 物理 Windows 可见窗口/声音/present interval/A-V sync/资源：`DEFERRED`，等待本地 Windows 物理 console 集中验收。
+- 历史执行时物理证据为 `DEFERRED`。共享 Rust 音频 DSP 切换后的双源硬切、连续声音、Pause/Resume、seek/scrub 与主观 A/V sync 已由用户确认通过，统一见[音频 DSP 复验记录](2026-09-13-program-audio-mixer.md#共享-rust-音频-dsp-切换复验)。本节未在该次清单执行的主动 underrun/epoch 恢复、编辑/标签生命周期，以及物理 present interval/资源量化仍待验收。

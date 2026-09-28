@@ -24,10 +24,18 @@ authoritative task selection, generation cancellation and the result acceptance
 identity.  It directly consumes `NativeAudioDemand` values derived from the
 Program execution window, which carry the consumer `AudioOutputSpec`, the exact
 Timeline range and the independently ordered 0..N exact `NativeAudioContribution`
-values.  It never re-scans Track/Clip, never re-derives contribution order,
-never decodes or mixes, and never touches the audio device.  The shared
-Preview/Export DSP (`movix.media.decode_and_mix_audio`) is executed by the Qt
-thread bridge for the single work item the executor selected; that bridge has no
+values.  It never re-scans Track/Clip, never re-derives contribution order and
+never touches the audio device.
+
+The shared Preview/Export decode/resample/mix DSP lives once in
+`native/movix_native/src/audio.rs` and is exposed as
+`movix._native.NativeAudioMixer`.  `decode_segment` performs the strict-binding
+exact-Audio-Stream demux/decode, the frozen first-PTS/sample-rate checks, the
+absolute `Q_R(t) = ceil(t * R)` output grid, the section-7 phase rebase (with
+`swr_next_pts` delay compensation matching libavfilter's `aresample`) and
+bounded contiguous blocks; `mix_pcm_payloads` is the single float64 sum and
+one-shot quantize kernel.  The Qt thread bridge executes the work item the
+executor selected through the thin `movix.media` adapters; that bridge has no
 queue, no latest-wins rule and no acceptance decision of its own.  The Qt
 `QAudioSink` device and its processed-duration master observation remain the
 only device owner.

@@ -418,6 +418,83 @@ def test_missing_execution_backend_blocks_before_start(
 
 
 @pytest.mark.parametrize("consumer", ("preview", "export"))
+def test_missing_native_dsp_blocks_audio_mix_before_start(
+    consumer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preview and Export must gate the shared audio DSP on ``movix._native``.
+
+    The single decode/resample/mix owner is now the native extension; PyAV may
+    still be discoverable while the native module is missing, so the execution
+    evidence must include the native dependency instead of entering READY and
+    failing at render time.
+    """
+
+    import movix.app.preview_preflight as preview_adapter
+    import movix.export.preflight as export_adapter
+
+    monkeypatch.setattr(preview_adapter, "native_module_available", lambda: False)
+    monkeypatch.setattr(export_adapter, "native_module_available", lambda: False)
+
+    project = _load("multi_audio_project.movix.json")
+    prefix = f"native-dsp-{consumer}"
+    batch = _media_batch(project, prefix=prefix)
+    kwargs = dict(
+        session_id=f"{prefix}-session",
+        project_revision=0,
+        tab_id=f"{prefix}-tab",
+        runtime_id=f"{prefix}-runtime",
+        runtime_generation=0,
+        source_context_id=f"{prefix}-source",
+        source_context_revision=0,
+        request_id=f"{prefix}-request",
+        batch=batch,
+    )
+    result = (
+        evaluate_preview_program_preflight(project, **kwargs)
+        if consumer == "preview"
+        else evaluate_export_program_preflight(project, **kwargs)
+    )
+
+    assert isinstance(result.result, ProgramPreflightBlocked)
+    assert any(
+        issue.code is ProgramPreflightBlockedCode.CAPABILITY_UNSUPPORTED
+        and issue.requirement.kind is ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX
+        for issue in result.result.issues
+    )
+
+
+def test_export_missing_pyav_blocks_before_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export.preflight as export_adapter
+
+    monkeypatch.setattr(export_adapter, "find_spec", lambda name: None)
+
+    project = _load("multi_audio_project.movix.json")
+    prefix = "export-no-pyav"
+    batch = _media_batch(project, prefix=prefix)
+    result = evaluate_export_program_preflight(
+        project,
+        session_id=f"{prefix}-session",
+        project_revision=0,
+        tab_id=f"{prefix}-tab",
+        runtime_id=f"{prefix}-runtime",
+        runtime_generation=0,
+        source_context_id=f"{prefix}-source",
+        source_context_revision=0,
+        request_id=f"{prefix}-request",
+        batch=batch,
+    )
+
+    assert isinstance(result.result, ProgramPreflightBlocked)
+    assert any(
+        issue.code is ProgramPreflightBlockedCode.CAPABILITY_UNSUPPORTED
+        for issue in result.result.issues
+    )
+
+
+@pytest.mark.parametrize("consumer", ("preview", "export"))
 @pytest.mark.parametrize(
     ("audio_channel_count", "expected_code"),
     (

@@ -16,6 +16,7 @@ ffmpeg-next = { version = "8.1", default-features = false, features = [
     "codec",
     "format",
     "software-scaling",
+    "software-resampling",
 ] }
 
 [features]

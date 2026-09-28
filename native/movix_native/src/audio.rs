@@ -1,0 +1,1918 @@
+//! Shared exact-Audio-Stream decode/resample and program-audio mixing.
+//!
+//! This module is the single local DSP owner behind both Program Preview and
+//! Export.  It consumes resolved, already-ordered audio contributions and
+//! never interprets Project/Timeline, re-derives contribution order, or
+//! touches any device.  Program keeps contribution selection, ordering and
+//! source mapping; `movix.media` keeps the pure value DTOs and the request
+//! orchestration that calls into here.
+//!
+//! Two algorithms live here and nowhere else:
+//!
+//! * [`decode_segment`] performs the exact-Audio-Stream demux/decode/resample
+//!   for one contribution: strict physical stream binding, the frozen physical
+//!   first PTS, the absolute `Q_R(t) = ceil(t * R)` output grid, the §7 phase
+//!   rebase and bounded contiguous output blocks.  It is deliberately not
+//!   bit-exact across providers: PCM values depend on the resampler build, but
+//!   ownership, count, coverage and phase do not.
+//! * [`mix_pcm_payloads`] is the single sum/quantize kernel.  Contributions are
+//!   summed at unity gain in an IEEE `float64` accumulator and converted to the
+//!   requested [`AudioSpec`] exactly once, so headroom is preserved and integer
+//!   samples saturate instead of wrapping.
+//!
+//! Cancellation is cooperative and never a media failure.  The caller supplies
+//! the cancellation predicate and the blocking-I/O hooks, so the PyO3 binding
+//! can release the GIL around real FFmpeg reads while unit tests call FFmpeg
+//! directly.
+
+use std::ffi::c_int;
+use std::path::Path;
+use std::ptr;
+
+use ffmpeg::format::sample::Type as SampleType;
+use ffmpeg::format::Sample as FfSample;
+use ffmpeg::ChannelLayout;
+use ffmpeg_next as ffmpeg;
+use ffmpeg::ffi;
+
+use crate::rational::Rational;
+use crate::session::ensure_ffmpeg_initialized;
+
+#[cfg(test)]
+const AVSEEK_FLAG_BACKWARD: c_int = 1;
+const MAX_PHASE_DENOMINATOR: i128 = 2_147_483_647;
+const PREROLL: (i64, i64) = (1, 10);
+const _NORMALIZED_SAMPLE_BYTES: usize = 4;
+
+/// The output sample format of the final mix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleFormat {
+    Uint8,
+    Int16,
+    Int32,
+    Float32,
+}
+
+impl SampleFormat {
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "uint8" => Some(SampleFormat::Uint8),
+            "int16" => Some(SampleFormat::Int16),
+            "int32" => Some(SampleFormat::Int32),
+            "float32" => Some(SampleFormat::Float32),
+            _ => None,
+        }
+    }
+
+    pub fn bytes_per_sample(self) -> usize {
+        match self {
+            SampleFormat::Uint8 => 1,
+            SampleFormat::Int16 => 2,
+            SampleFormat::Int32 => 4,
+            SampleFormat::Float32 => 4,
+        }
+    }
+}
+
+/// The consumer output specification for one mixed chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioSpec {
+    pub sample_rate: i64,
+    pub channel_count: i64,
+    pub sample_format: SampleFormat,
+}
+
+impl AudioSpec {
+    pub fn bytes_per_frame(&self) -> usize {
+        self.sample_format.bytes_per_sample() * self.channel_count as usize
+    }
+}
+
+/// A structured failure at the shared audio DSP boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioError {
+    Cancelled,
+    Failure {
+        code: &'static str,
+        message: String,
+        container_stream_index: Option<i64>,
+    },
+}
+
+impl AudioError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        AudioError::Failure {
+            code,
+            message: message.into(),
+            container_stream_index: None,
+        }
+    }
+
+    fn indexed(
+        code: &'static str,
+        message: impl Into<String>,
+        index: i64,
+    ) -> Self {
+        AudioError::Failure {
+            code,
+            message: message.into(),
+            container_stream_index: Some(index),
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            AudioError::Cancelled => "media_decode_cancelled",
+            AudioError::Failure { code, .. } => code,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            AudioError::Cancelled => "Audio decode was cancelled".to_string(),
+            AudioError::Failure { message, .. } => message.clone(),
+        }
+    }
+
+    pub fn container_stream_index(&self) -> Option<i64> {
+        match self {
+            AudioError::Cancelled => None,
+            AudioError::Failure {
+                container_stream_index,
+                ..
+            } => *container_stream_index,
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, AudioError::Cancelled)
+    }
+}
+
+/// One resolved contribution to decode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodeRequest {
+    pub media_path: String,
+    pub timeline_start: Rational,
+    pub timeline_duration: Rational,
+    pub source_start: Rational,
+    pub source_duration: Rational,
+    pub physical_first_presentation_time: Rational,
+    pub source_sample_rate: i64,
+    pub binding_kind: String,
+    pub container_stream_index: i64,
+    pub format_stream_id: Option<i64>,
+    pub output: AudioSpec,
+    pub block_target: Rational,
+}
+
+/// One half-open contiguous PCM block on the absolute output grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcmBlock {
+    pub output_start_frame: i64,
+    pub output_end_frame: i64,
+    pub payload: Vec<u8>,
+}
+
+/// The result of one exact-Audio-Stream decode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedSegment {
+    pub output_start_frame: i64,
+    pub output_end_frame: i64,
+    pub phase_time_base: Rational,
+    pub first_rebased_input_time: Option<Rational>,
+    pub blocks: Vec<PcmBlock>,
+}
+
+// ---------------------------------------------------------------------------
+// Exact rational helpers
+// ---------------------------------------------------------------------------
+
+fn rat_add(left: &Rational, right: &Rational) -> Rational {
+    Rational::from_i128(
+        left.num as i128 * right.den as i128 + right.num as i128 * left.den as i128,
+        left.den as i128 * right.den as i128,
+    )
+}
+
+fn rat_sub(left: &Rational, right: &Rational) -> Rational {
+    left.sub(right)
+}
+
+fn rat_max(left: &Rational, right: &Rational) -> Rational {
+    if left.cmp_to(right) == std::cmp::Ordering::Less {
+        *right
+    } else {
+        *left
+    }
+}
+
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        let t = b;
+        b = a % b;
+        a = t;
+    }
+    if a == 0 {
+        1
+    } else {
+        a
+    }
+}
+
+fn lcm(a: i128, b: i128) -> i128 {
+    if a == 0 || b == 0 {
+        0
+    } else {
+        (a / gcd(a, b)) * b
+    }
+}
+
+fn ceil_div(num: i128, den: i128) -> i128 {
+    debug_assert!(den > 0);
+    let quotient = num / den;
+    if num % den != 0 && num > 0 {
+        quotient + 1
+    } else {
+        quotient
+    }
+}
+
+/// `Q_R(t) = ceil(t * R)` without float conversion.
+fn sample_index_at_or_after(at: &Rational, sample_rate: i64) -> i64 {
+    ceil_div(at.num as i128 * sample_rate as i128, at.den as i128) as i64
+}
+
+fn phase_time_base(
+    timeline_start: &Rational,
+    source_start: &Rational,
+    physical_first: &Rational,
+    stream_time_base: &Rational,
+    source_sample_rate: i64,
+    output_sample_rate: i64,
+) -> Result<Rational, AudioError> {
+    let mut denominator: i128 = 1;
+    for value in [
+        timeline_start.den,
+        source_start.den,
+        physical_first.den,
+        stream_time_base.den,
+        source_sample_rate,
+        output_sample_rate,
+    ] {
+        denominator = lcm(denominator, value as i128);
+    }
+    if denominator > MAX_PHASE_DENOMINATOR {
+        return Err(AudioError::new(
+            "media_resample_phase_unrepresentable",
+            "Exact Timeline phase exceeds FFmpeg rational time-base limits",
+        ));
+    }
+    Ok(Rational::new(1, denominator as i64))
+}
+
+fn exact_ratio(value: &Rational, base: &Rational) -> Option<i64> {
+    // value / base must be an integer.
+    let num = value.num as i128 * base.den as i128;
+    let den = value.den as i128 * base.num as i128;
+    if den == 0 || num % den != 0 {
+        None
+    } else {
+        Some((num / den) as i64)
+    }
+}
+
+fn physical_time(pts: i64, time_base: &Rational) -> Rational {
+    Rational::from_i128(pts as i128 * time_base.num as i128, time_base.den as i128)
+}
+
+// ---------------------------------------------------------------------------
+// Exact-Audio-Stream decode
+// ---------------------------------------------------------------------------
+
+/// Blocking-I/O hooks so the binding can release the Python GIL.
+pub trait BlockingIo {
+    fn read_frame(
+        &self,
+        context: *mut ffi::AVFormatContext,
+        packet: *mut ffi::AVPacket,
+    ) -> c_int;
+    fn seek_frame(
+        &self,
+        context: *mut ffi::AVFormatContext,
+        stream_index: c_int,
+        timestamp: i64,
+    ) -> c_int;
+    /// Run one native operation with the Python GIL released where the
+    /// binding can do so.  Cancellation checks stay outside this call so the
+    /// caller's predicate is always evaluated with the GIL held.
+    fn detached<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R;
+}
+
+/// Direct FFmpeg I/O with no GIL involvement (unit tests only).
+#[cfg(test)]
+pub struct DirectIo;
+
+#[cfg(test)]
+impl BlockingIo for DirectIo {
+    fn read_frame(
+        &self,
+        context: *mut ffi::AVFormatContext,
+        packet: *mut ffi::AVPacket,
+    ) -> c_int {
+        unsafe { ffi::av_read_frame(context, packet) }
+    }
+
+    fn seek_frame(
+        &self,
+        context: *mut ffi::AVFormatContext,
+        stream_index: c_int,
+        timestamp: i64,
+    ) -> c_int {
+        unsafe {
+            ffi::av_seek_frame(context, stream_index, timestamp, AVSEEK_FLAG_BACKWARD)
+        }
+    }
+
+    fn detached<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R {
+        f()
+    }
+}
+
+struct OwnedPacket(*mut ffi::AVPacket);
+
+impl OwnedPacket {
+    fn new() -> Result<Self, AudioError> {
+        let packet = unsafe { ffi::av_packet_alloc() };
+        if packet.is_null() {
+            return Err(AudioError::new(
+                "media_open_failed",
+                "Unable to allocate a demux packet",
+            ));
+        }
+        Ok(OwnedPacket(packet))
+    }
+
+    fn as_ptr(&self) -> *mut ffi::AVPacket {
+        self.0
+    }
+}
+
+impl Drop for OwnedPacket {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { ffi::av_packet_free(&mut self.0) };
+        }
+    }
+}
+
+struct SegmentDecoder {
+    resampler: Option<ffmpeg::software::resampling::Context>,
+    parts: Vec<(i64, Vec<u8>)>,
+    previous_start: Option<Rational>,
+    previous_end: Option<Rational>,
+    first_rebased: Option<Rational>,
+    fed_frames: i64,
+    reached_end: bool,
+}
+
+impl SegmentDecoder {
+    fn new() -> Self {
+        SegmentDecoder {
+            resampler: None,
+            parts: Vec::new(),
+            previous_start: None,
+            previous_end: None,
+            first_rebased: None,
+            fed_frames: 0,
+            reached_end: false,
+        }
+    }
+
+    fn dst_format(_output: &AudioSpec) -> FfSample {
+        // The resampler always emits unclamped packed float32 so a contribution
+        // keeps its headroom for the shared mixer; integer target formats are
+        // quantized once from that signal in `push_output`.
+        FfSample::F32(SampleType::Packed)
+    }
+
+    fn dst_layout(output: &AudioSpec) -> ChannelLayout {
+        ChannelLayout::default(output.channel_count as i32)
+    }
+
+    fn handle_frame(
+        &mut self,
+        request: &DecodeRequest,
+        frame: &mut ffmpeg::frame::Audio,
+        physical: &Rational,
+        decode_start: &Rational,
+        decode_end: &Rational,
+        phase: &Rational,
+    ) -> Result<(), AudioError> {
+        let frame_rate = frame.rate() as i64;
+        let samples = frame.samples();
+        if frame_rate != request.source_sample_rate || samples == 0 {
+            return Err(AudioError::new(
+                "media_audio_sample_rate_mismatch",
+                "Decoded audio frame rate/sample count is invalid",
+            ));
+        }
+        let channels = frame.channel_layout().channels();
+        if channels != 1 && channels != 2 {
+            return Err(AudioError::new(
+                "media_audio_layout_unsupported",
+                "Shared audio DSP supports only mono/stereo source layouts",
+            ));
+        }
+        let frame_end = rat_add(
+            physical,
+            &Rational::new(samples as i64, request.source_sample_rate),
+        );
+        if let Some(previous_start) = &self.previous_start {
+            if physical.cmp_to(previous_start) != std::cmp::Ordering::Greater {
+                return Err(AudioError::new(
+                    "media_audio_pts_discontinuity",
+                    "Decoded audio PTS is not strictly increasing",
+                ));
+            }
+        }
+        if let Some(previous_end) = &self.previous_end {
+            if physical != previous_end {
+                return Err(AudioError::new(
+                    "media_audio_pts_discontinuity",
+                    "Decoded audio PTS is not sample-contiguous",
+                ));
+            }
+        }
+        self.previous_start = Some(*physical);
+        self.previous_end = Some(frame_end);
+        if frame_end.cmp_to(decode_start) != std::cmp::Ordering::Greater {
+            return Ok(());
+        }
+        if physical.cmp_to(decode_end) != std::cmp::Ordering::Less {
+            self.reached_end = true;
+            return Ok(());
+        }
+        let rebased = rat_add(
+            &request.timeline_start,
+            &rat_sub(
+                &rat_sub(physical, &request.physical_first_presentation_time),
+                &request.source_start,
+            ),
+        );
+        if exact_ratio(&rebased, phase).is_none() {
+            return Err(AudioError::new(
+                "media_resample_phase_unrepresentable",
+                "Timeline-rebased input PTS is not exact in the selected time base",
+            ));
+        }
+        if self.first_rebased.is_none() {
+            self.first_rebased = Some(rebased);
+        }
+        self.fed_frames += 1;
+        self.feed(request, frame, &rebased, phase)
+    }
+
+    fn feed(
+        &mut self,
+        request: &DecodeRequest,
+        frame: &mut ffmpeg::frame::Audio,
+        rebased: &Rational,
+        phase: &Rational,
+    ) -> Result<(), AudioError> {
+        let dst_format = Self::dst_format(&request.output);
+        let dst_layout = Self::dst_layout(&request.output);
+        if self.resampler.is_none() {
+            let resampler = ffmpeg::software::resampling::Context::get(
+                frame.format(),
+                frame.channel_layout(),
+                request.source_sample_rate as u32,
+                dst_format,
+                dst_layout,
+                request.output.sample_rate as u32,
+            )
+            .map_err(|error| {
+                AudioError::new(
+                    "media_resample_failed",
+                    format!("Unable to create audio resampler: {error}"),
+                )
+            })?;
+            self.resampler = Some(resampler);
+        }
+        let rebased_pts = exact_ratio(rebased, phase).ok_or_else(|| {
+            AudioError::new(
+                "media_resample_phase_unrepresentable",
+                "Timeline-rebased input PTS is not exact in the selected time base",
+            )
+        })?;
+        if phase.num > i32::MAX as i64 || phase.den > i32::MAX as i64 {
+            return Err(AudioError::new(
+                "media_resample_phase_unrepresentable",
+                "Timeline phase exceeds FFmpeg rational limits",
+            ));
+        }
+        let in_rate = request.source_sample_rate;
+        let out_rate = request.output.sample_rate;
+        // Mirror libavfilter's `aresample`: scale the rebased input PTS into
+        // the resampler's internal unit and let `swr_next_pts` compensate the
+        // filter delay before converting, so the emitted frame's timeline
+        // position matches the input phase instead of the raw group delay.
+        let resampler = self.resampler.as_mut().expect("resampler present");
+        let inpts = unsafe {
+            ffi::av_rescale(rebased_pts, phase.num * out_rate * in_rate, phase.den)
+        };
+        let outpts = unsafe { ffi::swr_next_pts(resampler.as_mut_ptr(), inpts) };
+        let start = rounded_div(outpts, in_rate);
+        let samples = frame.samples();
+        let bound =
+            unsafe { ffi::swr_get_out_samples(resampler.as_mut_ptr(), samples as c_int) };
+        let capacity = (if bound < 1 { 1 } else { bound as usize }) + 1024;
+        let mut output = ffmpeg::frame::Audio::new(dst_format, capacity, dst_layout);
+        let converted = unsafe {
+            ffi::swr_convert(
+                resampler.as_mut_ptr(),
+                (*output.as_mut_ptr()).data.as_mut_ptr(),
+                capacity as c_int,
+                (*frame.as_ptr()).data.as_ptr() as *const *const u8,
+                samples as c_int,
+            )
+        };
+        if converted < 0 {
+            return Err(AudioError::new(
+                "media_resample_failed",
+                "AudioResampler rejected Timeline-rebased input",
+            ));
+        }
+        self.push_output(request, start, &output, converted as usize)
+    }
+
+    fn flush(&mut self, request: &DecodeRequest) -> Result<(), AudioError> {
+        if self.resampler.is_none() {
+            return Ok(());
+        }
+        let dst_format = Self::dst_format(&request.output);
+        let dst_layout = Self::dst_layout(&request.output);
+        let in_rate = request.source_sample_rate;
+        loop {
+            let resampler = self.resampler.as_mut().expect("checked above");
+            let outpts = unsafe { ffi::swr_next_pts(resampler.as_mut_ptr(), i64::MIN) };
+            let start = rounded_div(outpts, in_rate);
+            let bound = unsafe { ffi::swr_get_out_samples(resampler.as_mut_ptr(), 0) };
+            let capacity = (if bound < 1 { 1 } else { bound as usize }) + 1024;
+            let mut output =
+                ffmpeg::frame::Audio::new(dst_format, capacity, dst_layout);
+            let converted = unsafe {
+                ffi::swr_convert(
+                    resampler.as_mut_ptr(),
+                    (*output.as_mut_ptr()).data.as_mut_ptr(),
+                    capacity as c_int,
+                    ptr::null(),
+                    0,
+                )
+            };
+            if converted < 0 {
+                return Err(AudioError::new(
+                    "media_resample_failed",
+                    "Unable to flush the audio resampler",
+                ));
+            }
+            if converted == 0 {
+                break;
+            }
+            self.push_output(request, start, &output, converted as usize)?;
+        }
+        Ok(())
+    }
+
+    fn push_output(
+        &mut self,
+        request: &DecodeRequest,
+        start: i64,
+        output: &ffmpeg::frame::Audio,
+        converted: usize,
+    ) -> Result<(), AudioError> {
+        if converted == 0 {
+            return Ok(());
+        }
+        let channel_count = request.output.channel_count as usize;
+        let float_bytes = converted * channel_count * 4;
+        let raw = output.data(0);
+        if raw.len() < float_bytes {
+            return Err(AudioError::new(
+                "media_resample_output_short",
+                "Resampled audio plane is shorter than its sample count",
+            ));
+        }
+        let payload = convert_resampled_to_spec(&raw[..float_bytes], &request.output);
+        self.parts.push((start, payload));
+        Ok(())
+    }
+}
+
+/// Convert unclamped compact float32 samples to the requested output format.
+///
+/// `Float32` is passed through unchanged so a contribution keeps its headroom
+/// for the shared mixer; integer formats use the single documented quantize
+/// policy (round half away from zero, then saturate).
+fn convert_resampled_to_spec(raw: &[u8], output: &AudioSpec) -> Vec<u8> {
+    if output.sample_format == SampleFormat::Float32 {
+        return raw.to_vec();
+    }
+    let totals: Vec<f64> = raw
+        .chunks_exact(4)
+        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64)
+        .collect();
+    quantize(&totals, output)
+}
+
+/// `ROUNDED_DIV`, matching libavfilter's output PTS rounding.
+fn rounded_div(value: i64, divisor: i64) -> i64 {
+    if value > 0 {
+        (value + (divisor >> 1)) / divisor
+    } else {
+        (value - (divisor >> 1)) / divisor
+    }
+}
+
+/// One open bound Audio Stream reused across consecutive decodes.
+///
+/// The session is not thread-safe: its owning consumer serializes every call.
+/// `Send` is asserted so the binding can release the GIL around the blocking
+/// open/read/seek while the cache stays behind the mixer's mutex.
+struct DecodeSession {
+    media_path: String,
+    container_stream_index: i64,
+    format_stream_id: Option<i64>,
+    input: ffmpeg::format::context::Input,
+    parameters: ffmpeg::codec::Parameters,
+    stream_time_base: Rational,
+    physical_first: Rational,
+    source_sample_rate: i64,
+}
+
+unsafe impl Send for DecodeSession {}
+
+impl DecodeSession {
+    fn matches(&self, request: &DecodeRequest) -> bool {
+        self.media_path == request.media_path
+            && self.container_stream_index == request.container_stream_index
+            && self.format_stream_id == request.format_stream_id
+    }
+}
+
+/// Bounded LRU cache of open decode sessions owned by one DSP consumer.
+///
+/// Reusing the open container keeps the one-time demuxer parse (and its
+/// benign container-metadata warnings) out of continuous playback while
+/// keeping at most `budget` file handles alive.  `clear()` is the explicit
+/// release boundary for tab switch and close.
+pub struct SessionCache {
+    budget: usize,
+    sessions: Vec<DecodeSession>,
+    opened: u64,
+}
+
+impl SessionCache {
+    pub fn new(budget: usize) -> Self {
+        SessionCache {
+            budget: budget.max(1),
+            sessions: Vec::new(),
+            opened: 0,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.sessions.clear();
+    }
+
+    pub fn retained(&self) -> usize {
+        self.sessions.len()
+    }
+
+    pub fn opened(&self) -> u64 {
+        self.opened
+    }
+
+    fn acquire<IO: BlockingIo>(
+        &mut self,
+        request: &DecodeRequest,
+        io: &IO,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<&mut DecodeSession, AudioError> {
+        if let Some(position) = self
+            .sessions
+            .iter()
+            .position(|session| session.matches(request))
+        {
+            let session = self.sessions.remove(position);
+            self.sessions.insert(0, session);
+            return Ok(&mut self.sessions[0]);
+        }
+        let session = open_session(request, io, cancelled)?;
+        self.opened += 1;
+        self.sessions.insert(0, session);
+        self.sessions.truncate(self.budget);
+        Ok(&mut self.sessions[0])
+    }
+}
+
+/// Classify an FFmpeg open failure into the stable audio-worker media code.
+///
+/// Permission denial is a distinct member of the Preview `audio_worker`
+/// typed-code closed set, so a refused open must not collapse into the
+/// generic `media_open_failed`; every other open failure keeps that code.
+fn open_failure_code(error: &ffmpeg::Error) -> &'static str {
+    match error {
+        ffmpeg::Error::Other { errno }
+            if *errno == ffmpeg::error::EACCES || *errno == ffmpeg::error::EPERM =>
+        {
+            "media_access_denied"
+        }
+        _ => "media_open_failed",
+    }
+}
+
+fn open_session<IO: BlockingIo>(
+    request: &DecodeRequest,
+    io: &IO,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Result<DecodeSession, AudioError> {
+    let path = Path::new(&request.media_path);
+    if !path.exists() {
+        return Err(AudioError::new(
+            "media_file_missing",
+            format!("Media file does not exist: {}", request.media_path),
+        ));
+    }
+    if !path.is_file() {
+        return Err(AudioError::new(
+            "media_not_file",
+            format!("Media path is not a file: {}", request.media_path),
+        ));
+    }
+    ensure_ffmpeg_initialized().map_err(|error| {
+        AudioError::new(
+            "media_open_failed",
+            format!("Unable to initialize FFmpeg: {}", error.message()),
+        )
+    })?;
+
+    let input = io
+        .detached(|| ffmpeg::format::input(path))
+        .map_err(|error| {
+            AudioError::new(
+                open_failure_code(&error),
+                format!("Unable to open media file {}: {error}", request.media_path),
+            )
+        })?;
+
+    let index = request.container_stream_index;
+    let (parameters, stream_time_base, start_timestamp, mut decoder) = {
+        let stream = input
+            .streams()
+            .find(|candidate| candidate.index() as i64 == index)
+            .ok_or_else(|| {
+                AudioError::indexed(
+                    "media_binding_index_missing",
+                    "Bound global container stream index is absent",
+                    index,
+                )
+            })?;
+        if stream.parameters().medium() != ffmpeg::media::Type::Audio {
+            return Err(AudioError::indexed(
+                "media_binding_kind_mismatch",
+                "Physical stream kind does not match the saved binding",
+                index,
+            ));
+        }
+        if let Some(expected) = request.format_stream_id {
+            if stream.id() as i64 != expected {
+                return Err(AudioError::indexed(
+                    "media_binding_id_mismatch",
+                    "Physical format-specific stream ID does not match the saved binding",
+                    index,
+                ));
+            }
+        }
+        let raw_time_base = stream.time_base();
+        let stream_time_base =
+            Rational::from_i32s(raw_time_base.numerator(), raw_time_base.denominator());
+        if !stream_time_base.is_positive() {
+            return Err(AudioError::indexed(
+                "media_audio_timing_unavailable",
+                "Bound stream has no usable time base",
+                index,
+            ));
+        }
+        let parameters = stream.parameters();
+        let context = ffmpeg::codec::context::Context::from_parameters(parameters.clone())
+            .map_err(|error| {
+                AudioError::new(
+                    "media_open_failed",
+                    format!(
+                        "Unable to open audio decoder for {}: {error}",
+                        request.media_path
+                    ),
+                )
+            })?;
+        let decoder = context.decoder().audio().map_err(|error| {
+            AudioError::new(
+                "media_open_failed",
+                format!(
+                    "Unable to open audio decoder for {}: {error}",
+                    request.media_path
+                ),
+            )
+        })?;
+        (
+            parameters,
+            stream_time_base,
+            stream.start_time(),
+            decoder,
+        )
+    };
+
+    let source_rate = decoder.rate() as i64;
+    if source_rate != request.source_sample_rate {
+        return Err(AudioError::indexed(
+            "media_audio_sample_rate_mismatch",
+            "Physical and approved audio sample rates differ",
+            index,
+        ));
+    }
+    let physical_first = if start_timestamp == ffi::AV_NOPTS_VALUE {
+        decode_first_presentation_time(
+            &input,
+            index,
+            &mut decoder,
+            &stream_time_base,
+            io,
+            cancelled,
+        )?
+    } else {
+        physical_time(start_timestamp, &stream_time_base)
+    };
+    if physical_first != request.physical_first_presentation_time {
+        return Err(AudioError::indexed(
+            "media_audio_timing_unavailable",
+            "Physical audio first PTS differs from the approved observation",
+            index,
+        ));
+    }
+    Ok(DecodeSession {
+        media_path: request.media_path.clone(),
+        container_stream_index: index,
+        format_stream_id: request.format_stream_id,
+        input,
+        parameters,
+        stream_time_base,
+        physical_first,
+        source_sample_rate: source_rate,
+    })
+}
+
+/// Decode one exact Audio Stream onto the absolute Timeline output grid.
+pub fn decode_segment<IO: BlockingIo>(
+    request: &DecodeRequest,
+    cache: &mut SessionCache,
+    io: &IO,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Result<DecodedSegment, AudioError> {
+    if cancelled() {
+        return Err(AudioError::Cancelled);
+    }
+    if request.binding_kind != "audio" {
+        return Err(AudioError::indexed(
+            "media_binding_kind_mismatch",
+            "Saved binding is not an audio binding",
+            request.container_stream_index,
+        ));
+    }
+
+    let timeline_end = rat_add(&request.timeline_start, &request.timeline_duration);
+    let source_end = rat_add(&request.source_start, &request.source_duration);
+    let output_start_frame =
+        sample_index_at_or_after(&request.timeline_start, request.output.sample_rate);
+    let output_end_frame =
+        sample_index_at_or_after(&timeline_end, request.output.sample_rate);
+
+    let index = request.container_stream_index;
+    let session = cache.acquire(request, io, cancelled)?;
+    if session.source_sample_rate != request.source_sample_rate {
+        return Err(AudioError::indexed(
+            "media_audio_sample_rate_mismatch",
+            "Physical and approved audio sample rates differ",
+            index,
+        ));
+    }
+    if session.physical_first != request.physical_first_presentation_time {
+        return Err(AudioError::indexed(
+            "media_audio_timing_unavailable",
+            "Physical audio first PTS differs from the approved observation",
+            index,
+        ));
+    }
+    let stream_time_base = session.stream_time_base;
+    let physical_first = session.physical_first;
+    // A fresh decoder per decode preserves the exact decoder-open semantics
+    // (codec priming/delay) that the previous per-call container open had;
+    // only the container parse is reused.
+    let decoder_context =
+        ffmpeg::codec::context::Context::from_parameters(session.parameters.clone()).map_err(
+            |error| {
+                AudioError::new(
+                    "media_open_failed",
+                    format!(
+                        "Unable to open audio decoder for {}: {error}",
+                        request.media_path
+                    ),
+                )
+            },
+        )?;
+    let mut decoder = decoder_context.decoder().audio().map_err(|error| {
+        AudioError::new(
+            "media_open_failed",
+            format!(
+                "Unable to open audio decoder for {}: {error}",
+                request.media_path
+            ),
+        )
+    })?;
+
+    let phase = phase_time_base(
+        &request.timeline_start,
+        &request.source_start,
+        &physical_first,
+        &stream_time_base,
+        request.source_sample_rate,
+        request.output.sample_rate,
+    )?;
+
+    if output_end_frame <= output_start_frame {
+        return Ok(DecodedSegment {
+            output_start_frame,
+            output_end_frame,
+            phase_time_base: phase,
+            first_rebased_input_time: None,
+            blocks: Vec::new(),
+        });
+    }
+
+    let physical_start = rat_add(&physical_first, &request.source_start);
+    let physical_end = rat_add(&physical_first, &source_end);
+    let preroll = Rational::new(PREROLL.0, PREROLL.1);
+    let decode_start = rat_max(&physical_first, &rat_sub(&physical_start, &preroll));
+    let decode_end = rat_add(&physical_end, &preroll);
+
+    let context = unsafe { session.input.as_ptr() } as *mut ffi::AVFormatContext;
+    // Seek to the decode-window start rather than the output-window start so
+    // the codec keeps the preroll history that makes a subrange decode phase
+    // consistent with a continuous decode of the same source.
+    let timestamp = decode_start.div_floor(&stream_time_base);
+    let seek_result = io.seek_frame(context, index as c_int, timestamp);
+    if seek_result < 0 {
+        return Err(AudioError::new(
+            "media_seek_failed",
+            "Unable to seek media file",
+        ));
+    }
+    io.detached(|| unsafe { ffi::avcodec_flush_buffers(decoder.as_mut_ptr()) });
+
+    let packet = OwnedPacket::new()?;
+    let mut state = SegmentDecoder::new();
+    let mut eof_sent = false;
+    loop {
+        if cancelled() {
+            return Err(AudioError::Cancelled);
+        }
+        let mut frame = ffmpeg::frame::Audio::empty();
+        let received = io.detached(|| unsafe {
+            ffi::avcodec_receive_frame(decoder.as_mut_ptr(), frame.as_mut_ptr())
+        });
+        if received == 0 {
+            let pts = frame.pts().ok_or_else(|| {
+                AudioError::new(
+                    "media_audio_pts_discontinuity",
+                    "Decoded audio frame has no usable PTS/time base",
+                )
+            })?;
+            let physical = physical_time(pts, &stream_time_base);
+            io.detached(|| {
+                state.handle_frame(
+                    request,
+                    &mut frame,
+                    &physical,
+                    &decode_start,
+                    &decode_end,
+                    &phase,
+                )
+            })?;
+            if state.reached_end {
+                break;
+            }
+            continue;
+        }
+        if received == ffi::AVERROR(ffi::EAGAIN) {
+            // Need more packets.
+        } else if received == ffi::AVERROR_EOF {
+            break;
+        } else {
+            return Err(AudioError::new(
+                "media_decode_failed",
+                "Unable to decode audio media file",
+            ));
+        }
+        if eof_sent {
+            break;
+        }
+        unsafe { ffi::av_packet_unref(packet.as_ptr()) };
+        let packet_ptr = packet.as_ptr() as usize;
+        let read = io.read_frame(context, packet.as_ptr());
+        if read == ffi::AVERROR_EOF {
+            let sent = io.detached(|| unsafe {
+                ffi::avcodec_send_packet(decoder.as_mut_ptr(), ptr::null())
+            });
+            if sent < 0 && sent != ffi::AVERROR(ffi::EAGAIN) {
+                return Err(AudioError::new(
+                    "media_decode_failed",
+                    "Unable to flush audio media file",
+                ));
+            }
+            eof_sent = true;
+            continue;
+        }
+        if read < 0 {
+            return Err(AudioError::new(
+                "media_decode_failed",
+                "Unable to read media file",
+            ));
+        }
+        if unsafe { (*packet.as_ptr()).stream_index } != index as c_int {
+            continue;
+        }
+        let sent = io.detached(|| unsafe {
+            ffi::avcodec_send_packet(
+                decoder.as_mut_ptr(),
+                packet_ptr as *mut ffi::AVPacket,
+            )
+        });
+        if sent < 0 && sent != ffi::AVERROR(ffi::EAGAIN) {
+            return Err(AudioError::new(
+                "media_decode_failed",
+                "Unable to decode audio media file",
+            ));
+        }
+    }
+
+    if cancelled() {
+        return Err(AudioError::Cancelled);
+    }
+    if state.fed_frames == 0 || state.first_rebased.is_none() {
+        return Err(AudioError::new(
+            "media_audio_sample_unavailable",
+            "No decoded audio samples cover the requested source range",
+        ));
+    }
+    io.detached(|| state.flush(request))?;
+    let payload = crop_contiguous_output(
+        &state.parts,
+        output_start_frame,
+        output_end_frame,
+        request.output.bytes_per_frame(),
+    )?;
+    let blocks = split_payload(
+        &payload,
+        output_start_frame,
+        output_end_frame,
+        &request.output,
+        &request.block_target,
+    )?;
+    Ok(DecodedSegment {
+        output_start_frame,
+        output_end_frame,
+        phase_time_base: phase,
+        first_rebased_input_time: state.first_rebased,
+        blocks,
+    })
+}
+
+fn decode_first_presentation_time<IO: BlockingIo>(
+    input: &ffmpeg::format::context::Input,
+    index: i64,
+    decoder: &mut ffmpeg::decoder::Audio,
+    stream_time_base: &Rational,
+    io: &IO,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Result<Rational, AudioError> {
+    let context = unsafe { input.as_ptr() } as *mut ffi::AVFormatContext;
+    let packet = OwnedPacket::new()?;
+    let mut eof_sent = false;
+    loop {
+        if cancelled() {
+            return Err(AudioError::Cancelled);
+        }
+        let mut frame = ffmpeg::frame::Audio::empty();
+        let received = io.detached(|| unsafe {
+            ffi::avcodec_receive_frame(decoder.as_mut_ptr(), frame.as_mut_ptr())
+        });
+        if received == 0 {
+            if let Some(pts) = frame.pts() {
+                return Ok(physical_time(pts, stream_time_base));
+            }
+            continue;
+        }
+        if received == ffi::AVERROR(ffi::EAGAIN) {
+            // Need more packets.
+        } else if received == ffi::AVERROR_EOF {
+            break;
+        } else {
+            return Err(AudioError::new(
+                "media_audio_timing_unavailable",
+                "Bound stream has no first presentation PTS",
+            ));
+        }
+        if eof_sent {
+            break;
+        }
+        unsafe { ffi::av_packet_unref(packet.as_ptr()) };
+        let packet_ptr = packet.as_ptr() as usize;
+        let read = io.read_frame(context, packet.as_ptr());
+        if read == ffi::AVERROR_EOF {
+            let sent = io.detached(|| unsafe {
+                ffi::avcodec_send_packet(decoder.as_mut_ptr(), ptr::null())
+            });
+            if sent < 0 && sent != ffi::AVERROR(ffi::EAGAIN) {
+                break;
+            }
+            eof_sent = true;
+            continue;
+        }
+        if read < 0 {
+            break;
+        }
+        if unsafe { (*packet.as_ptr()).stream_index } != index as c_int {
+            continue;
+        }
+        let sent = io.detached(|| unsafe {
+            ffi::avcodec_send_packet(decoder.as_mut_ptr(), packet_ptr as *mut ffi::AVPacket)
+        });
+        if sent < 0 && sent != ffi::AVERROR(ffi::EAGAIN) {
+            break;
+        }
+    }
+    Err(AudioError::new(
+        "media_audio_timing_unavailable",
+        "Bound stream has no first presentation PTS",
+    ))
+}
+
+fn crop_contiguous_output(
+    parts: &[(i64, Vec<u8>)],
+    output_start: i64,
+    output_end: i64,
+    frame_bytes: usize,
+) -> Result<Vec<u8>, AudioError> {
+    let mut cursor = output_start;
+    let mut payload = Vec::new();
+    for (part_start, raw) in parts {
+        let part_frames = (raw.len() / frame_bytes) as i64;
+        let part_end = part_start + part_frames;
+        if part_end <= cursor || *part_start >= output_end {
+            continue;
+        }
+        let take_start = cursor.max(*part_start);
+        if take_start > cursor {
+            return Err(AudioError::new(
+                "media_resample_output_short",
+                "Resampled output has a gap before the canonical Timeline window",
+            ));
+        }
+        let take_end = part_end.min(output_end);
+        let byte_start = ((take_start - part_start) as usize) * frame_bytes;
+        let byte_end = ((take_end - part_start) as usize) * frame_bytes;
+        payload.extend_from_slice(&raw[byte_start..byte_end]);
+        cursor = take_end;
+        if cursor == output_end {
+            break;
+        }
+    }
+    if cursor != output_end {
+        return Err(AudioError::new(
+            "media_resample_output_short",
+            "Resampled output does not cover the canonical Timeline window",
+        ));
+    }
+    Ok(payload)
+}
+
+fn split_payload(
+    payload: &[u8],
+    output_start: i64,
+    output_end: i64,
+    output: &AudioSpec,
+    block_target: &Rational,
+) -> Result<Vec<PcmBlock>, AudioError> {
+    let frame_bytes = output.bytes_per_frame();
+    let expected = ((output_end - output_start) as usize) * frame_bytes;
+    if payload.len() != expected {
+        return Err(AudioError::new(
+            "media_resample_output_short",
+            "PCM payload length does not match the canonical output window",
+        ));
+    }
+    let block_frames = sample_index_at_or_after(block_target, output.sample_rate).max(1);
+    let mut blocks = Vec::new();
+    let mut frame = output_start;
+    while frame < output_end {
+        let block_end = (frame + block_frames).min(output_end);
+        let byte_start = ((frame - output_start) as usize) * frame_bytes;
+        let byte_end = ((block_end - output_start) as usize) * frame_bytes;
+        blocks.push(PcmBlock {
+            output_start_frame: frame,
+            output_end_frame: block_end,
+            payload: payload[byte_start..byte_end].to_vec(),
+        });
+        frame = block_end;
+    }
+    Ok(blocks)
+}
+
+// ---------------------------------------------------------------------------
+// Shared mix kernel
+// ---------------------------------------------------------------------------
+
+/// Sum normalized `float32` payloads and convert once to `output`.
+pub fn mix_pcm_payloads(
+    payloads: &[Vec<u8>],
+    frame_count: i64,
+    output: &AudioSpec,
+) -> Result<Vec<u8>, AudioError> {
+    if frame_count < 0 {
+        return Err(AudioError::new(
+            "media_audio_mix_invalid",
+            "frame_count must be non-negative",
+        ));
+    }
+    let item_count = (frame_count * output.channel_count) as usize;
+    let expected_bytes = item_count * _NORMALIZED_SAMPLE_BYTES;
+    for payload in payloads {
+        if payload.len() != expected_bytes {
+            return Err(AudioError::new(
+                "media_audio_mix_invalid",
+                "Contribution payload does not match the output window",
+            ));
+        }
+    }
+    let mut totals = vec![0.0f64; item_count];
+    for payload in payloads {
+        for (index, total) in totals.iter_mut().enumerate() {
+            let offset = index * _NORMALIZED_SAMPLE_BYTES;
+            let value = f32::from_le_bytes([
+                payload[offset],
+                payload[offset + 1],
+                payload[offset + 2],
+                payload[offset + 3],
+            ]);
+            *total += value as f64;
+        }
+    }
+    Ok(quantize(&totals, output))
+}
+
+fn quantize(totals: &[f64], output: &AudioSpec) -> Vec<u8> {
+    match output.sample_format {
+        SampleFormat::Float32 => {
+            let mut out = Vec::with_capacity(totals.len() * 4);
+            for total in totals {
+                let value = total.clamp(-1.0, 1.0) as f32;
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            out
+        }
+        SampleFormat::Int16 => quantize_integer(totals, 32_768.0, -32_768, 32_767, 2),
+        SampleFormat::Int32 => quantize_integer(
+            totals,
+            2_147_483_648.0,
+            -2_147_483_648,
+            2_147_483_647,
+            4,
+        ),
+        SampleFormat::Uint8 => {
+            let mut out = Vec::with_capacity(totals.len());
+            for total in totals {
+                let value = round_half_away_f64(total * 128.0) + 128;
+                let value = value.clamp(0, 255) as u8;
+                out.push(value);
+            }
+            out
+        }
+    }
+}
+
+fn quantize_integer(
+    totals: &[f64],
+    scale: f64,
+    minimum: i64,
+    maximum: i64,
+    bytes: usize,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(totals.len() * bytes);
+    for total in totals {
+        let value = round_half_away_f64(total * scale).clamp(minimum, maximum);
+        if bytes == 2 {
+            out.extend_from_slice(&(value as i16).to_le_bytes());
+        } else {
+            out.extend_from_slice(&(value as i32).to_le_bytes());
+        }
+    }
+    out
+}
+
+fn round_half_away_f64(value: f64) -> i64 {
+    // Rust's `round` rounds half-way cases away from zero, matching the
+    // documented §14.3 policy; the `as i64` cast saturates on overflow, and
+    // the caller clamps to the target range.
+    value.round() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(num: i64, den: i64) -> Rational {
+        Rational::new(num, den)
+    }
+
+    #[test]
+    fn ceil_grid_uses_exact_rationals() {
+        assert_eq!(sample_index_at_or_after(&r(1, 30_000), 44_100), 2);
+        assert_eq!(sample_index_at_or_after(&r(1, 88_200), 48_000), 1);
+        assert_eq!(sample_index_at_or_after(&r(1, 88_200), 44_100), 1);
+        assert_eq!(sample_index_at_or_after(&r(0, 1), 48_000), 0);
+    }
+
+    #[test]
+    fn open_failure_classifies_permission_denial_and_keeps_other_failures() {
+        // The Preview audio-worker typed-code closed set distinguishes a
+        // refused permission from a generic open failure, so the native open
+        // boundary must not collapse `EACCES`/`EPERM` into `media_open_failed`.
+        assert_eq!(
+            open_failure_code(&ffmpeg::Error::Other {
+                errno: ffmpeg::error::EACCES
+            }),
+            "media_access_denied"
+        );
+        assert_eq!(
+            open_failure_code(&ffmpeg::Error::Other {
+                errno: ffmpeg::error::EPERM
+            }),
+            "media_access_denied"
+        );
+        assert_eq!(
+            open_failure_code(&ffmpeg::Error::Other {
+                errno: ffmpeg::error::EIO
+            }),
+            "media_open_failed"
+        );
+        assert_eq!(
+            open_failure_code(&ffmpeg::Error::InvalidData),
+            "media_open_failed"
+        );
+        assert_eq!(open_failure_code(&ffmpeg::Error::Eof), "media_open_failed");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn open_session_classifies_a_refused_open_as_access_denied() {
+        use std::fs::{create_dir_all, remove_file, OpenOptions};
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::path::PathBuf;
+
+        // Use a private copy of the fixture so the exclusive share mode below
+        // cannot interfere with other parallel fixture consumers.  Holding
+        // the copy with `share_mode(0)` makes the real `avformat_open_input`
+        // call fail deterministically (no ACL or elevation), so the production
+        // open path maps it to `media_access_denied` rather than a mocked error.
+        let mut directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        directory.pop();
+        directory.pop();
+        directory.push("tests");
+        directory.push(".tmp");
+        directory.push("native-audio-open");
+        create_dir_all(&directory).expect("temp directory");
+        let locked = directory.join(format!("refused-{}.mp4", std::process::id()));
+        std::fs::copy(fixture("av_multistream.mp4"), &locked).expect("fixture copy");
+        let exclusive = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .expect("exclusive open of the private copy");
+
+        let mut request = request(
+            "av_multistream.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        request.media_path = locked.to_string_lossy().into_owned();
+        let mut cancel = || false;
+        let mut cache = SessionCache::new(2);
+        let error = decode_segment(&request, &mut cache, &DirectIo, &mut cancel)
+            .expect_err("a refused open must not decode");
+        drop(exclusive);
+        let _ = remove_file(&locked);
+        let _ = std::fs::remove_dir(&directory);
+        assert_eq!(error.code(), "media_access_denied");
+    }
+
+    #[test]
+    fn phase_time_base_is_the_lcm_of_all_denominators() {
+        let phase = phase_time_base(
+            &r(1, 30_000),
+            &r(1, 88_200),
+            &r(0, 1),
+            &r(1, 48_000),
+            44_100,
+            48_000,
+        )
+        .expect("phase");
+        assert_eq!(phase, r(1, 35_280_000));
+    }
+
+    #[test]
+    fn mix_sums_ordered_contributions_at_unity_gain() {
+        let first = f32_payload(&[0.5, -1.0, 0.25, -0.125]);
+        let second = f32_payload(&[0.25, -0.5, -0.125, 0.5]);
+        let mixed = mix_pcm_payloads(
+            &[first, second],
+            2,
+            &AudioSpec {
+                sample_rate: 48_000,
+                channel_count: 2,
+                sample_format: SampleFormat::Int16,
+            },
+        )
+        .expect("mixed");
+        assert_eq!(i16_values(&mixed), vec![24_576, -32_768, 4_096, 12_288]);
+    }
+
+    #[test]
+    fn mix_preserves_headroom_before_final_quantization() {
+        let above = f32_payload(&[1.5]);
+        let below = f32_payload(&[-0.75]);
+        let float = mix_pcm_payloads(
+            &[above.clone(), below.clone()],
+            1,
+            &AudioSpec {
+                sample_rate: 48_000,
+                channel_count: 1,
+                sample_format: SampleFormat::Float32,
+            },
+        )
+        .expect("mixed");
+        assert_eq!(f32_values(&float), vec![0.75]);
+        let int16 = mix_pcm_payloads(
+            &[above, below],
+            1,
+            &AudioSpec {
+                sample_rate: 48_000,
+                channel_count: 1,
+                sample_format: SampleFormat::Int16,
+            },
+        )
+        .expect("mixed");
+        assert_eq!(i16_values(&int16), vec![24_576]);
+    }
+
+    #[test]
+    fn mix_saturates_instead_of_wrapping() {
+        let high = f32_payload(&[1.5, 0.5, -1.5, -0.5]);
+        let low = f32_payload(&[1.5, -0.5, -1.5, 0.5]);
+        let mixed = mix_pcm_payloads(
+            &[high, low],
+            2,
+            &AudioSpec {
+                sample_rate: 48_000,
+                channel_count: 2,
+                sample_format: SampleFormat::Int16,
+            },
+        )
+        .expect("mixed");
+        assert_eq!(i16_values(&mixed), vec![32_767, 0, -32_768, 0]);
+    }
+
+    #[test]
+    fn mix_zero_contributions_is_canonical_silence() {
+        let mixed = mix_pcm_payloads(
+            &[],
+            3,
+            &AudioSpec {
+                sample_rate: 48_000,
+                channel_count: 2,
+                sample_format: SampleFormat::Int16,
+            },
+        )
+        .expect("mixed");
+        assert_eq!(mixed.len(), 3 * 4);
+        assert!(mixed.iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn mix_rejects_payload_length_mismatch() {
+        let error = mix_pcm_payloads(
+            &[vec![0, 0, 0, 0]],
+            2,
+            &AudioSpec {
+                sample_rate: 48_000,
+                channel_count: 2,
+                sample_format: SampleFormat::Int16,
+            },
+        )
+        .expect_err("short payload");
+        assert_eq!(error.code(), "media_audio_mix_invalid");
+    }
+
+    fn f32_payload(values: &[f32]) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(values.len() * 4);
+        for value in values {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        payload
+    }
+
+    fn f32_values(payload: &[u8]) -> Vec<f32> {
+        payload
+            .chunks_exact(4)
+            .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .collect()
+    }
+
+    fn i16_values(payload: &[u8]) -> Vec<i16> {
+        payload
+            .chunks_exact(2)
+            .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect()
+    }
+
+    fn fixture(name: &str) -> String {
+        let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        path.pop();
+        path.pop();
+        path.push("tests");
+        path.push("fixtures");
+        path.push("media");
+        path.push(name);
+        path.to_string_lossy().into_owned()
+    }
+
+    fn request(
+        media: &str,
+        timeline_start: Rational,
+        source_start: Rational,
+        duration: Rational,
+        first_pts: Rational,
+        source_rate: i64,
+        output: AudioSpec,
+    ) -> DecodeRequest {
+        DecodeRequest {
+            media_path: fixture(media),
+            timeline_start,
+            timeline_duration: duration,
+            source_start,
+            source_duration: duration,
+            physical_first_presentation_time: first_pts,
+            source_sample_rate: source_rate,
+            binding_kind: "audio".to_string(),
+            container_stream_index: 1,
+            format_stream_id: Some(2),
+            output,
+            block_target: Rational::new(1, 50),
+        }
+    }
+
+    fn int16_stereo() -> AudioSpec {
+        AudioSpec {
+            sample_rate: 48_000,
+            channel_count: 2,
+            sample_format: SampleFormat::Int16,
+        }
+    }
+
+    fn stereo(format: SampleFormat) -> AudioSpec {
+        AudioSpec {
+            sample_rate: 48_000,
+            channel_count: 2,
+            sample_format: format,
+        }
+    }
+
+    /// Independent reference for the single documented quantization policy.
+    fn reference_quantize(samples: &[f32], format: SampleFormat) -> Vec<u8> {
+        let mut out = Vec::with_capacity(samples.len() * format.bytes_per_sample());
+        for value in samples {
+            match format {
+                SampleFormat::Float32 => out.extend_from_slice(&value.to_le_bytes()),
+                SampleFormat::Int16 => {
+                    let quantized = (*value as f64 * 32_768.0)
+                        .round()
+                        .clamp(-32_768.0, 32_767.0) as i16;
+                    out.extend_from_slice(&quantized.to_le_bytes());
+                }
+                SampleFormat::Int32 => {
+                    let quantized = (*value as f64 * 2_147_483_648.0)
+                        .round()
+                        .clamp(-2_147_483_648.0, 2_147_483_647.0) as i32;
+                    out.extend_from_slice(&quantized.to_le_bytes());
+                }
+                SampleFormat::Uint8 => {
+                    let quantized = ((*value as f64 * 128.0).round() + 128.0)
+                        .clamp(0.0, 255.0) as u8;
+                    out.push(quantized);
+                }
+            }
+        }
+        out
+    }
+
+    fn decode_audio_format(media: &str, duration: Rational, output: AudioSpec) -> Vec<u8> {
+        let request = request(media, r(0, 1), r(0, 1), duration, r(0, 1), 48_000, output);
+        let mut cancel = || false;
+        let mut cache = SessionCache::new(2);
+        let segment =
+            decode_segment(&request, &mut cache, &DirectIo, &mut cancel).expect("decode");
+        join(&segment.blocks)
+    }
+
+    fn join(blocks: &[PcmBlock]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for block in blocks {
+            payload.extend_from_slice(&block.payload);
+        }
+        payload
+    }
+
+    #[test]
+    fn native_decode_converts_resampled_float_to_each_target_format() {
+        let duration = r(1, 10);
+        let float_payload = decode_audio_format(
+            "av_multistream.mp4",
+            duration,
+            stereo(SampleFormat::Float32),
+        );
+        let samples: Vec<f32> = float_payload
+            .chunks_exact(4)
+            .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .collect();
+        assert!(samples.iter().any(|value| *value != 0.0), "fixture is silent");
+        for format in [
+            SampleFormat::Uint8,
+            SampleFormat::Int16,
+            SampleFormat::Int32,
+            SampleFormat::Float32,
+        ] {
+            let actual = decode_audio_format(
+                "av_multistream.mp4",
+                duration,
+                stereo(format),
+            );
+            assert_eq!(
+                actual,
+                reference_quantize(&samples, format),
+                "target format {format:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_decode_int16_matches_single_contribution_mix() {
+        let duration = r(1, 10);
+        let float_payload = decode_audio_format(
+            "av_multistream.mp4",
+            duration,
+            stereo(SampleFormat::Float32),
+        );
+        let int16_payload = decode_audio_format(
+            "av_multistream.mp4",
+            duration,
+            stereo(SampleFormat::Int16),
+        );
+        let frame_count = 4_800;
+        let mixed = mix_pcm_payloads(
+            &[float_payload],
+            frame_count,
+            &stereo(SampleFormat::Int16),
+        )
+        .expect("mix");
+        assert_eq!(int16_payload, mixed);
+    }
+
+    #[test]
+    fn native_decode_covers_the_exact_output_grid() {
+        let request = request(
+            "av_sync_preview.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        let mut cancel = || false;
+        let mut cache = SessionCache::new(2);
+        let segment =
+            decode_segment(&request, &mut cache, &DirectIo, &mut cancel).expect("decode");
+        assert_eq!(segment.output_start_frame, 0);
+        assert_eq!(segment.output_end_frame, 4_800);
+        assert_eq!(segment.phase_time_base, r(1, 48_000));
+        assert_eq!(segment.first_rebased_input_time, Some(r(0, 1)));
+        let mut expected = 0;
+        for block in &segment.blocks {
+            assert_eq!(block.output_start_frame, expected);
+            assert!(block.output_end_frame > block.output_start_frame);
+            expected = block.output_end_frame;
+        }
+        assert_eq!(expected, 4_800);
+        assert_eq!(join(&segment.blocks).len(), 4_800 * 4);
+    }
+
+    #[test]
+    fn native_decode_rebases_nonzero_first_pts_phase() {
+        let request = request(
+            "av_cfr_offset.mp4",
+            r(1, 30_000),
+            r(1, 88_200),
+            r(1, 5),
+            r(1, 4),
+            48_000,
+            AudioSpec {
+                sample_rate: 44_100,
+                channel_count: 1,
+                sample_format: SampleFormat::Float32,
+            },
+        );
+        let mut cancel = || false;
+        let mut cache = SessionCache::new(2);
+        let segment =
+            decode_segment(&request, &mut cache, &DirectIo, &mut cancel).expect("decode");
+        assert_eq!(segment.output_start_frame, 2);
+        assert_eq!(segment.output_end_frame, 8_822);
+        assert_eq!(
+            segment.first_rebased_input_time,
+            Some(rat_sub(&r(1, 30_000), &r(1, 88_200)))
+        );
+        assert_eq!(join(&segment.blocks).len(), 8_820 * 4);
+    }
+
+    #[test]
+    fn native_decode_subranges_keep_resampler_phase() {
+        let continuous_request = request(
+            "av_sync_preview.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        let left_request = request(
+            "av_sync_preview.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 20),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        let right_request = request(
+            "av_sync_preview.mp4",
+            r(1, 20),
+            r(1, 20),
+            r(1, 20),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        let mut cancel = || false;
+        let mut cache = SessionCache::new(2);
+        let continuous =
+            decode_segment(&continuous_request, &mut cache, &DirectIo, &mut cancel)
+                .expect("continuous");
+        let left = decode_segment(&left_request, &mut cache, &DirectIo, &mut cancel)
+            .expect("left");
+        let right = decode_segment(&right_request, &mut cache, &DirectIo, &mut cancel)
+            .expect("right");
+        assert_eq!(cache.opened(), 1, "subranges must reuse one open session");
+        assert_eq!(cache.retained(), 1);
+        let continuous_payload = join(&continuous.blocks);
+        let mut joined = join(&left.blocks);
+        joined.extend_from_slice(&join(&right.blocks));
+        assert_eq!(joined, continuous_payload);
+    }
+
+    #[test]
+    fn native_decode_fails_structurally_without_zero_fill() {
+        let request = request(
+            "missing-audio-contribution.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        let mut cancel = || false;
+        let mut cache = SessionCache::new(2);
+        let error = decode_segment(&request, &mut cache, &DirectIo, &mut cancel)
+            .expect_err("missing");
+        assert_eq!(error.code(), "media_file_missing");
+        assert_eq!(cache.opened(), 0, "a missing file never opens a session");
+    }
+
+    #[test]
+    fn session_cache_reuses_matching_sources_and_is_bounded() {
+        let mut cache = SessionCache::new(2);
+        let mut cancel = || false;
+        let first = request(
+            "av_multistream.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        let second = request(
+            "av_multistream.mp4",
+            r(1, 10),
+            r(1, 10),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        decode_segment(&first, &mut cache, &DirectIo, &mut cancel).expect("first");
+        decode_segment(&second, &mut cache, &DirectIo, &mut cancel).expect("second");
+        assert_eq!(cache.opened(), 1, "same source must reuse the session");
+        assert_eq!(cache.retained(), 1);
+
+        let other = request(
+            "av_sync_preview.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        decode_segment(&other, &mut cache, &DirectIo, &mut cancel).expect("other");
+        assert_eq!(cache.opened(), 2);
+        assert_eq!(cache.retained(), 2);
+
+        // A third distinct source evicts the least-recently-used entry.
+        let third = request(
+            "av_cfr_offset.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 20),
+            r(1, 4),
+            48_000,
+            int16_stereo(),
+        );
+        decode_segment(&third, &mut cache, &DirectIo, &mut cancel).expect("third");
+        assert_eq!(cache.opened(), 3);
+        assert_eq!(cache.retained(), 2, "cache budget stays bounded");
+
+        cache.clear();
+        assert_eq!(cache.retained(), 0);
+        decode_segment(&first, &mut cache, &DirectIo, &mut cancel).expect("reopen");
+        assert_eq!(cache.opened(), 4, "clear forces a fresh open");
+    }
+
+    #[test]
+    fn session_reuse_rejects_a_changed_frozen_fact() {
+        let mut cache = SessionCache::new(2);
+        let mut cancel = || false;
+        let request = request(
+            "av_sync_preview.mp4",
+            r(0, 1),
+            r(0, 1),
+            r(1, 10),
+            r(0, 1),
+            48_000,
+            int16_stereo(),
+        );
+        decode_segment(&request, &mut cache, &DirectIo, &mut cancel).expect("open");
+        assert_eq!(cache.opened(), 1);
+        let mut changed = request.clone();
+        changed.physical_first_presentation_time = r(1, 10);
+        let error = decode_segment(&changed, &mut cache, &DirectIo, &mut cancel)
+            .expect_err("mismatched first PTS");
+        assert_eq!(error.code(), "media_audio_timing_unavailable");
+        assert_eq!(cache.opened(), 1, "the mismatch is rejected without reopening");
+    }
+}

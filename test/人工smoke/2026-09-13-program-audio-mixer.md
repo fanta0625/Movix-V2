@@ -1,10 +1,22 @@
 # 2026-09-13 Program Preview / Export 多音频贡献混音人工验收
 
-状态：待测（DEFERRED：当前 SSH 环境无本地物理 Windows console 与扬声器）
+状态：共享 Rust 音频 DSP 切换的本轮正式入口清单已由用户确认通过，范围见下节；其余未执行用例继续待验收。
+
+## 共享 Rust 音频 DSP 切换复验
+
+用户在 R1/R2/R3 返修回流后确认“人工测试通过了”。验证对象为基于 `68c8a178e57e2c9b0e0050e870b7aaa76ec50145` 的音频 DSP 工作树（已删除原生组合入口并修复音频权限错误分类）；agent 未独立目视或听取。
+
+- 环境与入口：本地物理 Windows console、默认音频输出设备；`movix tests/fixtures/media/multi_audio_project.movix.json` 与 `movix tests/fixtures/media/preview_hard_cut_project.movix.json`。
+- 已确认：A1+A2 连续声音、Pause/Resume、切点前后 seek/scrub、mute/solo 与单路对照、seek/EOS/静音语义；正式 Export 后回放与 Preview 主观一致；双源硬切无 stale/loading 闪烁、独立声音连续、主观 A/V sync；清单要求的控制台检查通过。
+- 证据边界：只覆盖此次回流列出的操作，不把下方全部历史用例自动勾选通过；没有物理 present interval、设备延迟或资源峰值量化证据，不关闭完整 Audio/Preview/Export 产品门。
+- 自动证据（复用返修交付）：Rust 75 passed；聚焦 193 passed / 5 skipped；公共导入与相关检查 575 passed；完整 pytest 4269 passed / 6 skipped / 1 failed，退出码 1。稳定失败为 `test_media_revision_change_drops_retained_images`；`test_program_preview_stays_inside_its_pane_across_dock_states[1024-680]` 在 HEAD 对照亦有波动，本轮全量通过。provider/build PCM hash 的 5 个 skip 不跳过契约 grid/count/覆盖断言。
+- 集成状态：**集成未完成，不得合并或发布**。剩余 consumer/边界为最终视频帧接线及设备边界；既有 filmstrip 回归失败、offscreen 布局波动和视频打开权限分类问题继续跟踪。
+
+以下为原始完整人工清单，未被上述有限复验覆盖的项目仍待执行。
 
 本清单只使用正式 Windows 本地桌面与 `movix` 入口。SSH、远程桌面、offscreen
-QTest、fake device 与自动 PCM 证据不能替代物理声音验收；当前环境把可见窗口、
-真实鼠标/焦点、native dialog 与声音统一标为 `DEFERRED`。每项首次执行后填写
+QTest、fake device 与自动 PCM 证据不能替代物理声音验收；仅能使用 SSH 时，可见窗口、
+真实鼠标/焦点、native dialog 与声音标为 `DEFERRED`。每项首次执行后填写
 结果；遇到异常先记录，不要反复操作直到“碰巧通过”。
 
 覆盖锚点：`AUD-REQ-095`、`AUD-REQ-096`、`AUD-REQ-003`–`AUD-REQ-004`、
@@ -191,8 +203,7 @@ traceback；`--debug` 日志复用既有 Diagnostics grammar、无敏感路径�
   Export 编码前 PCM 等于逐项解码和；`tests/media/test_independent_audio_product_fixtures.py`
   的多贡献 Preview/Export final preflight READY。
 - 以上自动证据不是物理声音证据，也不关闭完整 Audio / Preview / Export 产品门。
-- 本清单全部用例在 SSH/offscreen 下不执行；等待用户明确本地物理 Windows
-  console 可用后集中执行并逐项填写，作为本能力的累计人工验收项。
+- SSH/offscreen 不执行物理验收；本轮用户确认的有限范围见本文“共享 Rust 音频 DSP 切换复验”，其余用例仍待正式入口逐项验收。
 - 仍属 `DEFERRED` 的相邻范围：Video Visible、Track/master meter、Clip/Track
   level、pan/channel-intent 编辑 UI、fade/effect/limiter/normalization、speed/
   time-stretch、完整 Audio / Preview / Export Product 与发布门。
