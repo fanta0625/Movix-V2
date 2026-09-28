@@ -90,6 +90,7 @@ pub enum DecodeError {
     SessionClosed,
     TimingUnavailable { index: usize },
     OpenFailed { detail: String },
+    AccessDenied { detail: String },
     FileMissing { path: String },
     NotFile { path: String },
 }
@@ -110,6 +111,7 @@ impl DecodeError {
             DecodeError::SessionClosed => "media_session_closed",
             DecodeError::TimingUnavailable { .. } => "media_timing_unavailable",
             DecodeError::OpenFailed { .. } => "media_open_failed",
+            DecodeError::AccessDenied { .. } => "media_access_denied",
             DecodeError::FileMissing { .. } => "media_file_missing",
             DecodeError::NotFile { .. } => "media_not_file",
         }
@@ -140,6 +142,7 @@ impl DecodeError {
                 "Bound video stream has no usable time base: {index}"
             ),
             DecodeError::OpenFailed { detail } => detail.clone(),
+            DecodeError::AccessDenied { detail } => detail.clone(),
             DecodeError::FileMissing { path } => format!("Media file does not exist: {path}"),
             DecodeError::NotFile { path } => format!("Media path is not a file: {path}"),
         }
@@ -273,8 +276,13 @@ impl VideoSourceSession {
             });
         }
         let index = container_stream_index;
-        let input = ffmpeg::format::input(path).map_err(|error| DecodeError::OpenFailed {
-            detail: format!("Unable to open media file {media_path}: {error}"),
+        let input = ffmpeg::format::input(path).map_err(|error| {
+            let detail = format!("Unable to open media file {media_path}: {error}");
+            if crate::ffmpeg_error::is_access_denied(&error) {
+                DecodeError::AccessDenied { detail }
+            } else {
+                DecodeError::OpenFailed { detail }
+            }
         })?;
         let stream = input
             .streams()
@@ -822,5 +830,70 @@ mod tests {
             cancelled_if_interrupted(true, seek),
             DecodeError::Cancelled
         );
+    }
+
+    #[test]
+    fn access_denied_has_the_distinct_media_code() {
+        let error = DecodeError::AccessDenied {
+            detail: "refused".to_string(),
+        };
+        assert_eq!(error.code(), "media_access_denied");
+        assert_eq!(error.message(), "refused");
+        assert_eq!(
+            DecodeError::OpenFailed {
+                detail: "other".to_string(),
+            }
+            .code(),
+            "media_open_failed"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn open_classifies_a_refused_open_as_access_denied() {
+        use std::fs::{create_dir_all, remove_file, OpenOptions};
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::path::PathBuf;
+
+        // A private copy held with `share_mode(0)` makes FFmpeg's real open
+        // fail deterministically (no ACL or elevation), so the production open
+        // path - not a mocked error - maps it to `media_access_denied`.
+        let mut directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        directory.pop();
+        directory.pop();
+        directory.push("tests");
+        directory.push(".tmp");
+        directory.push("native-video-open");
+        create_dir_all(&directory).expect("temp directory");
+        let locked = directory.join(format!("refused-{}.mp4", std::process::id()));
+        let mut fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        fixture.pop();
+        fixture.pop();
+        fixture.push("tests");
+        fixture.push("fixtures");
+        fixture.push("media");
+        fixture.push("preview_25fps.mp4");
+        std::fs::copy(&fixture, &locked).expect("fixture copy");
+        let exclusive = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)
+            .expect("exclusive open of the private copy");
+
+        let error = match VideoSourceSession::open(
+            locked.to_string_lossy().as_ref(),
+            0,
+            "video",
+            None,
+            r(1, 1),
+            None,
+        ) {
+            Ok(_) => panic!("a refused open must not create a session"),
+            Err(error) => error,
+        };
+        drop(exclusive);
+        let _ = remove_file(&locked);
+        let _ = std::fs::remove_dir(&directory);
+        assert_eq!(error.code(), "media_access_denied");
     }
 }

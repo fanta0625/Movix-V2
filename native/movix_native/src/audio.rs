@@ -35,6 +35,7 @@ use ffmpeg::ChannelLayout;
 use ffmpeg_next as ffmpeg;
 use ffmpeg::ffi;
 
+use crate::ffmpeg_error::open_failure_code;
 use crate::rational::Rational;
 use crate::session::ensure_ffmpeg_initialized;
 
@@ -715,22 +716,6 @@ impl SessionCache {
         self.sessions.insert(0, session);
         self.sessions.truncate(self.budget);
         Ok(&mut self.sessions[0])
-    }
-}
-
-/// Classify an FFmpeg open failure into the stable audio-worker media code.
-///
-/// Permission denial is a distinct member of the Preview `audio_worker`
-/// typed-code closed set, so a refused open must not collapse into the
-/// generic `media_open_failed`; every other open failure keeps that code.
-fn open_failure_code(error: &ffmpeg::Error) -> &'static str {
-    match error {
-        ffmpeg::Error::Other { errno }
-            if *errno == ffmpeg::error::EACCES || *errno == ffmpeg::error::EPERM =>
-        {
-            "media_access_denied"
-        }
-        _ => "media_open_failed",
     }
 }
 

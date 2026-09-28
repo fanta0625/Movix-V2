@@ -475,6 +475,8 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
         binding_kind="video",
         media_revision=7,
         format_stream_id=1,
+        mirrored_horizontally=True,
+        rotation_degrees_cw=90,
     )
     assert video.clip_id == "clip-v1"
     assert video.asset_id == "asset-1"
@@ -484,6 +486,8 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
     assert video.container_stream_index == 0
     assert video.format_stream_id == 1
     assert video.binding_kind == "video"
+    assert video.mirrored_horizontally is True
+    assert video.rotation_degrees_cw == 90
     from fractions import Fraction
     assert Fraction(video.timeline_start_num, video.timeline_start_den) == Fraction(0, 1)
     assert Fraction(video.timeline_duration_num, video.timeline_duration_den) == Fraction(4, 1)
@@ -520,6 +524,16 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
             timeline_duration_num=1, timeline_duration_den=25,
             media_path="/p", container_stream_index=0,
             binding_kind="video", media_revision=1,
+        )
+
+    with pytest.raises(ValueError, match="rotation_degrees_cw"):
+        native.NativeExecutionWindowVideo(
+            clip_id="c", asset_id="a", stream_id="s",
+            timeline_start_num=0, timeline_start_den=25,
+            timeline_duration_num=1, timeline_duration_den=25,
+            media_path="/p", container_stream_index=0,
+            binding_kind="video", media_revision=1,
+            rotation_degrees_cw=45,
         )
 
 

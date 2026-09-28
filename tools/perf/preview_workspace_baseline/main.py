@@ -578,7 +578,6 @@ def main() -> int:
         "coverage": {
             "measured": [
                 "qimage_convert",
-                "display_transform",
                 "panel_source_pixmap",
                 "panel_scale",
                 "panel_apply_frame",

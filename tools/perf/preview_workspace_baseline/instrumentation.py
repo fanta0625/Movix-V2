@@ -46,7 +46,6 @@ def _request_key(request: Any) -> tuple:
 # conversion, and the panel presentation.
 _ORIGINAL_FOR_ATTRIBUTE = {
     "_build_qt_frame": "qimage",
-    "_apply_display_transform": "transform",
     "request": "request",
     "prefetch": "prefetch",
     "prewarm": "prewarm",
@@ -100,7 +99,6 @@ class PreviewChainInstrumentation(AbstractContextManager):
         observation = self._observation
         originals = {
             "qimage": _real_media._build_qt_frame,
-            "transform": _real_media._apply_display_transform,
             "request": _real_media.PyAVVideoDecoderAdapter.request,
             "prefetch": _real_media.PyAVVideoDecoderAdapter.prefetch,
             "prewarm": _real_media.PyAVVideoDecoderAdapter.prewarm,
@@ -128,15 +126,6 @@ class PreviewChainInstrumentation(AbstractContextManager):
             finally:
                 observation.record_stage(
                     "qimage_convert", perf_counter_ns() - started
-                )
-
-        def transform(image: Any, display_transform: Any) -> Any:
-            started = perf_counter_ns()
-            try:
-                return originals["transform"](image, display_transform)
-            finally:
-                observation.record_stage(
-                    "display_transform", perf_counter_ns() - started
                 )
 
         def request(adapter: Any, preview_request: Any, *args: Any, **kwargs: Any) -> None:
@@ -277,7 +266,6 @@ class PreviewChainInstrumentation(AbstractContextManager):
 
         patches = [
             (_real_media, "_build_qt_frame", qimage),
-            (_real_media, "_apply_display_transform", transform),
             (_real_media.PyAVVideoDecoderAdapter, "request", request),
             (_real_media.PyAVVideoDecoderAdapter, "prefetch", prefetch),
             (_real_media.PyAVVideoDecoderAdapter, "prewarm", prewarm),

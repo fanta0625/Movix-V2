@@ -100,7 +100,6 @@ getters (`sessions_opened`) for coarse resource observation.
 | Metric | Owner boundary | Start -> end |
 | --- | --- | --- |
 | `qimage_convert` | `real_media._build_qt_frame` | delivery -> `QImage` ready |
-| `display_transform` | `real_media._apply_display_transform` | transform call -> return |
 | `panel_source_pixmap` | `ReferencePreviewPanel._create_preview_source_pixmap` | `QPixmap.fromImage` call -> return |
 | `panel_scale` | `ReferencePreviewPanel._scale_preview_pixmap` | smooth-scale call -> return |
 | `panel_apply_frame` | `ReferencePreviewPanel.set_av_preview_frame` | accepted frame -> label pixmap set |

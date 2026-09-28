@@ -8,8 +8,8 @@ from threading import Condition
 import os
 
 try:
-    from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal, Slot
-    from PySide6.QtGui import QImage, QTransform
+    from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
+    from PySide6.QtGui import QImage
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
@@ -26,7 +26,6 @@ from movix.core import (
     StreamKind,
     Time,
     TimeRange,
-    VideoDisplayTransform,
 )
 from movix.program import (
     ProgramExecutionWindowVideo,
@@ -758,6 +757,7 @@ def encode_native_video_contribution(
 
     tl_start = video.timeline_range.start.to_fraction()
     tl_dur = video.timeline_range.duration.to_fraction()
+    display_transform = video.display_transform
 
     return module.NativeExecutionWindowVideo(
         clip_id=video.clip_id,
@@ -772,6 +772,8 @@ def encode_native_video_contribution(
         binding_kind=binding_kind,
         media_revision=video.media_revision,
         format_stream_id=format_stream_id,
+        mirrored_horizontally=display_transform.mirrored_horizontally,
+        rotation_degrees_cw=display_transform.rotation_degrees_cw,
     )
 
 
@@ -805,6 +807,9 @@ def encode_native_video_demand(
 
 
 def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFrame:
+    # The Rust executor already applied the Core video display transform and
+    # owns the final Program frame; this bridge only performs the Qt image
+    # format conversion and pairing it with the accepted request identity.
     image = QImage(
         bytes(delivery.payload),
         delivery.width,
@@ -817,7 +822,6 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
             "media_image_conversion_failed",
             "Decoded video frame could not be converted to QImage",
         )
-    image = _apply_display_transform(image, request.display_transform)
     presentation = Time.seconds(
         Fraction(delivery.presentation_num, delivery.presentation_den)
     )
@@ -902,30 +906,6 @@ def _video_frame_to_qimage(frame: DecodedVideoFrame) -> QImage:
             "Decoded video frame could not be converted to QImage",
         )
     return image
-
-
-def _apply_display_transform(
-    image: QImage,
-    transform: VideoDisplayTransform,
-) -> QImage:
-    if not isinstance(transform, VideoDisplayTransform):
-        raise TypeError("transform must be a VideoDisplayTransform")
-    transformed = image
-    if transform.mirrored_horizontally:
-        if hasattr(transformed, "flipped"):
-            transformed = transformed.flipped(Qt.Orientation.Horizontal)
-        else:  # Qt 6.8 compatibility; mirrored() was deprecated in Qt 6.9.
-            transformed = transformed.mirrored(True, False)
-    if transform.rotation_degrees_cw:
-        transformed = transformed.transformed(
-            QTransform().rotate(transform.rotation_degrees_cw)
-        )
-    if transformed.isNull():
-        raise _MediaDecodeError(
-            "media_image_conversion_failed",
-            "Display transform produced an invalid QImage",
-        )
-    return transformed
 
 
 def _preview_frame_label(

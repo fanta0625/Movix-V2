@@ -47,7 +47,6 @@ from movix.core import (  # noqa: E402
     MediaPathFlavor,
     StreamKind,
     Time,
-    VideoDisplayTransform,
 )
 import movix.media.preview_video as preview_video_module  # noqa: E402
 from movix.media import (  # noqa: E402
@@ -57,7 +56,7 @@ from movix.media import (  # noqa: E402
 from movix.ui.qt import real_media  # noqa: E402
 
 
-_STAGES = ("open", "seek", "decode", "convert", "transform", "close")
+_STAGES = ("open", "seek", "decode", "convert", "close")
 
 
 @dataclass(slots=True)
@@ -124,7 +123,6 @@ def _observe_decode_stages(
     original_open = av.open
     original_convert = real_media._video_frame_to_qimage
     original_decode_convert = getattr(preview_video_module, "_to_decoded_frame", None)
-    original_transform = real_media._apply_display_transform
 
     def measured_open(*args: Any, **kwargs: Any) -> _MeasuredContainer:
         started = perf_counter_ns()
@@ -148,18 +146,10 @@ def _observe_decode_stages(
         finally:
             observed.record("convert", perf_counter_ns() - started)
 
-    def measured_transform(image: Any, transform: Any) -> Any:
-        started = perf_counter_ns()
-        try:
-            return original_transform(image, transform)
-        finally:
-            observed.record("transform", perf_counter_ns() - started)
-
     av.open = measured_open
     if original_decode_convert is not None:
         preview_video_module._to_decoded_frame = measured_session_convert
     real_media._video_frame_to_qimage = measured_convert
-    real_media._apply_display_transform = measured_transform
     try:
         yield
     finally:
@@ -167,7 +157,6 @@ def _observe_decode_stages(
         if original_decode_convert is not None:
             preview_video_module._to_decoded_frame = original_decode_convert
         real_media._video_frame_to_qimage = original_convert
-        real_media._apply_display_transform = original_transform
 
 
 def _percentile(values: list[float], fraction: float) -> float | None:
@@ -322,7 +311,6 @@ def _run_sample(
     *,
     sample_time: Time,
     generation: int,
-    display_transform: VideoDisplayTransform,
     pattern: str,
     sample_index: int,
 ) -> dict[str, Any]:
@@ -333,10 +321,9 @@ def _run_sample(
             sample_time,
             generation=generation,
         )
-        image = real_media._apply_display_transform(
-            real_media._video_frame_to_qimage(decoded),
-            display_transform,
-        )
+        # The Core video display transform now belongs to the Rust executor,
+        # not this Python physical-session microbenchmark.
+        image = real_media._video_frame_to_qimage(decoded)
     except Exception as error:  # The report must retain failed samples.
         total_ns = perf_counter_ns() - started
         stage_ms, _ = _delta(before, _snapshot(observed))
@@ -481,7 +468,6 @@ def main() -> int:
                             session,
                             sample_time=Time.seconds(position),
                             generation=sample_generation,
-                            display_transform=VideoDisplayTransform(),
                             pattern=pattern,
                             sample_index=sample_index,
                         )

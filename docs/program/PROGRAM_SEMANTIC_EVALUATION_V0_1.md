@@ -7,7 +7,7 @@
 - 状态：**Accepted。** 2026-08-04经战略总对话审核接受；`REVIEW-PROGRAM-SEMANTIC-EVALUATION-001 = Accepted`。
 - 后继接受：**`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`（2026-08-20）。** §26接受独立节目音频、source-independent decoder交接、共同preflight与mixer延期边界。§§2–25保留为linked-only实现的历史记录；其中“audio-only/独立audio unsupported”、singular audio DTO、`AVClipLink`能力和linked-only选择规则均已由§26及本次原子cutover Supersede，不得再作为当前Program行为引用。
 - 长期 owner：`movix.program`。
-- 实施状态：**Program独立音频原子cutover已实现。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program基础实现与本任务`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`共同形成当前路线：三个公共evaluator使用可选video与有序audio contributions，package-root公开面为48项（含执行窗口API，§28）；旧silence/link/audio-only oracle已删除，既有30份语言无关语义向量已迁移到最终DTO。共享多贡献mixer已由后继`movix.media`实现并接入Preview/Export（见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）；完整Product与正式GUI/物理声音验收仍未完成。
+- 实施状态：**Program独立音频原子cutover已实现。** `IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`的Program基础实现与本任务`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`共同形成当前路线：三个公共evaluator使用可选video与有序audio contributions，package-root公开面为48项（含执行窗口API，§28）；旧silence/link/audio-only oracle已删除，既有30份语言无关语义向量已迁移到最终DTO。共享多贡献mixer的DSP执行已由后继Rust `movix._native.NativeAudioMixer`拥有并接入Preview/Export（`movix.media`保留纯值DTO与编排入口；见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）；完整Product与正式GUI/物理声音验收仍未完成。
 - 本文接受本身不授权代码实现；`IMPL-PROGRAM-SEMANTIC-EVALUATION-001G`与本次`IMPL-PROGRAM-INDEPENDENT-AUDIO-ATOMIC-CUTOVER-001`均来自用户独立明确授权。该授权不包含mixer DSP、Timeline unlink产品入口、Project schema/history、application entry、Diagnostics路线或Qt Quick。
 - 后继设计状态：[Program Consumer Preflight / Adapters v0.1](PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)的001C历史设计与v0.4-only admission reset均已Accepted；Preview与Export已接入Workspace唯一`MediaObservationOwner`，轻量Media Panel/Recheck已删除，完整Media Product仍未完成。
 
@@ -1455,7 +1455,7 @@ class ProgramInstantSemantics:
 
 - Preview与Export的共同preflight接收完全相同的contributions、dependencies和requirements。每项exact requirement仍需一项对应evidence。
 - 已知不支持或未知（显式`null`）的observed Audio `channel_count`由shared media evidence/preflight以typed `media_audio_layout_unsupported`/`media_audio_layout_unknown`在任何decoder/coordinator/backend启动前阻塞；Program不改变contributions，consumer不自行取前两声道或fallback。
-- Preview realtime与Export offline evidence对`AUDIO_CONTRIBUTION_MIX`均可为`SUPPORTED`；共享`movix.media` mixer（见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）已真实执行完整有序贡献。任一consumer仍须提供自己的executor evidence，缺证据、缺依赖或自身backend不支持时以existing`CAPABILITY_UNSUPPORTED`或`CAPABILITY_UNKNOWN`进入`BLOCKED`。
+- Preview realtime与Export offline evidence对`AUDIO_CONTRIBUTION_MIX`均可为`SUPPORTED`；共享`movix.media` mixer编排入口（DSP执行owner为Rust `movix._native.NativeAudioMixer`；见[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)）已真实执行完整有序贡献。任一consumer仍须提供自己的executor evidence，缺证据、缺依赖或自身backend不支持时以existing`CAPABILITY_UNSUPPORTED`或`CAPABILITY_UNKNOWN`进入`BLOCKED`。
 - 被阻塞的consumer不得启动coordinator、decoder、renderer/backend或输出I/O；不得选择第一项、顺序播放各项、让lower/upper Track静默消失，也不得把多项误当规范静音。
 - realtime与offline可以独立达到`SUPPORTED`，所以一端可READY而另一端BLOCKED；READY端仍执行同一Program集合，不得改变语义以迁就自身backend。
 - Preview与Export都是共享mixer的真实consumer但不拥有Program语义：mixer不重新解释contributions。共享DSP owner、算法、内部格式、latency和依赖选择已在[Audio Playback Resolution §14](../media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)收口`FRONTIER-MIXER-DSP-OWNER-001`。
@@ -1486,7 +1486,7 @@ class ProgramInstantSemantics:
 ### 26.8 当前实现证据
 
 - 当前`movix.program.__all__`为48项（含§28执行窗口6项）；公开面不含`ProgramAudioKind`、`ProgramSilenceReason`、旧silence DTO或`link_id`/关联video字段。
-- full、range和Time求值均扫描独立Audio Track，按Timeline规范顺序产生零、一或多项贡献；多项只产生一个`AUDIO_CONTRIBUTION_MIX` requirement，由共享`movix.media` mixer在Preview/Export各自READY后执行完整有序贡献。
+- full、range和Time求值均扫描独立Audio Track，按Timeline规范顺序产生零、一或多项贡献；多项只产生一个`AUDIO_CONTRIBUTION_MIX` requirement，由共享`movix.media` mixer编排入口在Preview/Export各自READY后执行完整有序贡献（DSP执行owner为Rust `movix._native.NativeAudioMixer`）。
 - 当前测试覆盖audio-only、独立Audio Clip、linked/unlink等值、贡献边界、instant、dependency、capability、source revision、取消/stale及公共导入；多贡献求与/饱和/block独立/失败不补零由`tests/media/test_audio_mix.py`覆盖。完整自动门和正式入口人工门仍按本任务验证计划执行。
 
 ### 26.9 当前语言无关向量覆盖
@@ -1512,7 +1512,7 @@ runner必须继续逐值比较tuple顺序、exact rational、dependency、capabi
 - 视频贡献只来自 `kind="video"` Element；音频贡献只来自 `kind="audio"` Element；字幕 Element 在第一版不产生任何 Program 贡献（§15.3 延期）。
 - `ProgramVideoSpan` 与 `ProgramAudioSpan` 增加必填 `element_id`，与 `clip_id`、`track_id` 一起构成贡献 identity。`clip_id` 仍是容器 identity，只用于定位 Clip 与持久引用；不得用 `clip_id` 替代 `element_id` 做 capability、dependency、缓存或诊断的 key。
 - 音频 Element 的 `muted=true` 使其不产生贡献；该过滤与 `Track.muted`、`Track.soloed` 过滤独立叠加，结果只影响贡献集合，不改变内容 EOS、视频贡献或任何持久字段。
-- 一个 Clip 中若有多个音频 Element，它们各自产生贡献并全部进入共享 `movix.media` mixer；不再有 “linked original audio / canonical silence” 的推导分支。
+- 一个 Clip 中若有多个音频 Element，它们各自产生贡献并全部进入共享 `movix.media` mixer 编排入口（DSP执行owner为Rust `NativeAudioMixer`）；不再有 “linked original audio / canonical silence” 的推导分支。
 
 ### 27.2 视觉层序
 
@@ -1605,7 +1605,7 @@ def compile_program_execution_window(
 
 ### 28.4 消费者义务
 
-- Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。Preview 音频的 work 队列/latest-wins/取消/结果接受由 `movix._native.NativeAudioExecutor` 直接消费窗口的有序 0..N 音频贡献（`NativeAudioDemand`/`NativeAudioContribution`）；共享 `movix.media.decode_and_mix_audio` DSP 由 Qt 线程桥接为该 executor 选中的 work item 执行，Export 离线调度不受影响。
+- Preview/Export executor 只消费窗口贡献：把视频贡献映射到视频 decode 需求、把音频段贡献映射到音频 decode/mix 需求。它不得重新遍历 Track/Clip、从视频推导音频或重算层序/Transition。视频需求携带窗口贡献的 `display_transform`，由 `movix._native.NativeVideoExecutor` 在结果入槽/交付前应用（先水平镜像、再顺时针旋转），产出可选 0..1 视频贡献的最终显示帧；Qt 边界只做 `QImage` 格式桥接，不再重做 display transform。Preview 音频的 work 队列/latest-wins/取消/结果接受由 `movix._native.NativeAudioExecutor` 直接消费窗口的有序 0..N 音频贡献（`NativeAudioDemand`/`NativeAudioContribution`）；共享 `movix.media.decode_and_mix_audio` 编排入口由 Qt 线程桥接为该 executor 选中的 work item 调用，decode/resample/mix 算术由 Rust `movix._native.NativeAudioMixer` 执行，Export 离线调度不受影响。
 - 正式 Workspace admission 仍提供同一批已接受的 per-asset media observation revision；`AVPreviewCoordinator` 用有界窗口服务当前视频、同源 lookahead、跨源切点预热与音频 high-watermark 填充。切点预热仅取窗口内与当前视频贡献**直接相邻**（`next.timeline_range.start == current.timeline_range.end`）的下一贡献在其起点的精确样本（`resolve_video_cut_prewarm`），V1→gap→V2、无下一视频/EOS、缺 binding 或 revision、窗口尚未覆盖切点均返回 `None`，不得猜测、跨 gap 预热或填上一贡献的帧。窗口在左边界 `playhead - frame` 与右需求 `playhead + reserve`（`reserve = max(high_watermark, edit-frame duration)`）都落在窗口内时逐帧复用；音频 cursor 只影响右需求的包含判断，预填终点始终由 `playhead` 导出。每次续窗的 `range` 以 `playhead - frame` 为起点、以有界 horizon 为终点，因此编译频率是每 horizon 量级。音视频交错查询在窗口覆盖全部实际需求时不触发重编译，不会前后振荡。seek/scrub/retry/refresh 使 generation 失效并丢弃旧窗口，不得复用。
 - 视频 hard cut 不重选、不静音、不重启独立音频 clock；失败的实际音频贡献不得降级为零贡献 silence。
 

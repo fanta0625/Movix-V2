@@ -212,7 +212,6 @@ def test_instrumentation_restores_every_patched_attribute() -> None:
     )
     before = {
         "_build_qt_frame": real_media._build_qt_frame,
-        "_apply_display_transform": real_media._apply_display_transform,
     }
     before_class = {
         "request": real_media.PyAVVideoDecoderAdapter.request,
@@ -241,7 +240,6 @@ def test_instrumentation_restores_every_patched_attribute() -> None:
         )
 
     assert real_media._build_qt_frame is before["_build_qt_frame"]
-    assert real_media._apply_display_transform is before["_apply_display_transform"]
     assert real_media.PyAVVideoDecoderAdapter.request is before_class["request"]
     assert real_media.PyAVVideoDecoderAdapter.prefetch is before_class["prefetch"]
     assert real_media.PyAVVideoDecoderAdapter.prewarm is before_class["prewarm"]

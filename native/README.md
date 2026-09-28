@@ -10,13 +10,20 @@ The video executor (`native/movix_native/src/executor.rs`) owns the video
 execution: source-session reuse with an explicit budget (`MAX_SESSIONS = 1`),
 the latest-wins authoritative task, the bounded single-slot same-source
 speculative cache with exact-demand promotion, cancellation, and bounded
-deliveries.  The underlying session owns strict stream binding, exact PTS frame
-selection, bounded sequential cursor/lookahead, seek/flush, cooperative
-cancellation, and RGB24 conversion.  Neither layer reads Track/Clip/Transition
-semantics, chooses contributions or source mapping, owns UI demand acceptance,
-or modifies the Project, history, dirty, revision, or selection.  The canonical
-conform/frame-selection rule stays in `movix.program`; Rust only decodes the
-exact sample time it is given.
+deliveries.  It also owns the final CPU Program frame: each decoded RGB24 frame
+is passed through the Core `VideoDisplayTransform` (horizontal mirror first,
+then clockwise rotation) before it is cached or delivered, so the returned
+payload is already the display-oriented Program picture and the Qt bridge only
+converts it to a `QImage`.  The underlying session owns strict stream binding,
+exact PTS frame selection, bounded sequential cursor/lookahead, seek/flush,
+cooperative cancellation, and RGB24 conversion.  Neither layer reads
+Track/Clip/Transition semantics, chooses contributions or source mapping, owns
+UI demand acceptance, or modifies the Project, history, dirty, revision, or
+selection.  The canonical conform/frame-selection rule stays in `movix.program`;
+Rust only decodes the exact sample time it is given.  Canvas fitting, multiple
+visual contributions, and color conversion remain outside this boundary, so the
+RGB24 frame shape is a first-milestone CPU path rather than a long-term engine
+contract.
 
 The audio executor (`native/movix_native/src/audio_executor.rs`) owns the
 Preview audio work management: the bounded work queue, the latest-wins
@@ -39,6 +46,14 @@ executor selected through the thin `movix.media` adapters; that bridge has no
 queue, no latest-wins rule and no acceptance decision of its own.  The Qt
 `QAudioSink` device and its processed-duration master observation remain the
 only device owner.
+
+`native/movix_native/src/ffmpeg_error.rs` holds the single open-failure
+classification shared by the video and audio decoders: a refused open
+(`EACCES`/`EPERM`) maps to the distinct `media_access_denied` code that section
+23.2 of the AV Preview contract lists for both the `video_worker` and
+`audio_worker`, while every other open failure keeps `media_open_failed`.  The
+video session (`session.rs`) uses the same predicate as the audio decoder, so
+the classification is not duplicated per owner.
 
 Cancellation has two cooperative layers.  The owning Qt worker polls a Python
 predicate between decode steps, and it can also flip a cross-thread

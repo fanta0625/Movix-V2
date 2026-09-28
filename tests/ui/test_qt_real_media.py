@@ -854,7 +854,10 @@ def test_adapter_encodes_exact_window_contribution_values() -> None:
         conform=ConformPolicy.NONE,
         frame_rate=None,
         declared_duration=Time.seconds(2),
-        display_transform=VideoDisplayTransform(),
+        display_transform=VideoDisplayTransform(
+            rotation_degrees_cw=90,
+            mirrored_horizontally=True,
+        ),
         media_target=media_target,
         binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
         media_revision=99,
@@ -867,6 +870,8 @@ def test_adapter_encodes_exact_window_contribution_values() -> None:
     assert native_contrib.container_stream_index == 0
     assert native_contrib.format_stream_id == 1
     assert native_contrib.binding_kind == "video"
+    assert native_contrib.mirrored_horizontally is True
+    assert native_contrib.rotation_degrees_cw == 90
     assert Fraction(native_contrib.timeline_start_num, native_contrib.timeline_start_den) == Fraction(2, 25)
     assert Fraction(native_contrib.timeline_duration_num, native_contrib.timeline_duration_den) == Fraction(2, 1)
 

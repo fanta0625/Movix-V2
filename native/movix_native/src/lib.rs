@@ -8,6 +8,7 @@
 mod audio;
 mod audio_executor;
 mod executor;
+mod ffmpeg_error;
 mod ffmpeg_log;
 mod rational;
 mod session;
@@ -275,6 +276,8 @@ impl NativeExecutionWindowVideo {
         binding_kind,
         media_revision,
         format_stream_id=None,
+        mirrored_horizontally=false,
+        rotation_degrees_cw=0,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -290,10 +293,17 @@ impl NativeExecutionWindowVideo {
         binding_kind: String,
         media_revision: i64,
         format_stream_id: Option<i64>,
+        mirrored_horizontally: bool,
+        rotation_degrees_cw: i64,
     ) -> PyResult<Self> {
         if timeline_start_den == 0 || timeline_duration_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "rational denominator must be non-zero",
+            ));
+        }
+        if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rotation_degrees_cw must be one of 0, 90, 180, or 270",
             ));
         }
         Ok(NativeExecutionWindowVideo {
@@ -308,6 +318,8 @@ impl NativeExecutionWindowVideo {
                 format_stream_id,
                 binding_kind,
                 media_revision,
+                mirrored_horizontally,
+                rotation_degrees_cw,
             }),
         })
     }
@@ -350,6 +362,16 @@ impl NativeExecutionWindowVideo {
     #[getter]
     fn media_revision(&self) -> i64 {
         self.inner.media_revision
+    }
+
+    #[getter]
+    fn mirrored_horizontally(&self) -> bool {
+        self.inner.mirrored_horizontally
+    }
+
+    #[getter]
+    fn rotation_degrees_cw(&self) -> i64 {
+        self.inner.rotation_degrees_cw
     }
 
     #[getter]

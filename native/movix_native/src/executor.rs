@@ -53,6 +53,10 @@ pub const MAX_SPECULATIVE_SLOTS: usize = 2;
 pub const MAX_DELIVERIES: usize = 8;
 
 /// One resolved video demand derived from the Program execution window.
+///
+/// The contribution also carries the Core-issued video display transform, so
+/// the executor can produce the final display-oriented Program frame without
+/// the Qt boundary re-interpreting Program display semantics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowVideoContribution {
     pub clip_id: String,
@@ -65,6 +69,8 @@ pub struct WindowVideoContribution {
     pub format_stream_id: Option<i64>,
     pub binding_kind: String,
     pub media_revision: i64,
+    pub mirrored_horizontally: bool,
+    pub rotation_degrees_cw: i64,
 }
 
 impl WindowVideoContribution {
@@ -170,6 +176,101 @@ impl FrameData {
     fn byte_len(&self) -> usize {
         self.payload.len()
     }
+}
+
+/// Produce the final display-oriented Program frame from one decoded RGB24
+/// frame.
+///
+/// The Core `VideoDisplayTransform` is applied here, in the executor that owns
+/// the final CPU picture, using the documented order: horizontal mirror first,
+/// then clockwise rotation.  The returned frame is tightly packed (rows are
+/// `width * 3` bytes) and 90/270 degree rotation swaps the frame dimensions.
+/// This is the single CPU presentation path for the first production
+/// milestone; the RGB24 shape is not a long-term cross-language contract.
+fn finalize_frame(
+    frame: FrameData,
+    mirrored_horizontally: bool,
+    rotation_degrees_cw: i64,
+) -> Result<FrameData, DecodeError> {
+    if !mirrored_horizontally && rotation_degrees_cw == 0 {
+        return Ok(frame);
+    }
+    if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
+        return Err(DecodeError::ImageConversionFailed {
+            detail: format!(
+                "Video rotation must be one of 0, 90, 180, or 270 degrees: {rotation_degrees_cw}"
+            ),
+        });
+    }
+    let width = frame.width as usize;
+    let height = frame.height as usize;
+    let stride = frame.line_size;
+    if stride < width * 3 || frame.payload.len() < stride * height {
+        return Err(DecodeError::ImageConversionFailed {
+            detail: "Decoded RGB24 frame has an invalid layout".to_string(),
+        });
+    }
+    // Tight, top-down RGB24 rows independent of the decoder stride.
+    let row_bytes = width * 3;
+    let mut pixels = vec![0u8; row_bytes * height];
+    for y in 0..height {
+        let source = &frame.payload[y * stride..y * stride + row_bytes];
+        pixels[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(source);
+    }
+    if mirrored_horizontally {
+        for y in 0..height {
+            let row = &mut pixels[y * row_bytes..(y + 1) * row_bytes];
+            for x in 0..width / 2 {
+                let left = x * 3;
+                let right = (width - 1 - x) * 3;
+                for channel in 0..3 {
+                    row.swap(left + channel, right + channel);
+                }
+            }
+        }
+    }
+    let (out_width, out_height) = match rotation_degrees_cw {
+        90 | 270 => (height, width),
+        _ => (width, height),
+    };
+    let out_row_bytes = out_width * 3;
+    let mut output = vec![0u8; out_row_bytes * out_height];
+    match rotation_degrees_cw {
+        0 => output.copy_from_slice(&pixels),
+        90 => {
+            for out_y in 0..out_height {
+                for out_x in 0..out_width {
+                    let source = (height - 1 - out_x) * row_bytes + out_y * 3;
+                    let target = out_y * out_row_bytes + out_x * 3;
+                    output[target..target + 3].copy_from_slice(&pixels[source..source + 3]);
+                }
+            }
+        }
+        180 => {
+            for index in 0..width * height {
+                let source = (width * height - 1 - index) * 3;
+                let target = index * 3;
+                output[target..target + 3].copy_from_slice(&pixels[source..source + 3]);
+            }
+        }
+        270 => {
+            for out_y in 0..out_height {
+                for out_x in 0..out_width {
+                    let source = out_x * row_bytes + (width - 1 - out_y) * 3;
+                    let target = out_y * out_row_bytes + out_x * 3;
+                    output[target..target + 3].copy_from_slice(&pixels[source..source + 3]);
+                }
+            }
+        }
+        _ => unreachable!("rotation was validated above"),
+    }
+    Ok(FrameData {
+        presentation: frame.presentation,
+        width: out_width as u32,
+        height: out_height as u32,
+        line_size: out_row_bytes,
+        payload: output,
+    })
 }
 
 /// One completed delivery for the Qt bridge.
@@ -975,12 +1076,18 @@ fn decode_task(
             &mut cancel,
         )
     });
-    decode_result.map(|frame| FrameData {
-        presentation: frame.presentation,
-        width: frame.width,
-        height: frame.height,
-        line_size: frame.line_size,
-        payload: frame.payload,
+    decode_result.and_then(|frame| {
+        finalize_frame(
+            FrameData {
+                presentation: frame.presentation,
+                width: frame.width,
+                height: frame.height,
+                line_size: frame.line_size,
+                payload: frame.payload,
+            },
+            task.demand.contribution.mirrored_horizontally,
+            task.demand.contribution.rotation_degrees_cw,
+        )
     })
 }
 
@@ -1000,6 +1107,8 @@ mod tests {
             format_stream_id: Some(0),
             binding_kind: "video".to_string(),
             media_revision: revision,
+            mirrored_horizontally: false,
+            rotation_degrees_cw: 0,
         })
     }
 
@@ -1662,5 +1771,103 @@ mod tests {
         assert!(contrib.contains_program_time(Rational::new(99, 25)));
         assert!(!contrib.contains_program_time(Rational::new(100, 25)));
         assert!(!contrib.contains_program_time(Rational::new(-1, 25)));
+    }
+
+    fn rgb_frame(width: u32, height: u32, pad: usize) -> FrameData {
+        let line_size = width as usize * 3 + pad;
+        let mut payload = vec![0u8; line_size * height as usize];
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let value = (y * width as usize + x) as u8;
+                let offset = y * line_size + x * 3;
+                payload[offset..offset + 3].copy_from_slice(&[value, value, value]);
+            }
+        }
+        FrameData {
+            presentation: Rational::new(0, 1),
+            width,
+            height,
+            line_size,
+            payload,
+        }
+    }
+
+    fn pixel(frame: &FrameData, x: u32, y: u32) -> u8 {
+        frame.payload[y as usize * frame.line_size + x as usize * 3]
+    }
+
+    #[test]
+    fn identity_transform_keeps_the_frame() {
+        let frame = rgb_frame(3, 2, 0);
+        let out = finalize_frame(frame, false, 0).expect("identity");
+        assert_eq!((out.width, out.height, out.line_size), (3, 2, 9));
+        assert_eq!(pixel(&out, 0, 0), 0);
+        assert_eq!(pixel(&out, 2, 1), 5);
+    }
+
+    #[test]
+    fn horizontal_mirror_reverses_each_row() {
+        let out = finalize_frame(rgb_frame(3, 2, 0), true, 0).expect("mirror");
+        assert_eq!((out.width, out.height), (3, 2));
+        assert_eq!(pixel(&out, 0, 0), 2);
+        assert_eq!(pixel(&out, 1, 0), 1);
+        assert_eq!(pixel(&out, 2, 0), 0);
+        assert_eq!(pixel(&out, 0, 1), 5);
+        assert_eq!(pixel(&out, 2, 1), 3);
+    }
+
+    #[test]
+    fn rotation_90_swaps_dimensions_and_maps_clockwise() {
+        let out = finalize_frame(rgb_frame(3, 2, 0), false, 90).expect("rotate 90");
+        assert_eq!((out.width, out.height, out.line_size), (2, 3, 6));
+        assert_eq!(pixel(&out, 0, 0), 3);
+        assert_eq!(pixel(&out, 1, 0), 0);
+        assert_eq!(pixel(&out, 0, 1), 4);
+        assert_eq!(pixel(&out, 1, 1), 1);
+        assert_eq!(pixel(&out, 0, 2), 5);
+        assert_eq!(pixel(&out, 1, 2), 2);
+    }
+
+    #[test]
+    fn rotation_180_and_270_map_pixels() {
+        let out180 = finalize_frame(rgb_frame(3, 2, 0), false, 180).expect("rotate 180");
+        assert_eq!((out180.width, out180.height), (3, 2));
+        assert_eq!(pixel(&out180, 0, 0), 5);
+        assert_eq!(pixel(&out180, 2, 1), 0);
+
+        let out270 = finalize_frame(rgb_frame(3, 2, 0), false, 270).expect("rotate 270");
+        assert_eq!((out270.width, out270.height, out270.line_size), (2, 3, 6));
+        assert_eq!(pixel(&out270, 0, 0), 2);
+        assert_eq!(pixel(&out270, 1, 0), 5);
+        assert_eq!(pixel(&out270, 0, 2), 0);
+        assert_eq!(pixel(&out270, 1, 2), 3);
+    }
+
+    #[test]
+    fn finalize_frame_strips_decoder_stride_padding() {
+        let out = finalize_frame(rgb_frame(3, 2, 5), true, 0).expect("padded mirror");
+        assert_eq!(out.line_size, 9);
+        assert_eq!(pixel(&out, 0, 0), 2);
+        assert_eq!(pixel(&out, 2, 1), 3);
+    }
+
+    #[test]
+    fn finalize_frame_rejects_an_invalid_layout() {
+        let broken = FrameData {
+            presentation: Rational::new(0, 1),
+            width: 3,
+            height: 2,
+            line_size: 4,
+            payload: vec![0u8; 8],
+        };
+        assert!(matches!(
+            finalize_frame(broken, true, 0),
+            Err(DecodeError::ImageConversionFailed { .. })
+        ));
+        let unsupported = finalize_frame(rgb_frame(3, 2, 0), false, 45);
+        assert!(matches!(
+            unsupported,
+            Err(DecodeError::ImageConversionFailed { .. })
+        ));
     }
 }
