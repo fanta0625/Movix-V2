@@ -13,7 +13,7 @@
 
 > 2026-07-17阶段重划：本文backend公开行为与证据保持不变。受控build、wheel/DLL、installer、SBOM、notices、对应源码、平台矩阵和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，不改变profile/provider revision、receipt、颜色、时间或原子输出契约。
 
-backend只消费启动时已经冻结的不可变`ExportBackendRequest`：`ExportPlan`、resolved spec、source context、`ExportTargetObservation`、target/overwrite intent与execution policy。它不持有或修改Project、Sequence、ProgramSettings/Canvas、history、ProjectSession、Workspace或Qt；不会从当前标签重读或重建节目真相。PyAV/FFmpeg对象、frame、PCM、packet、container与file handle只存在于private `_pyav_backend.py`生命周期。
+backend只消费启动时已经冻结的不可变`ExportBackendRequest`：`ExportPlan`、resolved spec、source context、`LocalFileObservation` target与execution policy。它不持有或修改Project、Sequence、ProgramSettings/Canvas、history、ProjectSession、Workspace或Qt；不会从当前标签重读或重建节目真相。PyAV/FFmpeg对象、frame、PCM、packet、container与file handle只存在于private `_pyav_backend.py`生命周期。
 
 v0.4-only Media Admission不向backend增加兼容或baseline职责：只有最终Export READY后才允许构造并提交`ExportBackendRequest`。backend的source revision复核只保护单次job，不能建立Project expected baseline；`unverified`首次消费是否READY由上游admission根据fresh完整证据决定，backend不得回读Project、尝试legacy/opaque输入或fallback。
 
@@ -195,10 +195,22 @@ v0.11.2 在调用线程执行一个同步 pipeline，不建立公开worker/job�
 4. 重新打开验证完整输出；
 5. publish前再次复核全部source revision；
 6. temp `fsync`，读取temp size并构造完整receipt；
-7. 最后一次publish取消检查；replace intent在持有Windows deny-write句柄期间复核确认时的`ExportTargetObservation`，并使用带displaced artifact的`ReplaceFileW`原子交换；当前Windows no-clobber使用同文件系统、目标存在即失败的atomic rename，rename会覆盖目标的平台使用hard-link publish后unlink temp；
-8. displaced artifact按observation identity审计：身份一致才视为commit并清除displaced；不一致说明外部对象赢得了publish竞态，将displaced原子恢复为target后返回`export_target_stale`，不静默丢弃外部字节。publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作，只返回已准备的receipt；receipt中的`target_path`就是上层Open Output必须使用的exact completed路径。
+7. 最后一次publish取消检查；publication只接受`ExportBackendRequest.target_observation`这一个确认基线，并在发布前复核它是否仍匹配当前目标；
+8. 已有目标永不覆盖：observation仍匹配existing时返回`export_atomic_publish_unsupported`，不创建job/worker/temp、不修改目标；observation已stale时返回`export_target_stale`并保留外部对象；新目标用平台上可证明的no-clobber primitive（Windows同文件系统atomic rename；其他平台hard-link后unlink temp），外部对象在确认后出现时保留其字节与路径。publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作。
 
-Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。no-clobber任务在目标竞态出现时结构化失败并保护旧目标。replace intent绑定确认时的`ExportTargetObservation`（canonical path、existed、device+file id、size与mtime/ctime）；preflight、render与publish前均复核该observation，确认后外部删除、重建、替换、类型变化或metadata修改返回`export_target_stale`并保护目标。Windows上最终复核在deny-write句柄下完成，原子交换的displaced对象身份决定commit；持有排他句柄时无法同时执行置换是平台限制，因此外部delete+recreate仍可能在置换瞬间发生，但external对象会被捕获并恢复，不会被静默覆盖。observation不哈希内容：同size且恢复时间戳的原地改写无法与observed对象区分，属已知残余风险。权限、disk full、validation、source变化、取消或atomic capability失败仍不得把未验证temp冒充成功target。Windows不虚报directory fsync；正式分发所需的完整durability/installer矩阵留待未来独立发布阶段。
+`movix.core.LocalFileObservation`是唯一、平台无关、无I/O的纯观察值，表达canonical absolute path、existence/file type、device/file id、size与mtime/ctime。`movix.export`是唯一从真实文件系统捕获（`observe_local_file`）、比较（`local_file_stale_reason`、`local_file_publication_issue`、`local_file_matches_current`）、判定stale reason与overwrite authorization、并执行publication/cleanup的owner；它不再使用`ReplaceFileW`交换/恢复，也不做`verify`后无条件`replace`。`ExportBackendRequest`只携带该观察值，`replace_existing`已从请求与命令payload删除，存在性由observation推导。
+
+捕获失败是Export-owned结构化失败，不是missing：`observe_local_file`的`resolve`/`stat`遇到OSError（如PermissionError）时抛出`ExportTargetObservationError`（`code=export_target_unobservable`，携带准确path与diagnostics），不构造缺少metadata的existing值，也不放宽Core。该失败沿同一Start/Retry命令路径（确认时payload携带准确`unobservable_path`）由runtime映射为稳定`CommandOwnerError`；不创建job/worker/temp，目标与Project不变，权限恢复后可重新尝试。
+
+当前没有实现可证明的conditional overwrite/CAS：所有平台对已有目标的overwrite暂时fail-closed，唯一开放路径是产品重新修改`EDL-REQ-025`–`033`或出现可证明的条件替换primitive。`EDL-REQ-028`/`056`的stale授权保护因此只实现到“安全拒绝覆盖并保留外部对象”，不得据此声明覆盖工作流完整可用。
+
+observation不哈希内容：同size且恢复时间戳的原地改写仍不可检测。权限、disk full、validation、source变化、取消或atomic capability失败仍不得把未验证temp冒充成功target。Windows不虚报directory fsync；正式分发所需的完整durability/installer矩阵留待未来独立发布阶段。
+
+### 8.1 typed publication/cleanup report
+
+`movix.export`公开`ExportPublicationReport`、`ExportArtifact`、`ExportArtifactKind`与`ExportCleanupCode`。report固定包含canonical `target_path`、`target_preserved`、`temporary_cleaned`、`unpublished_output_path`与存留artifact元组；`ExportArtifact`记录artifact kind（temporary output / publication sibling / displaced，仅真实存在时出现）、精确绝对path、是否cleaned与失败时的稳定cleanup code。cleanup失败不再被吞掉：成功发布后的非关键cleanup失败保留成功receipt并把typed报告放入`ExportReceipt.publication`；失败/取消/stale时`ExportBackendError.publication`携带同一typed状态，coordinator原样转换为`ExportError.publication`，正式`ExportPanel`从typed字段渲染稳定文案与准确残留路径，不解析message或diagnostics。
+
+意外（非`ExportBackendError`）后端异常在临时输出已创建后发生时，backend先形成typed cleanup报告并把原始异常与报告一起交给coordinator；coordinator转换为`export_backend_unexpected`时保留该报告且不泄漏原始诊断到公开error；`KeyboardInterrupt`/`SystemExit`不被转换为普通业务错误。方案A的no-clobber正常路径不产生displaced artifact。
 
 ## 9. OutputValidationReport
 
@@ -260,5 +272,5 @@ v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无�
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
 - v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。Preview已按同一Program Canvas执行单视频fit/center/black视觉构图（见[`AV_PREVIEW_COORDINATION_V0_1.md` §27](../app/AV_PREVIEW_COORDINATION_V0_1.md#27-accepted独立贡献驱动的-program-preview-执行边界)）；anamorphic source PAR（`1/16`–`16`）已在Preview与Export同时验证：两者按Program §11把source PAR作用于正确display轴、等比适配、居中并输出square SAR。仍不在当前范围内的是非1:1 Program Canvas PAR（Export plan层拒绝）与完整多视频/Transition/Effect parity。
 - backend只执行冻结`ExportPlan`的可选video与有序audio contributions，并在音频侧调用共享`movix.media` mixer；完整Program Semantic Evaluation/mix/effects/titles/captions/color与完整Product preflight/媒体恢复面仍未完成，不能由真实MP4成功推断完整Export / Delivery Product完成。
-- replace intent已绑定overwrite确认时的`ExportTargetObservation`并在publish前复核；同size且恢复时间戳的原地改写仍不可检测，是已记录的残余风险，`EDL-REQ-028`的overwrite授权stale保护已实现。
+- overwrite授权stale保护已实现“安全拒绝”子集：`movix.core.LocalFileObservation`在确认时冻结并沿唯一命令路径进入immutable request，runtime不再在preflight后重新observe；无法观察target时抛出结构化`ExportTargetObservationError`并返回`export_target_unobservable`；已有目标在任何平台返回`export_atomic_publish_unsupported`且不修改目标，stale返回`export_target_stale`并保留外部对象，新目标走可证明no-clobber；cleanup失败（含意外异常路径）进入typed report并由正式`ExportPanel`从typed字段渲染。尚未实现可证明conditional overwrite/CAS，因此overwrite产品工作流仍受`export_atomic_publish_unsupported`限制；`EDL-REQ-028`/`056`/`130`不得声明为完整覆盖可用。
 - 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。按ADR-0002，受控build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批是正式分发硬门禁；两者均未获正式发布批准。

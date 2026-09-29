@@ -778,3 +778,43 @@ def test_media_import_review_strings_use_zh_catalogue(
         ) == "\u8fd4\u56de\u590d\u67e5"
     finally:
         owner.close()
+
+
+def test_export_panel_publication_strings_use_zh_catalogue_and_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "ExportPanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            context,
+            "Export completed, but a temporary artifact could not be removed.",
+        ) == "导出已完成，但临时文件未能清理。"
+        assert QCoreApplication.translate(
+            context, "The existing target was left unchanged."
+        ) == "原目标未修改。"
+        assert QCoreApplication.translate(
+            context, "The target may have been modified."
+        ) == "目标可能已被修改。"
+        assert QCoreApplication.translate(
+            context, "The temporary output was removed."
+        ) == "临时输出已清理。"
+        assert QCoreApplication.translate(
+            context, "A temporary artifact remains."
+        ) == "仍有临时文件残留。"
+        assert QCoreApplication.translate(
+            context, "Residual artifact: %1"
+        ) == "残留文件：%1"
+    finally:
+        owner.close()
+
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert fallback._translator is None
+        assert QCoreApplication.translate(
+            context, "A temporary artifact remains."
+        ) == "A temporary artifact remains."
+    finally:
+        fallback.close()

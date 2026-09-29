@@ -12,12 +12,16 @@ from PySide6.QtWidgets import QApplication, QWidget
 import movix.media.observation_owner as observation_owner
 from movix.app import ExportStartCommandPayload
 from movix.export import (
+    ExportArtifact,
+    ExportArtifactKind,
     ExportBackendError,
     ExportBackendErrorCode,
+    ExportCleanupCode,
     ExportPhase,
+    ExportPublicationReport,
     ExportStatus,
-    ExportTargetObservation,
     FakeExportBackend,
+    observe_local_file,
 )
 from movix.media import (
     AssetUnavailableMedia,
@@ -30,6 +34,11 @@ from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
 
 from tests.app.test_track_add_remove import stage_session
 from tests.preflight.expected_media_support import observed, project_with_video
+
+
+def _payload(path: Path) -> ExportStartCommandPayload:
+    """Build the confirmation payload from the live target observation."""
+    return ExportStartCommandPayload(observe_local_file(path))
 
 
 def _app() -> QApplication:
@@ -96,10 +105,12 @@ def test_export_panel_visual_roles_keep_admission_surface_compact() -> None:
         (panel._status, "movix-export-status"),
         (panel._error, "movix-export-error"),
         (panel._recovery, "movix-export-recovery"),
+        (panel._publication, "movix-export-publication"),
     ):
         assert widget.objectName() == object_name
     assert panel._error.wordWrap()
     assert panel._recovery.wordWrap()
+    assert panel._publication.wordWrap()
     assert panel._job_canvas.wordWrap()
     assert panel._receipt.wordWrap()
     panel.close()
@@ -246,7 +257,7 @@ def test_worker_failure_blocks_without_backend_request(tmp_path, monkeypatch) ->
     parent, _project, runtime, backend, owner = _runtime(tmp_path, observer)
 
     _observation, job_id, error = runtime.start_export(
-        ExportStartCommandPayload((tmp_path / "blocked.mp4").resolve(), False)
+        _payload((tmp_path / "blocked.mp4").resolve())
     )
 
     assert job_id is None
@@ -287,7 +298,7 @@ def test_export_plan_caught_boundary_is_stable_and_before_backend_start(
     parent, _project, runtime, backend, owner = _runtime(tmp_path, observer)
     try:
         _observation, job_id, error = runtime.start_export(
-            ExportStartCommandPayload((tmp_path / "blocked.mp4").resolve(), False)
+            _payload((tmp_path / "blocked.mp4").resolve())
         )
         assert job_id is None
         assert error is not None
@@ -961,11 +972,12 @@ def test_final_ready_admission_precedes_target_validation_and_backend_submit(
     project_holder["asset"] = _project.get_asset("asset-1")
 
     _observation, job_id, error = runtime.start_export(
-        ExportStartCommandPayload(target, False)
+        _payload(target)
     )
 
     assert job_id is None
-    assert error is not None and error.code == "export_target_exists"
+    assert error is not None
+    assert error.code == "export_atomic_publish_unsupported"
     assert backend.requests == ()
     assert target.read_bytes() == b"existing"
     runtime.close()
@@ -986,7 +998,7 @@ def test_ready_batch_allows_export_and_binds_one_backend_request(tmp_path, monke
     target = (tmp_path / "ready.mp4").resolve()
 
     _observation, job_id, error = runtime.start_export(
-        ExportStartCommandPayload(target, False)
+        _payload(target)
     )
 
     assert error is None
@@ -1020,7 +1032,7 @@ def test_backend_typed_failure_uses_bound_lease_and_stable_ui_message(
     try:
         target = (tmp_path / "backend-typed.mp4").resolve()
         _observation, job_id, error = runtime.start_export(
-            ExportStartCommandPayload(target, False)
+            _payload(target)
         )
         assert error is None
         assert job_id is not None
@@ -1095,7 +1107,7 @@ def test_backend_unknown_exception_is_caught_once_and_kept_out_of_ui(
     try:
         target = (tmp_path / "backend-unknown.mp4").resolve()
         _observation, job_id, error = runtime.start_export(
-            ExportStartCommandPayload(target, False)
+            _payload(target)
         )
         assert error is None
         assert job_id is not None
@@ -1157,7 +1169,7 @@ def test_backend_diagnostic_retention_is_bounded_across_terminal_rounds(
 
     def start(target_name: str) -> str:
         _observation, job_id, error = runtime.start_export(
-            ExportStartCommandPayload((tmp_path / target_name).resolve(), False)
+            _payload((tmp_path / target_name).resolve())
         )
         assert error is None
         assert job_id is not None
@@ -1241,10 +1253,7 @@ def test_backend_pending_and_terminal_late_diagnostics_are_single_use(
 
     try:
         _observation, job_id, error = runtime.start_export(
-            ExportStartCommandPayload(
-                (tmp_path / "pending-current.mp4").resolve(),
-                False,
-            )
+            _payload((tmp_path / "pending-current.mp4").resolve())
         )
         assert error is None
         assert job_id is not None
@@ -1345,9 +1354,13 @@ def test_start_refuses_confirmed_target_that_disappeared(
     parent, project, runtime, backend, owner = _runtime(tmp_path)
     _ready_media(monkeypatch, project)
     target = (tmp_path / "vanished.mp4").resolve()
+    target.write_bytes(b"confirmed-output")
+    observation = observe_local_file(target)
+    assert observation.existed
+    target.unlink()
     try:
         _observation, job_id, error = runtime.start_export(
-            ExportStartCommandPayload(target, True)
+            ExportStartCommandPayload(observation)
         )
 
         assert job_id is None
@@ -1364,19 +1377,268 @@ def test_start_refuses_confirmed_target_that_disappeared(
         parent.deleteLater()
 
 
-def test_retry_refreshes_overwrite_authorization_and_observation(
+def test_start_refuses_unchanged_confirmed_existing_target(
     tmp_path,
     monkeypatch,
 ) -> None:
     _app()
     parent, project, runtime, backend, owner = _runtime(tmp_path)
     _ready_media(monkeypatch, project)
-    target = (tmp_path / "retry-authorized.mp4").resolve()
+    target = (tmp_path / "existing-confirmed.mp4").resolve()
     target.write_bytes(b"confirmed-output")
+    observation = observe_local_file(target)
     try:
         _observation, job_id, error = runtime.start_export(
-            ExportStartCommandPayload(target, True)
+            ExportStartCommandPayload(observation)
         )
+
+        assert job_id is None
+        assert error is not None
+        assert error.code == "export_atomic_publish_unsupported"
+        assert backend.requests == ()
+        assert runtime.coordinator.state.status is ExportStatus.IDLE
+        assert target.read_bytes() == b"confirmed-output"
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_start_refuses_confirmed_target_replaced_after_confirmation(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    target = (tmp_path / "replaced-after-confirm.mp4").resolve()
+    target.write_bytes(b"object-a")
+    observation = observe_local_file(target)
+    target.write_bytes(b"object-b-external")
+    try:
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload(observation)
+        )
+
+        assert job_id is None
+        assert error is not None
+        assert error.code == "export_target_stale"
+        assert error.details[0][0] == "reason"
+        assert backend.requests == ()
+        assert target.read_bytes() == b"object-b-external"
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def _failed_export_target(tmp_path, monkeypatch, backend, runtime):
+    target = (tmp_path / "retry-target.mp4").resolve()
+    _observation, job_id, error = runtime.start_export(_payload(target))
+    assert error is None
+    assert job_id is not None
+    runtime.commit_export_launch(f"lease-{job_id}", job_id)
+    backend.wait_until_running()
+    backend.fail(
+        job_id,
+        ExportBackendError(
+            ExportBackendErrorCode.MEDIA_OFFLINE,
+            "source offline",
+            ExportPhase.PREFLIGHT,
+        ),
+    )
+    _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.ERROR)
+    runtime.pump()
+    return target, job_id
+
+
+def test_retry_reuses_neither_stale_authorization_nor_observation(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    try:
+        target, first_job = _failed_export_target(
+            tmp_path,
+            monkeypatch,
+            backend,
+            runtime,
+        )
+        target.write_bytes(b"object-b")
+        confirmed_b = observe_local_file(target)
+        target.write_bytes(b"object-c-external")
+
+        _o, refused_job, refused_error = runtime.retry_export(
+            ExportStartCommandPayload(confirmed_b)
+        )
+
+        assert refused_job is None
+        assert refused_error is not None
+        assert refused_error.code == "export_target_stale"
+        assert runtime.coordinator.last_request is not None
+        assert runtime.coordinator.last_request.job_id == first_job
+        assert target.read_bytes() == b"object-c-external"
+        assert len(backend.requests) == 1
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_retry_unchanged_existing_target_is_fail_closed(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    try:
+        target, first_job = _failed_export_target(
+            tmp_path,
+            monkeypatch,
+            backend,
+            runtime,
+        )
+        target.write_bytes(b"object-b")
+
+        _o, refused_job, refused_error = runtime.retry_export(_payload(target))
+
+        assert refused_job is None
+        assert refused_error is not None
+        assert refused_error.code == "export_atomic_publish_unsupported"
+        assert runtime.coordinator.last_request.job_id == first_job
+        assert target.read_bytes() == b"object-b"
+        assert len(backend.requests) == 1
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_retry_missing_target_forms_new_job_from_fresh_observation(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    try:
+        target, first_job = _failed_export_target(
+            tmp_path,
+            monkeypatch,
+            backend,
+            runtime,
+        )
+
+        _o, retried_job, retried_error = runtime.retry_export(_payload(target))
+
+        assert retried_error is None
+        assert retried_job is not None
+        assert retried_job != first_job
+        retried_request = runtime.coordinator.last_request
+        assert retried_request is not None
+        assert not retried_request.target_observation.existed
+        backend.wait_until_running()
+        backend.complete(retried_job)
+        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def _cleanup_warning_report(target: Path) -> ExportPublicationReport:
+    sibling = target.parent / "residual.sibling.mp4"
+    return ExportPublicationReport(
+        target_path=str(target),
+        target_preserved=True,
+        temporary_cleaned=False,
+        unpublished_output_path=str(target.parent / ".target.tmp.mp4"),
+        artifacts=(
+            ExportArtifact(
+                ExportArtifactKind.TEMPORARY_OUTPUT,
+                str(target.parent / ".target.tmp.mp4"),
+                cleaned=False,
+                cleanup_code=(
+                    ExportCleanupCode.TEMPORARY_OUTPUT_CLEANUP_FAILED
+                ),
+            ),
+            ExportArtifact(
+                ExportArtifactKind.PUBLICATION_SIBLING,
+                str(sibling),
+                cleaned=False,
+                cleanup_code=(
+                    ExportCleanupCode.PUBLICATION_SIBLING_CLEANUP_FAILED
+                ),
+            ),
+        ),
+    )
+
+
+def test_export_panel_shows_success_receipt_cleanup_warning(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    import movix.export.fakes as fakes
+
+    original_receipt = fakes._receipt
+
+    def warning_receipt(request):
+        target = Path(request.target_path)
+        return replace(
+            original_receipt(request),
+            publication=_cleanup_warning_report(target),
+        )
+
+    monkeypatch.setattr(fakes, "_receipt", warning_receipt)
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    target = (tmp_path / "warning-success.mp4").resolve()
+    try:
+        _observation, job_id, error = runtime.start_export(_payload(target))
+        assert error is None
+        assert job_id is not None
+        backend.wait_until_running()
+        backend.complete(job_id)
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED
+        )
+        runtime.pump()
+        panel = runtime.panel
+        assert panel.status_text == "导出完成并已验证 MP4"
+        assert runtime.observe_export().output_path == str(target)
+        text = panel.publication_text
+        assert (
+            "Export completed, but a temporary artifact could not be removed."
+            in text
+        )
+        assert str(target.parent / "residual.sibling.mp4") in text
+        assert str(target.parent / ".target.tmp.mp4") in text
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_export_panel_shows_failure_publication_state_and_paths(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    target = (tmp_path / "failure-report.mp4").resolve()
+    try:
+        _observation, job_id, error = runtime.start_export(_payload(target))
         assert error is None
         assert job_id is not None
         runtime.commit_export_launch(f"lease-{job_id}", job_id)
@@ -1384,40 +1646,83 @@ def test_retry_refreshes_overwrite_authorization_and_observation(
         backend.fail(
             job_id,
             ExportBackendError(
-                ExportBackendErrorCode.MEDIA_OFFLINE,
-                "source offline",
-                ExportPhase.PREFLIGHT,
+                ExportBackendErrorCode.TARGET_STALE,
+                "RAW PROVIDER MESSAGE",
+                ExportPhase.PUBLISH,
+                path=str(target),
+                publication=_cleanup_warning_report(target),
             ),
         )
-        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.ERROR)
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.ERROR
+        )
         runtime.pump()
-        first_request = runtime.coordinator.last_request
-        assert first_request is not None
+        panel = runtime.panel
+        assert panel.status_text == "导出失败，目标未发布"
+        text = panel.publication_text
+        assert "The existing target was left unchanged." in text
+        assert "A temporary artifact remains." in text
+        assert str(target.parent / "residual.sibling.mp4") in text
+        assert "RAW PROVIDER MESSAGE" not in text
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
 
-        target.write_bytes(b"external-content-different-size")
 
-        _o, refused_job, refused_error = runtime.retry_export(None)
-        assert refused_job is None
-        assert refused_error is not None
-        assert refused_error.code == "export_target_exists"
-        assert runtime.coordinator.last_request is first_request
-        assert target.read_bytes() == b"external-content-different-size"
-
-        _o, retried_job, retried_error = runtime.retry_export(
-            ExportStartCommandPayload(target, True)
+def test_runtime_start_with_unobservable_payload_is_structured_and_clean(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    target = (tmp_path / "unobservable.mp4").resolve()
+    try:
+        _obs, job_id, error = runtime.start_export(
+            ExportStartCommandPayload(unobservable_path=target)
         )
-        assert retried_error is None
-        assert retried_job is not None
-        assert retried_job != job_id
-        retried_request = runtime.coordinator.last_request
-        assert retried_request is not None
-        assert retried_request.target_observation.existed
-        assert retried_request.target_observation.identity_key == (
-            ExportTargetObservation.observe(target).identity_key
+        assert job_id is None
+        assert error is not None
+        assert error.code == "export_target_unobservable"
+        assert error.details == (("path", str(target)),)
+        assert backend.requests == ()
+        assert runtime.coordinator.state.status is ExportStatus.IDLE
+        assert runtime._lease_id is None
+        assert not target.exists()
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_runtime_retry_with_unobservable_payload_is_structured_and_clean(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    target = (tmp_path / "retry-unobservable.mp4").resolve()
+    try:
+        target, first_job = _failed_export_target(
+            tmp_path,
+            monkeypatch,
+            backend,
+            runtime,
         )
-        backend.wait_until_running()
-        backend.complete(retried_job)
-        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
+        _obs, job_id, error = runtime.retry_export(
+            ExportStartCommandPayload(unobservable_path=target)
+        )
+        assert job_id is None
+        assert error is not None
+        assert error.code == "export_target_unobservable"
+        assert error.details == (("path", str(target)),)
+        assert len(backend.requests) == 1
+        assert runtime.coordinator.last_request is not None
+        assert runtime.coordinator.last_request.job_id == first_job
     finally:
         if not runtime.is_closed:
             runtime.close()

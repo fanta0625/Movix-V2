@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -131,7 +132,7 @@ from movix.core import (
     TrackKind,
     VideoStream,
 )
-from movix.export import ExportTargetObservation
+from movix.export import ExportTargetObservationError, observe_local_file
 from movix.media import MediaObservationScope
 from movix.ui import SplitClipIntent
 
@@ -3024,20 +3025,31 @@ class WorkspaceWindow(QMainWindow):
                     ),
                 )
             else:
-                replace_existing = path.exists()
-                if replace_existing and not self._confirm_exact_export_overwrite(path):
+                try:
+                    observation = observe_local_file(path)
+                except ExportTargetObservationError:
                     result = self._command_router.continue_pending(
                         continuation=continuation,
-                        payload=CommandDialogCancelledPayload(
-                            request.dialog_id,
-                            request.dialog_kind,
+                        payload=ExportStartCommandPayload(
+                            unobservable_path=path
                         ),
                     )
                 else:
-                    result = self._command_router.continue_pending(
-                        continuation=continuation,
-                        payload=ExportStartCommandPayload(path, replace_existing),
-                    )
+                    if observation.existed and not (
+                        self._confirm_exact_export_overwrite(path)
+                    ):
+                        result = self._command_router.continue_pending(
+                            continuation=continuation,
+                            payload=CommandDialogCancelledPayload(
+                                request.dialog_id,
+                                request.dialog_kind,
+                            ),
+                        )
+                    else:
+                        result = self._command_router.continue_pending(
+                            continuation=continuation,
+                            payload=ExportStartCommandPayload(observation),
+                        )
         self._accept_command_result(result)
         return result
 
@@ -7906,7 +7918,12 @@ class WorkspaceWindow(QMainWindow):
         path = Path(value)
         if path.suffix.lower() != ".mp4":
             path = path.with_suffix(".mp4")
-        return path.resolve()
+        # The picker owns only the user's requested path and its suffix. It
+        # must not resolve/stat the target: reading the local file belongs to
+        # the Export-owned observation boundary, which maps capture failures
+        # to the stable ``export_target_unobservable`` error instead of
+        # letting a raw OSError escape. Lexical normalization only.
+        return Path(os.path.normpath(str(path)))
 
     def _confirm_export_retry_overwrite(
         self,
@@ -7918,12 +7935,15 @@ class WorkspaceWindow(QMainWindow):
         target = export_runtime.retry_target()
         if target is None:
             return None
-        observation = ExportTargetObservation.observe(target)
+        try:
+            observation = observe_local_file(target)
+        except ExportTargetObservationError:
+            return ExportStartCommandPayload(unobservable_path=target)
         if not observation.existed:
-            return ExportStartCommandPayload(target, False)
+            return ExportStartCommandPayload(observation)
         if not self._confirm_exact_export_overwrite(target, changed=True):
             return _RETRY_OVERWRITE_DECLINED
-        return ExportStartCommandPayload(target, True)
+        return ExportStartCommandPayload(observation)
 
     def _confirm_exact_export_overwrite(
         self,

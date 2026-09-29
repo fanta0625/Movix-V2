@@ -15,13 +15,13 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 62 | §2 |
+| `movix.core` | 64 | §2 |
 | `movix.compiler` | 2 | §3 |
 | `movix.editing` | 51 | §4 |
 | `movix.program` | 48 | §5 |
 | `movix.preflight` | 47 | §6 |
 | `movix.media` | 96 | §7 |
-| `movix.export` | 91 | §8 |
+| `movix.export` | 100 | §8 |
 | `movix.app` | 199 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 17 | §10.1 |
 | `movix.ui.viewmodel` | 7 | §10.2 |
@@ -29,7 +29,7 @@
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（62）
+## 2. `movix.core`（64）
 
 公共入口：`from movix.core import ...`。
 
@@ -51,10 +51,11 @@
 | expected media baseline / `movix.core._expected_media_baseline` | `ExpectedMediaBaseline`, `PhysicalStreamSignature` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/core/test_expected_media_baseline_foundation.py`、`tests/core/test_expected_media_baseline_codec.py` |
 | 基础类型 / `movix.core._types` | `EntityId`, `JSONValue`, `Metadata`, `SecondsValue` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md) |
 | 时间 / `movix.core.time` | `FrameRate`, `Time`, `TimeRange` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，`tests/core/test_time.py` |
+| local file observation / `movix.core._local_file_observation` | `LocalFileObservation`, `LocalFileType` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/core/test_local_file_observation.py` |
 | 枚举与错误 / `movix.core.enums`, `movix.core.errors` | `ConformPolicy`, `ElementKind`, `StreamKind`, `TrackKind`, `VideoFrameRateMode`, `CoreError`, `ErrorCode` | [Core v0.1](core/TIMELINE_CORE_V0_1.md)，[Core v0.2](core/TIMELINE_CORE_V0_2.md) |
 | graph模型 / `movix.core.models` | `Asset`, `AssetStream`, `AudioStream`, `ContainerStreamBinding`, `VideoDisplayTransform`, `VideoStream` | [Core Python API v0.1](core/TIMELINE_CORE_PYTHON_API_V0_1.md)，`tests/core/` |
 
-上述62项已经从`movix.core`根公开；媒体位置、strict local locator codec、expected baseline与唯一v0.5 codec名称均来自现有Core owner module。v0.1–v0.4 runtime reader、migration、schema集合、旧`AVClipLink`/`MediaClip`/`TextClip` graph、`movix.core.editor`与`movix.core.media_time`入口已经删除；owner module中的其他内部装配、校验与测试seam未进入`__all__`。
+上述64项已经从`movix.core`根公开；媒体位置、strict local locator codec、expected baseline与唯一v0.5 codec名称均来自现有Core owner module。v0.1–v0.4 runtime reader、migration、schema集合、旧`AVClipLink`/`MediaClip`/`TextClip` graph、`movix.core.editor`与`movix.core.media_time`入口已经删除；owner module中的其他内部装配、校验与测试seam未进入`__all__`。
 
 ## 3. `movix.compiler`（2）
 
@@ -128,11 +129,13 @@
 
 上述90项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state与representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
-## 8. `movix.export`（92）
+## 8. `movix.export`（102）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| backend / `movix.export.backend` | `ExportBackendRequest`, `ExportReceipt`, `ExportTargetObservation`, `OutputValidationReport`, `PyAVSourceRevisionObserver`, `export_with_pyav`, `inspect_pyav_capability` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_pyav_export_backend.py`，`tests/export/test_export_target_protection.py` |
+| backend / `movix.export.backend` | `ExportBackendRequest`, `ExportReceipt`, `OutputValidationReport`, `PyAVSourceRevisionObserver`, `export_with_pyav`, `inspect_pyav_capability` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_pyav_export_backend.py`，`tests/export/test_export_target_protection.py` |
+| target observation / `movix.export.target_observation` | `ExportTargetObservationError`, `ExportTargetObservationErrorCode`, `LocalFilePublicationIssue`, `local_file_matches_current`, `local_file_publication_issue`, `local_file_stale_reason`, `observe_local_file` | [Export Backend §8](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_export_target_protection.py` |
+| publication report / `movix.export.report` | `ExportArtifact`, `ExportArtifactKind`, `ExportCleanupCode`, `ExportPublicationReport` | [Export Backend §8.1](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_export_publication_report.py` |
 | errors / `movix.export.errors` | `ExportBackendError`, `ExportBackendErrorCode`, `ExportBackendErrorDetails`, `ExportPhase`, `ExportPlanError`, `ExportPlanErrorCode`, `ExportPlanErrorDetails` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，[Export Backend](export/EXPORT_BACKEND_V0_1.md) |
 | coordinator / `movix.export.coordinator` | `ExportBackendPort`, `ExportCallbacks`, `ExportCoordinator`, `ExportCoordinatorError`, `ExportCoordinatorErrorCode`, `ExportError`, `ExportProgress`, `ExportState`, `ExportStatus`, `PyAVExportBackend` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md)，`tests/export/test_export_coordinator.py` |
 | fake / `movix.export.fakes` | `FakeExportBackend` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md) |

@@ -31,6 +31,7 @@ from movix.app.media_observation_planning import (
 )
 from movix.core import (
     EntityId,
+    LocalFileObservation,
     ProgramCanvas,
     Project,
 )
@@ -47,11 +48,14 @@ from movix.export import (
     ExportReceipt,
     ExportState,
     ExportStatus,
-    ExportTargetObservation,
+    ExportTargetObservationError,
     LIBX264_REFERENCE_V1,
+    LocalFilePublicationIssue,
     PyAVExportBackend,
     STANDARD_H264_SDR_V2,
     evaluate_export_program_preflight,
+    local_file_publication_issue,
+    observe_local_file,
 )
 from movix.export.preflight import _export_result_issue_code
 from movix.media import (
@@ -194,6 +198,9 @@ _EXPORT_BACKEND_STABLE_MESSAGES = {
     ExportBackendErrorCode.DISK_FULL.value: "Export cannot write because the disk is full.",
     ExportBackendErrorCode.PERMISSION_DENIED.value: "Export cannot write to the target.",
     ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED.value: "Export cannot publish the target safely.",
+    "export_target_unobservable": (
+        "Export cannot read the target path; check its permissions."
+    ),
     ExportBackendErrorCode.CANCELLED.value: "Export was cancelled.",
     ExportBackendErrorCode.BACKEND_UNEXPECTED.value: "Export backend failed unexpectedly.",
 }
@@ -445,6 +452,20 @@ class _WorkspaceExportRuntime(QObject):
         self._ensure_open()
         if not self._coordinator.has_active_job:
             self._retire_backend_diagnostic_window()
+        if payload.observation is None:
+            self._last_admission_correlation = None
+            return (
+                self.observe_export(),
+                None,
+                CommandOwnerError(
+                    "export",
+                    "export_target_unobservable",
+                    "The Export target could not be observed",
+                    phase="start",
+                    details=(("path", str(payload.target)),),
+                ),
+            )
+        observation = payload.observation
         admission = self._preflight(
             self._project,
             self._project_revision,
@@ -458,20 +479,17 @@ class _WorkspaceExportRuntime(QObject):
         if preflight_error is not None or program is None:
             assert preflight_error is not None
             return self.observe_export(), None, preflight_error
-        observation = ExportTargetObservation.observe(payload.target)
-        stale = _target_authorization_stale(
-            payload.replace_existing,
+        authorization = _target_authorization_error(
             observation,
             phase="start",
         )
-        if stale is not None:
+        if authorization is not None:
             self._last_admission_correlation = None
-            return self.observe_export(), None, stale
+            return self.observe_export(), None, authorization
         try:
             state = self._coordinator.start(
                 program=program,
                 target_path=str(payload.target),
-                replace_existing=payload.replace_existing,
                 target_observation=observation,
             )
         except ExportCoordinatorError as error:
@@ -553,6 +571,39 @@ class _WorkspaceExportRuntime(QObject):
                     details=(("reason", "target_changed"),),
                 ),
             )
+        if payload is not None:
+            if payload.observation is None:
+                self._last_admission_correlation = None
+                return (
+                    self.observe_export(),
+                    None,
+                    CommandOwnerError(
+                        "export",
+                        "export_target_unobservable",
+                        "The Export target could not be observed",
+                        phase="retry",
+                        details=(("path", str(payload.target)),),
+                    ),
+                )
+            observation = payload.observation
+        else:
+            # No user confirmation was captured. A fresh observation may only
+            # authorize a no-clobber publication of a still-missing target.
+            try:
+                observation = observe_local_file(frozen.target_path)
+            except ExportTargetObservationError:
+                self._last_admission_correlation = None
+                return (
+                    self.observe_export(),
+                    None,
+                    CommandOwnerError(
+                        "export",
+                        "export_target_unobservable",
+                        "The Export target could not be observed",
+                        phase="retry",
+                        details=(("path", frozen.target_path),),
+                    ),
+                )
         if (
             self._job_project is None
             or self._job_project_revision is None
@@ -593,16 +644,13 @@ class _WorkspaceExportRuntime(QObject):
                     phase="preflight",
                 ),
             )
-        observation = ExportTargetObservation.observe(frozen.target_path)
-        authorized = payload is not None and payload.replace_existing
-        stale = _target_authorization_stale(
-            authorized,
+        authorization = _target_authorization_error(
             observation,
             phase="retry",
         )
-        if stale is not None:
+        if authorization is not None:
             self._last_admission_correlation = None
-            return self.observe_export(), None, stale
+            return self.observe_export(), None, authorization
         try:
             state = self._coordinator.retry(observation)
         except ExportCoordinatorError as error:
@@ -1337,6 +1385,11 @@ class _WorkspaceExportRuntime(QObject):
         if request is not None:
             video = request.plan.preset.video
             job = f"冻结任务：{video.width}×{video.height} @ {video.frame_rate.numerator}/{video.frame_rate.denominator}"
+        publication = None
+        if isinstance(receipt, ExportReceipt):
+            publication = receipt.publication
+        elif state.error is not None:
+            publication = state.error.publication
         self._panel._product_project_task(
             self._binding_token,
             state=_panel_export_state(state),
@@ -1345,6 +1398,7 @@ class _WorkspaceExportRuntime(QObject):
             receipt_output_size_bytes=(
                 None if not isinstance(receipt, ExportReceipt) else receipt.output_size_bytes
             ),
+            publication=publication,
         )
 
     def _read_coherent_truth(
@@ -1370,29 +1424,36 @@ def _require_job_id(state: ExportState) -> EntityId:
     return state.job_id
 
 
-def _target_authorization_stale(
-    authorized_existing: bool,
-    observation: ExportTargetObservation,
+def _target_authorization_error(
+    observation: LocalFileObservation,
     *,
     phase: str,
 ) -> CommandOwnerError | None:
-    """Fail closed when the confirmation no longer matches the live target."""
-    if authorized_existing and not observation.existed:
+    """Fail closed when the confirmation cannot authorize publication."""
+    issue = local_file_publication_issue(observation)
+    if issue is None:
+        return None
+    if issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
+        if not observation.is_regular_file:
+            return CommandOwnerError(
+                "export",
+                "export_target_invalid",
+                "The Export target is not a regular file",
+                phase=phase,
+            )
         return CommandOwnerError(
             "export",
-            "export_target_stale",
-            "The confirmed target disappeared before the export could start",
-            phase=phase,
-            details=(("reason", "missing"),),
-        )
-    if not authorized_existing and observation.existed:
-        return CommandOwnerError(
-            "export",
-            "export_target_exists",
-            "Export target already exists and replace was not authorized",
+            "export_atomic_publish_unsupported",
+            "This Export target already exists and cannot be replaced safely",
             phase=phase,
         )
-    return None
+    return CommandOwnerError(
+        "export",
+        "export_target_stale",
+        "The confirmed Export target changed before the export could start",
+        phase=phase,
+        details=(("reason", issue.value),),
+    )
 
 
 def _coordinator_error(error: ExportCoordinatorError, phase: str) -> CommandOwnerError:
@@ -1433,6 +1494,7 @@ def _panel_export_state(state: ExportState) -> ExportState:
             path=error.path,
             entity_id=error.entity_id,
             retryable=error.retryable,
+            publication=error.publication,
         ),
     )
 

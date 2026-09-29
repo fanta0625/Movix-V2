@@ -21,6 +21,7 @@ except ModuleNotFoundError as error:
 from movix.export import (
     ExportError,
     ExportPresetId,
+    ExportPublicationReport,
     ExportState,
     ExportStatus,
 )
@@ -90,10 +91,14 @@ class ExportPanel(QWidget):
         self._receipt = QLabel("—", self)
         self._receipt.setObjectName("movix-export-receipt")
         self._receipt.setWordWrap(True)
+        self._publication = QLabel("", self)
+        self._publication.setObjectName("movix-export-publication")
+        self._publication.setWordWrap(True)
         self._job_canvas_title.hide()
         self._job_canvas.hide()
         self._receipt_title.hide()
         self._receipt.hide()
+        self._publication.hide()
 
         self._heading = QLabel("MP4 导出", self)
         self._heading.setObjectName("movix-export-content-heading")
@@ -117,6 +122,7 @@ class ExportPanel(QWidget):
         layout.addWidget(self._job_canvas, 7, 1, 1, 2)
         layout.addWidget(self._receipt_title, 8, 0)
         layout.addWidget(self._receipt, 8, 1, 1, 2)
+        layout.addWidget(self._publication, 9, 0, 1, 3)
 
         self._cancel.setEnabled(False)
         self._retry.setEnabled(False)
@@ -143,6 +149,10 @@ class ExportPanel(QWidget):
         return self._recovery.text()
 
     @property
+    def publication_text(self) -> str:
+        return self._publication.text()
+
+    @property
     def progress_value(self) -> int:
         return self._progress.value()
 
@@ -166,6 +176,7 @@ class ExportPanel(QWidget):
         self._job_canvas.show()
         self._receipt_title.show()
         self._receipt.show()
+        self._publication.show()
 
     def _product_project_commands(
         self,
@@ -197,6 +208,7 @@ class ExportPanel(QWidget):
         self._job_canvas.hide()
         self._receipt_title.hide()
         self._receipt.hide()
+        self._publication.hide()
         for button, presentation in zip(
             self._product_command_buttons(),
             self._default_button_presentations,
@@ -227,6 +239,7 @@ class ExportPanel(QWidget):
         current_canvas_row: int,
         job_canvas_text: str,
         receipt_output_size_bytes: int | None,
+        publication: ExportPublicationReport | None = None,
     ) -> None:
         self._require_product_binding(token)
         if not isinstance(state, ExportState):
@@ -241,6 +254,12 @@ class ExportPanel(QWidget):
                 raise TypeError("receipt_output_size_bytes must be an integer or None")
             if receipt_output_size_bytes < 0:
                 raise ValueError("receipt_output_size_bytes must be non-negative")
+        if publication is not None and not isinstance(
+            publication, ExportPublicationReport
+        ):
+            raise TypeError(
+                "publication must be an ExportPublicationReport or None"
+            )
         self._state = state
         target = state.target_path
         if target is not None and not isinstance(target, str):
@@ -261,6 +280,7 @@ class ExportPanel(QWidget):
         self._recovery.setText(recovery_text)
         self._job_canvas.setText(job_canvas_text)
         self._receipt.setText(receipt_text)
+        self._publication.setText(_publication_text(state, publication))
 
     def _apply_control_policy(self, state: ExportState | None) -> None:
         if state is None:
@@ -327,6 +347,48 @@ def _task_values(state: ExportState) -> tuple[str, int, str, str]:
         f"[{state.error.code}/{state.error.phase}] {state.error.message}",
         _recovery_text(state.error),
     )
+
+
+def _publication_text(
+    state: ExportState,
+    report: ExportPublicationReport | None,
+) -> str:
+    if report is None:
+        return ""
+    lines: list[str] = []
+    if state.status is ExportStatus.COMPLETED:
+        if report.has_cleanup_failure:
+            lines.append(
+                QCoreApplication.translate(
+                    "ExportPanel",
+                    "Export completed, but a temporary artifact could not "
+                    "be removed.",
+                )
+            )
+    elif state.status in (ExportStatus.ERROR, ExportStatus.CANCELLED):
+        lines.append(
+            QCoreApplication.translate(
+                "ExportPanel",
+                "The existing target was left unchanged."
+                if report.target_preserved
+                else "The target may have been modified.",
+            )
+        )
+        lines.append(
+            QCoreApplication.translate(
+                "ExportPanel",
+                "The temporary output was removed."
+                if report.temporary_cleaned
+                else "A temporary artifact remains.",
+            )
+        )
+    for artifact in report.cleanup_failures:
+        template = QCoreApplication.translate(
+            "ExportPanel",
+            "Residual artifact: %1",
+        )
+        lines.append(template.replace("%1", artifact.path))
+    return "\n".join(lines)
 
 
 def _validate_canvas_row(value: object) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
 from enum import Enum
 from fractions import Fraction
@@ -13,6 +14,7 @@ from movix.core import (
     Asset,
     CoreError,
     EntityId,
+    LocalFileObservation,
     MarkerColor,
     ProgramSettings,
     ProjectFormatError,
@@ -658,14 +660,52 @@ class WorkspaceCommandStateSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class ExportStartCommandPayload:
-    target: Path
-    replace_existing: bool
+    """Confirmation-time target decision for one Export Start/Retry.
+
+    A successful capture carries the exact frozen ``LocalFileObservation``.
+    When the export factory could not observe the target at all, the payload
+    carries only the exact ``unobservable_path`` so the owner can surface a
+    stable ``export_target_unobservable`` error on the same command path. The
+    two states are mutually exclusive; existence is always derived from the
+    observation and never duplicated as a separate ``replace_existing`` field.
+    """
+
+    observation: LocalFileObservation | None = None
+    unobservable_path: Path | None = None
 
     def __post_init__(self) -> None:
-        _normalized_absolute_path(self.target, "target")
-        if self.target.suffix.lower() != ".mp4":
+        if (self.observation is None) == (self.unobservable_path is None):
+            raise ValueError(
+                "Export Start payload must carry exactly one target decision"
+            )
+        if self.observation is not None:
+            if not isinstance(self.observation, LocalFileObservation):
+                raise TypeError(
+                    "observation must be a LocalFileObservation or None"
+                )
+            target = Path(self.observation.canonical_path)
+            _normalized_absolute_path(target, "target")
+        else:
+            if not isinstance(self.unobservable_path, Path):
+                raise TypeError("unobservable_path must be a Path or None")
+            target = self.unobservable_path
+            # The observation already failed because this exact path could
+            # not be resolved; keep the user-requested absolute path and
+            # validate only its shape, without another filesystem call.
+            _absolute_path_shape(target, "unobservable_path")
+        if target.suffix.lower() != ".mp4":
             raise ValueError("Export target must use the .mp4 suffix")
-        _strict_bool(self.replace_existing, "replace_existing")
+
+    @property
+    def target(self) -> Path:
+        if self.observation is not None:
+            return Path(self.observation.canonical_path)
+        assert self.unobservable_path is not None
+        return self.unobservable_path
+
+    @property
+    def replace_existing(self) -> bool:
+        return self.observation is not None and self.observation.existed
 
 
 @dataclass(frozen=True, slots=True)
@@ -5067,6 +5107,22 @@ def _details(value: tuple[tuple[str, str], ...]) -> None:
 
 def _normalized_absolute_path(value: object, name: str) -> None:
     if not isinstance(value, Path) or not value.is_absolute() or value != value.resolve():
+        raise ValueError(f"{name} must be a normalized absolute Path")
+
+
+def _absolute_path_shape(value: object, name: str) -> None:
+    """Validate an absolute path shape without touching the filesystem.
+
+    Used only for an Export target that could not be observed: the payload
+    must preserve the exact user-requested absolute path, so it must not call
+    ``Path.resolve()`` (and repeat the original failure) after resolution
+    already failed. This is deliberately separate from
+    ``_normalized_absolute_path`` and does not relax any other command's
+    canonical path validation.
+    """
+    if not isinstance(value, Path) or not value.is_absolute():
+        raise ValueError(f"{name} must be an absolute Path")
+    if str(value) != os.path.normpath(str(value)):
         raise ValueError(f"{name} must be a normalized absolute Path")
 
 

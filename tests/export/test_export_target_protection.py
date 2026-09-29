@@ -1,4 +1,4 @@
-"""Overwrite-confirmation target observation and conditional publication."""
+"""Frozen target observation and fail-closed publication protection."""
 
 from __future__ import annotations
 
@@ -7,34 +7,34 @@ from pathlib import Path
 
 import pytest
 
-from movix.core import Time
+from movix.core import LocalFileObservation, LocalFileType, Time
 from movix.export import (
     ExportBackendError,
     ExportBackendErrorCode,
     ExportPhase,
-    ExportTargetObservation,
+    ExportTargetObservationError,
+    ExportTargetObservationErrorCode,
     export_with_pyav,
+    local_file_publication_issue,
+    local_file_stale_reason,
+    observe_local_file,
 )
 
 from tests.export.backend_support import make_backend_project, make_backend_request
 
 
-def _backend_request(
-    tmp_path: Path,
-    *,
-    replace_existing: bool = True,
-    duration: Time = Time(1, 5),
-):
-    project, timeline_id = make_backend_project(duration=duration)
+def _existing_request(tmp_path: Path):
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
     target = tmp_path / "guarded.mp4"
-    if replace_existing and not target.exists():
-        target.write_bytes(b"confirmed-old-output")
-    request = make_backend_request(
-        project,
-        timeline_id,
-        target,
-        replace_existing=replace_existing,
-    )
+    target.write_bytes(b"confirmed-old-output")
+    request = make_backend_request(project, timeline_id, target)
+    return request, target
+
+
+def _missing_request(tmp_path: Path):
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
+    target = tmp_path / "guarded.mp4"
+    request = make_backend_request(project, timeline_id, target)
     return request, target
 
 
@@ -42,27 +42,29 @@ def test_observation_matches_unchanged_existing_target(tmp_path: Path) -> None:
     target = tmp_path / "unchanged.mp4"
     target.write_bytes(b"payload")
 
-    observation = ExportTargetObservation.observe(target)
+    observation = observe_local_file(target)
 
     assert observation.existed
-    assert observation.is_file
+    assert observation.is_regular_file
     assert observation.identity_key is not None
-    assert observation.matches_current()
-    assert observation.stale_reason() is None
+    assert observation.file_type is LocalFileType.REGULAR_FILE
+    assert local_file_stale_reason(observation) is None
+    assert local_file_publication_issue(observation) is not None
 
 
 def test_observation_reports_missing_and_appeared_targets(tmp_path: Path) -> None:
     missing = tmp_path / "missing.mp4"
-    observation = ExportTargetObservation.observe(missing)
+    observation = observe_local_file(missing)
     assert not observation.existed
-    assert observation.matches_current()
+    assert observation.file_type is LocalFileType.MISSING
+    assert local_file_stale_reason(observation) is None
 
     missing.write_bytes(b"created")
-    assert observation.stale_reason() == "appeared"
+    assert local_file_stale_reason(observation) == "appeared"
 
-    existing = ExportTargetObservation.observe(missing)
+    existing = observe_local_file(missing)
     missing.unlink()
-    assert existing.stale_reason() == "missing"
+    assert local_file_stale_reason(existing) == "missing"
 
 
 def test_observation_detects_same_size_replacement_with_restored_timestamp(
@@ -70,7 +72,7 @@ def test_observation_detects_same_size_replacement_with_restored_timestamp(
 ) -> None:
     target = tmp_path / "replaced.mp4"
     target.write_bytes(b"aaaaaaaa")
-    original = ExportTargetObservation.observe(target)
+    original = observe_local_file(target)
     original_times = target.stat()
 
     other = tmp_path / "other.mp4"
@@ -82,9 +84,9 @@ def test_observation_detects_same_size_replacement_with_restored_timestamp(
     )
 
     replaced = target.stat()
-    assert replaced.st_size == original.size
+    assert replaced.st_size == original.size_bytes
     assert replaced.st_mtime_ns == original.mtime_ns
-    assert original.stale_reason() == "identity_changed"
+    assert local_file_stale_reason(original) == "identity_changed"
 
 
 def test_observation_detects_delete_and_recreate_even_with_same_bytes(
@@ -92,114 +94,109 @@ def test_observation_detects_delete_and_recreate_even_with_same_bytes(
 ) -> None:
     target = tmp_path / "recreated.mp4"
     target.write_bytes(b"identical-bytes")
-    original = ExportTargetObservation.observe(target)
+    original = observe_local_file(target)
 
     target.unlink()
     target.write_bytes(b"identical-bytes")
 
-    recreated = ExportTargetObservation.observe(target)
-    assert recreated.size == original.size
-    assert original.stale_reason() in {
+    recreated = observe_local_file(target)
+    assert recreated.size_bytes == original.size_bytes
+    assert local_file_stale_reason(original) in {
         "identity_changed",
         "ctime_changed",
         "mtime_changed",
     }
 
 
-def test_observation_detects_content_change_and_type_change(tmp_path: Path) -> None:
+def test_observation_detects_content_and_type_changes(tmp_path: Path) -> None:
     target = tmp_path / "content.mp4"
     target.write_bytes(b"before")
-    original = ExportTargetObservation.observe(target)
+    original = observe_local_file(target)
     target.write_bytes(b"after-different-size")
-    assert original.stale_reason() in {"size_changed", "mtime_changed", "ctime_changed"}
+    assert local_file_stale_reason(original) in {
+        "size_changed",
+        "mtime_changed",
+        "ctime_changed",
+    }
 
     directory = tmp_path / "as-directory.mp4"
-    file_observation = ExportTargetObservation.observe(directory)
-    assert not file_observation.existed
+    missing = observe_local_file(directory)
     directory.mkdir()
-    assert file_observation.stale_reason() == "appeared"
-
-    as_directory = ExportTargetObservation.observe(directory)
-    directory.rmdir()
-    directory.write_bytes(b"now-a-file")
-    assert as_directory.stale_reason() in {"type_changed", "identity_changed"}
+    assert local_file_stale_reason(missing) == "appeared"
+    as_directory = observe_local_file(directory)
+    assert as_directory.file_type is LocalFileType.DIRECTORY
 
 
-def test_confirmed_existing_target_is_atomically_replaced(tmp_path: Path) -> None:
-    request, target = _backend_request(tmp_path)
+def test_missing_observation_carries_no_identity_facts() -> None:
+    observation = LocalFileObservation(
+        "C:/nowhere/missing.mp4",
+        LocalFileType.MISSING,
+    )
+    assert not observation.existed
+    with pytest.raises(ValueError):
+        LocalFileObservation(
+            "C:/nowhere/missing.mp4",
+            LocalFileType.MISSING,
+            device=1,
+        )
 
-    receipt = export_with_pyav(request)
 
-    assert receipt.output_size_bytes > 0
-    assert target.read_bytes() != b"old-confirmed-output"
+def test_confirmed_existing_target_is_fail_closed_and_untouched(
+    tmp_path: Path,
+) -> None:
+    request, target = _existing_request(tmp_path)
+    before = target.read_bytes()
+    before_stat = target.stat()
+
+    with pytest.raises(ExportBackendError) as captured:
+        export_with_pyav(request)
+
+    assert captured.value.code is ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED
+    assert captured.value.phase is ExportPhase.PREFLIGHT
+    assert target.read_bytes() == before
+    after_stat = target.stat()
+    assert after_stat.st_ino == before_stat.st_ino
+    assert after_stat.st_mtime_ns == before_stat.st_mtime_ns
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
     assert not tuple(tmp_path.glob(".*.movix-displaced-*.tmp"))
 
 
-def test_stale_target_after_verify_preserves_external_bytes(
+def test_existing_target_replaced_after_confirmation_is_stale(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import movix.export._pyav_backend as implementation
-
-    request, target = _backend_request(tmp_path)
-    original = implementation._revalidate_all
-
-    def mutate_before_publish(request, observer, baselines, *, phase):
-        original(request, observer, baselines, phase=phase)
-        if phase is ExportPhase.PUBLISH:
-            target.write_bytes(b"external-after-confirmation")
-
-    monkeypatch.setattr(implementation, "_revalidate_all", mutate_before_publish)
+    request, target = _existing_request(tmp_path)
+    os.replace(target, tmp_path / "moved-away.mp4")
+    target.write_bytes(b"external-replacement-object")
 
     with pytest.raises(ExportBackendError) as captured:
         export_with_pyav(request)
 
     assert captured.value.code is ExportBackendErrorCode.TARGET_STALE
-    assert captured.value.phase is ExportPhase.PUBLISH
-    assert target.read_bytes() == b"external-after-confirmation"
+    assert target.read_bytes() == b"external-replacement-object"
     assert not tuple(tmp_path.glob(".*.tmp.mp4"))
-    assert not tuple(tmp_path.glob(".*.movix-displaced-*.tmp"))
 
 
-def test_conditional_replace_restores_external_object_winning_the_race(
+def test_missing_target_that_appears_after_confirmation_is_stale(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import movix.export._publication as publication
-
-    request, target = _backend_request(tmp_path)
-    original_verify = publication.verify_target_observation
-    raced = False
-
-    def racing_verify(path, observation, *, phase):
-        nonlocal raced
-        original_verify(path, observation, phase=phase)
-        if phase is ExportPhase.PUBLISH and not raced:
-            raced = True
-            # Delete recreate is the one external mutation a deny-write handle
-            # cannot block; the publication must notice and restore it.
-            os.unlink(path)
-            path.write_bytes(b"external-race-winner")
-
-    monkeypatch.setattr(publication, "verify_target_observation", racing_verify)
+    request, target = _missing_request(tmp_path)
+    target.write_bytes(b"external-new-object")
 
     with pytest.raises(ExportBackendError) as captured:
         export_with_pyav(request)
 
-    assert raced
     assert captured.value.code is ExportBackendErrorCode.TARGET_STALE
-    assert target.read_bytes() == b"external-race-winner"
+    assert target.read_bytes() == b"external-new-object"
     assert not tuple(tmp_path.glob(".*.tmp.mp4"))
-    assert not tuple(tmp_path.glob(".*.movix-displaced-*.tmp"))
 
 
-def test_new_target_created_during_render_keeps_no_clobber(
+def test_missing_target_created_during_render_keeps_no_clobber(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import movix.export._pyav_backend as implementation
 
-    request, target = _backend_request(tmp_path, replace_existing=False)
+    request, target = _missing_request(tmp_path)
     assert not target.exists()
     original = implementation._revalidate_all
 
@@ -213,6 +210,117 @@ def test_new_target_created_during_render_keeps_no_clobber(
     with pytest.raises(ExportBackendError) as captured:
         export_with_pyav(request)
 
-    assert captured.value.code is ExportBackendErrorCode.TARGET_EXISTS
+    assert captured.value.code is ExportBackendErrorCode.TARGET_STALE
     assert target.read_bytes() == b"external-new-target"
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+    report = captured.value.publication
+    assert report is not None
+    assert report.target_preserved
+    assert report.temporary_cleaned
+    assert report.cleanup_failures == ()
+
+
+def test_no_clobber_primitive_preserves_existing_object(
+    tmp_path: Path,
+) -> None:
+    from movix.export import _publication
+
+    temp = tmp_path / "staging.tmp.mp4"
+    external = tmp_path / "external.mp4"
+    temp.write_bytes(b"movix-output")
+    external.write_bytes(b"external-object")
+
+    with pytest.raises(ExportBackendError) as captured:
+        _publication._publish_no_clobber(temp, external)
+
+    assert captured.value.code is ExportBackendErrorCode.TARGET_EXISTS
+    assert external.read_bytes() == b"external-object"
+    assert temp.read_bytes() == b"movix-output"
+
+
+def test_new_target_publishes_without_clobber(tmp_path: Path) -> None:
+    request, target = _missing_request(tmp_path)
+
+    receipt = export_with_pyav(request)
+
+    assert target.is_file()
+    assert target.stat().st_size == receipt.output_size_bytes
+    assert receipt.publication is not None
+    assert receipt.publication.target_preserved
+    assert receipt.publication.temporary_cleaned
+    assert receipt.publication.cleanup_failures == ()
+
+
+def test_unobservable_target_raises_structured_error_not_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = (tmp_path / "locked.mp4").resolve()
+    resolved = str(target)
+    real_stat = Path.stat
+
+    def refuse(self: Path, *args: object, **kwargs: object):
+        if str(self) == resolved:
+            raise PermissionError("access denied")
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", refuse)
+
+    with pytest.raises(ExportTargetObservationError) as captured:
+        observe_local_file(target)
+
+    error = captured.value
+    assert error.code is ExportTargetObservationErrorCode.UNOBSERVABLE
+    assert error.path == resolved
+    assert error.diagnostics
+    assert "PermissionError" in error.diagnostics
+
+
+def test_unresolvable_target_raises_structured_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "unresolvable.mp4"
+    real_resolve = Path.resolve
+
+    def refuse(self: Path, *args: object, **kwargs: object):
+        if self == target:
+            raise OSError("cannot resolve")
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", refuse)
+
+    with pytest.raises(ExportTargetObservationError) as captured:
+        observe_local_file(target)
+
+    assert captured.value.code is ExportTargetObservationErrorCode.UNOBSERVABLE
+    assert captured.value.path == str(target)
+
+
+def test_missing_target_is_a_real_observation_not_a_capture_failure(
+    tmp_path: Path,
+) -> None:
+    observation = observe_local_file(tmp_path / "absent.mp4")
+    assert observation.file_type is LocalFileType.MISSING
+    assert not observation.existed
+
+
+def test_keyboard_interrupt_is_cleaned_but_not_converted_to_business_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    request, target = _missing_request(tmp_path)
+
+    def interrupt(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(implementation, "_write_output", interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        export_with_pyav(request)
+
+    assert not target.exists()
     assert not tuple(tmp_path.glob(".*.tmp.mp4"))

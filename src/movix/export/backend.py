@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from movix.core import LocalFileObservation
 
 from .errors import (
     ExportBackendErrorCode,
@@ -13,120 +14,17 @@ from .errors import (
 from .models import ExportPlan, SourceMediaRevision
 from .models import SourceRevisionRequest
 from .profiles import SourceColorPolicy
+from .report import ExportPublicationReport
 from .resolving import (
     CapabilityReport,
     ExecutionPolicy,
     ResolvedEncodingSpec,
 )
+from .target_observation import (
+    LocalFilePublicationIssue,
+    local_file_publication_issue,
+)
 from .validation import SourceColorAssumption
-
-
-@dataclass(frozen=True, slots=True)
-class ExportTargetObservation:
-    """Immutable facts about one Export target at overwrite confirmation time.
-
-    The observation binds the canonical target path, whether it existed, and a
-    filesystem object identity (device plus file id) together with the size and
-    metadata timestamps reported by the platform. It reliably detects deletion,
-    recreation, replacement, regular-file/directory changes and metadata or
-    content modification within the platform's ``stat`` resolution. It does not
-    hash content: an in-place rewrite that restores the exact size and
-    timestamps cannot be distinguished from the observed object.
-    """
-
-    target_path: str
-    existed: bool
-    device: int | None = None
-    file_id: int | None = None
-    size: int | None = None
-    mtime_ns: int | None = None
-    ctime_ns: int | None = None
-    is_file: bool = False
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.target_path, str) or not self.target_path:
-            raise ValueError("ExportTargetObservation target_path must be non-empty")
-        if not isinstance(self.existed, bool):
-            raise TypeError("ExportTargetObservation existed must be bool")
-        if not isinstance(self.is_file, bool):
-            raise TypeError("ExportTargetObservation is_file must be bool")
-        if not self.existed:
-            if self.is_file:
-                raise ValueError("a missing target cannot be a regular file")
-            if any(
-                value is not None
-                for value in (
-                    self.device,
-                    self.file_id,
-                    self.size,
-                    self.mtime_ns,
-                    self.ctime_ns,
-                )
-            ):
-                raise ValueError("a missing target cannot carry identity facts")
-            return
-        for field_name, value in (
-            ("device", self.device),
-            ("file_id", self.file_id),
-            ("size", self.size),
-            ("mtime_ns", self.mtime_ns),
-            ("ctime_ns", self.ctime_ns),
-        ):
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise TypeError(
-                    f"ExportTargetObservation {field_name} must be an integer"
-                )
-
-    @classmethod
-    def observe(cls, target_path: str | Path) -> "ExportTargetObservation":
-        """Capture the current target facts without creating or replacing data."""
-        resolved = Path(target_path).resolve()
-        try:
-            status = resolved.stat()
-        except FileNotFoundError:
-            return cls(str(resolved), existed=False)
-        return cls(
-            target_path=str(resolved),
-            existed=True,
-            device=status.st_dev,
-            file_id=status.st_ino,
-            size=status.st_size,
-            mtime_ns=status.st_mtime_ns,
-            ctime_ns=status.st_ctime_ns,
-            is_file=stat.S_ISREG(status.st_mode),
-        )
-
-    @property
-    def identity_key(self) -> str | None:
-        if not self.existed or self.device is None or self.file_id is None:
-            return None
-        return f"object:{self.device}:{self.file_id}"
-
-    def stale_reason(self) -> str | None:
-        """Return a stable reason when the target no longer matches, else None."""
-        resolved = Path(self.target_path)
-        try:
-            status = resolved.stat()
-        except FileNotFoundError:
-            return None if not self.existed else "missing"
-        except OSError:
-            return "unreadable"
-        if not self.existed:
-            return "appeared"
-        if not stat.S_ISREG(status.st_mode):
-            return "type_changed"
-        if self.device != status.st_dev or self.file_id != status.st_ino:
-            return "identity_changed"
-        if self.size != status.st_size:
-            return "size_changed"
-        if self.mtime_ns != status.st_mtime_ns:
-            return "mtime_changed"
-        if self.ctime_ns != status.st_ctime_ns:
-            return "ctime_changed"
-        return None
-
-    def matches_current(self) -> bool:
-        return self.stale_reason() is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,8 +33,7 @@ class ExportBackendRequest:
     plan: ExportPlan
     spec: ResolvedEncodingSpec
     target_path: str
-    replace_existing: bool
-    target_observation: ExportTargetObservation
+    target_observation: LocalFileObservation
     execution_policy: ExecutionPolicy = ExecutionPolicy()
 
     def __post_init__(self) -> None:
@@ -148,20 +45,17 @@ class ExportBackendRequest:
             raise TypeError("ExportBackendRequest spec must be a ResolvedEncodingSpec")
         if not isinstance(self.target_path, str) or not self.target_path:
             raise ValueError("ExportBackendRequest target_path must be non-empty")
-        if not isinstance(self.replace_existing, bool):
-            raise TypeError("ExportBackendRequest replace_existing must be bool")
-        if not isinstance(self.target_observation, ExportTargetObservation):
+        if not isinstance(self.target_observation, LocalFileObservation):
             raise TypeError(
-                "ExportBackendRequest target_observation must be an "
-                "ExportTargetObservation"
+                "ExportBackendRequest target_observation must be a "
+                "LocalFileObservation"
             )
-        if self.target_observation.target_path != str(Path(self.target_path).resolve()):
+        if self.target_observation.canonical_path != str(
+            Path(self.target_path).resolve()
+        ):
             raise ValueError(
-                "ExportBackendRequest target_observation must describe target_path"
-            )
-        if self.replace_existing and not self.target_observation.existed:
-            raise ValueError(
-                "replace authorization requires an observed existing target"
+                "ExportBackendRequest target_observation must describe "
+                "target_path"
             )
         if not isinstance(self.execution_policy, ExecutionPolicy):
             raise TypeError(
@@ -172,8 +66,7 @@ class ExportBackendRequest:
 def _validate_export_target(
     target_path: str,
     *,
-    replace_existing: bool,
-    observation: ExportTargetObservation | None = None,
+    observation: LocalFileObservation,
 ) -> Path:
     """Validate one frozen target without creating or replacing filesystem data."""
     target = Path(target_path).resolve()
@@ -184,40 +77,40 @@ def _validate_export_target(
             ExportPhase.PREFLIGHT,
             path=str(target),
         )
-    if observation is not None:
-        if observation.target_path != str(target):
-            raise _export_backend_error(
-                ExportBackendErrorCode.TARGET_STALE,
-                "Export target observation does not describe the frozen target",
-                ExportPhase.PREFLIGHT,
-                path=str(target),
-                details={"reason": "observation_path_mismatch"},
-            )
-        reason = observation.stale_reason()
-        if reason is not None:
-            raise _export_backend_error(
-                ExportBackendErrorCode.TARGET_STALE,
-                "Export target changed after the overwrite confirmation",
-                ExportPhase.PREFLIGHT,
-                path=str(target),
-                details={
-                    "reason": reason,
-                    "confirmed_existed": observation.existed,
-                },
-            )
-    if target.exists() and not target.is_file():
+    if observation.canonical_path != str(target):
         raise _export_backend_error(
-            ExportBackendErrorCode.TARGET_INVALID,
-            "Export target exists but is not a regular file",
+            ExportBackendErrorCode.TARGET_STALE,
+            "Export target observation does not describe the frozen target",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+            details={"reason": "observation_path_mismatch"},
+        )
+    issue = local_file_publication_issue(observation)
+    if issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
+        if not observation.is_regular_file:
+            raise _export_backend_error(
+                ExportBackendErrorCode.TARGET_INVALID,
+                "Export target exists but is not a regular file",
+                ExportPhase.PREFLIGHT,
+                path=str(target),
+            )
+        raise _export_backend_error(
+            ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
+            "This platform cannot conditionally replace an existing "
+            "Export target",
             ExportPhase.PREFLIGHT,
             path=str(target),
         )
-    if target.exists() and not replace_existing:
+    if issue is not None:
         raise _export_backend_error(
-            ExportBackendErrorCode.TARGET_EXISTS,
-            "Export target already exists and replace was not authorized",
+            ExportBackendErrorCode.TARGET_STALE,
+            "Export target changed after the overwrite confirmation",
             ExportPhase.PREFLIGHT,
             path=str(target),
+            details={
+                "reason": issue.value,
+                "confirmed_existed": observation.existed,
+            },
         )
     return target
 
@@ -257,6 +150,7 @@ class ExportReceipt:
     elapsed_seconds: float
     peak_buffer_bytes: int
     color_assumptions: tuple[SourceColorAssumption, ...] = ()
+    publication: ExportPublicationReport | None = None
 
     def __post_init__(self) -> None:
         revisions = tuple(self.source_revisions)
@@ -318,7 +212,6 @@ def export_with_pyav(
 __all__ = [
     "ExportBackendRequest",
     "ExportReceipt",
-    "ExportTargetObservation",
     "OutputValidationReport",
     "PyAVSourceRevisionObserver",
     "export_with_pyav",

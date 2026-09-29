@@ -39,7 +39,6 @@ from movix.export import (
     ExportPhase,
     ExportPresetId,
     ExportBackendRequest,
-    ExportTargetObservation,
     ExportChromaSubsampling,
     ExecutionPolicy,
     H264_MF_SOFTWARE_CANDIDATE_V1,
@@ -53,6 +52,7 @@ from movix.export import (
     compare_source_revisions,
     export_with_pyav,
     inspect_pyav_capability,
+    observe_local_file,
     resolve_encoding_spec,
     source_revision_signature,
 )
@@ -486,7 +486,7 @@ def test_v2_unspecified_hd_runs_shared_provider_output_contract(
         job_id=f"v2-{provider.provider_id.value}",
         spec=spec,
         target_path=str(target),
-        target_observation=ExportTargetObservation.observe(target),
+        target_observation=observe_local_file(target),
     )
 
     receipt = export_with_pyav(request)
@@ -508,7 +508,7 @@ def test_existing_target_cancel_and_media_change_never_publish_partial_output(
     request = make_backend_request(project, timeline_id, target)
     with pytest.raises(ExportBackendError) as exists:
         export_with_pyav(request)
-    assert exists.value.code is ExportBackendErrorCode.TARGET_EXISTS
+    assert exists.value.code is ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED
     assert target.read_bytes() == b"successful-old-output"
 
     cancelled_target = tmp_path / "cancelled.mp4"
@@ -551,7 +551,7 @@ def test_existing_target_cancel_and_media_change_never_publish_partial_output(
     "code",
     [ExportBackendErrorCode.DISK_FULL, ExportBackendErrorCode.PERMISSION_DENIED],
 )
-def test_structured_io_failure_cleans_temp_and_preserves_target(
+def test_structured_io_failure_cleans_temp_and_leaves_no_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     code: ExportBackendErrorCode,
@@ -560,13 +560,7 @@ def test_structured_io_failure_cleans_temp_and_preserves_target(
 
     project, timeline_id = make_backend_project(duration=Time(1, 5))
     target = tmp_path / "io-failure.mp4"
-    target.write_bytes(b"existing-success")
-    request = make_backend_request(
-        project,
-        timeline_id,
-        target,
-        replace_existing=True,
-    )
+    request = make_backend_request(project, timeline_id, target)
 
     def fail_write(*args: object, **kwargs: object) -> int:
         del args, kwargs
@@ -577,27 +571,25 @@ def test_structured_io_failure_cleans_temp_and_preserves_target(
         export_with_pyav(request)
 
     assert failure.value.code is code
-    assert target.read_bytes() == b"existing-success"
+    assert not target.exists()
     assert not tuple(tmp_path.glob(".*.tmp.mp4"))
 
 
-def test_explicit_replace_publishes_only_complete_verified_output(tmp_path: Path) -> None:
+def test_new_target_publishes_only_complete_verified_output(
+    tmp_path: Path,
+) -> None:
     project, timeline_id = make_backend_project(duration=Time(1, 5))
-    target = tmp_path / "replace.mp4"
-    target.write_bytes(b"old")
-    request = make_backend_request(
-        project,
-        timeline_id,
-        target,
-        replace_existing=True,
-    )
+    target = tmp_path / "new-target.mp4"
+    request = make_backend_request(project, timeline_id, target)
 
     receipt = export_with_pyav(request)
 
-    assert target.read_bytes() != b"old"
     assert target.stat().st_size == receipt.output_size_bytes
     assert receipt.validation.faststart
     assert not receipt.validation.fragmented
+    assert receipt.publication is not None
+    assert receipt.publication.target_preserved
+    assert receipt.publication.temporary_cleaned
 
 
 def test_output_validation_streams_decoded_video_and_audio_frames(
@@ -1155,12 +1147,10 @@ def test_cancel_at_every_backend_phase_is_public_and_preserves_target(
 
     project, timeline_id = make_backend_project(duration=Time(1, 25))
     target = tmp_path / f"cancel-{phase.value}.mp4"
-    target.write_bytes(b"previous-complete-output")
     request = make_backend_request(
         project,
         timeline_id,
         target,
-        replace_existing=True,
     )
     original_check_cancelled = implementation._check_cancelled
     active_phase: ExportPhase | None = None
@@ -1180,7 +1170,7 @@ def test_cancel_at_every_backend_phase_is_public_and_preserves_target(
 
     assert cancelled.value.code is ExportBackendErrorCode.CANCELLED
     assert cancelled.value.phase is phase
-    assert target.read_bytes() == b"previous-complete-output"
+    assert not target.exists()
     assert not tuple(tmp_path.glob(".*.tmp.mp4"))
 
 
@@ -1193,13 +1183,13 @@ def test_cancel_at_every_backend_phase_is_public_and_preserves_target(
             ExportPhase.VERIFY,
         ),
         (
-            "_publish",
+            "publish_target",
             ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
             ExportPhase.PUBLISH,
         ),
     ],
 )
-def test_verify_or_publish_failure_preserves_target_and_cleans_temp(
+def test_verify_or_publish_failure_leaves_no_target_and_cleans_temp(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     helper_name: str,
@@ -1210,12 +1200,10 @@ def test_verify_or_publish_failure_preserves_target_and_cleans_temp(
 
     project, timeline_id = make_backend_project(duration=Time(1, 25))
     target = tmp_path / f"failure-{phase.value}.mp4"
-    target.write_bytes(b"previous-complete-output")
     request = make_backend_request(
         project,
         timeline_id,
         target,
-        replace_existing=True,
     )
 
     def fail(*args: object, **kwargs: object) -> None:
@@ -1229,8 +1217,11 @@ def test_verify_or_publish_failure_preserves_target_and_cleans_temp(
 
     assert failure.value.code is code
     assert failure.value.phase is phase
-    assert target.read_bytes() == b"previous-complete-output"
+    assert not target.exists()
     assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+    assert failure.value.publication is not None
+    assert failure.value.publication.target_preserved
+    assert failure.value.publication.temporary_cleaned
 
 
 def test_receipt_is_prepared_before_atomic_publish_and_no_io_follows_commit(
@@ -1242,16 +1233,16 @@ def test_receipt_is_prepared_before_atomic_publish_and_no_io_follows_commit(
     project, timeline_id = make_backend_project(duration=Time(1, 25))
     target = tmp_path / "prebuilt-receipt.mp4"
     request = make_backend_request(project, timeline_id, target)
-    original_publish = implementation._publish
+    original_publish = implementation.publish_target
     original_stat = Path.stat
     original_open = Path.open
-    original_cleanup = implementation._cleanup_temp
     committed = False
 
-    def publish(*args: object, **kwargs: object) -> None:
+    def publish(*args: object, **kwargs: object) -> object:
         nonlocal committed
-        original_publish(*args, **kwargs)
+        result = original_publish(*args, **kwargs)
         committed = True
+        return result
 
     def guarded_stat(path: Path, *args: object, **kwargs: object) -> object:
         if committed:
@@ -1263,15 +1254,9 @@ def test_receipt_is_prepared_before_atomic_publish_and_no_io_follows_commit(
             raise AssertionError("filesystem open occurred after atomic publish")
         return original_open(path, *args, **kwargs)
 
-    def guarded_cleanup(path: Path) -> None:
-        if committed:
-            raise AssertionError("temporary cleanup occurred after atomic publish")
-        original_cleanup(path)
-
-    monkeypatch.setattr(implementation, "_publish", publish)
+    monkeypatch.setattr(implementation, "publish_target", publish)
     monkeypatch.setattr(Path, "stat", guarded_stat)
     monkeypatch.setattr(Path, "open", guarded_open)
-    monkeypatch.setattr(implementation, "_cleanup_temp", guarded_cleanup)
 
     receipt = export_with_pyav(request)
     committed = False
@@ -1348,8 +1333,7 @@ def test_h264_mf_software_candidate_runs_shared_output_contract(
         plan=base.plan,
         spec=spec,
         target_path=str(target),
-        replace_existing=False,
-        target_observation=ExportTargetObservation.observe(target),
+        target_observation=observe_local_file(target),
     )
 
     receipt = export_with_pyav(request)

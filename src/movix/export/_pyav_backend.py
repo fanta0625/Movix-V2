@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from array import array
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from os import (
     O_CREAT,
@@ -44,15 +44,18 @@ from movix.media import (
 from .backend import (
     ExportBackendRequest,
     ExportReceipt,
-    ExportTargetObservation,
     OutputValidationReport,
     _validate_export_target,
 )
-from ._publication import publish_target
+from ._publication import (
+    build_failure_report,
+    publish_target,
+)
 from .errors import (
     ExportBackendError,
     ExportBackendErrorCode,
     ExportPhase,
+    _UnexpectedBackendFailure,
     _export_backend_error,
 )
 from .models import (
@@ -293,7 +296,6 @@ def export_with_pyav(
     is_cancelled = cancelled or _never_cancelled
     target = Path(request.target_path)
     temp: Path | None = None
-    published = False
     report_phase = phase_changed or _ignore_phase
     report_progress = progress or _ignore_progress
     try:
@@ -371,24 +373,35 @@ def export_with_pyav(
             color_assumptions=write_result.color_assumptions,
         )
         _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
-        _publish(
+        publication = publish_target(
             temp,
             target,
-            replace_existing=request.replace_existing,
             observation=request.target_observation,
         )
-        published = True
-        return receipt
+        return replace(receipt, publication=publication)
     except _ExportCancelled as error:
+        failure = build_failure_report(target, temp)
         raise _export_backend_error(
             ExportBackendErrorCode.CANCELLED,
             "Export was cancelled",
             error.phase,
             path=str(target),
+            publication=failure,
         ) from error
-    finally:
-        if temp is not None and not published:
-            _cleanup_temp(temp)
+    except ExportBackendError as error:
+        if error.publication is not None:
+            raise
+        raise replace(
+            error,
+            publication=build_failure_report(target, temp),
+        ) from error
+    except (KeyboardInterrupt, SystemExit):
+        if temp is not None:
+            build_failure_report(target, temp)
+        raise
+    except Exception as error:
+        failure = build_failure_report(target, temp)
+        raise _UnexpectedBackendFailure(failure, error) from error
 
 
 def _write_output(
@@ -1589,7 +1602,6 @@ def _validate_request_spec(request: ExportBackendRequest) -> None:
 def _validate_target(request: ExportBackendRequest) -> Path:
     return _validate_export_target(
         request.target_path,
-        replace_existing=request.replace_existing,
         observation=request.target_observation,
     )
 
@@ -1659,30 +1671,6 @@ def _output_size(path: Path) -> int:
             path=str(path),
             diagnostics=(str(error),),
         ) from error
-
-
-def _publish(
-    temp: Path,
-    target: Path,
-    *,
-    replace_existing: bool,
-    observation: ExportTargetObservation,
-) -> None:
-    publish_target(
-        temp,
-        target,
-        replace_existing=replace_existing,
-        observation=observation,
-    )
-
-
-def _cleanup_temp(path: Path) -> None:
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
 
 
 def _top_level_mp4_atoms(path: Path) -> tuple[str, ...]:

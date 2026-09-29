@@ -24,11 +24,11 @@ from movix.core._clip import AudioElement, Clip, VideoElement
 from movix.core import Project
 from movix.export import (
     ExportBackendRequest,
-    ExportTargetObservation,
     EncoderProfileFamily,
     ExportPresetId,
     LIBX264_REFERENCE_V1,
     STANDARD_H264_SDR_V1,
+    observe_local_file,
     resolve_encoding_spec,
 )
 from tests.export.support import build_test_export_plan
@@ -156,7 +156,6 @@ def make_backend_request(
     target: Path,
     *,
     preset_id: ExportPresetId = ExportPresetId.LANDSCAPE_1080P_V0_1,
-    replace_existing: bool = False,
     job_id: str = "job-test",
     profile_family: EncoderProfileFamily = STANDARD_H264_SDR_V1,
 ) -> ExportBackendRequest:
@@ -171,8 +170,7 @@ def make_backend_request(
         plan=plan,
         spec=spec,
         target_path=str(target),
-        replace_existing=replace_existing,
-        target_observation=ExportTargetObservation.observe(target),
+        target_observation=observe_local_file(target),
     )
 
 
