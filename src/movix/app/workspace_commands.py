@@ -461,6 +461,7 @@ class _ExportCommandRuntime(Protocol):
 
     def retry_export(
         self,
+        payload: ExportStartCommandPayload | None,
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]: ...
 
     def commit_export_launch(self, lease_id: EntityId, job_id: EntityId) -> None: ...
@@ -1945,7 +1946,7 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EXPORT_OPEN_PANEL, _C, None, _CAPTURE, _NONE, _NO_RESUME, "shell.export_panel", (_T,), _PRODUCT, "export_panel", "view", "effect"),
     _definition(CommandId.EXPORT_START, _C, None, _LOCAL, _NONE, (ExportStartCommandPayload, CommandDialogCancelledPayload), "export.start", (_T, _SLOT), _PRODUCT, "export_start", "export_start_retry", "dialog_export"),
     _definition(CommandId.EXPORT_CANCEL, _C, None, _LOCAL, _NONE, _NO_RESUME, "export.cancel", (_T,), _PRODUCT, "export_cancel", "export_cancel", "export"),
-    _definition(CommandId.EXPORT_RETRY, _C, None, _LOCAL, _NONE, _NO_RESUME, "export.retry", (_T, _SLOT), _PRODUCT, "export_retry", "export_start_retry", "export"),
+    _definition(CommandId.EXPORT_RETRY, _C, None, _LOCAL, (type(None), ExportStartCommandPayload), _NO_RESUME, "export.retry", (_T, _SLOT), _PRODUCT, "export_retry", "export_start_retry", "export"),
     _definition(CommandId.EXPORT_OPEN_OUTPUT, _C, None, _LOCAL, _NONE, _NO_RESUME, "shell.open_output", (_T,), _PRODUCT, "export_output", "view", "effect"),
     _definition(CommandId.HELP_ABOUT, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.about", (), _PRODUCT, "workspace", "theme_about", "effect"),
     _definition(CommandId.APPLICATION_SHOW_DIAGNOSTICS, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.diagnostics", (), _PRODUCT, "workspace", "theme_about", "effect"),
@@ -4163,7 +4164,7 @@ class WorkspaceCommandRouter:
                 if error is not None:
                     return self._owner_error(origin, error)
                 return self._export_pending_result(origin, job_id)
-            return self._launch_export_retry(origin, runtime)
+            return self._launch_export_retry(origin, runtime, invocation.payload)
         if invocation.command_id in _EFFECT_COMMANDS:
             return self._effect_required(origin, a, b, b_projection)
         raise AssertionError(
@@ -4652,8 +4653,9 @@ class WorkspaceCommandRouter:
         self,
         origin: WorkspaceCommandOrigin,
         runtime: _ExportCommandRuntime,
+        payload: ExportStartCommandPayload | None,
     ) -> WorkspaceCommandResult:
-        return self._launch_export(origin, runtime, payload=None)
+        return self._launch_export(origin, runtime, payload=payload, is_retry=True)
 
     def _launch_export(
         self,
@@ -4661,6 +4663,7 @@ class WorkspaceCommandRouter:
         runtime: _ExportCommandRuntime,
         *,
         payload: ExportStartCommandPayload | None,
+        is_retry: bool = False,
     ) -> WorkspaceCommandResult:
         target = origin.target
         if target is None:
@@ -4690,8 +4693,8 @@ class WorkspaceCommandRouter:
             raise
         try:
             observation, job_id, error = (
-                runtime.retry_export()
-                if payload is None
+                runtime.retry_export(payload)
+                if is_retry
                 else runtime.start_export(payload)
             )
         except BaseException:

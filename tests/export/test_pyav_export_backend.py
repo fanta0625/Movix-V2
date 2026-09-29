@@ -39,6 +39,7 @@ from movix.export import (
     ExportPhase,
     ExportPresetId,
     ExportBackendRequest,
+    ExportTargetObservation,
     ExportChromaSubsampling,
     ExecutionPolicy,
     H264_MF_SOFTWARE_CANDIDATE_V1,
@@ -479,11 +480,13 @@ def test_v2_unspecified_hd_runs_shared_provider_output_contract(
         profile_family=STANDARD_H264_SDR_V2,
     )
     spec = resolve_encoding_spec(base.plan, STANDARD_H264_SDR_V2, provider)
+    target = tmp_path / f"{provider.provider_id.value}.mp4"
     request = replace(
         base,
         job_id=f"v2-{provider.provider_id.value}",
         spec=spec,
-        target_path=str(tmp_path / f"{provider.provider_id.value}.mp4"),
+        target_path=str(target),
+        target_observation=ExportTargetObservation.observe(target),
     )
 
     receipt = export_with_pyav(request)
@@ -1346,6 +1349,7 @@ def test_h264_mf_software_candidate_runs_shared_output_contract(
         spec=spec,
         target_path=str(target),
         replace_existing=False,
+        target_observation=ExportTargetObservation.observe(target),
     )
 
     receipt = export_with_pyav(request)

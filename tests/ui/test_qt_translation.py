@@ -108,6 +108,47 @@ def test_non_zh_cn_locales_keep_english_source_text(qt_application: object) -> N
         owner.close()
 
 
+def test_export_overwrite_prompt_uses_runtime_translation_path(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "WorkspaceWindow"
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert fallback._translator is None
+        assert QCoreApplication.translate(context, "Replace Existing Export") == (
+            "Replace Existing Export"
+        )
+        assert QCoreApplication.translate(
+            context, "Replace this exact file?\n%1"
+        ) == "Replace this exact file?\n%1"
+        assert QCoreApplication.translate(
+            context,
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1",
+        ) == (
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1"
+        )
+    finally:
+        fallback.close()
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert owner._translator is not None
+        assert QCoreApplication.translate(
+            context,
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1",
+        ) == (
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1"
+        )
+    finally:
+        owner.close()
+
+
 def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
     qt_application: object,
 ) -> None:

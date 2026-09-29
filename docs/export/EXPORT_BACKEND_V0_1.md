@@ -13,7 +13,7 @@
 
 > 2026-07-17阶段重划：本文backend公开行为与证据保持不变。受控build、wheel/DLL、installer、SBOM、notices、对应源码、平台矩阵和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，不改变profile/provider revision、receipt、颜色、时间或原子输出契约。
 
-backend只消费启动时已经冻结的不可变`ExportBackendRequest`：`ExportPlan`、resolved spec、source context、target/overwrite intent与execution policy。它不持有或修改Project、Sequence、ProgramSettings/Canvas、history、ProjectSession、Workspace或Qt；不会从当前标签重读或重建节目真相。PyAV/FFmpeg对象、frame、PCM、packet、container与file handle只存在于private `_pyav_backend.py`生命周期。
+backend只消费启动时已经冻结的不可变`ExportBackendRequest`：`ExportPlan`、resolved spec、source context、`ExportTargetObservation`、target/overwrite intent与execution policy。它不持有或修改Project、Sequence、ProgramSettings/Canvas、history、ProjectSession、Workspace或Qt；不会从当前标签重读或重建节目真相。PyAV/FFmpeg对象、frame、PCM、packet、container与file handle只存在于private `_pyav_backend.py`生命周期。
 
 v0.4-only Media Admission不向backend增加兼容或baseline职责：只有最终Export READY后才允许构造并提交`ExportBackendRequest`。backend的source revision复核只保护单次job，不能建立Project expected baseline；`unverified`首次消费是否READY由上游admission根据fresh完整证据决定，backend不得回读Project、尝试legacy/opaque输入或fallback。
 
@@ -195,10 +195,10 @@ v0.11.2 在调用线程执行一个同步 pipeline，不建立公开worker/job�
 4. 重新打开验证完整输出；
 5. publish前再次复核全部source revision；
 6. temp `fsync`，读取temp size并构造完整receipt；
-7. 最后一次publish取消检查；replace intent使用原子replace；当前Windows no-clobber使用同文件系统、目标存在即失败的atomic rename，rename会覆盖目标的平台使用hard-link publish后unlink temp；
-8. publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作，只返回已准备的receipt；receipt中的`target_path`就是上层Open Output必须使用的exact completed路径。
+7. 最后一次publish取消检查；replace intent在持有Windows deny-write句柄期间复核确认时的`ExportTargetObservation`，并使用带displaced artifact的`ReplaceFileW`原子交换；当前Windows no-clobber使用同文件系统、目标存在即失败的atomic rename，rename会覆盖目标的平台使用hard-link publish后unlink temp；
+8. displaced artifact按observation identity审计：身份一致才视为commit并清除displaced；不一致说明外部对象赢得了publish竞态，将displaced原子恢复为target后返回`export_target_stale`，不静默丢弃外部字节。publication helper返回后不再stat/open目标或清理temp，不执行可能把已发布成功重新报告为失败的文件系统操作，只返回已准备的receipt；receipt中的`target_path`就是上层Open Output必须使用的exact completed路径。
 
-Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。no-clobber任务在目标竞态出现时结构化失败并保护旧目标；replace任务当前只冻结`replace_existing=True`，没有冻结用户确认时的目标observation。因此，确认后若外部程序替换或新建目标，发布仍可能原子替换该新状态；[`EDL-REQ-028`](../product/EXPORT_DELIVERY_REQUIREMENTS_V0_1.md)要求的overwrite授权stale保护尚未完整实现。权限、disk full、validation、source变化、取消或atomic capability失败仍不得把未验证temp冒充成功target。Windows不虚报directory fsync；正式分发所需的完整durability/installer矩阵留待未来独立发布阶段。
+Windows no-clobber rename与replace成功后不再执行文件I/O。其他平台的no-clobber hard-link一旦创建目标即视为commit；其后的sibling temp unlink若失败不会逆转调用结果或把完整目标报告成失败。正常路径会清除temp；异常cleanup本身不构成额外durability保证。no-clobber任务在目标竞态出现时结构化失败并保护旧目标。replace intent绑定确认时的`ExportTargetObservation`（canonical path、existed、device+file id、size与mtime/ctime）；preflight、render与publish前均复核该observation，确认后外部删除、重建、替换、类型变化或metadata修改返回`export_target_stale`并保护目标。Windows上最终复核在deny-write句柄下完成，原子交换的displaced对象身份决定commit；持有排他句柄时无法同时执行置换是平台限制，因此外部delete+recreate仍可能在置换瞬间发生，但external对象会被捕获并恢复，不会被静默覆盖。observation不哈希内容：同size且恢复时间戳的原地改写无法与observed对象区分，属已知残余风险。权限、disk full、validation、source变化、取消或atomic capability失败仍不得把未验证temp冒充成功target。Windows不虚报directory fsync；正式分发所需的完整durability/installer矩阵留待未来独立发布阶段。
 
 ## 9. OutputValidationReport
 
@@ -217,7 +217,7 @@ receipt保存完整spec、baseline revisions、validation、输出bytes、wall-c
 
 内部阶段固定为 `RESOLVE/PREFLIGHT/RENDER/FLUSH/VERIFY/PUBLISH`。任一阶段的协作取消均返回公开`ExportBackendErrorCode.CANCELLED`并保留触发检查的真实phase；private取消异常不得越过backend入口。其他`ExportBackendError`同样以稳定code、phase、path/entity/details为上层真相；PyAV/FFmpeg文本只进入diagnostics。
 
-错误覆盖profile/provider/color、binding/offline/revision、encoder/muxer/filter、open/options、timestamp/count、decode/resample/encode/mux、validation、target/disk/permission/atomic publish与cancelled。不得解析英文message或用black/silence掩盖bound content失败。
+错误覆盖profile/provider/color、binding/offline/revision、encoder/muxer/filter、open/options、timestamp/count、decode/resample/encode/mux、validation、target/disk/permission/target-stale/atomic publish与cancelled。不得解析英文message或用black/silence掩盖bound content失败。
 
 ## 11. Fixture、spike与证据
 
@@ -260,5 +260,5 @@ v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无�
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
 - v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。Preview已按同一Program Canvas执行单视频fit/center/black视觉构图（见[`AV_PREVIEW_COORDINATION_V0_1.md` §27](../app/AV_PREVIEW_COORDINATION_V0_1.md#27-accepted独立贡献驱动的-program-preview-执行边界)）；anamorphic source PAR（`1/16`–`16`）已在Preview与Export同时验证：两者按Program §11把source PAR作用于正确display轴、等比适配、居中并输出square SAR。仍不在当前范围内的是非1:1 Program Canvas PAR（Export plan层拒绝）与完整多视频/Transition/Effect parity。
 - backend只执行冻结`ExportPlan`的可选video与有序audio contributions，并在音频侧调用共享`movix.media` mixer；完整Program Semantic Evaluation/mix/effects/titles/captions/color与完整Product preflight/媒体恢复面仍未完成，不能由真实MP4成功推断完整Export / Delivery Product完成。
-- replace intent尚未绑定overwrite确认时的目标revision/identity；确认后的外部目标变化stale保护仍需满足`EDL-REQ-028`。
+- replace intent已绑定overwrite确认时的`ExportTargetObservation`并在publish前复核；同size且恢复时间戳的原地改写仍不可检测，是已记录的残余风险，`EDL-REQ-028`的overwrite授权stale保护已实现。
 - 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。按ADR-0002，受控build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批是正式分发硬门禁；两者均未获正式发布批准。

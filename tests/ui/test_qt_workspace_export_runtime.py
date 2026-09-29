@@ -16,6 +16,7 @@ from movix.export import (
     ExportBackendErrorCode,
     ExportPhase,
     ExportStatus,
+    ExportTargetObservation,
     FakeExportBackend,
 )
 from movix.media import (
@@ -1192,7 +1193,7 @@ def test_backend_diagnostic_retention_is_bounded_across_terminal_rounds(
         assert len(runtime._backend_correlations) == 1
         assert len(runtime._pending_backend_diagnostics) == 0
 
-        _observation, retried_job, error = runtime.retry_export()
+        _observation, retried_job, error = runtime.retry_export(None)
         assert error is None
         assert retried_job is not None
         assert retried_job != failed_job
@@ -1320,6 +1321,103 @@ def test_backend_pending_and_terminal_late_diagnostics_are_single_use(
         backend.complete(job_id)
         _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
         runtime.pump()
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def _ready_media(monkeypatch, project) -> None:
+    asset = project.get_asset("asset-1")
+
+    def observe_ready(*_args, **_kwargs):
+        return observed(asset)
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe_ready)
+
+
+def test_start_refuses_confirmed_target_that_disappeared(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    target = (tmp_path / "vanished.mp4").resolve()
+    try:
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload(target, True)
+        )
+
+        assert job_id is None
+        assert error is not None
+        assert error.code == "export_target_stale"
+        assert error.details == (("reason", "missing"),)
+        assert backend.requests == ()
+        assert runtime.coordinator.state.status is ExportStatus.IDLE
+        assert not target.exists()
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
+def test_retry_refreshes_overwrite_authorization_and_observation(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    _app()
+    parent, project, runtime, backend, owner = _runtime(tmp_path)
+    _ready_media(monkeypatch, project)
+    target = (tmp_path / "retry-authorized.mp4").resolve()
+    target.write_bytes(b"confirmed-output")
+    try:
+        _observation, job_id, error = runtime.start_export(
+            ExportStartCommandPayload(target, True)
+        )
+        assert error is None
+        assert job_id is not None
+        runtime.commit_export_launch(f"lease-{job_id}", job_id)
+        backend.wait_until_running()
+        backend.fail(
+            job_id,
+            ExportBackendError(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "source offline",
+                ExportPhase.PREFLIGHT,
+            ),
+        )
+        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.ERROR)
+        runtime.pump()
+        first_request = runtime.coordinator.last_request
+        assert first_request is not None
+
+        target.write_bytes(b"external-content-different-size")
+
+        _o, refused_job, refused_error = runtime.retry_export(None)
+        assert refused_job is None
+        assert refused_error is not None
+        assert refused_error.code == "export_target_exists"
+        assert runtime.coordinator.last_request is first_request
+        assert target.read_bytes() == b"external-content-different-size"
+
+        _o, retried_job, retried_error = runtime.retry_export(
+            ExportStartCommandPayload(target, True)
+        )
+        assert retried_error is None
+        assert retried_job is not None
+        assert retried_job != job_id
+        retried_request = runtime.coordinator.last_request
+        assert retried_request is not None
+        assert retried_request.target_observation.existed
+        assert retried_request.target_observation.identity_key == (
+            ExportTargetObservation.observe(target).identity_key
+        )
+        backend.wait_until_running()
+        backend.complete(retried_job)
+        _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
     finally:
         if not runtime.is_closed:
             runtime.close()

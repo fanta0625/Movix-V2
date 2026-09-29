@@ -15,6 +15,7 @@ from movix.program import ProgramEvaluationSuccess, ProgramFullSemantics
 from .backend import (
     ExportBackendRequest,
     ExportReceipt,
+    ExportTargetObservation,
     _validate_export_target,
     export_with_pyav,
 )
@@ -272,12 +273,17 @@ class ExportCoordinator:
         program: ProgramEvaluationSuccess,
         target_path: str,
         replace_existing: bool,
+        target_observation: ExportTargetObservation,
     ) -> ExportState:
         """Submit only an exact admitted Program and frozen delivery target."""
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
         if not isinstance(program.semantics, ProgramFullSemantics):
             raise ValueError("Export requires FULL Program semantics")
+        if not isinstance(target_observation, ExportTargetObservation):
+            raise TypeError(
+                "target_observation must be an ExportTargetObservation"
+            )
         with self._lock:
             self._ensure_accepting()
             self._ensure_no_active_job()
@@ -303,6 +309,7 @@ class ExportCoordinator:
                     spec=spec,
                     target_path=target_path,
                     replace_existing=replace_existing,
+                    target_observation=target_observation,
                     execution_policy=self._execution_policy,
                 )
                 _validate_export_target(
@@ -333,7 +340,14 @@ class ExportCoordinator:
                 return self._state
             return self._submit(request)
 
-    def retry(self) -> ExportState:
+    def retry(
+        self,
+        target_observation: ExportTargetObservation,
+    ) -> ExportState:
+        if not isinstance(target_observation, ExportTargetObservation):
+            raise TypeError(
+                "target_observation must be an ExportTargetObservation"
+            )
         with self._lock:
             self._ensure_accepting()
             self._ensure_no_active_job()
@@ -345,7 +359,12 @@ class ExportCoordinator:
                     ExportCoordinatorErrorCode.RETRY_UNAVAILABLE,
                     "There is no failed or cancelled export job to retry",
                 )
-            request = replace(self._last_request, job_id=self._job_id_factory())
+            request = replace(
+                self._last_request,
+                job_id=self._job_id_factory(),
+                replace_existing=target_observation.existed,
+                target_observation=target_observation,
+            )
             return self._submit(request)
 
     def cancel(self) -> ExportState:

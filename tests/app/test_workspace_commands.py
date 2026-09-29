@@ -435,6 +435,7 @@ class _BoundExportRuntime:
         self.active_job_id = None
         self.cancel_available = False
         self.retry_job_id = None
+        self.retry_payload = None
         self.output_path = None
         self.calls: list[object] = []
         self.lease_id = None
@@ -481,7 +482,8 @@ class _BoundExportRuntime:
         self.cancelled = True
         return self.observe_export(), job_id, None
 
-    def retry_export(self):
+    def retry_export(self, payload):
+        self.retry_payload = payload
         self.calls.append(CommandId.EXPORT_RETRY)
         self.retry_job_id = None
         self.active_job_id = f"retry-{self.tab.tab_id}"
@@ -687,6 +689,7 @@ def test_export_cancel_terminal_retry_and_open_output_keep_exact_job_correlation
     )
     assert retried.status is CommandResultStatus.PENDING
     assert runtime.calls.count(CommandId.EXPORT_RETRY) == 1
+    assert runtime.retry_payload is None
     assert runtime.complete(router)
     output_state = router.snapshot().state_for(CommandId.EXPORT_OPEN_OUTPUT)
     assert output_state.enabled

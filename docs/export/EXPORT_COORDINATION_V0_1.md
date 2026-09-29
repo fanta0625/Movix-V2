@@ -100,11 +100,11 @@ video-only job 的 audio total 为 0。存在 audio stream 时，`rendered_throu
 
 `ExportCoordinator` 构造时必须显式收到 Project/timeline、`ExportBackendPort`、`EncoderProfileFamily`、`ProviderVariant`、`SourceRevisionContext` 与 `ExecutionPolicy`。没有默认 provider，也没有运行中 fallback。正式composition root当前显式使用`STANDARD_H264_SDR_V2 + LIBX264_REFERENCE_V1`；V2只改变已授权的source color policy，不改变provider revision或编码参数，也不批准libx264成为正式分发provider。
 
-公开`start()`只接收用户intent：`preset_id/target_path/replace_existing`。当前产品runtime调用`_start_for_program()`，只按`Project.sequence.program_settings.canvas`的方向选择既有交付族ID；`build_export_plan()`随后从同一`ProgramSettings`冻结edit rate和精确Canvas，交付族ID不能成为第二Canvas owner。start在调用线程执行纯`build_export_plan()`和纯`resolve_encoding_spec()`，随后立即把immutable `ExportBackendRequest`交给单worker。GUI线程不执行probe、decode、scale、resample、encode、mux、verify、fsync或publish。
+公开`start()`只接收用户intent：`preset_id/target_path/replace_existing/target_observation`；`target_observation`是确认时冻结的不可变`ExportTargetObservation`，与`replace_existing`一并进入`ExportBackendRequest`。当前产品runtime调用`_start_for_program()`，只按`Project.sequence.program_settings.canvas`的方向选择既有交付族ID；`build_export_plan()`随后从同一`ProgramSettings`冻结edit rate和精确Canvas，交付族ID不能成为第二Canvas owner。start在调用线程执行纯`build_export_plan()`和纯`resolve_encoding_spec()`，随后立即把immutable `ExportBackendRequest`交给单worker。GUI线程不执行probe、decode、scale、resample、encode、mux、verify、fsync或publish。
 
 每次 start/retry 生成唯一 `job_id`。同一 coordinator 有 active job 时再次 start 明确返回 `export_job_active` intent error。worker phase/progress/error/finished 事件只有 identity 与当前 active job 完全相等时才可改变状态；旧 job 或 close 后事件全部丢弃。
 
-每个job保存start时生成的immutable `ExportPlan`/`ExportBackendRequest`。之后edit/undo/redo、Program Settings Apply、Save/Save As与标签切换不改变active或retry任务的Project语义、Canvas、媒体requirements、source context、target或replace intent。Save As只刷新该标签未来Start使用的project directory/source context；retry生成新job identity，但复用上一次失败或取消job的同一immutable plan/spec/source context/target/replace intent。若用户希望按当前工程新建任务，必须重新Start。plan仍不冻结源媒体字节，backend继续执行source revision observation/revalidation。
+每个job保存start时生成的immutable `ExportPlan`/`ExportBackendRequest`。之后edit/undo/redo、Program Settings Apply、Save/Save As与标签切换不改变active或retry任务的Project语义、Canvas、媒体requirements、source context、target或replace intent。Save As只刷新该标签未来Start使用的project directory/source context；retry生成新job identity并复用上一次失败或取消job的同一immutable plan/spec/source context与target path，但目标`ExportTargetObservation`与overwrite授权必须在retry时按当前目标重新取得，不复用已stale的旧确认。若用户希望按当前工程新建任务，必须重新Start。plan仍不冻结源媒体字节，backend继续执行source revision observation/revalidation。
 
 ## 5. backend port 与 bounded worker
 
@@ -152,7 +152,7 @@ v0.11.3独立`QtExportController`入口及其preset选择、路径处理、轮�
 
 当前产品仍复用`ExportPanel`视图，但`_WorkspaceExportRuntime`的product binding隐藏preset与browse控件；Panel不提供第二Canvas selector。产品Start通过exact-origin Router取得绝对`.mp4`目标与覆盖确认payload，runtime只按持久Program Canvas方向选交付族，最终plan尺寸仍是exact Program Canvas。
 
-目标必须通过`.mp4`路径intent提交。若目标在开始时存在，Qt必须先显示明确覆盖确认；用户拒绝时不创建job，确认后才提交`replace_existing=True`。backend仍执行atomic replace/no-clobber，Qt的存在检查不替代文件原子性；no-clobber可拒绝发布竞态，但replace尚未把确认时的目标observation冻结进授权，因此`EDL-REQ-028`仍是明确差距。
+目标必须通过`.mp4`路径intent提交。若目标在开始时存在，Qt必须先显示明确覆盖确认；用户拒绝时不创建job，确认后才提交`replace_existing=True`。确认同时冻结`ExportTargetObservation`（canonical path、existed与identity），并沿唯一产品路径进入coordinator与immutable request；Qt的存在检查不替代文件原子性，backend仍执行conditional replace/no-clobber。Retry对overwrite目标重新显示准确路径与当前冲突状态，取得新确认后才建立新job/request；拒绝或取消不创建job、不占用lease、不改变文件。no-clobber继续在目标出现时结构化失败并保护旧目标。
 
 当前唯一产品Qt Export链是`_WorkspaceExportRuntime -> ExportCoordinator`：runtime是唯一产品adapter，负责exact-origin、Workspace lease、coordinator生命周期和状态投影；`ExportPanel`只接收当前状态投影并发出产品intent，不拥有第二writer、relay、timer或coordinator。runtime经Router发出Open Output effect，worker callback从不直接调用QObject或QWidget。历史独立adapter路径与其standalone oracle不再与当前产品composition共存。
 
@@ -163,13 +163,13 @@ v0.11.3独立`QtExportController`入口及其preset选择、路径处理、轮�
 | 场景 | 当前唯一事实与owner | 已知停止线/差距 |
 | --- | --- | --- |
 | New / Open | 成功进入READY的每个标签建立一套稳定runtime/coordinator；其他标签出现不会转移既有job、receipt或lease | 当前代码Open只接受Project v0.4/single Sequence，不保留legacy migration |
-| Start、目标与覆盖 | Router冻结exact tab/session/runtime/revisions，目标dialog/overwrite确认完成后才申请Workspace global lease；start同步失败释放未绑定job的lease | overwrite确认未绑定目标observation；确认后的外部目标变化stale保护尚未完整满足`EDL-REQ-028` |
+| Start、目标与覆盖 | Router冻结exact tab/session/runtime/revisions，目标dialog/overwrite确认完成后才申请Workspace global lease；确认时冻结`ExportTargetObservation`并沿唯一产品路径进入request；start同步失败释放未绑定job的lease | 同size且恢复时间戳的原地改写不可检测，为已记录残余风险；完整空间/路径/媒体/capability Product preflight UI仍未完成 |
 | Canvas冻结 | `_start_for_program()`按持久Canvas方向选择交付族；plan从`ProgramSettings.edit_rate/canvas`冻结精确帧率、PAR和宽高；产品Panel无第二selector | 当前profile只接受square-pixel、偶数尺寸，其他Canvas结构化`export_preset_unsupported`；Preview尚无Canvas视觉parity |
 | progress | origin coordinator唯一推进phase/counts；runtime/timer/Panel/Router只读投影，同一job identity才能接受事件 | 无完整历史progress/report持久化 |
 | Panel隐藏/重开 | 只改变视图可见性；同一coordinator、job、lease、progress、target和冻结Canvas继续存在，不触发cancel或第二request | 无跨重启Panel/job恢复 |
 | A/B切换与编辑 | A的active job留在A；切到B不转移owner。A或B后续edit/Undo/Redo/Program Settings Apply/Save只影响各自published Project与未来Start；全局slot占用时B不能Start，但B仍可编辑 | 当前只证明单active Export与编辑隔离，不是多任务队列 |
 | Cancel | intent幂等进入`cancelling`并请求backend协作取消；slot与标签保留到真实cancelled/failed/succeeded terminal；cancelled路径不发布temp | 不能强杀卡住的第三方调用 |
-| Retry | error/cancelled且完整request存在时，新job identity复用同一冻结plan/spec/source context/target/overwrite intent，并重新申请global lease | 产品尚未完整并列呈现“重试原任务／按当前工程新建／旧版本新目标”三种动作 |
+| Retry | error/cancelled且完整request存在时，新job identity复用同一冻结plan/spec/source context与target path，并重新申请global lease；overwrite目标必须重新显示准确路径与当前冲突并取得新确认，旧确认不复用 | 产品尚未完整并列呈现“重试原任务／按当前工程新建／旧版本新目标”三种动作 |
 | Open Output | 只使用completed receipt的exact绝对`target_path`，由Router产生origin-bound系统打开effect | 平台打开失败是独立shell effect失败，不把Export成功终态改写为失败 |
 | Save As | ProjectSession/Workspace更新exact origin标签的path；同一runtime刷新未来Start的project directory/source context | active与retry request继续使用启动时旧source context；不把Save As解释成任务迁移 |
 | Close active origin | dirty决策后提供Wait、Cancel Task、Return to Editing；Wait/Cancel保持标签`closing`并等待真实terminal，Return恢复READY且任务继续 | terminal前不得移除origin、释放slot或close coordinator |
@@ -224,7 +224,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 | --- | --- | --- |
 | `EDL-REQ-001`–`007`、`016`–`024`、`109`–`115`、`146`；`EDL-SC-001`–`018`、`041`相关部分 | 当前Project v0.4只有一个Sequence/Timeline；Start冻结Project语义、edit rate、精确Canvas、当前有限节目partition、媒体binding/revision requests、profile/provider与target；后续编辑/Save/切标签不改active/retry request；Preview已按同一Program Canvas执行单视频fit/center/black构图，anamorphic source PAR（`1/16`–`16`）在Preview与Export一致归一化为square输出 | `EDL-REQ-109/114`要求的完整mix/effects/titles/captions/color与Program Semantic Evaluation尚未实现；非1:1 Program Canvas PAR（Export plan层拒绝）与完整多视频Canvas一致性仍未覆盖 |
 | `EDL-REQ-009`–`015`、`034`–`047`；`EDL-SC-005`–`018`相关部分 | 结构化job状态/progress、全应用一个active lease、其他标签可编辑、Panel隐藏不停止、Cancel等待terminal、verified+atomic publication、exact receipt Open Output、origin Close/aggregate Exit均有实现 | 完整Product preflight、媒体恢复面、任务中心与所有错误/恢复场景未完成；不能由单任务闭环推断整组场景通过 |
-| `EDL-REQ-025`–`033`；`EDL-SC-006`–`010`相关部分 | exact `.mp4`目标、existing-target确认、no-clobber竞态失败、replace/no-clobber原子publication已实现 | 覆盖确认后的外部目标变化没有使授权stale，`EDL-REQ-028`未完整满足；完整空间/路径/媒体/capability Product preflight UI也未完成 |
+| `EDL-REQ-025`–`033`；`EDL-SC-006`–`010`相关部分 | exact `.mp4`目标、existing-target确认、确认时`ExportTargetObservation`冻结与publish前复核、no-clobber竞态失败、replace/no-clobber原子publication、retry重新确认均已实现 | 完整空间/路径/媒体/capability Product preflight UI未完成；同size且恢复时间戳的原地改写不可检测 |
 | `EDL-REQ-048`–`060`；`EDL-SC-016`–`018` | error/cancelled可用同一冻结request生成新job identity重试；当前工程可通过新Start形成新冻结任务；Open Output与Retry分离 | 产品尚未完整表达“重试原任务”“按当前工程新建”“旧版本新目标”三动作，旧版本新目标没有完整入口/确认/报告 |
 | `EDL-REQ-116`–`121`；`EDL-SC-032`–`037` | success receipt含exact target、spec/provider、source revisions、validation、size与执行信息；Panel能显示当前终态子集 | failed/cancelled/stale完整report、用户可保存report、近期终态摘要、20项/30天清理、跨重启摘要行为均未实现 |
 | `EDL-REQ-122`–`132`；`EDL-SC-032`–`037`相关部分 | 稳定plan/backend错误、source changed/binding/capability/target/verify/publish/cancel分类，失败保护Project/history/dirty及未发布temp/既有目标 | effect/font/title/caption/full color/mix定位与完整Product恢复动作未实现；三种重建动作及完整报告仍缺失 |
@@ -238,7 +238,7 @@ python examples\timeline_viewer.py tests\fixtures\media\av_sync_preview_project.
 - ExportPlan 不冻结媒体 bytes，轻量 revision observation 仍有 v0.11.2 已记录的原地改写漏检风险；
 - 当前composition使用development/reference libx264；h264_mf仍只是当前单机非分发candidate。正式build、wheel/DLL、installer、SBOM、许可证与法律/发布审批按ADR-0002仍是正式分发硬门禁；
 - Preview已按同一Program Canvas执行单视频fit/center/black构图（见[`AV_PREVIEW_COORDINATION_V0_1.md`](../app/AV_PREVIEW_COORDINATION_V0_1.md) §27）；anamorphic source PAR（`1/16`–`16`）在Preview与Export同时验证（正确display轴、等比适配、居中、square输出SAR），非1:1 Program Canvas PAR与多视频/Transition/Effect parity仍不在当前范围内；
-- 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、overwrite stale protection、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out以及真实 media performance 观察均保持未完成；不存在另行待执行的固定 R 档或数值 campaign 门；
+- 完整Program Semantic Evaluation、mix/effects/titles/captions/color、Product preflight/媒体恢复、三种重建动作、完整report/近期摘要/跨重启、P1 preset/多文件/队列/In-Out以及真实 media performance 观察均保持未完成；overwrite stale protection（`EDL-REQ-028`/`056`）已实现，残余风险仅限同size且恢复时间戳的原地改写；不存在另行待执行的固定 R 档或数值 campaign 门；
 - 既有Export job/backend证据仍有效，v0.4-only Media Admission reset已由当前代码实现并通过001D2完整自动门；2026-08-12用户通过正式`movix`使用新目标完成Export并通过Open Output人工验证，目标为`E:\Movix-NPE-Smoke-001\projects\B\export-manual-001d3.mp4`，文件大小438389 bytes；不得把该直接smoke子集扩写为完整Export / Delivery Product完成。001D4正式入口综合复验已通过，v0.4-only Media cutover已提交为`21c54e4`。
 
 ## 13. v0.4-only Media Admission reset（Accepted；001D2完整自动门已通过）

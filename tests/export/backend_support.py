@@ -24,6 +24,7 @@ from movix.core._clip import AudioElement, Clip, VideoElement
 from movix.core import Project
 from movix.export import (
     ExportBackendRequest,
+    ExportTargetObservation,
     EncoderProfileFamily,
     ExportPresetId,
     LIBX264_REFERENCE_V1,
@@ -171,6 +172,7 @@ def make_backend_request(
         spec=spec,
         target_path=str(target),
         replace_existing=replace_existing,
+        target_observation=ExportTargetObservation.observe(target),
     )
 
 

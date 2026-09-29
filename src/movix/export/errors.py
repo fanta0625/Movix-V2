@@ -53,6 +53,7 @@ class ExportBackendErrorCode(str, Enum):
     OUTPUT_VALIDATION_FAILED = "export_output_validation_failed"
     TARGET_EXISTS = "export_target_exists"
     TARGET_INVALID = "export_target_invalid"
+    TARGET_STALE = "export_target_stale"
     DISK_FULL = "export_disk_full"
     PERMISSION_DENIED = "export_permission_denied"
     ATOMIC_PUBLISH_UNSUPPORTED = "export_atomic_publish_unsupported"

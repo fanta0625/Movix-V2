@@ -10,7 +10,6 @@ from os import (
     O_WRONLY,
     close as close_fd,
     fsync,
-    link,
     name as os_name,
     open as open_fd,
 )
@@ -45,9 +44,11 @@ from movix.media import (
 from .backend import (
     ExportBackendRequest,
     ExportReceipt,
+    ExportTargetObservation,
     OutputValidationReport,
     _validate_export_target,
 )
+from ._publication import publish_target
 from .errors import (
     ExportBackendError,
     ExportBackendErrorCode,
@@ -370,7 +371,12 @@ def export_with_pyav(
             color_assumptions=write_result.color_assumptions,
         )
         _check_cancelled(is_cancelled, ExportPhase.PUBLISH)
-        _publish(temp, target, replace_existing=request.replace_existing)
+        _publish(
+            temp,
+            target,
+            replace_existing=request.replace_existing,
+            observation=request.target_observation,
+        )
         published = True
         return receipt
     except _ExportCancelled as error:
@@ -1584,6 +1590,7 @@ def _validate_target(request: ExportBackendRequest) -> Path:
     return _validate_export_target(
         request.target_path,
         replace_existing=request.replace_existing,
+        observation=request.target_observation,
     )
 
 
@@ -1654,43 +1661,19 @@ def _output_size(path: Path) -> int:
         ) from error
 
 
-def _publish(temp: Path, target: Path, *, replace_existing: bool) -> None:
-    try:
-        if replace_existing:
-            temp.replace(target)
-        elif os_name == "nt":
-            temp.rename(target)
-        else:
-            link(temp, target)
-    except FileExistsError as error:
-        raise _export_backend_error(
-            ExportBackendErrorCode.TARGET_EXISTS,
-            "Export target appeared before atomic publication",
-            ExportPhase.PUBLISH,
-            path=str(target),
-        ) from error
-    except PermissionError as error:
-        raise _export_backend_error(
-            ExportBackendErrorCode.PERMISSION_DENIED,
-            "Atomic export publication was denied",
-            ExportPhase.PUBLISH,
-            path=str(target),
-        ) from error
-    except OSError as error:
-        raise _export_backend_error(
-            ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
-            "Filesystem cannot provide the requested atomic publication",
-            ExportPhase.PUBLISH,
-            path=str(target),
-            diagnostics=(str(error),),
-        ) from error
-    if not replace_existing and os_name != "nt":
-        try:
-            temp.unlink()
-        except OSError:
-            # The hard link is already the complete published target. Cleanup
-            # cannot turn that committed success into a caller-visible failure.
-            pass
+def _publish(
+    temp: Path,
+    target: Path,
+    *,
+    replace_existing: bool,
+    observation: ExportTargetObservation,
+) -> None:
+    publish_target(
+        temp,
+        target,
+        replace_existing=replace_existing,
+        observation=observation,
+    )
 
 
 def _cleanup_temp(path: Path) -> None:

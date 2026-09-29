@@ -128,11 +128,11 @@
 
 上述90项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state与representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
-## 8. `movix.export`（91）
+## 8. `movix.export`（92）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| backend / `movix.export.backend` | `ExportBackendRequest`, `ExportReceipt`, `OutputValidationReport`, `PyAVSourceRevisionObserver`, `export_with_pyav`, `inspect_pyav_capability` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_pyav_export_backend.py` |
+| backend / `movix.export.backend` | `ExportBackendRequest`, `ExportReceipt`, `ExportTargetObservation`, `OutputValidationReport`, `PyAVSourceRevisionObserver`, `export_with_pyav`, `inspect_pyav_capability` | [Export Backend](export/EXPORT_BACKEND_V0_1.md)，`tests/export/test_pyav_export_backend.py`，`tests/export/test_export_target_protection.py` |
 | errors / `movix.export.errors` | `ExportBackendError`, `ExportBackendErrorCode`, `ExportBackendErrorDetails`, `ExportPhase`, `ExportPlanError`, `ExportPlanErrorCode`, `ExportPlanErrorDetails` | [Export Plan](export/EXPORT_PLAN_V0_1.md)，[Export Backend](export/EXPORT_BACKEND_V0_1.md) |
 | coordinator / `movix.export.coordinator` | `ExportBackendPort`, `ExportCallbacks`, `ExportCoordinator`, `ExportCoordinatorError`, `ExportCoordinatorErrorCode`, `ExportError`, `ExportProgress`, `ExportState`, `ExportStatus`, `PyAVExportBackend` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md)，`tests/export/test_export_coordinator.py` |
 | fake / `movix.export.fakes` | `FakeExportBackend` | [Export Coordination](export/EXPORT_COORDINATION_V0_1.md) |

@@ -47,6 +47,7 @@ from movix.export import (
     ExportReceipt,
     ExportState,
     ExportStatus,
+    ExportTargetObservation,
     LIBX264_REFERENCE_V1,
     PyAVExportBackend,
     STANDARD_H264_SDR_V2,
@@ -187,6 +188,9 @@ _EXPORT_BACKEND_STABLE_MESSAGES = {
     ExportBackendErrorCode.OUTPUT_VALIDATION_FAILED.value: "Export output validation failed.",
     ExportBackendErrorCode.TARGET_EXISTS.value: "Export target already exists.",
     ExportBackendErrorCode.TARGET_INVALID.value: "Export target is not available.",
+    ExportBackendErrorCode.TARGET_STALE.value: (
+        "Export target changed after the overwrite confirmation."
+    ),
     ExportBackendErrorCode.DISK_FULL.value: "Export cannot write because the disk is full.",
     ExportBackendErrorCode.PERMISSION_DENIED.value: "Export cannot write to the target.",
     ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED.value: "Export cannot publish the target safely.",
@@ -425,6 +429,16 @@ class _WorkspaceExportRuntime(QObject):
             None,
         )
 
+    def retry_target(self) -> Path | None:
+        """Return the frozen retry target while a failed job is retryable."""
+        state, request, _receipt = self._read_coherent_truth()
+        if (
+            state.status not in {ExportStatus.ERROR, ExportStatus.CANCELLED}
+            or request is None
+        ):
+            return None
+        return Path(request.target_path)
+
     def start_export(
         self, payload: ExportStartCommandPayload
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
@@ -444,11 +458,21 @@ class _WorkspaceExportRuntime(QObject):
         if preflight_error is not None or program is None:
             assert preflight_error is not None
             return self.observe_export(), None, preflight_error
+        observation = ExportTargetObservation.observe(payload.target)
+        stale = _target_authorization_stale(
+            payload.replace_existing,
+            observation,
+            phase="start",
+        )
+        if stale is not None:
+            self._last_admission_correlation = None
+            return self.observe_export(), None, stale
         try:
             state = self._coordinator.start(
                 program=program,
                 target_path=str(payload.target),
                 replace_existing=payload.replace_existing,
+                target_observation=observation,
             )
         except ExportCoordinatorError as error:
             self._last_admission_correlation = None
@@ -499,10 +523,36 @@ class _WorkspaceExportRuntime(QObject):
 
     def retry_export(
         self,
+        payload: ExportStartCommandPayload | None,
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]:
         self._ensure_open()
         if not self._coordinator.has_active_job:
             self._retire_backend_diagnostic_window()
+        frozen = self._coordinator.last_request
+        if frozen is None:
+            return (
+                self.observe_export(),
+                None,
+                CommandOwnerError(
+                    "export",
+                    "retry_unavailable",
+                    "There is no frozen Export request to retry",
+                    phase="retry",
+                ),
+            )
+        if payload is not None and str(payload.target) != frozen.target_path:
+            self._last_admission_correlation = None
+            return (
+                self.observe_export(),
+                None,
+                CommandOwnerError(
+                    "export",
+                    "export_target_stale",
+                    "Retry target does not match the frozen Export target",
+                    phase="retry",
+                    details=(("reason", "target_changed"),),
+                ),
+            )
         if (
             self._job_project is None
             or self._job_project_revision is None
@@ -543,8 +593,18 @@ class _WorkspaceExportRuntime(QObject):
                     phase="preflight",
                 ),
             )
+        observation = ExportTargetObservation.observe(frozen.target_path)
+        authorized = payload is not None and payload.replace_existing
+        stale = _target_authorization_stale(
+            authorized,
+            observation,
+            phase="retry",
+        )
+        if stale is not None:
+            self._last_admission_correlation = None
+            return self.observe_export(), None, stale
         try:
-            state = self._coordinator.retry()
+            state = self._coordinator.retry(observation)
         except ExportCoordinatorError as error:
             self._last_admission_correlation = None
             return self.observe_export(), None, _coordinator_error(error, "retry")
@@ -1308,6 +1368,31 @@ def _require_job_id(state: ExportState) -> EntityId:
     if not isinstance(state.job_id, str) or not state.job_id.strip():
         raise RuntimeError("ExportState has no exact job identity")
     return state.job_id
+
+
+def _target_authorization_stale(
+    authorized_existing: bool,
+    observation: ExportTargetObservation,
+    *,
+    phase: str,
+) -> CommandOwnerError | None:
+    """Fail closed when the confirmation no longer matches the live target."""
+    if authorized_existing and not observation.existed:
+        return CommandOwnerError(
+            "export",
+            "export_target_stale",
+            "The confirmed target disappeared before the export could start",
+            phase=phase,
+            details=(("reason", "missing"),),
+        )
+    if not authorized_existing and observation.existed:
+        return CommandOwnerError(
+            "export",
+            "export_target_exists",
+            "Export target already exists and replace was not authorized",
+            phase=phase,
+        )
+    return None
 
 
 def _coordinator_error(error: ExportCoordinatorError, phase: str) -> CommandOwnerError:

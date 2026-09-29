@@ -3,6 +3,7 @@
 from .backend import (
     ExportBackendRequest,
     ExportReceipt,
+    ExportTargetObservation,
     OutputValidationReport,
     PyAVSourceRevisionObserver,
     export_with_pyav,
@@ -148,6 +149,7 @@ __all__ = [
     "ExportProgramPreflightResult",
     "ExportState",
     "ExportStatus",
+    "ExportTargetObservation",
     "ExportVideoFrameKind",
     "ExportVideoFrameTarget",
     "ExportVideoSpec",

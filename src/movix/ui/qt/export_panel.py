@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 try:
-    from PySide6.QtCore import QSignalBlocker
+    from PySide6.QtCore import QCoreApplication, QSignalBlocker
     from PySide6.QtWidgets import (
         QComboBox,
         QGridLayout,
@@ -391,6 +391,11 @@ def _recovery_text(error: ExportError) -> str:
         "export_timestamp_violation",
     }:
         return "输出验证未通过，目标未发布；请保留诊断并重试或报告问题。"
+    if code == "export_target_stale":
+        return QCoreApplication.translate(
+            "WorkspaceWindow",
+            "目标在覆盖确认后发生变化。请重新确认准确路径和当前文件状态后再建立新的导出。",
+        )
     if code in {
         "export_target_exists",
         "export_target_invalid",
