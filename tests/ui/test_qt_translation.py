@@ -704,3 +704,36 @@ def test_close_removes_installed_catalogue_and_restores_source_text(
     owner.close()
     assert owner._translator is None
     assert QCoreApplication.translate("WorkspaceWindow", "Zoom In") == "Zoom In"
+
+
+def test_media_import_review_strings_use_zh_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "MediaImportReviewDialog", "Import Confirmed Only\u2026"
+        ) == "\u4ec5\u5bfc\u5165\u5df2\u786e\u8ba4\u9879\u2026"
+        assert QCoreApplication.translate(
+            "MediaImportReviewDialog", "Skipped: {reason}"
+        ) == "\u5df2\u8df3\u8fc7\uff1a{reason}"
+        assert QCoreApplication.translate(
+            "MediaImportReviewDialog", "No Stream confirmed"
+        ) == "\u672a\u786e\u8ba4\u4efb\u4f55\u6d41"
+        assert QCoreApplication.translate(
+            "MediaImportReviewDialog", "Not confirmed"
+        ) == "\u672a\u786e\u8ba4"
+        # The commit summary dialog owns its own Qt context.
+        assert QCoreApplication.translate(
+            "_MediaImportCommitSummaryDialog", "Confirm Import"
+        ) == "\u786e\u8ba4\u5bfc\u5165"
+        assert QCoreApplication.translate(
+            "_MediaImportCommitSummaryDialog", "Import Confirmed Only"
+        ) == "\u4ec5\u5bfc\u5165\u5df2\u786e\u8ba4\u9879"
+        assert QCoreApplication.translate(
+            "_MediaImportCommitSummaryDialog", "Back to Review"
+        ) == "\u8fd4\u56de\u590d\u67e5"
+    finally:
+        owner.close()

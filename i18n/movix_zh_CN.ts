@@ -967,32 +967,36 @@ No visible video; canonical silence</source>
         <translation>全局 #{index} | {stream_type} | 格式 ID {format_id} | 原因 {reason}</translation>
     </message>
     <message>
-        <source>Confirm Media Import</source>
-        <translation>确认媒体导入</translation>
+        <source>Import Confirmed Only…</source>
+        <translation>仅导入已确认项…</translation>
     </message>
     <message>
-        <source>{new} new Asset(s); {reused} existing Asset(s) reused; {excluded} excluded/failed file(s).</source>
-        <translation>{new} 个新 Asset；复用 {reused} 个现有 Asset；排除/失败 {excluded} 个文件。</translation>
+        <source>Skipped: {reason}</source>
+        <translation>已跳过：{reason}</translation>
     </message>
     <message>
-        <source>File</source>
-        <translation>文件</translation>
+        <source>Still checking</source>
+        <translation>仍在检查</translation>
     </message>
     <message>
-        <source>Commit result</source>
-        <translation>提交结果</translation>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
     </message>
     <message>
-        <source>Confirmed streams</source>
-        <translation>已确认的流</translation>
+        <source>The file changed after review</source>
+        <translation>复查后文件已发生变化</translation>
     </message>
     <message>
-        <source>Back to Review</source>
-        <translation>返回复查</translation>
+        <source>No Stream confirmed</source>
+        <translation>未确认任何流</translation>
     </message>
     <message>
-        <source>Confirm Import</source>
-        <translation>确认导入</translation>
+        <source>Not confirmed</source>
+        <translation>未确认</translation>
+    </message>
+    <message>
+        <source>Duration {duration}; no Stream confirmed yet</source>
+        <translation>时长 {duration}；尚未确认任何流</translation>
     </message>
     <message>
         <source>Import as New Asset</source>
@@ -1089,6 +1093,41 @@ No visible video; canonical silence</source>
     <message>
         <source>Add new Asset (explicitly accepted change)</source>
         <translation>新增 Asset（已明确接受内容变化）</translation>
+    </message>
+</context>
+<context>
+    <name>_MediaImportCommitSummaryDialog</name>
+    <message>
+        <source>Confirm Media Import</source>
+        <translation>确认媒体导入</translation>
+    </message>
+    <message>
+        <source>{new} new Asset(s); {reused} existing Asset(s) reused; {excluded} excluded/failed file(s).</source>
+        <translation>{new} 个新 Asset；复用 {reused} 个现有 Asset；排除/失败 {excluded} 个文件。</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Commit result</source>
+        <translation>提交结果</translation>
+    </message>
+    <message>
+        <source>Confirmed streams</source>
+        <translation>已确认的流</translation>
+    </message>
+    <message>
+        <source>Back to Review</source>
+        <translation>返回复查</translation>
+    </message>
+    <message>
+        <source>Confirm Import</source>
+        <translation>确认导入</translation>
+    </message>
+    <message>
+        <source>Import Confirmed Only</source>
+        <translation>仅导入已确认项</translation>
     </message>
 </context>
 <context>
@@ -1660,6 +1699,15 @@ No visible video; canonical silence</source>
     <message><source>Reselect Streams…</source><translation>重新选择流…</translation></message>
     <message><source>Choose physical Streams for the selected Asset</source><translation>为所选 Asset 选择物理流</translation></message>
     <message><source>Restore the expected file or use Replace Media</source><translation>请恢复预期文件或使用“替换媒体”</translation></message>
+    <message><source>Search assets</source><translation>搜索素材</translation></message>
+    <message><source>Sort assets by</source><translation>排序依据</translation></message>
+    <message><source>Import order</source><translation>导入顺序</translation></message>
+    <message><source>Name</source><translation>名称</translation></message>
+    <message><source>Duration</source><translation>时长</translation></message>
+    <message><source>Sort direction</source><translation>排序方向</translation></message>
+    <message><source>Ascending</source><translation>升序</translation></message>
+    <message><source>Descending</source><translation>降序</translation></message>
+    <message><source>No matching assets.</source><translation>没有匹配的素材。</translation></message>
 </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>

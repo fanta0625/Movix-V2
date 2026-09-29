@@ -3937,6 +3937,154 @@ class MediaPanelDriver(QtSemanticDriver):
             description=f"Asset {asset_id} to become selected",
         )
 
+    # -- session-only search / sort ---------------------------------------
+
+    def _search_editor(self) -> Any:
+        from PySide6.QtWidgets import QLineEdit
+
+        return self.find_child(
+            QLineEdit,
+            "movix-media-panel-search",
+            semantic="Media Panel search box",
+        )
+
+    def _sort_combo(self, object_name: str, semantic: str) -> Any:
+        from PySide6.QtWidgets import QComboBox
+
+        return self.find_child(QComboBox, object_name, semantic=semantic)
+
+    def search_assets(self, text: str) -> None:
+        """Type a search query into the real Media Panel search box."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        editor = self._search_editor()
+        if not editor.isVisible() or not editor.isEnabled():
+            raise AssertionError("Media Panel search box is not interactive")
+        editor.setFocus()
+        QTest.keyClick(
+            editor,
+            Qt.Key.Key_A,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        QTest.keyClicks(editor, text)
+        self.process_events()
+
+    def clear_search(self) -> None:
+        """Clear the search box with a real select-all + delete intent."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        editor = self._search_editor()
+        if not editor.isVisible() or not editor.isEnabled():
+            raise AssertionError("Media Panel search box is not interactive")
+        editor.setFocus()
+        QTest.keyClick(
+            editor,
+            Qt.Key.Key_A,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        QTest.keyClick(editor, Qt.Key.Key_Delete)
+        self.process_events()
+
+    def search_text(self) -> str:
+        return self._search_editor().text()
+
+    def sort_field_names(self) -> tuple[str, ...]:
+        combo = self._sort_combo(
+            "movix-media-panel-sort-field",
+            "Media Panel sort field selector",
+        )
+        return tuple(combo.itemText(index) for index in range(combo.count()))
+
+    def sort_field_text(self) -> str:
+        combo = self._sort_combo(
+            "movix-media-panel-sort-field",
+            "Media Panel sort field selector",
+        )
+        return combo.currentText()
+
+    def sort_direction_names(self) -> tuple[str, ...]:
+        combo = self._sort_combo(
+            "movix-media-panel-sort-direction",
+            "Media Panel sort direction selector",
+        )
+        return tuple(combo.itemText(index) for index in range(combo.count()))
+
+    def sort_direction_text(self) -> str:
+        combo = self._sort_combo(
+            "movix-media-panel-sort-direction",
+            "Media Panel sort direction selector",
+        )
+        return combo.currentText()
+
+    def _select_combo_label(self, combo: Any, label: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        target_index = next(
+            (
+                index
+                for index in range(combo.count())
+                if combo.itemText(index) == label
+            ),
+            None,
+        )
+        if target_index is None:
+            raise AssertionError(f"{label!r} is not an available option")
+        if not combo.isVisible() or not combo.isEnabled():
+            raise AssertionError(f"{label!r} selector is not interactive")
+        combo.setFocus()
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(target_index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def select_sort_field(self, label: str) -> None:
+        """Select a sort field through real combo keyboard interaction."""
+
+        self._select_combo_label(
+            self._sort_combo(
+                "movix-media-panel-sort-field",
+                "Media Panel sort field selector",
+            ),
+            label,
+        )
+
+    def select_sort_direction(self, label: str) -> None:
+        """Select ascending/descending through real combo interaction."""
+
+        self._select_combo_label(
+            self._sort_combo(
+                "movix-media-panel-sort-direction",
+                "Media Panel sort direction selector",
+            ),
+            label,
+        )
+
+    def visible_asset_ids(self) -> tuple[str, ...]:
+        return tuple(
+            projection.asset_id for projection in self.root.projections
+        )
+
+    def visible_asset_names(self) -> tuple[str, ...]:
+        return tuple(projection.name for projection in self.root.projections)
+
+    def no_results_visible(self) -> bool:
+        from PySide6.QtWidgets import QWidget
+
+        page = self.root.findChild(QWidget, "movix-media-panel-no-results")
+        return page is not None and not page.isHidden()
+
+    def empty_state_visible(self) -> bool:
+        from PySide6.QtWidgets import QWidget
+
+        page = self.root.findChild(QWidget, "movix-media-panel-empty")
+        return page is not None and not page.isHidden()
+
     def click_recheck(self) -> None:
         from PySide6.QtWidgets import QToolButton
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from enum import Enum
 from fractions import Fraction
 from html import escape
 from pathlib import Path
@@ -21,8 +23,10 @@ try:
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import (
         QApplication,
+        QComboBox,
         QHBoxLayout,
         QLabel,
+        QLineEdit,
         QSizePolicy,
         QStyle,
         QToolButton,
@@ -88,7 +92,24 @@ from ._media_panel_grid import (
 
 _TOOLBAR_TEXT_MIN_WIDTH = 420
 _TOOLBAR_ACTION_MINIMUM_WIDTH = 24
+_SORT_FIELD_MINIMUM_WIDTH = 96
+_SORT_DIRECTION_MINIMUM_WIDTH = 88
 _THUMBNAIL_REQUEST_MAX_PIXELS = 256
+
+
+class _MediaPanelSortField(str, Enum):
+    """Closed set of stable, presentation-only Asset sort fields."""
+
+    IMPORT_ORDER = "import_order"
+    NAME = "name"
+    DURATION = "duration"
+
+
+class _MediaPanelSortDirection(str, Enum):
+    """Ascending or descending presentation order."""
+
+    ASCENDING = "ascending"
+    DESCENDING = "descending"
 
 
 def _card_content(
@@ -208,6 +229,8 @@ class _WorkspaceMediaPanel(QWidget):
     replace_requested = Signal(str)
     reselect_streams_requested = Signal(str)
     remove_requested = Signal(str)
+    search_changed = Signal(str)
+    sort_changed = Signal(str, str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -224,6 +247,47 @@ class _WorkspaceMediaPanel(QWidget):
         import_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         import_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         import_button.setAccessibleName(_action_label(import_action))
+        self._search_edit = QLineEdit(self._toolbar)
+        self._search_edit.setObjectName("movix-media-panel-search")
+        self._search_edit.setClearButtonEnabled(True)
+        self._search_edit.setPlaceholderText(self.tr("Search assets"))
+        self._search_edit.setAccessibleName(self.tr("Search assets"))
+        self._search_edit.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._search_edit.setMinimumWidth(80)
+        self._sort_field_combo = QComboBox(self._toolbar)
+        self._sort_field_combo.setObjectName("movix-media-panel-sort-field")
+        self._sort_field_combo.setAccessibleName(self.tr("Sort assets by"))
+        self._sort_field_combo.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._sort_field_combo.setMinimumWidth(_SORT_FIELD_MINIMUM_WIDTH)
+        for label, value in (
+            (self.tr("Import order"), _MediaPanelSortField.IMPORT_ORDER.value),
+            (self.tr("Name"), _MediaPanelSortField.NAME.value),
+            (self.tr("Duration"), _MediaPanelSortField.DURATION.value),
+        ):
+            self._sort_field_combo.addItem(label, value)
+        self._sort_field_combo.setCurrentIndex(0)
+        self._sort_direction_combo = QComboBox(self._toolbar)
+        self._sort_direction_combo.setObjectName(
+            "movix-media-panel-sort-direction"
+        )
+        self._sort_direction_combo.setAccessibleName(self.tr("Sort direction"))
+        self._sort_direction_combo.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._sort_direction_combo.setMinimumWidth(
+            _SORT_DIRECTION_MINIMUM_WIDTH
+        )
+        for label, value in (
+            (self.tr("Ascending"), _MediaPanelSortDirection.ASCENDING.value),
+            (self.tr("Descending"), _MediaPanelSortDirection.DESCENDING.value),
+        ):
+            self._sort_direction_combo.addItem(label, value)
+        self._sort_direction_combo.setCurrentIndex(0)
+        self._search_edit.textChanged.connect(self._emit_search_changed)
+        self._sort_field_combo.currentIndexChanged.connect(
+            self._emit_sort_changed
+        )
+        self._sort_direction_combo.currentIndexChanged.connect(
+            self._emit_sort_changed
+        )
         self._summary = _ElidedTextLabel(self._toolbar)
         self._summary.setObjectName("movix-media-panel-summary")
         self._summary.setSizePolicy(
@@ -340,6 +404,12 @@ class _WorkspaceMediaPanel(QWidget):
         primary_row.addWidget(import_button)
         primary_row.addStretch(1)
         primary_row.addWidget(self._summary)
+        filter_row = QHBoxLayout()
+        filter_row.setContentsMargins(0, 0, 0, 0)
+        filter_row.setSpacing(4)
+        filter_row.addWidget(self._search_edit, 1)
+        filter_row.addWidget(self._sort_field_combo)
+        filter_row.addWidget(self._sort_direction_combo)
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(4)
@@ -350,6 +420,7 @@ class _WorkspaceMediaPanel(QWidget):
         toolbar_layout.setContentsMargins(8, 6, 8, 4)
         toolbar_layout.setSpacing(4)
         toolbar_layout.addLayout(primary_row)
+        toolbar_layout.addLayout(filter_row)
         toolbar_layout.addLayout(action_row)
         self._apply_toolbar_density()
 
@@ -372,6 +443,20 @@ class _WorkspaceMediaPanel(QWidget):
         empty_layout.addWidget(empty_action, 0, Qt.AlignmentFlag.AlignLeft)
         empty_layout.addStretch(1)
 
+        self._no_results_page = QWidget(self)
+        self._no_results_page.setObjectName("movix-media-panel-no-results")
+        no_results_title = QLabel(
+            self.tr("No matching assets."),
+            self._no_results_page,
+        )
+        no_results_title.setObjectName("movix-media-panel-no-results-title")
+        no_results_title.setWordWrap(True)
+        no_results_layout = QVBoxLayout(self._no_results_page)
+        no_results_layout.setContentsMargins(12, 16, 12, 16)
+        no_results_layout.setSpacing(8)
+        no_results_layout.addWidget(no_results_title)
+        no_results_layout.addStretch(1)
+
         self._asset_view = _MediaGridView(self)
         self._asset_view.selection_intended.connect(self._selection_changed)
         self._asset_view.asset_activated.connect(self.asset_activated.emit)
@@ -388,6 +473,7 @@ class _WorkspaceMediaPanel(QWidget):
         content_layout.setSpacing(0)
         content_layout.addWidget(self._toolbar)
         content_layout.addWidget(self._empty_page, 1)
+        content_layout.addWidget(self._no_results_page, 1)
         content_layout.addWidget(self._list_page, 1)
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -410,25 +496,42 @@ class _WorkspaceMediaPanel(QWidget):
         projections: tuple[_MediaPanelAssetProjection, ...],
         *,
         selected_asset_id: str | None,
+        total_asset_count: int,
     ) -> None:
         self._projections = projections
         self._asset_view.set_contents(
             tuple(_card_content(projection) for projection in projections),
             selected_asset_id=selected_asset_id,
         )
-        if not projections:
-            self._show_empty()
+        if projections:
+            self._list_page.show()
+            self._empty_page.hide()
+            self._no_results_page.hide()
+            self._summary.setFullText(_panel_summary_text(projections))
+            self._update_action_states()
             return
-        self._list_page.show()
-        self._empty_page.hide()
-        self._summary.setFullText(_panel_summary_text(projections))
-        self._update_action_states()
+        if total_asset_count:
+            self._show_no_results()
+        else:
+            self._show_empty()
 
     def _show_empty(self) -> None:
         self._empty_page.show()
+        self._no_results_page.hide()
         self._list_page.hide()
         self._asset_view.set_contents((), selected_asset_id=None)
         self._summary.setFullText(self.tr("No media assets yet."))
+        self._disable_asset_actions()
+
+    def _show_no_results(self) -> None:
+        self._empty_page.hide()
+        self._no_results_page.show()
+        self._list_page.hide()
+        self._asset_view.set_contents((), selected_asset_id=None)
+        self._summary.setFullText(self.tr("No matching assets."))
+        self._disable_asset_actions()
+
+    def _disable_asset_actions(self) -> None:
         self._relink_button.setEnabled(False)
         self._replace_button.setEnabled(False)
         self._reselect_button.setEnabled(False)
@@ -525,6 +628,15 @@ class _WorkspaceMediaPanel(QWidget):
         if projection is not None:
             self.remove_requested.emit(projection.asset_id)
 
+    def _emit_search_changed(self, text: str) -> None:
+        self.search_changed.emit(text)
+
+    def _emit_sort_changed(self, _index: int) -> None:
+        field = self._sort_field_combo.currentData()
+        direction = self._sort_direction_combo.currentData()
+        if isinstance(field, str) and isinstance(direction, str):
+            self.sort_changed.emit(field, direction)
+
 
 class _WorkspaceMediaPanelRuntime(QWidget):
     """Per-tab runtime owning selection and frozen observation projections."""
@@ -604,8 +716,13 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._cancelled_asset_ids: set[str] = set()
         self._selected_asset_id: str | None = None
         self._rows: dict[str, _MediaPanelAssetProjection] = {}
+        self._search_text = ""
+        self._sort_field = _MediaPanelSortField.IMPORT_ORDER
+        self._sort_direction = _MediaPanelSortDirection.ASCENDING
         self.panel.selection_intended.connect(self.select_asset)
         self.panel.recheck_requested.connect(self.recheck_selected)
+        self.panel.search_changed.connect(self.set_search_text)
+        self.panel.sort_changed.connect(self.set_sort)
         self._start(project, self._project_revision)
 
     @property
@@ -709,6 +826,35 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         if self._closed or asset_id not in self._rows:
             return
         self._selected_asset_id = asset_id
+
+    @Slot(str)
+    def set_search_text(self, text: str) -> None:
+        """Store the session-only filter and re-project the Asset list."""
+
+        if self._closed or text == self._search_text:
+            return
+        self._search_text = text
+        self._publish_rows()
+
+    @Slot(str, str)
+    def set_sort(self, field: str, direction: str) -> None:
+        """Store the session-only sort and re-project the Asset list."""
+
+        if self._closed:
+            return
+        try:
+            resolved_field = _MediaPanelSortField(field)
+            resolved_direction = _MediaPanelSortDirection(direction)
+        except ValueError:
+            return
+        if (
+            resolved_field is self._sort_field
+            and resolved_direction is self._sort_direction
+        ):
+            return
+        self._sort_field = resolved_field
+        self._sort_direction = resolved_direction
+        self._publish_rows()
 
     @Slot(str)
     def recheck_selected(self, asset_id: str) -> None:
@@ -1199,14 +1345,21 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._publish_rows()
 
     def _publish_rows(self) -> None:
+        visible = _visible_ordered_assets(
+            self._project.assets,
+            search_text=self._search_text,
+            sort_field=self._sort_field,
+            sort_direction=self._sort_direction,
+        )
         rows = tuple(
             self._rows[asset.id]
-            for asset in self._project.assets
+            for asset in visible
             if asset.id in self._rows
         )
         self.panel.set_projections(
             rows,
             selected_asset_id=self._selected_asset_id,
+            total_asset_count=len(self._project.assets),
         )
 
 
@@ -1283,6 +1436,54 @@ def _media_facts(asset: Asset) -> tuple[object, ...]:
         asset.confirmed_stream_ids,
         asset.streams,
     )
+
+
+def _asset_duration(asset: Asset) -> Fraction | None:
+    """Exact common duration for one Asset, or None when unknown/differing."""
+
+    durations = {
+        stream.duration for stream in asset.streams if stream.duration
+    }
+    if len(durations) != 1:
+        return None
+    return next(iter(durations)).to_fraction()
+
+
+def _visible_ordered_assets(
+    assets: Sequence[Asset],
+    *,
+    search_text: str,
+    sort_field: _MediaPanelSortField,
+    sort_direction: _MediaPanelSortDirection,
+) -> tuple[Asset, ...]:
+    """Filter by case-insensitive Asset name, then order for display.
+
+    The input order is the Project Asset (import) order, which is also the
+    stable tie-breaker for every other sort field. Unknown durations keep the
+    import-order tie-breaker and always group after known durations.
+    """
+
+    query = search_text.strip().casefold()
+    candidates = [
+        (asset, _asset_duration(asset))
+        for asset in assets
+        if not query or query in asset.name.casefold()
+    ]
+    descending = sort_direction is _MediaPanelSortDirection.DESCENDING
+    if sort_field is _MediaPanelSortField.IMPORT_ORDER:
+        ordered = candidates[::-1] if descending else candidates
+    elif sort_field is _MediaPanelSortField.NAME:
+        ordered = sorted(
+            candidates,
+            key=lambda item: item[0].name.casefold(),
+            reverse=descending,
+        )
+    else:
+        known = [item for item in candidates if item[1] is not None]
+        unknown = [item for item in candidates if item[1] is None]
+        known.sort(key=lambda item: item[1], reverse=descending)
+        ordered = known + unknown
+    return tuple(item[0] for item in ordered)
 
 
 def _request_for_asset(

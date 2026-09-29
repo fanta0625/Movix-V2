@@ -419,3 +419,146 @@ def test_media_import_save_close_reopen_preserves_asset_and_confirmation(
     assert restored.project.assets[0].confirmed_stream_ids == (
         "asset-persisted-audio",
     )
+
+
+def test_media_import_multi_asset_batch_saves_and_reopens(
+    tmp_path: Path,
+) -> None:
+    project_path = tmp_path / "batch.movix"
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create_project(router, project_path)
+    imported = (
+        _asset("asset-a", confirmed=("asset-a-audio",)),
+        _asset("asset-b"),
+    )
+    committed = _dispatch_import(
+        router,
+        MediaImportConfirmation(imported, "batch-transaction"),
+    )
+    assert committed.status is CommandResultStatus.EXECUTED
+    target = router.snapshot().current_target
+    assert target is not None
+    observation = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    ).observe()
+    # One effective set is exactly one history transaction.
+    assert observation.editing.history.cursor == 1
+    assert observation.state.project_revision == 1
+    assert observation.state.is_dirty
+
+    saved = router.dispatch(
+        WorkspaceCommandInvocation(
+            "batch-save",
+            CommandId.DOCUMENT_SAVE,
+            router.snapshot().workspace_revision,
+            target=target,
+            payload=SaveWorkspaceProjectRequest(
+                target.tab_id,
+                target.session_id,
+                target.expected_tab_revision,
+                target.expected_session_revision,
+                target.expected_project_revision,
+            ),
+        )
+    )
+    assert saved.status is CommandResultStatus.EXECUTED
+    assert project_path.exists()
+    assert not workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    ).observe().state.is_dirty
+
+    close_target = router.snapshot().current_target
+    assert close_target is not None
+    closed = router.dispatch(
+        WorkspaceCommandInvocation(
+            "batch-close",
+            CommandId.DOCUMENT_CLOSE,
+            router.snapshot().workspace_revision,
+            target=close_target,
+            payload=CloseProjectTabRequest(
+                close_target.tab_id,
+                close_target.session_id,
+                router.snapshot().workspace_revision,
+                close_target.expected_tab_revision,
+                close_target.expected_session_revision,
+                close_target.runtime_id,
+                close_target.expected_runtime_revision,
+                close_target.runtime_generation,
+            ),
+        )
+    )
+    assert closed.status is CommandResultStatus.EXECUTED
+
+    opened = router.snapshot()
+    initial = router.dispatch(
+        WorkspaceCommandInvocation(
+            "batch-reopen-dialog",
+            CommandId.DOCUMENT_OPEN,
+            opened.workspace_revision,
+        )
+    )
+    assert initial.status is CommandResultStatus.DIALOG_REQUIRED
+    reopened = router.continue_pending(
+        continuation=initial.continuation,
+        payload=OpenWorkspaceProjectRequest(
+            project_path.resolve(),
+            initial.origin.captured_workspace_revision,
+        ),
+    )
+    assert reopened.status is CommandResultStatus.EXECUTED
+    target = router.snapshot().current_target
+    assert target is not None
+    restored = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    ).observe()
+    assert restored.project is not None
+    assert tuple(asset.id for asset in restored.project.assets) == (
+        "asset-a",
+        "asset-b",
+    )
+    assert restored.project.assets[0].confirmed_stream_ids == (
+        "asset-a-audio",
+    )
+    assert restored.project.assets[0].streams == imported[0].streams
+    assert restored.project.assets[1].streams == imported[1].streams
+
+
+def test_media_import_is_scoped_to_the_target_tab_only(
+    tmp_path: Path,
+) -> None:
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    _create_project(router, tmp_path / "tab-a.movix")
+    tab_a = workspace.observe().tabs[0]
+    _create_project(router, tmp_path / "tab-b.movix")
+    state = workspace.observe()
+    assert len(state.tabs) == 2
+    tab_b = next(tab for tab in state.tabs if tab.tab_id != tab_a.tab_id)
+
+    result = _dispatch_import(
+        router,
+        MediaImportConfirmation((_asset("asset-b"),), "tab-b-import"),
+    )
+
+    assert result.status is CommandResultStatus.EXECUTED
+    project_a = workspace.get_project_session(
+        tab_id=tab_a.tab_id,
+        session_id=tab_a.session_id,
+    ).observe()
+    project_b = workspace.get_project_session(
+        tab_id=tab_b.tab_id,
+        session_id=tab_b.session_id,
+    ).observe()
+    assert project_a.project is not None
+    assert project_b.project is not None
+    assert project_a.project.assets == ()
+    assert project_a.state.project_revision == 0
+    assert not project_a.state.is_dirty
+    assert tuple(
+        asset.id for asset in project_b.project.assets
+    ) == ("asset-b",)
+    assert project_b.state.project_revision == 1

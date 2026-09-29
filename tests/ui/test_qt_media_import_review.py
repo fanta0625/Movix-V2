@@ -12,7 +12,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QTreeWidget
 
 from movix.app import (
     CommandResultStatus,
@@ -1151,3 +1151,453 @@ def test_real_probe_accepts_missing_sample_aspect_ratio() -> None:
         if stream.kind is StreamKind.VIDEO
     )
     assert video.pixel_aspect_ratio == Fraction(1, 1)
+
+
+def _show_dialog_paths(
+    paths: tuple[Path, ...],
+    project=None,
+) -> MediaImportReviewDialog:
+    dialog = MediaImportReviewDialog(
+        paths,
+        project if project is not None else _project(),
+    )
+    dialog.show()
+    return dialog
+
+
+def _confirm_confirmed_only(dialog: MediaImportReviewDialog) -> None:
+    def confirm_summary() -> None:
+        assert dialog._summary_dialog is not None
+        dialog._summary_dialog._confirm_button.click()
+
+    QTimer.singleShot(0, confirm_summary)
+    dialog._commit_confirmed.click()
+
+
+def test_review_commits_multiple_files_as_one_asset_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = tmp_path / "first.mp4"
+    second = tmp_path / "second.mp4"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: make_probe(
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN
+        ),
+    )
+    project = _project()
+    before = create_project_semantic_snapshot(project)
+    dialog = _show_dialog_paths((first, second), project)
+    try:
+        _wait_until(
+            lambda: all(
+                item.status.value != "checking" for item in dialog._items
+            )
+        )
+        assert [item.status.value for item in dialog._items] == [
+            "success",
+            "success",
+        ]
+        # Every item is ready: the full-batch commit is the only enabled path.
+        assert dialog._commit.isEnabled()
+        assert not dialog._commit_confirmed.isEnabled()
+        assert create_project_semantic_snapshot(project) == before
+
+        _confirm_review(dialog)
+
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert dialog.confirmation is not None
+        assets = dialog.confirmation.assets
+        assert len(assets) == 2
+        assert len({asset.id for asset in assets}) == 2
+        for asset, path in zip(assets, (first, second)):
+            assert asset.name == path.stem
+            assert asset.confirmed_stream_ids == (
+                "video-stream-0",
+                "audio-stream-2",
+            )
+            assert asset.expected_media_baseline is not None
+        # The review never mutates the live Project; it only returns the batch.
+        assert create_project_semantic_snapshot(project) == before
+    finally:
+        dialog.close()
+
+
+def test_review_partial_failure_requires_explicit_confirmed_only_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    good = tmp_path / "good.mp4"
+    bad = tmp_path / "bad.mp4"
+    good.write_bytes(b"good")
+    bad.write_bytes(b"bad")
+
+    def probe(path, **kwargs):
+        if Path(path).name == "bad.mp4":
+            raise MediaError("media_open_failed", "raw backend detail")
+        return make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+
+    monkeypatch.setattr(review_module, "probe_local_media", probe)
+    project = _project()
+    before = create_project_semantic_snapshot(project)
+    dialog = _show_dialog_paths((good, bad), project)
+    try:
+        _wait_until(
+            lambda: all(
+                item.status.value != "checking" for item in dialog._items
+            )
+        )
+        statuses = {
+            item.path.name: item.status.value for item in dialog._items
+        }
+        assert statuses == {"good.mp4": "success", "bad.mp4": "failed"}
+        # A mixed batch never partial-commits without an explicit choice.
+        assert not dialog._commit.isEnabled()
+        assert dialog._commit_confirmed.isEnabled()
+
+        captured: dict[str, object] = {}
+
+        def confirm_summary() -> None:
+            assert dialog._summary_dialog is not None
+            captured["label"] = dialog._summary_dialog._confirm_button.text()
+            table = dialog._summary_dialog.findChild(
+                QTreeWidget,
+                "movix-media-import-commit-summary-table",
+            )
+            assert table is not None
+            captured["rows"] = [
+                (
+                    table.topLevelItem(index).text(0),
+                    table.topLevelItem(index).text(1),
+                )
+                for index in range(table.topLevelItemCount())
+            ]
+            dialog._summary_dialog._confirm_button.click()
+
+        QTimer.singleShot(0, confirm_summary)
+        dialog._commit_confirmed.click()
+
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert captured["label"] == "Import Confirmed Only"
+        assert captured["rows"] == [
+            ("good.mp4", "Add new Asset"),
+            (
+                "bad.mp4",
+                "Skipped: The media container could not be opened; "
+                "verify the file and retry",
+            ),
+        ]
+        assert dialog.confirmation is not None
+        assert [asset.name for asset in dialog.confirmation.assets] == [
+            "good"
+        ]
+        # The failed file leaves no Asset, no half batch; the source is intact.
+        assert create_project_semantic_snapshot(project) == before
+    finally:
+        dialog.close()
+
+
+def test_review_confirmed_only_back_leaves_zero_side_effects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    good = tmp_path / "good.mp4"
+    bad = tmp_path / "bad.mp4"
+    good.write_bytes(b"good")
+    bad.write_bytes(b"bad")
+
+    def probe(path, **kwargs):
+        if Path(path).name == "bad.mp4":
+            raise MediaError("media_open_failed", "boom")
+        return make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+
+    monkeypatch.setattr(review_module, "probe_local_media", probe)
+    project = _project()
+    before = create_project_semantic_snapshot(project)
+    dialog = _show_dialog_paths((good, bad), project)
+    try:
+        _wait_until(
+            lambda: all(
+                item.status.value != "checking" for item in dialog._items
+            )
+        )
+
+        def go_back() -> None:
+            assert dialog._summary_dialog is not None
+            dialog._summary_dialog._back_button.click()
+
+        QTimer.singleShot(0, go_back)
+        dialog._commit_confirmed.click()
+
+        assert dialog.isVisible()
+        assert dialog.confirmation is None
+        assert dialog.reused_asset_ids == ()
+        assert dialog._commit_confirmed.isEnabled()
+        assert create_project_semantic_snapshot(project) == before
+    finally:
+        dialog.close()
+
+
+def test_review_unconfirmed_item_is_reported_as_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    good = tmp_path / "good.mp4"
+    unconfirmed = tmp_path / "unconfirmed.mp4"
+    good.write_bytes(b"good")
+    unconfirmed.write_bytes(b"unconfirmed")
+
+    base = make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+    multistream = replace(
+        base,
+        streams=(
+            base.streams[0],
+            base.streams[1],
+            replace(
+                base.streams[0], container_stream_index=3, format_stream_id=13
+            ),
+            replace(
+                base.streams[1], container_stream_index=4, format_stream_id=14
+            ),
+        ),
+        ignored_streams=(),
+    )
+
+    def probe(path, **kwargs):
+        if Path(path).name == "unconfirmed.mp4":
+            return multistream
+        return base
+
+    monkeypatch.setattr(review_module, "probe_local_media", probe)
+    dialog = _show_dialog_paths((good, unconfirmed))
+    try:
+        _wait_until(
+            lambda: all(
+                item.status.value != "checking" for item in dialog._items
+            )
+        )
+        assert dialog._items[1].status.value == "success"
+        assert dialog._items[1].selected_stream_ids == set()
+        assert not dialog._commit.isEnabled()
+        assert dialog._commit_confirmed.isEnabled()
+
+        captured: dict[str, object] = {}
+
+        def confirm_summary() -> None:
+            assert dialog._summary_dialog is not None
+            table = dialog._summary_dialog.findChild(
+                QTreeWidget,
+                "movix-media-import-commit-summary-table",
+            )
+            assert table is not None
+            captured["rows"] = [
+                (
+                    table.topLevelItem(index).text(0),
+                    table.topLevelItem(index).text(1),
+                )
+                for index in range(table.topLevelItemCount())
+            ]
+            dialog._summary_dialog._confirm_button.click()
+
+        QTimer.singleShot(0, confirm_summary)
+        dialog._commit_confirmed.click()
+
+        assert captured["rows"] == [
+            ("good.mp4", "Add new Asset"),
+            ("unconfirmed.mp4", "Skipped: No Stream confirmed"),
+        ]
+        assert dialog.confirmation is not None
+        assert [asset.name for asset in dialog.confirmation.assets] == [
+            "good"
+        ]
+    finally:
+        dialog.close()
+
+
+def test_review_explicit_no_audio_persists_only_confirmed_streams(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "av.mp4"
+    path.write_bytes(b"av")
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: make_probe(
+            cadence_probe_mode=CadenceProbeMode.FULL_SCAN
+        ),
+    )
+    dialog = _show_dialog(path)
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        assert dialog._items[0].selected_stream_ids == {
+            "video-stream-0",
+            "audio-stream-2",
+        }
+        root = dialog._tree.topLevelItem(0)
+        assert root is not None
+        root.child(1).setCheckState(3, Qt.CheckState.Unchecked)
+        _app().processEvents()
+        assert dialog._items[0].selected_stream_ids == {"video-stream-0"}
+
+        _confirm_review(dialog)
+
+        assert dialog.confirmation is not None
+        assert dialog.confirmation.assets[0].confirmed_stream_ids == (
+            "video-stream-0",
+        )
+    finally:
+        dialog.close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    (("video-only", "video-stream-0"), ("audio-only", "audio-stream-2")),
+)
+def test_review_recommends_only_the_present_stream_kind(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    expected: str,
+) -> None:
+    path = tmp_path / f"{kind}.mp4"
+    path.write_bytes(b"single")
+    base = make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+    if kind == "video-only":
+        probe = replace(base, streams=(base.streams[0],), ignored_streams=())
+    else:
+        audio = replace(base.streams[1], presentation_offset=Time.zero())
+        probe = replace(base, streams=(audio,), ignored_streams=())
+    monkeypatch.setattr(
+        review_module,
+        "probe_local_media",
+        lambda *args, **kwargs: probe,
+    )
+    dialog = _show_dialog(path)
+    try:
+        _wait_until(lambda: dialog._items[0].status.value != "checking")
+        assert dialog._items[0].selected_stream_ids == {expected}
+        assert dialog._commit.isEnabled()
+
+        _confirm_review(dialog)
+
+        assert dialog.confirmation is not None
+        assert dialog.confirmation.assets[0].confirmed_stream_ids == (
+            expected,
+        )
+    finally:
+        dialog.close()
+
+
+def test_partial_import_keeps_skipped_files_out_of_project_and_panel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from movix.media import AssetObservedMedia
+    from movix.ui.qt import WorkspaceWindow
+    import movix.media.observation_owner as observation_owner
+    from tests.preflight.expected_media_support import expected_media_baseline
+
+    good = tmp_path / "good.mp4"
+    bad = tmp_path / "bad.mp4"
+    good.write_bytes(b"good")
+    bad.write_bytes(b"bad")
+
+    def probe(path, **kwargs):
+        if Path(path).name == "bad.mp4":
+            raise MediaError("media_open_failed", "boom")
+        return make_probe(cadence_probe_mode=CadenceProbeMode.FULL_SCAN)
+
+    monkeypatch.setattr(review_module, "probe_local_media", probe)
+
+    baseline = expected_media_baseline()
+
+    def observe(asset_id, _target, *, location, **_kwargs):
+        return AssetObservedMedia(asset_id, location, baseline)
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe)
+
+    class _AutoPartialConfirmDialog(MediaImportReviewDialog):
+        def exec(self):
+            def drive() -> None:
+                if any(
+                    item.status.value == "checking" for item in self._items
+                ):
+                    QTimer.singleShot(20, drive)
+                    return
+
+                def confirm_summary() -> None:
+                    assert self._summary_dialog is not None
+                    self._summary_dialog._confirm_button.click()
+
+                QTimer.singleShot(0, confirm_summary)
+                if self._commit.isEnabled():
+                    self._commit.click()
+                else:
+                    self._commit_confirmed.click()
+
+            QTimer.singleShot(0, drive)
+            return super().exec()
+
+    monkeypatch.setattr(
+        product_shell,
+        "MediaImportReviewDialog",
+        _AutoPartialConfirmDialog,
+    )
+    monkeypatch.setattr(
+        product_shell.QFileDialog,
+        "getOpenFileNames",
+        staticmethod(lambda *args, **kwargs: ([str(good), str(bad)], "")),
+    )
+
+    window = WorkspaceWindow()
+    window.resize(1_440, 900)
+    window.workspace.new_project(
+        NewWorkspaceProjectRequest(
+            "Partial Import Project",
+            "Program",
+            "Timeline",
+            (tmp_path / "partial.movix").resolve(),
+            False,
+            ProgramSettings(
+                FrameRate(30, 1),
+                ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+            ),
+            window.workspace.observe().workspace_revision,
+        )
+    )
+    window._sync_from_workspace()
+    _app().processEvents()
+    try:
+        result = window._import_media()
+
+        assert result is not None
+        assert result.status is CommandResultStatus.EXECUTED
+        target = window.workspace.observe().tabs[0]
+        project = window.workspace.get_project_session(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+        ).observe().project
+        assert project is not None
+        assert tuple(asset.name for asset in project.assets) == ("good",)
+
+        page = window._tabs.currentWidget()
+        panel = page.findChild(QWidget, "movix-media-panel")
+        assert panel is not None
+        expected_ids = tuple(asset.id for asset in project.assets)
+        _wait_until(
+            lambda: tuple(
+                projection.asset_id for projection in panel.projections
+            )
+            == expected_ids
+        )
+        assert len(panel.projections) == 1
+        assert panel.projections[0].asset_id == expected_ids[0]
+    finally:
+        _dispose_window(window)

@@ -91,6 +91,7 @@ class _CommitSummaryEntry:
     file_name: str
     action: str
     streams: str
+    skipped: bool = False
 
 
 class _MediaImportCommitSummaryDialog(QDialog):
@@ -103,6 +104,7 @@ class _MediaImportCommitSummaryDialog(QDialog):
         new_asset_count: int,
         reused_asset_count: int,
         excluded_count: int,
+        confirmed_only: bool = False,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -155,7 +157,12 @@ class _MediaImportCommitSummaryDialog(QDialog):
         back.clicked.connect(self.reject)
         self._back_button = back
         buttons.addWidget(back)
-        confirm = QPushButton(self.tr("Confirm Import"), self)
+        confirm = QPushButton(
+            self.tr("Import Confirmed Only")
+            if confirmed_only
+            else self.tr("Confirm Import"),
+            self,
+        )
         confirm.setObjectName("movix-media-import-summary-confirm")
         confirm.setDefault(True)
         confirm.clicked.connect(self.accept)
@@ -259,13 +266,22 @@ class MediaImportReviewDialog(QDialog):
         self._remove = QPushButton(self.tr("Remove"), self)
         self._remove.clicked.connect(self._remove_selected)
         buttons.addWidget(self._remove)
+        self._commit_confirmed = QPushButton(
+            self.tr("Import Confirmed Only…"),
+            self,
+        )
+        self._commit_confirmed.setObjectName(
+            "movix-media-import-confirmed-only"
+        )
+        self._commit_confirmed.clicked.connect(self._commit_confirmed_only)
+        buttons.addWidget(self._commit_confirmed)
         buttons.addStretch(1)
         self._cancel = QPushButton(self.tr("Cancel"), self)
         self._cancel.clicked.connect(self.reject)
         buttons.addWidget(self._cancel)
         self._commit = QPushButton(self.tr("Import"), self)
         self._commit.setDefault(True)
-        self._commit.clicked.connect(self._commit_review)
+        self._commit.clicked.connect(self._commit_full)
         buttons.addWidget(self._commit)
         layout.addLayout(buttons)
         self._rebuild_tree()
@@ -555,13 +571,50 @@ class MediaImportReviewDialog(QDialog):
                 indexes.add(value)
         return indexes
 
-    def _commit_review(self) -> None:
-        if not self._can_commit():
+    def _commit_full(self) -> None:
+        self._commit_review(confirmed_only=False)
+
+    def _commit_confirmed_only(self) -> None:
+        self._commit_review(confirmed_only=True)
+
+    def _commit_review(self, *, confirmed_only: bool) -> None:
+        """Commit the effective set as one Project transaction.
+
+        The effective set is always exactly the currently ready items; every
+        other reviewed file is reported as skipped with its reason and never
+        enters the Project. ``confirmed_only`` is the explicit user choice to
+        exclude all not-ready items instead of forcing a per-item removal.
+        """
+
+        if self._probes_pending():
             return
+        if confirmed_only:
+            targets = tuple(
+                item for item in self._items if self._item_is_ready(item)
+            )
+            if not targets or len(targets) == len(self._items):
+                return
+        else:
+            if not self._can_commit():
+                return
+            targets = tuple(self._items)
+        target_ids = {id(item) for item in targets}
         assets: list[Asset] = []
         reused_asset_ids: list[str] = []
         entries: list[_CommitSummaryEntry] = []
         for item in self._items:
+            if id(item) not in target_ids:
+                entries.append(
+                    _CommitSummaryEntry(
+                        item.path.name,
+                        self.tr("Skipped: {reason}").format(
+                            reason=self._skip_reason(item),
+                        ),
+                        "",
+                        skipped=True,
+                    )
+                )
+                continue
             if item.probe is None or item.baseline is None:
                 return
             if item.existing_asset_id is not None and not item.explicit_new_asset:
@@ -606,14 +659,18 @@ class MediaImportReviewDialog(QDialog):
                     ),
                 )
             )
-        if not self._review_paths_are_fresh():
+        if not self._review_paths_are_fresh(targets):
             return
 
+        skipped_count = len(self._items) - len(targets)
         summary = _MediaImportCommitSummaryDialog(
             entries,
             new_asset_count=len(assets),
             reused_asset_count=len(reused_asset_ids),
-            excluded_count=self._excluded_count,
+            excluded_count=self._excluded_count + skipped_count,
+            confirmed_only=bool(
+                confirmed_only or skipped_count or self._excluded_count
+            ),
             parent=self,
         )
         self._summary_dialog = summary
@@ -624,7 +681,7 @@ class MediaImportReviewDialog(QDialog):
             summary.deleteLater()
         if not confirmed:
             return
-        if not self._review_paths_are_fresh():
+        if not self._review_paths_are_fresh(targets):
             return
 
         self._reused_asset_ids = tuple(reused_asset_ids)
@@ -637,12 +694,34 @@ class MediaImportReviewDialog(QDialog):
             else None
         )
         self._finish_executor()
-        self._observe_confirmed_review(self._items)
+        self._observe_confirmed_review(targets)
         super().accept()
 
-    def _review_paths_are_fresh(self) -> bool:
+    def _skip_reason(self, item: _ReviewItem) -> str:
+        """Return the user-facing reason for excluding one reviewed file."""
+
+        if item.status is _ReviewStatus.CHECKING:
+            return self.tr("Still checking")
+        if item.status is _ReviewStatus.CANCELLED:
+            return self.tr("Cancelled")
+        if item.status is _ReviewStatus.STALE:
+            return (
+                self._error_text(item.error)
+                if item.error is not None
+                else self.tr("The file changed after review")
+            )
+        if item.error is not None:
+            return self._error_text(item.error)
+        if not item.selected_stream_ids:
+            return self.tr("No Stream confirmed")
+        return self.tr("Not confirmed")
+
+    def _review_paths_are_fresh(
+        self,
+        items: Sequence[_ReviewItem] | None = None,
+    ) -> bool:
         stale = False
-        for item in self._items:
+        for item in self._items if items is None else items:
             if item.baseline is None or _baseline_matches_path(
                 item.baseline,
                 item.path,
@@ -844,6 +923,12 @@ class MediaImportReviewDialog(QDialog):
         )
         self._remove.setEnabled(not pending and bool(self._tree.selectedItems()))
         self._commit.setEnabled(not pending and self._can_commit())
+        ready_count = sum(
+            1 for item in self._items if self._item_is_ready(item)
+        )
+        self._commit_confirmed.setEnabled(
+            not pending and 0 < ready_count < len(self._items)
+        )
         if pending:
             self._summary.setText(self.tr("Checking selected media…"))
         else:
@@ -898,6 +983,13 @@ class MediaImportReviewDialog(QDialog):
                 duration=duration,
                 error=self._error_text(item.error),
             )
+        if (
+            item.status is _ReviewStatus.SUCCESS
+            and not (item.selected_stream_ids or set())
+        ):
+            return self.tr(
+                "Duration {duration}; no Stream confirmed yet"
+            ).format(duration=duration)
         return self.tr("Duration {duration}").format(duration=duration)
 
     def _error_text(self, error: _ReviewError) -> str:
