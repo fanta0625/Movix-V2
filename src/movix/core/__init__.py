@@ -35,6 +35,7 @@ from ._media_target import (
     MediaPathFlavor,
     SemanticMediaTarget,
 )
+from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
 from ._project_codec import PROJECT_JSON_V05_SCHEMA as PROJECT_JSON_SCHEMA
@@ -90,6 +91,8 @@ __all__ = [
     "ExpectedMediaBaseline",
     "FrameRate",
     "JSONValue",
+    "LocalFileObservation",
+    "LocalFileType",
     "LocalSemanticMediaTarget",
     "MarkerColor",
     "MediaElement",

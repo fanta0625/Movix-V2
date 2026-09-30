@@ -2160,8 +2160,8 @@ EXPORT_JOB = "export_job"
 
 ```text
 ExportStartCommandPayload(
-    target: Path,
-    replace_existing: bool,
+    observation: LocalFileObservation | None,
+    unobservable_path: Path | None,
 )
 
 RenameTrackCommandPayload(
@@ -2228,7 +2228,7 @@ WorkspaceCommandResult(
 )
 ```
 
-桥接validation固定为：path必须absolute且规范化；Export target必须`.mp4`，bool拒绝`0/1`；dialog/effect的`origin.command_id`必须属于其kind允许的registry行。四个target dialog不带`lifecycle_result`；`WORKSPACE_LIFECYCLE`必须带同origin、status为PENDING的已接受lifecycle result且不带`suggested_path`。`CommandShellEffect.effect_id`必须是Router为该exact `origin.invocation_id + command_id + purpose`新生成且不复用的identity；panel effect只带`target_visible`并要求exact target origin，Open Output只带exact origin与absolute `output_path`，theme/About/Close Application是global且不带二者，Close Application只可在fresh Workspace `CLOSED`后产生。`CommandOwnerError.owner`闭集为`workspace/project_session/project_format/project_storage/editing/preview/export/shell_effect`，`code`非空且是owner typed code的原值，Qt不得解析`message`；details冻结、key唯一且顺序稳定。特别地，当`owner == "editing"`且包含事务失败原因时，`details`承载不可变的`("cause_code", cause)`（如`"entity_in_use"`、`"entity_not_found"`），供调用方（如UI状态栏或反馈）准确判断领域失败原因，不得解析英文`message`。
+桥接validation固定为：path必须absolute且规范化；Export target必须`.mp4`，bool拒绝`0/1`；特别地，`ExportStartCommandPayload`成功捕获分支的`observation.canonical_path`必须通过完整`resolve`一致的canonical校验，而无法观察分支的`unobservable_path`只做无I/O的absolute/normalized shape校验，不得在`observe_local_file`已因`resolve`/`stat`失败后再次执行文件系统解析，并保留准确的用户请求路径；dialog/effect的`origin.command_id`必须属于其kind允许的registry行。四个target dialog不带`lifecycle_result`；`WORKSPACE_LIFECYCLE`必须带同origin、status为PENDING的已接受lifecycle result且不带`suggested_path`。`CommandShellEffect.effect_id`必须是Router为该exact `origin.invocation_id + command_id + purpose`新生成且不复用的identity；panel effect只带`target_visible`并要求exact target origin，Open Output只带exact origin与absolute `output_path`，theme/About/Close Application是global且不带二者，Close Application只可在fresh Workspace `CLOSED`后产生。`CommandOwnerError.owner`闭集为`workspace/project_session/project_format/project_storage/editing/preview/export/shell_effect`，`code`非空且是owner typed code的原值，Qt不得解析`message`；details冻结、key唯一且顺序稳定。特别地，当`owner == "editing"`且包含事务失败原因时，`details`承载不可变的`("cause_code", cause)`（如`"entity_in_use"`、`"entity_not_found"`），供调用方（如UI状态栏或反馈）准确判断领域失败原因，不得解析英文`message`。
 
 `WorkspaceCommandPending`的两个identity槽互斥：`LIFECYCLE_DECISION/LIFECYCLE_CHILD_TERMINAL`必须且只带`operation_id`；`EXPORT_JOB`必须且只带`job_id`。identity必须与同一result的lifecycle result或exact origin Export observation逐值相等。它不拥有进度、terminal或retry truth，只把本次command result关联到已有owner。
 
@@ -2688,7 +2688,7 @@ Qt parser只负责raw text到既有Core public value的无损转换和字段定�
 | `SaveAsCommandPayload` | **替代** | 增加exact origin target并组合reservation；旧单session revision不足 |
 | `CloseProjectCommandPayload` | **替代** | 显式tab origin/decision；不再依赖调用时current重找 |
 | `ExitApplicationCommandPayload` | **替代后删除** | 聚合多tab decisions/tasks只由`ExitWorkspaceRequest/ExitWorkspacePlan`表达，旧单document shape无产品入口 |
-| `ExportStartCommandPayload` | **同名原生迁移** | 只表达origin Export target/replace dialog纯输入；global slot由outer router取得，不形成第二shape |
+| `ExportStartCommandPayload` | **同名原生迁移** | 只表达origin Export target的确认时纯输入；成功捕获时为`LocalFileObservation`，无法观察时为准确`unobservable_path`，两者恰好一个；存在性由observation推导，不允许第二`replace_existing`事实；global slot由outer router取得，不形成第二shape |
 | `RenameTrackCommandPayload` | **原生新增** | 只携Python adapter从current accepted envelope解析出的Track ID与用户文本；只供`EDIT_RENAME_TRACK`，不携Project/revision/transaction |
 | `ReorderTrackCommandPayload` | **原生新增** | 只携同一解析边界得到的Track ID与same-kind target ordinal；只供`EDIT_REORDER_TRACK`，QML不得构造该DTO |
 | `CommandDialogCancelledPayload` | **同名原生迁移** | 准确增加`dialog_id`；只允许被同kind、同origin continuation消费，旧单kind constructor删除 |

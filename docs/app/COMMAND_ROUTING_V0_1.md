@@ -8,6 +8,8 @@
 
 > **REPAIR-WORKSPACE-PROJECT-FORMAT-UI-PATH-PRIVACY-005E2I = VERIFIED：** Qt Product Shell 仅对 typed `owner="project_format"` 移除 `affected_path` 前缀，其他 owner 的路径上下文保持不变；七个 code 的 UI 安全文案、完整路径和 raw 异常内容回归已通过。完整 Project Format GUI 隐私 smoke与 isolated Debug `reference_error` / `model_invalid` 检查仍为 **DEFERRED**。集成未完成，不得合并或发布。
 
+> **导出目标确认迁移（当前）：** `ExportStartCommandPayload` 已不再携带 `target/replace_existing`。确认时由 `movix.export` factory 捕获 `movix.core.LocalFileObservation`，沿唯一 Workspace Router continuation/runtime 路径进入 immutable request；已有目标 overwrite 在当前所有平台 fail-closed（`export_atomic_publish_unsupported`）。当前字段与行为由 [Workspace Lifecycle / Command Delegation v0.1](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 及 [Export Coordination v0.1](../export/EXPORT_COORDINATION_V0_1.md) 拥有；本文下方旧 `target/replace_existing` 字段、示例和 route 描述只是历史证据，不是当前实施 oracle。
+
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.command_routing.v0.1`。

@@ -86,7 +86,13 @@ from movix.editing._edits import (
     ReplaceProgramSettingsEdit as ReplaceProgramSettingsEdit,
 )
 from movix.compiler import compile_simple_plan
-from movix.core import Time
+from movix.core import LocalFileObservation, LocalFileType, Time
+from movix.export import observe_local_file
+
+
+def _export_payload(path: Path) -> ExportStartCommandPayload:
+    """Build the exact-start payload for one still-missing target."""
+    return ExportStartCommandPayload(observe_local_file(path))
 from movix.app.workspace import (
     WorkspaceLifecycleResult,
     WorkspaceOperationError,
@@ -435,6 +441,7 @@ class _BoundExportRuntime:
         self.active_job_id = None
         self.cancel_available = False
         self.retry_job_id = None
+        self.retry_payload = None
         self.output_path = None
         self.calls: list[object] = []
         self.lease_id = None
@@ -481,7 +488,8 @@ class _BoundExportRuntime:
         self.cancelled = True
         return self.observe_export(), job_id, None
 
-    def retry_export(self):
+    def retry_export(self, payload):
+        self.retry_payload = payload
         self.calls.append(CommandId.EXPORT_RETRY)
         self.retry_job_id = None
         self.active_job_id = f"retry-{self.tab.tab_id}"
@@ -575,7 +583,7 @@ def test_export_runtime_start_uses_exact_continuation_and_one_global_slot(
     target_path = (tmp_path / "a.mp4").resolve()
     started = router.continue_pending(
         continuation=initial.continuation,
-        payload=ExportStartCommandPayload(target_path, False),
+        payload=_export_payload(target_path),
     )
 
     assert started.status is CommandResultStatus.PENDING
@@ -586,7 +594,7 @@ def test_export_runtime_start_uses_exact_continuation_and_one_global_slot(
     assert workspace.observe().export_slot.tab_id == tab_a.tab_id
     assert workspace.observe().export_slot.job_id == f"job-{tab_a.tab_id}"
     assert runtime_a.calls == [
-        (CommandId.EXPORT_START, ExportStartCommandPayload(target_path, False))
+        (CommandId.EXPORT_START, _export_payload(target_path))
     ]
 
     _open_compiled(router, (tmp_path / "export-b.movix").resolve())
@@ -625,7 +633,7 @@ def test_export_preflight_owner_error_releases_uncommitted_global_lease(
 
     failed = router.continue_pending(
         continuation=initial.continuation,
-        payload=ExportStartCommandPayload((tmp_path / "failure.mp4").resolve(), False),
+        payload=_export_payload((tmp_path / "failure.mp4").resolve()),
     )
 
     assert failed.status is CommandResultStatus.OWNER_ERROR
@@ -656,7 +664,7 @@ def test_export_cancel_terminal_retry_and_open_output_keep_exact_job_correlation
     assert initial.continuation is not None
     started = router.continue_pending(
         continuation=initial.continuation,
-        payload=ExportStartCommandPayload((tmp_path / "cycle.mp4").resolve(), False),
+        payload=_export_payload((tmp_path / "cycle.mp4").resolve()),
     )
     assert started.status is CommandResultStatus.PENDING
 
@@ -687,6 +695,7 @@ def test_export_cancel_terminal_retry_and_open_output_keep_exact_job_correlation
     )
     assert retried.status is CommandResultStatus.PENDING
     assert runtime.calls.count(CommandId.EXPORT_RETRY) == 1
+    assert runtime.retry_payload is None
     assert runtime.complete(router)
     output_state = router.snapshot().state_for(CommandId.EXPORT_OPEN_OUTPUT)
     assert output_state.enabled
@@ -731,10 +740,7 @@ def _start_bound_export_task(
     assert initial.continuation is not None
     started = router.continue_pending(
         continuation=initial.continuation,
-        payload=ExportStartCommandPayload(
-            (tmp_path / f"{name}.mp4").resolve(),
-            False,
-        ),
+        payload=_export_payload((tmp_path / f"{name}.mp4").resolve()),
     )
     assert started.status is CommandResultStatus.PENDING
     return tab, runtime
@@ -3589,3 +3595,78 @@ def test_delete_and_split_use_fresh_router_selection_as_one_transaction(
     assert result.project_edit_result.status.value == "committed"
     assert after.state.project_revision == before.state.project_revision + 1
     assert after.editing.history.cursor == before.editing.history.cursor + 1
+
+
+def test_unobservable_payload_keeps_requested_path_without_resolving(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = (tmp_path / "unobservable-payload.mp4").resolve()
+    real_resolve = Path.resolve
+    calls: list[Path] = []
+
+    def failing_resolve(self: Path, *args: object, **kwargs: object):
+        if self == target:
+            calls.append(self)
+            raise PermissionError("denied")
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", failing_resolve)
+
+    payload = ExportStartCommandPayload(unobservable_path=target)
+
+    assert payload.observation is None
+    assert payload.unobservable_path == target
+    assert payload.target == target
+    assert payload.replace_existing is False
+    assert calls == []
+
+
+def test_unobservable_payload_shape_validation_never_resolves(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = (tmp_path / "shape.mp4").resolve()
+
+    def forbidden_resolve(self: Path, *args: object, **kwargs: object):
+        raise AssertionError(
+            "unobservable payload must not call Path.resolve"
+        )
+
+    def forbidden_stat(self: Path, *args: object, **kwargs: object):
+        raise AssertionError(
+            "unobservable payload must not call Path.stat"
+        )
+
+    monkeypatch.setattr(Path, "resolve", forbidden_resolve)
+    monkeypatch.setattr(Path, "stat", forbidden_stat)
+
+    payload = ExportStartCommandPayload(unobservable_path=target)
+    assert payload.target == target
+    assert payload.unobservable_path == target
+
+    with pytest.raises(ValueError):
+        ExportStartCommandPayload(unobservable_path=Path("relative.mp4"))
+    with pytest.raises(ValueError):
+        ExportStartCommandPayload(
+            unobservable_path=(target.parent / ".." / target.name)
+        )
+    with pytest.raises(ValueError):
+        ExportStartCommandPayload(unobservable_path=target.with_suffix(".mov"))
+
+
+def test_observation_payload_still_requires_canonical_path(
+    tmp_path: Path,
+) -> None:
+    target = (tmp_path / "observed.mp4").resolve()
+    observation = observe_local_file(target)
+    payload = ExportStartCommandPayload(observation)
+    assert payload.target == Path(observation.canonical_path)
+
+    non_canonical = LocalFileObservation(
+        str(target.parent / "sub" / ".." / target.name),
+        LocalFileType.MISSING,
+    )
+    assert non_canonical.canonical_path != str(target.resolve())
+    with pytest.raises(ValueError):
+        ExportStartCommandPayload(non_canonical)

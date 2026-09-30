@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from threading import Event, enumerate as enumerate_threads
 from time import monotonic, sleep
 
@@ -9,6 +10,8 @@ from movix.app import TimelineEditCoordinator
 from movix.core import (
     ContainerStreamBinding,
     FrameRate,
+    LocalFileObservation,
+    LocalFileType,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
     Project,
@@ -24,6 +27,7 @@ from movix.core._project_snapshot import (
 from movix.export import (
     ExportBackendError,
     ExportBackendErrorCode,
+    ExportCleanupCode,
     ExportCoordinator,
     ExportCoordinatorError,
     ExportCoordinatorErrorCode,
@@ -35,6 +39,7 @@ from movix.export import (
     LIBX264_REFERENCE_V1,
     PyAVExportBackend,
     STANDARD_H264_SDR_V1,
+    observe_local_file,
 )
 from movix.ui import MoveClipIntent
 from movix.editing import ProjectEditStatus
@@ -54,7 +59,7 @@ def test_fake_backend_start_progress_completed_and_close() -> None:
     started = coordinator.start(
         program=program,
         target_path="complete.mp4",
-        replace_existing=False,
+        target_observation=_observation("complete.mp4", existed=False),
     )
     job_id = backend.wait_until_running()
 
@@ -91,7 +96,7 @@ def test_only_one_active_job_is_allowed() -> None:
     coordinator.start(
         program=program,
         target_path="first.mp4",
-        replace_existing=False,
+        target_observation=_observation("first.mp4", existed=False),
     )
     backend.wait_until_running()
 
@@ -99,7 +104,7 @@ def test_only_one_active_job_is_allowed() -> None:
         coordinator.start(
             program=program,
             target_path="second.mp4",
-            replace_existing=False,
+            target_observation=_observation("second.mp4", existed=False),
         )
 
     assert captured.value.code is ExportCoordinatorErrorCode.JOB_ACTIVE
@@ -117,7 +122,7 @@ def test_has_active_job_tracks_preflight_running_cancelling_and_terminal_states(
     started = coordinator.start(
         program=program,
         target_path="active-lifecycle.mp4",
-        replace_existing=False,
+        target_observation=_observation("active-lifecycle.mp4", existed=False),
     )
     assert started.status is ExportStatus.PREFLIGHT
     assert coordinator.has_active_job
@@ -151,7 +156,7 @@ def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -
     first = coordinator.start(
         program=program,
         target_path="retry.mp4",
-        replace_existing=True,
+        target_observation=_observation("retry.mp4", existed=False),
     )
     first_id = backend.wait_until_running()
     first_plan = backend.requests[0].plan
@@ -164,12 +169,11 @@ def test_cancel_retry_uses_new_identity_and_same_immutable_request_semantics() -
     assert cancelled.error.code == "export_cancelled"
     assert coordinator._backend_phases == {}
 
-    retried = coordinator.retry()
+    retried = coordinator.retry(_observation("retry.mp4", existed=False))
     second_id = backend.wait_until_running()
     assert retried.job_id == second_id
     assert second_id != first_id == first.job_id
     assert backend.requests[1].plan is first_plan
-    assert backend.requests[1].replace_existing
     assert set(coordinator._backend_phases) == {second_id}
     backend.complete(second_id)
     assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
@@ -182,7 +186,7 @@ def test_stale_progress_error_and_finished_events_are_discarded() -> None:
     first = coordinator.start(
         program=program,
         target_path="first.mp4",
-        replace_existing=False,
+        target_observation=_observation("first.mp4", existed=False),
     )
     first_id = backend.wait_until_running()
     backend.complete(first_id)
@@ -193,7 +197,7 @@ def test_stale_progress_error_and_finished_events_are_discarded() -> None:
     second = coordinator.start(
         program=program,
         target_path="second.mp4",
-        replace_existing=False,
+        target_observation=_observation("second.mp4", existed=False),
     )
     second_id = backend.wait_until_running()
     current = coordinator.state
@@ -222,7 +226,7 @@ def test_backend_diagnostics_observer_filters_typed_cancel_and_stale_events() ->
     first = coordinator.start(
         program=program,
         target_path="diagnostic-first.mp4",
-        replace_existing=False,
+        target_observation=_observation("diagnostic-first.mp4", existed=False),
     )
     first_id = backend.wait_until_running()
     typed = ExportBackendError(
@@ -244,7 +248,7 @@ def test_backend_diagnostics_observer_filters_typed_cancel_and_stale_events() ->
     second = coordinator.start(
         program=program,
         target_path="diagnostic-second.mp4",
-        replace_existing=False,
+        target_observation=_observation("diagnostic-second.mp4", existed=False),
     )
     second_id = backend.wait_until_running()
     assert set(coordinator._backend_phases) == {second_id}
@@ -308,7 +312,7 @@ def test_backend_diagnostics_observer_keeps_unknown_exception_transient_and_mark
     current.start(
         program=program,
         target_path="diagnostic-current.mp4",
-        replace_existing=False,
+        target_observation=_observation("diagnostic-current.mp4", existed=False),
     )
     assert current_backend.started.wait(wait_timeout)
     assert current_backend.raised.wait(wait_timeout)
@@ -336,7 +340,7 @@ def test_backend_diagnostics_observer_keeps_unknown_exception_transient_and_mark
     started = late.start(
         program=program,
         target_path="diagnostic-late.mp4",
-        replace_existing=False,
+        target_observation=_observation("diagnostic-late.mp4", existed=False),
     )
     assert late_backend.started.wait(wait_timeout)
     terminal = late.accept_error(
@@ -385,7 +389,7 @@ def test_structured_backend_error_is_retryable_without_project_mutation() -> Non
     state = coordinator.start(
         program=program,
         target_path="offline.mp4",
-        replace_existing=False,
+        target_observation=_observation("offline.mp4", existed=False),
     )
     job_id = backend.wait_until_running()
     backend.fail(
@@ -422,7 +426,7 @@ def test_edit_undo_redo_during_export_do_not_change_started_plan() -> None:
     coordinator.start(
         program=program,
         target_path="snapshot.mp4",
-        replace_existing=False,
+        target_observation=_observation("snapshot.mp4", existed=False),
     )
     job_id = backend.wait_until_running()
     started_plan = backend.requests[0].plan
@@ -461,7 +465,7 @@ def test_long_timeline_keeps_one_segment_one_progress_and_one_worker() -> None:
     coordinator.start(
         program=program,
         target_path="long.mp4",
-        replace_existing=False,
+        target_observation=_observation("long.mp4", existed=False),
     )
     job_id = backend.wait_until_running()
     request = backend.requests[0]
@@ -477,26 +481,22 @@ def test_long_timeline_keeps_one_segment_one_progress_and_one_worker() -> None:
     coordinator.close()
 
 
-def test_explicit_replace_intent_is_preserved_in_backend_request() -> None:
+def test_existing_target_observation_is_fail_closed(tmp_path: Path) -> None:
     coordinator, backend, program = _coordinator()
-    coordinator.start(
+    target = tmp_path / "existing.mp4"
+    target.write_bytes(b"confirmed")
+    state = coordinator.start(
         program=program,
-        target_path="existing.mp4",
-        replace_existing=False,
+        target_path=str(target),
+        target_observation=observe_local_file(target),
     )
-    first_id = backend.wait_until_running()
-    assert not backend.requests[0].replace_existing
-    coordinator.cancel()
-    coordinator.wait_for_terminal(timeout=2)
-
-    coordinator.start(
-        program=program,
-        target_path="existing.mp4",
-        replace_existing=True,
-    )
-    second_id = backend.wait_until_running()
-    assert second_id != first_id
-    assert backend.requests[1].replace_existing
+    assert state.status is ExportStatus.ERROR
+    assert state.error is not None
+    assert state.error.code == "export_atomic_publish_unsupported"
+    assert coordinator.last_request is None
+    assert not coordinator.has_active_job
+    assert not backend.requests
+    assert target.read_bytes() == b"confirmed"
     coordinator.close()
 
 
@@ -511,7 +511,7 @@ def test_rapid_start_cancel_close_releases_worker_thread_and_job_refs() -> None:
         coordinator.start(
             program=program,
             target_path=f"rapid-{index}.mp4",
-            replace_existing=False,
+            target_observation=_observation(f"rapid-{index}.mp4", existed=False),
         )
         backend.wait_until_running()
         coordinator.cancel()
@@ -541,7 +541,7 @@ def test_real_backend_coordinator_exports_and_reopens_verified_mp4(tmp_path) -> 
     coordinator.start(
         program=program,
         target_path=str(target),
-        replace_existing=False,
+        target_observation=_observation(str(target), existed=False),
     )
 
     completed = coordinator.wait_for_terminal(timeout=60)
@@ -591,6 +591,17 @@ class _RecordingPyAVBackend:
 
     def close(self) -> None:
         self._delegate.close()
+
+
+def _observation(
+    path: str,
+    *,
+    existed: bool,
+) -> LocalFileObservation:
+    resolved = Path(path).resolve()
+    if existed:
+        return observe_local_file(resolved)
+    return LocalFileObservation(str(resolved), LocalFileType.MISSING)
 
 
 def _coordinator(
@@ -651,3 +662,120 @@ def _long_project() -> tuple[object, str]:
         source_range=TimeRange(Time.zero(), Time.seconds(800)),
     )
     return project, timeline.id
+
+
+def test_retry_validates_frozen_target_before_worker_submit(
+    tmp_path: Path,
+) -> None:
+    coordinator, backend, program = _coordinator()
+    target = tmp_path / "retry-guard.mp4"
+    first = coordinator.start(
+        program=program,
+        target_path=str(target),
+        target_observation=_observation(str(target), existed=False),
+    )
+    job_id = backend.wait_until_running()
+    backend.fail(
+        job_id,
+        ExportBackendError(
+            ExportBackendErrorCode.MEDIA_OFFLINE,
+            "source offline",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+        ),
+    )
+    assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.ERROR
+    requests_before = len(backend.requests)
+    frozen = coordinator.last_request
+    assert frozen is not None
+
+    target.write_bytes(b"external-existing")
+    existing_state = coordinator.retry(observe_local_file(target))
+    assert existing_state.status is ExportStatus.ERROR
+    assert existing_state.error is not None
+    assert existing_state.error.code == "export_atomic_publish_unsupported"
+    assert len(backend.requests) == requests_before
+    assert coordinator.last_request is frozen
+    assert not coordinator.has_active_job
+    assert target.read_bytes() == b"external-existing"
+
+    confirmed = observe_local_file(target)
+    target.write_bytes(b"changed-after-confirmation-with-different-length")
+    stale_state = coordinator.retry(confirmed)
+    assert stale_state.status is ExportStatus.ERROR
+    assert stale_state.error is not None
+    assert stale_state.error.code == "export_target_stale"
+    assert len(backend.requests) == requests_before
+    assert coordinator.last_request is frozen
+    assert target.read_bytes() == b"changed-after-confirmation-with-different-length"
+
+    target.unlink()
+    missing_state = coordinator.retry(observe_local_file(target))
+    retried_job = backend.wait_until_running()
+    assert missing_state.job_id == retried_job
+    assert retried_job != first.job_id
+    assert len(backend.requests) == requests_before + 1
+    assert coordinator.last_request is not frozen
+    backend.complete(retried_job)
+    assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
+    coordinator.close()
+
+
+def test_unexpected_backend_exception_preserves_typed_cleanup_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
+    program = make_export_program(project, timeline_id)
+    coordinator = ExportCoordinator(
+        backend=PyAVExportBackend(),
+        profile_family=STANDARD_H264_SDR_V1,
+        provider_variant=LIBX264_REFERENCE_V1,
+    )
+    target = (tmp_path / "unexpected.mp4").resolve()
+    observation = LocalFileObservation(str(target), LocalFileType.MISSING)
+
+    def boom(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        raise RuntimeError("synthetic backend crash")
+
+    monkeypatch.setattr(implementation, "_write_output", boom)
+
+    real_unlink = Path.unlink
+
+    def refuse(self: Path, *args: object, **kwargs: object):
+        name = self.name
+        if name.startswith(".unexpected.mp4.movix-") and name.endswith(
+            ".tmp.mp4"
+        ):
+            raise PermissionError("locked")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+    coordinator.start(
+        program=program,
+        target_path=str(target),
+        target_observation=observation,
+    )
+    terminal = coordinator.wait_for_terminal(timeout=60)
+
+    assert terminal.status is ExportStatus.ERROR
+    assert terminal.error is not None
+    assert terminal.error.code == "export_backend_unexpected"
+    assert terminal.error.diagnostics == ()
+    report = terminal.error.publication
+    assert report is not None
+    assert report.target_preserved
+    assert not report.temporary_cleaned
+    assert report.unpublished_output_path is not None
+    failures = report.cleanup_failures
+    assert len(failures) == 1
+    assert failures[0].cleanup_code is (
+        ExportCleanupCode.TEMPORARY_OUTPUT_CLEANUP_FAILED
+    )
+    assert failures[0].path == report.unpublished_output_path
+    assert not target.exists()
+    coordinator.close()

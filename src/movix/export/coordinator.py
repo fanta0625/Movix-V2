@@ -9,7 +9,7 @@ from threading import Event, RLock
 from typing import Protocol
 from uuid import uuid4
 
-from movix.core import Time
+from movix.core import LocalFileObservation, Time
 from movix.program import ProgramEvaluationSuccess, ProgramFullSemantics
 
 from .backend import (
@@ -23,10 +23,12 @@ from .errors import (
     ExportBackendErrorCode,
     ExportPhase,
     ExportPlanError,
+    _UnexpectedBackendFailure,
 )
 from .models import ExportPlan, ExportPresetId
 from .planning import build_export_plan
 from .profiles import EncoderProfileFamily, ProviderVariant
+from .report import ExportPublicationReport
 from .resolving import ExecutionPolicy, resolve_encoding_spec
 
 
@@ -94,6 +96,7 @@ class ExportError:
     details: tuple[tuple[str, str], ...] = ()
     diagnostics: tuple[str, ...] = ()
     retryable: bool = False
+    publication: ExportPublicationReport | None = None
 
     def __post_init__(self) -> None:
         if not self.code or not isinstance(self.code, str):
@@ -271,13 +274,17 @@ class ExportCoordinator:
         *,
         program: ProgramEvaluationSuccess,
         target_path: str,
-        replace_existing: bool,
+        target_observation: LocalFileObservation,
     ) -> ExportState:
         """Submit only an exact admitted Program and frozen delivery target."""
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
         if not isinstance(program.semantics, ProgramFullSemantics):
             raise ValueError("Export requires FULL Program semantics")
+        if not isinstance(target_observation, LocalFileObservation):
+            raise TypeError(
+                "target_observation must be a LocalFileObservation"
+            )
         with self._lock:
             self._ensure_accepting()
             self._ensure_no_active_job()
@@ -302,12 +309,12 @@ class ExportCoordinator:
                     plan=plan,
                     spec=spec,
                     target_path=target_path,
-                    replace_existing=replace_existing,
+                    target_observation=target_observation,
                     execution_policy=self._execution_policy,
                 )
                 _validate_export_target(
                     request.target_path,
-                    replace_existing=request.replace_existing,
+                    observation=request.target_observation,
                 )
             except ExportPlanError as error:
                 self._last_request = None
@@ -333,7 +340,14 @@ class ExportCoordinator:
                 return self._state
             return self._submit(request)
 
-    def retry(self) -> ExportState:
+    def retry(
+        self,
+        target_observation: LocalFileObservation,
+    ) -> ExportState:
+        if not isinstance(target_observation, LocalFileObservation):
+            raise TypeError(
+                "target_observation must be a LocalFileObservation"
+            )
         with self._lock:
             self._ensure_accepting()
             self._ensure_no_active_job()
@@ -345,7 +359,26 @@ class ExportCoordinator:
                     ExportCoordinatorErrorCode.RETRY_UNAVAILABLE,
                     "There is no failed or cancelled export job to retry",
                 )
-            request = replace(self._last_request, job_id=self._job_id_factory())
+            try:
+                _validate_export_target(
+                    self._last_request.target_path,
+                    observation=target_observation,
+                )
+            except ExportBackendError as error:
+                self._receipt = None
+                self._state = ExportState(
+                    self._state.job_id,
+                    ExportStatus.ERROR,
+                    self._state.progress,
+                    self._last_request.target_path,
+                    _from_backend_error(error),
+                )
+                return self._state
+            request = replace(
+                self._last_request,
+                job_id=self._job_id_factory(),
+                target_observation=target_observation,
+            )
             return self._submit(request)
 
     def cancel(self) -> ExportState:
@@ -588,6 +621,13 @@ class ExportCoordinator:
         cancel_event: Event,
         exception: Exception,
     ) -> None:
+        failure = (
+            exception
+            if isinstance(exception, _UnexpectedBackendFailure)
+            else None
+        )
+        publication = None if failure is None else failure.publication
+        original = exception if failure is None else failure.original
         with self._lock:
             current = self._is_current(request.job_id)
             phase = self._backend_phases.get(request.job_id)
@@ -600,6 +640,7 @@ class ExportCoordinator:
                     code=ExportBackendErrorCode.BACKEND_UNEXPECTED,
                     message="The export backend failed unexpectedly",
                     phase=phase,
+                    publication=publication,
                 )
                 self._receipt = None
                 self._state = replace(
@@ -614,14 +655,14 @@ class ExportCoordinator:
             if not cancelled:
                 self._emit_backend_diagnostics(
                     request=request,
-                    exception=exception,
+                    exception=original,
                     phase=phase,
                     late_discarded=False,
                 )
             return
         self._emit_backend_diagnostics(
             request=request,
-            exception=exception,
+            exception=original,
             phase=phase,
             late_discarded=True,
         )
@@ -722,6 +763,13 @@ def _from_plan_error(error: ExportPlanError) -> ExportError:
 
 
 def _from_backend_error(error: ExportBackendError) -> ExportError:
+    publication = error.publication
+    if publication is None and error.path is not None:
+        publication = ExportPublicationReport(
+            target_path=error.path,
+            target_preserved=True,
+            temporary_cleaned=True,
+        )
     return ExportError(
         code=error.code.value,
         message=error.message,
@@ -731,6 +779,7 @@ def _from_backend_error(error: ExportBackendError) -> ExportError:
         details=error.details,
         diagnostics=error.diagnostics,
         retryable=error.code in _RETRYABLE_BACKEND_ERRORS,
+        publication=publication,
     )
 
 

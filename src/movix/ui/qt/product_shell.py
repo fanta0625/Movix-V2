@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -131,8 +132,11 @@ from movix.core import (
     TrackKind,
     VideoStream,
 )
+from movix.export import ExportTargetObservationError, observe_local_file
 from movix.media import MediaObservationScope
 from movix.ui import SplitClipIntent
+
+_RETRY_OVERWRITE_DECLINED = object()
 
 _MARKER_COLOR_ACTIONS: dict[str, MarkerColor] = {
     "color_default": MarkerColor.DEFAULT,
@@ -2989,12 +2993,18 @@ class WorkspaceWindow(QMainWindow):
         if tab is None or state.current_tab_id != runtime.tab_id:
             return None
         target = self._target_for_tab(tab)
+        retry_payload: ExportStartCommandPayload | None = None
+        if command_id is CommandId.EXPORT_RETRY:
+            retry_payload = self._confirm_export_retry_overwrite(runtime)
+            if retry_payload is _RETRY_OVERWRITE_DECLINED:
+                return None
         result = self._command_router.dispatch(
             WorkspaceCommandInvocation(
                 f"export-invocation-{uuid4().hex}",
                 command_id,
                 state.workspace_revision,
                 target=target,
+                payload=retry_payload,
             )
         )
         if (
@@ -3015,20 +3025,31 @@ class WorkspaceWindow(QMainWindow):
                     ),
                 )
             else:
-                replace_existing = path.exists()
-                if replace_existing and not self._confirm_exact_export_overwrite(path):
+                try:
+                    observation = observe_local_file(path)
+                except ExportTargetObservationError:
                     result = self._command_router.continue_pending(
                         continuation=continuation,
-                        payload=CommandDialogCancelledPayload(
-                            request.dialog_id,
-                            request.dialog_kind,
+                        payload=ExportStartCommandPayload(
+                            unobservable_path=path
                         ),
                     )
                 else:
-                    result = self._command_router.continue_pending(
-                        continuation=continuation,
-                        payload=ExportStartCommandPayload(path, replace_existing),
-                    )
+                    if observation.existed and not (
+                        self._confirm_exact_export_overwrite(path)
+                    ):
+                        result = self._command_router.continue_pending(
+                            continuation=continuation,
+                            payload=CommandDialogCancelledPayload(
+                                request.dialog_id,
+                                request.dialog_kind,
+                            ),
+                        )
+                    else:
+                        result = self._command_router.continue_pending(
+                            continuation=continuation,
+                            payload=ExportStartCommandPayload(observation),
+                        )
         self._accept_command_result(result)
         return result
 
@@ -7897,13 +7918,51 @@ class WorkspaceWindow(QMainWindow):
         path = Path(value)
         if path.suffix.lower() != ".mp4":
             path = path.with_suffix(".mp4")
-        return path.resolve()
+        # The picker owns only the user's requested path and its suffix. It
+        # must not resolve/stat the target: reading the local file belongs to
+        # the Export-owned observation boundary, which maps capture failures
+        # to the stable ``export_target_unobservable`` error instead of
+        # letting a raw OSError escape. Lexical normalization only.
+        return Path(os.path.normpath(str(path)))
 
-    def _confirm_exact_export_overwrite(self, path: Path) -> bool:
+    def _confirm_export_retry_overwrite(
+        self,
+        runtime: "_TabRuntime",
+    ) -> ExportStartCommandPayload | None | object:
+        export_runtime = runtime.export_runtime
+        if export_runtime is None:
+            return None
+        target = export_runtime.retry_target()
+        if target is None:
+            return None
+        try:
+            observation = observe_local_file(target)
+        except ExportTargetObservationError:
+            return ExportStartCommandPayload(unobservable_path=target)
+        if not observation.existed:
+            return ExportStartCommandPayload(observation)
+        if not self._confirm_exact_export_overwrite(target, changed=True):
+            return _RETRY_OVERWRITE_DECLINED
+        return ExportStartCommandPayload(observation)
+
+    def _confirm_exact_export_overwrite(
+        self,
+        path: Path,
+        *,
+        changed: bool = False,
+    ) -> bool:
+        title = self.tr("Replace Existing Export")
+        if changed:
+            source = self.tr(
+                "The target changed since the previous confirmation.\n"
+                "Replace this exact file?\n%1"
+            )
+        else:
+            source = self.tr("Replace this exact file?\n%1")
         answer = QMessageBox.question(
             self,
-            "Replace Existing Export",
-            f"Replace this exact file?\n{path}",
+            title,
+            source.replace("%1", str(path)),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

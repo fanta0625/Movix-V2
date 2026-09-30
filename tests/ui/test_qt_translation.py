@@ -108,6 +108,47 @@ def test_non_zh_cn_locales_keep_english_source_text(qt_application: object) -> N
         owner.close()
 
 
+def test_export_overwrite_prompt_uses_runtime_translation_path(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "WorkspaceWindow"
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert fallback._translator is None
+        assert QCoreApplication.translate(context, "Replace Existing Export") == (
+            "Replace Existing Export"
+        )
+        assert QCoreApplication.translate(
+            context, "Replace this exact file?\n%1"
+        ) == "Replace this exact file?\n%1"
+        assert QCoreApplication.translate(
+            context,
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1",
+        ) == (
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1"
+        )
+    finally:
+        fallback.close()
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert owner._translator is not None
+        assert QCoreApplication.translate(
+            context,
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1",
+        ) == (
+            "The target changed since the previous confirmation.\n"
+            "Replace this exact file?\n%1"
+        )
+    finally:
+        owner.close()
+
+
 def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
     qt_application: object,
 ) -> None:
@@ -737,3 +778,43 @@ def test_media_import_review_strings_use_zh_catalogue(
         ) == "\u8fd4\u56de\u590d\u67e5"
     finally:
         owner.close()
+
+
+def test_export_panel_publication_strings_use_zh_catalogue_and_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "ExportPanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            context,
+            "Export completed, but a temporary artifact could not be removed.",
+        ) == "导出已完成，但临时文件未能清理。"
+        assert QCoreApplication.translate(
+            context, "The existing target was left unchanged."
+        ) == "原目标未修改。"
+        assert QCoreApplication.translate(
+            context, "The target may have been modified."
+        ) == "目标可能已被修改。"
+        assert QCoreApplication.translate(
+            context, "The temporary output was removed."
+        ) == "临时输出已清理。"
+        assert QCoreApplication.translate(
+            context, "A temporary artifact remains."
+        ) == "仍有临时文件残留。"
+        assert QCoreApplication.translate(
+            context, "Residual artifact: %1"
+        ) == "残留文件：%1"
+    finally:
+        owner.close()
+
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert fallback._translator is None
+        assert QCoreApplication.translate(
+            context, "A temporary artifact remains."
+        ) == "A temporary artifact remains."
+    finally:
+        fallback.close()

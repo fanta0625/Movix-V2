@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
 from enum import Enum
 from fractions import Fraction
@@ -13,6 +14,7 @@ from movix.core import (
     Asset,
     CoreError,
     EntityId,
+    LocalFileObservation,
     MarkerColor,
     ProgramSettings,
     ProjectFormatError,
@@ -461,6 +463,7 @@ class _ExportCommandRuntime(Protocol):
 
     def retry_export(
         self,
+        payload: ExportStartCommandPayload | None,
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]: ...
 
     def commit_export_launch(self, lease_id: EntityId, job_id: EntityId) -> None: ...
@@ -657,14 +660,52 @@ class WorkspaceCommandStateSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class ExportStartCommandPayload:
-    target: Path
-    replace_existing: bool
+    """Confirmation-time target decision for one Export Start/Retry.
+
+    A successful capture carries the exact frozen ``LocalFileObservation``.
+    When the export factory could not observe the target at all, the payload
+    carries only the exact ``unobservable_path`` so the owner can surface a
+    stable ``export_target_unobservable`` error on the same command path. The
+    two states are mutually exclusive; existence is always derived from the
+    observation and never duplicated as a separate ``replace_existing`` field.
+    """
+
+    observation: LocalFileObservation | None = None
+    unobservable_path: Path | None = None
 
     def __post_init__(self) -> None:
-        _normalized_absolute_path(self.target, "target")
-        if self.target.suffix.lower() != ".mp4":
+        if (self.observation is None) == (self.unobservable_path is None):
+            raise ValueError(
+                "Export Start payload must carry exactly one target decision"
+            )
+        if self.observation is not None:
+            if not isinstance(self.observation, LocalFileObservation):
+                raise TypeError(
+                    "observation must be a LocalFileObservation or None"
+                )
+            target = Path(self.observation.canonical_path)
+            _normalized_absolute_path(target, "target")
+        else:
+            if not isinstance(self.unobservable_path, Path):
+                raise TypeError("unobservable_path must be a Path or None")
+            target = self.unobservable_path
+            # The observation already failed because this exact path could
+            # not be resolved; keep the user-requested absolute path and
+            # validate only its shape, without another filesystem call.
+            _absolute_path_shape(target, "unobservable_path")
+        if target.suffix.lower() != ".mp4":
             raise ValueError("Export target must use the .mp4 suffix")
-        _strict_bool(self.replace_existing, "replace_existing")
+
+    @property
+    def target(self) -> Path:
+        if self.observation is not None:
+            return Path(self.observation.canonical_path)
+        assert self.unobservable_path is not None
+        return self.unobservable_path
+
+    @property
+    def replace_existing(self) -> bool:
+        return self.observation is not None and self.observation.existed
 
 
 @dataclass(frozen=True, slots=True)
@@ -1945,7 +1986,7 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EXPORT_OPEN_PANEL, _C, None, _CAPTURE, _NONE, _NO_RESUME, "shell.export_panel", (_T,), _PRODUCT, "export_panel", "view", "effect"),
     _definition(CommandId.EXPORT_START, _C, None, _LOCAL, _NONE, (ExportStartCommandPayload, CommandDialogCancelledPayload), "export.start", (_T, _SLOT), _PRODUCT, "export_start", "export_start_retry", "dialog_export"),
     _definition(CommandId.EXPORT_CANCEL, _C, None, _LOCAL, _NONE, _NO_RESUME, "export.cancel", (_T,), _PRODUCT, "export_cancel", "export_cancel", "export"),
-    _definition(CommandId.EXPORT_RETRY, _C, None, _LOCAL, _NONE, _NO_RESUME, "export.retry", (_T, _SLOT), _PRODUCT, "export_retry", "export_start_retry", "export"),
+    _definition(CommandId.EXPORT_RETRY, _C, None, _LOCAL, (type(None), ExportStartCommandPayload), _NO_RESUME, "export.retry", (_T, _SLOT), _PRODUCT, "export_retry", "export_start_retry", "export"),
     _definition(CommandId.EXPORT_OPEN_OUTPUT, _C, None, _LOCAL, _NONE, _NO_RESUME, "shell.open_output", (_T,), _PRODUCT, "export_output", "view", "effect"),
     _definition(CommandId.HELP_ABOUT, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.about", (), _PRODUCT, "workspace", "theme_about", "effect"),
     _definition(CommandId.APPLICATION_SHOW_DIAGNOSTICS, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.diagnostics", (), _PRODUCT, "workspace", "theme_about", "effect"),
@@ -4163,7 +4204,7 @@ class WorkspaceCommandRouter:
                 if error is not None:
                     return self._owner_error(origin, error)
                 return self._export_pending_result(origin, job_id)
-            return self._launch_export_retry(origin, runtime)
+            return self._launch_export_retry(origin, runtime, invocation.payload)
         if invocation.command_id in _EFFECT_COMMANDS:
             return self._effect_required(origin, a, b, b_projection)
         raise AssertionError(
@@ -4652,8 +4693,9 @@ class WorkspaceCommandRouter:
         self,
         origin: WorkspaceCommandOrigin,
         runtime: _ExportCommandRuntime,
+        payload: ExportStartCommandPayload | None,
     ) -> WorkspaceCommandResult:
-        return self._launch_export(origin, runtime, payload=None)
+        return self._launch_export(origin, runtime, payload=payload, is_retry=True)
 
     def _launch_export(
         self,
@@ -4661,6 +4703,7 @@ class WorkspaceCommandRouter:
         runtime: _ExportCommandRuntime,
         *,
         payload: ExportStartCommandPayload | None,
+        is_retry: bool = False,
     ) -> WorkspaceCommandResult:
         target = origin.target
         if target is None:
@@ -4690,8 +4733,8 @@ class WorkspaceCommandRouter:
             raise
         try:
             observation, job_id, error = (
-                runtime.retry_export()
-                if payload is None
+                runtime.retry_export(payload)
+                if is_retry
                 else runtime.start_export(payload)
             )
         except BaseException:
@@ -5064,6 +5107,22 @@ def _details(value: tuple[tuple[str, str], ...]) -> None:
 
 def _normalized_absolute_path(value: object, name: str) -> None:
     if not isinstance(value, Path) or not value.is_absolute() or value != value.resolve():
+        raise ValueError(f"{name} must be a normalized absolute Path")
+
+
+def _absolute_path_shape(value: object, name: str) -> None:
+    """Validate an absolute path shape without touching the filesystem.
+
+    Used only for an Export target that could not be observed: the payload
+    must preserve the exact user-requested absolute path, so it must not call
+    ``Path.resolve()`` (and repeat the original failure) after resolution
+    already failed. This is deliberately separate from
+    ``_normalized_absolute_path`` and does not relax any other command's
+    canonical path validation.
+    """
+    if not isinstance(value, Path) or not value.is_absolute():
+        raise ValueError(f"{name} must be an absolute Path")
+    if str(value) != os.path.normpath(str(value)):
         raise ValueError(f"{name} must be a normalized absolute Path")
 
 

@@ -1995,4 +1995,13 @@ No visible video; canonical silence</source>
     <message><source>Record In {0}  Out {1}  Duration {2}</source><translation>记录入点 {0}  出点 {1}  时长 {2}</translation></message>
     <message><source>Record In {0}  Out {1}</source><translation>记录入点 {0}  出点 {1}</translation></message>
  </context>
+ <context>
+    <name>ExportPanel</name>
+    <message><source>Export completed, but a temporary artifact could not be removed.</source><translation>导出已完成，但临时文件未能清理。</translation></message>
+    <message><source>The existing target was left unchanged.</source><translation>原目标未修改。</translation></message>
+    <message><source>The target may have been modified.</source><translation>目标可能已被修改。</translation></message>
+    <message><source>The temporary output was removed.</source><translation>临时输出已清理。</translation></message>
+    <message><source>A temporary artifact remains.</source><translation>仍有临时文件残留。</translation></message>
+    <message><source>Residual artifact: %1</source><translation>残留文件：%1</translation></message>
+ </context>
 </TS>

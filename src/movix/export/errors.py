@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Mapping
 
+from .report import ExportPublicationReport
+
 
 class ExportPlanErrorCode(str, Enum):
     INVALID_PROJECT = "export_invalid_project"
@@ -53,6 +55,7 @@ class ExportBackendErrorCode(str, Enum):
     OUTPUT_VALIDATION_FAILED = "export_output_validation_failed"
     TARGET_EXISTS = "export_target_exists"
     TARGET_INVALID = "export_target_invalid"
+    TARGET_STALE = "export_target_stale"
     DISK_FULL = "export_disk_full"
     PERMISSION_DENIED = "export_permission_denied"
     ATOMIC_PUBLISH_UNSUPPORTED = "export_atomic_publish_unsupported"
@@ -94,6 +97,25 @@ class ExportPlanError(Exception):
         return self.message
 
 
+class _UnexpectedBackendFailure(Exception):
+    """Private carrier for an unexpected backend exception and cleanup state.
+
+    The backend wraps an ordinary (non ``ExportBackendError``) exception after
+    it has already cleaned up or reported its temporary output, so the
+    coordinator can attach the typed publication report to the
+    ``export_backend_unexpected`` error without losing the original cause.
+    """
+
+    def __init__(
+        self,
+        publication: ExportPublicationReport,
+        original: BaseException,
+    ) -> None:
+        super().__init__(str(original))
+        self.publication = publication
+        self.original = original
+
+
 @dataclass(frozen=True, slots=True)
 class ExportBackendError(Exception):
     code: ExportBackendErrorCode
@@ -103,6 +125,7 @@ class ExportBackendError(Exception):
     entity_id: str | None = None
     details: ExportBackendErrorDetails = ()
     diagnostics: tuple[str, ...] = ()
+    publication: ExportPublicationReport | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.code, ExportBackendErrorCode):
@@ -111,6 +134,14 @@ class ExportBackendError(Exception):
             raise TypeError("ExportBackendError phase must be an ExportPhase")
         if not isinstance(self.message, str):
             raise TypeError("ExportBackendError message must be a string")
+        if self.publication is not None and not isinstance(
+            self.publication,
+            ExportPublicationReport,
+        ):
+            raise TypeError(
+                "ExportBackendError publication must be an "
+                "ExportPublicationReport or None"
+            )
         pairs = tuple(tuple(pair) for pair in self.details)
         if any(
             len(pair) != 2
@@ -161,6 +192,7 @@ def _export_backend_error(
     entity_id: str | None = None,
     details: Mapping[str, object] | None = None,
     diagnostics: tuple[str, ...] = (),
+    publication: ExportPublicationReport | None = None,
 ) -> ExportBackendError:
     return ExportBackendError(
         code=code,
@@ -175,6 +207,7 @@ def _export_backend_error(
             )
         ),
         diagnostics=diagnostics,
+        publication=publication,
     )
 
 

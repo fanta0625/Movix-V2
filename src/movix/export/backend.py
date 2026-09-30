@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from movix.core import LocalFileObservation
+
 from .errors import (
     ExportBackendErrorCode,
     ExportPhase,
@@ -12,10 +14,15 @@ from .errors import (
 from .models import ExportPlan, SourceMediaRevision
 from .models import SourceRevisionRequest
 from .profiles import SourceColorPolicy
+from .report import ExportPublicationReport
 from .resolving import (
     CapabilityReport,
     ExecutionPolicy,
     ResolvedEncodingSpec,
+)
+from .target_observation import (
+    LocalFilePublicationIssue,
+    local_file_publication_issue,
 )
 from .validation import SourceColorAssumption
 
@@ -26,7 +33,7 @@ class ExportBackendRequest:
     plan: ExportPlan
     spec: ResolvedEncodingSpec
     target_path: str
-    replace_existing: bool
+    target_observation: LocalFileObservation
     execution_policy: ExecutionPolicy = ExecutionPolicy()
 
     def __post_init__(self) -> None:
@@ -38,8 +45,18 @@ class ExportBackendRequest:
             raise TypeError("ExportBackendRequest spec must be a ResolvedEncodingSpec")
         if not isinstance(self.target_path, str) or not self.target_path:
             raise ValueError("ExportBackendRequest target_path must be non-empty")
-        if not isinstance(self.replace_existing, bool):
-            raise TypeError("ExportBackendRequest replace_existing must be bool")
+        if not isinstance(self.target_observation, LocalFileObservation):
+            raise TypeError(
+                "ExportBackendRequest target_observation must be a "
+                "LocalFileObservation"
+            )
+        if self.target_observation.canonical_path != str(
+            Path(self.target_path).resolve()
+        ):
+            raise ValueError(
+                "ExportBackendRequest target_observation must describe "
+                "target_path"
+            )
         if not isinstance(self.execution_policy, ExecutionPolicy):
             raise TypeError(
                 "ExportBackendRequest execution_policy must be an ExecutionPolicy"
@@ -49,7 +66,7 @@ class ExportBackendRequest:
 def _validate_export_target(
     target_path: str,
     *,
-    replace_existing: bool,
+    observation: LocalFileObservation,
 ) -> Path:
     """Validate one frozen target without creating or replacing filesystem data."""
     target = Path(target_path).resolve()
@@ -60,19 +77,40 @@ def _validate_export_target(
             ExportPhase.PREFLIGHT,
             path=str(target),
         )
-    if target.exists() and not target.is_file():
+    if observation.canonical_path != str(target):
         raise _export_backend_error(
-            ExportBackendErrorCode.TARGET_INVALID,
-            "Export target exists but is not a regular file",
+            ExportBackendErrorCode.TARGET_STALE,
+            "Export target observation does not describe the frozen target",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+            details={"reason": "observation_path_mismatch"},
+        )
+    issue = local_file_publication_issue(observation)
+    if issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
+        if not observation.is_regular_file:
+            raise _export_backend_error(
+                ExportBackendErrorCode.TARGET_INVALID,
+                "Export target exists but is not a regular file",
+                ExportPhase.PREFLIGHT,
+                path=str(target),
+            )
+        raise _export_backend_error(
+            ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
+            "This platform cannot conditionally replace an existing "
+            "Export target",
             ExportPhase.PREFLIGHT,
             path=str(target),
         )
-    if target.exists() and not replace_existing:
+    if issue is not None:
         raise _export_backend_error(
-            ExportBackendErrorCode.TARGET_EXISTS,
-            "Export target already exists and replace was not authorized",
+            ExportBackendErrorCode.TARGET_STALE,
+            "Export target changed after the overwrite confirmation",
             ExportPhase.PREFLIGHT,
             path=str(target),
+            details={
+                "reason": issue.value,
+                "confirmed_existed": observation.existed,
+            },
         )
     return target
 
@@ -112,6 +150,7 @@ class ExportReceipt:
     elapsed_seconds: float
     peak_buffer_bytes: int
     color_assumptions: tuple[SourceColorAssumption, ...] = ()
+    publication: ExportPublicationReport | None = None
 
     def __post_init__(self) -> None:
         revisions = tuple(self.source_revisions)

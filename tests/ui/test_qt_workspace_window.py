@@ -7874,3 +7874,771 @@ def test_keep_waiting_suppresses_repeat_until_user_requests_same_return(
     assert [tab.is_dirty for tab in workspace.observe().tabs] == [False, True]
     assert window.isVisible()
     _dispose_window(window, app)
+
+
+def _single_ready_export_window(tmp_path, monkeypatch, name: str):
+    app = _app()
+    from movix.core import FrameRate, ProgramCanvas, ProgramSettings
+    from movix.export import FakeExportBackend
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._workspace_export import _WorkspaceExportRuntime
+
+    window = WorkspaceWindow()
+    backends: dict[str, FakeExportBackend] = {}
+
+    def runtime_factory(**kwargs):
+        backend = FakeExportBackend(auto_complete=False)
+        backends[kwargs["tab_id"]] = backend
+        return _WorkspaceExportRuntime(
+            **kwargs,
+            backend=backend,
+            poll_interval_ms=5,
+        )
+
+    window._export_runtime_factory = runtime_factory
+    settings = ProgramSettings(
+        FrameRate(25),
+        ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+    )
+    path = _media_ready_video_compiled_path(
+        tmp_path / f"{name}.movix",
+        project_id=f"project-{name}",
+        sequence_id=f"sequence-{name}",
+        program_settings=settings,
+    )
+    opened = window.open_project(path)
+    assert opened is not None and opened.status.value == "committed"
+    state = window.workspace.observe()
+    tab = state.tabs[0]
+    window.tab_widget.setCurrentWidget(window._tabs_by_id[tab.tab_id].page)
+    runtime = window._tabs_by_id[tab.tab_id]
+    panel = window._open_export_panel()
+    assert panel is not None
+    return app, window, tab, runtime, backends
+
+
+def test_export_confirm_race_rejects_stale_target_from_real_action_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.app import CommandResultStatus
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "race",
+    )
+    target = (tmp_path / "race.mp4").resolve()
+    target.write_bytes(b"object-a")
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+
+    def racing_confirm(path, *, changed: bool = False) -> bool:
+        assert changed is False
+        target.write_bytes(b"object-b-external")
+        return True
+
+    monkeypatch.setattr(
+        window,
+        "_confirm_exact_export_overwrite",
+        racing_confirm,
+    )
+    results = []
+    original_continue = window._command_router.continue_pending
+
+    def capture_continue(*, continuation, payload):
+        result = original_continue(continuation=continuation, payload=payload)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(
+        window._command_router,
+        "continue_pending",
+        capture_continue,
+    )
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        assert backends[tab.tab_id].requests == ()
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert target.read_bytes() == b"object-b-external"
+        assert results
+        assert results[-1].status is CommandResultStatus.OWNER_ERROR
+        assert results[-1].owner_error.code == "export_target_stale"
+        assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_confirmed_existing_target_is_fail_closed_from_real_action_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.app import CommandResultStatus
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "existing",
+    )
+    target = (tmp_path / "existing.mp4").resolve()
+    target.write_bytes(b"object-a")
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    monkeypatch.setattr(
+        window,
+        "_confirm_exact_export_overwrite",
+        lambda path, *, changed=False: True,
+    )
+    results = []
+    original_continue = window._command_router.continue_pending
+
+    def capture_continue(*, continuation, payload):
+        result = original_continue(continuation=continuation, payload=payload)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(
+        window._command_router,
+        "continue_pending",
+        capture_continue,
+    )
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        assert backends[tab.tab_id].requests == ()
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert target.read_bytes() == b"object-a"
+        assert results
+        assert results[-1].status is CommandResultStatus.OWNER_ERROR
+        assert results[-1].owner_error.code == (
+            "export_atomic_publish_unsupported"
+        )
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_declined_overwrite_creates_no_task_or_file_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "declined",
+    )
+    target = (tmp_path / "declined.mp4").resolve()
+    target.write_bytes(b"object-a")
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    monkeypatch.setattr(
+        window,
+        "_confirm_exact_export_overwrite",
+        lambda path, *, changed=False: False,
+    )
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        assert backends[tab.tab_id].requests == ()
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert target.read_bytes() == b"object-a"
+        assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_retry_rejects_stale_authorization_from_real_action_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.export import (
+        ExportBackendError,
+        ExportBackendErrorCode,
+        ExportPhase,
+        ExportStatus,
+        observe_local_file,
+    )
+    from movix.app import ExportStartCommandPayload
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "retry-race",
+    )
+    target = (tmp_path / "retry-race.mp4").resolve()
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    backend = backends[tab.tab_id]
+    export_runtime = runtime.export_runtime
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        job_id = backend.wait_until_running()
+        backend.fail(
+            job_id,
+            ExportBackendError(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "source offline",
+                ExportPhase.PREFLIGHT,
+            ),
+        )
+        _wait_until(
+            lambda: export_runtime.coordinator.state.status
+            is ExportStatus.ERROR
+        )
+        export_runtime.pump()
+        assert runtime.export_panel._retry.isEnabled()
+
+        def racing_retry(tab_runtime):
+            retry_runtime = tab_runtime.export_runtime
+            retry_target = retry_runtime.retry_target()
+            assert retry_target is not None
+            retry_target.write_bytes(b"object-b")
+            observation = observe_local_file(retry_target)
+            retry_target.write_bytes(b"object-c-external")
+            return ExportStartCommandPayload(observation)
+
+        monkeypatch.setattr(
+            window,
+            "_confirm_export_retry_overwrite",
+            racing_retry,
+        )
+        results = []
+        original_dispatch = window._command_router.dispatch
+
+        def capture_dispatch(invocation):
+            result = original_dispatch(invocation)
+            if invocation.command_id.value == "export.retry":
+                results.append(result)
+            return result
+
+        monkeypatch.setattr(window._command_router, "dispatch", capture_dispatch)
+
+        runtime.export_panel._retry.click()
+        app.processEvents()
+        assert len(backend.requests) == 1
+        assert target.read_bytes() == b"object-c-external"
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert results
+        assert results[-1].status.value == "owner_error"
+        assert results[-1].owner_error.code == "export_target_stale"
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_retry_unchanged_existing_target_is_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.export import (
+        ExportBackendError,
+        ExportBackendErrorCode,
+        ExportPhase,
+        ExportStatus,
+    )
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "retry-existing",
+    )
+    target = (tmp_path / "retry-existing.mp4").resolve()
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    backend = backends[tab.tab_id]
+    export_runtime = runtime.export_runtime
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        job_id = backend.wait_until_running()
+        backend.fail(
+            job_id,
+            ExportBackendError(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "source offline",
+                ExportPhase.PREFLIGHT,
+            ),
+        )
+        _wait_until(
+            lambda: export_runtime.coordinator.state.status
+            is ExportStatus.ERROR
+        )
+        export_runtime.pump()
+        assert runtime.export_panel._retry.isEnabled()
+        target.write_bytes(b"object-b")
+        monkeypatch.setattr(
+            window,
+            "_confirm_exact_export_overwrite",
+            lambda path, *, changed=False: True,
+        )
+
+        results = []
+        original_dispatch = window._command_router.dispatch
+
+        def capture_dispatch(invocation):
+            result = original_dispatch(invocation)
+            if invocation.command_id.value == "export.retry":
+                results.append(result)
+            return result
+
+        monkeypatch.setattr(window._command_router, "dispatch", capture_dispatch)
+
+        runtime.export_panel._retry.click()
+        app.processEvents()
+        assert len(backend.requests) == 1
+        assert target.read_bytes() == b"object-b"
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert results
+        assert results[-1].status.value == "owner_error"
+        assert results[-1].owner_error.code == (
+            "export_atomic_publish_unsupported"
+        )
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_start_capture_failure_is_visible_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.ui.qt.product_shell as product_shell
+    from movix.app import CommandResultStatus
+    from movix.export import (
+        ExportTargetObservationError,
+        ExportTargetObservationErrorCode,
+        observe_local_file as real_observe,
+    )
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "capture",
+    )
+    target = (tmp_path / "capture.mp4").resolve()
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    flaky = {"enabled": True}
+
+    def observe(path):
+        if flaky["enabled"]:
+            raise ExportTargetObservationError(
+                code=ExportTargetObservationErrorCode.UNOBSERVABLE,
+                message="The Export target could not be observed",
+                path=str(Path(path).resolve()),
+            )
+        return real_observe(path)
+
+    monkeypatch.setattr(product_shell, "observe_local_file", observe)
+    results = []
+    original_continue = window._command_router.continue_pending
+
+    def capture_continue(*, continuation, payload):
+        result = original_continue(continuation=continuation, payload=payload)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(
+        window._command_router,
+        "continue_pending",
+        capture_continue,
+    )
+    before_tab = next(
+        item
+        for item in window.workspace.observe().tabs
+        if item.tab_id == tab.tab_id
+    )
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        assert results
+        assert results[-1].status is CommandResultStatus.OWNER_ERROR
+        assert results[-1].owner_error.code == "export_target_unobservable"
+        assert results[-1].owner_error.details == (("path", str(target)),)
+        assert backends[tab.tab_id].requests == ()
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert not target.exists()
+        assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+        after_tab = next(
+            item
+            for item in window.workspace.observe().tabs
+            if item.tab_id == tab.tab_id
+        )
+        assert after_tab.is_dirty == before_tab.is_dirty
+        assert after_tab.project_revision == before_tab.project_revision
+
+        flaky["enabled"] = False
+        runtime.export_panel._start.click()
+        app.processEvents()
+        job_id = backends[tab.tab_id].wait_until_running()
+        assert job_id
+        assert window.workspace.observe().export_slot.tab_id == tab.tab_id
+        backends[tab.tab_id].complete(job_id)
+        _wait_until(lambda: window.workspace.observe().export_slot.tab_id is None)
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_retry_capture_failure_is_visible_and_leaves_old_job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.ui.qt.product_shell as product_shell
+    from movix.export import (
+        ExportBackendError,
+        ExportBackendErrorCode,
+        ExportPhase,
+        ExportStatus,
+        ExportTargetObservationError,
+        ExportTargetObservationErrorCode,
+    )
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "retry-capture",
+    )
+    target = (tmp_path / "retry-capture.mp4").resolve()
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    backend = backends[tab.tab_id]
+    export_runtime = runtime.export_runtime
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        job_id = backend.wait_until_running()
+        backend.fail(
+            job_id,
+            ExportBackendError(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "source offline",
+                ExportPhase.PREFLIGHT,
+            ),
+        )
+        _wait_until(
+            lambda: export_runtime.coordinator.state.status
+            is ExportStatus.ERROR
+        )
+        export_runtime.pump()
+        assert runtime.export_panel._retry.isEnabled()
+
+        def observe(path):
+            raise ExportTargetObservationError(
+                code=ExportTargetObservationErrorCode.UNOBSERVABLE,
+                message="The Export target could not be observed",
+                path=str(Path(path).resolve()),
+            )
+
+        monkeypatch.setattr(product_shell, "observe_local_file", observe)
+        results = []
+        original_dispatch = window._command_router.dispatch
+
+        def capture_dispatch(invocation):
+            result = original_dispatch(invocation)
+            if invocation.command_id.value == "export.retry":
+                results.append(result)
+            return result
+
+        monkeypatch.setattr(window._command_router, "dispatch", capture_dispatch)
+
+        runtime.export_panel._retry.click()
+        app.processEvents()
+        assert results
+        assert results[-1].status.value == "owner_error"
+        assert results[-1].owner_error.code == "export_target_unobservable"
+        assert results[-1].owner_error.details == (("path", str(target)),)
+        assert len(backend.requests) == 1
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert export_runtime.coordinator.last_request is not None
+        assert export_runtime.coordinator.last_request.job_id == job_id
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_success_with_cleanup_warning_keeps_open_output_available(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export.fakes as fakes
+    from movix.app import CommandId
+    from movix.export import (
+        ExportArtifact,
+        ExportArtifactKind,
+        ExportCleanupCode,
+        ExportPublicationReport,
+    )
+
+    original_receipt = fakes._receipt
+
+    def warning_receipt(request):
+        target = Path(request.target_path)
+        report = ExportPublicationReport(
+            target_path=str(target),
+            target_preserved=True,
+            temporary_cleaned=False,
+            unpublished_output_path=str(target.parent / ".warning.tmp.mp4"),
+            artifacts=(
+                ExportArtifact(
+                    ExportArtifactKind.TEMPORARY_OUTPUT,
+                    str(target.parent / ".warning.tmp.mp4"),
+                    cleaned=False,
+                    cleanup_code=(
+                        ExportCleanupCode.TEMPORARY_OUTPUT_CLEANUP_FAILED
+                    ),
+                ),
+            ),
+        )
+        return replace(original_receipt(request), publication=report)
+
+    monkeypatch.setattr(fakes, "_receipt", warning_receipt)
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "warning-success",
+    )
+    target = (tmp_path / "warning-success.mp4").resolve()
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    backend = backends[tab.tab_id]
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        job_id = backend.wait_until_running()
+        backend.complete(job_id)
+        _wait_until(lambda: window.workspace.observe().export_slot.tab_id is None)
+        _wait_until(
+            lambda: window._command_router.snapshot().state_for(
+                CommandId.EXPORT_OPEN_OUTPUT
+            ).enabled
+        )
+        panel = runtime.export_panel
+        assert panel.status_text == "导出完成并已验证 MP4"
+        assert panel._open_output.isEnabled()
+        assert not panel._open_output.isHidden()
+        assert (
+            "Export completed, but a temporary artifact could not be removed."
+            in panel.publication_text
+        )
+        assert str(target.parent / ".warning.tmp.mp4") in panel.publication_text
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_picker_cancel_and_suffix_never_touch_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The picker owns only the requested path, its suffix and lexical shape.
+
+    ``_choose_export_path`` must not resolve/stat the target: that I/O belongs
+    to Export's observation boundary. Cancelling returns ``None``, and a path
+    that already ends in ``.mp4`` (any case) is kept as-is.
+    """
+    import movix.ui.qt.product_shell as product_shell
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "picker-suffix",
+    )
+    chosen = (tmp_path / "picker-suffix").resolve()
+    real_resolve = Path.resolve
+    resolved: list[Path] = []
+
+    def tracking_resolve(self: Path, *args: object, **kwargs: object):
+        resolved.append(self)
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", tracking_resolve)
+    responses = iter(
+        [
+            ("", "MPEG-4 Video (*.mp4)"),
+            (str(chosen), "MPEG-4 Video (*.mp4)"),
+            (f"{chosen}.MP4", "MPEG-4 Video (*.mp4)"),
+        ]
+    )
+
+    def get_save_file_name(*args: object, **kwargs: object):
+        return next(responses)
+
+    monkeypatch.setattr(
+        product_shell.QFileDialog,
+        "getSaveFileName",
+        get_save_file_name,
+    )
+    assert "_choose_export_path" not in window.__dict__
+    resolved_before = tuple(resolved)
+    try:
+        assert window._choose_export_path() is None
+        assert window._choose_export_path() == chosen.with_suffix(".mp4")
+        assert window._choose_export_path() == chosen.with_suffix(".MP4")
+        assert tuple(resolved) == resolved_before
+    finally:
+        _dispose_window(window, app)
+
+
+@pytest.mark.parametrize(
+    "capture_error",
+    [
+        pytest.param(PermissionError("denied"), id="permission-error"),
+        pytest.param(OSError("denied"), id="os-error"),
+    ],
+)
+def test_export_start_dialog_boundary_keeps_capture_failure_structured(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capture_error: OSError,
+) -> None:
+    """Start from the dialog boundary with a persistently unreadable target.
+
+    The real picker runs and ``QFileDialog.getSaveFileName`` is the only
+    boundary mock. Replacing the whole ``_choose_export_path`` with an
+    already-resolved Path would hide its own ``Path.resolve()`` call, so a raw
+    ``PermissionError``/``OSError`` at resolution time must not escape before
+    the Export-owned observation capture; it must travel the normal payload ->
+    Router -> runtime path as ``export_target_unobservable`` and then recover
+    once the target can be read again.
+    """
+    import movix.ui.qt.product_shell as product_shell
+    from movix.app import CommandResultStatus
+
+    slug = type(capture_error).__name__.lower()
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        f"picker-capture-{slug}",
+    )
+    target = (tmp_path / f"picker-capture-{slug}.mp4").resolve()
+    monkeypatch.setattr(
+        product_shell.QFileDialog,
+        "getSaveFileName",
+        lambda *args, **kwargs: (str(target), "MPEG-4 Video (*.mp4)"),
+    )
+    real_resolve = Path.resolve
+    flaky = {"fail": True}
+
+    def failing_resolve(self: Path, *args: object, **kwargs: object):
+        if flaky["fail"] and self == target:
+            raise capture_error
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", failing_resolve)
+    results = []
+    original_continue = window._command_router.continue_pending
+
+    def capture_continue(*, continuation, payload):
+        result = original_continue(continuation=continuation, payload=payload)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(
+        window._command_router,
+        "continue_pending",
+        capture_continue,
+    )
+    before_tab = next(
+        item
+        for item in window.workspace.observe().tabs
+        if item.tab_id == tab.tab_id
+    )
+    expected_message = (
+        "Export cannot read the target path; check its permissions."
+    )
+    assert "_choose_export_path" not in window.__dict__
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        assert results
+        assert results[-1].status is CommandResultStatus.OWNER_ERROR
+        assert results[-1].owner_error.code == "export_target_unobservable"
+        assert results[-1].owner_error.details == (("path", str(target)),)
+        assert window.statusBar().currentMessage() == expected_message
+        assert backends[tab.tab_id].requests == ()
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert not target.exists()
+        assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+        after_tab = next(
+            item
+            for item in window.workspace.observe().tabs
+            if item.tab_id == tab.tab_id
+        )
+        assert after_tab.is_dirty == before_tab.is_dirty
+        assert after_tab.project_revision == before_tab.project_revision
+
+        flaky["fail"] = False
+        runtime.export_panel._start.click()
+        app.processEvents()
+        job_id = backends[tab.tab_id].wait_until_running()
+        assert job_id
+        assert window.workspace.observe().export_slot.tab_id == tab.tab_id
+        backends[tab.tab_id].complete(job_id)
+        _wait_until(lambda: window.workspace.observe().export_slot.tab_id is None)
+    finally:
+        _dispose_window(window, app)
+
+
+def test_export_retry_unobservable_path_chain_has_no_escape(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.export import (
+        ExportBackendError,
+        ExportBackendErrorCode,
+        ExportPhase,
+        ExportStatus,
+    )
+
+    app, window, tab, runtime, backends = _single_ready_export_window(
+        tmp_path,
+        monkeypatch,
+        "unobservable-retry",
+    )
+    target = (tmp_path / "unobservable-retry.mp4").resolve()
+    monkeypatch.setattr(window, "_choose_export_path", lambda: target)
+    backend = backends[tab.tab_id]
+    export_runtime = runtime.export_runtime
+    expected_message = (
+        "Export cannot read the target path; check its permissions."
+    )
+    try:
+        runtime.export_panel._start.click()
+        app.processEvents()
+        job_id = backend.wait_until_running()
+        backend.fail(
+            job_id,
+            ExportBackendError(
+                ExportBackendErrorCode.MEDIA_OFFLINE,
+                "source offline",
+                ExportPhase.PREFLIGHT,
+            ),
+        )
+        _wait_until(
+            lambda: export_runtime.coordinator.state.status
+            is ExportStatus.ERROR
+        )
+        export_runtime.pump()
+        assert runtime.export_panel._retry.isEnabled()
+
+        real_resolve = Path.resolve
+
+        def failing_resolve(self: Path, *args: object, **kwargs: object):
+            if self == target:
+                raise PermissionError("denied")
+            return real_resolve(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", failing_resolve)
+        results = []
+        original_dispatch = window._command_router.dispatch
+
+        def capture_dispatch(invocation):
+            result = original_dispatch(invocation)
+            if invocation.command_id.value == "export.retry":
+                results.append(result)
+            return result
+
+        monkeypatch.setattr(window._command_router, "dispatch", capture_dispatch)
+
+        runtime.export_panel._retry.click()
+        app.processEvents()
+        assert results
+        assert results[-1].status.value == "owner_error"
+        assert results[-1].owner_error.code == "export_target_unobservable"
+        assert results[-1].owner_error.details == (("path", str(target)),)
+        assert window.statusBar().currentMessage() == expected_message
+        assert len(backend.requests) == 1
+        assert window.workspace.observe().export_slot.tab_id is None
+        assert export_runtime.coordinator.last_request is not None
+        assert export_runtime.coordinator.last_request.job_id == job_id
+    finally:
+        _dispose_window(window, app)
