@@ -796,7 +796,7 @@ def test_program_preview_stays_inside_its_pane_across_dock_states(
         "Bounds",
     )
     window.show()
-    _spin_qt_events(60)
+    _settle_layout(window)
 
     runtime = window._current_runtime()
     assert runtime is not None
@@ -843,7 +843,7 @@ def test_media_splitter_pressure_switches_monitors_instead_of_clipping(
     window.resize(2_560, 1_440)
     _new_named_project(window, tmp_path / "monitor-pressure.movix", "Pressure")
     window.show()
-    _spin_qt_events(60)
+    _settle_layout(window)
 
     runtime = window._current_runtime()
     assert runtime is not None
@@ -885,7 +885,7 @@ def test_monitor_layout_changes_never_touch_project_or_history(
     window.resize(1_920, 1_080)
     _new_named_project(window, tmp_path / "monitor-immutable.movix", "Immutable")
     window.show()
-    _spin_qt_events(60)
+    _settle_layout(window)
 
     runtime = window._current_runtime()
     assert runtime is not None
