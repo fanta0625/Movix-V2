@@ -61,7 +61,6 @@ _PLAYHEAD_TEMPORAL_TOKENS: Final[frozenset[str]] = frozenset(
 _DRAG_OVERLAY_MODE_TOKENS: Final[frozenset[str]] = frozenset(
     {
         "move",
-        "magnetic_push",
         "trim_start",
         "trim_end",
         "ripple_trim_start",
@@ -683,9 +682,7 @@ class _TimelineDragOverlay:
                     "drag overlay clips must share state and z_order"
                 )
             modes = {item.mode for item in self.clips}
-            # A magnetic move may carry presentation-only pushed-Clip previews
-            # alongside the dragged ghost; both share one state and z_order.
-            if len(modes) != 1 and modes != {"move", "magnetic_push"}:
+            if len(modes) != 1:
                 raise ValueError(
                     "drag overlay clips must share mode, state, and z_order"
                 )

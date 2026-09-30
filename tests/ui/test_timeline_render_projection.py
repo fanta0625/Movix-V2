@@ -482,6 +482,54 @@ def test_render_envelope_selection_and_drag_overlay_are_immutable() -> None:
     assert changed.selection_visual is initial.selection_visual
 
 
+def test_drag_overlay_rejects_retired_magnetic_push_and_mixed_modes() -> None:
+    """Only the dragged ghost stays an overlay in the drag envelope.
+
+    The magnetic give-way moves the real displaced card through the
+    presentation-only ``cardMovePreview`` offsets, so the retired
+    ``magnetic_push`` overlay mode and any overlay mixing modes must be
+    rejected instead of silently resurfacing a second translucent block.
+    """
+
+    owner = _TimelineRenderProjectionOwner(
+        tab_id="tab-1",
+        session_id="session-1",
+        runtime_id="runtime-1",
+        runtime_generation=0,
+    )
+    initial = _publish_owner_view_model(owner, _linked_view_model())
+    assert initial is not None
+    geometry = initial.snapshot.cards[0].geometry
+
+    with pytest.raises(ValueError):
+        _TimelineDragOverlayVisual(
+            visual_key="clip-00000000",
+            geometry=geometry,
+            mode="magnetic_push",
+            state="active",
+            z_order=25,
+        )
+    with pytest.raises(ValueError):
+        _TimelineDragOverlay(
+            (
+                _TimelineDragOverlayVisual(
+                    visual_key="clip-00000000",
+                    geometry=geometry,
+                    mode="move",
+                    state="active",
+                    z_order=25,
+                ),
+                _TimelineDragOverlayVisual(
+                    visual_key="clip-00000001",
+                    geometry=geometry,
+                    mode="trim_start",
+                    state="active",
+                    z_order=25,
+                ),
+            )
+        )
+
+
 def test_viewport_payload_and_visual_are_immutable_and_revision_isolated() -> None:
     owner = _TimelineRenderProjectionOwner(
         tab_id="tab-1",

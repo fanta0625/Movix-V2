@@ -675,7 +675,7 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
   同一磁性轨内 Move 压缩源区间后按边界重插，副轨移入另一磁性轨时源留 gap、目标后续右移，从主轨移出时只压缩主轨下游及其 linked companion；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙钳制，精确时间重叠时结构化拒绝；
   释放统一经 `plan_magnetic_move` 的 final-state batch 与既有 `MoveClipsEdit` 单事务提交，adapter
   不重算位移集合、不静默回退普通精确 move。
-- 拖动期磁性插入预演：adapter 从同一个 app candidate 的 `MoveClipsEdit` 直接派生被推动 Clip 的 presentation-only 几何（`magnetic_push` overlay），不复制碰撞/边界/位移算法；主轨拖离时只预演目标轨位移，不预演源主轨压缩（两阶段反馈例外）。ghost 与预演在 release 后与提交逐值一致；Esc/离开轨道/stale/失败清除全部预演且零副作用。QML 只对 `magnetic_push` 用 160ms OutCubic 表达因果，拖动 ghost 直接跟随 pointer。
+- 拖动期磁性插入预演：adapter 从同一个 app candidate 的 `MoveClipsEdit` 直接派生被推动 Clip 的 presentation-only content-space 偏移（`cardMovePreview`），不复制碰撞/边界/位移算法；leaf 让**真实卡片**用 160ms OutCubic 移动到最终位置并重排，不再叠加第二块半透明 overlay；被拖 selection 仍由跟随 pointer 的 ghost 表达。主轨拖离时只预演目标轨位移，不预演源主轨压缩（两阶段反馈例外）。ghost 与预演在 release 后与提交逐值一致；Esc/离开轨道/stale/失败清除全部预演且零副作用。
 - 磁性 Delete/Trim 不在 adapter 生成第二算法：Delete 由 app `_timeline_edit_request` 构造
   `plan_magnetic_delete` 请求，端部 Trim 由 app drag binding 路由到既有 ripple 编辑。
 - 所有边界仍使用精确 `Time`/`FrameRate`/`TimeRange`；cancelled/stale/切标签/renderer failure 清除 ghost 且零副作用。
