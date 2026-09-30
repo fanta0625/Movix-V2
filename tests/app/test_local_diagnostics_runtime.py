@@ -3,6 +3,7 @@ import ctypes
 import errno
 import logging
 import os
+from dataclasses import replace
 from traceback import FrameSummary
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,27 @@ def _configure_local_app_data(monkeypatch, tmp_path: Path):
     local_app_data = tmp_path / "local-app-data"
     monkeypatch.setattr(module, "_resolve_local_app_data_root", lambda: local_app_data)
     return module, local_app_data
+
+
+_FROZEN_DIAGNOSTICS_NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _freeze_diagnostics_clock(monkeypatch) -> None:
+    """Pin the diagnostics clock so second-precision projections compare stably.
+
+    ``_product_snapshot`` and ``_copy_summary_payload`` embed the current
+    second-precision ``observed_at`` time, and many tests assert that an
+    unrelated diagnostic observation leaves the product projections unchanged.
+    Comparing two live projections is flaky when the wall clock crosses a
+    second boundary mid-test, so pin the clock for this module.
+    """
+
+    monkeypatch.setattr(
+        _runtime_module(),
+        "_utc_now",
+        lambda: _FROZEN_DIAGNOSTICS_NOW,
+    )
 
 
 class _DiagnosticsFatal(BaseException):
@@ -2684,6 +2706,36 @@ def _timeline_renderer_fields(
         "lifecycle": lifecycle,
         "failure_code": failure_code,
     }
+
+
+def test_product_projection_time_is_the_only_second_boundary_delta(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """Regression: a second boundary must not make stable projections differ."""
+
+    module, _ = _configure_local_app_data(monkeypatch, tmp_path)
+    runtime = module.create_local_diagnostics_runtime()
+    try:
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        monkeypatch.setattr(module, "_utc_now", lambda: start)
+        before = runtime._product_snapshot()
+        before_copy = runtime._copy_summary_payload()
+        monkeypatch.setattr(
+            module,
+            "_utc_now",
+            lambda: start + timedelta(seconds=1),
+        )
+        after = runtime._product_snapshot()
+        after_copy = runtime._copy_summary_payload()
+        assert after != before
+        assert replace(after, observed_at=before.observed_at) == before
+        assert after_copy.text.replace(
+            after.observed_at,
+            before.observed_at,
+        ) == before_copy.text
+    finally:
+        runtime.close()
 
 
 def test_timeline_renderer_file_debug_profiles_are_isolated(
