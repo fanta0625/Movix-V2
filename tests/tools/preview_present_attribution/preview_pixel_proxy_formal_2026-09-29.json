@@ -1,0 +1,271 @@
+{
+  "round": "2026-09-29 Preview region pixel-proxy formal Windows console short sampling",
+  "kind": "formal-agent-executed-short-sampling",
+  "code_state": {
+    "branch": "integration/preview-engine",
+    "head": "723028d194cf7fa4258cdfc98ea5a1bce180966d",
+    "head_subject": "media: add batch import review and asset organization",
+    "working_tree_note": "The running app loaded the working tree, which additionally carries an uncommitted Timeline drag-overlay change (src/movix/ui/viewmodel/_timeline_render_projection.py) owned by a different task; it is not on the Preview execution path and is not claimed here."
+  },
+  "environment": {
+    "os": "Windows (console session 1; SESSIONNAME=Console; not SSH; not RDP-recorded)",
+    "display": "primary 1920x1080 logical (DPI 192, 200% scaling)",
+    "entry": "formal movix.exe -> movix.application_entry:main (editable install of E:\\projects\\Movix-V2)",
+    "native": {
+      "module": "src/movix/_native.pyd",
+      "sha256": "725574444f32d5f3853728df58e0d8da2fc3157f8757c794a583ba01c8f502bc",
+      "note": "rebuilt 2026-09-28 against 0c016d8; native/ unchanged 0c016d8..723028d; matches the running binary",
+      "check_native_env": "exit 0 (rust 1.98.1, MSVC vcvars, BtbN FFmpeg 8.1 provider, libclang)"
+    },
+    "pyav": "17.1.0"
+  },
+  "fixture": {
+    "project": "tests/.tmp/preview-windows-closeout/projects/long_playback.movix.json (task-local copy of the 1080p25 long-GOP fixture)",
+    "media": "media/preview_1080p25_long_gop.mp4",
+    "media_sha256": "e38a223be255be9661f4ff5b443013e29521f7513da2f88fb4d023b58d5076a2",
+    "edit_rate": "25/1",
+    "canvas": "1920x1080 PAR 1:1",
+    "duration_s": 36,
+    "target": "Preview visible-update cadence on a continuous 1080p25 program"
+  },
+  "tool": {
+    "name": "tools/perf/preview_pixel_proxy/sample.py + analyze.py",
+    "version": "1.0.0",
+    "method": "GetDC(NULL) + StretchBlt of a fixed screen rectangle into a 36px-tall DIB section; blake2b signature per sample; adjacent-signature change count",
+    "never_elevates": true,
+    "region_source": "window(720,212)+window-rect(796,292,2236,586)",
+    "measured_rects": {
+      "preview_screen": [
+        1516,
+        504,
+        2956,
+        798
+      ],
+      "control_screen": [
+        760,
+        470,
+        1400,
+        860
+      ]
+    },
+    "verification": "all Preview video pixels (exact fixture color) are inside the sampled preview rect (100%, measured from the full-resolution window screenshot)"
+  },
+  "measurement_semantics": {
+    "measures": "region-level visible update cadence of a fixed screen rectangle (post-DWM-composition visible pixels)",
+    "not": [
+      "DXGI/DWM present interval",
+      "Preview FPS",
+      "application-internal frame count",
+      "external optical scanout",
+      "strict per-frame delivery guarantee"
+    ]
+  },
+  "runs": {
+    "run1_preview_and_control_79hz": {
+      "raw_capture": "tests\\.tmp\\preview-windows-closeout\\pixel_raw.json",
+      "raw_sha256_prefix": "07aa48851406ae72",
+      "target_hz": 200.0,
+      "regions_sampled": [
+        "preview",
+        "control"
+      ],
+      "errors": [],
+      "phases": {
+        "paused": {
+          "preview": {
+            "samples": 237,
+            "effective_hz": 78.92,
+            "span_ms": 2991.5022,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "interval": {
+              "count": 0
+            },
+            "sample_failures": 0
+          },
+          "control": {
+            "samples": 237,
+            "effective_hz": 78.92,
+            "span_ms": 2991.5022,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "interval": {
+              "count": 0
+            },
+            "sample_failures": 0
+          }
+        },
+        "playing": {
+          "preview": {
+            "samples": 1570,
+            "effective_hz": 71.35,
+            "span_ms": 21991.1295,
+            "distinct_signatures": 150,
+            "change_events": 390,
+            "change_hz": 17.7344,
+            "interval": {
+              "count": 389,
+              "mean_ms": 56.2489,
+              "min_ms": 17.8898,
+              "p50_ms": 48.9648,
+              "p95_ms": 106.7877,
+              "p99_ms": 166.8949,
+              "max_ms": 294.093
+            },
+            "sample_failures": 0
+          },
+          "control": {
+            "samples": 1570,
+            "effective_hz": 71.35,
+            "span_ms": 21991.1295,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "interval": {
+              "count": 0
+            },
+            "sample_failures": 0
+          }
+        }
+      }
+    },
+    "run2_preview_and_control_77hz": {
+      "raw_capture": "tests\\.tmp\\preview-windows-closeout\\pixel_raw_run2.json",
+      "raw_sha256_prefix": "dff7195e883864b6",
+      "target_hz": 200.0,
+      "regions_sampled": [
+        "preview",
+        "control"
+      ],
+      "errors": [],
+      "phases": {
+        "paused": {
+          "preview": {
+            "samples": 240,
+            "effective_hz": 79.7,
+            "span_ms": 2998.9215,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "interval": {
+              "count": 0
+            },
+            "sample_failures": 0
+          },
+          "control": {
+            "samples": 240,
+            "effective_hz": 79.7,
+            "span_ms": 2998.9215,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "interval": {
+              "count": 0
+            },
+            "sample_failures": 0
+          }
+        },
+        "playing": {
+          "preview": {
+            "samples": 1688,
+            "effective_hz": 76.72,
+            "span_ms": 21989.7274,
+            "distinct_signatures": 150,
+            "change_events": 445,
+            "change_hz": 20.2367,
+            "interval": {
+              "count": 444,
+              "mean_ms": 49.2117,
+              "min_ms": 22.0063,
+              "p50_ms": 48.622,
+              "p95_ms": 81.6356,
+              "p99_ms": 137.1636,
+              "max_ms": 192.8914
+            },
+            "sample_failures": 0
+          },
+          "control": {
+            "samples": 1688,
+            "effective_hz": 76.72,
+            "span_ms": 21989.7274,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "interval": {
+              "count": 0
+            },
+            "sample_failures": 0
+          }
+        }
+      }
+    },
+    "run3_preview_only_154hz": {
+      "raw_capture": "tests\\.tmp\\preview-windows-closeout\\pixel_raw_run3.json",
+      "raw_sha256_prefix": "be9e8682dcd92872",
+      "target_hz": 200.0,
+      "regions_sampled": [
+        "preview"
+      ],
+      "errors": [],
+      "phases": {
+        "paused": {
+          "preview": {
+            "samples": 479,
+            "effective_hz": 159.65,
+            "span_ms": 2993.5942,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "interval": {
+              "count": 0
+            },
+            "sample_failures": 0
+          }
+        },
+        "playing": {
+          "preview": {
+            "samples": 3384,
+            "effective_hz": 153.79,
+            "span_ms": 21998.5634,
+            "distinct_signatures": 151,
+            "change_events": 469,
+            "change_hz": 21.3196,
+            "interval": {
+              "count": 468,
+              "mean_ms": 46.7917,
+              "min_ms": 23.8352,
+              "p50_ms": 43.4006,
+              "p95_ms": 80.7076,
+              "p99_ms": 105.3735,
+              "max_ms": 225.0558
+            },
+            "sample_failures": 0
+          }
+        }
+      }
+    }
+  },
+  "feasibility_trial_comparison": {
+    "trial": "tests/tools/preview_present_attribution/preview_pixel_proxy_2026-09-29.json (task-local tool, 4 runs, 79-158 Hz, 4e0d9f7)",
+    "trial_playing_preview": "521-533 changes / 22s ~= 23.7-24.2/s, p50 ~37.9 ms (runs 1-3); run4 512/22.0s = 23.3/s, p50 43.18 ms",
+    "formal_playing_preview": "390-469 changes / 22s ~= 17.7-21.3/s, p50 43.4-49.0 ms",
+    "interpretation": "The formal runs on HEAD 723028d show a modestly lower average and longer right tail than the 4e0d9f7 feasibility trial, while the median visible-change interval is close (43-49 ms vs 38-43 ms). The proxy is content- and condition-sensitive; this is NOT sufficient to attribute a product frame drop, and 24/s was never a 25 fps SLA."
+  },
+  "boundaries": [
+    "Agent-executed: the agent launched the formal entry, drove one real Play click and read the sampled pixels programmatically.",
+    "The agent did NOT independently see the picture or hear the sound. Functional audiovisual evidence (picture / sound / subjective A-V sync) is REUSED from the operator's 2026-09-28 confirmation of the unchanged Preview path (no Preview execution-code or native change since 0c016d8; same native .pyd SHA-256 725574...; same machine/display/DPI/audio device); this round's video-only fixture makes no new sound/A-V-sync claim. It is not presented as a direct this-run observation.",
+    "The results are a bounded visible-update cadence, never a present interval or a pass/fail SLA.",
+    "Window move, resize, DPI, layout or occlusion change invalidates the fixed screen rectangle.",
+    "Raw captures are retained in tests/.tmp/preview-windows-closeout/ (git-ignored task data); this file is the durable distilled evidence.",
+    "Control scope is per-run: run1 and run2 sampled the Preview rectangle plus a static Media control rectangle; run3 sampled the Preview rectangle only and recorded no control. The per-run `regions_sampled` field is authoritative.",
+    "distinct_signatures counts distinct sampled pixel signatures, not video frames: run1/run2/run3 recorded 150/150/151 distinct signatures with 390/445/469 change_events on a 25 fps, ~22 s playback window. It is NOT an application frame count, a video frame count, or a per-frame delivery count. The formal evidence supports only continuous, region-specific post-composition visible pixel change in the fixed Preview rectangle during formal playback."
+  ],
+  "human_evidence": {
+    "reused_from": "operator confirmation 2026-09-28 (formal movix; HEAD 0c016d8 + rebuilt native binary)",
+    "reuse_basis": "Preview execution code and native/ unchanged 0c016d8..723028d; same native .pyd SHA-256 725574...; same machine/display/DPI/audio device; intervening commits 4e0d9f7/723028d are docs/tests/tools and Media import/panel only.",
+    "not_reused": "strict Preview present/surface cadence evidence (deferred per ADR-0011 Stage qualification)",
+    "direct_this_run_observation": "none; agent read sampled pixels programmatically only"
+  }
+}

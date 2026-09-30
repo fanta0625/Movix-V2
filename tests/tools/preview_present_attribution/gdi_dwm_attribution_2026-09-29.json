@@ -1,0 +1,135 @@
+{
+  "round": "2026-09-29 DesktopComposition GDI/DWM attribution of the formal movix Preview (non-elevated)",
+  "code_state": "integration/preview-engine @ 4e0d9f7aed61d055aebf9eec148331a608cd5db3",
+  "tool": "tools/perf/etw_composition_attribution/analyze.py (validated on real ETLs; not product code)",
+  "capture": {
+    "session": "MovixDesktopComposition",
+    "providers": [
+      "Microsoft-Windows-Win32k 0x42e3000 5",
+      "Microsoft-Windows-Dwm-Core 0x1ffff 6",
+      "Microsoft-Windows-DxgKrnl 0x8000001 5",
+      "Microsoft-Windows-DirectComposition 0x101 5"
+    ],
+    "etl_bytes": 75939840,
+    "elapsed_seconds": 25.046,
+    "logman_start_rc": 0,
+    "logman_stop_rc": 0,
+    "wpr_desktopcomposition_non_elevated": {
+      "exit": 5,
+      "error": "0x80070005",
+      "profile_id": "DesktopComposition.Verbose.File"
+    },
+    "tracerpt_events": 676637,
+    "xml_bytes": 839740563
+  },
+  "identity": {
+    "project": "tests\\.tmp\\preview-desktop-composition\\projects\\long_playback.movix.json",
+    "media_sha256": "e38a223be255be9661f4ff5b443013e29521f7513da2f88fb4d023b58d5076a2",
+    "renderer_pid": 13764,
+    "top_hwnd": "0x50970",
+    "top_rect": [
+      720,
+      212,
+      2400,
+      1640
+    ],
+    "dpi": 192,
+    "native_child_hwnd": "0x907de",
+    "native_child_rect": [
+      720,
+      1212,
+      2400,
+      600
+    ],
+    "preview": "raster QLabel.setPixmap; no native child; shares the top-level GDI backing store"
+  },
+  "measurement_layers": {
+    "gdi_window_update": {
+      "event": "Win32k DirtyRectUpdate",
+      "count_pid_13764": 1179,
+      "hLogicalSurface": {
+        "0xFFFFFFFFE11210B9": 2358
+      },
+      "rects": {
+        "(0, 80, 2400, 1600)": 1156,
+        "(752, 642, 2280, 828)": 10,
+        "(752, 292, 2280, 828)": 6,
+        "(796, 292, 2236, 586)": 3,
+        "(12, 772, 2374, 1640)": 1,
+        "(0, 80, 808, 828)": 1,
+        "(752, 772, 808, 828)": 1,
+        "(0, 0, 2400, 1640)": 1
+      },
+      "full_client_rect": [
+        0,
+        80,
+        2400,
+        1600
+      ],
+      "full_client_share": 0.9805,
+      "interval_ms": {
+        "p50": 18.98,
+        "p95": 31.52,
+        "mean": 19.83,
+        "max": 96.8,
+        "approx_hz": 50.4
+      },
+      "span_ms": 23121.7,
+      "modify_rgn_count": 2358
+    },
+    "composition": {
+      "dwm_core_schedule_presenthistorytoken_gdi": 1176,
+      "same_hLogicalSurface": {
+        "0xFFFFFFFFE11210B9": 1176
+      },
+      "hDxSharedSurface": {
+        "0x80000382": 1176
+      },
+      "num_rects": {
+        "0x1": 1173,
+        "0x2": 3
+      },
+      "schedule_present": 4008,
+      "process_channels_for_movix_pid": {}
+    },
+    "display": {
+      "movix_dxgkrnl_present": {
+        "count": 567,
+        "hWindow": {
+          "0x0": 567
+        },
+        "presenthistorydetailed": {
+          "('0', '0', '2400', '600', '1')": 567
+        },
+        "interpretation": "Timeline QQuickView child (2400x600), not the Preview raster surface"
+      },
+      "vsync_dpc": {
+        "count": 4007,
+        "p50_ms": 6.2503,
+        "approx_hz": 160.0
+      },
+      "movix_independent_flip_surface_luid": {
+        "0xC5A259": 89,
+        "0xA9169D": 2
+      }
+    }
+  },
+  "questions": {
+    "q1_target_events_captured": "YES",
+    "q2_gdi_update_to_window_surface_region": "YES at logical-surface level (DirtyRectUpdate/ModifyRgn/SCHEDULE_PRESENTHISTORYTOKEN_GDI share hLogicalSurface 0xFFFFFFFFE11210B9, hDxSharedSurface 0x80000382)",
+    "q3_link_to_composition_display": "PARTIAL: same hLogicalSurface is consumed by DWM (GDI present token); display estimate available (VSyncDPC 160Hz); but no captured event bridges hLogicalSurface/hDxSharedSurface to a composition surfaceLuid/bindId",
+    "q4_distinguish_preview_region": "NO: 1156/1179 (98.0%) dirty rects are the full client area (0,80,2400,1600); the raster Preview shares one top-level GDI backing store",
+    "q5_interval_meaning": "DirtyRectUpdate p50 18.98ms ~= window-level GDI submission/consumption cadence (~50/s); NOT Preview frame rate, NOT DWM composition, NOT display scanout. VSyncDPC p50 6.25ms = 160Hz display estimate."
+  },
+  "missing_links": [
+    "No event carries both Win32k hLogicalSurface/hDxSharedSurface and a Dwm-Core/DxgKrnl surfaceLuid/CompositionSurfaceLuid/bindId, so the GDI surface cannot be deterministically bound to a composition surface.",
+    "The per-frame dirty rect is the full client area, so the Preview sub-region is not separable from other raster repaints.",
+    "Dwm-Core CHANNELBATCHES_PROCESSED has no entry for the movix renderer PID, so process->channel attribution is unavailable for this GDI window."
+  ],
+  "withdrawn": [
+    "Do not call the ~50/s DirtyRectUpdate cadence a Preview frame rate; it is the whole-window GDI update cadence.",
+    "Do not treat the 567 movix DxgKrnl Present events as Preview presents; they are the Timeline QQuickView child."
+  ],
+  "next_choice": "Region pixel capture restricted to the Preview screen rect (GDI BitBlt / PrintWindow or WinRT Graphics Capture) as an explicitly-bounded visible-update sampling proxy; requires Product/Accepted sign-off before it can replace present-interval gate evidence. Do not expand providers further.",
+  "raw_artifacts": "git-ignored tests/.tmp/preview-desktop-composition/run/ (composition.etl, composition.xml, report.json, correlation.json, dirty_seq.json, *.png); composition.xml is 840 MB and is not committed."
+}

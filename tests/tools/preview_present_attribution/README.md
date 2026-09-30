@@ -7,6 +7,9 @@ remaining gate gaps live in
 this directory holds the raw captures, the machine summary and the
 reproduction method. The analysis tool is
 [`tools/perf/presentmon_cadence/`](../../../tools/perf/presentmon_cadence/).
+The 2026-09-29 Preview region visible-update proxy trial is distilled here too;
+its durable tool is
+[`tools/perf/preview_pixel_proxy/`](../../../tools/perf/preview_pixel_proxy/README.md).
 
 ## Files
 
@@ -17,6 +20,10 @@ reproduction method. The analysis tool is
 | `timeline_select_present.csv` | Qt Quick-only stimulus capture (29 events) used to attribute the swapchain. |
 | `window_enumeration.json` | `windows.py` output: the visible top-level window and the single visible native child (the Timeline QQuickView container). |
 | `cadence_analysis.json` | `analyze.py` output for the two CSVs. Regenerated after the 2026-09-28 algorithm correction: intervals are grouped per surface and only each surface's first row is excluded, so long stalls are retained; the heuristic gap segmentation is informational only. |
+| `gdi_dwm_attribution_2026-09-29.json` | Distilled non-elevated ETW result: the GDI update binds to the movix window logical/DX-shared surface, but the steady-state dirty region is the whole window, so the Preview sub-region is not separable and the `hLogicalSurface`↔`surfaceLuid` bridge is missing. Analysis tool: `tools/perf/etw_composition_attribution/`. |
+| `preview_pixel_proxy_2026-09-29.json` | 2026-09-29 Preview region pixel-sampling proxy feasibility trial (four runs, 79–158 Hz); method feasibility evidence, not a current-HEAD gate closure. |
+| `preview_pixel_proxy_reanalysis_2026-09-29.json` | Reanalysis of the four archived raw captures with `tools/perf/preview_pixel_proxy/analyze.py`; reproduces the trial within the strict adjacent-difference convention (the trial counted the first sample as one change). |
+| `preview_pixel_proxy_formal_2026-09-29.json` | Formal-agent-executed short sampling (3 runs, HEAD `723028d`, formal `movix`, 1080p25 long-GOP): playing Preview 17.7–21.3 changes/s (p50 43–49 ms); paused Preview 0 changes; Media control 0 changes in the two control runs (run1/run2; run3 sampled Preview only). Distilled from raw captures retained in git-ignored `tests/.tmp/preview-windows-closeout/`. Accepted 2026-09-29 "option 1" minimal playback evidence; stage gate meaning in [ADR-0011 Stage qualification](../../../docs/adr/0011-independent-contribution-program-preview-engine.md#stage-qualification-of-the-physical-gate-2026-09-29); does not close the strict ADR-0011 present gate. Functional audiovisual evidence is reused from the operator's 2026-09-28 confirmation of the unchanged Preview path. |
 
 `idle` and `raster_hover` produced **0** events, so PresentMon wrote no CSV for
 them; the zero counts are recorded in `attribution_summary.json`.

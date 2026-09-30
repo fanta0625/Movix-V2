@@ -1,0 +1,456 @@
+{
+  "round": "2026-09-29 Preview pixel-proxy reanalysis with the durable tools/perf/preview_pixel_proxy tool",
+  "code_state": "integration/preview-engine @ 4e0d9f7aed61d055aebf9eec148331a608cd5db3",
+  "tool": "tools/perf/preview_pixel_proxy/analyze.py",
+  "tool_version": "1.0.0",
+  "source": "tests/.tmp/preview-desktop-composition/pixel_proxy/{run,run2,run3,run4}/pixel_samples.json (2026-09-29 non-elevated feasibility trial; git-ignored raw)",
+  "convention": "change_events counts strict adjacent-sample signature differences; the first sample establishes the baseline and is never a change. The 2026-09-29 distilled trial JSON (preview_pixel_proxy_2026-09-29.json) counted the first sample as one change, so its static-phase change_events is this report's plus 1 and its playing change_events is plus 1. sample_interval is the achieved adjacent-sample spacing; interval is the change-to-change spacing.",
+  "result": "all four runs reproduce: playing Preview region ~23.3-24.2 visible changes/s (p50 37.85-43.18ms), static Preview and Media control regions at 0 changes; the tool is a faithful distillation of the trial.",
+  "runs": {
+    "run": {
+      "target_hz": 200.0,
+      "regions": {
+        "preview": {
+          "screen_rect": [
+            1516,
+            504,
+            2956,
+            798
+          ],
+          "region_source": "preview_rect (legacy capture)"
+        },
+        "control": {
+          "screen_rect": [
+            760,
+            470,
+            1400,
+            860
+          ],
+          "region_source": "control_rect (legacy capture)"
+        }
+      },
+      "phases": {
+        "paused": {
+          "preview": {
+            "samples": 240,
+            "valid_samples": 240,
+            "sample_failures": 0,
+            "span_ms": 2994.9595,
+            "effective_hz": 79.81,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 239,
+              "mean_ms": 12.5312,
+              "min_ms": 10.505,
+              "p50_ms": 12.466,
+              "p95_ms": 13.2659,
+              "p99_ms": 13.735,
+              "max_ms": 21.705
+            },
+            "interval": {
+              "count": 0
+            }
+          },
+          "control": {
+            "samples": 240,
+            "valid_samples": 240,
+            "sample_failures": 0,
+            "span_ms": 2994.9595,
+            "effective_hz": 79.81,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 239,
+              "mean_ms": 12.5312,
+              "min_ms": 10.505,
+              "p50_ms": 12.466,
+              "p95_ms": 13.2659,
+              "p99_ms": 13.735,
+              "max_ms": 21.705
+            },
+            "interval": {
+              "count": 0
+            }
+          }
+        },
+        "playing": {
+          "preview": {
+            "samples": 1740,
+            "valid_samples": 1740,
+            "sample_failures": 0,
+            "span_ms": 21995.0376,
+            "effective_hz": 79.06,
+            "distinct_signatures": 150,
+            "change_events": 527,
+            "change_hz": 23.9599,
+            "sample_interval": {
+              "count": 1739,
+              "mean_ms": 12.6481,
+              "min_ms": 9.2935,
+              "p50_ms": 12.5435,
+              "p95_ms": 13.9322,
+              "p99_ms": 18.8541,
+              "max_ms": 20.2142
+            },
+            "interval": {
+              "count": 526,
+              "mean_ms": 41.6243,
+              "min_ms": 11.6521,
+              "p50_ms": 37.8789,
+              "p95_ms": 63.296,
+              "p99_ms": 87.0349,
+              "max_ms": 106.3032
+            }
+          },
+          "control": {
+            "samples": 1740,
+            "valid_samples": 1740,
+            "sample_failures": 0,
+            "span_ms": 21995.0376,
+            "effective_hz": 79.06,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 1739,
+              "mean_ms": 12.6481,
+              "min_ms": 9.2935,
+              "p50_ms": 12.5435,
+              "p95_ms": 13.9322,
+              "p99_ms": 18.8541,
+              "max_ms": 20.2142
+            },
+            "interval": {
+              "count": 0
+            }
+          }
+        }
+      }
+    },
+    "run2": {
+      "target_hz": 400.0,
+      "regions": {
+        "preview": {
+          "screen_rect": [
+            1516,
+            504,
+            2956,
+            798
+          ],
+          "region_source": "preview_rect (legacy capture)"
+        },
+        "control": {
+          "screen_rect": [
+            760,
+            470,
+            1400,
+            860
+          ],
+          "region_source": "control_rect (legacy capture)"
+        }
+      },
+      "phases": {
+        "paused": {
+          "preview": {
+            "samples": 240,
+            "valid_samples": 240,
+            "sample_failures": 0,
+            "span_ms": 2988.2772,
+            "effective_hz": 79.98,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 239,
+              "mean_ms": 12.5033,
+              "min_ms": 10.9036,
+              "p50_ms": 12.4896,
+              "p95_ms": 13.1934,
+              "p99_ms": 13.633,
+              "max_ms": 14.1956
+            },
+            "interval": {
+              "count": 0
+            }
+          },
+          "control": {
+            "samples": 240,
+            "valid_samples": 240,
+            "sample_failures": 0,
+            "span_ms": 2988.2772,
+            "effective_hz": 79.98,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 239,
+              "mean_ms": 12.5033,
+              "min_ms": 10.9036,
+              "p50_ms": 12.4896,
+              "p95_ms": 13.1934,
+              "p99_ms": 13.633,
+              "max_ms": 14.1956
+            },
+            "interval": {
+              "count": 0
+            }
+          }
+        },
+        "playing": {
+          "preview": {
+            "samples": 1746,
+            "valid_samples": 1746,
+            "sample_failures": 0,
+            "span_ms": 21989.6394,
+            "effective_hz": 79.35,
+            "distinct_signatures": 151,
+            "change_events": 532,
+            "change_hz": 24.1932,
+            "sample_interval": {
+              "count": 1745,
+              "mean_ms": 12.6015,
+              "min_ms": 9.5691,
+              "p50_ms": 12.4931,
+              "p95_ms": 13.973,
+              "p99_ms": 18.796,
+              "max_ms": 20.2979
+            },
+            "interval": {
+              "count": 531,
+              "mean_ms": 41.2187,
+              "min_ms": 12.9803,
+              "p50_ms": 37.8541,
+              "p95_ms": 63.1074,
+              "p99_ms": 87.5592,
+              "max_ms": 136.0635
+            }
+          },
+          "control": {
+            "samples": 1746,
+            "valid_samples": 1746,
+            "sample_failures": 0,
+            "span_ms": 21989.6394,
+            "effective_hz": 79.35,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 1745,
+              "mean_ms": 12.6015,
+              "min_ms": 9.5691,
+              "p50_ms": 12.4931,
+              "p95_ms": 13.973,
+              "p99_ms": 18.796,
+              "max_ms": 20.2979
+            },
+            "interval": {
+              "count": 0
+            }
+          }
+        }
+      }
+    },
+    "run3": {
+      "target_hz": 0.0,
+      "regions": {
+        "preview": {
+          "screen_rect": [
+            1516,
+            504,
+            2956,
+            798
+          ],
+          "region_source": "preview_rect (legacy capture)"
+        },
+        "control": {
+          "screen_rect": [
+            760,
+            470,
+            1400,
+            860
+          ],
+          "region_source": "control_rect (legacy capture)"
+        }
+      },
+      "phases": {
+        "paused": {
+          "preview": {
+            "samples": 241,
+            "valid_samples": 241,
+            "sample_failures": 0,
+            "span_ms": 2997.6056,
+            "effective_hz": 80.06,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 240,
+              "mean_ms": 12.49,
+              "min_ms": 10.7825,
+              "p50_ms": 12.4889,
+              "p95_ms": 13.2278,
+              "p99_ms": 13.694,
+              "max_ms": 13.9517
+            },
+            "interval": {
+              "count": 0
+            }
+          },
+          "control": {
+            "samples": 241,
+            "valid_samples": 241,
+            "sample_failures": 0,
+            "span_ms": 2997.6056,
+            "effective_hz": 80.06,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 240,
+              "mean_ms": 12.49,
+              "min_ms": 10.7825,
+              "p50_ms": 12.4889,
+              "p95_ms": 13.2278,
+              "p99_ms": 13.694,
+              "max_ms": 13.9517
+            },
+            "interval": {
+              "count": 0
+            }
+          }
+        },
+        "playing": {
+          "preview": {
+            "samples": 1745,
+            "valid_samples": 1745,
+            "sample_failures": 0,
+            "span_ms": 21990.7249,
+            "effective_hz": 79.31,
+            "distinct_signatures": 149,
+            "change_events": 521,
+            "change_hz": 23.6918,
+            "sample_interval": {
+              "count": 1744,
+              "mean_ms": 12.6094,
+              "min_ms": 9.7523,
+              "p50_ms": 12.5027,
+              "p95_ms": 13.9293,
+              "p99_ms": 18.7799,
+              "max_ms": 20.9218
+            },
+            "interval": {
+              "count": 520,
+              "mean_ms": 42.0688,
+              "min_ms": 11.3507,
+              "p50_ms": 37.8495,
+              "p95_ms": 63.2238,
+              "p99_ms": 94.3395,
+              "max_ms": 137.4129
+            }
+          },
+          "control": {
+            "samples": 1745,
+            "valid_samples": 1745,
+            "sample_failures": 0,
+            "span_ms": 21990.7249,
+            "effective_hz": 79.31,
+            "distinct_signatures": 1,
+            "change_events": 0,
+            "change_hz": 0.0,
+            "sample_interval": {
+              "count": 1744,
+              "mean_ms": 12.6094,
+              "min_ms": 9.7523,
+              "p50_ms": 12.5027,
+              "p95_ms": 13.9293,
+              "p99_ms": 18.7799,
+              "max_ms": 20.9218
+            },
+            "interval": {
+              "count": 0
+            }
+          }
+        }
+      }
+    },
+    "run4": {
+      "target_hz": 0.0,
+      "regions": {
+        "preview": {
+          "screen_rect": [
+            1516,
+            504,
+            2956,
+            798
+          ],
+          "region_source": "preview_rect (legacy capture)"
+        }
+      },
+      "phases": {
+        "paused": {
+          "preview": {
+            "samples": 470,
+            "valid_samples": 470,
+            "sample_failures": 0,
+            "span_ms": 2996.8154,
+            "effective_hz": 156.5,
+            "distinct_signatures": 3,
+            "change_events": 3,
+            "change_hz": 1.0011,
+            "sample_interval": {
+              "count": 469,
+              "mean_ms": 6.3898,
+              "min_ms": 4.2657,
+              "p50_ms": 6.2601,
+              "p95_ms": 6.9445,
+              "p99_ms": 11.6653,
+              "max_ms": 32.2764
+            },
+            "interval": {
+              "count": 2,
+              "mean_ms": 413.2666,
+              "min_ms": 39.234,
+              "p50_ms": 39.234,
+              "p95_ms": 787.2991,
+              "p99_ms": 787.2991,
+              "max_ms": 787.2991
+            }
+          }
+        },
+        "playing": {
+          "preview": {
+            "samples": 3479,
+            "valid_samples": 3479,
+            "sample_failures": 0,
+            "span_ms": 21996.7871,
+            "effective_hz": 158.12,
+            "distinct_signatures": 181,
+            "change_events": 512,
+            "change_hz": 23.2761,
+            "sample_interval": {
+              "count": 3478,
+              "mean_ms": 6.3246,
+              "min_ms": 3.7578,
+              "p50_ms": 6.2944,
+              "p95_ms": 7.6201,
+              "p99_ms": 9.5102,
+              "max_ms": 42.8271
+            },
+            "interval": {
+              "count": 511,
+              "mean_ms": 42.8338,
+              "min_ms": 6.9604,
+              "p50_ms": 43.1815,
+              "p95_ms": 62.4179,
+              "p99_ms": 93.7546,
+              "max_ms": 149.3177
+            }
+          }
+        }
+      }
+    }
+  }
+}

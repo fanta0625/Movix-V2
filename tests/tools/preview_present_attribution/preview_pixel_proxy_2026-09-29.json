@@ -1,0 +1,268 @@
+{
+  "round": "2026-09-29 Preview region pixel-sampling proxy feasibility trial (non-elevated)",
+  "code_state": "integration/preview-engine @ 4e0d9f7aed61d055aebf9eec148331a608cd5db3",
+  "method": {
+    "tool": "tests/.tmp/preview-desktop-composition/pixel_proxy.py (task-local, disposable, non-admin)",
+    "capture": "GetDC(NULL) + StretchBlt of a fixed screen rectangle into a small CreateDIBSection (36 px tall), blake2b signature per sample",
+    "semantics": "post-DWM-composition visible pixels of a fixed screen region; a change event means the region's visible pixels changed since the previous sample",
+    "not": "not a DXGI/DWM present interval, not external optical scanout, not application-internal frame accounting"
+  },
+  "regions": {
+    "preview_stage_screen": "(1516,504,2956,798) = window(720,212)+window-rect(796,292,2236,586); contains the 16:9 video frame plus pillarbox bars",
+    "control_media_panel_screen": "(760,470,1400,860); static Media panel cards/labels",
+    "identity": "formal movix on the task-local long_playback project (media SHA-256 e38a22...), 25 fps, 36 s; window 2400x1640 @ (720,212), DPI 192"
+  },
+  "runs": {
+    "run": {
+      "target_hz": 200.0,
+      "achieved_hz": {
+        "paused": 79.81,
+        "playing": 79.06
+      },
+      "preview_rect": [
+        1516,
+        504,
+        2956,
+        798
+      ],
+      "control_rect": [
+        760,
+        470,
+        1400,
+        860
+      ],
+      "preview_paused": {
+        "samples": 240,
+        "span_ms": 2995.0,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.33,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      },
+      "control_paused": {
+        "samples": 240,
+        "span_ms": 2995.0,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.33,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      },
+      "preview_playing": {
+        "samples": 1740,
+        "span_ms": 21995.0,
+        "distinct_signatures": 150,
+        "change_events": 528,
+        "change_hz": 24.01,
+        "interval_p50_ms": 37.89,
+        "interval_p95_ms": 63.31,
+        "interval_mean_ms": 41.69,
+        "interval_max_ms": 106.3
+      },
+      "control_playing": {
+        "samples": 1740,
+        "span_ms": 21995.0,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.05,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      }
+    },
+    "run2": {
+      "target_hz": 400.0,
+      "achieved_hz": {
+        "paused": 79.98,
+        "playing": 79.35
+      },
+      "preview_rect": [
+        1516,
+        504,
+        2956,
+        798
+      ],
+      "control_rect": [
+        760,
+        470,
+        1400,
+        860
+      ],
+      "preview_paused": {
+        "samples": 240,
+        "span_ms": 2988.3,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.33,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      },
+      "control_paused": {
+        "samples": 240,
+        "span_ms": 2988.3,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.33,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      },
+      "preview_playing": {
+        "samples": 1746,
+        "span_ms": 21989.6,
+        "distinct_signatures": 151,
+        "change_events": 533,
+        "change_hz": 24.24,
+        "interval_p50_ms": 37.85,
+        "interval_p95_ms": 63.13,
+        "interval_mean_ms": 41.33,
+        "interval_max_ms": 136.06
+      },
+      "control_playing": {
+        "samples": 1746,
+        "span_ms": 21989.6,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.05,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      }
+    },
+    "run3": {
+      "target_hz": 0.0,
+      "achieved_hz": {
+        "paused": 80.06,
+        "playing": 79.31
+      },
+      "preview_rect": [
+        1516,
+        504,
+        2956,
+        798
+      ],
+      "control_rect": [
+        760,
+        470,
+        1400,
+        860
+      ],
+      "preview_paused": {
+        "samples": 241,
+        "span_ms": 2997.6,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.33,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      },
+      "control_paused": {
+        "samples": 241,
+        "span_ms": 2997.6,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.33,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      },
+      "preview_playing": {
+        "samples": 1745,
+        "span_ms": 21990.7,
+        "distinct_signatures": 149,
+        "change_events": 522,
+        "change_hz": 23.74,
+        "interval_p50_ms": 37.87,
+        "interval_p95_ms": 63.25,
+        "interval_mean_ms": 42.18,
+        "interval_max_ms": 137.41
+      },
+      "control_playing": {
+        "samples": 1745,
+        "span_ms": 21990.7,
+        "distinct_signatures": 1,
+        "change_events": 1,
+        "change_hz": 0.05,
+        "interval_p50_ms": null,
+        "interval_p95_ms": null,
+        "interval_mean_ms": null,
+        "interval_max_ms": null
+      }
+    },
+    "run4": {
+      "target_hz": 0.0,
+      "achieved_hz": {
+        "paused": 156.5,
+        "playing": 158.12
+      },
+      "preview_rect": [
+        1516,
+        504,
+        2956,
+        798
+      ],
+      "control_rect": null,
+      "preview_paused": {
+        "samples": 470,
+        "span_ms": 2996.8,
+        "distinct_signatures": 3,
+        "change_events": 4,
+        "change_hz": 1.33,
+        "interval_p50_ms": 291.02,
+        "interval_p95_ms": 787.3,
+        "interval_mean_ms": 372.52,
+        "interval_max_ms": 787.3
+      },
+      "preview_playing": {
+        "samples": 3479,
+        "span_ms": 21996.8,
+        "distinct_signatures": 181,
+        "change_events": 513,
+        "change_hz": 23.32,
+        "interval_p50_ms": 43.18,
+        "interval_p95_ms": 62.48,
+        "interval_mean_ms": 42.94,
+        "interval_max_ms": 149.32
+      }
+    }
+  },
+  "result": {
+    "preview_visible_change_hz": "~23.3-24.2/s across four runs on a 25 fps fixture (p50 ~37.9-43.2 ms)",
+    "preview_paused": "static (0-4 changes in 3 s; one run saw 3 signature values, negligible)",
+    "control": "1 distinct signature over the whole capture in every run (region-specific; not global repaint)",
+    "vs_etw_window_level": "the earlier ETW window-level full-client DirtyRectUpdate cadence was ~50/s; the visible Preview-region change rate is ~24/s, so the window-level cadence overstates the Preview visible update rate by ~2x"
+  },
+  "questions": {
+    "q1_can_observe_region_preview_updates": "YES: a fixed Preview screen rectangle shows ~24 visible changes/s during playback and no change while paused",
+    "q2_can_distinguish_from_other_controls": "YES: a static control rectangle (Media panel) shows a single signature for the whole run, while the Preview rectangle changes",
+    "q3_is_it_a_present_interval": "NO: it is a bounded visible-pixel sampling proxy; temporal resolution is the achieved sample interval",
+    "q4_what_it_measures": "the rate at which the Preview region's visible pixels change; duplicate/pixel-identical presents are not counted"
+  },
+  "sampling_bound": {
+    "achieved_hz": "79 Hz (two regions) to 158 Hz (Preview only, no sleep)",
+    "quantization_ms": "±6.3 ms at 158 Hz; ±12.6 ms at 79 Hz",
+    "observer_effect": "GDI screen readback uses ordinary CPU; it can perturb the system and must be reported"
+  },
+  "limitations": [
+    "Sampling proxy only; cannot resolve changes faster than the sample interval.",
+    "A frame redrawn identically is not counted; render cadence with repeated frames is not observable.",
+    "Fixed rectangle: the Preview rect must be re-derived if layout/window size/DPI changes.",
+    "GDI screen readback captures post-composition pixels, so it cannot separate app GDI submission from DWM composition.",
+    "It cannot substitute for the ADR-0011 present-interval gate without Product/Accepted sign-off on its measurement meaning."
+  ],
+  "next": "If Accepted, this becomes the minimal Preview visible-update cadence evidence; promoting pixel_proxy.py to tools/perf with a documented sampling bound is the follow-up. Otherwise the window-level ETW cadence remains the only captured proxy.",
+  "raw_artifacts": "git-ignored tests/.tmp/preview-desktop-composition/pixel_proxy/{run,run2,run3,run4}/ (pixel_samples.json, launch.json, screenshots) and rects_overlay.png"
+}

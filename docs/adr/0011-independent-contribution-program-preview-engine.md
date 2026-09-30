@@ -32,6 +32,40 @@ The immutable window is runtime data, never Project JSON or history. A command/w
 
 The first Windows gate must verify source-independent audio alongside video hard cuts, audio-only/video-only/gap/EOS, exact PTS and strict stream binding, rapid seek/scrub, cancellation/recovery, multi-tab/close, bounded resources, and a real Workspace semantic path. A separate same-fixture physical-console run must report sound, A/V synchronization, present intervals, loading/drop/rebuffer, and peak CPU/GPU/memory; offscreen timings are not physical evidence. Future two-video transitions and effects require their own accepted Program semantics before production support.
 
+## Stage qualification of the physical gate (2026-09-29)
+
+The first-milestone physical-console gate above names `present intervals`. The
+current Qt-raster Preview path (`QLabel.setPixmap` → GDI `BitBlt` → DWM)
+exposes no Preview-attributable present surface in this configuration, so the
+product prototype has explicitly accepted the operator's **option 1**: the
+**region-level visible update cadence of a fixed Preview screen rectangle** as
+the first milestone's **minimal Preview physical-playback evidence**. The
+accepted measurement meaning, boundaries, non-goals and the formal-entry
+evidence are owned by
+[AV Preview §27.5](../app/AV_PREVIEW_COORDINATION_V0_1.md#275-首个生产闭环集成未完成不得合并或发布).
+This section records only how that acceptance qualifies the gate; other
+documents link here instead of restating it.
+
+- **Discharged for the first milestone**: continuous, region-specific,
+  post-composition visible updates in the fixed Preview rectangle during formal
+  `movix` playback, distinguished from a static Preview and from a sampled
+  static control; GPU-utilization and process CPU/RSS peaks; sound and
+  subjective A/V synchronization.
+- **Deferred from the original requirement**: an attributable Preview
+  present/surface interval. The proxy is **not** a present interval, Preview
+  FPS, DWM cadence or optical scanout; optical scanout is not part of this
+  ADR's requirement. Whole-window GDI/ETW and PresentMon DXGI captures exist but
+  are not attributable to Preview.
+- **Reopen condition**: reopen the strict present requirement only when a
+  Preview-attributable present/surface measurement, or an accepted equivalent,
+  becomes available; not by re-running the proxy.
+- **Milestone vs merge**: this discharges the first milestone's minimal Preview
+  physical-playback sub-gate. It does **not** close this ADR's strict physical
+  performance gate. The single undecided point is how the parent integration
+  review dispositions that strict gate before `main`. The parent branch remains
+  "integration incomplete; do not merge or release" until the final integration
+  review passes. No other open decision is introduced here.
+
 ## Alternatives And Consequences
 
 - Adopting MLT/GES as the Project timeline or libmpv as the playback truth is rejected: their own timeline/transport semantics would compete with Movix Program. Their scheduling and rendering techniques may inform implementation.
