@@ -69,7 +69,12 @@ def _baseline():
     )
 
 
-def _asset(media_path: Path):
+def _asset(
+    media_path: Path,
+    *,
+    video_binding=None,
+    audio_binding=None,
+):
     from movix.core import (
         Asset,
         AudioStream,
@@ -88,8 +93,17 @@ def _asset(media_path: Path):
         ),
         expected_media_baseline=_baseline(),
         streams=(
-            VideoStream("video-1", duration=Time.seconds(1)),
-            AudioStream("audio-1", duration=Time.seconds(1), sample_rate=48_000),
+            VideoStream(
+                "video-1",
+                duration=Time.seconds(1),
+                binding=video_binding,
+            ),
+            AudioStream(
+                "audio-1",
+                duration=Time.seconds(1),
+                sample_rate=48_000,
+                binding=audio_binding,
+            ),
         ),
         confirmed_stream_ids=("video-1",),
     )
@@ -245,7 +259,8 @@ def test_reselect_dialog_requires_explicit_mapping_and_second_fresh_check(
         dialog.show()
         _wait_until(lambda: dialog._review.isEnabled())
         assert all(combo.currentData() is None for combo in dialog._combos.values())
-        assert all(not box.isChecked() for box in dialog._confirmed_boxes.values())
+        assert dialog._confirmed_boxes["video-1"].isChecked()
+        assert not dialog._confirmed_boxes["audio-1"].isChecked()
         assert "global #0" in dialog._candidate_summary.text()
         assert "global #1" in dialog._candidate_summary.text()
 
@@ -265,6 +280,145 @@ def test_reselect_dialog_requires_explicit_mapping_and_second_fresh_check(
         assert dialog.confirmation is not None
         assert dialog.confirmation.check.confirmed_stream_ids == ("video-1",)
         assert dialog.result() == 1
+        dialog.reject()
+    finally:
+        _dispose(window)
+
+
+def test_reselect_dialog_prefills_only_matching_current_bindings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.core import ContainerStreamBinding, StreamKind
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._workspace_media_reselect import (
+        MediaStreamReselectReviewDialog,
+    )
+    import movix.media.observation_owner as observation_owner
+
+    media_path = tmp_path / "prefill.mov"
+    media_path.write_bytes(b"media")
+    asset = _asset(
+        media_path,
+        video_binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+        audio_binding=ContainerStreamBinding(1, StreamKind.AUDIO, 99),
+    )
+
+    def observe(asset_id, _target, *, location, **_kwargs):
+        from movix.media import AssetObservedMedia
+
+        return AssetObservedMedia(asset_id, location, _baseline())
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe)
+    window = WorkspaceWindow()
+    assert window.open_project(_project_file(tmp_path / "prefill.movix", asset))
+    try:
+        target = window._command_router.snapshot().current_target
+        assert target is not None
+        session = window.workspace.get_project_session(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+        )
+        project = session.observe().project
+        dialog = MediaStreamReselectReviewDialog(
+            project=project,
+            asset=project.assets[0],
+            session=session,
+            scope=_scope(session, target, project),
+            observation_owner=window.workspace.media_observation_owner,
+            parent=window,
+        )
+        dialog.show()
+        _wait_until(lambda: dialog._review.isEnabled())
+        assert dialog._combos["video-1"].currentData() == 0
+        assert dialog._combos["audio-1"].currentData() is None
+        assert dialog._confirmed_boxes["video-1"].isChecked()
+        assert not dialog._confirmed_boxes["audio-1"].isChecked()
+        assert not dialog._confirm.isEnabled()
+
+        dialog._combos["audio-1"].setCurrentIndex(
+            dialog._combos["audio-1"].findData(1)
+        )
+        dialog._review.click()
+        _wait_until(lambda: dialog._confirm.isEnabled())
+        dialog._confirm.click()
+        _wait_until(lambda: dialog.result() != 0)
+        assert dialog.confirmation is not None
+        assert dialog.confirmation.check.accepted
+        assert dialog._combos["audio-1"].currentData() == 1
+        dialog.reject()
+    finally:
+        _dispose(window)
+
+
+def test_reselect_dialog_does_not_reuse_changed_physical_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.core import ContainerStreamBinding, StreamKind
+    from movix.ui.qt import WorkspaceWindow
+    from movix.ui.qt._workspace_media_reselect import (
+        MediaStreamReselectReviewDialog,
+    )
+    import movix.media.observation_owner as observation_owner
+
+    media_path = tmp_path / "changed.mov"
+    media_path.write_bytes(b"media")
+    asset = _asset(
+        media_path,
+        video_binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+        audio_binding=ContainerStreamBinding(1, StreamKind.AUDIO, 12),
+    )
+    calls = 0
+
+    def observe(asset_id, _target, *, location, **_kwargs):
+        from movix.media import AssetObservedMedia
+
+        nonlocal calls
+        calls += 1
+        baseline = _baseline()
+        if calls >= 3:
+            baseline = replace(
+                baseline,
+                physical_streams=(
+                    replace(
+                        baseline.physical_streams[0], format_stream_id=77
+                    ),
+                    baseline.physical_streams[1],
+                ),
+            )
+        return AssetObservedMedia(asset_id, location, baseline)
+
+    monkeypatch.setattr(observation_owner, "observe_media_target", observe)
+    window = WorkspaceWindow()
+    assert window.open_project(_project_file(tmp_path / "changed.movix", asset))
+    try:
+        target = window._command_router.snapshot().current_target
+        assert target is not None
+        session = window.workspace.get_project_session(
+            tab_id=target.tab_id,
+            session_id=target.session_id,
+        )
+        project = session.observe().project
+        dialog = MediaStreamReselectReviewDialog(
+            project=project,
+            asset=project.assets[0],
+            session=session,
+            scope=_scope(session, target, project),
+            observation_owner=window.workspace.media_observation_owner,
+            parent=window,
+        )
+        dialog.show()
+        _wait_until(lambda: dialog._review.isEnabled())
+        assert dialog._combos["video-1"].currentData() == 0
+        assert dialog._combos["audio-1"].currentData() == 1
+        assert dialog._confirm.isEnabled()
+        dialog._confirm.click()
+        _wait_until(lambda: calls >= 3 and dialog._review.isEnabled())
+        assert dialog._combos["video-1"].currentData() is None
+        assert dialog._combos["audio-1"].currentData() == 1
+        assert dialog.confirmation is None
+        assert not dialog._confirm.isEnabled()
         dialog.reject()
     finally:
         _dispose(window)
@@ -443,6 +597,10 @@ def test_reselect_zh_catalogue_has_product_strings() -> None:
         assert QCoreApplication.translate(
             "MediaStreamReselectReviewDialog", "Confirm Stream Reselect"
         ) == "确认重新选择流"
+        assert QCoreApplication.translate(
+            "MediaStreamReselectReviewDialog",
+            "Current bindings are shown only when fresh evidence matches.",
+        ) == "仅在新鲜证据匹配时预选当前绑定。"
         assert QCoreApplication.translate(
             "MediaStreamReselectReviewDialog", "Physical candidates"
         ) == "物理候选流"

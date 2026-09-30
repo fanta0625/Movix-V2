@@ -35,7 +35,13 @@ from movix.app import (
     ProjectSession,
     evaluate_media_stream_reselect_candidate,
 )
-from movix.core import Asset, ContainerStreamBinding, Project, StreamKind
+from movix.core import (
+    Asset,
+    ContainerStreamBinding,
+    PhysicalStreamSignature,
+    Project,
+    StreamKind,
+)
 from movix.core._project import Project
 from movix.media import (
     AssetObservedMedia,
@@ -103,6 +109,8 @@ class MediaStreamReselectReviewDialog(QDialog):
         self._pending_confirmed_ids: tuple[str, ...] = ()
         self._combos: dict[str, QComboBox] = {}
         self._confirmed_boxes: dict[str, QCheckBox] = {}
+        self._shown_signatures: tuple[PhysicalStreamSignature, ...] = ()
+        self._candidates_populated = False
 
         self.setObjectName("movix-media-stream-reselect-review")
         self.setModal(True)
@@ -183,7 +191,9 @@ class MediaStreamReselectReviewDialog(QDialog):
             combo = QComboBox(self._table)
             combo.setObjectName(f"movix-media-stream-choice-{stream.id}")
             combo.setToolTip(
-                self.tr("Choose one physical Stream explicitly; no default is used.")
+                self.tr(
+                    "Current bindings are shown only when fresh evidence matches."
+                )
             )
             combo.setAccessibleName(
                 self.tr("Physical Stream for {stream}").format(stream=stream.id)
@@ -196,7 +206,7 @@ class MediaStreamReselectReviewDialog(QDialog):
             confirmed.setObjectName(
                 f"movix-media-stream-confirm-{stream.id}"
             )
-            confirmed.setChecked(False)
+            confirmed.setChecked(stream.id in self._asset.confirmed_stream_ids)
             confirmed.setAccessibleName(
                 self.tr("Confirm use of Core Stream {stream}").format(
                     stream=stream.id
@@ -346,6 +356,30 @@ class MediaStreamReselectReviewDialog(QDialog):
         for stream in self._asset.streams:
             combo = self._combos[stream.id]
             previous = combo.currentData()
+            if self._candidates_populated:
+                previous_signature = next(
+                    (
+                        signature for signature in self._shown_signatures
+                        if signature.container_stream_index == previous
+                    ),
+                    None,
+                )
+                selected_index = previous
+                identity = (
+                    (previous_signature.kind, previous_signature.format_stream_id)
+                    if previous_signature is not None
+                    else None
+                )
+            else:
+                binding = stream.binding
+                selected_index = (
+                    binding.container_stream_index
+                    if isinstance(binding, ContainerStreamBinding) else None
+                )
+                identity = (
+                    (binding.kind, binding.format_stream_id)
+                    if isinstance(binding, ContainerStreamBinding) else None
+                )
             combo.blockSignals(True)
             combo.clear()
             combo.addItem(self.tr("Choose a physical Stream…"), None)
@@ -354,9 +388,21 @@ class MediaStreamReselectReviewDialog(QDialog):
                     _physical_stream_text(self, signature),
                     signature.container_stream_index,
                 )
-            index = combo.findData(previous)
-            combo.setCurrentIndex(index if index >= 0 else 0)
+            matching = next(
+                (
+                    signature for signature in signatures
+                    if signature.container_stream_index == selected_index
+                    and (signature.kind, signature.format_stream_id) == identity
+                ),
+                None,
+            )
+            combo.setCurrentIndex(
+                combo.findData(matching.container_stream_index)
+                if matching is not None else 0
+            )
             combo.blockSignals(False)
+        self._shown_signatures = signatures
+        self._candidates_populated = True
 
     def _selection_changed(self, *_args) -> None:
         """Invalidate the first review whenever explicit intent changes."""

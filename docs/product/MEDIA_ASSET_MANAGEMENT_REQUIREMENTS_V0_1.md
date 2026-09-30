@@ -394,8 +394,8 @@ Recheck 在 Relink 前后都只产生 observation，不能接受媒体、建立 
 
 - 不提供任何第一流、唯一同类流、扩展名、Stream ID 或数组位置 fallback；
 - 提交前显示旧/新global identity、全部引用与受影响Preview/Export；
-- 当前 Media Panel 的独立 `Reselect Streams…` review 必须展示当前 Core Stream/confirmed selection、候选物理 Stream 的 global index、kind、format ID 与影响摘要；第一次检查和第二次确认都必须来自同一标签当前语义目标的 fresh 完整证据；
-- 用户必须逐条明确映射并再次确认；取消、切候选、切标签、关闭标签或迟到结果不得提交；Router 不信任 confirmation 中的 accepted/no-op/影响摘要，而是重新取得 fresh evidence 计算 admission；
+- 当前 Media Panel 的独立 `Reselect Streams…` review 必须展示当前 Core Stream/confirmed selection、候选物理 Stream 的 global index、kind、format ID 与影响摘要；新鲜证据的 global index、kind、format ID 与现有 binding 全部匹配时可预选现有映射及确认集合，不匹配时保持待选，不得猜测或自动提交；第一次检查和第二次确认都必须来自同一标签当前语义目标的 fresh 完整证据；
+- 用户必须复查逐条映射并再次确认；取消、切候选、切标签、关闭标签或迟到结果不得提交；Router 不信任 confirmation 中的 accepted/no-op/影响摘要，而是重新取得 fresh evidence 计算 admission；
 - 失败、取消或 stale 时，旧 Stream、binding、Clip、history 和 dirty 全部不变；
 - Relink 不能代替 Stream 重选，Stream 重选也不能静默改变 Timeline placement 或 A/V link；
 - 只有全部现有引用、source范围、时间和下游语义仍合法时才能整体成功，否则整体拒绝；

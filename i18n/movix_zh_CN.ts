@@ -1723,7 +1723,7 @@ No visible video; canonical silence</source>
     <message><source>Current binding / confirmed</source><translation>当前绑定 / 已确认</translation></message>
     <message><source>Physical Stream</source><translation>物理 Stream</translation></message>
     <message><source>Confirm use</source><translation>确认使用</translation></message>
-    <message><source>Choose one physical Stream explicitly; no default is used.</source><translation>请明确选择一个物理流；不会使用默认选择。</translation></message>
+    <message><source>Current bindings are shown only when fresh evidence matches.</source><translation>仅在新鲜证据匹配时预选当前绑定。</translation></message>
     <message><source>Physical Stream for {stream}</source><translation>{stream} 的物理流</translation></message>
     <message><source>Choose a physical Stream…</source><translation>选择物理流…</translation></message>
     <message><source>Use</source><translation>使用</translation></message>
