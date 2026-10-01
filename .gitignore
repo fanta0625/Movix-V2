@@ -7,6 +7,8 @@ __pycache__/
 /htmlcov/
 /junit.xml
 /test-results/
+/test/
+*.log
 .pytest_cache/
 tests/.tmp/
 # Legacy scratch directory; new task artifacts belong in tests/.tmp/.
