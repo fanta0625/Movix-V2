@@ -440,6 +440,238 @@ def test_timeline_gesture_catches_up_suppressed_program_position(
         _dispose(window, qt_application)
 
 
+def _pixels_per_second(timeline: object) -> Fraction:
+    projection = timeline.root._render_owner.projection
+    assert projection is not None
+    return Fraction(projection._pixels_per_second)
+
+
+def test_ruler_drag_renders_exactly_one_complete_playhead(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """A live drag must never show both playhead sets at once.
+
+    The reported regression was the authoritative solid playhead and the
+    pointer-feedback playhead being drawn together. During the drag exactly
+    one complete set (handle, ruler stem, body line) follows the pointer;
+    outside it only the authoritative set is drawn.
+    """
+
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        before = _project_fingerprint(session)
+        assert timeline.visible_playhead_sets() == ("authoritative",)
+        timeline.press_ruler(Time.seconds(0))
+        for fraction in (
+            Fraction(1, 4),
+            Fraction(1, 2),
+            Fraction(3, 4),
+            Fraction(1, 2),
+        ):
+            timeline.move_ruler_pointer_to(Time.seconds(fraction))
+            assert timeline.authoritative_playhead_visible() is False
+            assert timeline.scrub_playhead_visible() is True
+            assert timeline.visible_playhead_sets() == ("scrub",)
+            assert _project_fingerprint(session) == before
+        timeline.release_ruler_pointer()
+        assert timeline.authoritative_playhead_visible() is True
+        assert timeline.scrub_playhead_visible() is False
+        assert timeline.visible_playhead_sets() == ("authoritative",)
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_ruler_scrub_feedback_follows_pointer_without_project_side_effects(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``TE-REQ-035``: the drag has clear live position feedback.
+
+    Every pointer target must move the transient scrub feedback immediately,
+    independent of whether a Program frame has been accepted yet, while the
+    authoritative projection playhead and the Project stay untouched by the
+    presentation-only position. Release still lands the Program on the exact
+    final target within one edit frame.
+    """
+
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        before = _project_fingerprint(session)
+        pps = _pixels_per_second(timeline)
+        one_frame = Fraction(1, 25)
+        assert timeline.scrub_playhead_scene_x() is None
+        assert timeline.rendered_scrub_playhead_active() is False
+        assert timeline.visible_playhead_sets() == ("authoritative",)
+
+        targets = [Fraction(index, 20) for index in range(1, 11)]
+        targets += [Fraction(index, 20) for index in range(9, 0, -1)]
+        timeline.press_ruler(Time.seconds(0))
+        for fraction in targets:
+            timeline.move_ruler_pointer_to(Time.seconds(fraction))
+            feedback = timeline.scrub_playhead_scene_x()
+            assert feedback is not None
+            assert (
+                abs(Fraction(feedback) / pps - fraction) <= one_frame
+            ), (float(Fraction(feedback) / pps), float(fraction))
+            assert timeline.rendered_scrub_playhead_active() is True
+            assert timeline.visible_playhead_sets() == ("scrub",)
+            assert (
+                abs(
+                    timeline.rendered_scrub_playhead_scene_x()
+                    - float(Fraction(feedback))
+                )
+                < 1e-6
+            )
+            # The presentation-only feedback never mutates the Project.
+            assert _project_fingerprint(session) == before
+
+        final = targets[-1]
+        timeline.release_ruler_pointer()
+        assert timeline.scrub_playhead_scene_x() is None
+        assert timeline.rendered_scrub_playhead_active() is False
+        assert timeline.visible_playhead_sets() == ("authoritative",)
+        preview = driver.preview()
+        driver.wait_for(
+            lambda: (
+                preview.position() is not None
+                and abs(preview.position().to_fraction() - final)
+                <= one_frame
+            ),
+            description="released scrub to land on the exact final target",
+            observe=preview.position,
+        )
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_escaped_scrub_feedback_clears_without_claiming_a_position(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Escape cancels the gesture and drops the transient feedback entirely."""
+
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        before = _project_fingerprint(session)
+        stable = _current_session(window).observe().project.timeline.duration
+        timeline.click_ruler(stable)
+        driver.wait_for(
+            lambda: timeline.playhead() == stable,
+            description="stable seek to settle before the escaped scrub",
+            observe=timeline.playhead,
+        )
+        timeline.press_ruler(stable)
+        timeline.move_ruler_pointer_to(Time.seconds(Fraction(1, 2)))
+        assert timeline.scrub_playhead_scene_x() is not None
+        assert timeline.rendered_scrub_playhead_active() is True
+        assert timeline.visible_playhead_sets() == ("scrub",)
+        accepted_before_escape = timeline.playhead()
+        timeline.cancel_drag_with_escape()
+        assert timeline.scrub_playhead_scene_x() is None
+        assert timeline.rendered_scrub_playhead_active() is False
+        assert timeline.visible_playhead_sets() == ("authoritative",)
+        # Escape cancels the gesture without issuing another seek; it cannot
+        # invent a position or leave the transient feedback behind.
+        assert timeline.playhead() == accepted_before_escape
+        assert timeline.root.has_active_playhead_scrub is False
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_blocked_scrub_keeps_stable_playhead_while_feedback_follows(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """``PM-REQ-030``: a blocked target is never written as the accepted playhead.
+
+    The pointer intent may still be shown as transient feedback, but neither
+    the authoritative Timeline playhead nor the Project may move to a target
+    that was never executed. Release clears the feedback and keeps the stable
+    position.
+    """
+
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        runtime = window._current_runtime()
+        preview_runtime = runtime.preview_runtime
+        stable = Time.seconds(Fraction(1, 5))
+        timeline.click_ruler(stable)
+        driver.wait_for(
+            lambda: timeline.playhead() == stable,
+            description="accepted seek to establish a stable position",
+            observe=timeline.playhead,
+        )
+        stable_playhead = timeline.playhead()
+        preview_runtime._set_blocked("media_missing", "File missing")
+        driver.process_events()
+        assert preview_runtime.is_blocked is True
+        before = _project_fingerprint(session)
+        pps = _pixels_per_second(timeline)
+        one_frame = Fraction(1, 25)
+
+        timeline.press_ruler(stable)
+        for fraction in (Fraction(1, 2), Fraction(3, 4), Fraction(1, 2)):
+            timeline.move_ruler_pointer_to(Time.seconds(fraction))
+            feedback = timeline.scrub_playhead_scene_x()
+            assert feedback is not None
+            assert abs(Fraction(feedback) / pps - fraction) <= one_frame
+            assert timeline.visible_playhead_sets() == ("scrub",)
+            # The failed/unexecuted target is never the accepted playhead.
+            assert timeline.playhead() == stable_playhead
+            assert _project_fingerprint(session) == before
+        timeline.release_ruler_pointer()
+        driver.process_events()
+        assert timeline.scrub_playhead_scene_x() is None
+        assert timeline.rendered_scrub_playhead_active() is False
+        assert timeline.visible_playhead_sets() == ("authoritative",)
+        assert timeline.playhead() == stable_playhead
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_scrub_feedback_clears_on_tab_switch(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Switching tabs suspends the old Timeline and drops the transient feedback."""
+
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        second = tmp_path / "second.movix.json"
+        shutil.copy2(_FIXTURES / "preview_project.movix.json", second)
+        shutil.copy2(
+            _FIXTURES / "preview_25fps.mp4",
+            tmp_path / "preview_25fps.mp4",
+        )
+        assert window.open_project(second) is not None
+        driver.process_events()
+        driver.select_tab(0)
+        first_timeline = driver.timeline()
+        first_timeline.press_ruler(Time.seconds(0))
+        first_timeline.move_ruler_pointer_to(Time.seconds(Fraction(1, 2)))
+        assert first_timeline.scrub_playhead_scene_x() is not None
+        assert first_timeline.rendered_scrub_playhead_active() is True
+        assert first_timeline.visible_playhead_sets() == ("scrub",)
+        driver.select_tab(1)
+        driver.process_events()
+        # The old Timeline is suspended and its transient feedback is dropped;
+        # switching back must not resurrect the pending position.
+        assert first_timeline.scrub_playhead_scene_x() is None
+        driver.select_tab(0)
+        driver.process_events()
+        restored = driver.timeline()
+        assert restored.scrub_playhead_scene_x() is None
+        assert restored.rendered_scrub_playhead_active() is False
+        assert restored.visible_playhead_sets() == ("authoritative",)
+    finally:
+        _dispose(window, qt_application)
+
+
 def _dispose(window, application) -> None:
     window.close()
     application.processEvents()

@@ -629,6 +629,7 @@ class _TimelineQuickAdapter(QWidget):
         self._qml_core_projection: dict[str, object] | None = None
         self._qml_projection_ticks: list[object] = []
         self._qml_projection_playhead: dict[str, object] | None = None
+        self._qml_scrub_playhead: dict[str, object] = {}
         self._qml_projection_viewport: dict[str, object] | None = None
         self._cards_model = _TimelineCardsModel(self)
         self._filmstrip_models: dict[
@@ -678,6 +679,12 @@ class _TimelineQuickAdapter(QWidget):
         self._pointer_state: _PointerState | None = None
         self._marker_pointer: _MarkerPointerState | None = None
         self._playhead_pointer: _PlayheadPointerState | None = None
+        # Presentation-only scrub position (``TE-REQ-035``): the exact pointer
+        # target as a scene x while a ruler/playhead drag is in flight. It
+        # never enters the projection, Project, history or transport truth; it
+        # only lets the visible playhead follow the pointer without claiming an
+        # unexecuted or failed target as the accepted Program position.
+        self._scrub_playhead_scene_x: Fraction | None = None
         # Session-only per-tab follow-ready state for TE-REQ-039A. It is armed
         # by an accepted discrete seek or explicit Program Play/Resume/Replay
         # and disarmed by pause, manual navigation, zoom or a continuous scrub.
@@ -3801,8 +3808,59 @@ class _TimelineQuickAdapter(QWidget):
             self.playhead_scrub_started.emit()
         time = self._time_for_window_x(current_x, envelope)
         if time is not None:
+            self._set_scrub_playhead(time)
             self.playhead_scrub_updated.emit(time)
         return True
+
+    def _set_scrub_playhead(self, time: Time) -> None:
+        """Track one exact pointer scrub target as presentation-only feedback.
+
+        The scene x mirrors the projection playhead geometry formula so the
+        QML leaf can draw the pending position with the same coordinate math.
+        A discrete seek result still owns the accepted Program position; this
+        value only follows the pointer while the gesture is live.
+        """
+
+        projection = self._render_owner.projection
+        if projection is None:
+            return
+        scene_x = time.to_fraction() * projection._pixels_per_second
+        if scene_x == self._scrub_playhead_scene_x:
+            return
+        self._scrub_playhead_scene_x = scene_x
+        self._publish_scrub_playhead()
+
+    def _clear_scrub_playhead(self) -> None:
+        """Drop the transient scrub feedback without touching owner truth."""
+
+        if self._scrub_playhead_scene_x is None:
+            return
+        self._scrub_playhead_scene_x = None
+        self._publish_scrub_playhead()
+
+    def _publish_scrub_playhead(self) -> None:
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            root = quick_view.rootObject()
+        except RuntimeError:
+            return
+        if root is None:
+            return
+        scene_x = self._scrub_playhead_scene_x
+        value: dict[str, object] = (
+            {}
+            if scene_x is None
+            else {"sceneX": float(scene_x), "themeToken": "playhead"}
+        )
+        if value == self._qml_scrub_playhead:
+            return
+        try:
+            root.setProperty("scrubPlayhead", value)
+        except RuntimeError:
+            return
+        self._qml_scrub_playhead = value
 
     def _release_playhead_pointer(self) -> None:
         pointer = self._playhead_pointer
@@ -3811,6 +3869,7 @@ class _TimelineQuickAdapter(QWidget):
         self._playhead_pointer = None
         self._left_press_handled = False
         self._hover_hit = None
+        self._clear_scrub_playhead()
         self._release_pointer_capture()
         self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
         self._set_pointer_visual()
@@ -5013,6 +5072,7 @@ class _TimelineQuickAdapter(QWidget):
             pointer = self._playhead_pointer
             self._playhead_pointer = None
             self._left_press_handled = False
+            self._clear_scrub_playhead()
             if pointer.scrub_started:
                 self.playhead_scrub_released.emit()
             self.drag_active_changed.emit(False)
@@ -7881,6 +7941,7 @@ class _TimelineQuickAdapter(QWidget):
                 root.setProperty("projectionTicks", [])
                 root.setProperty("projectionPlayhead", _empty_qml_playhead())
                 root.setProperty("projectionViewport", _empty_qml_viewport())
+                root.setProperty("scrubPlayhead", {})
                 root.setProperty("cardVisuals", {})
                 root.setProperty("cardGeometry", {})
                 root.setProperty("cardFilmstrip", {})
@@ -7902,6 +7963,7 @@ class _TimelineQuickAdapter(QWidget):
         self._qml_projection_ticks = []
         self._qml_projection_playhead = None
         self._qml_projection_viewport = None
+        self._qml_scrub_playhead = {}
         self._qml_cards_model = None
         self._qml_card_visuals = {}
         self._qml_card_geometry = {}

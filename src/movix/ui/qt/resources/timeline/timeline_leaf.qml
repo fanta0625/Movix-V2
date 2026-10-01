@@ -40,6 +40,12 @@ Item {
         themeToken: "playhead",
         layerZ: 0
     })
+    // Presentation-only scrub position while a ruler/playhead drag is live.
+    // It follows the exact pointer target without ever owning the accepted
+    // Program position: the projection playhead stays the owner's value until
+    // an accepted seek/playback update, and this feedback is cleared on
+    // release, cancel, revoke, tab switch or renderer teardown.
+    property var scrubPlayhead: ({})
     property var projectionViewport: ({
         width: 640,
         height: 360,
@@ -99,6 +105,11 @@ Item {
     property real renderedTimelineGutterWidth: timelineGutterWidth
     property real renderedVisibleSceneX: projectionViewport.visibleScene.x
     property real renderedPlayheadX: projectionPlayhead.line.x
+    property bool renderedScrubPlayheadActive: scrubPlayhead
+        && scrubPlayhead.sceneX !== undefined
+    property real renderedScrubPlayheadSceneX: renderedScrubPlayheadActive
+        ? scrubPlayhead.sceneX
+        : 0
     property string renderedPointerSummary: pointerSummary()
     property string renderedMarkerSummary: markerSummary()
     property int renderedMarkerCount: projection.markers.length
@@ -805,6 +816,7 @@ Item {
 
             Rectangle {
                 objectName: "timelinePlayheadHandle"
+                visible: !root.renderedScrubPlayheadActive
                 x: {
                     var exactX = root.timelineGutterWidth
                         + root.projectionViewport.framingInsetX
@@ -829,6 +841,7 @@ Item {
 
             Rectangle {
                 objectName: "timelinePlayheadRulerStem"
+                visible: !root.renderedScrubPlayheadActive
                 x: {
                     var exactX = root.timelineGutterWidth
                         + root.projectionViewport.framingInsetX
@@ -844,6 +857,48 @@ Item {
                 )
                 color: root.themeColor(root.projectionPlayhead.themeToken)
                 z: root.projectionPlayhead.layerZ + 3
+            }
+
+            Rectangle {
+                objectName: "timelineScrubPlayheadHandle"
+                visible: root.renderedScrubPlayheadActive
+                x: {
+                    var exactX = root.timelineGutterWidth
+                        + root.projectionViewport.framingInsetX
+                        - root.projectionViewport.scrollX
+                        + root.scrubPlayhead.sceneX
+                            * root.projectionViewport.scaleX
+                        - width / 2
+                    return Math.max(
+                        0,
+                        Math.min(parent.width - width, exactX)
+                    )
+                }
+                y: root.projectionPlayhead.handle.y
+                width: Math.max(1, root.projectionPlayhead.handle.width)
+                height: root.projectionPlayhead.handle.height
+                radius: 2
+                color: root.themeColor(root.scrubPlayhead.themeToken)
+                z: root.projectionPlayhead.layerZ + 4
+            }
+
+            Rectangle {
+                objectName: "timelineScrubPlayheadRulerStem"
+                visible: root.renderedScrubPlayheadActive
+                x: root.timelineGutterWidth
+                    + root.projectionViewport.framingInsetX
+                    - root.projectionViewport.scrollX
+                    + root.scrubPlayhead.sceneX
+                        * root.projectionViewport.scaleX
+                y: root.projectionPlayhead.handle.height
+                width: Math.max(1, root.projectionPlayhead.line.width)
+                height: Math.max(
+                    0,
+                    root.projection.ruler.geometry.height
+                        - root.projectionPlayhead.handle.height
+                )
+                color: root.themeColor(root.scrubPlayhead.themeToken)
+                z: root.projectionPlayhead.layerZ + 4
             }
 
             Rectangle {
@@ -1559,6 +1614,7 @@ Item {
 
                 Rectangle {
                     objectName: "timelinePlayheadLine"
+                    visible: !root.renderedScrubPlayheadActive
                     x: root.projectionViewport.framingInsetX
                         - root.projectionViewport.scrollX
                         + root.projectionPlayhead.line.x * root.projectionViewport.scaleX
@@ -1567,6 +1623,20 @@ Item {
                     height: parent.height
                     color: root.themeColor(root.projectionPlayhead.themeToken)
                     z: root.projectionPlayhead.layerZ
+                }
+
+                Rectangle {
+                    objectName: "timelineScrubPlayheadLine"
+                    visible: root.renderedScrubPlayheadActive
+                    x: root.projectionViewport.framingInsetX
+                        - root.projectionViewport.scrollX
+                        + root.scrubPlayhead.sceneX
+                            * root.projectionViewport.scaleX
+                    y: 0
+                    width: Math.max(1, root.projectionPlayhead.line.width)
+                    height: parent.height
+                    color: root.themeColor(root.scrubPlayhead.themeToken)
+                    z: root.projectionPlayhead.layerZ + 1
                 }
             }
 

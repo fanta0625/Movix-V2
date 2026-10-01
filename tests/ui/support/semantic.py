@@ -3301,6 +3301,67 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError("Timeline has no active projection")
         return projection._playhead
 
+    def scrub_playhead_scene_x(self) -> Any:
+        """Return the exact presentation-only scrub feedback x, or ``None``.
+
+        This is the pointer-intent feedback, never the accepted Program
+        position. ``None`` means no scrub feedback is being rendered.
+        """
+
+        return self.root._scrub_playhead_scene_x
+
+    def rendered_scrub_playhead_active(self) -> bool:
+        """Return whether the QML leaf is drawing the scrub feedback."""
+
+        return bool(
+            self.qml_root.property("renderedScrubPlayheadActive")
+        )
+
+    def rendered_scrub_playhead_scene_x(self) -> float:
+        """Return the QML-drawn scrub feedback scene x (0 when inactive)."""
+
+        return float(
+            self.qml_root.property("renderedScrubPlayheadSceneX")
+        )
+
+    def authoritative_playhead_visible(self) -> bool:
+        """Return whether the accepted-position playhead set is drawn."""
+
+        return all(
+            self._quick_item(name).isVisible()
+            for name in (
+                "timelinePlayheadHandle",
+                "timelinePlayheadRulerStem",
+                "timelinePlayheadLine",
+            )
+        )
+
+    def scrub_playhead_visible(self) -> bool:
+        """Return whether the pointer-feedback playhead set is drawn."""
+
+        return all(
+            self._quick_item(name).isVisible()
+            for name in (
+                "timelineScrubPlayheadHandle",
+                "timelineScrubPlayheadRulerStem",
+                "timelineScrubPlayheadLine",
+            )
+        )
+
+    def visible_playhead_sets(self) -> tuple[str, ...]:
+        """Return which complete playhead sets are currently visible.
+
+        Exactly one set must be visible during a live ruler/playhead drag and
+        only the authoritative set outside it; seeing both is ghosting.
+        """
+
+        sets: list[str] = []
+        if self.authoritative_playhead_visible():
+            sets.append("authoritative")
+        if self.scrub_playhead_visible():
+            sets.append("scrub")
+        return tuple(sets)
+
     def viewport_scale(self) -> object:
         adapter = self.root
         envelope = adapter._input_envelope()
