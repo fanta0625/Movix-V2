@@ -547,7 +547,7 @@ def _clip_reasons(
                         reasons,
                         MediaStreamReselectReasonCode.CLIP_RANGE_MISMATCH,
                     )
-    return tuple(reasons), tuple(sorted(clip_ids))
+    return tuple(reasons), tuple(sorted(set(clip_ids)))
 
 
 def _baseline_view(asset: Asset) -> ExpectedAssetMediaBaselineView | None:

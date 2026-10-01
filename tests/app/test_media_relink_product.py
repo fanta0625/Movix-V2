@@ -23,6 +23,7 @@ from movix.app import (
 )
 from movix.core import (
     Asset,
+    AudioStream,
     ContainerStreamBinding,
     ExpectedMediaBaseline,
     FrameRate,
@@ -34,6 +35,8 @@ from movix.core import (
     ProgramSettings,
     StreamKind,
     Time,
+    TimeRange,
+    TrackKind,
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
@@ -47,6 +50,7 @@ from movix.media import (
     MediaUriKind,
 )
 
+from tests.core.support import insert_av_clip, make_empty_project
 from tests.preflight.expected_media_support import (
     expected_media_baseline,
     media_batch,
@@ -758,3 +762,143 @@ def test_relink_save_as_close_reopen_preserves_candidate_location(
         session_id=current.session_id,
     ).observe().project
     assert restored.assets[0].semantic_media_target == candidate
+
+
+def _two_stream_baseline() -> ExpectedMediaBaseline:
+    video = expected_media_baseline().physical_streams[0]
+    audio = PhysicalStreamSignature(
+        1,
+        12,
+        StreamKind.AUDIO,
+        Fraction(1, 48_000),
+        Time.zero(),
+        Time.zero(),
+        Time.seconds(1),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        48_000,
+    )
+    return replace(
+        expected_media_baseline(),
+        physical_streams=(video, audio),
+    )
+
+
+def test_composite_clip_relink_reports_unique_affected_clip_ids(
+    tmp_path: Path,
+) -> None:
+    """A composite Clip referencing one Asset twice must dedupe its IDs.
+
+    Both the Video and the Audio Element of one composite Clip point at the
+    same Asset, so the per-Element walk reports the Clip ID twice.  The
+    accepted relink path must report the distinct referencing Clip set instead
+    of tripping the sorted/unique ``affected_clip_ids`` invariant.
+    """
+
+    project = make_empty_project(
+        name="Composite Relink", project_id="relink-composite"
+    )
+    asset = project.add_asset(
+        asset_id="asset-relink",
+        name="Composite Relink Camera",
+        semantic_media_target=LocalSemanticMediaTarget(
+            MediaPathFlavor.POSIX,
+            "/media/asset-relink.mov",
+        ),
+        expected_media_baseline=_two_stream_baseline(),
+        streams=(
+            VideoStream(
+                id="video-1",
+                duration=Time.seconds(1),
+                frame_rate=FrameRate(25),
+                binding=ContainerStreamBinding(0, StreamKind.VIDEO, 11),
+            ),
+            AudioStream(
+                id="audio-1",
+                duration=Time.seconds(1),
+                sample_rate=48_000,
+                binding=ContainerStreamBinding(1, StreamKind.AUDIO, 12),
+            ),
+        ),
+        confirmed_stream_ids=("video-1", "audio-1"),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    track = editor.add_track(
+        track_id="media-track",
+        name="V1",
+        kind=TrackKind.MEDIA,
+    )
+    insert_av_clip(
+        editor,
+        video_track_id=track.id,
+        asset_id=asset.id,
+        video_stream_id="video-1",
+        audio_stream_id="audio-1",
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        video_clip_id="clip-av",
+        audio_clip_id="clip-av-audio",
+        link_id="link-av",
+    )
+    project_path = (tmp_path / "composite-relink.movix").resolve()
+    project_path.write_bytes(
+        project_to_bytes(
+            project,
+            target_context=ProjectDocumentContext(
+                MediaPathFlavor.WINDOWS,
+                str(project_path).replace("\\", "/"),
+            ),
+        )
+    )
+    workspace = Workspace()
+    router = WorkspaceCommandRouter(workspace)
+    opened = router.dispatch(
+        WorkspaceCommandInvocation(
+            "relink-composite-open",
+            CommandId.DOCUMENT_OPEN,
+            router.snapshot().workspace_revision,
+        )
+    )
+    assert opened.status is CommandResultStatus.DIALOG_REQUIRED
+    result = router.continue_pending(
+        continuation=opened.continuation,
+        payload=OpenWorkspaceProjectRequest(
+            project_path,
+            opened.origin.captured_workspace_revision,
+        ),
+    )
+    assert result.status is CommandResultStatus.EXECUTED
+
+    candidate = LocalSemanticMediaTarget(
+        MediaPathFlavor.POSIX,
+        "/media/moved/asset-relink.mov",
+    )
+    check = _check(
+        workspace,
+        router,
+        candidate,
+        signature=_two_stream_baseline(),
+    )
+    assert check.accepted
+    assert check.affected_clip_ids == ("clip-av",)
+
+    committed = _dispatch_relink(
+        router,
+        MediaRelinkConfirmation(check, "relink-composite-tx"),
+    )
+    assert committed.status is CommandResultStatus.EXECUTED
+    assert committed.project_edit_result is not None
+    assert committed.project_edit_result.status is ProjectEditStatus.COMMITTED
+    target = router.snapshot().current_target
+    assert target is not None
+    after = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    ).observe()
+    assert after.project.assets[0].semantic_media_target == candidate
+    assert after.editing.history.entry_count == 1
+    assert after.project.timeline.get_clip("clip-av") is not None

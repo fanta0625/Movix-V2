@@ -166,6 +166,7 @@ def build_linked_av_project(media_path: Path) -> Project:
             VideoStream(
                 id="video-stream-0",
                 duration=Time(12, 25),
+                frame_rate=FrameRate(25, 1),
                 binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
             ),
             AudioStream(
@@ -177,6 +178,7 @@ def build_linked_av_project(media_path: Path) -> Project:
             VideoStream(
                 id="video-stream-2",
                 duration=Time(12, 25),
+                frame_rate=FrameRate(25, 1),
                 binding=ContainerStreamBinding(2, StreamKind.VIDEO, 3),
             ),
             AudioStream(
@@ -188,8 +190,9 @@ def build_linked_av_project(media_path: Path) -> Project:
         ),
     )
     editor = _Editor(project)
+    # The composite Clip owns its Audio Element, so no separate empty A1
+    # Track is materialized for this bound sample.
     video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
-    audio = editor.add_track(track_id="track-a1", name="A1", kind=TrackKind.MEDIA)
     for video_id, audio_id, link_id, at, source_start, duration in (
         (
             "clip-video-1",
@@ -218,7 +221,6 @@ def build_linked_av_project(media_path: Path) -> Project:
     ):
         insert_av_clip(editor,
             video_track_id=video.id,
-            audio_track_id=audio.id,
             asset_id="asset-main",
             video_stream_id="video-stream-2",
             audio_stream_id="audio-stream-3",

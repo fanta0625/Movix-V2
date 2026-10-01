@@ -267,7 +267,7 @@ def _structural_reasons(
             _append_once(reasons, MediaRelinkReasonCode.CLIP_RANGE_MISMATCH)
         elif source_range.end > signature.duration:
             _append_once(reasons, MediaRelinkReasonCode.CLIP_RANGE_MISMATCH)
-    return tuple(reasons), tuple(sorted(clip_ids))
+    return tuple(reasons), tuple(sorted(set(clip_ids)))
 
 
 def _iter_asset_media(project, asset):

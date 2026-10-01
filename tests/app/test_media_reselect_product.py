@@ -48,6 +48,7 @@ from movix.media import (
 )
 
 from tests.core.support import (
+    insert_av_clip,
     insert_media_clip,
     local_media_target,
     make_empty_project,
@@ -826,4 +827,171 @@ def test_reselect_save_close_reopen_restores_binding_and_confirmation(
         for stream in reopened_asset.streams
         if stream.binding is not None
     ) == (0, 1)
+    assert reopened.editing.history.entry_count == 0
+
+
+def test_composite_clip_reselect_reports_unique_affected_clip_ids(
+    tmp_path: Path,
+) -> None:
+    """One composite Clip twice referencing the Asset must not duplicate IDs.
+
+    A composite Clip owns both a Video and an Audio Element bound to the same
+    Asset, so a naive per-Element walk reports the Clip ID twice and the
+    accepted check fails its sorted/unique invariant.  The accepted Stream
+    Reselect path must instead report the distinct referencing Clip set.
+    """
+
+    project = make_empty_project(
+        name="Composite Reselect", project_id="reselect-composite"
+    )
+    asset = project.add_asset(
+        asset_id="asset-reselect",
+        name="Composite Camera",
+        semantic_media_target=local_media_target("media/reselect.mov"),
+        expected_media_baseline=_two_stream_baseline(),
+        streams=(
+            VideoStream(
+                id="video-1",
+                duration=Time.seconds(1),
+                frame_rate=FrameRate(25),
+                binding=None,
+            ),
+            AudioStream(
+                id="audio-1",
+                duration=Time.seconds(1),
+                sample_rate=48_000,
+                binding=None,
+            ),
+        ),
+        confirmed_stream_ids=("video-1", "audio-1"),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    track = editor.add_track(
+        track_id="media-track",
+        name="V1",
+        kind=TrackKind.MEDIA,
+    )
+    insert_av_clip(
+        editor,
+        video_track_id=track.id,
+        asset_id=asset.id,
+        video_stream_id="video-1",
+        audio_stream_id="audio-1",
+        at=Time.zero(),
+        asset_source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        video_clip_id="clip-av",
+        audio_clip_id="clip-av-audio",
+        link_id="link-av",
+    )
+    project_path = (tmp_path / "composite-reselect.movix").resolve()
+    project_path.write_bytes(
+        project_to_bytes(
+            project,
+            target_context=ProjectDocumentContext(
+                MediaPathFlavor.WINDOWS,
+                str(project_path).replace("\\", "/"),
+            ),
+        )
+    )
+    workspace, router = _open_project(project_path)
+    before = _scope_and_project(workspace, router)[1]
+
+    check = _check(workspace, router, confirmed=("video-1", "audio-1"))
+    assert check.accepted
+    assert check.no_op is False
+    assert check.affected_clip_ids == ("clip-av",)
+    assert check.affected_stream_ids == ("video-1", "audio-1")
+
+    result = _dispatch(
+        router,
+        MediaStreamReselectConfirmation(check, "reselect-composite-tx"),
+    )
+    assert result.project_edit_result is not None
+    assert result.project_edit_result.status is ProjectEditStatus.COMMITTED
+    target = router.snapshot().current_target
+    assert target is not None
+    session = workspace.get_project_session(
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+    )
+    committed = session.observe()
+    assert committed.project.timeline == before.timeline
+    assert committed.state.project_revision == 1
+    assert committed.editing.history.entry_count == 1
+    committed_asset = committed.project.assets[0]
+    assert committed_asset.confirmed_stream_ids == ("video-1", "audio-1")
+    assert tuple(
+        stream.binding.container_stream_index
+        for stream in committed_asset.streams
+        if stream.binding is not None
+    ) == (0, 1)
+    committed_clip = committed.project.timeline.get_clip("clip-av")
+    assert tuple(element.stream_id for element in committed_clip.elements) == (
+        "video-1",
+        "audio-1",
+    )
+
+    undone = router.dispatch(
+        WorkspaceCommandInvocation(
+            "reselect-composite-undo",
+            CommandId.EDIT_UNDO,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert undone.project_edit_result is not None
+    assert undone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert session.observe().project.assets[0] == before.assets[0]
+
+    redone = router.dispatch(
+        WorkspaceCommandInvocation(
+            "reselect-composite-redo",
+            CommandId.EDIT_REDO,
+            router.snapshot().workspace_revision,
+            target=router.snapshot().current_target,
+        )
+    )
+    assert redone.project_edit_result is not None
+    assert redone.project_edit_result.status is ProjectEditStatus.COMMITTED
+    assert session.observe().project.assets[0] == committed_asset
+
+    target = router.snapshot().current_target
+    assert target is not None
+    saved = router.dispatch(
+        WorkspaceCommandInvocation(
+            "reselect-composite-save",
+            CommandId.DOCUMENT_SAVE,
+            router.snapshot().workspace_revision,
+            target=target,
+            payload=SaveWorkspaceProjectRequest(
+                target.tab_id,
+                target.session_id,
+                target.expected_tab_revision,
+                target.expected_session_revision,
+                target.expected_project_revision,
+            ),
+        )
+    )
+    assert saved.status is CommandResultStatus.EXECUTED
+
+    reopened_workspace, reopened_router = _open_project(project_path)
+    reopened_target = reopened_router.snapshot().current_target
+    assert reopened_target is not None
+    reopened = reopened_workspace.get_project_session(
+        tab_id=reopened_target.tab_id,
+        session_id=reopened_target.session_id,
+    ).observe()
+    reopened_asset = reopened.project.assets[0]
+    assert reopened_asset.confirmed_stream_ids == ("video-1", "audio-1")
+    assert reopened_asset.expected_media_baseline == _two_stream_baseline()
+    assert tuple(
+        stream.binding.container_stream_index
+        for stream in reopened_asset.streams
+        if stream.binding is not None
+    ) == (0, 1)
+    reopened_clip = reopened.project.timeline.get_clip("clip-av")
+    assert tuple(element.stream_id for element in reopened_clip.elements) == (
+        "video-1",
+        "audio-1",
+    )
     assert reopened.editing.history.entry_count == 0

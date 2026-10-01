@@ -6,6 +6,7 @@ from fractions import Fraction
 from hashlib import sha256
 import json
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -34,8 +35,17 @@ from movix.core._project_snapshot import (
 from movix.export import evaluate_export_program_preflight
 from movix.media import (
     AssetObservedMedia,
+    CadenceProbeMode,
     MediaLocationObservation,
+    MediaObservationBatchDelivery,
+    MediaObservationBatchRequest,
+    MediaObservationLifecycle,
+    MediaObservationOwner,
+    MediaObservationRequest,
+    MediaObservationScope,
     MediaUriKind,
+    ProbedVideoStream,
+    probe_local_media,
 )
 from movix.preflight import (
     ProgramPreflightBlocked,
@@ -70,7 +80,7 @@ EXISTING_PROJECT_HASHES = {
         "b731ce0cae5f86bfdd7b469a5676ea2a6365f0e5290985427d6141341685e395"
     ),
     "linked_av_project.movix.json": (
-        "849890db8223cd63b987b8e53f10ceb8ede93baa0a03a2d5fc64ca6c2aac1141"
+        "9998faa6e40e98e4e410cdc8bc15a9c24ce72b677f1b4ea334c0773284143d77"
     ),
     "linked_av_unbound_project.movix.json": (
         "d2864f730b519205f8277ce4d7ff4668c9ed316f82b6d88c17e4877f97e02981"
@@ -116,6 +126,108 @@ def test_project_fixtures_are_v05_relative_and_baseline_free() -> None:
             for asset in document["assets"]
         )
         Project.load_json(FIXTURE_ROOT / name).validate()
+
+
+def test_linked_av_fixture_declares_full_scan_cadence_and_admits_preview() -> None:
+    """The bound smoke fixture must declare the real media's cadence facts.
+
+    Production observation always uses ``CadenceProbeMode.FULL_SCAN``, so a
+    Project that declares ``unknown``/``None`` video cadence for a stream that
+    is really constant 25/1 is blocked with ``source_declaration_mismatch``
+    before any decode.  This keeps the generated fixture aligned with the real
+    ``av_multistream.mp4`` facts and guards Preview admission end to end.
+    """
+
+    pytest.importorskip("av")
+
+    project = _load("linked_av_project.movix.json")
+    asset = project.get_asset("asset-main")
+    probe = probe_local_media(
+        FIXTURE_ROOT / "av_multistream.mp4",
+        cadence_probe_mode=CadenceProbeMode.FULL_SCAN,
+    )
+    observed_by_index = {
+        stream.container_stream_index: stream for stream in probe.streams
+    }
+
+    consumed_stream_ids = sorted(
+        {
+            element.stream_id
+            for clip in project.timeline.clips
+            for element in clip.elements
+        }
+    )
+    assert consumed_stream_ids
+
+    for stream_id in consumed_stream_ids:
+        stream = asset.get_stream(stream_id)
+        if not isinstance(stream, VideoStream):
+            continue
+        binding = stream.binding
+        assert isinstance(binding, ContainerStreamBinding)
+        observed = observed_by_index[binding.container_stream_index]
+        assert isinstance(observed, ProbedVideoStream)
+        assert stream.frame_rate_mode is VideoFrameRateMode.CONSTANT
+        assert stream.frame_rate == FrameRate(25, 1)
+        assert stream.frame_rate_mode is observed.frame_rate_mode
+        assert stream.frame_rate == observed.frame_rate
+
+    prefix = "linked-av-declaration"
+    scope = MediaObservationScope(
+        f"{prefix}-tab",
+        f"{prefix}-session",
+        f"{prefix}-runtime",
+        0,
+        project.id,
+        0,
+        f"{prefix}-source",
+        0,
+    )
+    target = asset.semantic_media_target
+    request = MediaObservationRequest(
+        asset.id,
+        target,
+        MediaLocationObservation(
+            target.normalized_absolute_path,
+            MediaUriKind.ABSOLUTE_LOCAL,
+            target.resolved_location_key,
+        ),
+        scope,
+    )
+    completed = Event()
+    deliveries: list[MediaObservationBatchDelivery] = []
+
+    def receive(delivery: MediaObservationBatchDelivery) -> None:
+        deliveries.append(delivery)
+        completed.set()
+
+    owner = MediaObservationOwner(max_workers=1)
+    try:
+        owner.subscribe_batch(
+            MediaObservationBatchRequest((request,)),
+            receive,
+        )
+        assert completed.wait(30)
+    finally:
+        owner.close()
+    assert len(deliveries) == 1
+    batch = deliveries[0]
+    assert batch.lifecycle is MediaObservationLifecycle.READY
+
+    result = evaluate_preview_program_preflight(
+        project,
+        session_id=scope.session_id,
+        project_revision=scope.project_revision,
+        tab_id=scope.tab_id,
+        runtime_id=scope.runtime_id,
+        runtime_generation=scope.runtime_generation,
+        source_context_id=scope.source_context_id,
+        source_context_revision=scope.source_context_revision,
+        request_id=f"{prefix}-request",
+        batch=batch,
+    )
+    assert isinstance(result.result, ProgramPreflightReady)
+    assert result.program is result.result.program
 
 
 def _load(name: str) -> Project:
