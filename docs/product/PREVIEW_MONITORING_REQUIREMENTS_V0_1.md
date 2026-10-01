@@ -26,7 +26,7 @@
 4. 在 VFR、gap、节目 EOS、节目结束后导航、source 边界、audio-only、video-only 和空 Sequence 中得到确定反馈；
 5. 检查 A/V 同步、硬切、静音区间、buffering、错误与 Retry，不把播放器状态写入工程；
 6. 在编辑、Relink、Replace、Stream 重选、多标签切换、关闭和 New/Open 后只看到当前有效结果；
-7. 使用与 Export 相同的持久 Sequence Canvas、方向、fit、center 与 black 行为判断节目构图；
+7. 使用与 Export 相同的持久 Sequence Canvas 和 Clip 构图判断节目画面；当前生产的自动 fit 行为将在 Effects 构图切换时按 `PM-REQ-093` 替换；
 8. 在 P1/P2 获得明确分层的监听、overlay、缩放、速度、循环、全屏及多机位入口，未交付能力不伪装可用。
 
 ### 2.2 非目标
@@ -49,7 +49,7 @@
 - unverified Media必须持续明确标识；fresh完整observation、严格binding及当前consumer能力满足时允许Source、Add、Program Preview和Export。设置Source range、Recheck或Preview成功都不建立baseline。
 - Preview、selection、focus、transport、volume、overlay、zoom、缓存、frame、error 和 task 都不是工程真相。
 - 每个工程标签的 Source/Program position、稳定画面、transport intent、错误和异步结果严格隔离。切换标签时旧 Preview 立即停声、暂停并保留最近稳定位置。
-- Preview 与 Export 使用相同持久 Sequence Canvas 的方向、fit、center 与 black 行为，不 crop、不 stretch，也不按窗口或素材猜 Canvas。
+- Preview 与 Export 使用相同持久 Sequence Canvas 与 Clip Transform 解释节目画面；当前自动 fit/不 crop 是尚未切换的生产行为，Effects 构图交付后按 §14 的原尺寸/裁切规则取代，不由窗口或 preset 猜 Canvas。
 - 旧 frame、error、finished、Retry 或 decode 结果不能覆盖新 seek、新编辑、新媒体 revision、新标签或已关闭标签。
 
 ## 3. Source Monitor 与 Program Monitor 产品模型
@@ -211,9 +211,9 @@ Monitor 的用户可观察状态由正交维度组成，不以一个模糊的“
 
 - `PM-REQ-091`：Program Monitor 使用当前 Sequence 持久 Canvas/节目设置；保存重开后恢复，并与 Timeline/Export指向同一节目。
 - `PM-REQ-092`：Source Monitor 展示素材自身 display transform、pixel/display aspect 与 source framing；不把素材塞入 Program Canvas或假装已进入节目。
-- `PM-REQ-093`：横/竖节目在 Program Monitor 与 Export 使用同一方向、完整 fit、center 与 black背景；不 crop、不 stretch、不按窗口宽高猜测。
-- `PM-REQ-094`：Canvas 内无内容/gap状态、媒体错误占位、整幅黑色节目帧与 aspect-fit黑边必须可区分；用户不能仅凭黑色区域猜状态。
-- `PM-REQ-095`：窗口 resize、DPI、Monitor zoom、100% pixel inspection 或 fullscreen只改变观察方式，不改变 Project Canvas、节目内容、dirty或Export。
+- `PM-REQ-093`：Effects 构图切换后，Program Monitor 与 Export 均按素材原始显示尺寸居中（含 source display transform 与 pixel aspect），默认不放大也不缩小；超出 Canvas 的部分在最终画面裁切，未覆盖处按下层内容或节目黑背景显示。两端共享持久 Clip Transform 结果；本条不描述当前尚未切换的自动 fit 生产行为。
+- `PM-REQ-094`：Canvas 内无内容/gap状态、媒体错误占位、真实黑色视频像素、素材未覆盖但透出下层的区域，以及所有层均未覆盖的节目黑背景必须可区分；不能把层外区域预填黑并参与上层合成。
+- `PM-REQ-095`：窗口 resize、DPI、Monitor zoom、100% pixel inspection 或 fullscreen只改变观察方式，不改变 Project Canvas、Clip Transform、节目内容、dirty或Export；选中 Clip 的编辑框/手柄允许越出 Canvas，但只在应用窗口的 Preview 编辑区域交互，画布外内容与编辑辅助不导出。
 - `PM-REQ-096`：safe area、zoom、pixel grid、channel inspection、timecode与错误overlay仅为监看辅助，不进入Export，除非未来独立的节目图形需求明确把某内容变成持久节目元素。
 - `PM-REQ-097`：当前 session-only Canvas foundation 与 P0 持久 Sequence Canvas 要求存在显式缺口。R1d只登记差距，不设计字段、schema、owner或迁移。
 - `PM-REQ-098`：当前 Preview/Export相同的有限硬切策略不能冒充未来多轨合成、效果、变速、混音与色彩完成；每项能力交付后仍须在Program/Export一致性场景中重新验收。Preview过载时不得静默跳过已交付transition/effect或采用与Export不同的节目解释，只能使用明确的质量、proxy、预渲染、drop或buffering政策。
@@ -396,9 +396,9 @@ P0锁定响应式双Monitor：宽窗口Source与Program并列，窄窗口使用�
 | `PM-SC-037` Source transport与Monitor播放交接 | Source独立Play/Pause/Resume/seek -> Source播放时执行Program Play；反向重复 | 目标Monitor播放且独占声音；另一Monitor立即停声、暂停在最近稳定位置并保留位置/range/画面/错误 | `PM-REQ-003`、`PM-REQ-008`–`PM-REQ-009`、`OPEN-057` |
 | `PM-SC-038` A/B标签切换 | A playing/seeking/buffering -> 切B -> 切回A | A立即停声暂停并保留稳定位置；B无A frame/error；切回A仍暂停待显式继续 | `PM-REQ-084`–`PM-REQ-086`、`OPEN-020` |
 | `PM-SC-039` 关闭/New/Open/Exit | A播放 -> Close A；New/Open B；重复Open；关闭最后标签/Exit | 无Preview专属确认；关闭无声音/迟到复活；重复路径聚焦；Welcome/Exit只在真实生命周期结果后出现 | `PM-REQ-087`–`PM-REQ-090` |
-| `PM-SC-040` Program Canvas与Export | 同一横/竖Sequence在Program观察并Export | 方向、fit、center、black一致，不crop/stretch；resize不改变构图真相 | `PM-REQ-091`、`PM-REQ-093`–`PM-REQ-095` |
+| `PM-SC-040` Program Canvas与Export | 同一横/竖Sequence在Program观察并Export，含小素材与大于Canvas的素材 | 默认原尺寸居中，小素材不放大、大素材被Canvas裁切；修改Clip Transform后Preview与Export同构图；resize只改变观察尺度 | `PM-REQ-091`、`PM-REQ-093`–`PM-REQ-095` |
 | `PM-SC-041` Source display transform | 选择旋转/镜像/非方形显示素材 -> Source检查 -> 加入Program | Source按素材transform/aspect显示；不冒充Program Canvas；Program按Sequence构图 | `PM-REQ-092` |
-| `PM-SC-042` black/empty区分 | aspect-fit黑边、真实黑帧、gap、offline占位分别观察 | 四种状态可区分且timecode/错误准确；黑色不被当作同一事实 | `PM-REQ-094` |
+| `PM-SC-042` black/empty区分 | 素材未覆盖区域透出下层、无层覆盖黑背景、真实黑帧、gap、offline占位分别观察 | 状态可区分且timecode/错误准确；不得将上层区域外的黑色当作不透明视频像素 | `PM-REQ-094` |
 | `PM-SC-043` Canvas持久缺口 | New选择节目设置 -> Save重开 -> Program/Export | 产品验收要求持久一致；当前session-only foundation不能用于通过此场景 | `PM-REQ-091`、`PM-REQ-097` |
 | `PM-SC-044` Preview与active Export | A启动Export后继续Preview/编辑/切标签 -> Preview失败/关闭 | Export状态保持真实且归属A；Preview不伪造Export终态，反向亦然 | `PM-REQ-090` |
 | `PM-SC-045` P1 volume/mute与监看辅助 | 调整应用级volume/mute并切Source/Program/标签；使用Program safe areas、双Monitor zoom/Fit/100%、channel和扩展timecode | 所有标签和Monitor共享监听值并按应用偏好恢复；辅助对象/时间域清楚；不改Project/mix/Export或烧入输出 | `PM-REQ-099`–`PM-REQ-104`、`OPEN-017`、`OPEN-030` |

@@ -598,7 +598,9 @@ class ProgramCanvasIntent:
     stretch: bool
 ```
 
-首版唯一合法组合是`FIT + CENTER + BLACK + crop=False + stretch=False`。`canvas`逐值来自`ProgramSettings.canvas`；窗口、DPI、Monitor zoom、Export preset、素材方向或backend默认都不能覆盖它。
+首版当前唯一合法组合是`FIT + CENTER + BLACK + crop=False + stretch=False`。`canvas`逐值来自`ProgramSettings.canvas`；窗口、DPI、Monitor zoom、Export preset、素材方向或backend默认都不能覆盖它。
+
+**Effects 构图待切换目标（尚未实现）**：产品已决定 Video Clip 默认按 display transform / pixel aspect 后的原始显示尺寸居中，小素材不放大，大素材不缩小而由 Canvas 裁切；用户可持久编辑 Clip Transform。多层时每层在实际覆盖区之外不提供不透明黑色像素，仅最终所有层未覆盖处使用节目黑背景。本节现有 `FIT` DTO、公式和黑边分类只描述当前生产版本；Effects 实施批须在同一 Program owner 内替换本节和所有 Preview/Export consumer，不得把两套规则同时当作当前合法节目语义。相关参数表示、像素采样和跨端等价验收在 Effects Contract 复审后收口。
 
 ### 11.2 source display语义
 

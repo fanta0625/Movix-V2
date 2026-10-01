@@ -15,6 +15,7 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 ## 2. 文档状态、目标与边界
 
 - 状态：**R1h Effects / Compositing / Keyframes 详细产品需求基线已于 2026-07-25 通过战略审核，OPEN-032、OPEN-033、OPEN-034 保持锁定。**
+- 构图增量：首批静态多层合成须同时提供 Clip Transform 的原尺寸默认构图及手动编辑入口；具体结果见 `FXK-REQ-053A`–`FXK-REQ-053D`、`FXK-SC-011A`。这替换首批“Transform 延后”的设计假设，不表示功能已实现或原 R1h 历史审核自动覆盖本增量。
 - Media Admission同步状态：fresh unverified消费的行级修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Preview/Export运行时consumer的唯一owner batch-only接线；它不放宽effects source/capability政策，Effects自身Product范围仍未完成。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - 已审核交接来源：[`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`PREVIEW_MONITORING_REQUIREMENTS_V0_1.md`](PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[`AI_EDITING_REQUIREMENTS_V0_1.md`](AI_EDITING_REQUIREMENTS_V0_1.md)、[`AUDIO_MIXING_REQUIREMENTS_V0_1.md`](AUDIO_MIXING_REQUIREMENTS_V0_1.md) 与 [`COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md`](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)。
@@ -195,6 +196,10 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 | --- | --- |
 | `FXK-REQ-052` | Timeline继续拥有Video Track的bottom-to-top顺序；Effects只定义当前时间各Video Clip效果结果如何按该顺序参与最终画面。 |
 | `FXK-REQ-053` | 上方轨道没有可见Video Clip的gap不遮挡下层；存在可见Clip时按该Clip的fresh effect stack、Transform、唯一Clip Opacity和blend mode参与合成。 |
+| `FXK-REQ-053A` | 视频进入 Program Canvas 时默认以其 display transform / pixel aspect 解释后的原始显示尺寸居中；小于 Canvas 不自动放大，大于 Canvas 不自动缩小，超出 Canvas 的内容被裁切。默认值不因 Preview 窗口尺寸或 Export preset 改变。 |
+| `FXK-REQ-053B` | 用户可以选中单个 Video Clip，在 Program Monitor 内拖动构图框移动素材、拖动控制点等比缩放；也可在设置面板精确设置同一 Clip Transform 的位置与缩放。两种入口写入同一份 Clip-owned 持久参数，成功提交可 Undo/Redo、Save/Reopen 并正确影响 dirty；未提交拖动与取消不写 Project。 |
+| `FXK-REQ-053C` | 编辑框与控制点可超出节目画布边界，但保持在 Movix 窗口内的 Preview 编辑区域可见、可操作；画布外须有可查看/可操作的编辑空间，必要时可缩放监看视图。编辑框、控制点、画布外素材均不进入最终 Program 像素或 Export；不要求悬浮到应用窗口外。监看视图缩放不改变持久 Transform。 |
+| `FXK-REQ-053D` | 上层素材只在自身实际覆盖区域参与合成；覆盖区域外不因该层填黑而遮住下层。默认 Opacity 为 100%，只在用户降低时于上层覆盖区域内混合；所有层均未覆盖的 Canvas 区域显示节目黑背景。 |
 | `FXK-REQ-054` | Normal是普通上层覆盖语义并受唯一Clip Opacity控制；Opacity的中性/默认状态必须明确且可重复。 |
 | `FXK-REQ-055` | Multiply、Screen与Overlay分别作为三个明确内置blend mode提供；产品应以可观察画面和名称区分，本文不锁定数学实现。 |
 | `FXK-REQ-056` | 首次P1只提供Normal、Multiply、Screen、Overlay四种模式；未知模式不得fallback到Normal后冒充可靠结果。 |
@@ -418,6 +423,7 @@ interpolation（两个关键帧之间如何变化）支持Hold、Linear、Ease I
 | `FXK-SC-008` 固定属性与首批stack entry | 选择Video Clip -> 查看Transform和Clip Opacity -> 依次添加crop、blur、sharpen | Transform和Opacity各只出现一次且不可添加/重排；stack只出现三类entry；全部可保存/撤销 | `FXK-REQ-034`、`FXK-REQ-037`–`FXK-REQ-040` |
 | `FXK-SC-009` stack entry四动作 | 对同一crop/blur/sharpen entry执行disable、enable、reset、bypass、delete及Undo | 动作适用对象和持久性不同且文案准确；Undo恢复；bypass不dirty；Transform/Opacity不出现这些stack动作 | `FXK-REQ-041`–`FXK-REQ-046` |
 | `FXK-SC-010` stack重排与固定处理顺序 | 建立crop、blur、sharpen -> 改变stack顺序 -> 调整Transform和Clip Opacity | stack重排产生可理解差异；固定执行“stack -> Transform -> Clip Opacity/blend”；Preview/Export同序 | `FXK-REQ-047`–`FXK-REQ-048`、`FXK-REQ-058` |
+| `FXK-SC-011A` 原尺寸、裁切与编辑框 | 在 640x320 Canvas 中居中叠加 160x160 上层与 640x320 下层；再换用大于 Canvas 的上层；拖框移动/等比缩放并在设置面板修改同一参数，Undo/Redo、Save/Reopen | 小素材显示为 160x160，大素材默认保持原尺寸并裁切；上层区域外显示下层；上层默认不半透明。框和手柄可越出 Canvas 但不越出应用窗口，画布外素材不进入导出；监看缩放不改 Project，两入口提交同一 Transform | `FXK-REQ-053A`–`FXK-REQ-053D` |
 | `FXK-SC-011` 四种blend | 上下两层有效Video Clip -> 依次选择Normal/Multiply/Screen/Overlay并调Clip Opacity | 四种结果可区分；gap显示下层；保存重开一致 | `FXK-REQ-052`–`FXK-REQ-060` |
 | `FXK-SC-012` 矩形mask | blur添加rectangle mask -> 调position/size/feather/invert | 只有mask区域受blur；静态参数可撤销保存；窗口zoom不改Project | `FXK-REQ-062`–`FXK-REQ-070` |
 | `FXK-SC-013` 椭圆mask | sharpen添加ellipse mask -> 羽化并反转 | 形状、羽化和反转结果可理解；只影响关联sharpen | `FXK-REQ-063`–`FXK-REQ-066` |
