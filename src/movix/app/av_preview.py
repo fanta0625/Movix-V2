@@ -160,6 +160,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request: AudioDecodeRequest | None = None
         self._video_frames: list[AVPreviewFrame] = []
         self._video_request_pending = None
+        self._video_request_merged = False
         self._video_lookahead_request = None
         self._video_cut_prewarm_request = None
         self._playback_failure_observer = None
@@ -457,6 +458,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request = None
         self._video_frames.clear()
         self._video_request_pending = None
+        self._video_request_merged = False
         self._video_lookahead_request = None
         self._video_cut_prewarm_request = None
         self._epoch_prepared = False
@@ -645,6 +647,7 @@ class AVPreviewCoordinator:
         ):
             self._video_request_pending = None
         self._select_video_frame()
+        self._video_request_merged = False
         if self._state.playback_status is PlaybackStatus.BUFFERING:
             if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
                 self._maybe_start_audio()
@@ -1061,6 +1064,7 @@ class AVPreviewCoordinator:
         self._pending_audio_request = None
         self._video_frames.clear()
         self._video_request_pending = None
+        self._video_request_merged = False
         self._video_lookahead_request = None
         self._video_cut_prewarm_request = None
         self._visual_lag_anchor = None
@@ -1762,27 +1766,14 @@ class AVPreviewCoordinator:
         if self._video_request_pending == request:
             return
         pending = self._video_request_pending
-        if (
-            self._state.playback_status is PlaybackStatus.PLAYING
-            and pending is not None
-            and pending.generation == request.generation
-            and pending.timeline_id == request.timeline_id
-            and pending.track_id == request.track_id
-            and pending.clip_id == request.clip_id
-            and pending.asset_id == request.asset_id
-            and pending.stream_id == request.stream_id
-            and pending.media_target == request.media_target
-            and pending.binding == request.binding
-            and pending.source_revision == request.source_revision
-            and pending.sample_time == request.sample_time
-            and pending.source_frame == request.source_frame
-            and pending.display_transform == request.display_transform
-            and pending.canvas == request.canvas
-            and pending.source_pixel_aspect_ratio
-            == request.source_pixel_aspect_ratio
-        ):
-            # An edit-frame tick may address the same physical source frame.
-            # Keep its in-flight decode; the next distinct sample still wins.
+        if self._can_reuse_inflight_video_request(pending, request):
+            # Audio-master playback advances continuously while the decoder
+            # finishes the current sample.  Keep a one-frame lead request
+            # alive; the bounded lookahead can prepare the next sample and a
+            # larger gap still takes the latest-wins path below.
+            self._video_request_merged = (
+                request.source_frame == pending.source_frame + 1
+            )
             return
         sample = request.window_sample
         if not isinstance(sample, ProgramExecutionWindowVideoSample):
@@ -1798,6 +1789,35 @@ class AVPreviewCoordinator:
             self._set_caught_error(error, "port")
             return
         self._video_request_pending = request
+        self._video_request_merged = False
+
+    def _can_reuse_inflight_video_request(self, pending, request) -> bool:
+        """Return whether continuous playback may merge the next video tick."""
+
+        if (
+            self._state.playback_status is not PlaybackStatus.PLAYING
+            or pending is None
+            or pending.generation != request.generation
+            or pending.timeline_id != request.timeline_id
+            or pending.track_id != request.track_id
+            or pending.clip_id != request.clip_id
+            or pending.asset_id != request.asset_id
+            or pending.stream_id != request.stream_id
+            or pending.media_target != request.media_target
+            or pending.binding != request.binding
+            or pending.source_revision != request.source_revision
+            or pending.display_transform != request.display_transform
+            or pending.canvas != request.canvas
+            or pending.source_pixel_aspect_ratio
+            != request.source_pixel_aspect_ratio
+            or pending.source_frame is None
+            or request.source_frame is None
+        ):
+            return False
+        return request.source_frame in (
+            pending.source_frame,
+            pending.source_frame + 1,
+        )
 
     def _sync_video_lookahead(self) -> None:
         """Issue at most one canonical same-source future video demand.
@@ -1933,7 +1953,15 @@ class AVPreviewCoordinator:
         # as late, so a genuinely late decode still drops and rebuffers.
         retained = self._state.frame is not None and frame == self._state.frame
         lag = self._state.position - frame.presentation_time
-        if lag > self._soft_sync_tolerance and not retained:
+        merged_late = (
+            self._video_request_merged
+            and lag <= self._hard_sync_threshold
+        )
+        if (
+            lag > self._soft_sync_tolerance
+            and not retained
+            and not merged_late
+        ):
             self._video_frames.remove(frame)
             self._state = replace(
                 self._state,
@@ -1980,7 +2008,16 @@ class AVPreviewCoordinator:
         if self._hard_exceeded_since is None:
             self._hard_exceeded_since = self._state.position
             return
-        if self._state.position - self._hard_exceeded_since >= self._tuning.hard_sync_hold:
+        hold = self._tuning.hard_sync_hold
+        if (
+            self._video_request_merged
+            and self._video_request_pending is not None
+        ):
+            # A merged adjacent-source request is already the decoder's
+            # recovery path. Give it one hard-sync interval to complete before
+            # rebuilding the audio epoch and visibly interrupting playback.
+            hold += self._hard_sync_threshold
+        if self._state.position - self._hard_exceeded_since >= hold:
             self._enter_hard_video_wait()
 
     def _enter_hard_video_wait(self) -> AVPreviewState:
