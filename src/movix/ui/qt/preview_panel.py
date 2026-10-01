@@ -189,6 +189,7 @@ class ReferencePreviewPanel(QWidget):
         self._av_state: AVPreviewState | None = None
         self._qt_frame: QtPreviewFrame | None = None
         self._qt_av_frame: QtAVPreviewFrame | None = None
+        self._retain_stable_frame_during_scrub = False
         self._preview_source_frame: (
             QtPreviewFrame | QtAVPreviewFrame | None
         ) = None
@@ -606,16 +607,39 @@ class ReferencePreviewPanel(QWidget):
         """Render the sole formal A/V transport state without deriving media time."""
         if not isinstance(state, AVPreviewState):
             raise TypeError("state must be an AVPreviewState")
+        previous_state = self._av_state
+        keep_stable_frame = (
+            (
+                self._retain_stable_frame_during_scrub
+                or (
+                    state.playback_status is PlaybackStatus.PLAYING
+                    and previous_state is not None
+                    and previous_state.generation == state.generation
+                )
+            )
+            and state.visual_status is VisualStatus.LOADING
+            and previous_state is not None
+            and self._qt_av_frame is not None
+            and previous_state.video_request is not None
+            and state.video_request is not None
+            and _same_video_source(
+                self._qt_av_frame.request,
+                state.video_request,
+            )
+        )
         self._av_state = state
         self._state = None
         self._qt_frame = None
-        if not self._qt_av_frame_matches_state(state):
+        if not self._qt_av_frame_matches_state(state) and not keep_stable_frame:
             self._clear_preview_image()
             self._set_preview_text(
                 _av_preview_text(state),
                 dynamic=state.visual_status is VisualStatus.FRAME,
             )
-        self._set_stage_status(*_preview_stage_status(state))
+        stage_state = _preview_stage_status(state)
+        if keep_stable_frame:
+            stage_state = ("frame", _PREVIEW_STAGE_LABELS["frame"])
+        self._set_stage_status(*stage_state)
         diagnostics = _av_diagnostics_text(state)
         self._set_diagnostics_text(diagnostics, _av_diagnostics_projection(state))
         self._project_transport_position(state.position)
@@ -631,6 +655,13 @@ class ReferencePreviewPanel(QWidget):
         self._next_frame_button.setEnabled(not is_closed)
         self._set_retry_visible(_is_retryable_av_state(state))
         self._playhead_slider.setEnabled(not is_closed)
+
+    def set_scrub_active(self, active: bool) -> None:
+        """Retain the last accepted pixels while a Program scrub seeks."""
+
+        if not isinstance(active, bool):
+            raise TypeError("active must be a bool")
+        self._retain_stable_frame_during_scrub = active
 
     def set_preview_frame(self, frame: QtPreviewFrame) -> bool:
         """Display a Qt image only when it matches the current accepted request."""
@@ -698,9 +729,9 @@ class ReferencePreviewPanel(QWidget):
         button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def _set_preview_text(self, text: str, *, dynamic: bool) -> None:
-        self._preview_label.setText(
-            text if dynamic else _translate_visible_text(text)
-        )
+        visible_text = text if dynamic else _translate_visible_text(text)
+        if self._preview_label.text() != visible_text:
+            self._preview_label.setText(visible_text)
 
     def _set_stage_status(self, state_key: str, source_text: str) -> None:
         translated_text = QCoreApplication.translate(
@@ -724,9 +755,12 @@ class ReferencePreviewPanel(QWidget):
 
     def _set_diagnostics_text(self, full_text: str, projection: str) -> None:
         self._diagnostics_text_value = full_text
-        self._diagnostics_label.setText(projection)
-        self._diagnostics_label.setToolTip(full_text)
-        self._diagnostics_label.setAccessibleDescription(full_text)
+        if self._diagnostics_label.text() != projection:
+            self._diagnostics_label.setText(projection)
+        if self._diagnostics_label.toolTip() != full_text:
+            self._diagnostics_label.setToolTip(full_text)
+        if self._diagnostics_label.accessibleDescription() != full_text:
+            self._diagnostics_label.setAccessibleDescription(full_text)
 
     def _set_retry_visible(self, visible: bool) -> None:
         self._retry_button.setVisible(visible)
@@ -823,15 +857,15 @@ class ReferencePreviewPanel(QWidget):
     def _project_transport_position(self, position: Time) -> None:
         if self._seek_drag_active:
             return
-        self._playhead_label.setText(
-            _format_transport_time(position, self._duration)
-        )
+        label = _format_transport_time(position, self._duration)
+        if self._playhead_label.text() != label:
+            self._playhead_label.setText(label)
         if self._edit_rate is not None:
-            self._playhead_slider.blockSignals(True)
-            self._playhead_slider.setValue(
-                _time_frame_count(position, self._edit_rate)
-            )
-            self._playhead_slider.blockSignals(False)
+            value = _time_frame_count(position, self._edit_rate)
+            if self._playhead_slider.value() != value:
+                self._playhead_slider.blockSignals(True)
+                self._playhead_slider.setValue(value)
+                self._playhead_slider.blockSignals(False)
 
     def _qt_frame_matches_state(self, state: PreviewState) -> bool:
         frame = self._qt_frame
@@ -854,6 +888,13 @@ class ReferencePreviewPanel(QWidget):
         return frame is not None and _qt_av_frame_matches_state(frame, state)
 
     def _clear_preview_image(self) -> None:
+        if (
+            self._qt_frame is None
+            and self._qt_av_frame is None
+            and self._preview_source_pixmap is None
+            and self._preview_scaled_pixmap is None
+        ):
+            return
         self._qt_frame = None
         self._qt_av_frame = None
         self._reset_preview_pixmap_cache()
@@ -1158,6 +1199,24 @@ def _same_video_contribution(
     return (
         left.generation == right.generation
         and left.timeline_id == right.timeline_id
+        and left.track_id == right.track_id
+        and left.clip_id == right.clip_id
+        and left.asset_id == right.asset_id
+        and left.stream_id == right.stream_id
+        and left.media_target == right.media_target
+        and left.binding == right.binding
+        and left.source_revision == right.source_revision
+        and left.display_transform == right.display_transform
+        and left.canvas == right.canvas
+        and left.source_pixel_aspect_ratio == right.source_pixel_aspect_ratio
+    )
+
+
+def _same_video_source(left: PreviewRequest, right: PreviewRequest) -> bool:
+    """Match a stable source while a newer sample is being decoded."""
+
+    return (
+        left.timeline_id == right.timeline_id
         and left.track_id == right.track_id
         and left.clip_id == right.clip_id
         and left.asset_id == right.asset_id

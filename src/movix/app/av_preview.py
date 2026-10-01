@@ -618,9 +618,13 @@ class AVPreviewCoordinator:
 
         if self._state.playback_status is PlaybackStatus.BUFFERING:
             if self._state.clock_kind is PlaybackClockKind.AUDIO_DEVICE:
+                if self._state.visual_status is VisualStatus.LOADING:
+                    self._request_frozen_video_if_idle()
                 self._ensure_audio_fill()
                 self._maybe_start_audio()
             else:
+                if self._state.visual_status is VisualStatus.LOADING:
+                    self._request_frozen_video_if_idle()
                 self._maybe_start_monotonic()
         return self._state
 
@@ -633,11 +637,11 @@ class AVPreviewCoordinator:
             self._video_frames.append(frame)
         self._video_frames.sort(key=lambda value: value.presentation_time.to_fraction())
         self._video_frames = self._video_frames[-self._MAX_BUFFERED_VIDEO_FRAMES:]
-        request = self._state.video_request
+        pending = self._video_request_pending
         if (
-            request is not None
-            and frame.clip_id == request.clip_id
-            and frame.presentation_time == request.timeline_time
+            pending is not None
+            and frame.clip_id == pending.clip_id
+            and frame.presentation_time == pending.timeline_time
         ):
             self._video_request_pending = None
         self._select_video_frame()
@@ -1672,6 +1676,10 @@ class AVPreviewCoordinator:
         )
         if not self._state.requested_playing:
             return self._state
+        if self._state.visual_status is VisualStatus.LOADING:
+            self._request_frozen_video_if_idle()
+            if self._state.playback_status is PlaybackStatus.ERROR:
+                return self._state
         self._ensure_audio_fill()
         self._maybe_start_audio()
         return self._state
@@ -1752,6 +1760,29 @@ class AVPreviewCoordinator:
         if request is None or self._video_decoder is None:
             return
         if self._video_request_pending == request:
+            return
+        pending = self._video_request_pending
+        if (
+            self._state.playback_status is PlaybackStatus.PLAYING
+            and pending is not None
+            and pending.generation == request.generation
+            and pending.timeline_id == request.timeline_id
+            and pending.track_id == request.track_id
+            and pending.clip_id == request.clip_id
+            and pending.asset_id == request.asset_id
+            and pending.stream_id == request.stream_id
+            and pending.media_target == request.media_target
+            and pending.binding == request.binding
+            and pending.source_revision == request.source_revision
+            and pending.sample_time == request.sample_time
+            and pending.source_frame == request.source_frame
+            and pending.display_transform == request.display_transform
+            and pending.canvas == request.canvas
+            and pending.source_pixel_aspect_ratio
+            == request.source_pixel_aspect_ratio
+        ):
+            # An edit-frame tick may address the same physical source frame.
+            # Keep its in-flight decode; the next distinct sample still wins.
             return
         sample = request.window_sample
         if not isinstance(sample, ProgramExecutionWindowVideoSample):
@@ -1983,7 +2014,16 @@ class AVPreviewCoordinator:
             frame=None,
             diagnostics=self._state.diagnostics + ("hard_video_rebuffer",),
         )
+        self._request_frozen_video_if_idle()
         return self._state
+
+    def _request_frozen_video_if_idle(self) -> None:
+        if (
+            self._state.requested_playing
+            and self._video_request_pending is None
+            and self._state.video_request is not None
+        ):
+            self._issue_video_request(self._state.video_request)
 
     @property
     def _soft_sync_tolerance(self) -> Time:

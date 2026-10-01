@@ -453,6 +453,54 @@ def test_reference_panel_transport_geometry_is_stable_across_states(
     panel.close()
 
 
+def test_reference_panel_skips_unchanged_text_during_playback_pumps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    application = _ensure_app()
+
+    from movix.ui.qt import ReferencePreviewPanel
+
+    coordinator = _make_preview_coordinator()
+    panel = ReferencePreviewPanel()
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    state = replace(
+        _make_av_preview_state(),
+        requested_playing=True,
+        playback_status=PlaybackStatus.PLAYING,
+    )
+    panel.set_av_preview_state(state)
+    application.processEvents()
+
+    text_updates = []
+    for label in (
+        panel._preview_label,
+        panel._diagnostics_label,
+        panel._playhead_label,
+    ):
+        original = label.setText
+
+        def record(text, *, original=original):
+            text_updates.append(text)
+            original(text)
+
+        monkeypatch.setattr(label, "setText", record)
+
+    for _ in range(7):
+        panel.set_av_preview_state(state)
+    assert text_updates == []
+
+    panel.set_av_preview_state(
+        replace(state, position=Time.frames(1, coordinator.edit_rate))
+    )
+    assert panel._preview_label.text() not in text_updates
+    assert panel._playhead_label.text() in text_updates
+    assert panel.playhead_slider.value() == 1
+    panel.close()
+
+
 def test_reference_panel_reuses_av_frame_pixmaps_across_state_updates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -785,6 +833,45 @@ def test_reference_panel_keeps_stable_frame_across_same_contribution_demand() ->
     assert panel._preview_source_pixmap is not None
     assert panel._preview_source_pixmap.cacheKey() != source_key
     assert _scaled_center_color(panel) == QColor("blue").name().upper()
+
+
+def test_reference_panel_keeps_pixels_during_active_scrub_loading() -> None:
+    """Continuous scrub keeps the last frame visible until its seek completes."""
+
+    application = _ensure_app()
+    from PySide6.QtGui import QColor, QImage
+    from movix.ui.qt import QtAVPreviewFrame, ReferencePreviewPanel
+
+    coordinator, stable_state, retained_state, request, displayed = (
+        _make_stable_av_frame_state()
+    )
+    panel = ReferencePreviewPanel()
+    panel.resize(640, 360)
+    panel.configure_timeline(
+        edit_rate=coordinator.edit_rate,
+        duration=coordinator.duration,
+    )
+    panel.show()
+    application.processEvents()
+    panel.set_av_preview_state(stable_state)
+    image = QImage(160, 90, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    frame = QtAVPreviewFrame(
+        request=request,
+        frame=displayed,
+        image=image,
+        source_presentation_time=request.source_time,
+        source_frame=request.source_frame,
+        media_path=Path("scrub-frame.mp4"),
+    )
+    assert panel.set_av_preview_frame(frame) is True
+    panel.set_scrub_active(True)
+    loading = replace(retained_state, visual_status=VisualStatus.LOADING, frame=None)
+    panel.set_av_preview_state(loading)
+    application.processEvents()
+    assert panel.has_preview_image is True
+    assert panel.qt_av_frame is frame
+    assert panel._preview_status_label.property("movixPreviewState") == "frame"
     panel.close()
 
 
@@ -875,6 +962,7 @@ def test_reference_panel_clears_stable_frame_on_invalidation() -> None:
         # Loading means no accepted frame.
         replace(
             retained_state,
+            playback_status=PlaybackStatus.BUFFERING,
             visual_status=VisualStatus.LOADING,
             frame=None,
         ),

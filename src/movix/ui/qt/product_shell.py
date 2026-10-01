@@ -3322,6 +3322,7 @@ class WorkspaceWindow(QMainWindow):
             return
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
+        runtime.preview_panel.set_scrub_active(active)
         if active:
             runtime.timeline.disarm_playhead_follow()
         else:
