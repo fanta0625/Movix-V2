@@ -187,9 +187,11 @@ class QtAVPreviewController(QObject):
             PlaybackStatus.PLAYING,
         )
         if should_pump:
-            self._timer.start()
+            if not self._timer.isActive():
+                self._timer.start()
         else:
-            self._timer.stop()
+            if self._timer.isActive():
+                self._timer.stop()
         self.state_observed.emit(state)
 
     def _disconnect_panel_transport(self) -> None:

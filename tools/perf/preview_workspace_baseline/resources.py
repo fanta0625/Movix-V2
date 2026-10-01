@@ -126,7 +126,14 @@ class ResourceSampler:
     loop; ``stop`` returns the observed peaks and clears every reference.
     """
 
-    def __init__(self, *, interval_s: float = _DEFAULT_INTERVAL_S) -> None:
+    def __init__(
+        self,
+        *,
+        interval_s: float = _DEFAULT_INTERVAL_S,
+        enabled: bool = True,
+    ) -> None:
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be a bool")
         if not isinstance(interval_s, (int, float)) or interval_s <= 0:
             raise ValueError("interval_s must be positive")
         self._interval_s = float(interval_s)
@@ -138,8 +145,12 @@ class ResourceSampler:
         self._vms_peak = 0
         self._thread_peak = 0
         self._samples = 0
-        self._available = psutil is not None
-        self._reason = "" if self._available else "psutil is not installed"
+        self._available = enabled and psutil is not None
+        self._reason = (
+            "disabled by --no-resource-sampling"
+            if not enabled
+            else "" if psutil is not None else "psutil is not installed"
+        )
 
     @property
     def available(self) -> bool:

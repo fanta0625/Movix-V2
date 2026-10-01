@@ -1186,7 +1186,22 @@ def test_opaque_timeline_drag_candidate_validates_target_collision(
             encoding="utf-8"
         )
     )
-    secondary_items = document["timeline"]["tracks"][1]["items"]
+    # The bound fixture keeps its composite Clips on the single V1 Track;
+    # this scenario adds its own empty secondary MEDIA Track to validate the
+    # collision rejection independently of the fixture's Track layout.
+    secondary_track = {
+        "id": "track-a1",
+        "name": "A1",
+        "kind": "media",
+        "locked": False,
+        "sync_locked": True,
+        "muted": False,
+        "soloed": False,
+        "metadata": {},
+        "items": [],
+    }
+    document["timeline"]["tracks"].append(secondary_track)
+    secondary_items = secondary_track["items"]
     successor = copy.deepcopy(
         document["timeline"]["tracks"][0]["items"][0]
     )

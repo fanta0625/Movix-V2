@@ -21,6 +21,7 @@ from movix.app import (
     VisualStatus,
 )
 from movix.core import (
+    ConformPolicy,
     FrameRate,
     Project,
     Time,
@@ -553,6 +554,185 @@ def test_paused_epoch_ignores_late_progress_but_rebuilds_explicit_discontinuity(
     assert rebuilt.playback_status is PlaybackStatus.PAUSED
     assert not rebuilt.requested_playing
     assert "audio_clock_epoch_discontinuity" in rebuilt.diagnostics
+
+
+def test_playback_keeps_inflight_same_source_sample_until_completion() -> None:
+    scenario = make_composite_scenario(
+        source_rate=FrameRate(16), edit_rate=FrameRate(25)
+    )
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        conform=ConformPolicy.NEAREST_FRAME,
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+
+    harness.clock.advance(Time(1, 25))
+    coordinator.pump()
+    first = harness.video_decoder.pending_request
+    assert first is not None and first.timeline_time == Time(1, 25)
+    count = len(harness.video_decoder.requests)
+
+    harness.clock.advance(Time(1, 25))
+    advanced = coordinator.pump()
+    assert advanced.video_request is not None
+    assert advanced.video_request.timeline_time == Time(2, 25)
+    assert advanced.video_request.sample_time == first.sample_time
+    assert harness.video_decoder.pending_request == first
+    assert len(harness.video_decoder.requests) == count
+
+    completed = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="same sample")
+    )
+    assert coordinator._video_request_pending is None
+    assert completed.frame is not None
+    assert completed.frame.label == "same sample"
+
+    harness.clock.advance(Time(1, 25))
+    next_sample = coordinator.pump()
+    assert next_sample.video_request is not None
+    assert next_sample.video_request.sample_time != first.sample_time
+    assert harness.video_decoder.pending_request == next_sample.video_request
+    assert len(harness.video_decoder.requests) == count + 1
+
+    seeked = coordinator.seek(Time(3, 5))
+    assert seeked.generation != first.generation
+    assert harness.video_decoder.pending_request == seeked.video_request
+    stale = harness.video_decoder.frame_for(
+        first, presentation_time=first.timeline_time, label="stale"
+    )
+    after_stale = coordinator.accept_video_frame(stale)
+    assert after_stale.frame is None
+    assert harness.video_decoder.pending_request == seeked.video_request
+
+
+@pytest.mark.parametrize("freeze_before_delivery", [False, True])
+def test_late_same_sample_completion_reissues_current_video_demand(
+    freeze_before_delivery: bool,
+) -> None:
+    scenario = make_composite_scenario(
+        source_rate=FrameRate(16), edit_rate=FrameRate(25)
+    )
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        conform=ConformPolicy.NEAREST_FRAME,
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+
+    harness.clock.advance(Time(1, 25))
+    coordinator.pump()
+    original = harness.video_decoder.pending_request
+    assert original is not None and original.timeline_time == Time(1, 25)
+    harness.clock.advance(Time(7, 100))
+    advanced = coordinator.pump()
+    assert advanced.video_request is not None
+    assert advanced.video_request.timeline_time == Time(2, 25)
+    assert advanced.video_request.sample_time == original.sample_time
+    assert harness.video_decoder.pending_request == original
+    if freeze_before_delivery:
+        waiting = coordinator._enter_hard_video_wait()
+        assert waiting.playback_status is PlaybackStatus.BUFFERING
+        assert harness.video_decoder.pending_request == original
+
+    dropped = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="too late")
+    )
+    assert dropped.dropped_video_frames == 1
+    assert dropped.visual_status is VisualStatus.LOADING
+    assert dropped.frame is None
+    assert harness.video_decoder.pending_request is None
+
+    if freeze_before_delivery:
+        waiting = coordinator.pump()
+    else:
+        waiting = coordinator._enter_hard_video_wait()
+    assert waiting.playback_status is PlaybackStatus.BUFFERING
+    assert harness.video_decoder.pending_request == waiting.video_request
+
+    recovered = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="current")
+    )
+    assert recovered.playback_status is PlaybackStatus.PLAYING
+    assert recovered.visual_status is VisualStatus.FRAME
+    assert recovered.frame is not None and recovered.frame.label == "current"
+
+
+def test_next_source_sample_replaces_inflight_playback_request() -> None:
+    scenario = make_composite_scenario(
+        source_rate=FrameRate(16), edit_rate=FrameRate(25)
+    )
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        conform=ConformPolicy.NEAREST_FRAME,
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+
+    harness.clock.advance(Time(2, 25))
+    coordinator.pump()
+    first = harness.video_decoder.pending_request
+    assert first is not None and first.timeline_time == Time(2, 25)
+
+    # A two-source-frame jump is outside the audio-master merge window and
+    # must still take the latest-wins path.
+    harness.clock.advance(Time(2, 25))
+    advanced = coordinator.pump()
+    assert advanced.video_request is not None
+    assert advanced.video_request.sample_time != first.sample_time
+    assert harness.video_decoder.pending_request == advanced.video_request
+    assert first in harness.video_decoder.cancelled_requests
+
+
+def test_audio_master_reuses_one_source_frame_while_decode_is_inflight() -> None:
+    scenario = make_composite_scenario(
+        source_rate=FrameRate(25), edit_rate=FrameRate(25)
+    )
+    scenario.editor.insert_media_clip(
+        track_id=scenario.video_track.id,
+        clip_id="clip-video",
+        asset_id=scenario.asset.id,
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(2)),
+        conform=ConformPolicy.NEAREST_FRAME,
+    )
+    harness = _harness(scenario.project, scenario.timeline.id)
+    coordinator = harness.coordinator
+    coordinator.accept_video_frame(harness.video_decoder.complete_next())
+    coordinator.play()
+
+    harness.clock.advance(Time(1, 25))
+    coordinator.pump()
+    first = harness.video_decoder.pending_request
+    assert first is not None and first.source_frame is not None
+
+    harness.clock.advance(Time(1, 25))
+    advanced = coordinator.pump()
+    assert advanced.video_request is not None
+    assert advanced.video_request.source_frame == first.source_frame + 1
+    assert harness.video_decoder.pending_request == first
 
 
 def test_displayed_frame_is_retained_while_successor_demand_is_pending() -> None:

@@ -310,6 +310,16 @@ def test_resource_sampler_reports_peaks_or_gap() -> None:
     assert sampler.stop()["samples"] == result["samples"]
 
 
+def test_resource_sampler_can_be_disabled_without_starting_a_thread() -> None:
+    sampler = _RESOURCES.ResourceSampler(enabled=False)
+    sampler.start()
+    result = sampler.stop()
+    assert result["available"] is False
+    assert result["samples"] == 0
+    assert result["cpu_percent_peak"] is None
+    assert result["reason"] == "disabled by --no-resource-sampling"
+
+
 def test_physical_present_measurement_does_not_assert_host_state() -> None:
     record = _RESOURCES.physical_present_measurement()
     assert record["measured"] is False

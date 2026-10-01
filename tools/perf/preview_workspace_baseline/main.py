@@ -214,10 +214,11 @@ def _run_scenario(
     *,
     offscreen: bool,
     repeat: int = 0,
+    sample_resources: bool = True,
 ) -> ScenarioResult:
     observation = PreviewObservation()
     harness = WorkspacePreviewHarness(offscreen=offscreen)
-    sampler = ResourceSampler()
+    sampler = ResourceSampler(enabled=sample_resources)
     result = ScenarioResult(spec=spec, repeat=repeat)
     try:
         harness.begin_observation(observation)
@@ -452,6 +453,11 @@ def main() -> int:
         action="store_true",
         help="skip the isolated RGB24 -> QImage -> pixmap microbenchmark",
     )
+    parser.add_argument(
+        "--no-resource-sampling",
+        action="store_true",
+        help="disable process CPU/RSS/thread sampling during playback",
+    )
     args = parser.parse_args()
 
     if sys.platform != "win32":
@@ -486,6 +492,7 @@ def main() -> int:
                     spec,
                     offscreen=not args.native,
                     repeat=repeat,
+                    sample_resources=not args.no_resource_sampling,
                 )
                 results.append(result)
                 print("  " + _summary_line(result))
@@ -571,6 +578,7 @@ def main() -> int:
             "run_ms": {spec.name: spec.run_ms for spec in specs},
             "cut_seconds": "3/5",
             "cut_prewarm_enabled": not args.no_prewarm,
+            "resource_sampling_enabled": not args.no_resource_sampling,
             "sampling_default_off_in_product": True,
             "tool_timer_only_paces_intents": True,
             "os_cache_cold_not_claimed": True,
@@ -596,13 +604,21 @@ def main() -> int:
                 "app_late_video_drop",
                 "buffering_entries",
                 "diagnostic_audio_output_underrun",
-                "process_cpu_peak",
-                "process_rss_peak",
-                "process_threads_peak",
+                *(
+                    [] if args.no_resource_sampling else [
+                        "process_cpu_peak",
+                        "process_rss_peak",
+                        "process_threads_peak",
+                    ]
+                ),
                 "gpu_engine_instance_query",
                 "isolated_rgb24_to_qimage_microbench",
             ],
             "not_measured": [
+                *(
+                    ["process_cpu_peak", "process_rss_peak", "process_threads_peak"]
+                    if args.no_resource_sampling else []
+                ),
                 "session_open",
                 "session_seek",
                 "decode_at",

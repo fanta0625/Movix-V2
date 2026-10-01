@@ -44,7 +44,12 @@ artifacts directory is also allowed. `--native` opens a native window instead
 of the offscreen platform, but even a visible window is not a substitute for
 the formal `movix` manual acceptance. Process resource sampling needs the
 optional `psutil`; when it is absent the report records
-`resources.available = false` instead of failing.
+`resources.available = false` instead of failing. On Windows, querying the
+process thread count every 100 ms can contend with playback. Use
+`--no-resource-sampling` for latency and buffering comparisons; this disables
+CPU/RSS/thread sampling for the playback window and records the omission in
+`configuration`, `resources`, and `coverage`. Compare runs only with the same
+sampling setting.
 
 ## Scenarios
 
