@@ -83,6 +83,26 @@ displayed frame reclassified as late while its successor demand is still in
 flight) from a genuine transport/decode late delivery and from a demand that
 never arrived before the hard threshold.
 
+## Scrub coalescing attribution (opt-in)
+
+`scrub_coalescing.py` drives a fast forward/reverse Program scrub through the
+production scrub entry points and reports how many pointer intents became how
+many authoritative seeks, generations, worker cancels, accepted deliveries and
+applied panel frames. It is analysis-only and is not part of the baseline
+report or default pytest; offscreen results are not physical GUI evidence.
+
+```powershell
+python tools/perf/preview_workspace_baseline/scrub_coalescing.py --updates 90 --repeats 3
+python tools/perf/preview_workspace_baseline/scrub_coalescing.py --updates 90 --no-coalesce
+```
+
+`--no-coalesce` is an analysis-only A/B reproduction that issues one seek per
+pointer sample (the pre-coalescing behavior); it restores no product path. The
+report lands under `tests/.tmp/preview-workspace-baseline/artifacts/`
+(`--output`); the `tests/.tmp/` cleanup rule still applies. Rust-internal
+session/seek/decode timings are `NOT-MEASURED` here and stay visible only
+through the owner-boundary stages above.
+
 ## Metric definitions
 
 All durations are measured with `time.perf_counter_ns()` (process monotonic

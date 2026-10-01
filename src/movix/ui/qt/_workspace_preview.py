@@ -66,6 +66,12 @@ _PREVIEW_ADMISSION_ORIGIN = "workspace_preview_runtime"
 _PREVIEW_PENDING_CODE = "media_observation_pending"
 _PREVIEW_ADMISSION_FALLBACK = "preview_admission_unavailable"
 _PREVIEW_ADMISSION_FALLBACK_MESSAGE = "Preview admission is unavailable."
+# One bounded coalescing window for a continuous scrub. A not-yet-executed
+# scrub target is merged into the single latest target and submitted at most
+# once per window (and only when no scrub seek is in flight). The short delay
+# also lets the just-accepted frame be painted before the next seek clears the
+# panel, without changing any generation/media invalidation rule.
+_SCRUB_COALESCE_FLUSH_MS = 16
 _PREVIEW_PLAN_CODES = frozenset(
     {
         "invalid_project_type",
@@ -276,6 +282,13 @@ class _WorkspacePreviewRuntime(QObject):
         self._request_id = "-"
         self._active_admission: _PreviewAdmission | None = None
         self._scrub_was_playing = False
+        self._scrub_coalescing_active = False
+        self._scrub_target: Time | None = None
+        self._scrub_pending_target: Time | None = None
+        self._scrub_submitted_target: Time | None = None
+        self._scrub_seek_in_flight = False
+        self._scrub_in_flight_generation: int | None = None
+        self._scrub_flush_scheduled = False
         self._is_foreground = True
         self._last_forwarded_observation: PreviewCommandObservation | None = None
         self._observation_forward_scheduled = False
@@ -371,6 +384,7 @@ class _WorkspacePreviewRuntime(QObject):
 
         if self._closed:
             return
+        self._maybe_resolve_scrub(state)
         video_time = getattr(state, "video_time", None)
         if video_time is not None:
             if self._last_transport_position is None:
@@ -441,6 +455,7 @@ class _WorkspacePreviewRuntime(QObject):
             raise RuntimeError("Preview runtime is closed")
         if self._coordinator is None:
             return self.observe_preview(), self._state.error
+        self._reset_scrub_coalescing()
         if command_id is CommandId.PLAYBACK_TOGGLE:
             if self._coordinator.state.requested_playing:
                 state = self._coordinator.pause()
@@ -490,6 +505,7 @@ class _WorkspacePreviewRuntime(QObject):
             raise RuntimeError("Preview runtime is closed")
         if not isinstance(project_path, Path) or not project_path.is_absolute():
             raise ValueError("project_path must be an absolute Path")
+        self._reset_scrub_coalescing()
         if project.id != self._project_id:
             raise ValueError("preview Project identity cannot change")
         if not hasattr(project, "get_timeline"):
@@ -514,6 +530,7 @@ class _WorkspacePreviewRuntime(QObject):
     def _seek(self, at: Time) -> PreviewCommandObservation:
         if self._closed:
             raise RuntimeError("Preview runtime is closed")
+        self._reset_scrub_coalescing()
         edit_rate = self._coordinator.edit_rate if self._coordinator is not None else self._edit_rate
         if edit_rate is None:
             edit_rate = FrameRate(30, 1)
@@ -640,6 +657,12 @@ class _WorkspacePreviewRuntime(QObject):
         if self._closed or self._coordinator is None:
             return
         self._scrub_was_playing = self._coordinator.state.requested_playing
+        self._scrub_coalescing_active = True
+        self._scrub_target = None
+        self._scrub_pending_target = None
+        self._scrub_submitted_target = None
+        self._scrub_seek_in_flight = False
+        self._scrub_in_flight_generation = None
         if self._scrub_callback is not None:
             self._scrub_callback(True)
         if self._scrub_was_playing:
@@ -650,7 +673,14 @@ class _WorkspacePreviewRuntime(QObject):
                 self._playback_arbiter.notify_paused(PlaybackTargetKind.PROGRAM)
 
     def update_scrub(self, target: Time) -> None:
-        """Update position during scrub using latest-wins, remaining silent."""
+        """Coalesce a continuous scrub target into bounded Preview work.
+
+        The latest unconsumed target is kept while one scrub seek is in flight;
+        intermediate targets are never replayed and no new seek is issued for
+        them. The pending target is submitted at most once per bounded window
+        after the in-flight demand resolves, so the decoder is not cancelled on
+        every pointer sample while generation/media invalidation is unchanged.
+        """
         if self._closed or self._coordinator is None:
             return
         if not self._is_foreground:
@@ -661,22 +691,152 @@ class _WorkspacePreviewRuntime(QObject):
         # Scrub remains paused/silent while updating target
         if self._coordinator.state.requested_playing:
             self._coordinator.pause()
-        if self._controller is not None:
-            self._controller.display_state(self._coordinator.seek(target))
-        self._forward_observation()
-        self._deliver_transport_position()
+        self._scrub_coalescing_active = True
+        self._scrub_target = target
+        if self._scrub_seek_in_flight:
+            self._scrub_pending_target = target
+            return
+        self._scrub_pending_target = None
+        self._submit_scrub_seek(target)
 
     def release_scrub(self) -> None:
-        """Release scrub; restores playing intent if was playing per PM-REQ-026."""
+        """Release scrub; restores playing intent if was playing per PM-REQ-026.
+
+        Release always requests the exact final target (a fresh seek if the
+        latest target was only pending), then restores playback intent.
+        """
         if self._closed or self._coordinator is None:
             return
         was_playing = getattr(self, "_scrub_was_playing", False)
         is_fg = getattr(self, "_is_foreground", True)
         self._scrub_was_playing = False
+        final_target = self._scrub_target
+        self._scrub_coalescing_active = False
+        self._scrub_target = None
+        self._scrub_pending_target = None
+        if final_target is not None and final_target != self._scrub_submitted_target:
+            self._submit_scrub_seek(final_target)
         if self._scrub_callback is not None:
             self._scrub_callback(False)
         if was_playing and is_fg:
             self.invoke_preview(CommandId.PLAYBACK_TOGGLE)
+
+    def _submit_scrub_seek(self, target: Time) -> None:
+        """Issue one authoritative seek for the current scrub target.
+
+        An ERROR state is terminal until an explicit Retry or a discrete
+        recovery seek. A coalesced scrub target must never be applied on top of
+        it: ``AVPreviewCoordinator.seek`` would otherwise replace the failed
+        target with a target that was never attempted, losing the preserved
+        stable position (``PM-REQ-030``, AV Preview Contract §23.4).
+        """
+        assert self._coordinator is not None
+        state = self._coordinator.state
+        if state.playback_status is PlaybackStatus.ERROR:
+            self._scrub_seek_in_flight = False
+            self._scrub_in_flight_generation = None
+            return
+        if self._scrub_target_is_displayed_frame(state, target):
+            # The coalesced target resolves to the edit frame already on
+            # screen. Re-seeking would bump the generation and clear that
+            # frame only to decode the identical one again, which is the
+            # repeated clear the scrub path must avoid (``PM-REQ-028`` allows
+            # skipping scrub requests). The displayed frame already is this
+            # target's frame, so it is never replaced by a stale one.
+            self._scrub_submitted_target = target
+            self._scrub_seek_in_flight = False
+            self._scrub_in_flight_generation = None
+            return
+        state = self._coordinator.seek(target)
+        self._scrub_submitted_target = target
+        self._scrub_seek_in_flight = True
+        self._scrub_in_flight_generation = state.generation
+        if self._controller is not None:
+            self._controller.display_state(state)
+        self._forward_observation()
+        self._deliver_transport_position()
+
+    def _scrub_target_is_displayed_frame(
+        self,
+        state: object,
+        target: Time,
+    ) -> bool:
+        """Return whether ``target`` resolves to the frame already on screen.
+
+        The coordinator resolves a scrub target to the nearest edit frame
+        (AV Preview Contract §7.3), and the displayed frame is that resolution
+        for the current accepted position. A target inside the same
+        nearest-frame cell would produce the identical frame, so re-seeking
+        only clears and re-decodes it. A retained stable frame from an older
+        position is not this target's frame and is never treated as one.
+        """
+
+        frame = getattr(state, "frame", None)
+        if frame is None:
+            return False
+        if getattr(state, "visual_status", None) is not VisualStatus.FRAME:
+            return False
+        if getattr(state, "position", None) != frame.presentation_time:
+            return False
+        edit_rate = (
+            self._coordinator.edit_rate
+            if self._coordinator is not None
+            else self._edit_rate
+        )
+        if edit_rate is None:
+            return False
+        half_frame = edit_rate.frame_duration.to_fraction() / 2
+        delta = target.to_fraction() - frame.presentation_time.to_fraction()
+        return -half_frame <= delta < half_frame
+
+    def _maybe_resolve_scrub(self, state: object) -> None:
+        """Release the in-flight scrub seek once its target has a visual result."""
+        if not self._scrub_seek_in_flight:
+            return
+        if getattr(state, "generation", None) != self._scrub_in_flight_generation:
+            return
+        if getattr(state, "visual_status", None) is VisualStatus.LOADING:
+            return
+        self._scrub_seek_in_flight = False
+        self._scrub_in_flight_generation = None
+        if getattr(state, "playback_status", None) is PlaybackStatus.ERROR:
+            # The failed seek is the last attempted target and is the position
+            # the ERROR state must preserve. The coalesced pending target was
+            # never attempted, so drop it instead of promoting it to the
+            # failure position.
+            self._scrub_pending_target = None
+            return
+        if self._scrub_coalescing_active and self._scrub_pending_target is not None:
+            self._schedule_scrub_flush()
+
+    def _schedule_scrub_flush(self) -> None:
+        if self._closed or self._scrub_flush_scheduled:
+            return
+        self._scrub_flush_scheduled = True
+        QTimer.singleShot(_SCRUB_COALESCE_FLUSH_MS, self._flush_scrub_pending)
+
+    def _flush_scrub_pending(self) -> None:
+        self._scrub_flush_scheduled = False
+        if self._closed or not isValid(self):
+            return
+        if self._scrub_seek_in_flight:
+            return
+        pending = self._scrub_pending_target
+        if pending is None:
+            return
+        self._scrub_pending_target = None
+        if pending == self._scrub_submitted_target:
+            return
+        self._submit_scrub_seek(pending)
+
+    def _reset_scrub_coalescing(self) -> None:
+        """Drop any coalesced scrub work before a non-scrub boundary."""
+        self._scrub_coalescing_active = False
+        self._scrub_target = None
+        self._scrub_pending_target = None
+        self._scrub_submitted_target = None
+        self._scrub_seek_in_flight = False
+        self._scrub_in_flight_generation = None
 
     @staticmethod
     def _frame_index(position: Time, edit_rate: FrameRate) -> int:
@@ -694,6 +854,7 @@ class _WorkspacePreviewRuntime(QObject):
     def pause_for_foreground_loss(self) -> PreviewCommandObservation:
         self._is_foreground = False
         self._scrub_was_playing = False
+        self._reset_scrub_coalescing()
         if not self._closed and self._controller is not None:
             self._controller.pause()
             if self._playback_arbiter is not None:
@@ -706,6 +867,7 @@ class _WorkspacePreviewRuntime(QObject):
 
     def close(self) -> PreviewCommandObservation:
         self._scrub_was_playing = False
+        self._reset_scrub_coalescing()
         if self._playback_arbiter is not None:
             self._playback_arbiter.unregister_program()
         try:

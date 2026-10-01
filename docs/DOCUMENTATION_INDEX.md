@@ -112,6 +112,7 @@ ViewModel与Qt投影见对应Architecture和测试，不进入Project真相。�
 | [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | Accepted：Window Chrome、Windows native state与Qt投影 |
 | [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | Accepted：Welcome、Recent与Compact Menu设计 |
 | [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted：Sequence/Program、统一history、共享evaluation与§19独立音频 |
+| [PREVIEW_RESPONSIVENESS_PLAN.md](app/PREVIEW_RESPONSIVENESS_PLAN.md) | Preview 拖动/播放响应专项：分项归因、优化顺序与分层验收（计划，非性能契约） |
 | [MOVIX_V2_PORTABILITY_STRATEGY.md](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) | desktop-first的平台与未来移动边界 |
 | [MOVIX_V2_ARCHITECTURE_V0_2.md](architecture/MOVIX_V2_ARCHITECTURE_V0_2.md) | Historical：v0.2模块架构 |
 | [v0.3](architecture/MOVIX_V2_V0_3_PLAN.md)、[v0.4](architecture/MOVIX_V2_V0_4_PLAN.md)、[v0.5](architecture/MOVIX_V2_V0_5_PLAN.md)、[v0.6](architecture/MOVIX_V2_V0_6_PLAN.md)、[v0.7](architecture/MOVIX_V2_V0_7_PLAN.md)、[v0.8](architecture/MOVIX_V2_V0_8_PLAN.md)、[v0.9](architecture/MOVIX_V2_V0_9_PLAN.md)、[v0.10](architecture/MOVIX_V2_V0_10_PLAN.md)、[v0.11](architecture/MOVIX_V2_V0_11_PLAN.md) | 已完成阶段的设计、拆分与历史证据 |
