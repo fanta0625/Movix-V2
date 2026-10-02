@@ -43,7 +43,7 @@ from movix.app.playback_exclusion import (
 from movix.app.media_observation_planning import (
     _build_media_observation_batch_plan_with_result,
 )
-from movix.core import EntityId, Project, Time
+from movix.core import EntityId, FrameRate, Project, Time
 from movix.media import (
     AssetObservedMedia,
     MediaObservationBatchDelivery,
