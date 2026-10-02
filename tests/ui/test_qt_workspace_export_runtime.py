@@ -880,6 +880,33 @@ def test_preview_retired_admission_window_is_bounded_replaced_and_cleared(
         parent.deleteLater()
 
 
+def test_preview_refresh_same_revision_is_idempotent(tmp_path) -> None:
+    observer = _PreviewDiagnosticsObserver()
+    parent, project, _session, runtime, owner, _observations = _preview_runtime(
+        tmp_path,
+        observer,
+    )
+    try:
+        subscription = runtime._batch_subscription
+        request_revision = runtime._request_revision
+        project_path = (tmp_path / "preview.movix").resolve()
+
+        runtime.refresh_project(
+            project,
+            project_path,
+            project_revision=0,
+        )
+
+        assert runtime._batch_subscription is subscription
+        assert runtime._request_revision == request_revision
+        assert runtime._project_revision == 0
+    finally:
+        if not runtime.is_closed:
+            runtime.close()
+        owner.close()
+        parent.deleteLater()
+
+
 def test_preview_two_tabs_keep_distinct_caught_correlations(
     tmp_path,
     monkeypatch,

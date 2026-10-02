@@ -515,6 +515,18 @@ class _WorkspacePreviewRuntime(QObject):
         if project_revision is None:
             project_revision = self._session.observe().state.project_revision
 
+        # Workspace projection can replay the same tab state when another
+        # consumer (for example the Timeline renderer) has not accepted its
+        # envelope yet.  Refreshing the same Project revision would invalidate
+        # an otherwise healthy decoder and expose a needless Loading state.
+        # Project revision and path are the runtime identity for this refresh;
+        # a changed value still takes the full stale/cancel/re-admit path below.
+        if (
+            project_revision == self._project_revision
+            and project_path == self._project_path
+        ):
+            return self.observe_preview()
+
         if self._coordinator is not None:
             state = self._coordinator._begin_refresh()
             if self._controller is not None:
