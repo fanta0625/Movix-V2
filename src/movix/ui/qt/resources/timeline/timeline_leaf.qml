@@ -1353,7 +1353,7 @@ Item {
                             : card.primarySelected
                             ? root.themeColor("text_primary")
                             : card.selected
-                            ? root.themeColor("warning")
+                            ? root.themeColor("accent_violet")
                             : root.themeColor("border")
                     }
 

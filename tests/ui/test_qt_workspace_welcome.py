@@ -358,13 +358,13 @@ def test_welcome_buttons_use_transparent_button_layers_and_stable_corner_rules()
     from movix.ui.qt.semantic_theme import _load_theme_resources
 
     window = _window()
-    style_sheet = _load_theme_resources()[1]
+    tokens, style_sheet = _load_theme_resources()
     new_visual = window._welcome_page._new_visual
     open_visual = window._welcome_page._open_visual
 
     assert style_sheet.count("QWidget#movix-welcome-action-visual") >= 2
     assert "qlineargradient" in style_sheet
-    assert "#275DFF" in style_sheet
+    assert tokens.brand_blue in style_sheet
     assert "QPushButton#movix-welcome-new" in style_sheet
     assert "QPushButton#movix-welcome-open" in style_sheet
     assert new_visual.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)

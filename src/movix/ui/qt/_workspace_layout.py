@@ -12,16 +12,15 @@ try:
         QEasingCurve,
         QObject,
         QPropertyAnimation,
-        QPointF,
-        QRectF,
         QSize,
         QTimer,
         Qt,
         QVariantAnimation,
     )
-    from PySide6.QtGui import QAction, QIcon, QPainter, QPalette, QPen, QPixmap
+    from PySide6.QtGui import QAction, QIcon
     from PySide6.QtWidgets import (
         QApplication,
+        QFrame,
         QGraphicsOpacityEffect,
         QGridLayout,
         QHBoxLayout,
@@ -47,6 +46,7 @@ from ._workspace_layout_preferences import (
     _WorkspaceLayoutPreferenceRecord,
     _workspace_layout_preferences_for_current_application,
 )
+from ._workspace_icons import _WorkspaceIcon, workspace_icon
 
 
 class _WorkspaceSizeClass(Enum):
@@ -55,15 +55,8 @@ class _WorkspaceSizeClass(Enum):
     COMPACT = "compact"
 
 
-class _TimelineToolIcon(Enum):
-    UNDO = "undo"
-    REDO = "redo"
-    ZOOM_OUT = "zoom_out"
-    ZOOM_IN = "zoom_in"
-    FIT_SEQUENCE = "fit_sequence"
-    FIT_SELECTION = "fit_selection"
-    SNAP = "snap"
-    BLADE = "blade"
+# Private alias kept for the timeline tool button construction below.
+_TimelineToolIcon = _WorkspaceIcon
 
 
 _WORKSPACE_HANDLE_HOVER_PROPERTY = "movixWorkspaceHover"
@@ -126,7 +119,13 @@ class _WorkspaceLayout(QObject):
     _TIMELINE_TOOL_BUTTON_WIDTH = 24
     _TIMELINE_TOOL_BUTTON_HEIGHT = 24
     _TIMELINE_TOOL_ICON_SIZE = 18
-    _TIMELINE_TOOL_ICON_RASTER_SCALE = 4
+    _TIMELINE_TOOL_SEPARATOR_WIDTH = 1
+    _TIMELINE_TOOL_SEPARATOR_HEIGHT = 16
+    _TIMELINE_TOOL_GROUPS = (
+        (0, 2),
+        (2, 6),
+        (6, 8),
+    )
     _MEDIA_INDEX = 0
     _PROGRAM_INDEX = 1
     _DOCK_INDEX = 2
@@ -555,7 +554,8 @@ class _WorkspaceLayout(QObject):
         self.timeline_tools.setObjectName("movix-timeline-tools")
         self.timeline_tools.setFixedSize(
             self._TIMELINE_TOOL_BUTTON_WIDTH * 8
-            + 2 * 6
+            + self._TIMELINE_TOOL_SEPARATOR_WIDTH * 2
+            + 2 * 10
             + 4,
             self._TIMELINE_TOOL_BUTTON_HEIGHT,
         )
@@ -594,8 +594,13 @@ class _WorkspaceLayout(QObject):
                 _TimelineToolIcon.FIT_SELECTION,
             ),
         )
-        for button in self.timeline_tool_buttons:
-            timeline_tools_layout.addWidget(button)
+        for group_index, (start, end) in enumerate(self._TIMELINE_TOOL_GROUPS):
+            if group_index > 0:
+                timeline_tools_layout.addWidget(
+                    self._make_timeline_tool_separator()
+                )
+            for button in self.timeline_tool_buttons[start:end]:
+                timeline_tools_layout.addWidget(button)
         self.timeline_snap_button = self._make_timeline_snap_button(timeline)
         timeline_tools_layout.addWidget(self.timeline_snap_button)
         self.timeline_blade_button = self._make_timeline_blade_button(timeline)
@@ -659,6 +664,17 @@ class _WorkspaceLayout(QObject):
             self._on_upper_splitter_moved
         )
         self._schedule_layout_refresh()
+
+    def _make_timeline_tool_separator(self) -> QFrame:
+        separator = QFrame(self.timeline_tools)
+        separator.setObjectName("timeline-tool-separator")
+        separator.setFrameShape(QFrame.Shape.NoFrame)
+        separator.setFixedSize(
+            self._TIMELINE_TOOL_SEPARATOR_WIDTH,
+            self._TIMELINE_TOOL_SEPARATOR_HEIGHT,
+        )
+        separator.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        return separator
 
     def _make_timeline_tool_button(
         self,
@@ -748,115 +764,11 @@ class _WorkspaceLayout(QObject):
         self,
         icon_kind: _TimelineToolIcon,
     ) -> QIcon:
-        icon = QIcon()
-        palette = self._page.palette()
-        for mode, color_group in (
-            (QIcon.Mode.Normal, QPalette.ColorGroup.Active),
-            (QIcon.Mode.Disabled, QPalette.ColorGroup.Disabled),
-        ):
-            raster_size = self._TIMELINE_TOOL_ICON_SIZE * (
-                self._TIMELINE_TOOL_ICON_RASTER_SCALE
-            )
-            pixmap = QPixmap(raster_size, raster_size)
-            pixmap.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(pixmap)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.scale(
-                self._TIMELINE_TOOL_ICON_RASTER_SCALE,
-                self._TIMELINE_TOOL_ICON_RASTER_SCALE,
-            )
-            pen = QPen(
-                palette.color(
-                    color_group,
-                    QPalette.ColorRole.ButtonText,
-                )
-            )
-            pen.setWidthF(1.7)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            self._draw_timeline_tool_icon(painter, icon_kind)
-            painter.end()
-            pixmap.setDevicePixelRatio(self._TIMELINE_TOOL_ICON_RASTER_SCALE)
-            icon.addPixmap(pixmap, mode)
-        return icon
-
-    @staticmethod
-    def _draw_timeline_tool_icon(
-        painter: QPainter,
-        icon_kind: _TimelineToolIcon,
-    ) -> None:
-        if icon_kind in {
-            _TimelineToolIcon.UNDO,
-            _TimelineToolIcon.REDO,
-        }:
-            is_redo = icon_kind is _TimelineToolIcon.REDO
-            if is_redo:
-                painter.save()
-                painter.translate(18.0, 0.0)
-                painter.scale(-1.0, 1.0)
-            painter.drawLine(QPointF(4.0, 8.0), QPointF(8.0, 4.0))
-            painter.drawLine(QPointF(4.0, 8.0), QPointF(8.0, 12.0))
-            painter.drawLine(QPointF(4.0, 8.0), QPointF(13.0, 8.0))
-            painter.drawArc(QRectF(5.0, 4.0, 10.0, 10.0), -90 * 16, 180 * 16)
-            if is_redo:
-                painter.restore()
-            return
-
-        if icon_kind in {
-            _TimelineToolIcon.ZOOM_OUT,
-            _TimelineToolIcon.ZOOM_IN,
-        }:
-            painter.drawEllipse(QRectF(2.0, 2.0, 9.0, 9.0))
-            painter.drawLine(QPointF(10.0, 10.0), QPointF(15.5, 15.5))
-            painter.drawLine(QPointF(4.5, 6.5), QPointF(8.5, 6.5))
-            if icon_kind is _TimelineToolIcon.ZOOM_IN:
-                painter.drawLine(QPointF(6.5, 4.5), QPointF(6.5, 8.5))
-            return
-
-        if icon_kind is _TimelineToolIcon.FIT_SEQUENCE:
-            painter.drawLine(QPointF(2.0, 5.0), QPointF(2.0, 2.0))
-            painter.drawLine(QPointF(2.0, 2.0), QPointF(5.0, 2.0))
-            painter.drawLine(QPointF(13.0, 2.0), QPointF(16.0, 2.0))
-            painter.drawLine(QPointF(16.0, 2.0), QPointF(16.0, 5.0))
-            painter.drawLine(QPointF(2.0, 13.0), QPointF(2.0, 16.0))
-            painter.drawLine(QPointF(2.0, 16.0), QPointF(5.0, 16.0))
-            painter.drawLine(QPointF(13.0, 16.0), QPointF(16.0, 16.0))
-            painter.drawLine(QPointF(16.0, 16.0), QPointF(16.0, 13.0))
-            painter.drawLine(QPointF(4.0, 9.0), QPointF(14.0, 9.0))
-            for x in (6.0, 9.0, 12.0):
-                painter.drawLine(QPointF(x, 7.5), QPointF(x, 10.5))
-            return
-
-        if icon_kind is _TimelineToolIcon.FIT_SELECTION:
-            painter.drawLine(QPointF(2.0, 5.0), QPointF(2.0, 2.0))
-            painter.drawLine(QPointF(2.0, 2.0), QPointF(5.0, 2.0))
-            painter.drawLine(QPointF(13.0, 2.0), QPointF(16.0, 2.0))
-            painter.drawLine(QPointF(16.0, 2.0), QPointF(16.0, 5.0))
-            painter.drawLine(QPointF(2.0, 13.0), QPointF(2.0, 16.0))
-            painter.drawLine(QPointF(2.0, 16.0), QPointF(5.0, 16.0))
-            painter.drawLine(QPointF(13.0, 16.0), QPointF(16.0, 16.0))
-            painter.drawLine(QPointF(16.0, 16.0), QPointF(16.0, 13.0))
-            painter.drawRect(QRectF(5.0, 5.0, 8.0, 8.0))
-            return
-
-        if icon_kind is _TimelineToolIcon.SNAP:
-            painter.drawLine(QPointF(4.0, 3.0), QPointF(4.0, 10.0))
-            painter.drawLine(QPointF(12.0, 3.0), QPointF(12.0, 10.0))
-            painter.drawArc(QRectF(4.0, 5.0, 8.0, 8.0), 180 * 16, 180 * 16)
-            painter.drawLine(QPointF(2.5, 3.0), QPointF(5.5, 3.0))
-            painter.drawLine(QPointF(10.5, 3.0), QPointF(13.5, 3.0))
-            return
-
-        if icon_kind is _TimelineToolIcon.BLADE:
-            # A vertical razor through the cut with a small handle grip.
-            painter.drawLine(QPointF(9.0, 2.0), QPointF(9.0, 16.0))
-            painter.drawLine(QPointF(5.0, 4.5), QPointF(9.0, 4.5))
-            painter.drawLine(QPointF(5.0, 13.5), QPointF(9.0, 13.5))
-            painter.drawLine(QPointF(12.0, 4.5), QPointF(14.5, 7.0))
-            painter.drawLine(QPointF(12.0, 13.5), QPointF(14.5, 11.0))
-            return
+        return workspace_icon(
+            icon_kind,
+            self._page.palette(),
+            icon_size=self._TIMELINE_TOOL_ICON_SIZE,
+        )
 
     def _make_panel_title(
         self,

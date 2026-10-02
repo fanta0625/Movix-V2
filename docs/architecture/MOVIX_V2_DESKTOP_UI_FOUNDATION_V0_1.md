@@ -217,7 +217,7 @@ Diagnostics runtime 建立后，唯一 Qt composition 在首个窗口 `show()` �
 
 ### 5.1 方向
 
-第一代采用黑曜石中性底色，降低长时间编辑视觉噪声；高饱和电光蓝作为通用交互主色；紫罗兰只用于品牌、真实 AI 身份来源和创意语义辅助。高饱和色只占少量界面面积，不把所有 surface 染成深蓝或紫色。受限 Movix 品牌 / 真实 AI 身份来源语义不是全局 Spectrum token，也不是通用操作或状态色；007B 只为两个明确真实操作保留例外。
+第一代采用黑曜石中性底色，降低长时间编辑视觉噪声；紫罗兰/紫色作为通用交互主色；受限 Movix 品牌渐变保持既有紫—品红系，但以克制、低饱和的小面积表达，不铺满 surface。高饱和色只占少量界面面积，不把所有 surface 染成紫色或深色。受限 Movix 品牌 / 真实 AI 身份来源语义不是全局 Spectrum token，也不是通用操作或状态色；007B 只为两个明确真实操作保留例外。
 
 ### 5.1a REVIEW-DESIGN-DESKTOP-SPECTRUM-GRADIENT-REOPEN-006I Accepted
 
@@ -268,21 +268,41 @@ editor: timeline-grid / ruler / video-clip / audio-clip /
 
 | token | approved runtime value |
 | --- | --- |
-| `window` | `#0B0D12` |
-| `surface` | `#12151D` |
-| `panel` | `#181C27` |
-| `elevated` | `#202532` |
-| `border` | `#303748` |
-| `text-primary` | `#F4F6FA` |
-| `text-secondary` | `#A6AFC0` |
-| `accent-primary` | `#4D7CFF` |
-| `accent-hover` | `#6B93FF` |
-| `accent-violet` | `#8B5CF6` |
-| `focus-ring` | `#60A5FA` |
+| `window` | `#111315` |
+| `surface` | `#181B1F` |
+| `panel` | `#20242A` |
+| `elevated` | `#292E35` |
+| `border` | `#3A424C` |
+| `text-primary` | `#F2F3F5` |
+| `text-secondary` | `#A9AFB8` |
+| `accent-primary` | `#6555C6` |
+| `accent-hover` | `#8879E8` |
+| `accent-violet` | `#A78BFA` |
+| `focus-ring` | `#A79AF2` |
 | `success` | `#35C78A` |
 | `warning` | `#F5B942` |
 | `error` | `#FF5D73` |
-| `playhead` | `#FF4F81` |
+| `playhead` | `#C4B5FD` |
+
+`2026-10-01` 视觉返修（提交 `ui: refine purple rounded borderless editor controls`）：应产品要求
+恢复紫色品牌体系，`accent`/`accent-hover`/`accent-violet`/`focus-ring`/`brand_*` 回到既定
+紫—品红 ramp；只对 `selection`、`checked-overlay`、`video-clip` 等大面积填充降低饱和度，并把
+`playhead` 收敛为同一紫色语义。`tokens.json` 仍是唯一颜色真相，`_QtSemanticThemeOwner`、受限
+品牌 consumer 集合、五段 ramp 结构、单一 QSS 模板与独立 focus ring 等不变量保持不变；本表同步为
+当前运行时值。`accent-violet` 字段名沿用既有 manifest schema。
+
+同轮还收敛了控件形制：面板与普通/工具栏/图标按钮默认不使用可见外框，层级由背景、间距、
+分隔线与选中背景表达；内部可编辑区域、弹窗/菜单、时间线 Clip 选中与拖拽、Preview 画布、状态提示
+和键盘 focus 仍保留必要边界。圆角保持紧凑（内部控件 3–4px，Welcome 主行动 6px），不物化胶囊或
+浮动卡片。Workspace 工具图标由唯一的私有 `_workspace_icons.py` 线性绘制，统一 18px 尺寸、
+笔画重量与 2..16 光学中轴，Timeline/Media Panel/Preview 共用同一视觉语言。
+
+`2026-10-01` 后续一轮（提交 `ui: refine workspace density and icon language`）：在不变更任何
+Product/owner/语义的前提下收敛三处可见密度——Inspector（`Program Settings`）采用更紧凑的表单
+行高与对齐列；Timeline 工具栏按 history/view/tool 三组插入 1px `divider` 分隔；Media Panel 的
+语义状态徽标（placeholder 与 status）从 OS 彩色标准图标改为同一线性图标集的语义色版本，颜色仍由
+唯一 QSS owner 通过 `mediaStatus` 属性提供，Widget 不写原始色值。这些均为私有 presentation
+调整，不新增第二主题/图标/翻译 owner。
 
 ### 5.3 Qt 映射、scale 与几何基线
 

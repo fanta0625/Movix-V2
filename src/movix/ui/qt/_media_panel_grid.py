@@ -52,6 +52,8 @@ except ModuleNotFoundError as error:
 
 from movix.media import RepresentativeThumbnailArtifact
 
+from ._workspace_icons import _WorkspaceIcon, workspace_icon_pixmap
+
 
 _MIN_CARD_WIDTH = 132
 _CARD_SPACING = 8
@@ -76,35 +78,39 @@ _STATUS_OBJECT_NAME = "movix-media-asset-card-status"
 _STATUS_ICON_OBJECT_NAME = "movix-media-asset-card-status-icon"
 
 _PLACEHOLDER_ICONS = {
-    "video": "SP_MediaPlay",
-    "audio": "SP_MediaVolume",
-    "mixed": "SP_MediaPlay",
-    "checking": "SP_BrowserReload",
-    "offline": "SP_DialogNoButton",
-    "missing": "SP_MessageBoxWarning",
-    "changed": "SP_MessageBoxWarning",
-    "unbound": "SP_MessageBoxWarning",
-    "binding_mismatch": "SP_MessageBoxWarning",
-    "decode_failure": "SP_MessageBoxCritical",
-    "observation_failed": "SP_MessageBoxCritical",
-    "unsupported": "SP_MessageBoxWarning",
-    "check_cancelled": "SP_MessageBoxWarning",
-    "no_representative_stream": "SP_MessageBoxWarning",
+    "video": _WorkspaceIcon.MEDIA_VIDEO,
+    "audio": _WorkspaceIcon.MEDIA_AUDIO,
+    "mixed": _WorkspaceIcon.MEDIA_VIDEO,
+    "checking": _WorkspaceIcon.PENDING,
+    "offline": _WorkspaceIcon.OFFLINE,
+    "missing": _WorkspaceIcon.WARNING,
+    "changed": _WorkspaceIcon.WARNING,
+    "unbound": _WorkspaceIcon.LINK_BROKEN,
+    "binding_mismatch": _WorkspaceIcon.WARNING,
+    "decode_failure": _WorkspaceIcon.ERROR,
+    "observation_failed": _WorkspaceIcon.ERROR,
+    "unsupported": _WorkspaceIcon.QUESTION,
+    "check_cancelled": _WorkspaceIcon.WARNING,
+    "no_representative_stream": _WorkspaceIcon.QUESTION,
 }
 _STATUS_ICONS = {
-    "checking": "SP_BrowserReload",
-    "match": "SP_DialogApplyButton",
-    "unverified": "SP_MessageBoxInformation",
-    "changed": "SP_MessageBoxWarning",
-    "missing": "SP_MessageBoxWarning",
-    "offline": "SP_DialogNoButton",
-    "unbound": "SP_MessageBoxWarning",
-    "binding_mismatch": "SP_MessageBoxWarning",
-    "decode_failure": "SP_MessageBoxCritical",
-    "observation_failed": "SP_MessageBoxCritical",
-    "unsupported": "SP_MessageBoxWarning",
-    "check_cancelled": "SP_MessageBoxWarning",
+    "checking": _WorkspaceIcon.PENDING,
+    "match": _WorkspaceIcon.CHECK,
+    "unverified": _WorkspaceIcon.INFO,
+    "changed": _WorkspaceIcon.WARNING,
+    "missing": _WorkspaceIcon.WARNING,
+    "offline": _WorkspaceIcon.OFFLINE,
+    "unbound": _WorkspaceIcon.LINK_BROKEN,
+    "binding_mismatch": _WorkspaceIcon.WARNING,
+    "decode_failure": _WorkspaceIcon.ERROR,
+    "observation_failed": _WorkspaceIcon.ERROR,
+    "unsupported": _WorkspaceIcon.QUESTION,
+    "check_cancelled": _WorkspaceIcon.WARNING,
 }
+# Status and placeholder glyphs need a semantic color, but the media grid must
+# not own a second color truth. The card exposes one ``mediaStatus`` property
+# and the QSS owner colors it; this only maps each state to the shared glyph.
+_STATUS_COLOR_PROPERTY = "mediaStatus"
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,19 +249,25 @@ def _elided_lines(
     return tuple(rendered)
 
 
-def _standard_pixmap(widget: QWidget, name: str):
-    return getattr(QStyle.StandardPixmap, name, QStyle.StandardPixmap.SP_FileIcon)
-
-
 def _icon_for_placeholder(widget: QWidget, placeholder: str) -> QIcon:
-    return widget.style().standardIcon(
-        _standard_pixmap(widget, _PLACEHOLDER_ICONS.get(placeholder, "")),
+    kind = _PLACEHOLDER_ICONS.get(placeholder, _WorkspaceIcon.MEDIA_VIDEO)
+    color = widget.palette().color(widget.foregroundRole())
+    return QIcon(
+        workspace_icon_pixmap(
+            kind,
+            color,
+            icon_size=_THUMBNAIL_ICON_PIXELS,
+        )
     )
 
 
-def _icon_for_status(widget: QWidget, status_token: str) -> QIcon:
-    return widget.style().standardIcon(
-        _standard_pixmap(widget, _STATUS_ICONS.get(status_token, "")),
+def _status_pixmap(widget: QWidget, status_token: str) -> QPixmap:
+    kind = _STATUS_ICONS.get(status_token, _WorkspaceIcon.INFO)
+    color = widget.palette().color(widget.foregroundRole())
+    return workspace_icon_pixmap(
+        kind,
+        color,
+        icon_size=_STATUS_ICON_PIXELS,
     )
 
 
@@ -534,10 +546,15 @@ class _MediaAssetCard(QWidget):
         self._content = content
         self._adapted_width = -1
         self.setAccessibleName(content.accessible_text)
+        self._status_icon.setProperty(
+            _STATUS_COLOR_PROPERTY,
+            content.status_token,
+        )
+        self._status_icon.style().unpolish(self._status_icon)
+        self._status_icon.style().polish(self._status_icon)
+        self._status_icon.ensurePolished()
         self._status_icon.setPixmap(
-            _icon_for_status(self, content.status_token).pixmap(
-                _STATUS_ICON_PIXELS,
-            )
+            _status_pixmap(self._status_icon, content.status_token)
         )
         self._thumbnail.set_content(
             artifact=content.thumbnail_artifact,

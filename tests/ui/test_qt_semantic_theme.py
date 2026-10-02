@@ -370,13 +370,13 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     assert "background: {{surface}};" in block(
         "QWidget#movix-program-panel"
     )
-    assert "border: 1px solid {{border}};" in block(
+    assert "border: none;" in block(
         "QWidget#movix-program-panel"
     )
     assert "background: {{panel}};" in block(
         "QWidget#movix-media-reserved-shell"
     )
-    assert "border: 1px solid {{border}};" in block(
+    assert "border: none;" in block(
         "QWidget#movix-media-reserved-shell"
     )
     assert "background: {{panel}};" in block(
@@ -386,7 +386,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QWidget#movix-secondary-tool-dock,\n"
         "QStackedWidget#movix-secondary-tool-stack"
     )
-    assert "border: 1px solid {{border}};" in block(
+    assert "border: none;" in block(
         "QWidget#movix-secondary-tool-dock"
     )
     assert "background: {{timeline_background}};" in block(
@@ -456,7 +456,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-snap-button:disabled,\n"
         "QToolButton#timeline-blade-button:disabled"
     )
-    assert "border-radius: 2px;" in timeline_buttons
+    assert "border-radius: 4px;" in timeline_buttons
     assert "min-width: 24px;" in timeline_buttons
     assert "max-width: 24px;" in timeline_buttons
     assert "min-height: 24px;" in timeline_buttons
@@ -475,7 +475,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-snap-button:checked:disabled"
     )
     assert "background: {{checked_overlay}};" in snap_checked
-    assert "border: 1px solid {{accent_hover}};" in snap_checked
+    assert "color: {{text_primary}};" in snap_checked
     assert "background: {{hover_overlay}};" in snap_checked_hover
     assert "background: {{pressed_overlay}};" in snap_checked_pressed
     assert "background: {{panel}};" in snap_checked_disabled
@@ -492,7 +492,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-blade-button:checked:disabled"
     )
     assert "background: {{checked_overlay}};" in blade_checked
-    assert "border: 1px solid {{accent_hover}};" in blade_checked
+    assert "color: {{text_primary}};" in blade_checked
     assert "background: {{hover_overlay}};" in blade_checked_hover
     assert "background: {{pressed_overlay}};" in blade_checked_pressed
     assert "background: {{panel}};" in blade_checked_disabled
@@ -513,7 +513,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#movix-export-back-button:disabled:focus"
     )
     assert "background: {{panel}};" in export_back
-    assert "border: 1px solid {{divider}};" in export_back
+    assert "border: 1px solid transparent;" in export_back
     assert "border-radius: 3px;" in export_back
     assert "min-width: 24px;" in export_back
     assert "min-height: 24px;" in export_back
@@ -860,7 +860,6 @@ def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
     assert "#" not in combined
     for token in (
         "panel",
-        "border",
         "divider",
         "text_primary",
         "text_secondary",
@@ -968,7 +967,7 @@ def test_alpha_tokens_are_validated_by_qcolor_and_qss() -> None:
     manifest = json.loads(_resource_text("tokens.json"))
     assert manifest["hover_overlay"] == "#18FFFFFF"
     assert manifest["pressed_overlay"] == "#30000000"
-    assert manifest["checked_overlay"] == "#C028427F"
+    assert manifest["checked_overlay"] == "#C03B3560"
     for name in (
         "hover_overlay",
         "pressed_overlay",

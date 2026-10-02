@@ -21,7 +21,6 @@ try:
         QPushButton,
         QSlider,
         QSizePolicy,
-        QStyle,
         QVBoxLayout,
         QWidget,
     )
@@ -44,6 +43,7 @@ from movix.app import (
 from movix.ui import PreviewRequest, PreviewState, PreviewStatus
 
 from .real_media import QtAVPreviewFrame, QtPreviewFrame
+from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .semantic_theme import (
     _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME,
     _SemanticThemeTokens,
@@ -300,27 +300,27 @@ class ReferencePreviewPanel(QWidget):
             )
         self._configure_transport_button(
             self._prev_frame_button,
-            QStyle.StandardPixmap.SP_MediaSeekBackward,
+            _WorkspaceIcon.PREV_FRAME,
             self.tr("Previous program frame"),
         )
         self._configure_transport_button(
             self._play_button,
-            QStyle.StandardPixmap.SP_MediaPlay,
+            _WorkspaceIcon.PLAY,
             self.tr("Play program"),
         )
         self._configure_transport_button(
             self._pause_button,
-            QStyle.StandardPixmap.SP_MediaPause,
+            _WorkspaceIcon.PAUSE,
             self.tr("Pause program"),
         )
         self._configure_transport_button(
             self._next_frame_button,
-            QStyle.StandardPixmap.SP_MediaSeekForward,
+            _WorkspaceIcon.NEXT_FRAME,
             self.tr("Next program frame"),
         )
         self._configure_transport_button(
             self._retry_button,
-            QStyle.StandardPixmap.SP_BrowserReload,
+            _WorkspaceIcon.RETRY,
             self.tr("Retry preview"),
         )
         self._retry_button.setVisible(False)
@@ -717,12 +717,12 @@ class ReferencePreviewPanel(QWidget):
     def _configure_transport_button(
         self,
         button: QPushButton,
-        standard_pixmap: QStyle.StandardPixmap,
+        icon_kind: _WorkspaceIcon,
         tooltip: str,
     ) -> None:
         button.setText("")
-        button.setIcon(self.style().standardIcon(standard_pixmap))
-        button.setIconSize(QSize(16, 16))
+        button.setIcon(workspace_icon(icon_kind, self.palette(), icon_size=18))
+        button.setIconSize(QSize(18, 18))
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
         button.setStatusTip(tooltip)

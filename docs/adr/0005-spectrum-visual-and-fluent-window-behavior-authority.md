@@ -56,7 +56,7 @@ global -> alias -> component
 - Window Chrome resize hit zone 固定为 `6–8 logical px`，后续实现和 Windows 验证不得自行改成另一套 hit zone。
 - keyboard focus indicator 是独立的 `2px` 外圈/overlay；它不改变布局，不把普通按钮边框变成 focus indicator。
 - 普通 Button/ToolButton 的 default、hover、pressed 保持无边框；focus、selected、disabled、dragged 等状态分别由状态 token 和非颜色表达补足。
-- 黑曜石 neutral surface 作为默认 Dark 层级；Movix 蓝、紫、粉只通过 approved alias/component token 表达 accent。negative、notice、positive 必须同时有文字、图标、形状、位置或交互结果等非颜色表达。
+- 黑曜石 neutral surface 作为默认 Dark 层级；Movix 紫色/紫罗兰/品红只通过 approved alias/component token 表达 accent。`2026-10-01` 视觉返修后通用 accent 与受限五段 brand ramp 继续保持既有紫—品红系，仅降低大面积填充的饱和度并删除装饰性紫色渐变；authority、consumer 与固定矩阵不变，当前运行时 token 值见 Desktop UI Foundation §5.2。negative、notice、positive 必须同时有文字、图标、形状、位置或交互结果等非颜色表达。
 - 受限的 Movix 品牌 / 真实 AI 身份来源语义及 007B 明确授权的两个真实操作 consumer 由第 3.1 节拥有；它不是 Fluent 视觉，不产生第二 Theme owner，也不能扩展为通用操作或状态语义。
 
 ### 3.1 受限 Movix 品牌 / 真实 AI 身份来源 / 授权真实操作语义

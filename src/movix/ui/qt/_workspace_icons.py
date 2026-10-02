@@ -1,0 +1,343 @@
+"""Private linear tool icons shared by the Workspace tool buttons.
+
+This module is the single drawing owner for Movix workspace tool and action
+icons. Every glyph is a flat, linear, 18-logical-pixel mark drawn on one shared
+stroke weight and baseline so the Timeline, Media Panel and Preview toolbars
+keep the same visual language. It only projects an existing button state; it
+owns no command, media or Project state and does not replace any status or
+window-chrome icon.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+try:
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import (
+        QColor,
+        QIcon,
+        QPainter,
+        QPalette,
+        QPen,
+        QPixmap,
+        QPolygonF,
+    )
+except ModuleNotFoundError as error:
+    if error.name == "PySide6":
+        raise ModuleNotFoundError(
+            "movix.ui.qt requires PySide6. Install PySide6 to use the Qt viewer."
+        ) from error
+    raise
+
+
+_ICON_SIZE = 18
+_ICON_RASTER_SCALE = 4
+_ICON_STROKE_WIDTH = 1.7
+
+
+class _WorkspaceIcon(Enum):
+    UNDO = "undo"
+    REDO = "redo"
+    ZOOM_OUT = "zoom_out"
+    ZOOM_IN = "zoom_in"
+    FIT_SEQUENCE = "fit_sequence"
+    FIT_SELECTION = "fit_selection"
+    SNAP = "snap"
+    BLADE = "blade"
+    IMPORT = "import"
+    RELINK = "relink"
+    REPLACE = "replace"
+    RESELECT = "reselect"
+    REMOVE = "remove"
+    PLAY = "play"
+    PAUSE = "pause"
+    PREV_FRAME = "prev_frame"
+    NEXT_FRAME = "next_frame"
+    RETRY = "retry"
+    CHECK = "check"
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+    QUESTION = "question"
+    PENDING = "pending"
+    OFFLINE = "offline"
+    LINK_BROKEN = "link_broken"
+    MEDIA_VIDEO = "media_video"
+    MEDIA_AUDIO = "media_audio"
+
+
+def workspace_icon(
+    kind: _WorkspaceIcon,
+    palette: QPalette,
+    *,
+    icon_size: int = _ICON_SIZE,
+) -> QIcon:
+    """Return one linear icon for normal, disabled and checked/active state."""
+
+    if not isinstance(kind, _WorkspaceIcon):
+        raise TypeError("kind must be a _WorkspaceIcon")
+    if not isinstance(palette, QPalette):
+        raise TypeError("palette must be a QPalette")
+    if icon_size <= 0:
+        raise ValueError("icon_size must be positive")
+
+    icon = QIcon()
+    normal = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.ButtonText)
+    disabled = palette.color(
+        QPalette.ColorGroup.Disabled,
+        QPalette.ColorRole.ButtonText,
+    )
+    active = palette.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Accent)
+    icon.addPixmap(_raster(kind, normal, icon_size), QIcon.Mode.Normal, QIcon.State.Off)
+    icon.addPixmap(_raster(kind, disabled, icon_size), QIcon.Mode.Disabled)
+    icon.addPixmap(_raster(kind, active, icon_size), QIcon.Mode.Normal, QIcon.State.On)
+    return icon
+
+
+def workspace_icon_pixmap(
+    kind: _WorkspaceIcon,
+    color: QColor,
+    *,
+    icon_size: int = _ICON_SIZE,
+) -> QPixmap:
+    """Return one glyph rasterized in an explicit semantic color."""
+
+    if not isinstance(kind, _WorkspaceIcon):
+        raise TypeError("kind must be a _WorkspaceIcon")
+    if not isinstance(color, QColor):
+        raise TypeError("color must be a QColor")
+    if icon_size <= 0:
+        raise ValueError("icon_size must be positive")
+    return _raster(kind, color, icon_size)
+
+
+def _raster(kind: _WorkspaceIcon, color: QColor, icon_size: int) -> QPixmap:
+    raster_size = icon_size * _ICON_RASTER_SCALE
+    pixmap = QPixmap(raster_size, raster_size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    grid_scale = raster_size / float(_ICON_SIZE)
+    painter.scale(grid_scale, grid_scale)
+    pen = QPen(color)
+    pen.setWidthF(_ICON_STROKE_WIDTH)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    _draw(painter, kind)
+    painter.end()
+    pixmap.setDevicePixelRatio(_ICON_RASTER_SCALE)
+    return pixmap
+
+
+def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
+    # The shared geometry always fills the 2..16 band of the 18px grid, which
+    # keeps one optical centre, one left/right padding and one baseline.
+    if kind in {_WorkspaceIcon.UNDO, _WorkspaceIcon.REDO}:
+        is_redo = kind is _WorkspaceIcon.REDO
+        if is_redo:
+            painter.save()
+            painter.translate(18.0, 0.0)
+            painter.scale(-1.0, 1.0)
+        painter.drawLine(QPointF(4.0, 8.0), QPointF(8.0, 4.0))
+        painter.drawLine(QPointF(4.0, 8.0), QPointF(8.0, 12.0))
+        painter.drawLine(QPointF(4.0, 8.0), QPointF(13.0, 8.0))
+        painter.drawArc(QRectF(5.0, 4.0, 10.0, 10.0), -90 * 16, 180 * 16)
+        if is_redo:
+            painter.restore()
+        return
+
+    if kind in {_WorkspaceIcon.ZOOM_OUT, _WorkspaceIcon.ZOOM_IN}:
+        painter.drawEllipse(QRectF(2.0, 2.0, 9.0, 9.0))
+        painter.drawLine(QPointF(10.0, 10.0), QPointF(15.5, 15.5))
+        painter.drawLine(QPointF(4.5, 6.5), QPointF(8.5, 6.5))
+        if kind is _WorkspaceIcon.ZOOM_IN:
+            painter.drawLine(QPointF(6.5, 4.5), QPointF(6.5, 8.5))
+        return
+
+    if kind is _WorkspaceIcon.FIT_SEQUENCE:
+        _draw_frame_corners(painter)
+        painter.drawLine(QPointF(4.0, 9.0), QPointF(14.0, 9.0))
+        for x in (6.0, 9.0, 12.0):
+            painter.drawLine(QPointF(x, 7.5), QPointF(x, 10.5))
+        return
+
+    if kind is _WorkspaceIcon.FIT_SELECTION:
+        _draw_frame_corners(painter)
+        painter.drawRect(QRectF(5.0, 5.0, 8.0, 8.0))
+        return
+
+    if kind is _WorkspaceIcon.SNAP:
+        painter.drawLine(QPointF(4.0, 3.0), QPointF(4.0, 10.0))
+        painter.drawLine(QPointF(12.0, 3.0), QPointF(12.0, 10.0))
+        painter.drawArc(QRectF(4.0, 5.0, 8.0, 8.0), 180 * 16, 180 * 16)
+        painter.drawLine(QPointF(2.5, 3.0), QPointF(5.5, 3.0))
+        painter.drawLine(QPointF(10.5, 3.0), QPointF(13.5, 3.0))
+        return
+
+    if kind is _WorkspaceIcon.BLADE:
+        painter.drawLine(QPointF(9.0, 2.0), QPointF(9.0, 16.0))
+        painter.drawLine(QPointF(5.0, 4.5), QPointF(9.0, 4.5))
+        painter.drawLine(QPointF(5.0, 13.5), QPointF(9.0, 13.5))
+        painter.drawLine(QPointF(12.0, 4.5), QPointF(14.5, 7.0))
+        painter.drawLine(QPointF(12.0, 13.5), QPointF(14.5, 11.0))
+        return
+
+    if kind is _WorkspaceIcon.IMPORT:
+        painter.drawLine(QPointF(9.0, 2.5), QPointF(9.0, 11.0))
+        painter.drawLine(QPointF(5.5, 7.5), QPointF(9.0, 11.0))
+        painter.drawLine(QPointF(12.5, 7.5), QPointF(9.0, 11.0))
+        painter.drawLine(QPointF(3.5, 14.5), QPointF(14.5, 14.5))
+        return
+
+    if kind is _WorkspaceIcon.RELINK:
+        painter.drawRoundedRect(QRectF(2.5, 6.5, 7.0, 5.0), 2.5, 2.5)
+        painter.drawRoundedRect(QRectF(8.5, 6.5, 7.0, 5.0), 2.5, 2.5)
+        return
+
+    if kind is _WorkspaceIcon.REPLACE:
+        painter.drawLine(QPointF(3.5, 6.0), QPointF(14.5, 6.0))
+        painter.drawLine(QPointF(11.5, 3.5), QPointF(14.5, 6.0))
+        painter.drawLine(QPointF(11.5, 8.5), QPointF(14.5, 6.0))
+        painter.drawLine(QPointF(14.5, 12.0), QPointF(3.5, 12.0))
+        painter.drawLine(QPointF(6.5, 9.5), QPointF(3.5, 12.0))
+        painter.drawLine(QPointF(6.5, 14.5), QPointF(3.5, 12.0))
+        return
+
+    if kind is _WorkspaceIcon.RESELECT:
+        for y in (5.0, 9.0, 13.0):
+            painter.drawEllipse(QRectF(3.0, y - 1.0, 2.0, 2.0))
+            painter.drawLine(QPointF(7.5, y), QPointF(15.0, y))
+        return
+
+    if kind is _WorkspaceIcon.REMOVE:
+        painter.drawLine(QPointF(3.5, 5.0), QPointF(14.5, 5.0))
+        painter.drawLine(QPointF(7.0, 5.0), QPointF(7.0, 3.0))
+        painter.drawLine(QPointF(11.0, 5.0), QPointF(11.0, 3.0))
+        painter.drawLine(QPointF(7.0, 3.0), QPointF(11.0, 3.0))
+        painter.drawLine(QPointF(5.0, 5.0), QPointF(5.8, 15.0))
+        painter.drawLine(QPointF(13.0, 5.0), QPointF(12.2, 15.0))
+        painter.drawLine(QPointF(5.8, 15.0), QPointF(12.2, 15.0))
+        painter.drawLine(QPointF(7.5, 8.0), QPointF(7.8, 12.5))
+        painter.drawLine(QPointF(10.5, 8.0), QPointF(10.2, 12.5))
+        return
+
+    if kind is _WorkspaceIcon.PLAY:
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(6.5, 4.5), QPointF(13.5, 9.0), QPointF(6.5, 13.5)]
+            )
+        )
+        return
+
+    if kind is _WorkspaceIcon.PAUSE:
+        painter.drawLine(QPointF(7.0, 4.5), QPointF(7.0, 13.5))
+        painter.drawLine(QPointF(11.0, 4.5), QPointF(11.0, 13.5))
+        return
+
+    if kind is _WorkspaceIcon.PREV_FRAME:
+        painter.drawLine(QPointF(4.0, 4.5), QPointF(4.0, 13.5))
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(14.0, 4.5), QPointF(6.5, 9.0), QPointF(14.0, 13.5)]
+            )
+        )
+        return
+
+    if kind is _WorkspaceIcon.NEXT_FRAME:
+        painter.drawLine(QPointF(14.0, 4.5), QPointF(14.0, 13.5))
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(4.0, 4.5), QPointF(11.5, 9.0), QPointF(4.0, 13.5)]
+            )
+        )
+        return
+
+    if kind is _WorkspaceIcon.RETRY:
+        painter.drawArc(QRectF(3.5, 3.5, 11.0, 11.0), 130 * 16, 280 * 16)
+        painter.drawLine(QPointF(12.4, 3.2), QPointF(12.7, 6.8))
+        painter.drawLine(QPointF(12.7, 6.8), QPointF(9.2, 6.1))
+        return
+
+    if kind is _WorkspaceIcon.CHECK:
+        painter.drawLine(QPointF(3.5, 9.0), QPointF(7.5, 13.0))
+        painter.drawLine(QPointF(7.5, 13.0), QPointF(14.5, 5.5))
+        return
+
+    if kind is _WorkspaceIcon.INFO:
+        painter.drawEllipse(QRectF(2.5, 2.5, 13.0, 13.0))
+        painter.drawLine(QPointF(9.0, 7.5), QPointF(9.0, 13.0))
+        painter.drawPoint(QPointF(9.0, 5.2))
+        return
+
+    if kind is _WorkspaceIcon.WARNING:
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(9.0, 2.0), QPointF(15.5, 14.5), QPointF(2.5, 14.5)]
+            )
+        )
+        painter.drawLine(QPointF(9.0, 7.0), QPointF(9.0, 10.5))
+        painter.drawPoint(QPointF(9.0, 12.6))
+        return
+
+    if kind is _WorkspaceIcon.ERROR:
+        painter.drawEllipse(QRectF(2.5, 2.5, 13.0, 13.0))
+        painter.drawLine(QPointF(6.2, 6.2), QPointF(11.8, 11.8))
+        painter.drawLine(QPointF(11.8, 6.2), QPointF(6.2, 11.8))
+        return
+
+    if kind is _WorkspaceIcon.QUESTION:
+        painter.drawEllipse(QRectF(2.5, 2.5, 13.0, 13.0))
+        painter.drawArc(QRectF(5.8, 4.8, 6.4, 6.0), -20 * 16, -230 * 16)
+        painter.drawLine(QPointF(9.0, 8.6), QPointF(9.0, 10.6))
+        painter.drawPoint(QPointF(9.0, 12.7))
+        return
+
+    if kind is _WorkspaceIcon.PENDING:
+        painter.drawEllipse(QRectF(2.5, 2.5, 13.0, 13.0))
+        painter.drawLine(QPointF(9.0, 5.5), QPointF(9.0, 9.5))
+        painter.drawLine(QPointF(9.0, 9.5), QPointF(12.0, 11.2))
+        return
+
+    if kind is _WorkspaceIcon.OFFLINE:
+        painter.drawEllipse(QRectF(2.5, 2.5, 13.0, 13.0))
+        painter.drawLine(QPointF(5.2, 5.2), QPointF(12.8, 12.8))
+        return
+
+    if kind is _WorkspaceIcon.LINK_BROKEN:
+        painter.drawRoundedRect(QRectF(2.0, 6.5, 6.0, 5.0), 2.5, 2.5)
+        painter.drawRoundedRect(QRectF(10.0, 6.5, 6.0, 5.0), 2.5, 2.5)
+        return
+
+    if kind is _WorkspaceIcon.MEDIA_VIDEO:
+        painter.drawRect(QRectF(2.5, 5.0, 13.0, 8.0))
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(7.5, 7.3), QPointF(11.5, 9.0), QPointF(7.5, 10.7)]
+            )
+        )
+        return
+
+    if kind is _WorkspaceIcon.MEDIA_AUDIO:
+        for x, top, bottom in (
+            (4.5, 7.0, 11.0),
+            (9.0, 4.0, 14.0),
+            (13.5, 7.0, 11.0),
+        ):
+            painter.drawLine(QPointF(x, top), QPointF(x, bottom))
+        return
+
+    raise ValueError(f"unsupported workspace icon: {kind!r}")
+
+
+def _draw_frame_corners(painter: QPainter) -> None:
+    painter.drawLine(QPointF(2.0, 5.0), QPointF(2.0, 2.0))
+    painter.drawLine(QPointF(2.0, 2.0), QPointF(5.0, 2.0))
+    painter.drawLine(QPointF(13.0, 2.0), QPointF(16.0, 2.0))
+    painter.drawLine(QPointF(16.0, 2.0), QPointF(16.0, 5.0))
+    painter.drawLine(QPointF(2.0, 13.0), QPointF(2.0, 16.0))
+    painter.drawLine(QPointF(2.0, 16.0), QPointF(5.0, 16.0))
+    painter.drawLine(QPointF(13.0, 16.0), QPointF(16.0, 16.0))
+    painter.drawLine(QPointF(16.0, 16.0), QPointF(16.0, 13.0))

@@ -580,7 +580,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
 ) -> None:
     app = _app()
     from PySide6.QtCore import QSize, Qt
-    from PySide6.QtWidgets import QTabBar, QWidget
+    from PySide6.QtWidgets import QFrame, QTabBar, QWidget
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -619,8 +619,11 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.source_title.parent() is layout._source_container
     assert layout.timeline_title.text() == "Timeline"
     assert layout.timeline_title.parent() is layout.timeline_panel
-    assert layout.timeline_tools.size() == QSize(208, 24)
+    assert layout.timeline_tools.size() == QSize(218, 24)
     assert len(layout.timeline_tool_buttons) == 6
+    assert len(
+        layout.timeline_tools.findChildren(QFrame, "timeline-tool-separator")
+    ) == 2
     assert all(
         button.size() == QSize(24, 24)
         for button in layout.timeline_tool_buttons

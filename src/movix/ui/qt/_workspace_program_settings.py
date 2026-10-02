@@ -43,7 +43,7 @@ class _ProgramSettingsParseError(ValueError):
 
 
 class _ProgramSettingsFields(QWidget):
-    _FIELD_MINIMUM_WIDTH = 104
+    _FIELD_MINIMUM_WIDTH = 96
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -54,8 +54,14 @@ class _ProgramSettingsFields(QWidget):
         )
         form = QFormLayout(self)
         form.setContentsMargins(0, 0, 0, 0)
-        form.setHorizontalSpacing(10)
-        form.setVerticalSpacing(2)
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(3)
+        form.setLabelAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        form.setFormAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
         form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
@@ -188,11 +194,12 @@ class _ProgramSettingsPanel(QGroupBox):
         self._scroll_content.setObjectName("program-settings-scroll-content")
         content_layout = QVBoxLayout(self._scroll_content)
         content_layout.setContentsMargins(6, 6, 6, 6)
+        content_layout.setSpacing(6)
         self.fields = _ProgramSettingsFields(self._scroll_content)
         content_layout.addWidget(self.fields)
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
-        buttons.setSpacing(6)
+        buttons.setSpacing(4)
         self.apply_button = QPushButton("Apply", self._scroll_content)
         self.apply_button.setObjectName("program-settings-apply")
         self.reset_button = QPushButton("Reset", self._scroll_content)

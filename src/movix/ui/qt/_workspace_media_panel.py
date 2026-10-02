@@ -28,7 +28,6 @@ try:
         QLabel,
         QLineEdit,
         QSizePolicy,
-        QStyle,
         QToolButton,
         QVBoxLayout,
         QWidget,
@@ -88,12 +87,14 @@ from ._media_panel_grid import (
     _MediaCardContent,
     _MediaGridView,
 )
+from ._workspace_icons import _WorkspaceIcon, workspace_icon
 
 
 _TOOLBAR_TEXT_MIN_WIDTH = 420
 _TOOLBAR_ACTION_MINIMUM_WIDTH = 24
 _SORT_FIELD_MINIMUM_WIDTH = 96
 _SORT_DIRECTION_MINIMUM_WIDTH = 88
+_MEDIA_TOOL_ICON_SIZE = QSize(18, 18)
 _THUMBNAIL_REQUEST_MAX_PIXELS = 256
 
 
@@ -247,6 +248,8 @@ class _WorkspaceMediaPanel(QWidget):
         import_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         import_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         import_button.setAccessibleName(_action_label(import_action))
+        import_button.setIcon(workspace_icon(_WorkspaceIcon.IMPORT, self.palette()))
+        import_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
         self._search_edit = QLineEdit(self._toolbar)
         self._search_edit.setObjectName("movix-media-panel-search")
         self._search_edit.setClearButtonEnabled(True)
@@ -299,8 +302,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._recheck_button = QToolButton(self._toolbar)
         self._recheck_button.setObjectName("movix-media-panel-recheck")
         self._recheck_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload)
+            workspace_icon(_WorkspaceIcon.RETRY, self.palette())
         )
+        self._recheck_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
         self._recheck_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonIconOnly
         )
@@ -313,8 +317,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._relink_button = QToolButton(self._toolbar)
         self._relink_button.setObjectName("movix-media-panel-relink")
         self._relink_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton)
+            workspace_icon(_WorkspaceIcon.RELINK, self.palette())
         )
+        self._relink_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
         self._relink_button.setText(self.tr("Relink…"))
         self._relink_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
@@ -328,8 +333,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._replace_button = QToolButton(self._toolbar)
         self._replace_button.setObjectName("movix-media-panel-replace")
         self._replace_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogApplyButton)
+            workspace_icon(_WorkspaceIcon.REPLACE, self.palette())
         )
+        self._replace_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
         self._replace_button.setText(self.tr("Replace Media…"))
         self._replace_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
@@ -347,8 +353,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._reselect_button = QToolButton(self._toolbar)
         self._reselect_button.setObjectName("movix-media-panel-reselect-streams")
         self._reselect_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload)
+            workspace_icon(_WorkspaceIcon.RESELECT, self.palette())
         )
+        self._reselect_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
         self._reselect_button.setText(self.tr("Reselect Streams…"))
         self._reselect_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
@@ -368,8 +375,9 @@ class _WorkspaceMediaPanel(QWidget):
         self._remove_button = QToolButton(self._toolbar)
         self._remove_button.setObjectName("movix-media-panel-remove")
         self._remove_button.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon)
+            workspace_icon(_WorkspaceIcon.REMOVE, self.palette())
         )
+        self._remove_button.setIconSize(_MEDIA_TOOL_ICON_SIZE)
         self._remove_button.setText(self.tr("Remove from Project…"))
         self._remove_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
@@ -436,6 +444,10 @@ class _WorkspaceMediaPanel(QWidget):
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )
         empty_action.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        empty_action.setIconSize(_MEDIA_TOOL_ICON_SIZE)
+        empty_action.setIcon(
+            workspace_icon(_WorkspaceIcon.IMPORT, self.palette())
+        )
         empty_layout = QVBoxLayout(self._empty_page)
         empty_layout.setContentsMargins(12, 16, 12, 16)
         empty_layout.setSpacing(8)
