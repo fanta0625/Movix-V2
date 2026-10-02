@@ -484,16 +484,28 @@ class SourceMonitorAdapter(QObject):
 
         return self._publish_projection()
 
-    def set_media_status(self, status: str) -> SourceMonitorProjection:
+    def set_media_status(
+        self,
+        status: str,
+        *,
+        hint_detail: str | None = None,
+    ) -> SourceMonitorProjection:
         """Update media observation status and republish projection."""
         if not isinstance(status, str):
             raise TypeError("status must be a str")
+        if hint_detail is not None and not isinstance(hint_detail, str):
+            raise TypeError("hint_detail must be a str")
         self._media_status = status
 
         if status in BLOCKED_MEDIA_STATUSES and self._coordinator is not None:
             if self._coordinator.state.is_playing:
                 self.pause()
-            self._status_hint = self._blocked_status_hint(status)
+            hint = self._blocked_status_hint(status)
+            if hint_detail:
+                # The base hint stays translatable; the dynamic reason after
+                # the colon is diagnostic content and is never translated.
+                hint = f"{hint}: {hint_detail}"
+            self._status_hint = hint
         elif self._status_hint and self._is_blocked_hint(self._status_hint):
             # Clear previous blocked hint upon recovery to match/unverified
             self._status_hint = None

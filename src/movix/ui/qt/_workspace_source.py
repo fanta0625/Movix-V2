@@ -301,7 +301,11 @@ def _convert_av_frame_to_qimage(
     rgb = frame.to_rgb()
     plane = rgb.planes[0]
     line_bytes = int(plane.line_size)
-    buffer = plane.to_bytes()
+    # PyAV planes expose their pixels through the buffer protocol; current
+    # releases no longer provide ``VideoPlane.to_bytes``.
+    buffer = bytes(memoryview(plane))
+    if len(buffer) < line_bytes * int(rgb.height):
+        raise ValueError("decoded source frame buffer is truncated")
     image = QImage(
         buffer,
         int(rgb.width),
@@ -309,14 +313,14 @@ def _convert_av_frame_to_qimage(
         line_bytes,
         QImage.Format.Format_RGB888,
     ).copy()
+    if image.isNull():
+        raise ValueError("decoded source frame could not be converted to an image")
 
     transform = QTransform()
-    if display_transform.horizontal_flip:
+    if display_transform.mirrored_horizontally:
         transform.scale(-1, 1)
-    if display_transform.vertical_flip:
-        transform.scale(1, -1)
-    if display_transform.rotation_degrees != 0:
-        transform.rotate(display_transform.rotation_degrees)
+    if display_transform.rotation_degrees_cw != 0:
+        transform.rotate(display_transform.rotation_degrees_cw)
 
     if not transform.isIdentity():
         image = image.transformed(transform)
@@ -1628,6 +1632,7 @@ class _WorkspaceSourceRuntime(QObject):
             status = self._evaluate_media_status(self._current_asset)
             self._adapter.set_media_status(status)
             self.refresh_target_patch()
+            self._ensure_initial_frame()
 
     @Slot(object, int)
     def _accept_append_delivery(self, delivery: object, generation: int) -> None:
@@ -1861,9 +1866,67 @@ class _WorkspaceSourceRuntime(QObject):
 
         task = _SourceVideoDecodeTask(request)
         task.signals.result_ready.connect(self._on_decode_result_ready)
+        task.signals.failed.connect(
+            lambda error, frozen=request: self._on_decode_failed(frozen, error)
+        )
         task.signals.finished.connect(lambda: self._active_tasks.discard(task))
         self._active_tasks.add(task)
         self._thread_pool.start(task)
+
+    def _ensure_initial_frame(self) -> None:
+        """Decode the current source position once when no frame is accepted.
+
+        Observation completes after the load path already sampled the media
+        status, so without this the Source Monitor would keep showing its
+        loading placeholder until the user touched a transport control.
+        """
+
+        if self._closed or self._coordinator is None:
+            return
+        if not isinstance(self._current_stream, VideoStream):
+            return
+        if self._adapter.current_frame is not None:
+            return
+        self._dispatch_decode_request(self._coordinator.state.position)
+
+    def _on_decode_failed(
+        self,
+        request: SourceVideoDecodeRequest,
+        error: BaseException,
+    ) -> None:
+        """Project one failed source decode instead of discarding it."""
+
+        if self._closed or self._coordinator is None:
+            return
+        if self._coordinator.is_stale_generation(request.generation):
+            return
+        if request.source_epoch != self._adapter.source_epoch:
+            return
+        if self._current_asset is None or request.asset_id != self._current_asset.id:
+            return
+        if (
+            self._current_stream is None
+            or request.stream_id != self._current_stream.id
+        ):
+            return
+        self._adapter.set_media_status(
+            SourceMediaStatus.DECODE_FAILURE,
+            hint_detail=self._decode_failure_detail(error),
+        )
+        self.refresh_target_patch()
+
+    @staticmethod
+    def _decode_failure_detail(error: BaseException) -> str:
+        """Return a bounded, non-localisable reason for a failed decode."""
+
+        if isinstance(error, FileNotFoundError):
+            return "media file is missing"
+        if isinstance(error, ModuleNotFoundError):
+            return "video decoder is unavailable"
+        message = " ".join(str(error).split())
+        if message:
+            return f"{type(error).__name__}: {message}"[:160]
+        return type(error).__name__
 
     @Slot(object)
     def _on_decode_result_ready(self, result: SourceVideoDecodeResult) -> None:
@@ -1871,13 +1934,23 @@ class _WorkspaceSourceRuntime(QObject):
         if self._closed:
             return
         # Pass frozen request parameters directly into accept_video_frame
-        self._adapter.accept_video_frame(
+        accepted = self._adapter.accept_video_frame(
             result.request.generation,
             result.image,
             asset_id=result.request.asset_id,
             stream_id=result.request.stream_id,
             source_epoch=result.request.source_epoch,
         )
+        if (
+            accepted
+            and self._adapter.media_status == SourceMediaStatus.DECODE_FAILURE
+            and self._current_asset is not None
+        ):
+            # A later frame proved the stream decodable, so the sticky failure
+            # must stop hiding the accepted frame.
+            self._adapter.set_media_status(
+                self._evaluate_media_status(self._current_asset)
+            )
 
     def _cancel_all_decode_tasks(self) -> None:
         for task in tuple(self._active_tasks):

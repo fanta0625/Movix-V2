@@ -13,6 +13,7 @@ Tests full integration of Source Monitor into WorkspaceWindow:
 from __future__ import annotations
 
 from fractions import Fraction
+import importlib.util
 from pathlib import Path
 import shutil
 
@@ -31,6 +32,9 @@ from movix.core import (
 )
 from movix.ui.qt import WorkspaceWindow
 from tests.ui.support.semantic import WorkspaceDriver
+
+
+_PYAV_AVAILABLE = importlib.util.find_spec("av") is not None
 
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures" / "media"
@@ -431,3 +435,118 @@ def test_q1a_viewed_stream_retargets_source_edit_target(
 
     window.close()
     driver.process_events()
+
+
+def test_source_monitor_decodes_first_frame_without_transport_interaction(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """Loading an asset must show a frame without any transport interaction."""
+
+    if not _PYAV_AVAILABLE:
+        pytest.skip("PyAV is not installed")
+
+    project_file = _prepare_project(tmp_path)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+    driver = WorkspaceDriver(window, application=qapp)
+    try:
+        driver.process_events()
+        assert window.open_project(project_file) is not None
+        driver.process_events()
+
+        media = driver.media_panel()
+        media.double_click_asset(media.root.projections[0].asset_id)
+        driver.process_events()
+
+        source = driver.source_monitor()
+        driver.wait_for(
+            lambda: source.root.current_frame is not None,
+            description="Source Monitor to decode its first frame",
+            observe=lambda: source.root.current_frame is not None,
+            timeout_ms=20_000,
+        )
+        assert source.root.current_frame is not None
+        assert source.is_empty() is False
+        assert source.media_status() == "unverified"
+    finally:
+        window.close()
+        driver.process_events()
+
+
+def test_source_monitor_projects_decode_failure_with_reason(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed decode must surface as an error instead of endless loading."""
+
+    from movix.ui.qt import _workspace_source
+
+    def _fail(_request: object) -> object:
+        raise FileNotFoundError("no such file")
+
+    monkeypatch.setattr(_workspace_source, "_decode_source_frame", _fail)
+
+    project_file = _prepare_project(tmp_path)
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    window.show()
+    driver = WorkspaceDriver(window, application=qapp)
+    try:
+        driver.process_events()
+        assert window.open_project(project_file) is not None
+        driver.process_events()
+
+        media = driver.media_panel()
+        media.double_click_asset(media.root.projections[0].asset_id)
+        driver.process_events()
+
+        source = driver.source_monitor()
+        driver.wait_for(
+            lambda: source.media_status() == "decode_failure",
+            description="Source Monitor to report a decode failure",
+            observe=source.media_status,
+            timeout_ms=20_000,
+        )
+        assert source.root.current_frame is None
+        assert "Decode Failure" in source.stage_text()
+        assert "media file is missing" in source.hint_text()
+    finally:
+        window.close()
+        driver.process_events()
+
+
+@pytest.mark.skipif(not _PYAV_AVAILABLE, reason="PyAV is not installed")
+def test_source_frame_conversion_follows_core_display_transform() -> None:
+    """The PyAV frame bridge must honour the Core display transform."""
+
+    import av
+
+    from movix.ui.qt._workspace_source import _convert_av_frame_to_qimage
+
+    container = av.open(str((_FIXTURES / "av_multistream.mp4").resolve()))
+    try:
+        stream = next(item for item in container.streams.video)
+        frame = next(container.decode(stream))
+        width, height = int(frame.width), int(frame.height)
+
+        identity = _convert_av_frame_to_qimage(frame, VideoDisplayTransform())
+        assert identity.isNull() is False
+        assert (identity.width(), identity.height()) == (width, height)
+
+        mirrored = _convert_av_frame_to_qimage(
+            frame,
+            VideoDisplayTransform(mirrored_horizontally=True),
+        )
+        assert mirrored.isNull() is False
+        assert (mirrored.width(), mirrored.height()) == (width, height)
+
+        rotated = _convert_av_frame_to_qimage(
+            frame,
+            VideoDisplayTransform(rotation_degrees_cw=90),
+        )
+        assert rotated.isNull() is False
+        assert (rotated.width(), rotated.height()) == (height, width)
+    finally:
+        container.close()

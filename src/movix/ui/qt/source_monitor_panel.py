@@ -882,7 +882,15 @@ class SourceMonitorPanel(QWidget):
                 "Playback blocked for current media status"
             ),
         }
-        return hints.get(hint, hint)
+        translated = hints.get(hint)
+        if translated is not None:
+            return translated
+        # A blocked hint may carry a dynamic diagnostic reason after the base
+        # text; translate the base and keep the reason verbatim.
+        for known, text in hints.items():
+            if hint.startswith(f"{known}:"):
+                return f"{text}{hint[len(known):]}"
+        return hint
 
     def _display_empty_state(self) -> None:
         self._empty_label.setVisible(True)
