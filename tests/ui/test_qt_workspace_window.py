@@ -115,24 +115,24 @@ def _drag_splitter_handle_at(
 
 def _drag_dock_to_width(layout: _WorkspaceLayout, width: int) -> None:
     splitter = layout.upper_splitter
-    current_width = splitter.sizes()[2]
+    current_width = layout._layout_sizes()[layout._DOCK_INDEX]
     delta = current_width - width
     if width <= 0:
         delta = current_width + 20
-    _drag_splitter_handle_at(splitter, 2, delta)
+    _drag_splitter_handle_at(splitter, 1, delta)
 
 
 def _drag_media_to_width(layout: _WorkspaceLayout, width: int) -> None:
-    splitter = layout.upper_splitter
-    current_width = splitter.sizes()[0]
+    splitter = layout.workspace_splitter
+    current_width = layout._layout_sizes()[layout._MEDIA_INDEX]
     _drag_splitter_handle_at(splitter, 1, width - current_width)
 
 
 def _drag_ai_to_width(layout: _WorkspaceLayout, width: int) -> None:
     splitter = layout.upper_splitter
-    current_width = splitter.sizes()[3]
+    current_width = layout._layout_sizes()[layout._AI_INDEX]
     delta = current_width - width
-    _drag_splitter_handle_at(splitter, 3, delta)
+    _drag_splitter_handle_at(splitter, 2, delta)
 
 
 def _run_splitter_drag(
@@ -140,9 +140,16 @@ def _run_splitter_drag(
     index: int,
     move_deltas: tuple[int, ...],
     release_delta: int,
+    *,
+    layout: _WorkspaceLayout | None = None,
 ) -> tuple[list[tuple[int, ...]], tuple[int, ...]]:
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
+
+    def current() -> tuple[int, ...]:
+        if layout is not None and splitter is not layout.root_splitter:
+            return tuple(layout._layout_sizes())
+        return tuple(splitter.sizes())
 
     handle = splitter.handle(index)
     global_start: QPoint
@@ -173,7 +180,7 @@ def _run_splitter_drag(
     for delta in move_deltas:
         QTest.mouseMove(splitter, point_for_delta(delta), 20)
         _app().processEvents()
-        live_sizes.append(tuple(splitter.sizes()))
+        live_sizes.append(current())
     release = point_for_delta(release_delta)
     QTest.mouseRelease(
         splitter,
@@ -182,7 +189,7 @@ def _run_splitter_drag(
         release,
     )
     _app().processEvents()
-    return live_sizes, tuple(splitter.sizes())
+    return live_sizes, current()
 
 
 def _upper_ai_geometry_snapshot(
@@ -192,11 +199,11 @@ def _upper_ai_geometry_snapshot(
 
     upper = layout.upper_splitter
     settings_origin = layout.secondary_dock.mapTo(upper, QPoint(0, 0))
-    ai_handle_origin = upper.handle(3).mapTo(upper, QPoint(0, 0))
+    ai_handle_origin = upper.handle(2).mapTo(upper, QPoint(0, 0))
     settings_left = settings_origin.x()
     settings_width = layout.secondary_dock.width()
     return (
-        tuple(upper.sizes()),
+        tuple(layout._layout_sizes()),
         layout.program_panel.width(),
         settings_left,
         settings_width,
@@ -217,7 +224,7 @@ def _run_ai_drag_with_geometry(
     from PySide6.QtTest import QTest
 
     splitter = layout.upper_splitter
-    handle = splitter.handle(3)
+    handle = splitter.handle(2)
     start = QPoint(1, handle.height() // 2)
     global_start = handle.mapToGlobal(start)
 
@@ -254,11 +261,11 @@ def _workspace_splitter_case(
     if splitter_kind == "root":
         return layout.root_splitter, 1, 40
     if splitter_kind == "media":
-        return layout.upper_splitter, 1, 40
+        return layout.workspace_splitter, 1, 40
     if splitter_kind == "dock":
-        return layout.upper_splitter, 2, 40
+        return layout.upper_splitter, 1, 40
     if splitter_kind == "ai":
-        return layout.upper_splitter, 3, 20
+        return layout.upper_splitter, 2, 20
     raise AssertionError(f"unknown splitter kind: {splitter_kind}")
 
 
@@ -405,7 +412,7 @@ def _settle_layout(window, *, timeout_ms: int = 5_000) -> None:
                 window.width(),
                 window.height(),
                 tuple(layout.root_splitter.sizes()),
-                tuple(layout.upper_splitter.sizes()),
+                tuple(layout._layout_sizes()),
             )
         if (
             current is not None
@@ -594,19 +601,24 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     layout = runtime.workspace_layout
     root = layout.root_splitter
     upper = layout.upper_splitter
+    column = layout.workspace_splitter
     root_sizes = root.sizes()
-    upper_sizes = upper.sizes()
+    upper_sizes = layout._layout_sizes()
 
+    assert column.orientation() is Qt.Orientation.Horizontal
     assert root.orientation() is Qt.Orientation.Vertical
     assert upper.orientation() is Qt.Orientation.Horizontal
+    assert column.count() == 2
+    assert column.widget(0) is layout.media_reserved_shell
+    assert column.widget(1) is root
+    assert root.parent() is column
     assert root.count() == 2
     assert root.widget(0) is upper
     assert root.widget(1) is layout.timeline_panel
-    assert upper.count() == 4
-    assert upper.widget(0) is layout.media_reserved_shell
-    assert upper.widget(1) is layout.program_panel
-    assert upper.widget(2) is layout.secondary_dock
-    assert upper.widget(3) is layout.ai_reserved_shell
+    assert upper.count() == 3
+    assert upper.widget(0) is layout.program_panel
+    assert upper.widget(1) is layout.secondary_dock
+    assert upper.widget(2) is layout.ai_reserved_shell
     assert layout.media_title.text() == "Media"
     assert layout.media_title.parent() is layout.media_reserved_shell
     assert layout.media_body.parent() is layout.media_reserved_shell
@@ -665,6 +677,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.dock_title.height() == 24
     assert layout.ai_title.height() == 24
     assert upper.handleWidth() == 8
+    assert column.handleWidth() == 8
     assert layout.ai_reserved_shell.objectName() == "movix-ai-reserved-shell"
     assert layout.ai_title.objectName() == "movix-ai-reserved-title"
     assert layout.ai_title.text() == "Movix AI"
@@ -705,10 +718,11 @@ def test_workspace_splitter_topology_defaults_and_visibility(
 
     assert not root.isCollapsible(0)
     assert not root.isCollapsible(1)
+    assert not column.isCollapsible(0)
+    assert not column.isCollapsible(1)
     assert not upper.isCollapsible(0)
-    assert not upper.isCollapsible(1)
-    assert upper.isCollapsible(2)
-    assert not upper.isCollapsible(3)
+    assert upper.isCollapsible(1)
+    assert not upper.isCollapsible(2)
     assert upper.minimumHeight() >= 220
     assert root.minimumHeight() >= 520
     assert runtime.preview_panel.minimumWidth() >= 480
@@ -787,6 +801,70 @@ def _assert_monitor_regions_stay_inside_their_pane(window, runtime) -> None:
         assert transport_origin.x() + transport.width() <= pane_right
 
 
+def test_workspace_activity_rail_switches_real_sections(tmp_path: Path) -> None:
+    app = _app()
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QToolButton
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    window.resize(1_280, 820)
+    _new_named_project(window, tmp_path / "activity-rail.movix", "Rail")
+    window.show()
+    _settle_layout(window)
+    try:
+        runtime = window._current_runtime()
+        assert runtime is not None
+        layout = runtime.workspace_layout
+        rail = layout.workspace_rail
+        assert rail.objectName() == "movix-workspace-rail"
+        # The rail is an internal column of the single left Media container.
+        assert rail.parent() is layout.media_reserved_shell
+        assert layout.media_title.parent() is layout.media_reserved_shell
+        assert layout.media_body.parent() is layout.media_reserved_shell
+        assert layout.workspace_splitter.count() == 2
+        assert layout.workspace_splitter.widget(0) is (
+            layout.media_reserved_shell
+        )
+        assert layout.media_reserved_shell.parent() is (
+            layout.workspace_splitter
+        )
+
+        entries = {
+            name: rail.findChild(QToolButton, f"movix-rail-entry-{name}")
+            for name in ("media", "source", "program")
+        }
+        assert all(entry is not None for entry in entries.values())
+        for entry in entries.values():
+            assert entry.isCheckable()
+            assert entry.focusPolicy() is Qt.FocusPolicy.NoFocus
+            assert entry.toolButtonStyle() is (
+                Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+            )
+        assert entries["media"].isChecked()
+        assert layout.active_rail_section() == "media"
+
+        entries["source"].click()
+        app.processEvents()
+        assert layout.active_monitor_segment() in {"source", "both"}
+        assert layout.active_rail_section() == "source"
+        assert entries["source"].isChecked()
+        assert not entries["media"].isChecked()
+
+        entries["program"].click()
+        app.processEvents()
+        assert layout.active_monitor_segment() in {"program", "both"}
+        assert layout.active_rail_section() == "program"
+        assert entries["program"].isChecked()
+
+        entries["media"].click()
+        app.processEvents()
+        assert layout.active_rail_section() == "media"
+        assert entries["media"].isChecked()
+    finally:
+        _dispose_window(window, app)
+
+
 @pytest.mark.parametrize(
     ("width", "height"),
     ((1_024, 680), (1_600, 900), (1_920, 1_080), (2_560, 1_440)),
@@ -812,7 +890,7 @@ def test_program_preview_stays_inside_its_pane_across_dock_states(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    sizes = layout.upper_splitter.sizes()
+    sizes = layout._layout_sizes()
 
     _assert_monitor_regions_stay_inside_their_pane(window, runtime)
     # The monitor row is only materialized while both cells keep their own
@@ -864,16 +942,16 @@ def test_media_splitter_pressure_switches_monitors_instead_of_clipping(
     _assert_monitor_regions_stay_inside_their_pane(window, runtime)
 
     # Widen Media until the Program pane can no longer host both monitors.
-    media_width = layout.upper_splitter.sizes()[layout._MEDIA_INDEX]
-    dock_width = layout.upper_splitter.sizes()[layout._DOCK_INDEX]
-    ai_width = layout.upper_splitter.sizes()[layout._AI_INDEX]
+    media_width = layout._layout_sizes()[layout._MEDIA_INDEX]
+    dock_width = layout._layout_sizes()[layout._DOCK_INDEX]
+    ai_width = layout._layout_sizes()[layout._AI_INDEX]
     available = layout._available_upper_width()
     _drag_media_to_width(
         layout,
         available - (required - 40) - dock_width - ai_width,
     )
     app.processEvents()
-    assert layout.upper_splitter.sizes()[layout._PROGRAM_INDEX] < required
+    assert layout._layout_sizes()[layout._PROGRAM_INDEX] < required
     assert not layout._monitors_side_by_side
     assert layout._monitor_segmented_control.isVisible()
     _assert_monitor_regions_stay_inside_their_pane(window, runtime)
@@ -1003,7 +1081,7 @@ def test_workspace_default_first_ai_toggle_consumes_pending_layout_refresh(
     app.processEvents()
     _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
 
-    sizes = layout.upper_splitter.sizes()
+    sizes = layout._layout_sizes()
     assert sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
     assert sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
     assert sizes[2] >= layout._DOCK_MINIMUM_WIDTH
@@ -1073,8 +1151,7 @@ def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
         ai_width=layout._AI_RAIL_WIDTH,
     )
     assert media_width is not None
-    layout._set_splitter_sizes(
-        layout.upper_splitter,
+    layout._set_layout_sizes(
         [
             media_width,
             available
@@ -1091,7 +1168,7 @@ def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
     layout.ai_toggle.click()
     app.processEvents()
     _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-    expanded_sizes = tuple(layout.upper_splitter.sizes())
+    expanded_sizes = tuple(layout._layout_sizes())
     assert expanded_sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
     assert expanded_sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
     assert expanded_sizes[2] >= layout._DOCK_MINIMUM_WIDTH
@@ -1110,7 +1187,7 @@ def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
     layout.ai_toggle.click()
     app.processEvents()
     _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
-    collapsed_sizes = tuple(layout.upper_splitter.sizes())
+    collapsed_sizes = tuple(layout._layout_sizes())
     assert collapsed_sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
     assert collapsed_sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
     assert collapsed_sizes[2] == expected_restore_width
@@ -1158,7 +1235,7 @@ def test_workspace_1024_ai_toggle_keeps_settings_and_rail(
     app.processEvents()
     _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
 
-    sizes = layout.upper_splitter.sizes()
+    sizes = layout._layout_sizes()
     assert sizes[0] >= layout._MEDIA_MINIMUM_WIDTH
     assert sizes[1] >= layout._PROGRAM_MINIMUM_WIDTH
     assert sizes[2] >= layout._DOCK_MINIMUM_WIDTH
@@ -1199,7 +1276,7 @@ def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
     assert runtime is not None
     layout = runtime.workspace_layout
     root_handle = layout.root_splitter.handle(1)
-    upper_handle = layout.upper_splitter.handle(2)
+    upper_handle = layout.upper_splitter.handle(1)
     root_geometry = root_handle.geometry()
     upper_geometry = upper_handle.geometry()
 
@@ -1282,7 +1359,7 @@ def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
     assert collapsed is not None
     assert collapsed.ai_manual_collapsed
     assert layout.is_ai_collapsed
-    assert layout.upper_splitter.sizes()[3] == layout._AI_RAIL_WIDTH
+    assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
     assert layout.ai_toggle.arrowType() is Qt.ArrowType.LeftArrow
     assert layout.ai_toggle.isVisible()
     assert not layout.ai_title.isVisible()
@@ -1296,7 +1373,7 @@ def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
     assert expanded is not None
     assert not expanded.ai_manual_collapsed
     assert not layout.is_ai_collapsed
-    assert 280 <= layout.upper_splitter.sizes()[3] <= 320
+    assert 280 <= layout._layout_sizes()[3] <= 320
     assert layout.ai_toggle.arrowType() is Qt.ArrowType.RightArrow
     assert layout.ai_title.isVisible()
     assert layout.ai_unavailable.isVisible()
@@ -1346,7 +1423,7 @@ def test_ai_toggle_motion_commits_once_for_each_completed_round_trip(
         (True, False, True, False),
         1,
     ):
-        start_width = layout.upper_splitter.sizes()[3]
+        start_width = layout._layout_sizes()[3]
         layout.ai_toggle.click()
         app.processEvents()
         assert layout._ai_geometry_animation.duration() == (
@@ -1356,7 +1433,7 @@ def test_ai_toggle_motion_commits_once_for_each_completed_round_trip(
             layout._ai_geometry_animation.state()
             is QAbstractAnimation.State.Running
         )
-        assert layout.upper_splitter.sizes()[3] == start_width
+        assert layout._layout_sizes()[3] == start_width
         assert len(writes) == completed_round_trips - 1
         _spin_qt_events(layout._AI_MOTION_DURATION_MS + 40)
         assert layout._ai_geometry_animation.state() is (
@@ -1403,7 +1480,7 @@ def test_ai_toggle_cancellation_restores_confirmed_geometry_without_write(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    confirmed = tuple(layout.upper_splitter.sizes())
+    confirmed = tuple(layout._layout_sizes())
 
     layout.ai_toggle.click()
     app.processEvents()
@@ -1419,7 +1496,7 @@ def test_ai_toggle_cancellation_restores_confirmed_geometry_without_write(
         QAbstractAnimation.State.Stopped
     )
     assert not layout._ai_geometry_active
-    assert tuple(layout.upper_splitter.sizes()) == confirmed
+    assert tuple(layout._layout_sizes()) == confirmed
     assert _workspace_layout_preferences_scope.read() is None
 
     layout.ai_toggle.click()
@@ -1427,7 +1504,7 @@ def test_ai_toggle_cancellation_restores_confirmed_geometry_without_write(
     QTest.qWait(45)
     app.processEvents()
     assert layout._ai_geometry_active
-    handle = layout.upper_splitter.handle(3)
+    handle = layout.upper_splitter.handle(2)
     point = handle.rect().center()
     press_global = handle.mapToGlobal(point)
     QTest.mousePress(
@@ -1438,7 +1515,7 @@ def test_ai_toggle_cancellation_restores_confirmed_geometry_without_write(
     )
     app.processEvents()
     assert not layout._ai_geometry_active
-    assert tuple(layout.upper_splitter.sizes()) == confirmed
+    assert tuple(layout._layout_sizes()) == confirmed
     QTest.mouseRelease(
         handle,
         Qt.MouseButton.LeftButton,
@@ -1563,7 +1640,7 @@ def test_ai_splitter_release_commits_but_set_sizes_and_resize_do_not(
     _drag_ai_to_width(layout, 320)
     saved = _workspace_layout_preferences_scope.read()
     assert saved is not None
-    sizes = layout.upper_splitter.sizes()
+    sizes = layout._layout_sizes()
     assert not saved.ai_manual_collapsed
     assert 280 <= sizes[3] <= 320
     assert saved.ai_ratio == pytest.approx(
@@ -1571,7 +1648,7 @@ def test_ai_splitter_release_commits_but_set_sizes_and_resize_do_not(
         abs=1e-6,
     )
 
-    layout.upper_splitter.setSizes([sizes[0], sizes[1], sizes[2], 36])
+    layout._set_layout_sizes([sizes[0], sizes[1], sizes[2], 36])
     app.processEvents()
     assert _workspace_layout_preferences_scope.read() == saved
 
@@ -1610,7 +1687,7 @@ def test_export_temporarily_forces_ai_rail_and_restores_without_write(
     app.processEvents()
     assert layout.panel_stack.currentWidget() is runtime.export_panel
     assert layout.is_ai_collapsed
-    assert layout.upper_splitter.sizes()[3] == layout._AI_RAIL_WIDTH
+    assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
     assert _workspace_layout_preferences_scope.read() == saved
 
     window._actions["export"].trigger()
@@ -1649,7 +1726,7 @@ def test_workspace_splitter_opacity_motion_keeps_state_and_geometry(
     layout = runtime.workspace_layout
     root_handle = layout.root_splitter.handle(1)
     upper_handle = layout.upper_splitter.handle(2)
-    upper_sizes = layout.upper_splitter.sizes()
+    upper_sizes = layout._layout_sizes()
     upper_geometry = upper_handle.geometry()
 
     for handle in (root_handle, upper_handle):
@@ -1668,7 +1745,7 @@ def test_workspace_splitter_opacity_motion_keeps_state_and_geometry(
     assert upper_handle.property("movixWorkspaceHover") == "true"
     assert upper_motion.animation.duration() == 120
     assert upper_motion.animation.state() is QAbstractAnimation.State.Running
-    assert layout.upper_splitter.sizes() == upper_sizes
+    assert layout._layout_sizes() == upper_sizes
     assert upper_handle.geometry() == upper_geometry
 
     app.processEvents()
@@ -1967,7 +2044,7 @@ def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
     assert runtime.program_settings_panel.isHidden()
     assert not layout.is_dock_collapsed
     assert layout.is_ai_collapsed
-    assert layout.upper_splitter.sizes()[3] == layout._AI_RAIL_WIDTH
+    assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
 
     window._actions["export"].trigger()
     app.processEvents()
@@ -2099,7 +2176,7 @@ def test_export_title_return_button_round_trips_through_existing_action(
         assert layout.export_return_button.isChecked()
         assert not layout.ai_toggle.isEnabled()
         assert layout.is_ai_collapsed
-        assert layout.upper_splitter.sizes()[3] == layout._AI_RAIL_WIDTH
+        assert layout._layout_sizes()[3] == layout._AI_RAIL_WIDTH
 
         title_rect = layout.dock_title.geometry()
         button_rect = layout.export_return_button.geometry()
@@ -2175,22 +2252,24 @@ def test_workspace_splitter_moves_preserve_noncollapsible_minimums(
     assert root_sizes[0] >= 220
     assert root_sizes[1] >= 300
 
-    upper = layout.upper_splitter
-    upper_before = upper.sizes()
-    upper.moveSplitter(upper_before[0] + 24, 1)
-    upper_sizes = upper.sizes()
-    assert upper_sizes != upper_before
-    assert upper_sizes[0] >= 196
-    assert upper_sizes[1] >= 480
-    assert upper_sizes[2] >= 280
+    layout_sizes = layout._layout_sizes()
+    layout.workspace_splitter.moveSplitter(
+        layout.workspace_splitter.sizes()[0] + 24,
+        1,
+    )
+    media_sizes = layout._layout_sizes()
+    assert media_sizes != layout_sizes
+    assert media_sizes[0] >= 196
+    assert media_sizes[1] >= 480
+    assert media_sizes[2] >= 280
 
     layout.collapse_dock()
     assert layout.is_dock_collapsed
-    assert layout.upper_splitter.sizes()[0] >= 196
-    assert layout.upper_splitter.sizes()[1] >= 480
+    assert layout._layout_sizes()[0] >= 196
+    assert layout._layout_sizes()[1] >= 480
     layout.expand_dock()
     assert not layout.is_dock_collapsed
-    assert layout.upper_splitter.sizes()[2] >= 280
+    assert layout._layout_sizes()[2] >= 280
     _dispose_window(window, app)
 
 
@@ -2226,16 +2305,18 @@ def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
     assert runtime is not None
     layout = runtime.workspace_layout
     splitter = layout.upper_splitter
-    start_sizes = tuple(splitter.sizes())
+    start_sizes = layout._layout_sizes()
     start_width = start_sizes[handle_index]
     move_deltas = tuple(start_width - target for target in move_targets)
     release_delta = start_width - 200
+    widget_handle_index = 1 if handle_index == 2 else 2
 
     live_sizes, final_sizes = _run_splitter_drag(
         splitter,
-        handle_index,
+        widget_handle_index,
         move_deltas,
         release_delta,
+        layout=layout,
     )
 
     for sizes in live_sizes + [final_sizes]:
@@ -2312,7 +2393,7 @@ def test_workspace_ai_handle_hard_stop_keeps_nonmanual_geometry(
     assert runtime is not None
     layout = runtime.workspace_layout
     splitter = layout.upper_splitter
-    start_sizes = tuple(splitter.sizes())
+    start_sizes = layout._layout_sizes()
     assert start_sizes[2] >= layout._DOCK_MINIMUM_WIDTH
     assert start_sizes[3] == layout._AI_EXPANDED_MAXIMUM_WIDTH
     assert not layout._manual_dock_collapsed
@@ -2337,9 +2418,10 @@ def test_workspace_ai_handle_hard_stop_keeps_nonmanual_geometry(
 
     live_sizes, final_sizes = _run_splitter_drag(
         splitter,
-        3,
+        2,
         move_deltas,
         release_delta,
+        layout=layout,
     )
 
     for sizes in live_sizes + [final_sizes]:
@@ -2500,8 +2582,7 @@ def test_workspace_ai_handle_freezes_program_and_moves_only_adjacent_boundary(
     assert media_width is not None
     program_width = available - media_width - dock_width - rail_width
     assert program_width >= layout._PROGRAM_MINIMUM_WIDTH
-    layout._set_splitter_sizes(
-        layout.upper_splitter,
+    layout._set_layout_sizes(
         [media_width, program_width, dock_width, rail_width],
     )
     app.processEvents()
@@ -2626,14 +2707,16 @@ def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
     assert runtime is not None
     layout = runtime.workspace_layout
     splitter = layout.upper_splitter
-    start_width = splitter.sizes()[handle_index]
+    start_width = layout._layout_sizes()[handle_index]
     targets = (200, 100, 50, 300)
     deltas = tuple(start_width - target for target in targets)
+    widget_handle_index = 1 if handle_index == 2 else 2
     live_sizes, final_sizes = _run_splitter_drag(
         splitter,
-        handle_index,
+        widget_handle_index,
         deltas,
         deltas[-1],
+        layout=layout,
     )
 
     assert len(live_sizes) == len(targets)
@@ -2757,12 +2840,13 @@ def test_workspace_splitter_hard_stop_boundary_release_is_noop(
 
     layout.collapse_dock()
     writes.clear()
-    start_sizes = tuple(layout.upper_splitter.sizes())
+    start_sizes = tuple(layout._layout_sizes())
     live_sizes, final_sizes = _run_splitter_drag(
         layout.upper_splitter,
-        2,
+        1,
         (200,),
         200,
+        layout=layout,
     )
 
     assert live_sizes == [start_sizes]
@@ -2806,7 +2890,7 @@ def test_media_drag_noop_does_not_write_or_change_project_state(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    start_sizes = tuple(layout.upper_splitter.sizes())
+    start_sizes = tuple(layout._layout_sizes())
     before_preferences = _workspace_layout_preferences_scope.read()
     tab = window.workspace.observe().tabs[0]
     session = window.workspace.get_project_session(
@@ -2816,15 +2900,16 @@ def test_media_drag_noop_does_not_write_or_change_project_state(
     before = session.observe()
 
     live_sizes, final_sizes = _run_splitter_drag(
-        layout.upper_splitter,
+        layout.workspace_splitter,
         1,
         (0,),
         0,
+        layout=layout,
     )
 
     assert live_sizes == [start_sizes]
     assert final_sizes == start_sizes
-    assert QWidget.mouseGrabber() is not layout.upper_splitter.handle(1)
+    assert QWidget.mouseGrabber() is not layout.workspace_splitter.handle(1)
     assert writes == []
     assert _workspace_layout_preferences_scope.read() == before_preferences
     after = session.observe()
@@ -2880,11 +2965,11 @@ def test_media_drag_write_failure_preserves_previous_ratio(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    start_sizes = tuple(layout.upper_splitter.sizes())
+    start_sizes = tuple(layout._layout_sizes())
 
     _drag_media_to_width(layout, start_sizes[0] + 80)
 
-    assert tuple(layout.upper_splitter.sizes()) != start_sizes
+    assert tuple(layout._layout_sizes()) != start_sizes
     assert len(writes) == 1
     assert layout._media_ratio == previous.media_ratio
     assert _workspace_layout_preferences_scope.read() == previous
@@ -2921,10 +3006,10 @@ def test_media_drag_close_cancels_without_persisting_ratio(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    handle = layout.upper_splitter.handle(1)
+    handle = layout.workspace_splitter.handle(1)
     start = handle.rect().center()
     moved = start + QPoint(60, 0)
-    confirmed = tuple(layout.upper_splitter.sizes())
+    confirmed = tuple(layout._layout_sizes())
     before_preferences = _workspace_layout_preferences_scope.read()
 
     QTest.mousePress(
@@ -2935,7 +3020,7 @@ def test_media_drag_close_cancels_without_persisting_ratio(
     )
     QTest.mouseMove(handle, moved)
     app.processEvents()
-    assert tuple(layout.upper_splitter.sizes()) != confirmed
+    assert tuple(layout._layout_sizes()) != confirmed
 
     window.close()
     app.processEvents()
@@ -3322,11 +3407,11 @@ def test_workspace_layout_preferences_restore_across_tabs_and_reopen(
     layout_a = runtime_a.workspace_layout
 
     _drag_splitter_handle(layout_a.root_splitter, 24)
-    _drag_media_to_width(layout_a, layout_a.upper_splitter.sizes()[0] + 48)
-    _drag_dock_to_width(layout_a, layout_a.upper_splitter.sizes()[2] + 24)
+    _drag_media_to_width(layout_a, layout_a._layout_sizes()[0] + 48)
+    _drag_dock_to_width(layout_a, layout_a._layout_sizes()[2] + 24)
     saved = _workspace_layout_preferences_scope.read()
     assert saved is not None
-    media_sizes = layout_a.upper_splitter.sizes()
+    media_sizes = layout_a._layout_sizes()
     assert saved.media_ratio == pytest.approx(
         media_sizes[0] / sum(media_sizes),
         abs=1e-6,
@@ -3339,11 +3424,11 @@ def test_workspace_layout_preferences_restore_across_tabs_and_reopen(
     assert runtime_b.workspace_layout.root_splitter.sizes()[0] / sum(
         runtime_b.workspace_layout.root_splitter.sizes()
     ) == pytest.approx(saved.root_ratio, abs=0.02)
-    assert runtime_b.workspace_layout.upper_splitter.sizes()[2] / sum(
-        runtime_b.workspace_layout.upper_splitter.sizes()
+    assert runtime_b.workspace_layout._layout_sizes()[2] / sum(
+        runtime_b.workspace_layout._layout_sizes()
     ) == pytest.approx(saved.dock_ratio, abs=0.02)
-    assert runtime_b.workspace_layout.upper_splitter.sizes()[0] / sum(
-        runtime_b.workspace_layout.upper_splitter.sizes()
+    assert runtime_b.workspace_layout._layout_sizes()[0] / sum(
+        runtime_b.workspace_layout._layout_sizes()
     ) == pytest.approx(saved.media_ratio, abs=0.02)
     assert _workspace_layout_preferences_scope._settings.allKeys() == [
         "workspace/layout_preferences"
@@ -3358,7 +3443,7 @@ def test_workspace_layout_preferences_restore_across_tabs_and_reopen(
     runtime_reopened = reopened._current_runtime()
     assert runtime_reopened is not None
     root_sizes = runtime_reopened.workspace_layout.root_splitter.sizes()
-    dock_sizes = runtime_reopened.workspace_layout.upper_splitter.sizes()
+    dock_sizes = runtime_reopened.workspace_layout._layout_sizes()
     assert root_sizes[0] / sum(root_sizes) == pytest.approx(
         saved.root_ratio,
         abs=0.02,
@@ -3437,7 +3522,7 @@ def test_last_visible_dock_ratio_restores_after_manual_collapse(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
-    _drag_dock_to_width(layout, layout.upper_splitter.sizes()[2] + 80)
+    _drag_dock_to_width(layout, layout._layout_sizes()[2] + 80)
     saved = _workspace_layout_preferences_scope.read()
     assert saved is not None
     assert saved.dock_last_visible_ratio == pytest.approx(saved.dock_ratio)
@@ -3445,7 +3530,7 @@ def test_last_visible_dock_ratio_restores_after_manual_collapse(
     layout.collapse_dock()
     assert layout.is_dock_collapsed
     layout.expand_dock()
-    restored_sizes = layout.upper_splitter.sizes()
+    restored_sizes = layout._layout_sizes()
     assert restored_sizes[2] / sum(restored_sizes) == pytest.approx(
         saved.dock_last_visible_ratio,
         abs=0.02,
@@ -3470,12 +3555,12 @@ def test_splitter_release_persists_current_ratios(
     layout = runtime.workspace_layout
 
     _drag_splitter_handle(layout.root_splitter, 20)
-    _drag_dock_to_width(layout, layout.upper_splitter.sizes()[2] + 20)
+    _drag_dock_to_width(layout, layout._layout_sizes()[2] + 20)
 
     saved = _workspace_layout_preferences_scope.read()
     assert saved is not None
     root_sizes = layout.root_splitter.sizes()
-    dock_sizes = layout.upper_splitter.sizes()
+    dock_sizes = layout._layout_sizes()
     assert saved.root_ratio == pytest.approx(root_sizes[0] / sum(root_sizes))
     assert saved.dock_ratio == pytest.approx(
         dock_sizes[2] / sum(dock_sizes),
@@ -3549,7 +3634,7 @@ def test_real_dock_drag_persists_manual_collapse_and_restore(
     restored = _workspace_layout_preferences_scope.read()
     assert restored is not None
     assert not restored.dock_manual_collapsed
-    dock_sizes = reopened_layout.upper_splitter.sizes()
+    dock_sizes = reopened_layout._layout_sizes()
     assert restored.dock_ratio == pytest.approx(
         dock_sizes[2] / sum(dock_sizes),
         abs=1e-6,
@@ -3571,7 +3656,7 @@ def test_real_dock_drag_persists_manual_collapse_and_restore(
     final_runtime = reopened_again._current_runtime()
     assert final_runtime is not None
     final_layout = final_runtime.workspace_layout
-    final_sizes = final_layout.upper_splitter.sizes()
+    final_sizes = final_layout._layout_sizes()
     assert not final_layout.is_dock_collapsed
     assert final_sizes[2] / sum(final_sizes) == pytest.approx(
         restored.dock_ratio,
@@ -3581,7 +3666,7 @@ def test_real_dock_drag_persists_manual_collapse_and_restore(
         restored.media_ratio,
         abs=0.02,
     )
-    final_layout.upper_splitter.setSizes(
+    final_layout._set_layout_sizes(
         [
             final_sizes[0],
             final_sizes[1] + final_sizes[2],
@@ -3622,7 +3707,7 @@ def test_layout_preferences_do_not_change_project_state_or_save_result(
     assert runtime is not None
     layout = runtime.workspace_layout
     _drag_splitter_handle(layout.root_splitter, 20)
-    _drag_dock_to_width(layout, layout.upper_splitter.sizes()[2] + 20)
+    _drag_dock_to_width(layout, layout._layout_sizes()[2] + 20)
     layout.collapse_dock()
     layout.expand_dock()
     assert window._open_export_panel() is not None
@@ -3681,7 +3766,7 @@ def test_invalid_or_minimum_conflicting_preferences_use_safe_defaults(
 
     window.resize(1_920, 1_080)
     app.processEvents()
-    dock_sizes = runtime.workspace_layout.upper_splitter.sizes()
+    dock_sizes = runtime.workspace_layout._layout_sizes()
     assert dock_sizes[0] >= 196
     assert dock_sizes[1] >= 480
     assert dock_sizes[2] >= 280
@@ -3713,7 +3798,7 @@ def test_export_temporary_geometry_does_not_write_layout_preferences(
 
     assert window._open_export_panel() is not None
     app.processEvents()
-    temporary_sizes = layout.upper_splitter.sizes()
+    temporary_sizes = layout._layout_sizes()
     _drag_dock_to_width(layout, temporary_sizes[2] + 40)
     window._actions["export"].trigger()
     app.processEvents()
@@ -4891,12 +4976,12 @@ def test_workspace_window_composes_one_exact_preview_runtime_per_tab(
     runtime_a.timeline.setFocus()
     app.processEvents()
     QTest.mouseClick(
-        runtime_b.preview_panel._play_button,
+        runtime_b.preview_panel._play_pause_button,
         Qt.MouseButton.LeftButton,
     )
     app.processEvents()
 
-    assert runtime_b.preview_panel._play_button.hasFocus()
+    assert runtime_b.preview_panel._play_pause_button.hasFocus()
     assert len(dispatched) == 1
     invocation, result = dispatched[0]
     assert invocation.command_id is CommandId.PLAYBACK_TOGGLE

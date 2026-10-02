@@ -96,6 +96,52 @@ def _clean_qt_test_boundary(qt_application: Any | None) -> Iterator[None]:
     _drain_qt_events(qt_application)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_workspace_layout_preferences(
+    qt_application: Any | None,
+    tmp_path: Any,
+) -> Iterator[None]:
+    """Bind workspace layout preferences to a per-test file.
+
+    The production preference owner persists real splitter ratios under the
+    user scope. A developer's saved layout must never decide whether a UI test
+    passes, so every UI test reads and writes an isolated temporary scope.
+    """
+
+    if qt_application is None:
+        yield
+        return
+
+    from PySide6.QtCore import QSettings
+
+    from movix.ui.qt._workspace_layout_preferences import (
+        _bind_workspace_layout_preferences,
+        _unbind_workspace_layout_preferences,
+        _WorkspaceLayoutPreferences,
+    )
+
+    application = qt_application
+    application.setOrganizationName("Movix")
+    application.setApplicationName("Movix")
+    QSettings.setPath(
+        QSettings.Format.IniFormat,
+        QSettings.Scope.UserScope,
+        str(tmp_path),
+    )
+    settings = QSettings(
+        QSettings.Format.IniFormat,
+        QSettings.Scope.UserScope,
+        "Movix",
+        "Movix",
+    )
+    preferences = _WorkspaceLayoutPreferences(_settings=settings)
+    _bind_workspace_layout_preferences(application, preferences)
+    try:
+        yield
+    finally:
+        _unbind_workspace_layout_preferences(application, preferences)
+
+
 def _install_delete_later_disposer() -> None:
     """Stop Preview workers whenever a test drops its Workspace window.
 

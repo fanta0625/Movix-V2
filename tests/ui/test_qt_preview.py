@@ -197,8 +197,7 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
         panel._playhead_label.geometry()
     )
     assert panel._diagnostics_label.objectName() == "movix-preview-diagnostics"
-    assert panel._play_button.objectName() == "movix-preview-play"
-    assert panel._pause_button.objectName() == "movix-preview-pause"
+    assert panel._play_pause_button.objectName() == "movix-preview-play-pause"
     assert panel._retry_button.objectName() == "movix-preview-retry"
     assert panel._playhead_slider.objectName() == "movix-preview-playhead"
     assert panel._playhead_label.objectName() == "movix-preview-timecode"
@@ -336,7 +335,7 @@ def test_reference_panel_projects_av_states_and_retry_visibility() -> None:
     panel.play_requested.connect(lambda: transport_events.append("play"))
     panel.pause_requested.connect(lambda: transport_events.append("pause"))
     panel.set_av_preview_state(states[1][0])
-    panel._play_button.click()
+    panel._play_pause_button.click()
     panel.set_av_preview_state(
         replace(
             states[1][0],
@@ -344,7 +343,7 @@ def test_reference_panel_projects_av_states_and_retry_visibility() -> None:
             requested_playing=True,
         )
     )
-    panel._pause_button.click()
+    panel._play_pause_button.click()
     assert transport_events == ["play", "pause"]
 
     retry_events = []
@@ -374,8 +373,7 @@ def test_reference_panel_transport_geometry_is_stable_across_states(
 
     def geometries() -> tuple[tuple[int, int, int, int], ...]:
         widgets = (
-            panel._play_button,
-            panel._pause_button,
+            panel._play_pause_button,
             panel._retry_slot,
             panel._retry_button,
             panel._playhead_slider,
@@ -398,8 +396,7 @@ def test_reference_panel_transport_geometry_is_stable_across_states(
         panel.playhead_text
     ) <= panel._playhead_label.contentsRect().width()
     transport_widgets = (
-        panel._play_button,
-        panel._pause_button,
+        panel._play_pause_button,
         panel._retry_slot,
         panel._playhead_slider,
         panel._playhead_label,
@@ -1250,16 +1247,20 @@ def test_reference_panel_uses_distinct_native_icons_and_accessibility() -> None:
 
     panel = ReferencePreviewPanel()
     buttons = (
-        (panel._play_button, "Play program"),
-        (panel._pause_button, "Pause program"),
+        (panel._play_pause_button, "Play program"),
         (panel._retry_button, "Retry preview"),
     )
     assert all(not button.icon().isNull() for button, _ in buttons)
-    assert len({button.icon().cacheKey() for button, _ in buttons}) == 3
+    assert len({button.icon().cacheKey() for button, _ in buttons}) == 2
     for button, tooltip in buttons:
         assert button.toolTip() == tooltip
         assert button.accessibleName() == tooltip
         assert button.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    panel.set_av_preview_state(
+        replace(_make_av_preview_state(), requested_playing=True,
+                playback_status=PlaybackStatus.PLAYING)
+    )
+    assert panel._play_pause_button.toolTip() == "Pause program"
     assert panel._playhead_slider.accessibleName() == "Program playhead"
     assert panel._playhead_label.fontMetrics().horizontalAdvance(
         panel.playhead_text
@@ -1283,27 +1284,26 @@ def test_reference_panel_transport_buttons_keep_flat_state_contrast() -> None:
             button.geometry(),
         )
         for button in (
-            panel._play_button,
-            panel._pause_button,
+            panel._play_pause_button,
             panel._retry_button,
         )
     )
     qss = application.styleSheet()
     preview_button_qss = qss[
-        qss.index("QPushButton#movix-preview-play") : qss.index(
+        qss.index("QPushButton#movix-preview-play-pause") : qss.index(
             "QSlider#movix-preview-playhead"
         )
     ]
 
     assert "border: 1px solid transparent;" in preview_button_qss
-    assert "QPushButton#movix-preview-play:enabled:hover" in (
+    assert "QPushButton#movix-preview-play-pause:enabled:hover" in (
         preview_button_qss
     )
-    assert "QPushButton#movix-preview-play:enabled:pressed" in (
+    assert "QPushButton#movix-preview-play-pause:enabled:pressed" in (
         preview_button_qss
     )
-    assert "QPushButton#movix-preview-play:focus" in preview_button_qss
-    assert "QPushButton#movix-preview-play:disabled" in preview_button_qss
+    assert "QPushButton#movix-preview-play-pause:focus" in preview_button_qss
+    assert "QPushButton#movix-preview-play-pause:disabled" in preview_button_qss
     assert owner.tokens.hover_overlay in preview_button_qss
     assert owner.tokens.pressed_overlay in preview_button_qss
     assert owner.tokens.elevated_surface in preview_button_qss
@@ -1339,6 +1339,10 @@ def test_reference_panel_qss_keeps_slider_and_diagnostics_hierarchy() -> None:
     assert "QSlider#movix-preview-playhead::sub-page:horizontal" in qss
     assert "QSlider#movix-preview-playhead::add-page:horizontal" in qss
     assert "QSlider#movix-preview-playhead::handle:horizontal" in qss
+    slider_focus_qss = qss[
+        qss.index("QSlider#movix-preview-playhead:focus") :
+    ]
+    assert "border: none;" in slider_focus_qss
     assert "border-radius: 7px" in qss
     assert not re.search(r"#[0-9A-Fa-f]{6}", qss)
 

@@ -213,6 +213,41 @@ Diagnostics runtime 建立后，唯一 Qt composition 在首个窗口 `show()` �
 
 共同规则：StatusBar 始终显示关键错误、pending 和任务摘要，不随 Dock 页面切换或用户手动折叠消失。响应判断基于 logical viewport 和 layout 约束，不依赖物理像素。当前支持的 `>=1024` logical px 桌面宽度保持 Secondary Tool Dock 可见；只有用户明确折叠才改变其 View topology，不改变 Project、Workspace、history、selection、playhead、Preview、Export 或 revision 真相。
 
+`2026-10-02` 参考稿布局返修（应产品要求靠近剪映的工作区构图与中性灰色）。本节记录当前运行时事实；本节
+的顶部结构取代 `4.1` 两份旧线框图中「Media、Source、Program 与 Secondary Dock 同处上层横向
+splitter」的描述，两份 ASCII 线框保留为形成时的历史。本次改动不改 Region owner、命令 identity、
+preference schema 或 Project/history/revision：
+
+- 左侧全高列：`movix-media-reserved-shell` 从 `movix-workspace-upper-splitter` 移入新的外层横向
+  `movix-workspace-column-splitter` 的第一个 pane，与 `movix-workspace-root-splitter`（依旧竖直，
+  仍然拥有 upper/timeline 比例）同高；因此 Timeline 只占用主列宽度，左侧 Media 列到底。上层
+  `movix-workspace-upper-splitter` 为三个 pane（Program / Dock / AI）。
+  `_WorkspaceLayout` 仍只暴露一个 `(media, program, dock, ai)` 几何元组：`_layout_sizes()` /
+  `_set_layout_sizes()` 同时写入两个 splitter，`_available_upper_width()` 仍返回四者合计宽度，因此
+  既有 hard-stop、dock/AI 目标尺寸、`media_ratio`/`dock_ratio`/`ai_ratio`/`root_ratio` 与 preference
+  round-trip 语义不变；`media` handle 改属 column splitter（仍为 `movix-workspace-media-handle`），
+dock/AI handle 仍属 upper splitter。左侧列在每个 size class 都保留，不自动隐藏。
+- 左侧 Activity rail：作为唯一左侧 `movix-media-reserved-shell` 内部的一列新增
+  `movix-workspace-rail`；rail 只列出当前真实存在的工作区 section（`素材` / `源监视器` /
+  `节目监视器`），不物化音频、文本、特效、转场、字幕、滤镜等未实现工具，不新增命令、
+  `CommandId` 或第二 owner。选中态为 session-only presentation，`源`/`节目` 复用既有
+  `show_source_monitor()` / `show_program_monitor()` 切换中央 monitor，不改变 monitor 语义。
+  MEDIUM/WIDE 显示图标+文字，COMPACT（<1152 logical px）收为 36px 图标列。
+- 标题栏导出面：在 shared Window Chrome 右侧新增一个 `Export` 按钮，只复用既有
+  `CommandId.EXPORT_OPEN_PANEL` 与同一个 `QAction`，不新建 `QAction`、不直接启动 Export、
+  不消费受限品牌渐变（使用通用 `accent`）。
+- 标题栏保存状态：新增仅显示真实 saved/dirty 的 `movix-window-save-status`，
+  `has_project=False` 时隐藏；由于当前没有自动保存，不呈现“自动保存”字样。
+- 首次布局顺序：页面 `Resize` 现在同步投影列尺寸（先前经 0ms 定时器），保证 Timeline 首次
+  render 使用的是已定型的编辑画布宽度，而不是 QSplitter 的 hint 初始分布；否则默认 viewport
+  会按一个即时宽度锁定约 300s 跨度。
+
+上述四项均通过唯一 `tokens.json` + `movix.qss` 投影，不新增第二 Theme/icon/translation owner，
+不改变 `_QtSemanticThemeOwner` 不变量；新增 rail 图标由唯一私有 `_workspace_icons.py` 绘制。
+`tests/ui/conftest.py` 增加一个 autouse fixture，把 workspace layout preference scope 绑定到每个
+测试自己的临时文件；此前未绑定该 scope 的 UI 测试会读取开发者真实的 `Movix.ini`，现在不再依赖
+本机保存的 splitter ratio。
+
 ## 5. 视觉方向与 token 成熟度
 
 ### 5.1 方向
@@ -268,13 +303,13 @@ editor: timeline-grid / ruler / video-clip / audio-clip /
 
 | token | approved runtime value |
 | --- | --- |
-| `window` | `#111315` |
-| `surface` | `#181B1F` |
-| `panel` | `#20242A` |
-| `elevated` | `#292E35` |
-| `border` | `#3A424C` |
-| `text-primary` | `#F2F3F5` |
-| `text-secondary` | `#A9AFB8` |
+| `window` | `#1A1A1A` |
+| `surface` | `#1E1E1E` |
+| `panel` | `#232323` |
+| `elevated` | `#2C2C2C` |
+| `border` | `#3A3A3A` |
+| `text-primary` | `#E8E8E8` |
+| `text-secondary` | `#A3A3A3` |
 | `accent-primary` | `#6555C6` |
 | `accent-hover` | `#8879E8` |
 | `accent-violet` | `#A78BFA` |
@@ -283,6 +318,12 @@ editor: timeline-grid / ruler / video-clip / audio-clip /
 | `warning` | `#F5B942` |
 | `error` | `#FF5D73` |
 | `playhead` | `#C4B5FD` |
+
+`2026-10-02` 配色返修（应产品要求参考剪映的中性灰暗色体系）：把黑曜石蓝调中性色
+（`window`/`surface`/`panel`/`elevated`/`border`/`divider`/`text-*`/`timeline-*`）替换为等价的
+中性灰 ramp，紫色品牌与交互色（`accent`/`accent-hover`/`accent-violet`/`focus-ring`/`brand_*`/
+`selection`/`checked-overlay`/`linked-selection`/`playhead`）保持不变。`tokens.json` 仍是唯一颜色
+真相，单一 QSS 模板与 `_QtSemanticThemeOwner` 不变量不变；本表同步为当前运行时值。
 
 `2026-10-01` 视觉返修（提交 `ui: refine purple rounded borderless editor controls`）：应产品要求
 恢复紫色品牌体系，`accent`/`accent-hover`/`accent-violet`/`focus-ring`/`brand_*` 回到既定

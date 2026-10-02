@@ -197,6 +197,10 @@ def _open(window: object, application: object, path: Path):
 
     opened = window.open_project(path)
     assert opened is not None
+    # The left activity column is full height, so the timeline is narrower
+    # than the window; keep the same editing canvas width the drag suites
+    # were written against.
+    window.resize(1_560, 900)
     window.show()
     application.processEvents()
     workspace = WorkspaceDriver(window, application=application)

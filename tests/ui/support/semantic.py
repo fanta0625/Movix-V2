@@ -3506,13 +3506,13 @@ class PreviewDriver(QtSemanticDriver):
 
     def click_play(self) -> None:
         self._click_widget(
-            self._button("movix-preview-play"),
+            self._button("movix-preview-play-pause"),
             description="Preview Play button",
         )
 
     def click_pause(self) -> None:
         self._click_widget(
-            self._button("movix-preview-pause"),
+            self._button("movix-preview-play-pause"),
             description="Preview Pause button",
         )
 

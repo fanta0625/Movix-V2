@@ -65,6 +65,9 @@ class _WorkspaceIcon(Enum):
     LINK_BROKEN = "link_broken"
     MEDIA_VIDEO = "media_video"
     MEDIA_AUDIO = "media_audio"
+    MEDIA_LIBRARY = "media_library"
+    MONITOR_SOURCE = "monitor_source"
+    MONITOR_PROGRAM = "monitor_program"
 
 
 def workspace_icon(
@@ -327,6 +330,34 @@ def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
             (13.5, 7.0, 11.0),
         ):
             painter.drawLine(QPointF(x, top), QPointF(x, bottom))
+        return
+
+    if kind is _WorkspaceIcon.MEDIA_LIBRARY:
+        painter.drawRoundedRect(QRectF(2.5, 3.5, 13.0, 11.0), 1.8, 1.8)
+        painter.drawEllipse(QRectF(5.2, 6.1, 2.3, 2.3))
+        painter.drawLine(QPointF(4.3, 12.8), QPointF(7.9, 9.3))
+        painter.drawLine(QPointF(7.9, 9.3), QPointF(11.1, 12.4))
+        painter.drawLine(QPointF(11.1, 12.4), QPointF(13.3, 10.3))
+        painter.drawLine(QPointF(13.3, 10.3), QPointF(14.6, 12.8))
+        return
+
+    if kind is _WorkspaceIcon.MONITOR_SOURCE:
+        painter.drawRoundedRect(QRectF(2.0, 3.0, 14.0, 9.6), 1.5, 1.5)
+        painter.drawLine(QPointF(9.0, 12.6), QPointF(9.0, 15.0))
+        painter.drawLine(QPointF(5.5, 15.0), QPointF(12.5, 15.0))
+        painter.drawRect(QRectF(4.9, 5.5, 8.2, 4.6))
+        painter.drawLine(QPointF(4.9, 5.5), QPointF(13.1, 10.1))
+        return
+
+    if kind is _WorkspaceIcon.MONITOR_PROGRAM:
+        painter.drawRoundedRect(QRectF(2.0, 3.0, 14.0, 9.6), 1.5, 1.5)
+        painter.drawLine(QPointF(9.0, 12.6), QPointF(9.0, 15.0))
+        painter.drawLine(QPointF(5.5, 15.0), QPointF(12.5, 15.0))
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(7.4, 5.6), QPointF(11.9, 7.8), QPointF(7.4, 10.0)]
+            )
+        )
         return
 
     raise ValueError(f"unsupported workspace icon: {kind!r}")

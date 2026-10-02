@@ -111,6 +111,29 @@ class _WindowTitleBar(QFrame):
             Qt.TextInteractionFlag.NoTextInteraction
         )
 
+        self._save_status = QLabel(self)
+        self._save_status.setObjectName("movix-window-save-status")
+        self._save_status.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self._save_status.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._save_status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.NoTextInteraction
+        )
+        self._save_status.setVisible(False)
+
+        self._export_action = actions["export"]
+        self._export_button = QToolButton(self)
+        self._export_button.setObjectName("movix-window-export-button")
+        self._export_button.setText(self.tr("Export"))
+        self._export_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextOnly
+        )
+        self._export_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._export_button.setAutoRaise(True)
+        self._export_button.setAccessibleName(self.tr("Export"))
+        self._export_button.clicked.connect(self._export_action.trigger)
+        self._export_action.changed.connect(self._sync_export_button_state)
+        self._sync_export_button_state()
+
         self._drag_surface = QWidget(self)
         self._drag_surface.setObjectName("movix-window-drag-surface")
         self._drag_surface.setProperty("movixDragSurface", True)
@@ -150,9 +173,13 @@ class _WindowTitleBar(QFrame):
         row.addWidget(self._brand_mark)
         row.addSpacing(6)
         row.addWidget(self._product_menu_button)
-        row.addSpacing(12)
+        row.addSpacing(8)
+        row.addWidget(self._save_status)
+        row.addSpacing(8)
         row.addWidget(self._project_title)
         row.addWidget(self._drag_surface, 1)
+        row.addWidget(self._export_button)
+        row.addSpacing(8)
         row.addWidget(self._minimize_button)
         row.addWidget(self._maximize_button)
         row.addWidget(self._close_button)
@@ -267,6 +294,14 @@ class _WindowTitleBar(QFrame):
         return self._drag_surface
 
     @property
+    def save_status(self) -> QLabel:
+        return self._save_status
+
+    @property
+    def export_button(self) -> QToolButton:
+        return self._export_button
+
+    @property
     def menu_button(self) -> QToolButton:
         return self._product_menu_button
 
@@ -328,6 +363,15 @@ class _WindowTitleBar(QFrame):
 
     def _on_close_clicked(self) -> None:
         self._window.close()
+
+    def _sync_export_button_state(self) -> None:
+        action = self._export_action
+        label = self.tr("Export")
+        self._export_button.setEnabled(action.isEnabled())
+        self._export_button.setVisible(action.isVisible())
+        tip = action.toolTip() or label
+        self._export_button.setToolTip(tip)
+        self._export_button.setStatusTip(action.statusTip() or tip)
 
     def _menu_open_allowed(self) -> bool:
         application = QApplication.instance()
@@ -480,13 +524,26 @@ class _WindowTitleBar(QFrame):
             self.property("movixWindowState"),
         )
 
-    def set_project_projection(self, title: str, *, dirty: bool) -> None:
+    def set_project_projection(
+        self,
+        title: str,
+        *,
+        dirty: bool,
+        has_project: bool = True,
+    ) -> None:
         self._project_title.setText(title)
         self._project_title.setToolTip(title)
         self._project_title.setAccessibleName(title)
         self._project_title.setProperty("movixDirty", dirty)
         self._project_title.style().unpolish(self._project_title)
         self._project_title.style().polish(self._project_title)
+        self._save_status.setVisible(has_project)
+        self._save_status.setText(
+            self.tr("Unsaved changes") if dirty else self.tr("Saved")
+        )
+        self._save_status.setProperty("movixDirty", dirty)
+        self._save_status.style().unpolish(self._save_status)
+        self._save_status.style().polish(self._save_status)
 
     def sync_window_state(self) -> None:
         fullscreen = self._window.isFullScreen()
@@ -582,8 +639,18 @@ class _WindowChrome(QWidget):
     def edit_menu(self) -> QMenu:
         return self._titlebar.edit_menu
 
-    def set_project_projection(self, title: str, *, dirty: bool) -> None:
-        self._titlebar.set_project_projection(title, dirty=dirty)
+    def set_project_projection(
+        self,
+        title: str,
+        *,
+        dirty: bool,
+        has_project: bool = True,
+    ) -> None:
+        self._titlebar.set_project_projection(
+            title,
+            dirty=dirty,
+            has_project=has_project,
+        )
 
     def eventFilter(self, watched, event: QEvent) -> bool:
         if watched is self._connected_window_handle:

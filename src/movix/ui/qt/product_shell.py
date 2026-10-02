@@ -2142,7 +2142,11 @@ class WorkspaceWindow(QMainWindow):
             if dirty:
                 title += " *"
         self.setWindowTitle(title)
-        self._window_chrome.set_project_projection(title, dirty=dirty)
+        self._window_chrome.set_project_projection(
+            title,
+            dirty=dirty,
+            has_project=current_tab is not None,
+        )
         self._window_chrome.sync_window_state()
         if state.status is WorkspaceStatus.ACTIVE:
             if not state.tabs:

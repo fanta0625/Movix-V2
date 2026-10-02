@@ -1231,7 +1231,7 @@ def test_package_resources_load_outside_repository_cwd(tmp_path) -> None:
         tokens, style_sheet = _load_theme_resources()
     finally:
         os.chdir(current)
-    assert tokens.window == "#111315"
+    assert tokens.window == "#1A1A1A"
     assert "{{" not in style_sheet
     assert "QPushButton:focus" in style_sheet
 
@@ -1244,7 +1244,7 @@ def test_owner_applies_palette_and_qss_before_any_sink_exists() -> None:
     owner = _QtSemanticThemeOwner(application=application)
     assert (
         application.palette().color(QPalette.ColorRole.Window)
-        == QColor("#111315")
+        == QColor("#1A1A1A")
     )
     assert application.palette().color(QPalette.ColorRole.Highlight) == QColor(
         owner.tokens.selection

@@ -1185,6 +1185,18 @@ No visible video; canonical silence</source>
         <source>Restore window</source>
         <translation>还原窗口</translation>
     </message>
+    <message>
+        <source>Saved</source>
+        <translation>已保存</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>未保存修改</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
 </context>
 <context>
     <name>_WorkspaceLayout</name>

@@ -382,6 +382,46 @@ QLabel#movix-program-monitor-title {
     padding: 0 10px;
 }
 
+QWidget#movix-workspace-rail {
+    background: {{window}};
+    border: none;
+    border-right: 1px solid {{divider}};
+}
+
+QToolButton#movix-rail-entry-media,
+QToolButton#movix-rail-entry-source,
+QToolButton#movix-rail-entry-program {
+    background: transparent;
+    border: none;
+    border-left: 2px solid transparent;
+    border-radius: 0;
+    color: {{text_secondary}};
+    font-size: 10px;
+    padding: 4px 0 2px 0;
+}
+
+QToolButton#movix-rail-entry-media:hover,
+QToolButton#movix-rail-entry-source:hover,
+QToolButton#movix-rail-entry-program:hover {
+    background: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QToolButton#movix-rail-entry-media:pressed,
+QToolButton#movix-rail-entry-source:pressed,
+QToolButton#movix-rail-entry-program:pressed {
+    background: {{pressed_overlay}};
+}
+
+QToolButton#movix-rail-entry-media:checked,
+QToolButton#movix-rail-entry-source:checked,
+QToolButton#movix-rail-entry-program:checked {
+    background: {{checked_overlay}};
+    border-left: 2px solid {{accent}};
+    color: {{text_primary}};
+    font-weight: 700;
+}
+
 QWidget#movix-timeline-tools {
     background: {{panel}};
     border: none;
@@ -628,6 +668,45 @@ QToolButton#movix-window-close-button:hover {
 
 QToolButton#movix-window-close-button:pressed {
     background: {{pressed_overlay}};
+}
+
+QLabel#movix-window-save-status {
+    color: {{text_secondary}};
+    font-size: 11px;
+    padding: 0 2px;
+}
+
+QLabel#movix-window-save-status[movixDirty="true"] {
+    color: {{warning}};
+}
+
+QToolButton#movix-window-export-button {
+    background: {{accent}};
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: {{text_on_accent}};
+    font-weight: 600;
+    min-height: 26px;
+    max-height: 26px;
+    padding: 0 16px;
+}
+
+QToolButton#movix-window-export-button:hover {
+    background: {{accent_hover}};
+}
+
+QToolButton#movix-window-export-button:pressed {
+    background: {{accent}};
+}
+
+QToolButton#movix-window-export-button:disabled {
+    background: {{elevated_surface}};
+    border: 1px solid transparent;
+    color: {{text_disabled}};
+}
+
+QToolButton#movix-window-export-button:focus {
+    border: 1px solid {{focus_ring}};
 }
 
 QWidget#movix-welcome-page {
@@ -1402,8 +1481,7 @@ QWidget#movix-preview-transport {
 
 QPushButton#movix-preview-prev-frame,
 QPushButton#movix-preview-next-frame,
-QPushButton#movix-preview-play,
-QPushButton#movix-preview-pause,
+QPushButton#movix-preview-play-pause,
 QPushButton#movix-preview-retry {
     background: transparent;
     border: 1px solid transparent;
@@ -1418,16 +1496,14 @@ QPushButton#movix-preview-retry {
 
 QPushButton#movix-preview-prev-frame:enabled,
 QPushButton#movix-preview-next-frame:enabled,
-QPushButton#movix-preview-play:enabled,
-QPushButton#movix-preview-pause:enabled {
+QPushButton#movix-preview-play-pause:enabled {
     background: transparent;
     border-color: transparent;
 }
 
 QPushButton#movix-preview-prev-frame:enabled:hover,
 QPushButton#movix-preview-next-frame:enabled:hover,
-QPushButton#movix-preview-play:enabled:hover,
-QPushButton#movix-preview-pause:enabled:hover {
+QPushButton#movix-preview-play-pause:enabled:hover {
     background: {{hover_overlay}};
     border-color: transparent;
     color: {{text_primary}};
@@ -1435,8 +1511,7 @@ QPushButton#movix-preview-pause:enabled:hover {
 
 QPushButton#movix-preview-prev-frame:enabled:pressed,
 QPushButton#movix-preview-next-frame:enabled:pressed,
-QPushButton#movix-preview-play:enabled:pressed,
-QPushButton#movix-preview-pause:enabled:pressed {
+QPushButton#movix-preview-play-pause:enabled:pressed {
     background: {{pressed_overlay}};
     border-color: transparent;
     color: {{text_primary}};
@@ -1462,18 +1537,15 @@ QPushButton#movix-preview-retry:enabled:pressed {
 
 QPushButton#movix-preview-prev-frame:focus,
 QPushButton#movix-preview-next-frame:focus,
-QPushButton#movix-preview-play:focus,
-QPushButton#movix-preview-pause:focus,
+QPushButton#movix-preview-play-pause:focus,
 QPushButton#movix-preview-retry:focus,
 QPushButton#movix-preview-prev-frame:focus:hover,
 QPushButton#movix-preview-next-frame:focus:hover,
-QPushButton#movix-preview-play:focus:hover,
-QPushButton#movix-preview-pause:focus:hover,
+QPushButton#movix-preview-play-pause:focus:hover,
 QPushButton#movix-preview-retry:focus:hover,
 QPushButton#movix-preview-prev-frame:focus:pressed,
 QPushButton#movix-preview-next-frame:focus:pressed,
-QPushButton#movix-preview-play:focus:pressed,
-QPushButton#movix-preview-pause:focus:pressed,
+QPushButton#movix-preview-play-pause:focus:pressed,
 QPushButton#movix-preview-retry:focus:pressed {
     background: {{elevated_surface}};
     border: 1px solid {{focus_ring}};
@@ -1482,8 +1554,7 @@ QPushButton#movix-preview-retry:focus:pressed {
 
 QPushButton#movix-preview-prev-frame:disabled,
 QPushButton#movix-preview-next-frame:disabled,
-QPushButton#movix-preview-play:disabled,
-QPushButton#movix-preview-pause:disabled,
+QPushButton#movix-preview-play-pause:disabled,
 QPushButton#movix-preview-retry:disabled {
     background: transparent;
     border: 1px solid transparent;
@@ -1492,18 +1563,15 @@ QPushButton#movix-preview-retry:disabled {
 
 QPushButton#movix-preview-prev-frame:disabled:hover,
 QPushButton#movix-preview-next-frame:disabled:hover,
-QPushButton#movix-preview-play:disabled:hover,
-QPushButton#movix-preview-pause:disabled:hover,
+QPushButton#movix-preview-play-pause:disabled:hover,
 QPushButton#movix-preview-retry:disabled:hover,
 QPushButton#movix-preview-prev-frame:disabled:pressed,
 QPushButton#movix-preview-next-frame:disabled:pressed,
-QPushButton#movix-preview-play:disabled:pressed,
-QPushButton#movix-preview-pause:disabled:pressed,
+QPushButton#movix-preview-play-pause:disabled:pressed,
 QPushButton#movix-preview-retry:disabled:pressed,
 QPushButton#movix-preview-prev-frame:disabled:focus,
 QPushButton#movix-preview-next-frame:disabled:focus,
-QPushButton#movix-preview-play:disabled:focus,
-QPushButton#movix-preview-pause:disabled:focus,
+QPushButton#movix-preview-play-pause:disabled:focus,
 QPushButton#movix-preview-retry:disabled:focus {
     background: transparent;
     border: 1px solid transparent;
@@ -1541,7 +1609,7 @@ QSlider#movix-preview-playhead::handle:horizontal {
 }
 
 QSlider#movix-preview-playhead:focus {
-    border: 1px solid {{focus_ring}};
+    border: none;
 }
 
 QLabel#movix-preview-timecode {

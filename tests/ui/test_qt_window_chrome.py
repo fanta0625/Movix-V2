@@ -724,6 +724,70 @@ def _mouse_event(event_type, global_position, button):
     )
 
 
+def test_titlebar_export_button_and_save_status_project_real_state() -> None:
+    from PySide6.QtCore import Qt
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        chrome = window._window_chrome
+        titlebar = chrome.titlebar
+        button = titlebar.export_button
+        assert button.objectName() == "movix-window-export-button"
+        assert button.text() == "Export"
+        assert button.accessibleName() == "Export"
+        assert button.toolButtonStyle() is Qt.ToolButtonStyle.ToolButtonTextOnly
+        assert button.focusPolicy() is Qt.FocusPolicy.StrongFocus
+
+        # The titlebar surface reuses the one export action; it does not
+        # create a second command and mirrors its enabled/visible state.
+        action = window._actions["export"]
+        action.setEnabled(True)
+        assert button.isEnabled() is True
+        action.setEnabled(False)
+        assert button.isEnabled() is False
+        action.setVisible(False)
+        assert button.isHidden() is True
+        action.setVisible(True)
+        assert button.isHidden() is False
+
+        action.setEnabled(True)
+        triggered: list[bool] = []
+        action.triggered.disconnect()
+        action.triggered.connect(
+            lambda _checked=False: triggered.append(True)
+        )
+        button.click()
+        assert triggered == [True]
+
+        status = titlebar.save_status
+        assert status.objectName() == "movix-window-save-status"
+        assert status.isHidden() is True
+        assert status.property("movixDirty") is False
+
+        chrome.set_project_projection(
+            "Movix - Rail",
+            dirty=False,
+            has_project=True,
+        )
+        assert status.isHidden() is False
+        assert status.property("movixDirty") is False
+        assert status.text() == "Saved"
+
+        chrome.set_project_projection(
+            "Movix - Rail *",
+            dirty=True,
+            has_project=True,
+        )
+        assert status.property("movixDirty") is True
+        assert status.text() == "Unsaved changes"
+
+        chrome.set_project_projection("Movix", dirty=False, has_project=False)
+        assert status.isHidden() is True
+    finally:
+        _dispose(window)
+
+
 def test_explicit_drag_surface_starts_system_move_once_and_controls_do_not(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

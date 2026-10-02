@@ -293,10 +293,8 @@ class ReferencePreviewPanel(QWidget):
         self._prev_frame_button.setObjectName("movix-preview-prev-frame")
         self._next_frame_button = QPushButton(self)
         self._next_frame_button.setObjectName("movix-preview-next-frame")
-        self._play_button = QPushButton(self)
-        self._play_button.setObjectName("movix-preview-play")
-        self._pause_button = QPushButton(self)
-        self._pause_button.setObjectName("movix-preview-pause")
+        self._play_pause_button = QPushButton(self)
+        self._play_pause_button.setObjectName("movix-preview-play-pause")
 
         self._retry_slot = QWidget(self)
         self._retry_slot.setObjectName("movix-preview-retry-slot")
@@ -317,8 +315,7 @@ class ReferencePreviewPanel(QWidget):
 
         for button in (
             self._prev_frame_button,
-            self._play_button,
-            self._pause_button,
+            self._play_pause_button,
             self._next_frame_button,
         ):
             button.setFixedSize(
@@ -330,16 +327,7 @@ class ReferencePreviewPanel(QWidget):
             _WorkspaceIcon.PREV_FRAME,
             self.tr("Previous program frame"),
         )
-        self._configure_transport_button(
-            self._play_button,
-            _WorkspaceIcon.PLAY,
-            self.tr("Play program"),
-        )
-        self._configure_transport_button(
-            self._pause_button,
-            _WorkspaceIcon.PAUSE,
-            self.tr("Pause program"),
-        )
+        self._set_play_pause_button(False)
         self._configure_transport_button(
             self._next_frame_button,
             _WorkspaceIcon.NEXT_FRAME,
@@ -382,8 +370,7 @@ class ReferencePreviewPanel(QWidget):
         controls.setSpacing(_PREVIEW_TRANSPORT_GAP)
         controls.addWidget(self._prev_frame_button)
         controls.addWidget(self._next_frame_button)
-        controls.addWidget(self._play_button)
-        controls.addWidget(self._pause_button)
+        controls.addWidget(self._play_pause_button)
         controls.addWidget(self._retry_slot)
         controls.addWidget(self._playhead_slider, 1)
         controls.addWidget(self._playhead_label)
@@ -451,8 +438,7 @@ class ReferencePreviewPanel(QWidget):
         self._next_frame_button.clicked.connect(
             self.step_next_requested.emit
         )
-        self._play_button.clicked.connect(self.play_requested.emit)
-        self._pause_button.clicked.connect(self.pause_requested.emit)
+        self._play_pause_button.clicked.connect(self._toggle_play_pause)
         self._retry_button.clicked.connect(self.retry_requested.emit)
         self._record_in_button.clicked.connect(self.record_in_requested.emit)
         self._record_out_button.clicked.connect(self.record_out_requested.emit)
@@ -499,11 +485,29 @@ class ReferencePreviewPanel(QWidget):
 
     @property
     def play_enabled(self) -> bool:
-        return self._play_button.isEnabled()
+        return self._play_pause_button.isEnabled() and not self._is_playing()
 
     @property
     def pause_enabled(self) -> bool:
-        return self._pause_button.isEnabled()
+        return self._play_pause_button.isEnabled() and self._is_playing()
+
+    def _is_playing(self) -> bool:
+        if self._av_state is not None:
+            return self._av_state.requested_playing
+        return self._state is not None and self._state.is_playing
+
+    def _set_play_pause_button(self, playing: bool) -> None:
+        self._configure_transport_button(
+            self._play_pause_button,
+            _WorkspaceIcon.PAUSE if playing else _WorkspaceIcon.PLAY,
+            self.tr("Pause program" if playing else "Play program"),
+        )
+
+    def _toggle_play_pause(self) -> None:
+        if self._is_playing():
+            self.pause_requested.emit()
+        else:
+            self.play_requested.emit()
 
     @property
     def prev_frame_enabled(self) -> bool:
@@ -614,8 +618,8 @@ class ReferencePreviewPanel(QWidget):
         self._set_diagnostics_text(diagnostics, _diagnostics_projection(state))
         self._project_transport_position(state.playhead)
         is_closed = state.status == PreviewStatus.CLOSED
-        self._play_button.setEnabled(not state.is_playing and not is_closed)
-        self._pause_button.setEnabled(state.is_playing and not is_closed)
+        self._set_play_pause_button(state.is_playing)
+        self._play_pause_button.setEnabled(not is_closed)
         self._prev_frame_button.setEnabled(not is_closed)
         self._next_frame_button.setEnabled(not is_closed)
         self._playhead_slider.setEnabled(not is_closed)
@@ -663,12 +667,8 @@ class ReferencePreviewPanel(QWidget):
         self._project_transport_position(state.position)
         is_closed = state.playback_status is PlaybackStatus.CLOSED
         is_error = state.playback_status is PlaybackStatus.ERROR
-        self._play_button.setEnabled(
-            not state.requested_playing and not is_closed and not is_error
-        )
-        self._pause_button.setEnabled(
-            state.requested_playing and not is_closed and not is_error
-        )
+        self._set_play_pause_button(state.requested_playing)
+        self._play_pause_button.setEnabled(not is_closed and not is_error)
         self._prev_frame_button.setEnabled(not is_closed)
         self._next_frame_button.setEnabled(not is_closed)
         self._set_retry_visible(_is_retryable_av_state(state))

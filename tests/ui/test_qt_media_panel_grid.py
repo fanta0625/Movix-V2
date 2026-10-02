@@ -1527,7 +1527,10 @@ def test_view_band_never_requests_thumbnails_the_owner_already_served(
         "subscribe",
         counting_subscribe,
     )
-    source, _project, assets = _real_media_assets(tmp_path, 3)
+    # Enough assets that the now full-height Media column still has to
+    # scroll: the view-band assertion needs a card that really leaves the
+    # visible band after scrolling to the bottom.
+    source, _project, assets = _real_media_assets(tmp_path, 8)
     window = WorkspaceWindow()
     window.resize(1_400, 860)
     window.show()

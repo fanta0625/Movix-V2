@@ -1665,13 +1665,12 @@ def test_product_preview_can_play_after_paused_mouse_seek(
     window.show()
     app.processEvents()
 
-    play_button = runtime.preview_panel._play_button
-    pause_button = runtime.preview_panel._pause_button
+    play_button = runtime.preview_panel._play_pause_button
     slider = runtime.preview_panel.playhead_slider
     QTest.mouseClick(play_button, Qt.MouseButton.LeftButton)
     app.processEvents()
     assert preview.coordinator.state.requested_playing
-    QTest.mouseClick(pause_button, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(play_button, Qt.MouseButton.LeftButton)
     app.processEvents()
     assert not preview.coordinator.state.requested_playing
 
@@ -1692,11 +1691,11 @@ def test_product_preview_can_play_after_paused_mouse_seek(
 
     assert preview.coordinator.state.position > Time.zero()
     assert not preview.coordinator.state.requested_playing
-    assert play_button.isEnabled()
+    assert runtime.preview_panel.play_enabled
     QTest.mouseClick(play_button, Qt.MouseButton.LeftButton)
     app.processEvents()
     assert preview.coordinator.state.requested_playing
-    assert pause_button.isEnabled()
+    assert runtime.preview_panel.pause_enabled
     _dispose(window)
 
 
