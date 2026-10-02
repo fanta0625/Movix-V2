@@ -95,7 +95,7 @@ _PREVIEW_TRANSPORT_BUTTON_SIZE = 28
 _PREVIEW_TRANSPORT_GAP = 2
 _PREVIEW_PLAYHEAD_MINIMUM_WIDTH = 120
 _PREVIEW_TRANSPORT_HEIGHT = 30
-_PREVIEW_RECORD_BAR_HEIGHT = 6
+_PREVIEW_RECORD_BAR_HEIGHT = 3
 
 
 class _RecordRangeBar(QWidget):
@@ -113,6 +113,25 @@ class _RecordRangeBar(QWidget):
         self._duration = Time.zero()
         self._in_time: Time | None = None
         self._out_time: Time | None = None
+        self._grid_color: QColor | None = None
+        self._range_color: QColor | None = None
+        self._mark_color: QColor | None = None
+
+    def set_semantic_tokens(
+        self,
+        tokens: _SemanticThemeTokens | None,
+    ) -> None:
+        """Consume the one theme owner projection; never hard-code colors."""
+
+        if tokens is None:
+            self._grid_color = None
+            self._range_color = None
+            self._mark_color = None
+        else:
+            self._grid_color = QColor(tokens.timeline_grid)
+            self._range_color = QColor(tokens.selection)
+            self._mark_color = QColor(tokens.text_secondary)
+        self.update()
 
     def set_projection(
         self,
@@ -138,9 +157,16 @@ class _RecordRangeBar(QWidget):
         return int(self.width() * fraction)
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        grid = self._grid_color
+        if grid is None:
+            return
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#2b2b2b"))
-        if self._in_time is not None and self._out_time is not None:
+        painter.fillRect(self.rect(), grid)
+        if (
+            self._in_time is not None
+            and self._out_time is not None
+            and self._range_color is not None
+        ):
             left = self._x_for(self._in_time)
             right = self._x_for(self._out_time)
             painter.fillRect(
@@ -148,17 +174,18 @@ class _RecordRangeBar(QWidget):
                 0,
                 max(1, right - left),
                 self.height(),
-                QColor("#3a6ea5"),
+                self._range_color,
             )
-        for mark in (self._in_time, self._out_time):
-            if mark is not None:
-                painter.fillRect(
-                    self._x_for(mark),
-                    0,
-                    2,
-                    self.height(),
-                    QColor("#e0e0e0"),
-                )
+        if self._mark_color is not None:
+            for mark in (self._in_time, self._out_time):
+                if mark is not None:
+                    painter.fillRect(
+                        self._x_for(mark),
+                        0,
+                        2,
+                        self.height(),
+                        self._mark_color,
+                    )
         painter.end()
 
 
@@ -353,21 +380,13 @@ class ReferencePreviewPanel(QWidget):
         controls = QHBoxLayout(self._transport)
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(_PREVIEW_TRANSPORT_GAP)
+        controls.addWidget(self._prev_frame_button)
+        controls.addWidget(self._next_frame_button)
         controls.addWidget(self._play_button)
         controls.addWidget(self._pause_button)
         controls.addWidget(self._retry_slot)
         controls.addWidget(self._playhead_slider, 1)
         controls.addWidget(self._playhead_label)
-
-        self._frame_controls = QWidget(self)
-        self._frame_controls.setObjectName("movix-preview-frame-controls")
-        self._frame_controls.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT)
-        step_layout = QHBoxLayout(self._frame_controls)
-        step_layout.setContentsMargins(0, 0, 0, 0)
-        step_layout.setSpacing(_PREVIEW_TRANSPORT_GAP)
-        step_layout.addWidget(self._prev_frame_button)
-        step_layout.addWidget(self._next_frame_button)
-        step_layout.addStretch(1)
 
         self._record_in_button = QPushButton(self.tr("Record In"), self)
         self._record_in_button.setObjectName("movix-preview-mark-in")
@@ -418,11 +437,10 @@ class ReferencePreviewPanel(QWidget):
         record_layout.addWidget(self._record_range_label, 1)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(6)
         layout.addWidget(self._preview_stage, 1)
         layout.addWidget(self._diagnostics_label, 0)
-        layout.addWidget(self._frame_controls, 0)
         layout.addWidget(self._transport, 0)
         layout.addWidget(self._record_bar_row, 0)
         layout.addWidget(self._record_controls, 0)
@@ -786,6 +804,7 @@ class ReferencePreviewPanel(QWidget):
         # application owner. This marker only records reversible sink delivery;
         # it never chooses or owns a Light/Dark mode.
         self._semantic_theme_tokens = tokens
+        self._record_bar.set_semantic_tokens(tokens)
         self._preview_label.update()
         self.update()
 
@@ -793,6 +812,7 @@ class ReferencePreviewPanel(QWidget):
         if snapshot is not None and not isinstance(snapshot, _SemanticThemeTokens):
             raise TypeError("preview theme snapshot is invalid")
         self._semantic_theme_tokens = snapshot
+        self._record_bar.set_semantic_tokens(snapshot)
         self._preview_label.update()
         self.update()
 

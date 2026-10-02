@@ -367,7 +367,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QSplitter#movix-workspace-root-splitter,\n"
         "QSplitter#movix-workspace-upper-splitter"
     )
-    assert "background: {{surface}};" in block(
+    assert "background: {{window}};" in block(
         "QWidget#movix-program-panel"
     )
     assert "border: none;" in block(
@@ -398,13 +398,20 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
 
     title = block(
         "QLabel#movix-media-reserved-title,\n"
-        "QLabel#movix-program-monitor-title,\n"
         "QLabel#movix-secondary-tool-title,\n"
         "QLabel#movix-timeline-title"
     )
     assert "background: {{panel}};" in title
     assert "border-bottom: 1px solid {{divider}};" in title
     assert "color: {{text_secondary}};" in title
+
+    monitor_title = block(
+        "QLabel#movix-source-monitor-title,\n"
+        "QLabel#movix-program-monitor-title"
+    )
+    assert "background: {{window}};" in monitor_title
+    assert "border: none;" in monitor_title
+    assert "color: {{text_secondary}};" in monitor_title
 
     assert "QWidget#movix-timeline-panel" in qss
     graphics_view_selector = "Q" + "GraphicsView"
@@ -807,11 +814,11 @@ def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hie
     assert contains_color(host, owner.tokens.window)
     assert contains_color(media_panel, owner.tokens.panel)
     assert contains_color(media_body, owner.tokens.panel)
-    assert contains_color(program_panel, owner.tokens.surface)
-    assert contains_color(canvas, owner.tokens.thumbnail_placeholder)
+    assert contains_color(program_panel, owner.tokens.window)
+    assert contains_color(canvas, owner.tokens.window)
     assert contains_color(dock, owner.tokens.panel)
     assert contains_color(ai_shell, owner.tokens.panel)
-    assert contains_color(program_title, owner.tokens.divider)
+    assert contains_color(program_title, owner.tokens.window)
     assert contains_color(dock_title, owner.tokens.divider)
     host.close()
 

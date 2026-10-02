@@ -182,10 +182,10 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
         margins.bottom(),
     )
     assert actual_margins == (
-        8,
-        8,
-        8,
-        8,
+        6,
+        6,
+        6,
+        6,
     )
     assert panel._preview_label.minimumHeight() == 128
     assert panel._playhead_label.minimumHeight() == 28
@@ -209,8 +209,7 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
         for y in range(image.height())
         for x in range(image.width())
     }
-    assert QColor(owner.tokens.thumbnail_placeholder).name().upper() in colors
-    assert QColor(owner.tokens.border).name().upper() in colors
+    assert QColor(owner.tokens.window).name().upper() in colors
     assert panel._preview_stage.objectName() == "movix-preview-stage"
     assert panel._preview_status_label.objectName() == (
         "movix-preview-stage-status"
@@ -357,7 +356,7 @@ def test_reference_panel_projects_av_states_and_retry_visibility() -> None:
     panel.close()
 
 
-@pytest.mark.parametrize("width", (480, 640))
+@pytest.mark.parametrize("width", (560, 640))
 def test_reference_panel_transport_geometry_is_stable_across_states(
     width: int,
 ) -> None:

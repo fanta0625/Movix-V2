@@ -161,6 +161,8 @@ class _WorkspaceLayout(QObject):
         self._monitor_segmented_control: QWidget | None = None
         self._source_segment_btn: QToolButton | None = None
         self._program_segment_btn: QToolButton | None = None
+        self.source_title: QLabel | None = None
+        self.program_title: QLabel | None = None
         self._active_monitor_segment = "program"
         self._monitors_side_by_side = False
         self._timeline = timeline
@@ -1512,10 +1514,16 @@ class _WorkspaceLayout(QObject):
                 self._source_container.show()
             if self._program_container is not None:
                 self._program_container.show()
+            self._set_monitor_titles_visible(True)
             return
         if self._monitor_segmented_control is not None:
             self._monitor_segmented_control.show()
         self._update_narrow_monitor_visibility()
+
+    def _set_monitor_titles_visible(self, visible: bool) -> None:
+        for title in (self.source_title, self.program_title):
+            if title is not None:
+                title.setVisible(visible)
 
     def _on_upper_splitter_moved(self, _position: int, _index: int) -> None:
         """Re-project the monitor composition after any pane resize."""
@@ -1528,6 +1536,7 @@ class _WorkspaceLayout(QObject):
         if self._source_panel is None:
             return
         is_source = self._active_monitor_segment == "source"
+        self._set_monitor_titles_visible(False)
         if self._source_container is not None:
             self._source_container.setVisible(is_source)
         if self._program_container is not None:

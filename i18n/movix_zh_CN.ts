@@ -1228,9 +1228,17 @@ No visible video; canonical silence</source>
         <translation>折叠 Movix AI 保留面板</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="434"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="481"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="518"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="536"/>
         <source>Program Monitor</source>
         <translation>节目监视器</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="467"/>
+        <location filename="../src/movix/ui/qt/_workspace_layout.py" line="503"/>
+        <source>Source Monitor</source>
+        <translation>源监视器</translation>
     </message>
     <message>
         <location filename="../src/movix/ui/qt/_workspace_layout.py" line="449"/>

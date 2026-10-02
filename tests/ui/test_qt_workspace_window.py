@@ -734,7 +734,15 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert window.tab_widget.isVisible()
     assert window.statusBar().isVisible()
     assert window.tab_widget.tabText(0) == "Layout"
-    assert layout.program_title.isVisible()
+    if layout._monitors_side_by_side:
+        # The wide monitor row keeps both panel titles.
+        assert layout.program_title.isVisible()
+        assert layout.source_title.isVisible()
+    else:
+        # The segmented switch already labels the visible monitor, so the
+        # panel title row is collapsed to avoid a duplicated line.
+        assert not layout.program_title.isVisible()
+        assert not layout.source_title.isVisible()
     assert layout.media_title.isVisible()
     assert layout.media_body.isVisible()
     assert layout.timeline_title.isVisible()
@@ -951,12 +959,11 @@ def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
         }
 
     panel = QColor(owner.tokens.panel).name().upper()
-    surface = QColor(owner.tokens.surface).name().upper()
-    thumbnail = QColor(owner.tokens.thumbnail_placeholder).name().upper()
+    window_tok = QColor(owner.tokens.window).name().upper()
     divider = QColor(owner.tokens.divider).name().upper()
 
-    assert surface in colors(runtime.preview_panel)
-    assert thumbnail in colors(runtime.preview_panel._preview_label)
+    assert window_tok in colors(runtime.preview_panel)
+    assert window_tok in colors(runtime.preview_panel._preview_label)
     assert panel in colors(layout.timeline_title)
     assert divider in colors(layout.timeline_title)
     assert panel in colors(layout.media_reserved_shell)
@@ -964,7 +971,7 @@ def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
     assert divider in colors(layout.media_title)
     assert panel in colors(layout.dock_title)
     assert panel in colors(layout.ai_reserved_shell)
-    assert divider in colors(layout.program_title)
+    assert window_tok in colors(layout.program_title)
     assert divider in colors(layout.dock_title)
     assert layout.program_title.height() == 24
     assert layout.dock_title.height() == 24
