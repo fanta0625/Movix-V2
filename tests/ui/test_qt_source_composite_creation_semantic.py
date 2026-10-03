@@ -210,6 +210,7 @@ def test_two_audio_append_is_one_card_with_two_program_contributions(
 
         session = _current_session(window)
         before = session.observe()
+        cards_before = len(timeline.rendered_card_keys())
         source.click_append()
         driver.wait_for(
             lambda: (
@@ -231,8 +232,8 @@ def test_two_audio_append_is_one_card_with_two_program_contributions(
             if element.kind.value == "audio"
         ]
         assert len(set(audio_ids)) == 2
-        # Existing 3 cards plus the one appended composite card.
-        assert len(timeline.rendered_card_keys()) == 3 + 1
+        # One appended composite card added to the existing cards.
+        assert len(timeline.rendered_card_keys()) == cards_before + 1
 
         at = appended.timeline_range.start + Time.seconds("0.1")
         program = _program(window, at=at)
@@ -258,9 +259,10 @@ def test_detach_undo_redo_and_save_reopen_preserves_remaining_audio(
         _enable_audio_patch(driver, source)
         source.toggle_patch_audio_stream("audio-stream-3")
         driver.process_events()
+        cards_before = len(timeline.rendered_card_keys())
         source.click_append()
         driver.wait_for(
-            lambda: len(timeline.rendered_card_keys()) == 4,
+            lambda: len(timeline.rendered_card_keys()) == cards_before + 1,
             description="append committed",
         )
 
