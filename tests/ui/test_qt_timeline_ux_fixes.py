@@ -873,7 +873,7 @@ def test_preview_position_preserved_during_refresh_and_clamped_on_shorten(
         preview.refresh_project(
             _session(window).observe().project,
             Path(project_file.resolve()),
-            runtime.project_revision,
+            runtime.project_revision + 1,
         )
         gen_after_begin_refresh = old_coordinator._generation
         # Position during refresh pending must remain 5s!

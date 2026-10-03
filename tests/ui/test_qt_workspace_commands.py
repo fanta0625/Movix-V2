@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
+import json
 import shutil
 import time
 
@@ -1847,6 +1848,12 @@ def test_timeline_move_undo_redo_keeps_linked_ruler_horizon(
     )
     project_path = tmp_path / "linked_av_project.movix.json"
     shutil.copy2(canonical_path, project_path)
+    # The test tests horizon expansion and contraction around the third Clip
+    # (last_clip_id); strip the trailing 40s Clip added to the fixture so the
+    # horizon bounds and scrollbar steps are driven by the moved Clip.
+    doc = json.loads(project_path.read_text(encoding="utf-8"))
+    doc["timeline"]["tracks"][0]["items"] = doc["timeline"]["tracks"][0]["items"][:3]
+    project_path.write_text(json.dumps(doc), encoding="utf-8")
     opened = window.open_project(project_path)
     assert opened is not None and opened.status.value == "committed"
     window.resize(1_024, 680)
@@ -1892,7 +1899,9 @@ def test_timeline_move_undo_redo_keeps_linked_ruler_horizon(
     assert moved_later.snapshot.content_width > initial.snapshot.content_width
 
     _begin_exact_drag(window, runtime, last_clip_id)
-    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time(17, 25)))
+    # Move earlier to a legal, non-colliding gap (2s, after clip-1 which ends
+    # at 18/25s after ad51cdc lengthened it from 10/25s; 17/25s collides).
+    window._apply_intent(runtime, MoveClipIntent(last_clip_id, Time.seconds(2)))
     settle()
     moved_earlier = _assert_timeline_render_is_stable(window, runtime, actions)
     assert moved_earlier.snapshot.content_width < moved_later.snapshot.content_width
@@ -1926,6 +1935,11 @@ def test_real_move_path_updates_qml_right_edge_and_natural_ticks(
     )
     project_path = tmp_path / "linked_av_project-real-move.movix.json"
     shutil.copy2(canonical_path, project_path)
+    # Strip the trailing 40s Clip so the initial short sequence fits within the
+    # 1024 viewport without a horizontal scrollbar.
+    doc = json.loads(project_path.read_text(encoding="utf-8"))
+    doc["timeline"]["tracks"][0]["items"] = doc["timeline"]["tracks"][0]["items"][:3]
+    project_path.write_text(json.dumps(doc), encoding="utf-8")
     window = WorkspaceWindow()
     opened = window.open_project(project_path)
     assert opened is not None and opened.status.value == "committed"
