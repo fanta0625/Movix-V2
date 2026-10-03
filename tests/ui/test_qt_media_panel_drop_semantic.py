@@ -1081,13 +1081,22 @@ def test_drop_multi_stream_requires_explicit_selection(
             if projection.asset_id == "asset-main"
         )
 
-        # No explicit stream selection: the drop never guesses and places nothing.
-        target = timeline.lane_global_point(0, Time.seconds(10))
-        media.drag_asset_to(asset_id, target)
+        # No explicit stream selection: the drop never guesses and places
+        # nothing. The target time sits in a free gap between committed Clips,
+        # so the only possible cause is the unresolved multi-stream ambiguity;
+        # the ghost must refuse the drop there.
+        items_before = len(_track_items(window, "track-v1"))
+        target = timeline.lane_global_point(0, Time(3, 2))
+        media.drag_asset_over(asset_id, (target,))
+        driver.process_events()
+        ghost = timeline.placement_ghost()
+        assert ghost.get("active") is True
+        assert ghost.get("valid") is False
+        media.release_asset_drag(target)
         driver.process_events()
         for _ in range(20):
             driver.process_events()
-        assert len(_track_items(window, "track-v1")) == 3
+        assert len(_track_items(window, "track-v1")) == items_before
         assert _session(window).observe().editing.history.entry_count == 0
 
         # Enable both patches: the audio component is not the loaded Source

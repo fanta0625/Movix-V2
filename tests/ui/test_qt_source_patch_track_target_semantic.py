@@ -565,13 +565,16 @@ def test_stream_switching_and_range_linkage_with_real_controls(
     qapp: QApplication, tmp_path: Path
 ) -> None:
     # Prepare project with distinct stream ranges:
-    # - video-stream-0: [0s, 10s]
+    # - video streams: [0s, 10s]
     # - audio-stream-1: [0s, 4s] (shorter than video)
     # - audio-stream-3: [15s, 18s] (disjoint from video 0-10s)
+    # The composite model confirms ``video-stream-2``, so both video streams
+    # carry the declared range and the expectation no longer depends on which
+    # one is confirmed.
     raw = (_FIXTURES / "linked_av_project.movix.json").read_text(encoding="utf-8")
     doc = json.loads(raw)
     for stream in doc["assets"][0]["streams"]:
-        if stream["id"] == "video-stream-0":
+        if stream["id"] in ("video-stream-0", "video-stream-2"):
             stream["duration"] = {"value": 10, "timescale": 1}
             stream["presentation_offset"] = {"value": 0, "timescale": 1}
         elif stream["id"] == "audio-stream-1":
