@@ -1478,6 +1478,13 @@ class _WorkspacePreviewRuntime(QObject):
         self._edit_rate = edit_rate
         self._duration = duration
         self._record_range_session.set_edit_rate(edit_rate)
+        if (
+            self._project is not None
+            and hasattr(self._project.sequence.program_settings, "canvas")
+        ):
+            self._panel.configure_canvas(
+                self._project.sequence.program_settings.canvas
+            )
         self._panel.configure_timeline(
             edit_rate=edit_rate,
             duration=duration,

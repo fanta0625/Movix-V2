@@ -7,12 +7,20 @@ try:
         QCoreApplication,
         QEvent,
         QObject,
+        QRect,
         QSize,
         QT_TRANSLATE_NOOP,
         Qt,
         Signal,
     )
-    from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QResizeEvent
+    from PySide6.QtGui import (
+        QColor,
+        QFont,
+        QPainter,
+        QPalette,
+        QPixmap,
+        QResizeEvent,
+    )
     from PySide6.QtWidgets import (
         QFrame,
         QGridLayout,
@@ -33,7 +41,7 @@ except ModuleNotFoundError as error:
 
 from shiboken6 import isValid
 
-from movix.core import FrameRate, Time
+from movix.core import FrameRate, ProgramCanvas, Time
 from movix.app import (
     AVPreviewState,
     AudioDeviceRunState,
@@ -96,6 +104,93 @@ _PREVIEW_TRANSPORT_GAP = 2
 _PREVIEW_PLAYHEAD_MINIMUM_WIDTH = 120
 _PREVIEW_TRANSPORT_HEIGHT = 30
 _PREVIEW_RECORD_BAR_HEIGHT = 3
+
+
+class _PreviewCanvasLabel(QLabel):
+    """Aspect-ratio-constrained canvas box rendering a pure black (#000000) frame."""
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self._aspect_ratio: Fraction = Fraction(16, 9)
+        self._current_pixmap: QPixmap | None = None
+        self._is_gap: bool = False
+
+    def aspect_ratio(self) -> Fraction:
+        return self._aspect_ratio
+
+    def set_aspect_ratio(self, ratio: Fraction) -> None:
+        if ratio > 0 and ratio != self._aspect_ratio:
+            self._aspect_ratio = ratio
+            self.update()
+
+    def set_gap(self, is_gap: bool) -> None:
+        if self._is_gap != is_gap:
+            self._is_gap = is_gap
+            self.update()
+
+    def set_canvas_pixmap(self, pixmap: QPixmap | None) -> None:
+        self._current_pixmap = pixmap
+        super().setPixmap(pixmap if pixmap is not None else QPixmap())
+        self.update()
+
+    def clear(self) -> None:
+        self._current_pixmap = None
+        super().clear()
+        self.update()
+
+    def canvas_rect(self) -> QRect:
+        return self._compute_canvas_rect()
+
+    def _compute_canvas_rect(self) -> QRect:
+        rect = self.contentsRect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return QRect()
+        ratio = float(self._aspect_ratio)
+        avail_w = rect.width()
+        avail_h = rect.height()
+        fit_w = avail_w
+        fit_h = round(fit_w / ratio)
+        if fit_h > avail_h:
+            fit_h = avail_h
+            fit_w = round(fit_h * ratio)
+        fit_w = max(1, fit_w)
+        fit_h = max(1, fit_h)
+        x = rect.x() + (rect.width() - fit_w) // 2
+        y = rect.y() + (rect.height() - fit_h) // 2
+        return QRect(x, y, fit_w, fit_h)
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        canvas_box = self._compute_canvas_rect()
+        if canvas_box.isEmpty():
+            painter.end()
+            return
+
+        # 1. Fill the exact aspect-ratio fitted frame with pure black (#000000)
+        painter.fillRect(canvas_box, QColor(0, 0, 0))
+
+        # 2. Draw border around the pure black box
+        painter.setPen(QColor(18, 18, 18))
+        painter.drawRect(canvas_box.adjusted(0, 0, -1, -1))
+
+        # 3. If there is a video pixmap, draw it inside the black canvas box
+        if self._current_pixmap is not None and not self._current_pixmap.isNull():
+            painter.drawPixmap(canvas_box, self._current_pixmap)
+        elif not self._is_gap:
+            # 4. If not gap, render the placeholder/error text centered inside the black box
+            text = self.text()
+            if text:
+                painter.setPen(self.palette().color(QPalette.ColorRole.Text))
+                painter.setFont(self.font())
+                painter.drawText(
+                    canvas_box,
+                    Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                    text,
+                )
+        painter.end()
 
 
 class _RecordRangeBar(QWidget):
@@ -235,7 +330,7 @@ class ReferencePreviewPanel(QWidget):
             QSizePolicy.Policy.Expanding,
         )
 
-        self._preview_label = QLabel(
+        self._preview_label = _PreviewCanvasLabel(
             self.tr("Preview not initialized"),
             self._preview_stage,
         )
@@ -607,6 +702,9 @@ class ReferencePreviewPanel(QWidget):
         self._state = state
         self._av_state = None
         self._qt_av_frame = None
+        if state.request is not None and state.request.canvas is not None:
+            self.configure_canvas(state.request.canvas)
+        self._preview_label.set_gap(state.status is PreviewStatus.GAP)
         if not self._qt_frame_matches_state(state):
             self._clear_preview_image()
             self._set_preview_text(
@@ -652,6 +750,12 @@ class ReferencePreviewPanel(QWidget):
         self._av_state = state
         self._state = None
         self._qt_frame = None
+        if (
+            state.video_request is not None
+            and state.video_request.canvas is not None
+        ):
+            self.configure_canvas(state.video_request.canvas)
+        self._preview_label.set_gap(state.visual_status is VisualStatus.GAP)
         if not self._qt_av_frame_matches_state(state) and not keep_stable_frame:
             self._clear_preview_image()
             self._set_preview_text(
@@ -718,6 +822,25 @@ class ReferencePreviewPanel(QWidget):
         self._reset_preview_pixmap_cache()
         self._render_preview_image()
         return True
+
+    def configure_canvas(self, canvas: ProgramCanvas | None) -> None:
+        """Update the target canvas aspect ratio from sequence settings."""
+        if (
+            canvas is not None
+            and canvas.width_pixels > 0
+            and canvas.height_pixels > 0
+        ):
+            par = (
+                getattr(canvas, "pixel_aspect_ratio", Fraction(1, 1))
+                or Fraction(1, 1)
+            )
+            display_w = canvas.width_pixels * par.numerator
+            display_h = canvas.height_pixels * par.denominator
+            self._preview_label.set_aspect_ratio(
+                Fraction(display_w, display_h)
+            )
+        else:
+            self._preview_label.set_aspect_ratio(Fraction(16, 9))
 
     def clear_preview_image(self) -> None:
         self._clear_preview_image()
@@ -972,7 +1095,12 @@ class ReferencePreviewPanel(QWidget):
         source_pixmap = self._preview_source_pixmap
         if source_pixmap is None:
             return
-        target_size = self._preview_label.contentsRect().size()
+        target_rect = self._preview_label.canvas_rect()
+        target_size = (
+            target_rect.size()
+            if not target_rect.isEmpty()
+            else self._preview_label.contentsRect().size()
+        )
         device_pixel_ratio = self._preview_label.devicePixelRatioF()
         scaled_key = (
             target_size.width(),
@@ -993,7 +1121,7 @@ class ReferencePreviewPanel(QWidget):
             self._preview_scaled_pixmap = pixmap
             self._preview_scaled_key = scaled_key
         self._preview_label.setText("")
-        self._preview_label.setPixmap(self._preview_scaled_pixmap)
+        self._preview_label.set_canvas_pixmap(self._preview_scaled_pixmap)
 
 
 _PLAYBACK_ERROR_LABELS = {

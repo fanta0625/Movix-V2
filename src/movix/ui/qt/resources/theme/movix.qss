@@ -12,13 +12,14 @@ QLabel {
 }
 
 QSplitter#movix-workspace-root-splitter,
-QSplitter#movix-workspace-upper-splitter {
-    background: {{window}};
+QSplitter#movix-workspace-upper-splitter,
+QSplitter#movix-workspace-column-splitter {
+    background: {{panel}};
     border: none;
 }
 
 QWidget#movix-program-panel {
-    background: {{window}};
+    background: {{panel}};
     border: none;
 }
 
@@ -236,7 +237,7 @@ QLabel#movix-media-asset-card-status-icon[mediaStatus="unsupported"] {
 }
 
 QWidget#movix-program-monitor {
-    background: {{window}};
+    background: {{panel}};
     border: none;
     padding: 0;
 }
@@ -368,13 +369,13 @@ QWidget#movix-source-monitor,
 QWidget#movix-source-container,
 QWidget#movix-program-container,
 QWidget#movix-monitors-holder {
-    background: {{window}};
+    background: {{panel}};
     border: none;
 }
 
 QLabel#movix-source-monitor-title,
 QLabel#movix-program-monitor-title {
-    background: {{window}};
+    background: {{panel}};
     border: none;
     color: {{text_secondary}};
     font-size: 11px;
@@ -536,26 +537,30 @@ QSplitterHandle#movix-workspace-root-handle,
 QSplitterHandle#movix-workspace-media-handle,
 QSplitterHandle#movix-workspace-upper-handle,
 QSplitterHandle#movix-workspace-ai-handle {
-    background: transparent;
+    background: {{window}};
     border: none;
     border-radius: 0;
 }
 
 QSplitterHandle#movix-workspace-root-handle:horizontal {
+    background: {{window}};
     border-top: 1px solid {{divider}};
+    border-bottom: 1px solid {{divider}};
 }
 
 QSplitterHandle#movix-workspace-media-handle:vertical,
 QSplitterHandle#movix-workspace-upper-handle:vertical,
 QSplitterHandle#movix-workspace-ai-handle:vertical {
+    background: {{window}};
     border-left: 1px solid {{divider}};
+    border-right: 1px solid {{divider}};
 }
 
 QSplitterHandle#movix-workspace-root-handle[movixWorkspaceHover="true"],
 QSplitterHandle#movix-workspace-media-handle[movixWorkspaceHover="true"],
 QSplitterHandle#movix-workspace-upper-handle[movixWorkspaceHover="true"],
 QSplitterHandle#movix-workspace-ai-handle[movixWorkspaceHover="true"] {
-    background: transparent;
+    background: {{window}};
     border-color: {{accent_hover}};
 }
 
@@ -567,7 +572,7 @@ QSplitterHandle#movix-workspace-root-handle[movixWorkspaceDragging="true"],
 QSplitterHandle#movix-workspace-media-handle[movixWorkspaceDragging="true"],
 QSplitterHandle#movix-workspace-upper-handle[movixWorkspaceDragging="true"],
 QSplitterHandle#movix-workspace-ai-handle[movixWorkspaceDragging="true"] {
-    background: transparent;
+    background: {{window}};
     border-color: {{accent}};
 }
 
@@ -670,14 +675,33 @@ QToolButton#movix-window-close-button:pressed {
     background: {{pressed_overlay}};
 }
 
+QWidget#movix-window-title-box {
+    background: {{window}};
+    border: 1px solid {{divider}};
+    border-radius: 4px;
+}
+
 QLabel#movix-window-save-status {
+    background: transparent;
     color: {{text_secondary}};
     font-size: 11px;
-    padding: 0 2px;
+    padding: 0 4px;
 }
 
 QLabel#movix-window-save-status[movixDirty="true"] {
     color: {{warning}};
+}
+
+QLabel#movix-window-project-title {
+    background: transparent;
+    color: {{text_primary}};
+    font-weight: 600;
+    padding: 0 6px 0 2px;
+}
+
+QWidget#movix-window-drag-surface {
+    background: transparent;
+    border: none;
 }
 
 QToolButton#movix-window-export-button {
@@ -1420,19 +1444,19 @@ QSlider::handle:horizontal {
 }
 
 QFrame#movix-preview-stage {
-    background: {{window}};
+    background: {{panel}};
     border: none;
     border-radius: 4px;
 }
 
 QLabel#_movix_reference_preview_placeholder {
-    background: {{window}};
+    background: {{panel}};
     border: none;
-    border-radius: 4px;
+    border-radius: 0;
     color: {{text_secondary}};
     font-size: 14px;
     font-weight: 500;
-    padding: 12px;
+    padding: 0;
 }
 
 QLabel#movix-preview-stage-status {
@@ -1444,12 +1468,12 @@ QLabel#movix-preview-stage-status {
     padding: 8px;
 }
 
-QLabel#movix-preview-stage-status[movixPreviewState="frame"] {
-    color: {{success}};
+QLabel#movix-preview-stage-status[movixPreviewState="frame"],
+QLabel#movix-preview-stage-status[movixPreviewState="gap"] {
+    color: transparent;
 }
 
-QLabel#movix-preview-stage-status[movixPreviewState="loading"],
-QLabel#movix-preview-stage-status[movixPreviewState="gap"] {
+QLabel#movix-preview-stage-status[movixPreviewState="loading"] {
     color: {{warning}};
 }
 
@@ -1474,7 +1498,10 @@ QLabel#movix-preview-diagnostics {
     padding: 0 6px;
 }
 
-QWidget#movix-preview-transport {
+QWidget#movix-preview-transport,
+QWidget#movix-preview-record-controls,
+QWidget#movix-preview-record-bar-row,
+QWidget#movix-preview-retry-slot {
     background: transparent;
     border: none;
 }

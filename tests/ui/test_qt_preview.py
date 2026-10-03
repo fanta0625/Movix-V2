@@ -208,7 +208,10 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
         for y in range(image.height())
         for x in range(image.width())
     }
-    assert QColor(owner.tokens.window).name().upper() in colors
+    # The canvas box renders a pure black frame (#000000) inside the panel
+    # grey background (#232323).
+    assert "#000000" in colors
+    assert QColor(owner.tokens.panel).name().upper() in colors
     assert panel._preview_stage.objectName() == "movix-preview-stage"
     assert panel._preview_status_label.objectName() == (
         "movix-preview-stage-status"

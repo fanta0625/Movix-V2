@@ -363,11 +363,13 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
 
     assert "QSplitter#movix-workspace-root-splitter" in qss
     assert "QSplitter#movix-workspace-upper-splitter" in qss
-    assert "background: {{window}};" in block(
+    assert "QSplitter#movix-workspace-column-splitter" in qss
+    assert "background: {{panel}};" in block(
         "QSplitter#movix-workspace-root-splitter,\n"
-        "QSplitter#movix-workspace-upper-splitter"
+        "QSplitter#movix-workspace-upper-splitter,\n"
+        "QSplitter#movix-workspace-column-splitter"
     )
-    assert "background: {{window}};" in block(
+    assert "background: {{panel}};" in block(
         "QWidget#movix-program-panel"
     )
     assert "border: none;" in block(
@@ -409,7 +411,7 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QLabel#movix-source-monitor-title,\n"
         "QLabel#movix-program-monitor-title"
     )
-    assert "background: {{window}};" in monitor_title
+    assert "background: {{panel}};" in monitor_title
     assert "border: none;" in monitor_title
     assert "color: {{text_secondary}};" in monitor_title
 
@@ -567,9 +569,9 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QSplitterHandle#movix-workspace-ai-handle"
         "[movixWorkspaceHover=\"true\"]"
     )
-    assert "background: transparent;" in normal
+    assert "background: {{window}};" in normal
     assert "border: none;" in normal
-    assert "background: transparent;" in hover
+    assert "background: {{window}};" in hover
     assert "border-color: {{accent_hover}};" in hover
     assert normal != hover
 
@@ -814,11 +816,10 @@ def test_workspace_visual_bands_use_dark_window_and_lighter_semantic_surface_hie
     assert contains_color(host, owner.tokens.window)
     assert contains_color(media_panel, owner.tokens.panel)
     assert contains_color(media_body, owner.tokens.panel)
-    assert contains_color(program_panel, owner.tokens.window)
-    assert contains_color(canvas, owner.tokens.window)
+    assert contains_color(program_panel, owner.tokens.panel)
     assert contains_color(dock, owner.tokens.panel)
     assert contains_color(ai_shell, owner.tokens.panel)
-    assert contains_color(program_title, owner.tokens.window)
+    assert contains_color(program_title, owner.tokens.panel)
     assert contains_color(dock_title, owner.tokens.divider)
     host.close()
 
@@ -866,6 +867,7 @@ def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
     assert "qlineargradient" not in combined
     assert "#" not in combined
     for token in (
+        "window",
         "panel",
         "divider",
         "text_primary",
@@ -874,7 +876,7 @@ def test_ai_reserved_shell_uses_neutral_tokens_without_gradient() -> None:
         "pressed_overlay",
     ):
         assert f"{{{{{token}}}}}" in combined
-    assert "background: transparent;" in ai_handle
+    assert "background: {{window}};" in ai_handle
     assert "border: none;" in ai_handle
     assert "border-color: {{accent_hover}};" in ai_handle_hover
 
@@ -1231,7 +1233,7 @@ def test_package_resources_load_outside_repository_cwd(tmp_path) -> None:
         tokens, style_sheet = _load_theme_resources()
     finally:
         os.chdir(current)
-    assert tokens.window == "#1A1A1A"
+    assert tokens.window == "#000000"
     assert "{{" not in style_sheet
     assert "QPushButton:focus" in style_sheet
 
@@ -1244,7 +1246,7 @@ def test_owner_applies_palette_and_qss_before_any_sink_exists() -> None:
     owner = _QtSemanticThemeOwner(application=application)
     assert (
         application.palette().color(QPalette.ColorRole.Window)
-        == QColor("#1A1A1A")
+        == QColor("#000000")
     )
     assert application.palette().color(QPalette.ColorRole.Highlight) == QColor(
         owner.tokens.selection

@@ -1040,8 +1040,9 @@ def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
     window_tok = QColor(owner.tokens.window).name().upper()
     divider = QColor(owner.tokens.divider).name().upper()
 
-    assert window_tok in colors(runtime.preview_panel)
-    assert window_tok in colors(runtime.preview_panel._preview_label)
+    assert panel in colors(runtime.preview_panel)
+    assert "#000000" in colors(runtime.preview_panel._preview_label)
+    assert panel in colors(runtime.preview_panel._preview_label)
     assert panel in colors(layout.timeline_title)
     assert divider in colors(layout.timeline_title)
     assert panel in colors(layout.media_reserved_shell)
@@ -1049,7 +1050,7 @@ def test_workspace_visual_shell_renders_media_program_dock_and_ai_token_bands(
     assert divider in colors(layout.media_title)
     assert panel in colors(layout.dock_title)
     assert panel in colors(layout.ai_reserved_shell)
-    assert window_tok in colors(layout.program_title)
+    assert panel in colors(layout.program_title)
     assert divider in colors(layout.dock_title)
     assert layout.program_title.height() == 24
     assert layout.dock_title.height() == 24

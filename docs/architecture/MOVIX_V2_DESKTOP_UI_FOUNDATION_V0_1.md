@@ -322,8 +322,11 @@ editor: timeline-grid / ruler / video-clip / audio-clip /
 `2026-10-02` 配色返修（应产品要求参考剪映的中性灰暗色体系）：把黑曜石蓝调中性色
 （`window`/`surface`/`panel`/`elevated`/`border`/`divider`/`text-*`/`timeline-*`）替换为等价的
 中性灰 ramp，紫色品牌与交互色（`accent`/`accent-hover`/`accent-violet`/`focus-ring`/`brand_*`/
-`selection`/`checked-overlay`/`linked-selection`/`playhead`）保持不变。`tokens.json` 仍是唯一颜色
-真相，单一 QSS 模板与 `_QtSemanticThemeOwner` 不变量不变；本表同步为当前运行时值。
+`selection`/`checked-overlay`/`linked-selection`/`playhead`）保持不变；`timeline_background`
+与 Monitor/Timeline 面板底色统一收敛为素材面板同款灰黑色 `panel`（`#232323`），Preview 播放
+视口在灰黑舞台中央呈现自适应画幅比例（默认 16:9）的纯黑方框（`#000000`），空白段（Gap）保持
+干净纯黑方框且不展示文字占位符。`tokens.json` 仍是唯一颜色真相，单一 QSS 模板与
+`_QtSemanticThemeOwner` 不变量不变；本表同步为当前运行时值。
 
 `2026-10-01` 视觉返修（提交 `ui: refine purple rounded borderless editor controls`）：应产品要求
 恢复紫色品牌体系，`accent`/`accent-hover`/`accent-violet`/`focus-ring`/`brand_*` 回到既定

@@ -120,6 +120,14 @@ class _WindowTitleBar(QFrame):
         )
         self._save_status.setVisible(False)
 
+        self._title_box = QWidget(self)
+        self._title_box.setObjectName("movix-window-title-box")
+        box_layout = QHBoxLayout(self._title_box)
+        box_layout.setContentsMargins(8, 0, 10, 0)
+        box_layout.setSpacing(6)
+        box_layout.addWidget(self._save_status)
+        box_layout.addWidget(self._project_title)
+
         self._export_action = actions["export"]
         self._export_button = QToolButton(self)
         self._export_button.setObjectName("movix-window-export-button")
@@ -174,9 +182,7 @@ class _WindowTitleBar(QFrame):
         row.addSpacing(6)
         row.addWidget(self._product_menu_button)
         row.addSpacing(8)
-        row.addWidget(self._save_status)
-        row.addSpacing(8)
-        row.addWidget(self._project_title)
+        row.addWidget(self._title_box)
         row.addWidget(self._drag_surface, 1)
         row.addWidget(self._export_button)
         row.addSpacing(8)
