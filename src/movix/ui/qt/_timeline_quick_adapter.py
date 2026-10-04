@@ -3840,6 +3840,10 @@ class _TimelineQuickAdapter(QWidget):
             self.playhead_scrub_started.emit()
         time = self._time_for_window_x(current_x, envelope)
         if time is not None:
+            projection = self._render_owner.projection
+            if projection is None:
+                return True
+            time = min(time, projection._duration)
             self._set_scrub_playhead(time)
             self.playhead_scrub_updated.emit(time)
         return True

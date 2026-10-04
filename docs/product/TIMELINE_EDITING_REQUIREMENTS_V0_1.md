@@ -181,7 +181,7 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 
 ## 6. Playhead、标尺与导航
 
-- `TE-REQ-035`：标尺单击把精确、规范化后的时间作为 seek intent；不命中 Clip 也合法。标尺拖动或 playhead 拖动持续产生最新导航意图和明确位置反馈；轨道区域内的可见播放头线也可用鼠标定位和拖动，线两侧各 5 个逻辑像素为命中范围，悬停显示水平拖动光标，复用同一导航 owner，不改变 Clip selection、工程或 history。
+- `TE-REQ-035`：标尺单击把精确、规范化后的时间作为 seek intent；不命中 Clip 也合法。标尺拖动或 playhead 拖动持续产生最新导航意图和明确位置反馈；轨道区域内的可见播放头线也可用鼠标定位和拖动，线两侧各 5 个逻辑像素为命中范围，悬停显示水平拖动光标，复用同一导航 owner，不改变 Clip selection、工程或 history。标尺及轨道内播放头连续拖动限制在 `[0, Timeline.duration]`：上限为所有轨道最后 Clip 的尾端，不包含尾部空白或 Marker，空 Timeline 为 0；越界时导航意图与临时指针反馈均停在边界，反向拖动可立即返回范围内。离散 seek 的既有尾部导航语义保持不变。
 - `TE-REQ-036`：Timeline 导航只表达“用户想查看当前 Sequence 的某个节目时间”，不得指定 decoder、物理帧、线程或缓存对象。
 - `TE-REQ-037`：快速连续导航以最新仍有效意图为准。迟到 frame、gap、error 或 finished 只有同时匹配发起标签、Sequence、Project/Preview generation 与最新 seek intent 才可显示。
 - `TE-REQ-038`：切换或关闭标签后，旧 Timeline seek 结果不能投影到新标签或复活旧标签；切回原标签时使用其最近稳定 playhead 与当前 fresh 请求。

@@ -200,6 +200,55 @@ def test_playhead_body_drag_navigates_without_editing_clips(
         _dispose(window, qt_application)
 
 
+@pytest.mark.parametrize("surface", ["ruler", "track"])
+def test_playhead_drag_stops_at_content_end_and_can_return(
+    qt_application: object,
+    tmp_path: Path,
+    surface: str,
+) -> None:
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        timeline.use_horizontal_scale_1x()
+        start = Time.seconds(Fraction(1, 5))
+        timeline.click_ruler(start)
+        driver.wait_for(
+            lambda: timeline.playhead() == start,
+            description="Initial playhead position",
+        )
+        before = _project_fingerprint(session)
+        selection = tuple(timeline.selected_clip_ids())
+        end = session.observe().project.timeline.duration
+        if surface == "track":
+            timeline.press_playhead_in_track()
+            move = timeline.move_playhead_in_track_to
+        else:
+            timeline.press_ruler(start)
+            move = timeline.move_ruler_pointer_to
+        move(end + Time.seconds(2))
+        driver.wait_for(
+            lambda: timeline.playhead() == end,
+            description="Playhead clamped at last clip tail",
+        )
+        expected_x = end.to_fraction() * timeline.pixels_per_second()
+        assert timeline.scrub_playhead_scene_x() == expected_x
+        move(end + Time.seconds(4))
+        assert timeline.playhead() == end
+        assert timeline.scrub_playhead_scene_x() == expected_x
+        move(end - Time.seconds(Fraction(1, 5)))
+        assert timeline.scrub_playhead_scene_x() < expected_x
+        move(end + Time.seconds(2))
+        timeline.release_ruler_pointer()
+        preview = driver.preview()
+        driver.wait_for(
+            lambda: timeline.playhead() == end and preview.position() == end,
+            description="Released playhead and Program at content end",
+        )
+        assert tuple(timeline.selected_clip_ids()) == selection
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
 def test_manual_zoom_disarms_follow_but_ruler_click_rearms(
     qt_application: object,
     tmp_path: Path,
