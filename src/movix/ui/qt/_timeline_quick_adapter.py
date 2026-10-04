@@ -20,7 +20,7 @@ try:
         Signal,
         Slot as _Slot,
     )
-    from PySide6.QtGui import QCloseEvent, QImage
+    from PySide6.QtGui import QCloseEvent, QColor, QImage
     from PySide6.QtQml import QQmlComponent
     from PySide6.QtQuick import QQuickImageProvider, QQuickView
     from PySide6.QtWidgets import (
@@ -92,6 +92,7 @@ from ._timeline_card_models import (
     _TimelineFilmstripSamplesModel,
     _TimelineWaveformSamplesModel,
 )
+from ._workspace_icons import _WorkspaceIcon, workspace_icon_pixmap
 
 _QML_PATH: Final[Path] = (
     Path(__file__).resolve().parent
@@ -101,6 +102,7 @@ _QML_PATH: Final[Path] = (
 )
 _FRAME_WATCHDOG_MILLISECONDS: Final[int] = 1000
 _FILMSTRIP_IMAGE_PROVIDER_NAME: Final[str] = "movix-timeline-filmstrip"
+_TIMELINE_ICON_IMAGE_PROVIDER_NAME: Final[str] = "movix-timeline-icon"
 _RENDERER_STATES: Final[frozenset[str]] = frozenset(
     {
         "loading",
@@ -566,6 +568,55 @@ class _TimelineFilmstripImageProvider(QQuickImageProvider):
         if size is not None:
             size.setWidth(image.width())
             size.setHeight(image.height())
+        return image
+
+
+_TIMELINE_ICON_KINDS: Final[dict[str, _WorkspaceIcon]] = {
+    "mute": _WorkspaceIcon.MUTE,
+    "solo": _WorkspaceIcon.SOLO,
+    "magnet": _WorkspaceIcon.MAGNET,
+    "sync_lock": _WorkspaceIcon.SYNC_LOCK,
+    "lock": _WorkspaceIcon.LOCK,
+    "unlock": _WorkspaceIcon.UNLOCK,
+    "track_menu": _WorkspaceIcon.TRACK_MENU,
+}
+
+
+class _TimelineIconImageProvider(QQuickImageProvider):
+    """Rasterize the shared linear workspace glyphs for the QML track header.
+
+    QML owns no icon geometry: it only asks this provider for one private
+    workspace glyph in an explicit theme colour. The single drawing owner stays
+    ``_workspace_icons``; this provider only adapts it to a QML texture.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(QQuickImageProvider.ImageType.Image)
+        self._cache: dict[str, QImage] = {}
+
+    def requestImage(self, image_id, size, requested_size):
+        image = self._cache.get(image_id)
+        if image is None:
+            image = self._rasterize(image_id)
+            self._cache[image_id] = image
+        if size is not None:
+            size.setWidth(image.width())
+            size.setHeight(image.height())
+        return image
+
+    @staticmethod
+    def _rasterize(image_id: str) -> QImage:
+        token = image_id.partition("?")[0]
+        kind_token, separator, color_token = token.rpartition("_")
+        kind = _TIMELINE_ICON_KINDS.get(kind_token)
+        if separator != "_" or kind is None or not color_token:
+            return QImage()
+        color = QColor(f"#{color_token}")
+        if not color.isValid():
+            return QImage()
+        pixmap = workspace_icon_pixmap(kind, color)
+        image = pixmap.toImage()
+        image.setDevicePixelRatio(pixmap.devicePixelRatio())
         return image
 
 
@@ -7313,6 +7364,11 @@ class _TimelineQuickAdapter(QWidget):
                 provider,
             )
             self._filmstrip_provider = provider
+            icon_provider = _TimelineIconImageProvider()
+            quick_view.engine().addImageProvider(
+                _TIMELINE_ICON_IMAGE_PROVIDER_NAME,
+                icon_provider,
+            )
             quick_view.setResizeMode(
                 QQuickView.ResizeMode.SizeRootObjectToView
             )

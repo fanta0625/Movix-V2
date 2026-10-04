@@ -325,6 +325,21 @@ Item {
         return root.themeTokens[token] || root.themeTokens.text_secondary || "transparent"
     }
 
+    // The track header never draws an icon itself: it resolves one theme color
+    // and asks the Qt-side `movix-timeline-icon` provider for the shared linear
+    // workspace glyph. The single drawing owner stays `_workspace_icons`.
+    function workspaceIconSource(kind, token) {
+        var color = String(root.themeColor(token))
+        if (color.charAt(0) !== "#" || color.length < 7) {
+            return ""
+        }
+        color = color.substring(1)
+        if (color.length === 8) {
+            color = color.substring(0, 6)
+        }
+        return "image://movix-timeline-icon/" + kind + "_" + color
+    }
+
     function localizedProjectionLabel(value) {
         if (typeof value !== "string" || value.length === 0) {
             return value
@@ -1716,36 +1731,32 @@ Item {
                                 verticalAlignment: Text.AlignVCenter
                             }
 
-                            Text {
+                            Image {
                                 objectName: "timelineTrackMuteIndicator-"
                                     + modelData.visualKey
                                 visible: modelData.muted === true
                                 x: 8
-                                y: 25
-                                width: 12
-                                height: 11
-                                text: qsTr("M")
-                                color: root.themeColor("error")
-                                font.pixelSize: 11
-                                font.bold: true
-                                verticalAlignment: Text.AlignVCenter
+                                y: 24
+                                width: 13
+                                height: 13
+                                source: root.workspaceIconSource("mute", "error")
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
                                 Accessible.name: qsTr("Audio track muted")
                                 Accessible.role: Accessible.StaticText
                             }
 
-                            Text {
+                            Image {
                                 objectName: "timelineTrackSoloIndicator-"
                                     + modelData.visualKey
                                 visible: modelData.soloed === true
-                                x: 22
-                                y: 25
-                                width: 12
-                                height: 11
-                                text: qsTr("S")
-                                color: root.themeColor("success")
-                                font.pixelSize: 11
-                                font.bold: true
-                                verticalAlignment: Text.AlignVCenter
+                                x: 24
+                                y: 24
+                                width: 13
+                                height: 13
+                                source: root.workspaceIconSource("solo", "success")
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
                                 Accessible.name: qsTr("Audio track soloed")
                                 Accessible.role: Accessible.StaticText
                             }
@@ -1821,17 +1832,20 @@ Item {
                                 Accessible.role: Accessible.Button
                                 Accessible.checked: magneticActive
 
-                                Text {
-                                    anchors.fill: parent
-                                    text: "\uD83E\uDDF2"
-                                    color: trackMagneticButton.magneticActive
-                                        ? root.themeColor("accent_violet")
-                                        : root.themeColor("text_secondary")
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 15
+                                    height: 15
+                                    source: root.workspaceIconSource(
+                                        "magnet",
+                                        trackMagneticButton.magneticActive
+                                            ? "accent_violet"
+                                            : "text_secondary"
+                                    )
                                     opacity: trackMagneticButton.magneticActive
                                         ? 1 : 0.6
-                                    font.pixelSize: 12
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
                                 }
 
                                 MouseArea {
@@ -1880,17 +1894,20 @@ Item {
                                 Accessible.role: Accessible.Button
                                 Accessible.checked: trackHeader.modelData.syncLocked === true
 
-                                Text {
-                                    anchors.fill: parent
-                                    text: "\u21BB"
-                                    color: trackHeader.modelData.syncLocked
-                                        ? root.themeColor("success")
-                                        : root.themeColor("text_secondary")
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 15
+                                    height: 15
+                                    source: root.workspaceIconSource(
+                                        "sync_lock",
+                                        trackHeader.modelData.syncLocked
+                                            ? "success"
+                                            : "text_secondary"
+                                    )
                                     opacity: trackHeader.modelData.syncLocked
                                         ? 1 : 0.6
-                                    font.pixelSize: 14
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
                                 }
 
                                 MouseArea {
@@ -1936,19 +1953,22 @@ Item {
                                 Accessible.role: Accessible.Button
                                 Accessible.checked: trackHeader.modelData.locked === true
 
-                                Text {
-                                    anchors.fill: parent
-                                    text: trackHeader.modelData.locked
-                                        ? "\uD83D\uDD12"
-                                        : "\uD83D\uDD13"
-                                    color: trackHeader.modelData.locked
-                                        ? root.themeColor("accent_violet")
-                                        : root.themeColor("text_secondary")
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 15
+                                    height: 15
+                                    source: root.workspaceIconSource(
+                                        trackHeader.modelData.locked
+                                            ? "lock"
+                                            : "unlock",
+                                        trackHeader.modelData.locked
+                                            ? "accent_violet"
+                                            : "text_secondary"
+                                    )
                                     opacity: trackHeader.modelData.locked
                                         ? 1 : 0.6
-                                    font.pixelSize: 12
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
                                 }
 
                                 MouseArea {
@@ -1986,13 +2006,16 @@ Item {
                                         : "transparent"
                                 }
 
-                                Text {
-                                    anchors.fill: parent
-                                    text: "\u22ee"
-                                    color: root.themeColor("text_primary")
-                                    font.pixelSize: 18
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 15
+                                    height: 15
+                                    source: root.workspaceIconSource(
+                                        "track_menu",
+                                        "text_primary"
+                                    )
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
                                 }
 
                                 MouseArea {

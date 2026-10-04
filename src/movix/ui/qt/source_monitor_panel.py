@@ -17,6 +17,7 @@ try:
         QEvent,
         QObject,
         QSignalBlocker,
+        QSize,
         QT_TRANSLATE_NOOP,
         Qt,
         Signal,
@@ -49,6 +50,7 @@ from movix.core import Time
 
 from ._source_audio_selection import SourceAudioSelectionControl
 from ._source_control_strip import _SourceControlStrip
+from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .source_monitor_adapter import (
     BLOCKED_MEDIA_STATUSES,
     SourceMediaStatus,
@@ -262,19 +264,25 @@ class SourceMonitorPanel(QWidget):
         )
 
         # Range mark buttons
-        self._mark_in_button = QPushButton("[", self)
+        self._mark_in_button = QPushButton(self)
         self._mark_in_button.setObjectName("movix-source-mark-in")
         self._mark_in_button.setAccessibleName(self.tr("Mark In"))
         self._mark_in_button.setToolTip(self.tr("Mark In"))
         self._mark_in_button.setFixedWidth(32)
+        self._configure_source_icon_button(
+            self._mark_in_button, _WorkspaceIcon.MARK_IN
+        )
         self._mark_in_button.clicked.connect(self.mark_in_requested)
         transport_layout.addWidget(self._mark_in_button, 0, 0)
 
-        self._mark_out_button = QPushButton("]", self)
+        self._mark_out_button = QPushButton(self)
         self._mark_out_button.setObjectName("movix-source-mark-out")
         self._mark_out_button.setAccessibleName(self.tr("Mark Out"))
         self._mark_out_button.setToolTip(self.tr("Mark Out"))
         self._mark_out_button.setFixedWidth(32)
+        self._configure_source_icon_button(
+            self._mark_out_button, _WorkspaceIcon.MARK_OUT
+        )
         self._mark_out_button.clicked.connect(self.mark_out_requested)
         transport_layout.addWidget(self._mark_out_button, 0, 1)
 
@@ -317,35 +325,47 @@ class SourceMonitorPanel(QWidget):
 
 
         # Frame step and play buttons
-        self._prev_frame_button = QPushButton("◀|", self)
+        self._prev_frame_button = QPushButton(self)
         self._prev_frame_button.setObjectName("movix-source-prev-frame")
         self._prev_frame_button.setAccessibleName(self.tr("Previous presentation frame"))
         self._prev_frame_button.setToolTip(self.tr("Previous presentation frame"))
         self._prev_frame_button.setFixedWidth(36)
+        self._configure_source_icon_button(
+            self._prev_frame_button, _WorkspaceIcon.PREV_FRAME
+        )
         self._prev_frame_button.clicked.connect(self.step_prev_requested)
         transport_layout.addWidget(self._prev_frame_button, 2, 0)
 
-        self._play_button = QPushButton("▶", self)
+        self._play_button = QPushButton(self)
         self._play_button.setObjectName("movix-source-play")
         self._play_button.setAccessibleName(self.tr("Play source media"))
         self._play_button.setToolTip(self.tr("Play source media"))
         self._play_button.setFixedWidth(36)
+        self._configure_source_icon_button(
+            self._play_button, _WorkspaceIcon.PLAY
+        )
         self._play_button.clicked.connect(self.play_requested)
         transport_layout.addWidget(self._play_button, 2, 1)
 
-        self._pause_button = QPushButton("⏸", self)
+        self._pause_button = QPushButton(self)
         self._pause_button.setObjectName("movix-source-pause")
         self._pause_button.setAccessibleName(self.tr("Pause source media"))
         self._pause_button.setToolTip(self.tr("Pause source media"))
         self._pause_button.setFixedWidth(36)
+        self._configure_source_icon_button(
+            self._pause_button, _WorkspaceIcon.PAUSE
+        )
         self._pause_button.clicked.connect(self.pause_requested)
         transport_layout.addWidget(self._pause_button, 2, 2)
 
-        self._next_frame_button = QPushButton("|▶", self)
+        self._next_frame_button = QPushButton(self)
         self._next_frame_button.setObjectName("movix-source-next-frame")
         self._next_frame_button.setAccessibleName(self.tr("Next presentation frame"))
         self._next_frame_button.setToolTip(self.tr("Next presentation frame"))
         self._next_frame_button.setFixedWidth(36)
+        self._configure_source_icon_button(
+            self._next_frame_button, _WorkspaceIcon.NEXT_FRAME
+        )
         self._next_frame_button.clicked.connect(self.step_next_requested)
         transport_layout.addWidget(self._next_frame_button, 2, 3)
 
@@ -373,12 +393,15 @@ class SourceMonitorPanel(QWidget):
         patch_layout.setSpacing(6)
         patch_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
-        self._video_patch_button = QPushButton("V", self)
+        self._video_patch_button = QPushButton(self)
         self._video_patch_button.setObjectName("movix-source-patch-video-toggle")
         self._video_patch_button.setAccessibleName(self.tr("Video source patch"))
         self._video_patch_button.setToolTip(self.tr("Video source patch"))
         self._video_patch_button.setCheckable(True)
         self._video_patch_button.setFixedWidth(32)
+        self._configure_source_icon_button(
+            self._video_patch_button, _WorkspaceIcon.MEDIA_VIDEO
+        )
         self._video_patch_button.toggled.connect(
             lambda checked: self.patch_toggled.emit("video", checked)
         )
@@ -403,12 +426,15 @@ class SourceMonitorPanel(QWidget):
         )
         patch_layout.addWidget(self._video_target_combo, 0, 2)
 
-        self._audio_patch_button = QPushButton("A", self)
+        self._audio_patch_button = QPushButton(self)
         self._audio_patch_button.setObjectName("movix-source-patch-audio-toggle")
         self._audio_patch_button.setAccessibleName(self.tr("Audio source patch"))
         self._audio_patch_button.setToolTip(self.tr("Audio source patch"))
         self._audio_patch_button.setCheckable(True)
         self._audio_patch_button.setFixedWidth(32)
+        self._configure_source_icon_button(
+            self._audio_patch_button, _WorkspaceIcon.MEDIA_AUDIO
+        )
         self._audio_patch_button.toggled.connect(
             lambda checked: self.patch_toggled.emit("audio", checked)
         )
@@ -442,6 +468,17 @@ class SourceMonitorPanel(QWidget):
         self._patch_controls.installEventFilter(self)
         self._layout_actions()
         self._layout_patch_controls()
+
+    def _configure_source_icon_button(
+        self,
+        button: QPushButton,
+        icon_kind: _WorkspaceIcon,
+    ) -> None:
+        """Project one shared linear workspace glyph onto a button."""
+
+        button.setText("")
+        button.setIcon(workspace_icon(icon_kind, self.palette(), icon_size=18))
+        button.setIconSize(QSize(18, 18))
 
     @staticmethod
     def _control_minimum_width(widget: QWidget) -> int:

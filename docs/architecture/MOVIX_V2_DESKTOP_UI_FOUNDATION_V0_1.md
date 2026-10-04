@@ -406,7 +406,9 @@ accent 描边），未改成面板灰。
 分隔线与选中背景表达；内部可编辑区域、弹窗/菜单、时间线 Clip 选中与拖拽、Preview 画布、状态提示
 和键盘 focus 仍保留必要边界。圆角保持紧凑（内部控件 3–4px，Welcome 主行动 6px），不物化胶囊或
 浮动卡片。Workspace 工具图标由唯一的私有 `_workspace_icons.py` 线性绘制，统一 18px 尺寸、
-笔画重量与 2..16 光学中轴，Timeline/Media Panel/Preview 共用同一视觉语言。
+笔画重量与 2..16 光学中轴，Timeline 工具栏、Timeline 轨道头、Media Panel、Source Monitor、
+Program Monitor 与左侧 rail 共用同一视觉语言；QML 轨道头不自行绘制图形，只按主题色向唯一的
+`movix-timeline-icon` image provider 取同一 owner 的栅格。
 
 `2026-10-01` 后续一轮（提交 `ui: refine workspace density and icon language`）：在不变更任何
 Product/owner/语义的前提下收敛三处可见密度——Inspector（`Program Settings`）采用更紧凑的表单

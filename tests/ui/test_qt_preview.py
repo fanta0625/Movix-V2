@@ -202,6 +202,12 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
     assert panel._playhead_slider.objectName() == "movix-preview-playhead"
     assert panel._playhead_label.objectName() == "movix-preview-timecode"
 
+    for button in (panel._record_in_button, panel._record_out_button):
+        assert button.text() == ""
+        assert not button.icon().isNull()
+        assert button.size().width() == 28
+        assert button.size().height() == 28
+
     image = panel._preview_label.grab().toImage()
     colors = {
         image.pixelColor(x, y).name().upper()

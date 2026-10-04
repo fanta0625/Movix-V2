@@ -477,14 +477,30 @@ class ReferencePreviewPanel(QWidget):
         self._transport.installEventFilter(self)
         self._layout_transport()
 
-        self._record_in_button = QPushButton(self.tr("Record In"), self)
+        self._record_in_button = QPushButton(self)
         self._record_in_button.setObjectName("movix-preview-mark-in")
         self._record_in_button.setAccessibleName(self.tr("Record In"))
         self._record_in_button.setToolTip(self.tr("Set the record In point"))
-        self._record_out_button = QPushButton(self.tr("Record Out"), self)
+        self._record_in_button.setIcon(
+            workspace_icon(_WorkspaceIcon.MARK_IN, self.palette(), icon_size=18)
+        )
+        self._record_in_button.setIconSize(QSize(18, 18))
+        self._record_in_button.setFixedSize(
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+        )
+        self._record_out_button = QPushButton(self)
         self._record_out_button.setObjectName("movix-preview-mark-out")
         self._record_out_button.setAccessibleName(self.tr("Record Out"))
         self._record_out_button.setToolTip(self.tr("Set the record Out point"))
+        self._record_out_button.setIcon(
+            workspace_icon(_WorkspaceIcon.MARK_OUT, self.palette(), icon_size=18)
+        )
+        self._record_out_button.setIconSize(QSize(18, 18))
+        self._record_out_button.setFixedSize(
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+            _PREVIEW_TRANSPORT_BUTTON_SIZE,
+        )
         self._clear_record_button = QPushButton(
             self.tr("Clear Record"), self
         )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from movix.app.playback import PlaybackStatus
 from movix.app.playback_fakes import FakePlaybackClock
@@ -66,6 +66,32 @@ def _audio_navigator(
         sample_rate=48_000,
     )
     return SourcePtsNavigator.from_audio_stream(stream)
+
+
+def test_source_monitor_controls_use_shared_linear_icons(
+    qapp: QApplication,
+) -> None:
+    panel = SourceMonitorPanel()
+    panel.resize(400, 300)
+    panel.show()
+
+    icon_buttons = (
+        "movix-source-mark-in",
+        "movix-source-mark-out",
+        "movix-source-prev-frame",
+        "movix-source-play",
+        "movix-source-pause",
+        "movix-source-next-frame",
+        "movix-source-patch-video-toggle",
+        "movix-source-patch-audio-toggle",
+    )
+    for object_name in icon_buttons:
+        button = panel.findChild(QPushButton, object_name)
+        assert button is not None, object_name
+        assert button.text() == "", object_name
+        assert not button.icon().isNull(), object_name
+
+    panel.close()
 
 
 def test_source_monitor_panel_empty_state(qapp: QApplication) -> None:

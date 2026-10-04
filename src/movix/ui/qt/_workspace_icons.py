@@ -1,11 +1,13 @@
 """Private linear tool icons shared by the Workspace tool buttons.
 
-This module is the single drawing owner for Movix workspace tool and action
-icons. Every glyph is a flat, linear, 18-logical-pixel mark drawn on one shared
-stroke weight and baseline so the Timeline, Media Panel and Preview toolbars
-keep the same visual language. It only projects an existing button state; it
-owns no command, media or Project state and does not replace any status or
-window-chrome icon.
+This module is the single drawing owner for Movix workspace tool, transport and
+track-control icons. Every glyph is a flat, linear, 18-logical-pixel mark drawn
+on one shared stroke weight and baseline so the Timeline toolbar, Timeline track
+headers, Media Panel, Source Monitor and Program Monitor keep the same visual
+language. The QML track header consumes these glyphs through the private
+`movix-timeline-icon` image provider instead of drawing its own. It only
+projects an existing button or track state; it owns no command, media or Project
+state and does not replace any status or window-chrome icon.
 """
 
 from __future__ import annotations
@@ -54,7 +56,16 @@ class _WorkspaceIcon(Enum):
     PAUSE = "pause"
     PREV_FRAME = "prev_frame"
     NEXT_FRAME = "next_frame"
+    MARK_IN = "mark_in"
+    MARK_OUT = "mark_out"
     RETRY = "retry"
+    MUTE = "mute"
+    SOLO = "solo"
+    MAGNET = "magnet"
+    SYNC_LOCK = "sync_lock"
+    LOCK = "lock"
+    UNLOCK = "unlock"
+    TRACK_MENU = "track_menu"
     CHECK = "check"
     INFO = "info"
     WARNING = "warning"
@@ -258,10 +269,88 @@ def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
         )
         return
 
+    if kind is _WorkspaceIcon.MARK_IN:
+        painter.drawLine(QPointF(7.5, 3.0), QPointF(4.0, 3.0))
+        painter.drawLine(QPointF(4.0, 3.0), QPointF(4.0, 15.0))
+        painter.drawLine(QPointF(4.0, 15.0), QPointF(7.5, 15.0))
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(8.5, 6.5), QPointF(13.0, 9.0), QPointF(8.5, 11.5)]
+            )
+        )
+        return
+
+    if kind is _WorkspaceIcon.MARK_OUT:
+        painter.drawLine(QPointF(10.5, 3.0), QPointF(14.0, 3.0))
+        painter.drawLine(QPointF(14.0, 3.0), QPointF(14.0, 15.0))
+        painter.drawLine(QPointF(14.0, 15.0), QPointF(10.5, 15.0))
+        painter.drawPolygon(
+            QPolygonF(
+                [QPointF(9.5, 6.5), QPointF(5.0, 9.0), QPointF(9.5, 11.5)]
+            )
+        )
+        return
+
     if kind is _WorkspaceIcon.RETRY:
         painter.drawArc(QRectF(3.5, 3.5, 11.0, 11.0), 130 * 16, 280 * 16)
         painter.drawLine(QPointF(12.4, 3.2), QPointF(12.7, 6.8))
         painter.drawLine(QPointF(12.7, 6.8), QPointF(9.2, 6.1))
+        return
+
+    if kind is _WorkspaceIcon.MUTE:
+        painter.drawLine(QPointF(3.0, 7.0), QPointF(6.0, 7.0))
+        painter.drawLine(QPointF(3.0, 11.0), QPointF(6.0, 11.0))
+        painter.drawLine(QPointF(6.0, 7.0), QPointF(9.5, 3.5))
+        painter.drawLine(QPointF(6.0, 11.0), QPointF(9.5, 14.5))
+        painter.drawLine(QPointF(9.5, 3.5), QPointF(9.5, 14.5))
+        painter.drawLine(QPointF(11.8, 7.0), QPointF(15.5, 11.0))
+        painter.drawLine(QPointF(15.5, 7.0), QPointF(11.8, 11.0))
+        return
+
+    if kind is _WorkspaceIcon.SOLO:
+        painter.drawArc(QRectF(3.5, 5.0, 11.0, 9.0), 0, 180 * 16)
+        painter.drawLine(QPointF(3.5, 9.5), QPointF(3.5, 13.0))
+        painter.drawLine(QPointF(14.5, 9.5), QPointF(14.5, 13.0))
+        return
+
+    if kind is _WorkspaceIcon.MAGNET:
+        painter.drawLine(QPointF(4.5, 4.5), QPointF(4.5, 9.0))
+        painter.drawLine(QPointF(13.5, 4.5), QPointF(13.5, 9.0))
+        painter.drawArc(QRectF(4.5, 4.5, 9.0, 9.0), 180 * 16, 180 * 16)
+        painter.drawLine(QPointF(3.0, 4.5), QPointF(6.0, 4.5))
+        painter.drawLine(QPointF(12.0, 4.5), QPointF(15.0, 4.5))
+        return
+
+    if kind is _WorkspaceIcon.SYNC_LOCK:
+        painter.save()
+        painter.translate(9.0, 9.0)
+        painter.rotate(-45.0)
+        painter.translate(-9.0, -9.0)
+        painter.drawRoundedRect(QRectF(2.5, 6.5, 7.0, 5.0), 2.5, 2.5)
+        painter.drawRoundedRect(QRectF(8.5, 6.5, 7.0, 5.0), 2.5, 2.5)
+        painter.restore()
+        return
+
+    if kind is _WorkspaceIcon.LOCK:
+        painter.drawRoundedRect(QRectF(3.5, 8.0, 11.0, 7.0), 1.5, 1.5)
+        painter.drawArc(QRectF(5.5, 4.0, 7.0, 8.0), 0, 180 * 16)
+        painter.drawLine(QPointF(9.0, 10.5), QPointF(9.0, 12.8))
+        return
+
+    if kind is _WorkspaceIcon.UNLOCK:
+        painter.drawRoundedRect(QRectF(3.5, 8.5, 11.0, 6.5), 1.5, 1.5)
+        painter.save()
+        painter.translate(13.0, 9.0)
+        painter.rotate(35.0)
+        painter.translate(-13.0, -9.0)
+        painter.drawArc(QRectF(6.5, 4.0, 7.0, 8.0), 0, 180 * 16)
+        painter.restore()
+        painter.drawLine(QPointF(9.0, 11.0), QPointF(9.0, 13.0))
+        return
+
+    if kind is _WorkspaceIcon.TRACK_MENU:
+        for y in (4.0, 9.0, 14.0):
+            painter.drawEllipse(QRectF(8.0, y - 1.0, 2.0, 2.0))
         return
 
     if kind is _WorkspaceIcon.CHECK:
