@@ -958,16 +958,19 @@ class PlaceCommandPayload:
     """Add one confirmed Asset range at an explicit Timeline time.
 
     The position and target Track come from one direct-manipulation drop; the
-    placement never moves or overwrites existing content and rejects the whole
-    atomic edit when any participating Track collides or is locked. The frozen
-    composite placement request is the only placement source.
+    magnetic flag packs the target tail using the shared drag insertion plan.
+    Exact placement rejects overlaps; both modes reject locked targets in one
+    atomic edit. The frozen request owns the placed Clip's components.
     """
 
     at: Time
     request: PlacementRequest
     new_tracks: tuple[MediaDropNewTrack, ...] = ()
+    magnetic: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.magnetic, bool):
+            raise TypeError("magnetic must be a bool")
         if not isinstance(self.at, Time):
             raise TypeError("at must be a Time")
         if self.at < Time.zero():
@@ -987,7 +990,9 @@ class PlaceCommandPayload:
                 )
 
 
-def place_payload_from_drop_plan(plan: MediaDropPlan) -> PlaceCommandPayload:
+def place_payload_from_drop_plan(
+    plan: MediaDropPlan, *, magnetic: bool = False,
+) -> PlaceCommandPayload:
     """Translate one resolved Media Panel drop plan into the Router payload."""
 
     if not isinstance(plan, MediaDropPlan):
@@ -996,6 +1001,7 @@ def place_payload_from_drop_plan(plan: MediaDropPlan) -> PlaceCommandPayload:
         at=plan.at,
         request=plan.request,
         new_tracks=plan.new_tracks,
+        magnetic=magnetic,
     )
 
 
@@ -4150,6 +4156,7 @@ class WorkspaceCommandRouter:
                 at=payload.at,
                 new_tracks=payload.new_tracks,
                 expected=expected,
+                magnetic=payload.magnetic,
             )
             return self._project_edit_result(origin, result)
         if invocation.command_id in {

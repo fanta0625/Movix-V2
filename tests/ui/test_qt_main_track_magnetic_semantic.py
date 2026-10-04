@@ -834,7 +834,7 @@ def test_semantic_magnetic_media_drop_inserts_at_boundary(
         assert starts["clip-c"] == _seconds(7) + duration
         assert (
             _starts(window, "track-v2").get("overlay-downstream")
-            == _seconds(7) + duration
+            == _seconds(7)
         )
     finally:
         _dispose(window, qt_application)
@@ -919,17 +919,11 @@ def test_semantic_magnetic_media_drop_creates_one_clip(
         _dispose(window, qt_application)
 
 
-def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
+def test_semantic_magnetic_media_drop_ignores_unrelated_sync_lane(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """A companion item straddling the insert boundary is not displaced.
-
-    ``TE-REQ-102``: a magnetic insert only pushes participating items that
-    start at or after the snapped boundary ``p``. A linked companion item
-    crossing ``p`` cannot be displaced, so the ghost must report the real
-    collision instead of promising an insert the commit would reject.
-    """
+    """Drag insertion changes only its target, including sync-locked lanes."""
 
     from movix.ui.qt import WorkspaceWindow
 
@@ -948,29 +942,20 @@ def test_semantic_magnetic_media_drop_straddling_overlay_blocks(
         media.drag_asset_over(asset_id, (point,))
         ghost = timeline.placement_ghost()
         assert ghost.get("active") is True
-        assert ghost.get("valid") is False
-        assert ghost.get("blockerCode") == "target_collision"
+        assert ghost.get("valid") is True
+        assert ghost.get("blockerCode") is None
 
         workspace.release_media_drag_at(point)
-        workspace.process_events()
-        assert set(_starts(window, "track-v1")) == {
-            "clip-a",
-            "clip-b",
-            "clip-c",
-        }
+        workspace.wait_for(
+            lambda: _session(window).observe().editing.history.entry_count == 1,
+            description="magnetic drop commits without shifting other lanes",
+            observe=lambda: _session(window).observe().editing.history,
+        )
+        assert len(_starts(window, "track-v1")) == 4
         assert _starts(window, "track-a1") == {
             "straddling-audio": _seconds(6),
         }
-        assert _session(window).observe().editing.history.entry_count == 0
-
-        # The same sync-locked item starts at 6, so an insert at the earlier
-        # boundary 3 will displace it and the ghost may promise the drop.
-        earlier = timeline.lane_global_point(0, _seconds(4))
-        media.drag_asset_over(asset_id, (earlier,))
-        assert timeline.placement_ghost().get("valid") is True
-        media.cancel_asset_drag()
-        workspace.process_events()
-        assert _session(window).observe().editing.history.entry_count == 0
+        assert _session(window).observe().editing.history.entry_count == 1
     finally:
         _dispose(window, qt_application)
 
@@ -1142,13 +1127,13 @@ def test_semantic_magnetic_move_out_clip_keeps_elements(
             workspace,
             timeline,
             timeline.card_key_for_clip("overlay-downstream"),
-            float(9 * timeline.pixels_per_second() * scale),
+            float(2 * timeline.pixels_per_second() * scale),
         )
         _wait_for_card_x(
             workspace,
             timeline,
             timeline.card_key_for_clip("secondary-video"),
-            float(22 * timeline.pixels_per_second() * scale),
+            float(4 * timeline.pixels_per_second() * scale),
         )
         timeline.release_drag_pointer()
         workspace.wait_for(
@@ -1160,8 +1145,8 @@ def test_semantic_magnetic_move_out_clip_keeps_elements(
         )
         # ADR-0008: the whole composite Clip (Video + Audio Elements) moves as
         # one card; V2's magnetic insert pushes its later content right.
-        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(9)
-        assert _starts(window, "track-v2").get("secondary-video") == _seconds(22)
+        assert _starts(window, "track-v2").get("overlay-downstream") == _seconds(2)
+        assert _starts(window, "track-v2").get("secondary-video") == _seconds(4)
         assert _starts(window, "track-v1").get("clip-b") == _seconds(1)
         assert _starts(window, "track-v1").get("clip-c") == _seconds(5)
         project = session.observe().project
@@ -1230,8 +1215,8 @@ def test_semantic_magnetic_linked_pair_round_trip_restores_main_pair(
             observe=lambda: _starts(window, "track-v1"),
             timeout_ms=15_000,
         )
-        assert _starts(window, "track-v1").get("main-tail-video") == _seconds(3)
-        assert _starts(window, "track-v2").get("secondary-video") == _seconds(22)
+        assert _starts(window, "track-v1").get("main-tail-video") == _seconds(2)
+        assert _starts(window, "track-v2").get("secondary-video") == _seconds(2)
         assert session.observe().editing.history.entry_count == 2
     finally:
         _dispose(window, qt_application)
@@ -1600,6 +1585,11 @@ def test_semantic_magnetic_identity_reorder_is_zero_side_effect(
         # back to the run start, so the release is an identity move.
         assert timeline.root._commit_target_track_id == "track-v1"
         assert timeline.root._rejection_visual is None
+        placement = timeline.move_placement_previews()
+        assert len(placement) == 1
+        assert float(placement[0]["x"]) == pytest.approx(
+            3 * pixels_per_second, abs=1
+        )
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: timeline.root.has_active_drag is False,
@@ -1656,7 +1646,7 @@ def test_semantic_magnetic_move_in_keeps_source_track_with_remaining_clip(
         )
         assert _starts(window, "track-v1")["clip-b"] == _seconds(7)
         assert _starts(window, "track-v1")["clip-c"] == _seconds(11)
-        assert _starts(window, "track-v2")["overlay-downstream"] == _seconds(7)
+        assert _starts(window, "track-v2")["overlay-downstream"] == _seconds(3)
         track_ids = {
             track.id for track in session.observe().project.timeline.tracks
         }
@@ -1875,6 +1865,95 @@ def test_semantic_secondary_track_magnetic_reorder(
             timeout_ms=15_000,
         )
         assert _starts(window, "track-v2").get("secondary-head") == _seconds(5)
+    finally:
+        _dispose(window, qt_application)
+
+
+@pytest.mark.parametrize("finish", ["release", "escape"])
+@pytest.mark.parametrize(
+    (
+        "target_track", "clip_id", "original_seconds", "pointer_delta",
+        "final_seconds",
+    ),
+    [
+        ("track-v1", "clip-c", 7, -6, 0),
+        ("track-v2", "clip-a", 0, 6, 7),
+    ],
+)
+def test_move_follows_pointer_with_separate_final_placement(
+    qt_application: object,
+    tmp_path: Path,
+    finish: str,
+    target_track: str,
+    clip_id: str,
+    original_seconds: int,
+    pointer_delta: int,
+    final_seconds: int,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(
+            window, qt_application,
+            _make_project_file(tmp_path, overlay=target_track != "track-v1"),
+        )
+        timeline = workspace.timeline()
+        session = _session(window)
+        before = session.observe()
+        pixels = timeline.pixels_per_second()
+        key = timeline.card_key_for_clip(clip_id)
+        _begin_body_move(
+            workspace, timeline, clip_id,
+            target_index=timeline.track_index(target_track),
+            dx=pointer_delta * pixels,
+        )
+        ghost = timeline.drag_overlay_geometry(key)
+        assert float(ghost.x) == pytest.approx(
+            (original_seconds + pointer_delta) * pixels, abs=1
+        )
+        preview = timeline.move_placement_previews()
+        assert len(preview) == 1, timeline.root._rejection_visual
+        assert preview[0]["visualKey"] == key
+        assert preview[0]["x"] == pytest.approx(final_seconds * pixels)
+        assert preview[0]["newTrack"] is False
+
+        # Within the same magnetic slot, both axes of the held card remain
+        # continuous while the separate final placement stays at the seam.
+        timeline.move_drag_pointer(dx=pixels / 2, dy=5)
+        moved = timeline.drag_overlay_geometry(key)
+        assert float(moved.x - ghost.x) == pytest.approx(pixels / 2, abs=1)
+        assert float(moved.y - ghost.y) == pytest.approx(5, abs=1)
+        assert timeline.move_placement_previews() == preview
+        during = session.observe()
+        assert during.state.project_revision == before.state.project_revision
+        assert during.state.is_dirty == before.state.is_dirty
+        assert during.editing.history.entry_count == (
+            before.editing.history.entry_count
+        )
+
+        if finish == "escape":
+            timeline.cancel_drag_with_escape()
+            assert _starts(window, "track-v1")[clip_id] == (
+                _seconds(original_seconds)
+            )
+            assert session.observe().editing.history.entry_count == 0
+        else:
+            timeline.release_drag_pointer()
+            workspace.wait_for(
+                lambda: _starts(window, target_track).get(clip_id)
+                == _seconds(final_seconds),
+                description="release commits the placement frame",
+            )
+            assert session.observe().editing.history.entry_count == 1
+            timeline.click_undo()
+            workspace.wait_for(
+                lambda: _starts(window, "track-v1").get(clip_id)
+                == _seconds(original_seconds),
+                description="undo restores the freely dragged Clip",
+            )
+        assert timeline.move_placement_previews() == ()
+        assert timeline.drag_overlay_geometries() == ()
     finally:
         _dispose(window, qt_application)
 

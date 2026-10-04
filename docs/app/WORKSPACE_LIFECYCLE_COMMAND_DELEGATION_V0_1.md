@@ -3546,3 +3546,14 @@ Element.source_range  = local_source_range(S_c, presentation_offset = offset_c,
 4. 全部 consumer 就绪后同批切 Core/schema、Program DTO/evaluator、history、app、Qt，并删除旧 `AVClipLink`/companion 路线。
 
 **禁止**：在原子批之前用兼容 adapter、第二份选择状态或虚构身份把多音频提前接入旧产品路径；把 UI 投影当成请求校验；把手写 fixture 或直接构造 `Clip(...)` 当作产品创建路径。
+
+
+### 当前 Timeline 拖动放置补充（2026-10-04）
+
+本条仅覆盖 Media Panel Drop 与既有 Clip Move，supersede §28.10/§28.13 中拖入主轨走 `EDIT_INSERT` 及只主轨磁性的旧描述；显式 Source Insert 不变。
+
+`PlaceCommandPayload(at, request, new_tracks=(), magnetic=False)` 与 `place_payload_from_drop_plan(plan, *, magnetic=False)` 携带目标轨的 session 磁性状态。Router 的 `EDIT_PLACE` 转发到 `TimelineEditCoordinator.place(..., magnetic=False)`；磁性目标既有轨的尾部 MoveClipsEdit 与 PlaceClipsEdit 在同一 execute/history 事务提交。新轨只建轨并放置，不修改其他轨。非磁性放置保留精确时间和完整 Clip 碰撞拒绝。
+
+`movix.app.magnetic.plan_magnetic_insert(*, timeline, track_id, at, duration)` 返回目标轨尾部连续排列的 MoveClipEdit 元组：从 `at + duration` 开始，按原顺序排列 start >= at 的 Clip；其他轨不动。at 必须非负、duration 必须正、target 必须 MEDIA，否则 ValueError；目标不存在沿用 CoreError。目标锁定及最终碰撞由统一 editing candidate 原子拒绝。它与 Move 的边界/排列 helper 共用，并由 Qt adapter 经 app callback 消费同一计划投影 hover 卡片位置，不在 Qt 复制位移规则。磁性 Move 从开启磁性的源轨移出时闭合被移走区间，关闭磁性的源轨保留空隙；同轨重排只移除源区间一次，落回原位置无历史副作用。
+
+产品规则见 [Timeline Editing Requirements §24](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)。回归：`tests/app/test_composite_magnetic_and_trim.py`、`tests/ui/test_qt_main_track_magnetic_semantic.py`、`tests/ui/test_qt_media_panel_drop_semantic.py`。

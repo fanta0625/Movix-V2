@@ -118,8 +118,8 @@ from movix.app.playback_exclusion import (
 from movix.app.media_removal import evaluate_media_asset_removal
 from movix.app.magnetic import (
     magnetic_boundary,
-    magnetic_insert_conflict,
     media_drop_time,
+    plan_magnetic_insert,
 )
 from movix.core import (
     AudioStream,
@@ -2595,6 +2595,15 @@ class WorkspaceWindow(QMainWindow):
         timeline.set_media_drop_time(
             lambda raw, target_track_id, new_track, owned=runtime: (
                 self._media_drop_time(owned, target_track_id, raw, new_track)
+            )
+        )
+        timeline.set_media_drop_insert_moves(
+            lambda track_id, at, duration, owned=runtime: (
+                plan_magnetic_insert(
+                    timeline=self._session_project(owned).timeline,
+                    track_id=track_id, at=at, duration=duration,
+                )
+                if self._session_project(owned) is not None else ()
             )
         )
         timeline.set_media_drop_insert_conflict(
@@ -5471,7 +5480,10 @@ class WorkspaceWindow(QMainWindow):
                 main_track_id=main_track_id,
                 target_track_id=target_track_id,
                 at=raw,
-                magnetic=runtime.timeline.magnetic_enabled,
+                magnetic=(
+                    target_track_id is not None
+                    and runtime.timeline.magnetic_track_enabled(target_track_id)
+                ),
                 sequential_append=sequential_append,
                 new_track=new_track,
             )
@@ -5484,14 +5496,10 @@ class WorkspaceWindow(QMainWindow):
         target_track_id: str | None,
         at: object,
     ) -> TargetPatchBlockerCode | None:
-        """Project one magnetic composite insert conflict for the drag ghost.
+        """Project target locking for lane-local magnetic drag insertion.
 
-        ``TE-REQ-102``: the ghost and the committed ``EDIT_INSERT`` must agree
-        about which participating Track (the main Media Track or any
-        ``sync_locked`` Track) has a Clip crossing the snapped insert boundary.
-        The single crossing rule lives in the app magnetic plan, which delegates
-        to the same editing candidate the commit runs, so the preview can never
-        promise an insert the final Core candidate would reject.
+        Unrelated sync-locked Tracks participate only in explicit Source
+        Insert, not in Media Drop. The editing owner validates the final edit.
         """
 
         if not isinstance(target_track_id, str) or not isinstance(at, Time):
@@ -5499,20 +5507,12 @@ class WorkspaceWindow(QMainWindow):
         project = self._session_project(runtime)
         if project is None:
             return None
-        main_track_id = _project_main_track_id(project)
-        if main_track_id is None or target_track_id != main_track_id:
-            return None
-        try:
-            conflict = magnetic_insert_conflict(
-                project=project,
-                main_track_id=main_track_id,
-                at=at,
-            )
-        except (TypeError, ValueError):
-            return None
-        return (
-            TargetPatchBlockerCode.TARGET_COLLISION if conflict else None
-        )
+        # Drag insertion is lane-local, just like magnetic Clip Move. Explicit
+        # Insert commands retain their independent sync-locked ripple policy.
+        track = project.timeline.get_track(target_track_id)
+        if track.locked:
+            return TargetPatchBlockerCode.TARGET_LOCKED
+        return None
 
     def _dispatch_media_drop(
         self,
@@ -5700,23 +5700,14 @@ class WorkspaceWindow(QMainWindow):
             self._end_media_drop_gesture(runtime)
             return None
 
-        magnetic_main = (
-            runtime.timeline.magnetic_enabled
-            and token.target_track_id is not None
-            and plan.track_id
-            == _project_main_track_id(session.observe().project)
-            and all(track.kind is TrackKind.MEDIA for track in plan.new_tracks)
+        drop_command_id = CommandId.EDIT_PLACE
+        payload = place_payload_from_drop_plan(
+            plan,
+            magnetic=(
+                token.target_track_id is not None
+                and runtime.timeline.magnetic_track_enabled(plan.track_id)
+            ),
         )
-        if magnetic_main:
-            drop_command_id = CommandId.EDIT_INSERT
-            payload: object = InsertCommandPayload(
-                record_time=plan.at,
-                request=plan.request,
-                new_tracks=plan.new_tracks,
-            )
-        else:
-            drop_command_id = CommandId.EDIT_PLACE
-            payload = place_payload_from_drop_plan(plan)
 
         primary_track_id = plan.track_id
         self._media_drop_observe(

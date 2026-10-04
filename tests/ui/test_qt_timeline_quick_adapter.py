@@ -2023,11 +2023,7 @@ def test_qquickview_adapter_snaps_body_move_to_visible_target(
     active_envelope = owner.envelope
     assert active_envelope is not None
     overlay = active_envelope.drag_overlay.clips[0]
-    target_x = expected_target_seconds * 100
-    assert overlay.geometry.x in {
-        Fraction(target_x),
-        Fraction(target_x) - active.geometry.width,
-    }
+    assert overlay.geometry.x == active.geometry.x + pointer_delta
 
     QTest.mouseRelease(
         adapter._quick_view,

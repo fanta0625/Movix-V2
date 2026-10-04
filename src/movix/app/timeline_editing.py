@@ -15,6 +15,7 @@ from movix.core import (
     Timeline,
     Track,
     TrackKind,
+    assemble_clip,
 )
 from movix.core._clip import AudioElement, Clip, SubtitleElement
 from ._frame_time import ceil_time_to_frame, floor_time_to_frame
@@ -78,6 +79,7 @@ from .magnetic import (
     MagneticPlanCode,
     MagneticPlanRejection,
     plan_magnetic_move,
+    plan_magnetic_insert,
 )
 from .project_session import ProjectSession, ProjectSessionObservation
 from .target_patch import MediaDropNewTrack
@@ -1032,6 +1034,7 @@ class TimelineEditCoordinator:
         at: Time,
         new_tracks: tuple[MediaDropNewTrack, ...],
         expected: ProjectEditVersion | None,
+        magnetic: bool = False,
     ) -> ProjectEditResult:
         operations = self._composite_add_track_operations(
             project=project, new_tracks=new_tracks
@@ -1040,6 +1043,18 @@ class TimelineEditCoordinator:
             operations.append(
                 SetMainMediaTrackEdit(request.track_id)
             )
+        if magnetic and not new_tracks:
+            clip = assemble_clip(
+                clip_id=request.clip_id, name=request.name, at=at,
+                components=request.components,
+                primary_element_id=request.primary_element_id,
+            )
+            moves = plan_magnetic_insert(
+                timeline=project.timeline, track_id=request.track_id,
+                at=at, duration=clip.timeline_range.duration,
+            )
+            if moves:
+                operations.append(MoveClipsEdit(moves))
         operations.append(
             PlaceClipsEdit(
                 components=request.components,
@@ -1406,8 +1421,9 @@ class TimelineEditCoordinator:
         at: Time,
         new_tracks: tuple[MediaDropNewTrack, ...] = (),
         expected: ProjectEditVersion | None = None,
+        magnetic: bool = False,
     ) -> ProjectEditResult:
-        """Add confirmed media at one exact user-chosen position, atomically.
+        """Add confirmed media, optionally packing a magnetic target tail.
 
         ``new_tracks`` is the direct-Add new-Track exception (``TE-REQ-052A``
         empty-Timeline first drop and ``TE-REQ-115`` new-Track canvas): the same
@@ -1423,6 +1439,7 @@ class TimelineEditCoordinator:
             at=at,
             new_tracks=new_tracks,
             expected=expected,
+            magnetic=magnetic,
         )
 
 def _main_track_id(project: Project) -> EntityId | None:

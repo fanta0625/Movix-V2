@@ -376,7 +376,14 @@ def test_semantic_multi_selection_shares_delta_and_keeps_other_tracks(
         timeline.drag_clip_to_track(
             "clip-v1",
             target_track_index=timeline.track_index("track-v3"),
+            release=False,
         )
+        previews = timeline.move_placement_previews()
+        assert {row["visualKey"] for row in previews} == {
+            timeline.card_key_for_clip("clip-v1"),
+            timeline.card_key_for_clip("clip-v2"),
+        }
+        timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _track_ids(session, "track-v3") == ("clip-v1",),
             description="selected primary to land on V3",
@@ -428,6 +435,7 @@ def test_semantic_hovered_lane_and_commit_candidate_are_separate(
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v2"))
         assert timeline.root._hovered_track_id == "track-v2"
         assert timeline.root._commit_target_track_id == "track-v2"
+        assert len(timeline.move_placement_previews()) == 1
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _track_ids(session, "track-v2") == ("clip-v1", "clip-v2"),
@@ -454,15 +462,25 @@ def test_semantic_negative_time_hard_stops_and_keeps_cross_track(
             _video_project_file(tmp_path / "negative.movix"),
         )
         # Leave the pointer on the real editing canvas but request a start
-        # before Timeline 0: the overlay hard-stops at 0 and the same hovered
-        # lane still commits.
+        # before Timeline 0: both the held card and placement frame stop at 0,
+        # and the same hovered lane still commits.
         v2_index = timeline.track_index("track-v2")
         key = timeline.card_key_for_clip("clip-v1")
         timeline.press_clip_body("clip-v1")
         timeline.move_drag_pointer_to_lane_time(v2_index, Time.zero())
         assert timeline.root._hovered_track_id == "track-v2"
         assert timeline.root._commit_target_track_id == "track-v2"
-        assert timeline.drag_overlay_geometry(key).x >= 0
+        assert timeline.drag_overlay_geometry(key).x == 0
+        assert timeline.move_placement_previews()[0]["x"] == 0
+        from PySide6.QtCore import QPointF
+
+        zero_point = timeline.lane_window_point(v2_index, Time.zero())
+        timeline.move_drag_pointer_to_window_point(
+            QPointF(zero_point.x() - 5, zero_point.y())
+        )
+        assert timeline.drag_overlay_geometry(key).x == 0
+        assert timeline.move_placement_previews()[0]["x"] == 0
+        assert session.observe().editing.history.entry_count == 0
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: _track_ids(session, "track-v2") == ("clip-v1",),
@@ -742,11 +760,13 @@ def test_semantic_free_drag_follows_every_lane_and_rejects_collision(
         assert timeline.root._commit_target_track_id is None
         assert timeline.root._rejection_visual is not None
         assert timeline.root._rejection_visual["code"] == "clip_overlap"
+        assert timeline.move_placement_previews() == ()
 
         timeline.move_drag_pointer_to_track(timeline.track_index("track-v4"))
         y_v4 = timeline.drag_overlay_geometry(key).y
         assert timeline.root._hovered_track_id == "track-v4"
         assert timeline.root._commit_target_track_id == "track-v4"
+        assert len(timeline.move_placement_previews()) == 1
         assert timeline.root._rejection_visual is None
 
         assert y_v2 < y_v3 < y_v4
@@ -1343,6 +1363,16 @@ def test_free_drag_release_on_blank_canvas_creates_track(
         assert new_track_id not in {t.id for t in before.timeline.tracks}
         assert new_track_id is not None
         assert timeline.move_new_track_hint_visible()
+        preview = timeline.move_placement_previews()
+        assert len(preview) == 1
+        assert preview[0]["newTrack"] is True
+        key = timeline.card_key_for_clip(clip_id)
+        ghost = timeline.drag_overlay_geometry(key)
+        timeline.move_drag_pointer(dx=0, dy=5)
+        assert float(timeline.drag_overlay_geometry(key).y - ghost.y) == (
+            pytest.approx(5, abs=1)
+        )
+        assert timeline.move_placement_previews() == preview
         assert session.observe().editing.history.entry_count == 0
 
         timeline.release_drag_pointer()

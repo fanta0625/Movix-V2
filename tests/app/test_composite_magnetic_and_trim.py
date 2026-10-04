@@ -10,10 +10,14 @@ from __future__ import annotations
 
 from fractions import Fraction
 
+import pytest
+
 from movix.app.magnetic import (
     MagneticPlanRejection,
     plan_magnetic_delete,
     plan_magnetic_move,
+    magnetic_boundary,
+    plan_magnetic_insert,
 )
 from movix.app.timeline_editing import TimelineEditCoordinator
 from movix.core import (
@@ -305,3 +309,59 @@ def test_composite_roll_trim_moves_the_shared_seam() -> None:
         35, _EDIT_RATE
     )
     assert after.timeline.get_clip("clip-c").timeline_range.start == Time.seconds(2)
+
+
+@pytest.mark.parametrize("target_id", ["track-main", "track-2"])
+def test_move_and_drop_pack_the_same_gapped_target(target_id: str) -> None:
+    from movix.app.placement import PlacementRequest
+    from movix.core import ElementKind
+    from movix.core._placement import PlacementComponent
+
+    project = _project()
+    editor = project.edit_timeline(project.timeline.id)
+    for item in tuple(project.timeline.get_track(target_id).items):
+        editor.remove_clip(item.id)
+    editor.insert_clip(target_id, _clip("head", Time.zero(), Time.seconds(1)))
+    editor.insert_clip(target_id, _clip("tail", Time.seconds(5), Time.seconds(1)))
+    editor.insert_clip("track-3", _clip("source-tail", Time.seconds(6), Time.seconds(1)))
+    boundary = magnetic_boundary(
+        timeline=project.timeline, main_track_id=target_id, at=Time.seconds(5)
+    )
+    assert boundary == Time.seconds(1)
+    assert plan_magnetic_insert(
+        timeline=project.timeline, track_id=target_id,
+        at=boundary, duration=Time.seconds(1),
+    ) == (MoveClipEdit("tail", target_id, Time.seconds(2)),)
+
+    _, drop_session = stage_session(project=project)
+    drop = TimelineEditCoordinator(project_session=drop_session)
+    request = PlacementRequest(
+        clip_id="new", name="new", track_id=target_id,
+        components=(PlacementComponent(
+            "new-v", "asset-1", "stream-v", ElementKind.VIDEO,
+            TimeRange(Time.zero(), Time.seconds(1)),
+            stream_duration=Time.seconds(20),
+        ),),
+        primary_element_id="new-v",
+    )
+    assert drop.place(request=request, at=boundary, magnetic=True).status is (
+        ProjectEditStatus.COMMITTED
+    )
+    _, move_session = stage_session(project=project)
+    move = TimelineEditCoordinator(project_session=move_session)
+    plan = plan_magnetic_move(
+        timeline=project.timeline, main_track_id="track-main",
+        magnetic_track_ids=frozenset((target_id, "track-3")),
+        primary_clip_id="clip-e", selected_clip_ids=("clip-e",),
+        target_track_id=target_id, at=Time.seconds(5),
+    )
+    assert not isinstance(plan, MagneticPlanRejection)
+    assert move.execute(*plan, name="Drag move").status is ProjectEditStatus.COMMITTED
+    for session, inserted in ((drop_session, "new"), (move_session, "clip-e")):
+        starts = _starts(session.observe().project)
+        assert (starts["head"], starts[inserted], starts["tail"]) == (
+            Time.zero(), Time.seconds(1), Time.seconds(2)
+        )
+        assert session.observe().editing.history.entry_count == 1
+    assert _starts(move_session.observe().project)["source-tail"] == Time.seconds(5)
+    assert _starts(drop_session.observe().project)["source-tail"] == Time.seconds(6)

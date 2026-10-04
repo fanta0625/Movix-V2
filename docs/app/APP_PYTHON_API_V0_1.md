@@ -4,12 +4,17 @@
 
 - 状态：当前 `movix.app` 公共 Python 导入面导航。
 - 公共入口：`from movix.app import ...`。
-- 当前清单：`src/movix/app/__init__.py` 的197个唯一名称；下述能力族中每个名称恰好出现一次。
+- 当前清单：`src/movix/app/__init__.py` 的显式导出名称；下述能力族中每个名称恰好出现一次。
 - 非目标：不重复定义 DTO 字段、枚举矩阵、状态机、revision、错误或 continuation 语义。
 
 代码 `__all__` 是名称 oracle；行为由 owner module、详细 Contract 与契约测试共同固定。Qt 私有 dialog 和其他以下划线开头的实现细节不属于本公共面。
 
 ## 2. 公共 API 能力地图
+
+| Owner module | 当前公共名称 | Contract / 测试 |
+| --- | --- | --- |
+| `movix.app.magnetic` | `plan_magnetic_insert` | [Workspace Lifecycle / Command Delegation 当前 Timeline 拖动放置补充](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/app/test_composite_magnetic_and_trim.py` |
+
 
 ### 2.1 ProjectSession 与 publication（17）
 

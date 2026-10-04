@@ -464,7 +464,7 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 - 可见性与排除：只有目标 guide 落在当前 `visible_scene_geometry` 内才参与；move/trim 排除当前被操作 card 自身，marker 拖动排除自身 marker。不可见、被过滤或无权影响的 Clip/marker 不吸附。
 - 阈值与缩放：阈值固定为 `8 logical px` 的 pointer 屏幕距离，并在当前 viewport scale 下比较，因此 zoom 变化不会造成工程时间漂移；阈值不写入工程时间。
 - modifier 反转：按住 `Alt` 只在当前 gesture 内反转有效 snap 状态（`enabled XOR inverted`），释放后恢复保存的开关；反转不产生持久状态、dirty、history 或第二 preference owner。应用级 `Alt` 组合键不被消费。
-- 反馈一致性：私有 immutable proposal 同时携带 raw edge time、snapped time、目标 type/time 与当前 move/trim edge；QML 只绘制该 proposal。transient overlay、最终 commit 时间与反馈时间使用同一 snapped delta，必须逐值一致。
+- 反馈一致性：私有 immutable proposal 同时携带 raw edge time、snapped time、目标 type/time 与当前 move/trim edge；QML 只绘制该 proposal。Trim 的 transient overlay、最终 commit 时间与反馈时间使用同一 snapped delta，必须逐值一致。已有 Clip Move 的手持 ghost 使用 raw pointer delta，并在 Timeline 0 对左缘硬停；独立落点框与最终 commit 使用同一 app final-state candidate，Snap guide 继续表示吸附目标。
 - Trim 接线：`TRIM_START`/`TRIM_END` 与 body move 复用同一目标枚举与选择逻辑；candidate 只有在通过既有 `_effective_drag_delta`（source/collision/最小时长/locked press-time bounds）后才可选。linked A/V 单卡共同吸附、共同硬停，release 经既有 ProjectSession transaction 一次原子提交。snapped delta 为 `0` 或边界已在当前位置时不产生 intent/history。
 - 取消与失效：Escape、切标签、关闭标签、stale revision、lock 变化、acceptance revoke 或 renderer failure 在同一轮清除 overlay、pointer capture、snap feedback 与临时反转标记；不产生 Project mutation 或 history entry。取消不是 failure。
 
@@ -503,12 +503,12 @@ cutover 必须是一个破坏性原子批，至少同时完成下列删除和替
 
 `TE-REQ-056`/`TE-REQ-124` 在同一 pointer 接线上把跨轨 Move 收口为三个分离状态，不新增 planner 或 transaction owner：
 
-- `_TimelineQuickAdapter` 分别维护 `_hovered_track_id`（只由 `_target_track_at` 的真实 lane hit 决定）、`_commit_target_track_id`（app-owned candidate 判定为可提交时的 hovered track，否则为空）与连续 overlay。free drag overlay 的 primary X 由原始 pointer X 计算（只受 Timeline `0` 约束）、Y 由按压点与当前 pointer 的连续偏移计算，因此卡片在任意轨道上真实经过并跨过已占用区间，不跳过、不粘住上一合法轨、不被 press-time 单空隙钳回。
+- `_TimelineQuickAdapter` 分别维护 `_hovered_track_id`（只由 `_target_track_at` 的真实 lane hit 决定）、`_commit_target_track_id`（app-owned candidate 判定为可提交时的 hovered track，否则为空）与连续 overlay。free drag overlay 的 primary X 由原始 pointer X 计算（允许越过 Timeline `0`；只有落点候选受非负时间约束）、Y 由按压点与当前 pointer 的连续偏移计算，因此卡片在任意轨道上真实经过并跨过已占用区间，不跳过、不粘住上一合法轨、不被 press-time 单空隙钳回。
 - `commit candidate` 由 app 注入的 `set_move_candidate(callback)` 计算：适配器只传 hovered track 与当前精确帧时间，app `TimelineEditCoordinator._batch_move_candidate_at` 用同一 selection closure 构造精确 `MoveClipsEdit` 并用 Core `Track` 布局不变量返回结构化 blocker。hovered lane 为 locked、kind 不兼容或 collision 时 `commit candidate` 为空并复用既有 `rejectionVisual`（drag-time feedback 在 Esc/cancel 时撤销，离开非法范围后恢复）；release 仍把异于 primary 的 hovered 轨交给唯一 owner 结构化拒绝，不静默提交到最后合法轨，也不改投相邻可用轨。
 - adapter 不再使用 `_ActiveMoveTargetBounds.start_min/start_max`、`_last_legal_target_track_id` 或 press-time 单空隙钳制普通 Move；trim/roll/ripple/slip/slide 的连续数值 hard-stop 与主轨磁性的 app-owned boundary 保持原有 owner。
-- Move 落点为真实编辑轨或 [Timeline Requirements §24](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#24-timeline-已有-clip-拖入空白创建副轨) 的明确新建区：`_target_track_at` 只命中真实轨，adapter 在轨道集合下方空白区域使用 app press-time 冻结的直接新轨 identity/kind/name 建候选，ghost 标实际 Track Add 插入位置；linked composite 的 companion 新轨由同一 app plan 冻结并随单事务提交，不产生第二可见卡或 Qt 目标解析。Project/history 仍由原 exact drag binding 与单事务 owner 处理。标尺、轨头/gutter、滚动条、装饰缝隙与窗口外清空候选、松手零副作用；owner 无法评估的候选不得当作合法。取消释放 presentation-only 新建带，成功提交等待新 envelope 后按同一 reveal 路径展示新轨。
+- Move 落点为真实编辑轨或 [Timeline Requirements §24](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#24-timeline-已有-clip-拖入空白创建副轨) 的明确新建区：`_target_track_at` 只命中真实轨，adapter 在轨道集合下方空白区域使用 app press-time 冻结的直接新轨 identity/kind/name 建候选，手持 ghost 连续跟随鼠标；独立落点框标实际 Track Add 插入位置；linked composite 的 companion 新轨由同一 app plan 冻结并随单事务提交，不产生第二可见卡或 Qt 目标解析。Project/history 仍由原 exact drag binding 与单事务 owner 处理。标尺、轨头/gutter、滚动条、装饰缝隙与窗口外清空候选、松手零副作用；owner 无法评估的候选不得当作合法。取消释放 presentation-only 新建带，成功提交等待新 envelope 后按同一 reveal 路径展示新轨。
 - 成功跨轨 Move 的源轨清理在既有 `project_edits._build_project_mutation_transaction` 内组合既有 graph/main-track/structure change，按移动前顺序删除变空源轨并复用 Remove Track 的 main 身份清除；不新增持久 provenance、不区分手工/自动轨、不后台扫描空轨。
-- 本接线不新增第二 renderer、第二 planner、Project/schema、history 或持久化偏好；QML 仍只绘制 opaque overlay/rejection visual。
+- 本接线不新增第二 renderer、第二 planner、Project/schema、history 或持久化偏好；QML 仍只绘制 opaque overlay/rejection visual。已有 Clip Move 另投影 app 候选中被操作 Clip 的最终时间与目标 lane 几何为 `dragPlacementPreview`；不在 QML 重算布局。磁性重排时框使用计划中最终位置，而非磁性边界输入；非法候选清空框，保留 typed 拒绝。Esc、失效、release 清除手持 ghost、框与目标轨让位反馈。 Media Drop 的原始画布坐标投影为 `mediaDragVisual`，精确候选仍由 placement resolver 拥有；合法素材候选与 Move 候选经同一个 `dragPlacementPreview` publisher 和 QML Repeater 绘制。两种手持卡片复用 `DragFeedbackCard`，素材名称/类型仅为其内容。空 Timeline 候选框为 0 秒/首轨顶部，新增轨候选框为实际插入槽位；raw ghost 不占据该槽位，不把指针坐标写入 Project。
 
 #### 5.7e Media drag 新建带的纵向 reveal
 
@@ -671,8 +671,8 @@ PRIVATE_SPIKE-001形成时，Widgets 壳、当时正式 QGraphics Timeline、Pre
 - 轨头 `MAIN` 标识只消费该投影；每条 MEDIA Track 的磁性按钮消费 adapter 的 session-only 逐轨状态（`magneticDisabledTracks` opaque 映射），SUBTITLE Track 不显示。QML 不读取 Project、不判断主轨身份、不持久化状态。
 - 主轨磁性拖入/换序、跨轨磁性 Move 与逐轨磁性插入的落点边界由 app `movix.app.magnetic` 唯一计算。adapter 通过
   `set_magnetic_snap(callback)` 调用该 app 回调（不是重新实现），拖入 ghost、拖动期几何与释放后的
-  `EDIT_INSERT`/`plan_magnetic_move` 使用同一 app 规则；目标 MEDIA Track 磁性开启且非空时 ghost 吸附其最近边界，空轨保持精确 pointer 时间。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
-  同一磁性轨内 Move 压缩源区间后按边界重插，副轨移入另一磁性轨时源留 gap、目标后续右移，从主轨移出时只压缩主轨下游及其 linked companion；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙钳制，精确时间重叠时结构化拒绝；
+  `EDIT_PLACE`/`plan_magnetic_move` 使用同一 app 规则；目标 MEDIA Track 磁性开启且非空时落点框吸附其最近边界，空轨落点保持精确 pointer 时间；手持 ghost 在时间 0 左边界内自由跟随指针。跨轨磁性 Move 复用同一 app 规则与唯一 drag binding：
+  同一磁性轨内 Move 压缩源区间后按边界重插，任何开启磁性的源轨移出时闭合移走区间；目标尾部连续排列，关闭磁性的源轨保留原时间；ghost 与 release candidate 都由同一 `plan_magnetic_move` final-state 计划与 Core collision owner 求值，不使用 press-time 单空隙钳制，精确时间重叠时结构化拒绝；
   释放统一经 `plan_magnetic_move` 的 final-state batch 与既有 `MoveClipsEdit` 单事务提交，adapter
   不重算位移集合、不静默回退普通精确 move。
 - 拖动期磁性插入预演：adapter 从同一个 app candidate 的 `MoveClipsEdit` 直接派生被推动 Clip 的 presentation-only content-space 偏移（`cardMovePreview`），不复制碰撞/边界/位移算法；leaf 让**真实卡片**用 160ms OutCubic 移动到最终位置并重排，不再叠加第二块半透明 overlay；被拖 selection 仍由跟随 pointer 的 ghost 表达。主轨拖离时只预演目标轨位移，不预演源主轨压缩（两阶段反馈例外）。ghost 与预演在 release 后与提交逐值一致；Esc/离开轨道/stale/失败清除全部预演且零副作用。
@@ -808,3 +808,5 @@ tests/ui/test_qt_workspace_window.py::test_timeline_viewport_effect_uses_exact_o
 - **不在本轮扩展**：多音频的逐流独立落轨、逐流独立轨道音量/声道路由、以及“先 Detach 才能编辑元素属性”要求均不引入。
 - **控件形态（已选定，已接正式面板）**：`movix.ui.qt._source_audio_selection.SourceAudioSelectionControl` 用标准 `QComboBox`（viewed stream）+ 逐流 checkable `QPushButton`（放置集合）+ 已选数量 `QLabel`。“切换查看流”与“修改放置集合”是两个独立 intent（`set_viewed_audio_stream` / `set_audio_stream_selected`），查看不修改放置默认 stream，也不得把集合收敛为单选。控件已接入正式 `SourceMonitorPanel`，旧标量单选 combo 已删除；不新增 feature flag、兼容模式或第二套面板。查看流 → 实际 Source 编辑目标的运行时重定向（复用既有 coordinator/`SourceRangeSession`，不改参与放置集合）已接入。完整“用户选择查看流 → 设置 In/Out → 多音频放置”语义证据见 `tests/ui/test_qt_source_composite_creation_semantic.py`。
 - **`QComboBox` 弹层驱动的 access violation（已登记，限定结论）**：环境为 `QT_QPA_PLATFORM=offscreen`、Windows、Python 3.13 + PySide6；已复现的具体控件是 checkable `QComboBox`，具体事件路径是向 `combo.view()`（弹层 view）发送 QTest 鼠标/键盘事件（`QTest.mouseClick(view.viewport(), …)` / `QTest.keyClick(view, …)`），表现为 access violation（进程崩溃，非断言失败）。结论**仅**限定为“该具体控件 + 该具体事件路径在当前 offscreen 环境下不可驱动”，**不**推广为“整个平台都不能驱动 combo 弹层”，也不推广为“offscreen 不可用”或“控件在真实平台不可用”。本次选用无弹层组合只是规避该已复现路径，未使用直接设值或测试后门。
+
+当前 Move 与 Media Drop 的边界及尾部排列由 `movix.app.magnetic` 共用；adapter 经 app callback 消费 `plan_magnetic_insert` 的纯 MoveClipEdit 投影，Media Drop 与既有 Clip Move 均为轨道局部拖动，不使用显式 Source Insert 的跨轨 sync policy。

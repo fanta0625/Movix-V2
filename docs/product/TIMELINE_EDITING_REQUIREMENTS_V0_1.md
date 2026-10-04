@@ -626,6 +626,7 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
   - **跨轨移出主轨**（源在主轨、目标为其他同类轨）：源区间只在主轨内按 `TE-REQ-103` 压缩；主轨中起点不早于源区间 end 的后续 Clip 左移，且这些 Clip 的 linked companion 同步左移。被移动的 Clip 集按 pointer 精确帧时间放到目标轨，pointer primary 换到目标轨；被移动 linked pair 的 Audio companion 按目标 Video 轨的显式持久配对（§25）移到其配对音频轨，两成员共享同一精确时间增量。目标 Video 轨没有显式配对时 companion 保持当前 Audio Track，不按序号、名称、相邻位置、`AVClipLink` 或历史顺序猜测，不拒绝、不另建轨。目标轨、其它 Video/Audio/字幕轨及其内容都保持绝对时间，不因 `sync_locked=True` 参与本次压缩；被移动集合从位移集合中排除，任一参与项只位移一次。拖动 ghost 连续跟随 pointer 精确时间（不因目标轨单空隙硬停），release 与提交使用同一 final-state 磁性计划与 Core collision owner；精确时间重叠或无法合法完成时整体结构化拒绝，不自动改投最近空隙或相邻轨。
   - **跨轨移入主轨**（源在非主轨、目标为主轨）：目标边界按 `TE-REQ-102` 取落点最近的主轨边界；被移动的 Clip 集按该边界插入，只将主轨起点不早于该边界的项及这些项的 linked companion 右移插入跨度。源副轨及其它轨的无关内容保持绝对时间，不因 `sync_locked=True` 参与本次位移；源轨不压缩，按其精确 move 留下 gap。被拖 linked pair 仍按同一增量移动；companion 目标是主视频轨的显式持久配对（§25），未配对时保持原轨；其 final-state collision 不得以移动无关内容绕过。
   - 磁性关闭、或源与目标都在非主轨时，按 `TE-REQ-056` 精确 move，无 ripple。跨轨磁性 Move 的坐标基准、求值顺序、linked companion、selection 边界、Snap 优先级与 gap 保留细则见 21.7。
+- 已有 Clip Move 与 Media Panel drop 的统一拖动反馈（2026-10-04 用户决定）：按住鼠标时 Clip/selection 的手持 ghost 在 Timeline 内容区域按原始指针连续自由移动，磁性、Snap 与新建轨道槽位不钳制 ghost；已有 Clip Move 的左缘仍受下述 Timeline 0 硬边界约束；另显示透明落点方框，按现有磁性、Snap、帧网格、目标轨、新轨及 collision/locked 规则投影 app 候选的最终位置。非法候选不显示可提交框，保留拒绝反馈；松手确认该候选，Esc 取消且零副作用。目标轨让位仍按原规则预演。此条 supersede `TE-REQ-104A` 中“dragged Clip/selection 占据预览槽位”的手持视觉，以及旧 Move overlay 与提交几何一致的表述；一致性由落点框承担。已有 Clip Move 保留 Timeline 0 硬边界：手持卡片左缘到达 0 后停止，鼠标继续向左且仍在真实画布内时，候选与合法提交均停在 0；不把负时间手持位置当作非法落点。同样适用于 Media Panel drop：素材卡片在画布内按原始指针连续移动，合法落点框按素材插入计划显示；空 Timeline 的框固定 0 秒和首轨位置，新建区的框显示实际新增轨槽位。此条同时 supersede 旧素材 placement ghost 直接吸附落点及空画布 ghost 整体边界夹取的视觉表述；内容仍由画布裁剪。两种拖动共用手持卡片组件及落点框投影/渲染，不改变各自 Move/Place 计划、Trim 或编辑事务规则。
 - `TE-REQ-104A`（逐轨磁性插入与拖动期预演，2026-09-30 用户决定）：启用磁性的目标 MEDIA Track 在 pointer 进入其两个 Clip 之间、或进入某 Clip 前/后半部且意图可解析为相邻插入边界时，解析为磁性插入：dragged Clip/selection 占据预览槽位，目标轨插入边界及其后的 Clip 在拖动期显示右移后的 presentation-only 预览；释放成功后用同一个 final-state 计划在单次手势、单个 `ProjectSession` transaction、单个 history entry 内原子提交，预览不修改 Project/history/dirty/revision。同一磁性轨内 Move 压缩原位置并在目标边界重新插入形成换序；从副轨移入另一条磁性轨时源副轨留下 gap、目标轨后续 Clip 右移；移入主轨继续复用 `TE-REQ-104` 主轨规则；目标轨磁性关闭时保持 `TE-REQ-056` 精确 Move，碰撞结构化拒绝。
 - `TE-REQ-104B`（主轨拖离的两阶段反馈例外，2026-09-30 用户决定）：从主轨拖离时，拖动尚未提交期间源主轨保持原布局和空位，不显示源轨压缩预演；目标轨若磁性开启，仍显示目标插入与后续内容让位预演。释放成功后在同一事务内压缩主轨源区间并完成目标插入。该例外只影响拖动期反馈，不改变最终提交的原子性与几何一致性；文档与 UI 不得宣称源轨拖动预览与提交完全一致。
 - `TE-REQ-105`（主轨 Trim）：磁性开启时，主轨 Clip 的 end 边缘 trim 使参与轨上起点不早于该 Clip 原 end 的项同步位移同一精确增量；start 边缘 trim 采用既有 ripple start 语义：左边缘既能够向右缩短，也能够在 source handle 允许范围内向左恢复，覆盖同一次手势往返以及松手后再次拖动恢复；首个 Clip 位于 Timeline 0 时同样可恢复，不得将有效恢复误当成工程负时间而拒绝。最小时长、source handle、collision 与 locked 边界不变。`Ctrl`+边缘的显式 ripple/roll（`TE-REQ-057`）保持独立，显式高级 trim 不再额外叠加磁性位移。磁性关闭时按 `TE-REQ-057` 精确 trim。
@@ -748,6 +749,9 @@ R1c共锁定九项Timeline产品决定：六项既有决定`OPEN-007`、`OPEN-02
 
 
 ## 24. Timeline 已有 Clip 拖入空白创建副轨
+
+> 2026-10-04 当前拖动规则补充：既有 Clip Move 与 Media Panel Drop 共用 app 的磁性边界和尾部排列计划。每条 MEDIA Track 独立决定磁性参与；目标为开启磁性的非空轨时，按最近边界插入，内部 gap 的后侧起点映射到前一个 Clip 的末端，插入后目标下游按顺序连续排列，因此 `A gap B` 插入 C 得到 `A C B`。保留首个 Clip 前的原有留白；空轨/新轨按指针时间落位。Move 移出任何开启磁性的源轨时闭合移走区间；关闭磁性的源轨保留原时间。拖动编辑只改变源轨和目标轨，不以其他轨的 sync lock 推动或拒绝落位；显式 Source Insert/Delete 的同步规则不变。本条 supersede TE-REQ-104A/本节旧“副轨源不动”及“Media Drop 仅主轨磁性 Insert”的拖动描述。Move 和 Drop 的手持卡片左边界均止于时间 0；落点框与提交位置一致，非法位置无落点框，取消零副作用。
+
 
 用户确认的结果：副轨已有三个 Clip 时，可拖其中一个到轨道集合下方的空白编辑画布，松手直接形成新副轨。此规则扩展 `TE-REQ-056` 的目标区域；§22 的 Media Panel 放置仍走原有入口。跨轨主轨 Move 的局部位移规则已原位更新 §21.4/§21.7；显式 Insert、Media Panel 磁性插入、主轨换序/Delete/Trim 的 sync-lock 规则不变。
 

@@ -5,6 +5,7 @@ from .document_child_lifecycle import (
     DocumentExportLifecyclePort,
     DocumentPreviewLifecyclePort,
 )
+from .magnetic import plan_magnetic_insert
 from .playback import (
     AVPlaybackTuning,
     AVPreviewFrame,
@@ -233,6 +234,7 @@ from .workspace_commands import (
 )
 
 __all__ = [
+    "plan_magnetic_insert",
     "AVPlaybackTuning",
     "AVPreviewCoordinator",
     "AVPreviewFrame",

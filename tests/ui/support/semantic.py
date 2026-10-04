@@ -2285,8 +2285,7 @@ class TimelineDriver(QtSemanticDriver):
     def placement_ghost_new_track_hint_visible(self) -> bool:
         """Whether the ghost says the drop will create the default Track(s)."""
 
-        item = self._quick_item("timelinePlacementGhostNewTrack")
-        return bool(item.isVisible())
+        return self.move_new_track_hint_visible()
 
     def move_new_track_hint_visible(self) -> bool:
         """Whether the existing Clip Move previews a new Track."""
@@ -2294,14 +2293,16 @@ class TimelineDriver(QtSemanticDriver):
         from PySide6.QtCore import QObject
         from PySide6.QtQuick import QQuickItem
 
-        repeater = self.qml_root.findChild(QObject, "timelineMoveOverlays")
+        repeater = self.qml_root.findChild(
+            QObject, "timelineDragPlacementPreviews"
+        )
         if repeater is None:
             return False
         for index in range(repeater.property("count")):
             overlay = self._repeater_item(repeater, index)
             if overlay is None:
                 continue
-            hint = overlay.findChild(QQuickItem, "timelineMoveNewTrackHint")
+            hint = overlay.findChild(QQuickItem, "timelineDragNewTrackHint")
             if hint is not None and hint.isVisible():
                 return True
         return False
@@ -2309,8 +2310,18 @@ class TimelineDriver(QtSemanticDriver):
     def placement_ghost_new_track_hint_text(self) -> str:
         """The localized new-Track hint the ghost currently shows."""
 
-        item = self._quick_item("timelinePlacementGhostNewTrack")
-        return str(item.property("text") or "")
+        from PySide6.QtCore import QObject
+        from PySide6.QtQuick import QQuickItem
+
+        repeater = self.qml_root.findChild(
+            QObject, "timelineDragPlacementPreviews"
+        )
+        for index in range(repeater.property("count")):
+            frame = self._repeater_item(repeater, index)
+            hint = frame.findChild(QQuickItem, "timelineDragNewTrackHint")
+            if hint is not None and hint.isVisible():
+                return str(hint.property("text") or "")
+        return ""
 
 
 
@@ -3446,6 +3457,13 @@ class TimelineDriver(QtSemanticDriver):
             )
             for visual in envelope.drag_overlay.clips
         )
+
+    def move_placement_previews(self) -> tuple[dict[str, Any], ...]:
+        """Read the final drop frames presented by the real QML leaf."""
+
+        raw = self.quick_view.rootObject().property("dragPlacementPreview")
+        rows = raw.toVariant() if hasattr(raw, "toVariant") else raw
+        return tuple(rows or ())
 
     def drag_overlay_geometry(self, visual_key: str) -> Any:
         """Return the full immutable geometry of one active drag overlay card."""

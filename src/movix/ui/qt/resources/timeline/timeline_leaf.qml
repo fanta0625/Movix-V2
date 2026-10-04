@@ -10,7 +10,7 @@ Item {
     property string rendererCapability: "unknown"
     property var themeTokens: ({})
     property var rejectionVisual: ({})
-    property var moveNewTrackVisual: ({})
+    property var dragPlacementPreview: []
     property bool snapEnabled: false
     property bool snapInverted: false
     property bool magneticEnabled: false
@@ -86,6 +86,17 @@ Item {
     property var pointerVisual: []
     property var bladeVisual: ({})
     property var placementVisual: ({})
+    property var mediaDragVisual: ({})
+
+    component DragFeedbackCard: Rectangle {
+        property bool valid: true
+        property string fillToken: "text_primary"
+        radius: 2
+        color: root.themeColor(valid ? fillToken : "error")
+        opacity: 0.34
+        border.width: 1
+        border.color: root.themeColor(valid ? "text_primary" : "error")
+    }
     property int renderedCardCount: cardsModel ? cardsModel.cardCount : 0
     property int renderedTrackCount: projection.tracks.length
     property int renderedTickCount: projectionTicks.length
@@ -1428,23 +1439,51 @@ Item {
                     // never lags the cursor. A magnetic give-way is drawn by
                     // moving the real displaced card (``cardMovePreview``),
                     // not by a second translucent overlay here.
-                    Rectangle {
+                    DragFeedbackCard {
                         anchors.fill: parent
-                        color: root.dragOverlayColor(moveGhost.modelData.mode)
-                        opacity: 0.34
-                        border.width: 2
+                        fillToken: "text_primary"
+                        color: moveGhost.modelData.mode === "move"
+                            ? root.themeColor(fillToken)
+                            : root.dragOverlayColor(moveGhost.modelData.mode)
+                        border.width: moveGhost.modelData.mode === "move" ? 1 : 2
                         border.color: moveGhost.modelData.mode === "move"
-                            ? root.themeColor("playhead")
+                            ? root.themeColor("text_primary")
                             : root.dragOverlayColor(moveGhost.modelData.mode)
                     }
+                }
+            }
+
+            Repeater {
+                objectName: "timelineDragPlacementPreviews"
+                model: root.dragPlacementPreview
+                delegate: Rectangle {
+                    required property var modelData
+                    objectName: "timelineDragPlacement-" + modelData.visualKey
+                    x: modelData.x * root.projectionViewport.scaleX
+                    y: modelData.y - root.projection.ruler.geometry.height
+                    width: Math.max(
+                        1, modelData.width * root.projectionViewport.scaleX
+                    )
+                    height: Math.max(1, modelData.height)
+                    z: 26
+                    color: "transparent"
+                    border.width: 2
+                    border.color: root.themeColor("playhead")
                     Text {
-                        objectName: "timelineMoveNewTrackHint"
-                        visible: root.moveNewTrackVisual.visualKey
-                            === moveGhost.modelData.visualKey
+                        objectName: "timelineDragNewTrackHint"
+                        visible: parent.modelData.newTrack
                         anchors.left: parent.left
                         anchors.bottom: parent.top
                         color: root.themeColor("text_primary")
-                        text: qsTr("New media track")
+                        text: parent.modelData.emptyTimeline === true
+                            ? qsTr("New track") : qsTr("New media track")
+                    }
+                    Text {
+                        anchors.left: parent.left
+                        anchors.top: parent.bottom
+                        text: parent.modelData.timeLabel || ""
+                        color: root.themeColor("text_secondary")
+                        font.pixelSize: 9
                     }
                 }
             }
@@ -1469,57 +1508,39 @@ Item {
                 z: 9000
             }
 
-            Rectangle {
+            DragFeedbackCard {
                 id: placementGhost
                 objectName: "timelinePlacementGhost"
                 readonly property bool ghostActive:
-                    root.placementVisual.active === true
+                    root.mediaDragVisual.active === true
                 readonly property bool ghostValid:
-                    root.placementVisual.valid === true
+                    root.mediaDragVisual.valid === true
                 readonly property bool ghostLinked:
-                    root.placementVisual.linked === true
+                    root.mediaDragVisual.linked === true
                 readonly property string ghostThemeToken:
-                    root.placementVisual.themeToken || ""
-                readonly property bool ghostNewTrack:
-                    root.placementVisual.newTrack === true
-                readonly property string ghostNewTrackLabel:
-                    root.placementVisual.emptyTimeline === true
-                    ? qsTr("New track")
-                    : qsTr("New media track")
+                    root.mediaDragVisual.themeToken || ""
                 visible: placementGhost.ghostActive
                 x: (placementGhost.ghostActive === true
-                    ? root.placementVisual.x
+                    ? root.mediaDragVisual.x
                     : 0) * root.projectionViewport.scaleX
                 y: (placementGhost.ghostActive === true
-                    ? root.placementVisual.y
+                    ? root.mediaDragVisual.y
                     : 0) - root.projection.ruler.geometry.height
                 width: Math.max(
                     1,
                     (placementGhost.ghostActive === true
-                        ? root.placementVisual.width
+                        ? root.mediaDragVisual.width
                         : 1) * root.projectionViewport.scaleX
                 )
                 height: Math.max(
                     1,
                     placementGhost.ghostActive === true
-                        ? root.placementVisual.height
+                        ? root.mediaDragVisual.height
                         : 1
                 )
-                radius: 2
                 clip: true
-                // Same card theme tokens and radius as the committed Clip so
-                // the placement reads as the Clip that will be created. The
-                // token and linked flag are the app placement projection.
-                color: placementGhost.ghostValid
-                    ? root.themeColor(
-                        placementGhost.ghostThemeToken || "video_clip"
-                    )
-                    : root.themeColor("error")
-                opacity: placementGhost.ghostValid ? 0.78 : 0.5
-                border.width: 2
-                border.color: placementGhost.ghostValid
-                    ? root.themeColor("accent_violet")
-                    : root.themeColor("error")
+                valid: ghostValid
+                fillToken: ghostThemeToken || "video_clip"
                 z: 9500
 
                 Text {
@@ -1528,7 +1549,7 @@ Item {
                     y: 5
                     width: Math.max(1, parent.width - 16)
                     text: root.localizedProjectionLabel(
-                        root.placementVisual.label || ""
+                        root.mediaDragVisual.label || ""
                     )
                     color: root.themeColor("text_primary")
                     font.pixelSize: 11
@@ -1543,30 +1564,6 @@ Item {
                     text: qsTr("LINKED")
                     color: root.themeColor("warning")
                     font.pixelSize: 9
-                }
-
-                Text {
-                    objectName: "timelinePlacementGhostNewTrack"
-                    // A Track-creating drop has no real lane under the pointer,
-                    // so the preview must say which Track the confirmed drop
-                    // will create instead of looking like an existing one.
-                    visible: placementGhost.ghostNewTrack
-                    x: 8
-                    y: placementGhost.ghostLinked ? 47 : 34
-                    text: placementGhost.ghostNewTrackLabel
-                    color: root.themeColor("accent_violet")
-                    font.pixelSize: 9
-                }
-
-                Text {
-                    objectName: "timelinePlacementGhostTime"
-                    x: 8
-                    y: placementGhost.ghostLinked ? 34 : 21
-                    width: Math.max(1, parent.width - 16)
-                    text: root.placementVisual.timeLabel || ""
-                    color: root.themeColor("text_secondary")
-                    font.pixelSize: 9
-                    elide: Text.ElideRight
                 }
             }
 

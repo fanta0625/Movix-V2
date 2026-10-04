@@ -7,9 +7,10 @@ does not own Project truth (``movix.core``) or the single transaction
 (``movix.editing``), and it produces ordinary :class:`ProjectEditOperation`
 values so the existing atomic batch owner commits them.
 
-Magnetic behaviour is only active when a main video Track identity exists and
-the per-tab magnetic toggle is on. The toggle itself is session-only and is
-supplied by the caller; this module never reads Qt or session state.
+Drag magnetism follows each Media Track's session-only switch. Move and Media
+Drop share boundary resolution and target-tail packing. Explicit Source Insert
+and main-Track delete retain their own participation rules. Callers supply the
+switches; this module never reads Qt or session state.
 """
 
 from __future__ import annotations
@@ -98,8 +99,9 @@ def magnetic_boundary(
 
     The candidate boundaries are the Sequence start, every main-Track item
     start and end. A drop inside a clip therefore lands on the nearer of its
-    two edges (the half rule); a drop in a gap lands on the nearer neighbour;
-    a drop at or after the main content end lands on that end. ``TE-REQ-102``.
+    two edges (the half rule). A later Clip start after a gap maps to the
+    predecessor end, so drag insertion closes internal gaps. Leading space is
+    retained. A drop after the content end lands on that end.
     """
 
     if not isinstance(timeline, Timeline):
@@ -109,17 +111,7 @@ def magnetic_boundary(
     track = timeline.get_track(main_track_id)
     if track.kind is not TrackKind.MEDIA:
         raise ValueError("main_track_id must reference a media track")
-    candidates: list[Time] = [Time.zero()]
-    for item in track.items:
-        candidates.append(item.timeline_range.start)
-        candidates.append(item.timeline_range.end)
-    return min(
-        candidates,
-        key=lambda value: (
-            abs((value - at).to_fraction()),
-            value.to_fraction(),
-        ),
-    )
+    return _composite_boundary(track.items, at)
 
 
 def main_track_content_end(
@@ -163,12 +155,12 @@ def media_drop_time(
 
     * an empty Timeline always starts at exact ``Time.zero()``;
     * a drop that creates a new Track on a non-empty Timeline keeps the exact
-      pointer time, because the new lane has no existing content, no main-Track
+      non-negative pointer time, because it has no content, no main-Track
       identity and no nearest magnetic boundary (``TE-REQ-117``);
     * the auto-created main-Track sequential-append context (magnetic on) only
       applies when the resolved lane really is that main Track; a drop on any
-      other existing Video/Audio lane keeps its exact pointer placement and is
-      never silently pulled onto the main content EOS;
+      other existing Media lane follows its own magnetic switch and is never
+      pulled onto the main content EOS;
     * on the main Track in that context the material is appended at the main
       Track content end rather than at the pointer's horizontal position, so no
       trailing gap is created;
@@ -193,18 +185,19 @@ def media_drop_time(
         # main-Track sequential append nor the nearest magnetic boundary can
         # apply to it.
         return at
-    if target_track_id is not None and target_track_id != main_track_id:
+    target = main_track_id if target_track_id is None else target_track_id
+    if not magnetic or target is None:
         return at
-    if not magnetic or main_track_id is None:
+    if not timeline.get_track(target).items:
         return at
-    if sequential_append:
+    if sequential_append and target == main_track_id:
         return main_track_content_end(
             timeline=timeline,
             main_track_id=main_track_id,
         )
     return magnetic_boundary(
         timeline=timeline,
-        main_track_id=main_track_id,
+        main_track_id=target,
         at=at,
     )
 
@@ -283,7 +276,7 @@ def plan_magnetic_move(
     magnetic switch is on participates as a magnetic target. A move into a
     magnetic target (or a reorder inside it) inserts at the nearest boundary
     and pushes later content; a same-Track move compacts the source first. A
-    move out of the main Media Track always compacts the main source. A move
+    move out of an enabled magnetic source closes the removed interval. A move
     between two non-main Tracks where the target is not magnetic is not a
     magnetic move and is rejected here so the caller cannot silently guess it.
     ``magnetic_track_ids`` defaults to ``{main_track_id}`` for the original
@@ -379,17 +372,65 @@ def _composite_boundary(
     items: SequenceCollection[object],
     at: Time,
 ) -> Time:
-    candidates: list[Time] = [Time.zero()]
+    candidates: list[tuple[Time, Time]] = [(Time.zero(), Time.zero())]
+    previous_end: Time | None = None
     for item in items:
-        candidates.append(item.timeline_range.start)
-        candidates.append(item.timeline_range.end)
+        # A start bordering a gap inserts immediately after its predecessor.
+        candidates.append((
+            item.timeline_range.start,
+            item.timeline_range.start if previous_end is None else previous_end,
+        ))
+        candidates.append((item.timeline_range.end, item.timeline_range.end))
+        previous_end = item.timeline_range.end
     return min(
         candidates,
         key=lambda value: (
-            abs((value - at).to_fraction()),
-            value.to_fraction(),
+            abs((value[0] - at).to_fraction()),
+            value[0].to_fraction(),
         ),
+    )[1]
+
+
+def plan_magnetic_insert(
+    *,
+    timeline: Timeline,
+    track_id: EntityId,
+    at: Time,
+    duration: Time,
+) -> tuple[MoveClipEdit, ...]:
+    """Pack target content after a drag insertion, without touching other lanes.
+
+    Move and Media Drop consume this same exact plan for preview and commit.
+    Locked content is validated by the final editing candidate, atomically.
+    """
+    if at < Time.zero() or duration <= Time.zero():
+        raise ValueError("insertion time/duration must be non-negative/positive")
+    track = timeline.get_track(track_id)
+    if track.kind is not TrackKind.MEDIA:
+        raise ValueError("track_id must reference a media track")
+    return _pack_magnetic_tail(
+        track_id=track_id,
+        items=tuple((item, item.timeline_range.start) for item in track.items),
+        pivot=at,
+        cursor=at + duration,
     )
+
+
+def _pack_magnetic_tail(
+    *,
+    track_id: EntityId,
+    items: SequenceCollection[tuple[object, Time]],
+    pivot: Time,
+    cursor: Time,
+) -> tuple[MoveClipEdit, ...]:
+    moves: list[MoveClipEdit] = []
+    for item, start in items:
+        if start < pivot:
+            continue
+        if item.timeline_range.start != cursor:
+            moves.append(MoveClipEdit(item.id, track_id, cursor))
+        cursor = cursor + item.timeline_range.duration
+    return tuple(moves)
 
 
 def _plan_composite_magnetic_delete(
@@ -493,18 +534,13 @@ def _plan_composite_magnetic_move(
         return MagneticPlanRejection.build(
             MagneticPlanCode.MOVE_TARGET_INCOMPATIBLE
         )
-    source_is_main = (
-        main_track_id is not None and primary_track.id == main_track_id
-    )
     # A Track only magnetizes when its switch is on and it actually has content
     # to insert between; an empty magnetic lane keeps the exact pointer time,
     # matching the media-drop rule for a lane with nothing to displace.
     target_magnetic = (
         effective_target in magnetic_track_ids and bool(target_track.items)
     )
-    source_magnetic_main = (
-        source_is_main and primary_track.id in magnetic_track_ids
-    )
+    source_magnetic = primary_track.id in magnetic_track_ids
     if effective_target == primary_track.id:
         # Same-Track move: a magnetic Track compacts the source and reinserts at
         # the nearest boundary; anything else is a plain exact move.
@@ -525,10 +561,10 @@ def _plan_composite_magnetic_move(
             MagneticPlanCode.MOVE_TARGET_INCOMPATIBLE
         )
     if target_magnetic:
-        if source_magnetic_main:
+        if source_magnetic:
             return _plan_composite_move_out_magnetic(
                 timeline=timeline,
-                main_track_id=main_track_id,
+                main_track_id=primary_track.id,
                 target_track_id=effective_target,
                 selected_clip_ids=selected_clip_ids,
                 at=at,
@@ -540,10 +576,10 @@ def _plan_composite_magnetic_move(
             selected_clip_ids=selected_clip_ids,
             at=at,
         )
-    if source_magnetic_main:
+    if source_magnetic:
         return _plan_composite_move_out(
             timeline=timeline,
-            main_track_id=main_track_id,
+            main_track_id=primary_track.id,
             selected_clip_ids=selected_clip_ids,
             target_track_id=effective_target,
             at=at,
@@ -582,34 +618,29 @@ def _plan_composite_reorder(
         if start >= run_end:
             start = start - run_duration
         compacted.append((item, start))
-    candidates: list[Time] = [Time.zero()]
-    for item, start in compacted:
-        candidates.append(start)
-        candidates.append(start + item.timeline_range.duration)
-    boundary = min(
-        candidates,
-        key=lambda value: (
-            abs((value - at).to_fraction()),
-            value.to_fraction(),
-        ),
-    )
-    # ``TE-REQ-102``: the Clip's own end boundary is remapped back to the run
-    # start, so dropping a Clip on its own end is an identity move (mirrors the
-    # v0.4 ``_remap_boundary`` half rule).
+    # Resolve the original insertion boundary once, then remove the source.
+    boundary = _composite_boundary(main_track.items, at)
     if boundary >= run_end:
         boundary = boundary - run_duration
     elif boundary > run_start:
         boundary = run_start
-    operations: list[MoveClipEdit] = []
+    if boundary == run_start:
+        return (MoveClipsEdit(tuple(
+            MoveClipEdit(clip.id, main_track_id, clip.timeline_range.start)
+            for clip in run
+        )),)
+    # ``TE-REQ-102``: the Clip's own end boundary is remapped back to the run
+    # start, so dropping a Clip on its own end is an identity move (mirrors the
+    # v0.4 ``_remap_boundary`` half rule).
+    operations = list(_pack_magnetic_tail(
+        track_id=main_track_id,
+        items=tuple(compacted),
+        pivot=boundary,
+        cursor=boundary + run_duration,
+    ))
     for item, start in compacted:
-        if start >= boundary:
-            operations.append(
-                MoveClipEdit(item.id, main_track_id, start + run_duration)
-            )
-        elif start != item.timeline_range.start:
-            operations.append(
-                MoveClipEdit(item.id, main_track_id, start)
-            )
+        if start < boundary and start != item.timeline_range.start:
+            operations.append(MoveClipEdit(item.id, main_track_id, start))
     for clip in run:
         operations.append(
             MoveClipEdit(
@@ -701,17 +732,10 @@ def _plan_composite_move_out_magnetic(
     )
     target_track = timeline.get_track(target_track_id)
     boundary = _composite_boundary(target_track.items, at)
-    for item in target_track.items:
-        if item.id in removed:
-            continue
-        if item.timeline_range.start >= boundary:
-            moves.append(
-                MoveClipEdit(
-                    item.id,
-                    target_track_id,
-                    item.timeline_range.start + run_duration,
-                )
-            )
+    moves.extend(plan_magnetic_insert(
+        timeline=timeline, track_id=target_track_id,
+        at=boundary, duration=run_duration,
+    ))
     for clip in run:
         moves.append(
             MoveClipEdit(
@@ -758,15 +782,10 @@ def _plan_composite_move_in(
     duration = run_end - run_start
     main_track = timeline.get_track(main_track_id)
     boundary = _composite_boundary(main_track.items, at)
-    for item in main_track.items:
-        if item.timeline_range.start >= boundary:
-            operations.append(
-                MoveClipEdit(
-                    item.id,
-                    main_track_id,
-                    item.timeline_range.start + duration,
-                )
-            )
+    operations.extend(plan_magnetic_insert(
+        timeline=timeline, track_id=main_track_id,
+        at=boundary, duration=duration,
+    ))
     for _track, clip in selected:
         operations.append(
             MoveClipEdit(
@@ -779,6 +798,7 @@ def _plan_composite_move_in(
 
 
 __all__ = [
+    "plan_magnetic_insert",
     "MagneticPlan",
     "MagneticPlanCode",
     "MagneticPlanRejection",

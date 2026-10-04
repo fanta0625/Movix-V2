@@ -147,3 +147,52 @@
 | M25d | `movix --debug` 重复 M25a–M25c | Diagnostics 无 traceback；开关状态不进入 Project/schema/history | 正式入口无异常 |
 
 证据边界：本条目只验证逐轨磁性开关的 session-only 与 Save/Close/Reopen 行为；物理鼠标、DPI/RHI/backend/device、native dialog、窗口生命周期与完整产品验收仍按既有边界延期。
+
+
+## Clip Move / Media Drop 统一自由拖动与落点框（2026-10-04，待人工复验）
+
+状态：`DEFERRED`，本次未取得正式物理 Windows GUI 证据，不扩大既有 PASS 范围。
+自动回归入口：`tests/ui/test_qt_main_track_magnetic_semantic.py`、
+`tests/ui/test_qt_cross_track_move_semantic.py`、
+`tests/ui/test_qt_media_panel_drop_semantic.py`、
+`tests/ui/test_qt_timeline_hit_and_wheel_regressions.py`。
+
+前置：本地 Windows 物理 console、可用 PySide6/RHI；从正式命令
+`movix tests/fixtures/media/linked_av_project.movix.json` 打开工程。
+fixture 中已存在本地素材时保留用户数据；无需素材可解码即可检查 Clip 几何。
+以下检查同时覆盖累计待验的同轨/跨轨磁性、磁性关闭碰撞、取消与新轨移动范围：
+
+1. 磁性开启，在 Clip 主体按住拖动，缓慢左右上下移动、穿过相邻 Clip 及跨轨。
+   手持卡片连续跟随指针；另一个透明高亮方框停在合法最终槽位，目标轨内容让位；
+   同轨重排时方框反映源区间压缩后的最终位置。松手后 Clip 与方框一致。
+2. Undo 后重复拖动并按 Esc：工程原布局恢复，方框、手持卡片及让位反馈全部清除。
+3. 关闭目标轨磁性，在空隙放置，开启 Snap 后靠近边缘再拖离：手持卡片保持连续，
+   方框按精确帧时间/Snap 变化。拖入碰撞或锁定轨时无合法框、有拒绝反馈；
+   松手零工程副作用。再移回合法区应恢复方框。
+4. Clip 左缘拖至 0 秒后，鼠标仍在真实画布内继续向左：手持卡片和合法框均停在
+   0，松手落在 0。再拖至轨道集合下方新建带：手持卡片连续移动，框停在实际新轨位置。松手新建一次轨道并移动；一次 Undo 完整恢复。
+5. 多选连续 Clip 后同轨/跨轨拖动，每个被操作 Clip 有最终落点框；
+   切标签/关闭或取消后不残留。检查窗口裁剪、缩放/滚动后的框对齐、静态文字与表格线。
+
+6. 从 Media Panel 按住素材进入已有轨道，在 Clip 中部缓慢左右上下移动：
+   素材卡片连续跟手，独立方框按磁性边界/顺序追加显示；松手后新增 Clip 对齐方框，
+   一次 Undo 恢复。重复并按 Esc，卡片、框和让位反馈全部清除。
+7. 新建空工程并导入素材，拖到画布非零时间：卡片跟手，框位于 0 秒/首轨顶部；
+   松手建立首轨并从 0 秒落卡。已有轨时拖入新建带，卡片跟手，框标实际新增槽位。
+8. 素材拖入锁轨或关闭磁性后的碰撞区：显示拒绝卡片，无合法落点框；松手零副作用。
+   拖出画布、再进入、滚动/缩放后核对卡片和框坐标及释放/取消清理。
+
+检查控制台无 traceback、释放不跳到不同于方框的位置。offscreen/QTest 只作自动回归，
+不替代物理鼠标、hover/焦点、DPI、正式窗口/RHI 或完整 Timeline 产品验收。
+
+
+### 累计待验收：共享磁性拖动补充（2026-10-04，DEFERRED）
+
+正式入口 `movix` 或 `movix tests/fixtures/media/linked_av_project.movix.json`；要求本地 Windows 物理 console 与真实可见 Qt 窗口。使用已加载或手动指定主轨的工程，准备主/副 MEDIA 轨均开启磁性且 `A gap B`，另一轨可有 sync-locked Clip 横跨落点。
+
+1. 从 Media Panel 拖 C 到主轨与副轨的 gap，观察手持卡片自由移动、落点框及真实尾部让位；释放应为 `A C B`，另一轨保持原时间，Undo 一次完整恢复。
+2. 从 Timeline 另一磁性轨拖 C 到相同落点，应产生相同目标排列，源轨移走位置闭合；关闭源轨磁性后重复，源轨保留空隙。
+3. 将素材/Clip 卡片向左拖过 0，卡片停在 0，落点框不为负，释放后落位 0；在新建轨道区域重复素材拖入。
+4. 关闭目标磁性，重叠处应拒绝；锁定轨应拒绝；Esc/离开/取消无历史或 dirty 变化。观察滚动、缩放、框线、动画与控制台 traceback。
+
+上述为待执行人工步骤；offscreen 自动回归不替代正式 GUI 证据。不保存任务 fixture 的人工更改。

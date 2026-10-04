@@ -32,7 +32,7 @@ from movix.core import (
     Time,
     TrackKind,
 )
-from movix.core._project_codec import project_from_bytes
+from movix.core._project_codec import project_from_bytes, project_to_bytes
 from movix.ui.qt import WorkspaceWindow
 
 from tests.ui.support.semantic import WorkspaceDriver
@@ -151,6 +151,7 @@ def _empty_timeline_from_fixture(
     with open(_FIXTURES / project, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     data["timeline"]["tracks"] = []
+    data["sequence"]["main_media_track_id"] = None
     with open(target, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
     return target
@@ -595,15 +596,15 @@ def test_drop_on_empty_timeline_conforms_a_rate_incompatible_asset(
         _dispose(window, qt_application)
 
 
-def test_empty_timeline_ghost_follows_the_pointer_and_clamps_to_the_canvas(
+def test_empty_timeline_ghost_follows_pointer_with_separate_landing_frame(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     """``TE-REQ-052A``/``TE-SC-031``: the free empty-canvas preview.
 
-    The empty canvas has no real lane, so the Clip-shaped preview follows the
-    pointer's own y and is clamped inside the editing canvas; the committed
-    default Tracks stay the app's decision.
+    The empty canvas has no real lane, so the held card follows the pointer
+    and the canvas clips it. A separate frame previews the first Track at
+    zero time; the committed default Track stays the app's decision.
     """
 
     project_file = _empty_timeline_project(tmp_path)
@@ -634,7 +635,7 @@ def test_empty_timeline_ghost_follows_the_pointer_and_clamps_to_the_canvas(
         media.move_asset_drag(second)
         moved = timeline.placement_ghost_geometry()
         assert moved["y"] == pytest.approx(96.0, abs=1.0)
-        # The horizontal time/duration stays the exact app placement.
+        # The held card keeps its horizontal pointer position and duration.
         assert moved["x"] == pytest.approx(geometry["x"], abs=0.5)
         assert moved["width"] == pytest.approx(geometry["width"], abs=0.5)
 
@@ -646,10 +647,12 @@ def test_empty_timeline_ghost_follows_the_pointer_and_clamps_to_the_canvas(
         clamped = timeline.placement_ghost_geometry()
         assert clamped["y"] > moved["y"]
         assert clamped["y"] >= -0.5
-        assert (
-            clamped["y"] + ruler_height + clamped["height"]
-            <= view_height + 1.0
+        assert clamped["y"] == pytest.approx(
+            view_height - ruler_height - 6.0, abs=1.0
         )
+        frame = timeline.move_placement_previews()[0]
+        assert frame["x"] == 0
+        assert frame["y"] == ruler_height
 
         above_ruler = timeline.canvas_global_point(
             Time.seconds(2),
@@ -943,6 +946,7 @@ def test_drop_collision_is_rejected_without_second_history_entry(
             track.id
             for track in _session(window).observe().project.timeline.tracks
         )
+        timeline.toggle_magnetic(0)
         media.drag_asset_over(asset_id, (first,))
         ghost = timeline.placement_ghost()
         assert ghost.get("valid") is False
@@ -1599,6 +1603,7 @@ def test_rejected_drop_reports_structured_blocker_and_recovery(
         )
         history_before = _session(window).observe().editing.history.entry_count
 
+        timeline.toggle_magnetic(0)
         driver.drag_media_asset_over_timeline(asset_id, first)
         assert timeline.placement_ghost().get("valid") is False
         driver.release_media_drag_at(first)
@@ -3019,8 +3024,12 @@ def test_drag_region_switches_pointer_card_and_clip_ghost(
         assert geometry["width"] == pytest.approx(
             float(ghost["width"]) * scale
         )
-        assert geometry["x"] == pytest.approx(float(ghost["x"]) * scale)
-        assert geometry["y"] == pytest.approx(float(ghost["y"]) - ruler_height)
+        held = dict(timeline.qml_root.property("mediaDragVisual"))
+        assert geometry["x"] == pytest.approx(float(held["x"]) * scale)
+        assert geometry["y"] == pytest.approx(float(held["y"]) - ruler_height)
+        frame = timeline.move_placement_previews()[0]
+        assert frame["x"] == ghost["x"]
+        assert frame["y"] == ghost["y"]
         assert geometry["height"] == pytest.approx(float(ghost["height"]))
 
         # Leaving the canvas restores the exact frozen card, not a new one.
@@ -3933,8 +3942,8 @@ def test_new_track_canvas_video_only_drop_lands_at_the_exact_pointer_time(
         assert ghost.get("trackKind") == "media"
         assert timeline.placement_ghost_new_track_hint_visible() is True
         assert int(ghost["x"]) == 2 * timeline.pixels_per_second()
-        # The ghost marks the real insertion slot (after the last existing
-        # Track), never the pointer's y.
+        # The candidate frame marks the real insertion slot (after the last
+        # existing Track), independently of the held card's pointer y.
         tracks = timeline.rendered_tracks()
         assert float(ghost["y"]) >= float(
             tracks[-1].geometry.y + tracks[-1].geometry.height
@@ -5097,5 +5106,125 @@ def test_new_track_canvas_drop_preserves_the_horizontal_viewport(
         assert len(created) == 1
         # The committed start is exactly the frame time the ghost promised.
         assert created[0].items[0].timeline_range.start == placement.at
+    finally:
+        _dispose(window, qt_application)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_media_drag_free_card_and_shared_landing_frame(
+    qt_application: object,
+    tmp_path: Path,
+    cancel: bool,
+) -> None:
+    """Media Drop shares Move feedback without changing its placement rules."""
+
+    from PySide6.QtCore import QPoint
+
+    project_file = _main_track_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        timeline = driver.timeline()
+        media = driver.media_panel()
+        asset_id = media.root.projections[0].asset_id
+        session = _session(window)
+        before = session.observe()
+        context = ProjectDocumentContext(_flavor(), project_file.as_posix())
+        before_bytes = project_to_bytes(before.project, target_context=context)
+        before_items = _track_items(window, "v1")
+        target = timeline.lane_global_point(0, Time.seconds(1))
+        media.drag_asset_over(asset_id, (target,))
+        frame = timeline.move_placement_previews()[0]
+        ghost = timeline.placement_ghost_geometry()
+        pixels = timeline.pixels_per_second()
+        assert ghost["x"] == pytest.approx(pixels, abs=1)
+        assert frame["x"] != pytest.approx(ghost["x"], abs=1)
+
+        moved_target = target + QPoint(5, 5)
+        media.move_asset_drag(moved_target)
+        moved = timeline.placement_ghost_geometry()
+        assert moved["x"] == pytest.approx(ghost["x"] + 5, abs=1)
+        assert moved["y"] == pytest.approx(ghost["y"] + 5, abs=1)
+        assert timeline.move_placement_previews()[0] == frame
+        hovered = session.observe()
+        assert project_to_bytes(hovered.project, target_context=context) == (
+            before_bytes
+        )
+        assert hovered.editing.history == before.editing.history
+
+        if cancel:
+            timeline.cancel_media_drag_with_escape()
+            assert project_to_bytes(
+                session.observe().project, target_context=context,
+            ) == before_bytes
+        else:
+            media.release_asset_drag(moved_target)
+            driver.wait_for(
+                lambda: len(_track_items(window, "v1"))
+                == len(before_items) + 1,
+                description="media placed at the previewed frame",
+            )
+            inserted = next(
+                clip for clip in _track_items(window, "v1")
+                if clip.id not in {item.id for item in before_items}
+            )
+            assert float(inserted.timeline_range.start.to_fraction()) == (
+                frame["x"] / pixels
+            )
+            assert session.observe().editing.history.entry_count == 1
+            timeline.click_undo()
+            driver.wait_for(
+                lambda: _track_items(window, "v1") == before_items,
+                description="undo media placement",
+            )
+        assert timeline.move_placement_previews() == ()
+        assert timeline.placement_ghost_geometry()["visible"] is False
+    finally:
+        _dispose(window, qt_application)
+
+
+def test_media_drag_new_track_stops_at_zero_and_commits_preview(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    """Raw new-Track feedback and its committed Clip share the zero bound."""
+
+    from PySide6.QtCore import QPoint
+
+    project_file = _main_track_project(tmp_path)
+    window = WorkspaceWindow()
+    try:
+        driver = _open(window, project_file)
+        timeline = driver.timeline()
+        media = driver.media_panel()
+        asset_id = media.root.projections[0].asset_id
+        session = _session(window)
+        original_tracks = {
+            track.id for track in session.observe().project.timeline.tracks
+        }
+        media.drag_asset_over(asset_id, (
+            timeline.new_track_canvas_global_point(Time.seconds(1)),
+        ))
+        left = timeline.new_track_canvas_global_point(Time.zero()) - QPoint(5, 0)
+        media.move_asset_drag(left)
+        assert timeline.placement_ghost_geometry()["x"] == 0
+        frame = timeline.move_placement_previews()[0]
+        assert frame["x"] == 0
+        assert frame["newTrack"]
+        assert session.observe().editing.history.entry_count == 0
+        media.move_asset_drag(left - QPoint(3, 0))
+        assert timeline.placement_ghost_geometry()["x"] == 0
+        media.release_asset_drag(left - QPoint(3, 0))
+        driver.wait_for(
+            lambda: session.observe().editing.history.entry_count == 1,
+            description="new Track media drop at zero",
+        )
+        added = [
+            track for track in session.observe().project.timeline.tracks
+            if track.id not in original_tracks
+        ]
+        assert len(added) == 1
+        assert added[0].items[0].timeline_range.start == Time.zero()
+        assert timeline.move_placement_previews() == ()
     finally:
         _dispose(window, qt_application)

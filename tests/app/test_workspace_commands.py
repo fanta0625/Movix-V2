@@ -10,6 +10,7 @@ from threading import Event, Thread
 import pytest
 
 import movix.app as app
+import movix.app.magnetic as magnetic_module
 import movix.app.workspace_commands as command_module
 from movix.app import (
     CommandDialogCancelledPayload,
@@ -1458,8 +1459,9 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 
 
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
+    assert app.plan_magnetic_insert is magnetic_module.plan_magnetic_insert
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 199
+    assert len(app.__all__) == len(set(app.__all__)) == 200
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)

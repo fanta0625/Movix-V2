@@ -223,7 +223,7 @@ def test_default_density_narrow_clip_body_move_commits(
             before.editing.history.entry_count + 1
         )
         assert _item(session, "clip-v2").timeline_range == TimeRange(
-            Time.seconds(3), Time.seconds(2)
+            Time.seconds(2), Time.seconds(2)
         )
     finally:
         _dispose(window, qt_application)

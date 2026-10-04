@@ -806,6 +806,7 @@ class _TimelineQuickAdapter(QWidget):
         self._move_preview_track_id: str | None = None
         self._media_drop_time: object | None = None
         self._media_drop_insert_conflict: object | None = None
+        self._media_drop_insert_moves: object | None = None
         self._snap_feedback: _TimelineSnapProposal | None = None
         self._resume_viewport_sync_pending = False
         self._initial_framing_pending = True
@@ -1085,6 +1086,12 @@ class _TimelineQuickAdapter(QWidget):
         if callback is not None and not callable(callback):
             raise TypeError("callback must be callable or None")
         self._media_drop_insert_conflict = callback
+
+    def set_media_drop_insert_moves(self, callback: object | None) -> None:
+        """Install the app magnetic insertion displacement projection."""
+        if callback is not None and not callable(callback):
+            raise TypeError("callback must be callable or None")
+        self._media_drop_insert_moves = callback
 
     @property
     def _applied_viewport_visual(self) -> _TimelineViewportVisual | None:
@@ -1539,7 +1546,16 @@ class _TimelineQuickAdapter(QWidget):
         if state.mode is _PointerMode.MOVE:
             self._update_move_candidate(state, delta, envelope)
         if not self._publish_drag_overlay(
-            self._build_drag_overlay(state, delta, envelope)
+            self._build_drag_overlay(
+                state,
+                max(
+                    requested_screen_delta / state.press_scale,
+                    -state.base_geometry.x,
+                )
+                if state.mode is _PointerMode.MOVE
+                else delta,
+                envelope,
+            )
         ):
             self._cancel_pointer_interaction(publish_overlay=False)
             return True
@@ -2215,7 +2231,6 @@ class _TimelineQuickAdapter(QWidget):
                 projection,
                 window_x,
                 window_y,
-                size.height(),
             )
         track_id = self._target_track_at(window_position, envelope)
         if track_id is None:
@@ -2244,7 +2259,7 @@ class _TimelineQuickAdapter(QWidget):
             window_x,
             envelope,
         )
-        at = projection._time_for_content_x(content_x)
+        at = max(Time.zero(), projection._time_for_content_x(content_x))
         if callable(self._media_drop_time):
             # The app owns the single direct-Add time rule; the adapter only
             # supplies the lane it resolved from the view hit so the app can
@@ -2313,7 +2328,7 @@ class _TimelineQuickAdapter(QWidget):
             track_gap,
         )
         content_x = self._marker_content_x_for_window_x(window_x, envelope)
-        at = projection._time_for_content_x(content_x)
+        at = max(Time.zero(), projection._time_for_content_x(content_x))
         if callable(self._media_drop_time):
             # The app rule keeps a new-Track drop at its exact frame time; the
             # ghost must show the same value the commit will use.
@@ -2340,7 +2355,6 @@ class _TimelineQuickAdapter(QWidget):
         projection: object,
         window_x: Fraction,
         window_y: Fraction,
-        window_height: int,
     ) -> _MediaDropPlacement | None:
         """Resolve a drop on the canvas of a Project with no Tracks.
 
@@ -2351,10 +2365,9 @@ class _TimelineQuickAdapter(QWidget):
         owns which components participate and which Tracks are created. This
         never fires once any Track exists.
 
-        With no real lane to snap to, the preview follows the pointer's own y
-        inside the editing canvas instead of sitting on the top edge. That y is
-        presentation only: the commit still creates the default Tracks the app
-        plan resolves, and no pixel or pointer coordinate reaches the Project.
+        The landing frame marks the first Track at the ruler bottom. The
+        held card follows the raw pointer through the shared drag feedback
+        projection, so no presentation coordinate reaches the Project.
         """
 
         ruler_bottom = envelope.snapshot.ruler.geometry.height
@@ -2367,10 +2380,10 @@ class _TimelineQuickAdapter(QWidget):
         # the ghost is still shown as invalid with its structured blocker.
         lane_kind = _new_track_lane_kind(context)
         content_x = self._marker_content_x_for_window_x(window_x, envelope)
-        at = projection._time_for_content_x(content_x)
+        at = max(Time.zero(), projection._time_for_content_x(content_x))
         if callable(self._media_drop_time):
             # The app rule fixes an empty-Timeline drop at exact ``0`` and
-            # owns every other placement time; the ghost must show it too.
+            # owns every other placement time; the landing frame shows it.
             at = self._media_drop_time(at, None, True)
         # The app projection is the single range/participation rule; the ghost
         # is only honest when that projection could actually be placed.
@@ -2380,41 +2393,13 @@ class _TimelineQuickAdapter(QWidget):
             track_id=None,
             track_kind=lane_kind,
             at=at,
-            track_y=self._free_empty_timeline_scene_y(
-                envelope,
-                window_y,
-                window_height,
-                _EMPTY_TIMELINE_LANE_HEIGHT,
-            ),
+            track_y=envelope.snapshot.ruler.geometry.height,
             track_height=_EMPTY_TIMELINE_LANE_HEIGHT,
             valid=blocker is None,
             blocker_code=blocker,
             empty_timeline=True,
             new_track=True,
         )
-
-    @staticmethod
-    def _free_empty_timeline_scene_y(
-        envelope: _TimelineRenderEnvelope,
-        window_y: Fraction,
-        window_height: int,
-        lane_height: Fraction,
-    ) -> Fraction:
-        """Free pointer-following scene y for the empty-Timeline ghost.
-
-        The value is in the same scene coordinates as a real Track's
-        ``geometry.y`` (the QML ghost subtracts the ruler height), so the same
-        ghost item renders both regions. It is clamped to the visible editing
-        canvas: never above the ruler and never below the canvas bottom, so the
-        preview never floats over the ruler or outside the Timeline.
-        """
-
-        ruler_bottom = envelope.snapshot.ruler.geometry.height
-        scroll_y = envelope.viewport_visual.pixel_scroll_y
-        scene_y = window_y + scroll_y
-        canvas_bottom = scroll_y + Fraction(max(0, window_height))
-        lowest = max(ruler_bottom, canvas_bottom - lane_height)
-        return min(max(scene_y, ruler_bottom), lowest)
 
     def _media_drop_legality(
         self,
@@ -2456,7 +2441,7 @@ class _TimelineQuickAdapter(QWidget):
         # ``sync_locked`` Track) and the crossing rule are owned by the app
         # plan and the editing candidate, so the ghost asks that single rule
         # instead of re-deriving participation here.
-        magnetic_insert = track.is_main_track and self.magnetic_track_enabled(
+        magnetic_insert = self.magnetic_track_enabled(
             track_id
         )
         if magnetic_insert and callable(self._media_drop_insert_conflict):
@@ -2531,8 +2516,8 @@ class _TimelineQuickAdapter(QWidget):
                 else context.label
             ),
             "timeLabel": _format_time_label(placement.at),
-            # The single placement ghost skins itself with the same card theme
-            # tokens as the committed Clip. Both values are the app projection:
+            # The held card uses the committed Clip's theme tokens. Both
+            # values are the app projection:
             # participants come from the frozen ``MediaDragIdentity`` and the
             # lane kind from the resolved placement, never re-derived in QML.
             "themeToken": _media_drop_theme_token(
@@ -2549,6 +2534,36 @@ class _TimelineQuickAdapter(QWidget):
                 else placement.blocker_code.value
             ),
         }
+
+    def _media_drag_visual_payload(self) -> dict[str, object]:
+        """Project the held media card independently of its planned landing."""
+
+        payload = self._media_drop_visual_payload(self._media_drop_placement)
+        envelope = self._accepted_render_envelope
+        position = self._last_media_drag_window_pos
+        if payload is None or envelope is None or position is None:
+            return {}
+        payload["x"] = max(0.0, float(self._marker_content_x_for_window_x(
+            _fraction_from_float(position.x()), envelope,
+        )))
+        payload["y"] = (
+            position.y() + float(envelope.viewport_visual.pixel_scroll_y)
+        )
+        return payload
+
+    def _set_qml_drag_placement_preview(self, root: object) -> None:
+        """Publish the same final-position frames for Move and Media Drop."""
+
+        envelope = self._accepted_render_envelope
+        frames = (
+            self._build_move_placement_preview(envelope)
+            if envelope is not None else []
+        )
+        placement = self._media_drop_visual_payload(self._media_drop_placement)
+        if placement is not None and placement["valid"]:
+            frames.append({**placement, "visualKey": "media-drag"})
+        root.setProperty("dragPlacementPreview", frames)
+        root.setProperty("mediaDragVisual", self._media_drag_visual_payload())
 
     def _publish_card_move_preview(self) -> None:
         """Publish magnetic offsets immediately for a live drag gesture."""
@@ -2585,6 +2600,7 @@ class _TimelineQuickAdapter(QWidget):
                     "placementVisual",
                     {} if payload is None else dict(payload),
                 )
+                self._set_qml_drag_placement_preview(root)
         except RuntimeError:
             return
 
@@ -2595,6 +2611,7 @@ class _TimelineQuickAdapter(QWidget):
             "placementVisual",
             {} if payload is None else dict(payload),
         )
+        self._set_qml_drag_placement_preview(root)
 
     def _begin_blade_press(
         self,
@@ -3476,6 +3493,73 @@ class _TimelineQuickAdapter(QWidget):
         self._move_preview_moves = ()
         self._move_preview_track_id = None
 
+    def _build_move_placement_preview(
+        self,
+        envelope: _TimelineRenderEnvelope,
+    ) -> list[dict[str, object]]:
+        """Project selected Clips at the app candidate's final positions."""
+
+        state = self._pointer_state
+        projection = self._render_owner.projection
+        if (
+            state is None
+            or state.mode is not _PointerMode.MOVE
+            or not state.feedback_active
+            or projection is None
+            or self._commit_target_track_id is None
+        ):
+            return []
+        selected = set(self._selected_clip_ids) or {
+            str(projection._resolve_clip_id(state.visual_key))
+        }
+        bounds = self._active_move_bounds
+        preview: list[dict[str, object]] = []
+        for move in self._move_preview_moves:
+            if str(move.clip_id) not in selected:
+                continue
+            visual_key = str(projection._resolve_visual_key(move.clip_id))
+            card = self._card_for_key(envelope, visual_key)
+            if card is None:
+                continue
+            target = next(
+                (
+                    track for track in envelope.snapshot.tracks
+                    if self._track_track_id(envelope, track)
+                    == str(move.target_track_id)
+                ),
+                None,
+            )
+            new_track = (
+                bounds is not None
+                and str(move.target_track_id) == bounds.new_track_id
+            )
+            if target is not None:
+                y = target.geometry.y
+                height = target.geometry.height
+            elif new_track:
+                tracks = envelope.snapshot.tracks
+                gap = (
+                    tracks[-1].geometry.y - tracks[-2].geometry.y
+                    - tracks[-2].geometry.height
+                    if len(tracks) > 1 else Fraction(0)
+                )
+                y, height = _new_track_slot_geometry(
+                    tracks, bounds.new_track_kind, gap,
+                )
+            else:
+                continue
+            preview.append({
+                "visualKey": visual_key,
+                "x": float(
+                    move.at.to_fraction() * projection._pixels_per_second
+                ),
+                "y": float(y),
+                "width": float(card.geometry.width),
+                "height": float(height),
+                "newTrack": new_track,
+            })
+        return preview
+
     def _build_move_preview_offsets(
         self,
         envelope: _TimelineRenderEnvelope,
@@ -3500,9 +3584,10 @@ class _TimelineQuickAdapter(QWidget):
             and placement.valid
             and context is not None
             and placement.track_id is not None
-            and self._main_track_id() == placement.track_id
+            and self.magnetic_track_enabled(placement.track_id)
             and context.duration is not None
             and context.duration > Time.zero()
+            and callable(self._media_drop_insert_moves)
         )
         if not self._move_preview_moves and not media_preview_active:
             return {}
@@ -3542,17 +3627,20 @@ class _TimelineQuickAdapter(QWidget):
         # while the pointer is held. Shift the rendered cards at or after the
         # insertion boundary by the incoming composite Clip duration.
         if media_preview_active:
-            insert_x = placement.at.to_fraction() * pixels_per_second
-            shift_x = context.duration.to_fraction() * pixels_per_second
-            for card in envelope.snapshot.clips:
-                if card.geometry.x < insert_x:
-                    continue
-                if projection._member_track_id(card.visual_key) != placement.track_id:
-                    continue
-                preview.setdefault(
-                    card.visual_key,
-                    {"x": float(shift_x), "y": 0.0},
-                )
+            moves = self._media_drop_insert_moves(
+                placement.track_id, placement.at, context.duration,
+            )
+            for move in moves:
+                key = str(projection._resolve_visual_key(move.clip_id))
+                card = self._card_for_key(envelope, key)
+                if card is not None:
+                    preview[key] = {
+                        "x": float(
+                            move.at.to_fraction() * pixels_per_second
+                            - card.geometry.x
+                        ),
+                        "y": 0.0,
+                    }
         return preview
 
     def _publish_move_candidate_feedback(
@@ -4227,11 +4315,9 @@ class _TimelineQuickAdapter(QWidget):
             else Fraction(projection._pixels_per_second, 1)
         )
         if state.mode is _PointerMode.MOVE:
-            # ``TE-REQ-056`` free drag visual: the transient overlay follows the
-            # raw pointer X for the whole gesture. Timeline 0 is the only
-            # drag-time hard bound; target collisions, locked/kind-incompatible
-            # Tracks and discrete gaps are evaluated as release candidates, so
-            # one press-time gap can never clamp the overlay back.
+            # Timeline 0 bounds the candidate time. The free overlay applies
+            # the same zero bound separately, before magnetic/Snap resolution.
+            # Collisions and target participation remain final-state gates.
             effective = max(delta, -state.base_geometry.x)
             current_start = state.base_geometry.x / pixels_per_second
             if (
@@ -4241,8 +4327,8 @@ class _TimelineQuickAdapter(QWidget):
             ):
                 # TE-REQ-104: a main-Track magnetic reorder or a move into the
                 # main Track may enter the occupied slots because the app
-                # planner pushes neighbours; the transient geometry snaps to the
-                # same app-owned boundary the commit will use. A move out of the
+                # planner pushes neighbours; the placement frame uses the same
+                # app-owned candidate the commit will use. A move out of the
                 # main Track keeps the exact pointer time.
                 proposed_x = state.base_geometry.x + effective
                 proposed = projection._time_for_content_x(proposed_x)
@@ -4692,26 +4778,6 @@ class _TimelineQuickAdapter(QWidget):
                 self._move_drag_window_y - state.press_window_y
                 + envelope.viewport.offset_y - state.press_scroll_y
             )
-        bounds = self._active_move_bounds
-        if (
-            bounds is not None
-            and bounds.new_track_id is not None
-            and self._hovered_track_id == bounds.new_track_id
-        ):
-            tracks = envelope.snapshot.tracks
-            gap = (
-                tracks[-1].geometry.y
-                - tracks[-2].geometry.y
-                - tracks[-2].geometry.height
-                if len(tracks) > 1
-                else Fraction(0)
-            )
-            primary_y, _ = _new_track_slot_geometry(
-                tracks,
-                bounds.new_track_kind,
-                gap,
-            )
-
         selected = self._selected_clip_ids or (
             str(projection._resolve_clip_id(primary_visual_key)),
         )
@@ -5211,23 +5277,8 @@ class _TimelineQuickAdapter(QWidget):
                 # release landing after the window is disposed) while the
                 # adapter still holds the view wrapper.
                 root = None
-        bounds = self._active_move_bounds
-        state = self._pointer_state
         if root is not None:
-            root.setProperty(
-                "moveNewTrackVisual",
-                {
-                    "visualKey": state.visual_key,
-                    "trackKind": bounds.new_track_kind,
-                }
-                if (
-                    state is not None
-                    and bounds is not None
-                    and bounds.new_track_id is not None
-                    and self._hovered_track_id == bounds.new_track_id
-                )
-                else {},
-            )
+            self._set_qml_drag_placement_preview(root)
         envelope = self._accepted_render_envelope
         hit = self._hover_hit
         if envelope is None:
@@ -8592,7 +8643,7 @@ def _new_track_slot_geometry(
 ) -> tuple[Fraction, Fraction]:
     """Scene geometry of the slot the created Track will actually occupy.
 
-    ``TE-REQ-116``: the ghost must mark the real insertion position, not the
+    ``TE-REQ-116``: the frame must mark the real insertion position, not the
     pointer's y. A v0.5 Media Track is appended after the whole stack, matching
     the Core ``add_track`` order.
     """
