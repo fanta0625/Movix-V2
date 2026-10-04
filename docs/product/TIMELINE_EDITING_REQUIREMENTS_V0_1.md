@@ -181,7 +181,7 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 
 ## 6. Playhead、标尺与导航
 
-- `TE-REQ-035`：标尺单击把精确、规范化后的时间作为 seek intent；不命中 Clip 也合法。标尺拖动或 playhead 拖动持续产生最新导航意图和明确位置反馈。
+- `TE-REQ-035`：标尺单击把精确、规范化后的时间作为 seek intent；不命中 Clip 也合法。标尺拖动或 playhead 拖动持续产生最新导航意图和明确位置反馈；轨道区域内的可见播放头线也可用鼠标定位和拖动，线两侧各 5 个逻辑像素为命中范围，悬停显示水平拖动光标，复用同一导航 owner，不改变 Clip selection、工程或 history。
 - `TE-REQ-036`：Timeline 导航只表达“用户想查看当前 Sequence 的某个节目时间”，不得指定 decoder、物理帧、线程或缓存对象。
 - `TE-REQ-037`：快速连续导航以最新仍有效意图为准。迟到 frame、gap、error 或 finished 只有同时匹配发起标签、Sequence、Project/Preview generation 与最新 seek intent 才可显示。
 - `TE-REQ-038`：切换或关闭标签后，旧 Timeline seek 结果不能投影到新标签或复活旧标签；切回原标签时使用其最近稳定 playhead 与当前 fresh 请求。
@@ -209,7 +209,7 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 - Overflow 与失效：只有对应方向发生 overflow 时，bar 才可见且启用。无 overflow、无 envelope、acceptance revoke、stale、关闭或 renderer failure 时，必须在同一轮隐藏并禁用对应 bar，且不保留任何 gutter。
 - 稳定 gutter：先用真实 Widgets bar 的 gutter 求出稳定的可见 bar 集合，再由该集合计算最终 inner W/H 并生成 viewport proposal；不得先用临时集合发布 proposal。每个 `(acceptance, viewport revision, final inner size, visible bar set)` 组合最多生成一次异步 proposal；组合变化会使旧 proposal 失效，不得因 H/V 互相占用 gutter 发生振荡。
 - 固定标尺与滚动内容：标尺在 inner viewport 顶部纵向固定，横向随时间 offset 滚动；轨道、card 和 tick 位于标尺下方的 body layer，受 body clip 裁剪并随垂直 offset 滚动。
-- 播放头线连续覆盖：播放头指示头（handle）位于标尺层，播放头线（line）从指示头下端连续延伸至可见编辑画布底部；标尺与 body 交界处不出现断口；无论无轨、单轨、多轨垂直滚动或轨道下方存在空白，指针线均连续覆盖整个可见编辑画布高度，不随垂直内容滚走；水平滚动时与同一时间映射对齐；resize、轨道增删、缩放与滚动条显隐后均正确；不延伸到工具栏、轨头或 scrollbar，不拦截 Clip、拉手、菜单与滚动操作；不增加第二个播放头状态 owner。
+- 播放头线连续覆盖：播放头指示头（handle）位于标尺层，播放头线（line）从指示头下端连续延伸至可见编辑画布底部；标尺与 body 交界处不出现断口；无论无轨、单轨、多轨垂直滚动或轨道下方存在空白，指针线均连续覆盖整个可见编辑画布高度，不随垂直内容滚走；水平滚动时与同一时间映射对齐；resize、轨道增删、缩放与滚动条显隐后均正确；不延伸到工具栏、轨头或 scrollbar，Clip 裁剪拉手保持命中优先级；其余可见播放头线两侧各 5 个逻辑像素内优先接受左键导航，线外区域不拦截 Clip、菜单与滚动操作；轨头及 scrollbar 不属于播放头命中区；不增加第二个播放头状态 owner。
 - 最终尺寸重算：Fit、resize、zoom 和 navigation tail extension 都必须使用最终 gutter 后的 inner W/H 重新计算；既有两侧各 `32 logical px` 的 framing inset 保持不变，不能被 scrollbar gutter 取代或重复计算。
 - 播放头边缘跟随：`TE-REQ-039A` 的 `75%` 触发线与约 `35%` 回置点均在最终 gutter、framing inset 和当前时间密度确定后的可见编辑画布内计算。视口平移消费既有 exact viewport proposal/acceptance 路径；“平滑”只描述连续、可见的 offset 过渡，不允许插值出未接受的 playhead 或绕过 current-tab/stale 校验。手动 navigation 或 scrub 解除 follow 后，现有 viewport 保持用户最后确认的位置。
 - 输入映射：普通 wheel 保持二维 navigation，横向 delta 作用于时间轴、纵向 delta 作用于轨道；只有纵向 delta 时，Shift 将其映射到横向 navigation，原生横向 delta 始终作用于横向 navigation。Ctrl/Meta wheel 与 pinch 只改变连续时间密度并按既有 pointer anchor 计算；thumb drag 使用同一私有映射提交 viewport proposal；track click 使用向点击方向的一次 page-step，不跳到未接受的任意位置。

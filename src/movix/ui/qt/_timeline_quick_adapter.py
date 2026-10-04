@@ -226,6 +226,7 @@ _ADVANCED_SLIDE_MODIFIER: Final[Qt.KeyboardModifier] = (
     Qt.KeyboardModifier.ShiftModifier
 )
 _MARKER_HIT_HALF_WIDTH: Final[Fraction] = Fraction(6, 1)
+_PLAYHEAD_LINE_HIT_HALF_WIDTH: Final[Fraction] = Fraction(5, 1)
 
 
 class _PointerMode(str, Enum):
@@ -1315,8 +1316,8 @@ class _TimelineQuickAdapter(QWidget):
             self.marker_selection_changed.emit(None)
         ruler_time = self._ruler_navigation_time(position, envelope)
         if ruler_time is not None:
-            # ``TE-REQ-035``/``TE-REQ-036``: the ruler and playhead handle are
-            # the navigation surface. A press never changes selection or
+            # ``TE-REQ-035``/``TE-REQ-036``: the ruler, handle and visible
+            # body line share navigation. A press never changes selection or
             # Project state; release resolves it to one discrete seek or a
             # continuous Program scrub.
             self._hover_hit = None
@@ -3046,7 +3047,10 @@ class _TimelineQuickAdapter(QWidget):
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return Qt.CursorShape.ArrowCursor
-        if self._marker_hit_at(_as_qpointf(window_pos), envelope) is not None:
+        if (
+            self._marker_hit_at(_as_qpointf(window_pos), envelope) is not None
+            or self._playhead_body_hit_at(_as_qpointf(window_pos), envelope)
+        ):
             self._hover_hit = None
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
@@ -3587,16 +3591,44 @@ class _TimelineQuickAdapter(QWidget):
         position: QPointF,
         envelope: _TimelineRenderEnvelope,
     ) -> Time | None:
-        """Return the exact ruler seek time, or ``None`` outside the ruler band."""
+        """Resolve navigation on the ruler or visible playhead body line."""
 
         ruler_height = envelope.snapshot.ruler.geometry.height
         window_y = _fraction_from_float(position.y())
-        if window_y < 0 or window_y > ruler_height:
+        if window_y < 0 or (
+            window_y > ruler_height
+            and not self._playhead_body_hit_at(position, envelope)
+        ):
             return None
         window_x = _fraction_from_float(position.x())
         if window_x < _TIMELINE_GUTTER_WIDTH:
             return None
         return self._time_for_window_x(window_x, envelope)
+
+    def _playhead_body_hit_at(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        """Hit the visible line, excluding scrollbars, gutter and trim grips."""
+
+        x = _fraction_from_float(position.x())
+        y = _fraction_from_float(position.y())
+        layout = self._scrollbar_layout
+        if not (
+            _TIMELINE_GUTTER_WIDTH <= x < layout.inner_width
+            and envelope.snapshot.ruler.geometry.height
+            < y < layout.inner_height
+        ):
+            return False
+        line_x = self._playhead_window_x(envelope)
+        if not (
+            _TIMELINE_GUTTER_WIDTH <= line_x < layout.inner_width
+            and abs(x - line_x) <= _PLAYHEAD_LINE_HIT_HALF_WIDTH
+        ):
+            return False
+        hit = self._hit_test_at(position, envelope)
+        return hit is None or hit.edge is None
 
     def _playhead_window_x(self, envelope: _TimelineRenderEnvelope) -> Fraction:
         """Return the exact playhead center in logical window coordinates."""

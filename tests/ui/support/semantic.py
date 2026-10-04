@@ -1850,6 +1850,13 @@ class TimelineDriver(QtSemanticDriver):
         from PySide6.QtTest import QTest
 
         point = self._card_edge_point(clip_id)
+        playhead_x = self.ruler_window_point(self.playhead()).x()
+        if abs(point.x() - playhead_x) <= 5:
+            candidates = (
+                self.card_body_point(clip_id, fraction=0.25),
+                self.card_body_point(clip_id, fraction=0.75),
+            )
+            point = max(candidates, key=lambda p: abs(p.x() - playhead_x))
         qpoint = QPoint(round(point.x()), round(point.y()))
         QTest.mouseClick(
             self.quick_view,
@@ -2807,6 +2814,24 @@ class TimelineDriver(QtSemanticDriver):
         )
         self.process_events()
 
+    def press_playhead_in_track(self, track_index: int = 0) -> None:
+        """Press the visible playhead line inside a real track lane."""
+
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        point = self.ruler_window_point(self.playhead())
+        lane = self._timeline_track_lane_center(track_index)
+        self._timeline_drag_pointer = QPoint(round(point.x()), round(lane.y()))
+        QTest.mouseMove(self.quick_view, self._timeline_drag_pointer)
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            self._timeline_drag_pointer,
+        )
+        self.process_events()
+
     def move_ruler_pointer_to(self, time: Any) -> None:
         """Move the held ruler pointer to one exact time (continuous scrub)."""
 
@@ -2817,6 +2842,23 @@ class TimelineDriver(QtSemanticDriver):
             raise AssertionError("Timeline has no active semantic ruler press")
         point = self.ruler_window_point(time)
         target = QPoint(round(point.x()), round(point.y()))
+        self._timeline_drag_pointer = target
+        QTest.mouseMove(self.quick_view, target)
+        self.process_events()
+
+    def move_playhead_in_track_to(
+        self, time: Any, track_index: int = 0
+    ) -> None:
+        """Move a held playhead pointer along a real track lane."""
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        if self._timeline_drag_pointer is None:
+            raise AssertionError("Timeline has no active playhead press")
+        point = self.ruler_window_point(time)
+        lane = self._timeline_track_lane_center(track_index)
+        target = QPoint(round(point.x()), round(lane.y()))
         self._timeline_drag_pointer = target
         QTest.mouseMove(self.quick_view, target)
         self.process_events()

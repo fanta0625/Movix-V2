@@ -169,6 +169,37 @@ def test_ruler_drag_is_continuous_silent_scrub_that_keeps_paused_intent(
         _dispose(window, qt_application)
 
 
+def test_playhead_body_drag_navigates_without_editing_clips(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    window, driver, timeline, session = _open_window(qt_application, tmp_path)
+    try:
+        target = Time.seconds(Fraction(1, 5))
+        timeline.click_ruler(target)
+        driver.wait_for(
+            lambda: timeline.playhead() == target,
+            description="Playhead inside the clip",
+        )
+        before = _project_fingerprint(session)
+        selection_before = tuple(timeline.selected_clip_ids())
+        timeline.press_playhead_in_track()
+        assert timeline.root._playhead_pointer is not None
+        timeline.move_playhead_in_track_to(Time.seconds(Fraction(1, 2)))
+        timeline.release_ruler_pointer()
+        after = timeline.playhead()
+        assert abs(after.to_fraction() - Fraction(1, 2)) <= Fraction(1, 25)
+        preview = driver.preview()
+        driver.wait_for(
+            lambda: preview.position() == after,
+            description="Program follows body-line drag",
+        )
+        assert tuple(timeline.selected_clip_ids()) == selection_before
+        assert _project_fingerprint(session) == before
+    finally:
+        _dispose(window, qt_application)
+
+
 def test_manual_zoom_disarms_follow_but_ruler_click_rearms(
     qt_application: object,
     tmp_path: Path,
