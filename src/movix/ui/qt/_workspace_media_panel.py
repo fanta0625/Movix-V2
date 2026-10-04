@@ -473,6 +473,8 @@ class _WorkspaceMediaPanel(QWidget):
         self._asset_view.asset_activated.connect(self.asset_activated.emit)
         self._asset_view.remove_requested.connect(self.remove_requested.emit)
         self._list_page = QWidget(self)
+        self._list_page.setObjectName("movix-media-panel-list")
+        self._list_page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         list_layout = QVBoxLayout(self._list_page)
         list_layout.setContentsMargins(0, 0, 0, 6)
         list_layout.setSpacing(6)

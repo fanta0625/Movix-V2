@@ -141,6 +141,7 @@ QComboBox#movix-media-panel-sort-direction {
     padding: 1px 6px;
 }
 
+QWidget#movix-media-panel-list,
 QWidget#movix-media-panel-empty {
     background: {{panel}};
 }

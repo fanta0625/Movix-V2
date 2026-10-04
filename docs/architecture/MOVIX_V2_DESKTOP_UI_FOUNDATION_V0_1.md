@@ -260,6 +260,9 @@ Project owner；尺寸档与明确折叠行为继续由 `_WorkspaceLayout` 拥�
   `contentsRect` 等比缩放，既有 pixmap 不得反向抬高布局最小尺寸。
 - 几何预算包括布局 margin、spacing、字体、QStyle metric 和 QSS border/padding。
   稳定外部尺寸由代码/layout 拥有；QSS 不为同一控件重复指定冲突的外部尺寸。
+- Preview 右侧 Dock/AI 区域始终只有一个可见且可拖动的分隔条。AI 展开时使用
+  AI 左侧边界；AI 折叠而 Dock 展开时使用 Dock 左侧边界。两者均折叠时仍保留
+  AI 左侧分隔条，可拖动展开 AI；非活动边界宽度为零且不接收鼠标输入。
 - 一行放不下时使用明确的分行、滚动或既有视图切换。不得靠控件重叠、静默裁切
   操作区、隐藏错误或压缩静态按钮文字使布局表面成立。响应阈值从实际控件需求
   推导，缩小与恢复不得改变 selection、source patch、transport 或工程状态。

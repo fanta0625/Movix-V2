@@ -114,6 +114,8 @@ def _drag_splitter_handle_at(
 
 
 def _drag_dock_to_width(layout: _WorkspaceLayout, width: int) -> None:
+    if not layout.is_ai_collapsed:
+        layout._collapse_ai(automatic=False, temporary=True)
     splitter = layout.upper_splitter
     current_width = layout._layout_sizes()[layout._DOCK_INDEX]
     delta = current_width - width
@@ -263,8 +265,14 @@ def _workspace_splitter_case(
     if splitter_kind == "media":
         return layout.workspace_splitter, 1, 40
     if splitter_kind == "dock":
+        if not layout.is_ai_collapsed:
+            layout._collapse_ai(automatic=False, temporary=True)
+        if layout.is_dock_collapsed:
+            layout.expand_dock()
         return layout.upper_splitter, 1, 40
     if splitter_kind == "ai":
+        if layout.is_ai_collapsed:
+            layout._expand_ai(temporary=True)
         return layout.upper_splitter, 2, 20
     raise AssertionError(f"unknown splitter kind: {splitter_kind}")
 
@@ -1163,6 +1171,11 @@ def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
             layout._AI_RAIL_WIDTH,
         ],
     )
+    if current_dock_width == 0:
+        expected_restore_width = round(
+            layout._available_upper_width()
+            * preference.dock_last_visible_ratio
+        )
     assert not layout._manual_dock_collapsed
     assert _workspace_layout_preferences_scope.read() == preference
 
@@ -1256,6 +1269,55 @@ def test_workspace_1024_ai_toggle_keeps_settings_and_rail(
     _dispose_window(window, app)
 
 
+@pytest.mark.parametrize("dock_expanded", (False, True))
+@pytest.mark.parametrize("ai_expanded", (False, True))
+def test_upper_panels_share_one_resize_boundary(
+    tmp_path: Path, dock_expanded: bool, ai_expanded: bool,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from movix.ui.qt import WorkspaceWindow
+
+    app = _app()
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "one-boundary.movix", "Boundary")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    if layout.is_ai_collapsed == ai_expanded:
+        QTest.mouseClick(layout.ai_toggle, Qt.MouseButton.LeftButton)
+        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+    if dock_expanded:
+        layout.expand_dock()
+    else:
+        layout.collapse_dock()
+    app.processEvents()
+    expected_index = 1 if dock_expanded and not ai_expanded else 2
+    for width in (1_920, 1_800, 1_920):
+        window.resize(width, 1_080)
+        app.processEvents()
+        handles = [layout.upper_splitter.handle(i) for i in (1, 2)]
+        assert sum(handle.width() for handle in handles) == (
+            layout._SPLITTER_HANDLE_WIDTH
+        )
+        for index, handle in enumerate(handles, start=1):
+            assert handle.isEnabled() == (index == expected_index)
+            if index != expected_index:
+                assert handle.width() == 0
+        assert layout.is_ai_collapsed != ai_expanded
+        assert layout.is_dock_collapsed != dock_expanded
+    if not dock_expanded and not ai_expanded:
+        _drag_splitter_handle_at(layout.upper_splitter, 2, -300)
+        assert not layout.is_ai_collapsed
+        assert sum(
+            layout.upper_splitter.handle(i).width() for i in (1, 2)
+        ) == layout._SPLITTER_HANDLE_WIDTH
+    _dispose_window(window, app)
+
+
 def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
     tmp_path: Path,
 ) -> None:
@@ -1276,6 +1338,7 @@ def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
+    layout._collapse_ai(automatic=False, temporary=True)
     root_handle = layout.root_splitter.handle(1)
     upper_handle = layout.upper_splitter.handle(1)
     root_geometry = root_handle.geometry()
@@ -1309,8 +1372,8 @@ def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
     layout.collapse_dock()
     app.processEvents()
     assert layout.is_dock_collapsed
-    assert upper_handle.width() == layout._SPLITTER_HANDLE_WIDTH
-    _drag_dock_to_width(layout, 360)
+    assert upper_handle.width() == 0
+    layout.expand_dock()
     assert not layout.is_dock_collapsed
     assert upper_handle.width() == layout._SPLITTER_HANDLE_WIDTH
     _dispose_window(window, app)
@@ -2379,6 +2442,8 @@ def test_workspace_upper_splitter_hard_stop_is_profile_invariant(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
+    if handle_index == 2:
+        layout._collapse_ai(automatic=False, temporary=True)
     splitter = layout.upper_splitter
     start_sizes = layout._layout_sizes()
     start_width = start_sizes[handle_index]
@@ -2648,31 +2713,31 @@ def test_workspace_ai_handle_freezes_program_and_moves_only_adjacent_boundary(
     layout = runtime.workspace_layout
     available = layout._available_upper_width()
     dock_width = 700
-    rail_width = layout._AI_RAIL_WIDTH
+    initial_ai_width = layout._AI_EXPANDED_MINIMUM_WIDTH + 10
     media_width = layout._media_width_for_panes(
         available,
         dock_width=dock_width,
-        ai_width=rail_width,
+        ai_width=initial_ai_width,
     )
     assert media_width is not None
-    program_width = available - media_width - dock_width - rail_width
+    program_width = available - media_width - dock_width - initial_ai_width
     assert program_width >= layout._PROGRAM_MINIMUM_WIDTH
     layout._set_layout_sizes(
-        [media_width, program_width, dock_width, rail_width],
+        [media_width, program_width, dock_width, initial_ai_width],
     )
     app.processEvents()
 
     start = _upper_ai_geometry_snapshot(layout)
     start_sizes = start[0]
     assert not layout._manual_dock_collapsed
-    assert start_sizes[3] == rail_width
+    assert start_sizes[3] == initial_ai_width
     targets = (
         layout._AI_EXPANDED_MINIMUM_WIDTH,
         layout._AI_EXPANDED_MAXIMUM_WIDTH,
         400,
-        rail_width,
+        initial_ai_width,
     )
-    move_deltas = tuple(rail_width - target for target in targets)
+    move_deltas = tuple(initial_ai_width - target for target in targets)
     live_geometry, release_geometry = _run_ai_drag_with_geometry(
         layout,
         move_deltas,
@@ -2683,7 +2748,7 @@ def test_workspace_ai_handle_freezes_program_and_moves_only_adjacent_boundary(
         layout._AI_EXPANDED_MINIMUM_WIDTH,
         layout._AI_EXPANDED_MAXIMUM_WIDTH,
         layout._AI_EXPANDED_MAXIMUM_WIDTH,
-        rail_width,
+        initial_ai_width,
     )
     assert len(live_geometry) == len(expected_ai_widths)
     for observed, expected_ai_width in zip(
@@ -2781,6 +2846,8 @@ def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
     runtime = window._current_runtime()
     assert runtime is not None
     layout = runtime.workspace_layout
+    if handle_index == 2:
+        layout._collapse_ai(automatic=False, temporary=True)
     splitter = layout.upper_splitter
     start_width = layout._layout_sizes()[handle_index]
     targets = (200, 100, 50, 300)
@@ -3279,6 +3346,10 @@ def test_workspace_splitter_resize_cancel_blocks_late_qt_drag(
         layout,
         splitter_kind,
     )
+    if splitter_kind == "dock":
+        layout.collapse_ai()
+        _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
+        writes.clear()
     handle, start, moved = _splitter_handle_points(
         splitter,
         index,
@@ -3707,6 +3778,7 @@ def test_real_dock_drag_persists_manual_collapse_and_restore(
 
     reopened.activateWindow()
     app.processEvents()
+    reopened_layout.expand_dock()
     _drag_dock_to_width(reopened_layout, 360)
     restored = _workspace_layout_preferences_scope.read()
     assert restored is not None

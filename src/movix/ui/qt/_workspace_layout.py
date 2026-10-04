@@ -91,6 +91,20 @@ class _WorkspaceAIMotionSnapshot:
     expanded: bool
 
 
+class _UpperSplitterHandle(QSplitterHandle):
+    """Remove inactive boundaries from both geometry and mouse interaction."""
+
+    available = True
+
+    def sizeHint(self) -> QSize:
+        return super().sizeHint() if self.available else QSize(0, 0)
+
+
+class _UpperSplitter(QSplitter):
+    def createHandle(self) -> QSplitterHandle:
+        return _UpperSplitterHandle(self.orientation(), self)
+
+
 class _WorkspaceLayout(QObject):
     """Own the current product tab's private nested splitter composition."""
 
@@ -289,7 +303,7 @@ class _WorkspaceLayout(QObject):
         self.root_splitter.setObjectName("movix-workspace-root-splitter")
         self.root_splitter.setChildrenCollapsible(False)
 
-        self.upper_splitter = QSplitter(
+        self.upper_splitter = _UpperSplitter(
             Qt.Orientation.Horizontal,
             self.root_splitter,
         )
@@ -1068,6 +1082,8 @@ class _WorkspaceLayout(QObject):
         handle = self._splitter_drag_handle
         self._splitter_drag_active = False
         self._splitter_drag_handle = None
+        if isinstance(handle, _UpperSplitterHandle):
+            handle.setEnabled(handle.available)
         self._splitter_drag_moved = False
         self._splitter_drag_start_position = None
         self._splitter_drag_delta = 0.0
@@ -1688,6 +1704,7 @@ class _WorkspaceLayout(QObject):
 
         if self._ai_geometry_active:
             return
+        self._set_layout_sizes(list(self._layout_sizes()))
         self._refresh_monitor_layout()
 
     def _update_narrow_monitor_visibility(self) -> None:
@@ -1782,9 +1799,32 @@ class _WorkspaceLayout(QObject):
             0,
             self.workspace_splitter.width()
             - self.workspace_splitter.handleWidth()
-            - (self._UPPER_SPLITTER_PANE_COUNT - 1)
-            * self.upper_splitter.handleWidth(),
+            - self._upper_handle_width(),
         )
+
+    def _upper_handle_width(self) -> int:
+        return sum(
+            self.upper_splitter.handle(index).sizeHint().width()
+            for index in (1, 2)
+        )
+
+    def _set_upper_boundary(self, *, dock: int, ai: int) -> None:
+        """Keep one resize boundary in both expanded and folded states."""
+
+        active_index = (
+            1 if dock > 0 and ai <= self._AI_RAIL_WIDTH else 2
+        )
+        for index in (1, 2):
+            handle = self.upper_splitter.handle(index)
+            assert isinstance(handle, _UpperSplitterHandle)
+            available = index == active_index
+            handle.setEnabled(
+                available or handle is self._splitter_drag_handle
+            )
+            if handle.available == available:
+                continue
+            handle.available = available
+            handle.updateGeometry()
 
     def _layout_sizes(self) -> tuple[int, ...]:
         """Return the combined (media, program, dock, ai) pane sizes."""
@@ -1804,6 +1844,8 @@ class _WorkspaceLayout(QObject):
         if len(sizes) != self._LAYOUT_PANE_COUNT:
             return
         media, program, dock, ai = sizes
+        self._set_upper_boundary(dock=dock, ai=ai)
+        program = self._available_upper_width() - media - dock - ai
         main_width = max(
             0,
             self.workspace_splitter.width()
@@ -2085,7 +2127,9 @@ class _WorkspaceLayout(QObject):
         commit: bool = False,
         snapshot: _WorkspaceAIMotionSnapshot | None = None,
     ) -> bool:
-        available = self._available_upper_width()
+        available = self._available_upper_width() - max(
+            0, self._SPLITTER_HANDLE_WIDTH - self._upper_handle_width()
+        )
         if available <= 0:
             return False
         sizes = self._layout_sizes()
@@ -2466,6 +2510,22 @@ class _WorkspaceLayout(QObject):
                 available - media_width - program_width
             )
             desired_ai_width = start_sizes[self._AI_INDEX] - delta
+            if (
+                start_sizes[self._DOCK_INDEX] == 0
+                and start_sizes[self._AI_INDEX] == self._AI_RAIL_WIDTH
+            ):
+                maximum_ai_width = (
+                    available - media_width - self._PROGRAM_MINIMUM_WIDTH
+                )
+                ai_width = self._project_ai_width(
+                    desired_ai_width, maximum_ai_width
+                )
+                return (
+                    media_width,
+                    available - media_width - ai_width,
+                    0,
+                    ai_width,
+                )
             if self._manual_dock_collapsed:
                 dock_width = 0
                 maximum_ai_width = available_for_dock_and_ai
@@ -2627,6 +2687,12 @@ class _WorkspaceLayout(QObject):
             or watched is dock_handle
             or watched is ai_handle
         )
+        if (
+            is_handle
+            and not watched.isEnabled()
+            and watched is not self._splitter_drag_handle
+        ):
+            return False
         if self._splitter_cancel_pending_release:
             if event.type() is QEvent.Type.MouseMove:
                 if not event.buttons() & Qt.MouseButton.LeftButton:
