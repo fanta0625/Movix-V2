@@ -675,6 +675,7 @@ class WorkspaceWindow(QMainWindow):
             self,
         )
         self._page_host = QStackedWidget(self)
+        self._page_host.setObjectName("movix-project-page-host")
         self._page_host.addWidget(self._welcome_page)
         self._page_host.addWidget(self._tabs)
         self.setCentralWidget(self._page_host)

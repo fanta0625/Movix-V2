@@ -303,21 +303,46 @@ editor: timeline-grid / ruler / video-clip / audio-clip /
 
 | token | approved runtime value |
 | --- | --- |
-| `window` | `#1A1A1A` |
-| `surface` | `#1E1E1E` |
-| `panel` | `#232323` |
-| `elevated` | `#2C2C2C` |
-| `border` | `#3A3A3A` |
-| `text-primary` | `#E8E8E8` |
-| `text-secondary` | `#A3A3A3` |
+| `window` | `#000000` |
+| `surface` | `#202024` |
+| `panel` | `#2A2A30` |
+| `elevated` | `#383840` |
+| `border` | `#4A4A54` |
+| `divider` | `#34343C` |
+| `text-primary` | `#F2F2F5` |
+| `text-secondary` | `#C4C4CC` |
+| `text-disabled` | `#7E7E88` |
 | `accent-primary` | `#6555C6` |
 | `accent-hover` | `#8879E8` |
 | `accent-violet` | `#A78BFA` |
 | `focus-ring` | `#A79AF2` |
 | `success` | `#35C78A` |
-| `warning` | `#F5B942` |
+| `warning` | `#CE9440` |
 | `error` | `#FF5D73` |
 | `playhead` | `#C4B5FD` |
+| `timeline-background` | `#1E1E23` |
+| `timeline-ruler` | `#2A2A30` |
+| `timeline-grid` | `#3A3A44` |
+| `thumbnail-placeholder` | `#303038` |
+
+`2026-10-03` 视觉打磨（正文对比度、灰阶层级与强调色一致性）：把中性灰 ramp 拉开为可分辨的
+四级明度（`window` 最深黑 → `surface` `#202024` → `panel` `#2A2A30` → `elevated` `#383840`），
+Timeline 面板从 `panel` 分离为更深的 `timeline-background` `#1E1E23`，标尺带保持
+`timeline-ruler` 面板灰 `#2A2A30`；`text-secondary` 提亮到 `#C4C4CC` 以提升面板内辅助信息
+可读性，Preview diagnostics 与 Source 空状态放弃 `text-disabled` 改用 `text-secondary`；
+`warning` 从高饱和亮黄降为柔和琥珀 `#CE9440`；Preview/Source 进度条滑块由白色 `text-primary`
+统一为 `playhead` 紫色系，与 Timeline 播放指示同源；Media Panel 缩略图新增 `border` 描边
+（选中态为 `accent`），未选中卡片在存在选中项时以不透明度降低视觉权重。`tokens.json` 仍是唯一
+颜色真相，`_QtSemanticThemeOwner`、QSS placeholder、受限品牌 consumer 集合与独立 focus ring
+等不变量不变；本表同步为当前运行时值。本表同时修正 `window` 先前记录的 `#1A1A1A` 漂移，与代码中
+的 `#000000` 对齐。同轮把剩余的大面积纯黑 chrome 收敛为灰：Project tab 外的 page host
+（新增私有 object name `movix-project-page-host`）与 `QTabWidget`/`::pane`、Monitor 分段控件、
+Source stage、Workspace rail 分别改用 `panel`/`surface`；Preview/Source 进度条滑块背景改为透明
+（避免全局 `QWidget` 黑底透出）并保留 `border` 灰色轨道。视频画布 letterbox 与窗口间隙仍保持
+`window` 纯黑。后续同轮修正四类黑底/重叠：Source stage 帧在 resize 时重新 fit（`_video_label`
+不再用 pixmap 尺寸参与布局），媒体卡片状态行、Source track target row 改为透明，`QSizeGrip`
+改为透明；四类 workspace splitter handle 仍是 `window` 纯黑分隔 bar（保留 hover/pressed 的
+accent 描边），未改成面板灰。
 
 `2026-10-02` 配色返修（应产品要求参考剪映的中性灰暗色体系）：把黑曜石蓝调中性色
 （`window`/`surface`/`panel`/`elevated`/`border`/`divider`/`text-*`/`timeline-*`）替换为等价的

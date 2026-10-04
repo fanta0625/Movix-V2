@@ -75,6 +75,7 @@ _THUMBNAIL_OBJECT_NAME = "movix-media-asset-card-thumbnail"
 _NAME_OBJECT_NAME = "movix-media-asset-card-name"
 _META_OBJECT_NAME = "movix-media-asset-card-meta"
 _STATUS_OBJECT_NAME = "movix-media-asset-card-status"
+_STATUS_ROW_OBJECT_NAME = "movix-media-asset-card-status-row"
 _STATUS_ICON_OBJECT_NAME = "movix-media-asset-card-status-icon"
 
 _PLACEHOLDER_ICONS = {
@@ -338,6 +339,7 @@ class _MediaThumbnailRegion(QWidget):
         self._artifact: RepresentativeThumbnailArtifact | None = None
         self._placeholder_token = ""
         self._display_active = True
+        self._dimmed = False
         self._scaled: tuple[QSize, QImage] | None = None
 
     def set_content(
@@ -365,6 +367,14 @@ class _MediaThumbnailRegion(QWidget):
         if not active:
             self._scaled = None
 
+    def set_dimmed(self, dimmed: bool) -> None:
+        """Dim vibrant content so the panel chrome keeps the visual lead."""
+
+        if self._dimmed == dimmed:
+            return
+        self._dimmed = dimmed
+        self.update()
+
     def release_display(self) -> None:
         """Forget the artifact and its derived image when the card is retired."""
 
@@ -382,7 +392,10 @@ class _MediaThumbnailRegion(QWidget):
             painter,
             self,
         )
-        region = self.rect()
+        # Keep the one-pixel QSS border clear of the painted content.
+        region = self.rect().adjusted(1, 1, -1, -1)
+        if self._dimmed:
+            painter.setOpacity(0.82)
         if self._artifact is None:
             size = min(
                 _THUMBNAIL_ICON_PIXELS,
@@ -506,6 +519,7 @@ class _MediaAssetCard(QWidget):
             QSizePolicy.Policy.Fixed,
         )
         status_row = QWidget(self)
+        status_row.setObjectName(_STATUS_ROW_OBJECT_NAME)
         status_layout = QHBoxLayout(status_row)
         status_layout.setContentsMargins(0, 0, 0, 0)
         status_layout.setSpacing(4)
@@ -610,7 +624,13 @@ class _MediaAssetCard(QWidget):
             return
         self._selected = selected
         self.setProperty("mediaSelected", selected)
+        self._thumbnail.setProperty("mediaSelected", selected)
         self._repolish()
+
+    def set_thumbnail_dimmed(self, dimmed: bool) -> None:
+        """Dim this card's content while another Asset owns the selection."""
+
+        self._thumbnail.set_dimmed(dimmed)
 
     def set_view_focused(self, focused: bool) -> None:
         if self._view_focused == focused:
@@ -635,9 +655,10 @@ class _MediaAssetCard(QWidget):
         self._dragging = False
 
     def _repolish(self) -> None:
-        style = self.style()
-        style.unpolish(self)
-        style.polish(self)
+        for widget in (self, self._thumbnail):
+            style = widget.style()
+            style.unpolish(widget)
+            style.polish(widget)
         self.update()
 
     def _adapt_to_width(self, width: int) -> None:
@@ -990,9 +1011,12 @@ class _MediaGridView(QAbstractScrollArea):
 
     def _sync_selection(self) -> None:
         focused = self.hasFocus()
+        has_selection = self._selected_asset_id is not None
         for asset_id, card in self._cards.items():
+            selected = asset_id == self._selected_asset_id
             card.set_view_focused(focused)
-            card.set_selected(asset_id == self._selected_asset_id)
+            card.set_selected(selected)
+            card.set_thumbnail_dimmed(has_selection and not selected)
 
     def _ensure_selected_visible(self) -> None:
         if self._selected_asset_id is None:

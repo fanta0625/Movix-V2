@@ -619,8 +619,8 @@ def test_workspace_chrome_tabs_and_status_bar_use_token_bands() -> None:
     assert "border: none;" in chrome
     assert "background: {{panel}};" in titlebar
     assert "border-bottom: 1px solid {{divider}};" in titlebar
-    assert "background: {{window}};" in tabs
-    assert "background: {{window}};" in tab_pane
+    assert "background: {{panel}};" in tabs
+    assert "background: {{panel}};" in tab_pane
     assert "border-top: 1px solid {{divider}};" in tab_pane
     assert "background: {{panel}};" in tab_bar
     assert "border: none;" in tab_bar

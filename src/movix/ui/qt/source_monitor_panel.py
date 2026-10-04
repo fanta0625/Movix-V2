@@ -187,9 +187,13 @@ class SourceMonitorPanel(QWidget):
         self._video_label = QLabel(self._stage)
         self._video_label.setObjectName("movix-source-video-surface")
         self._video_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # The fitted frame must never dictate the layout minimum: a stale
+        # pixmap left over from a larger stage would over-constrain the panel
+        # and push the scrub row on top of the frame.
         self._video_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
         )
+        self._video_label.setMinimumSize(0, 0)
         stage_layout.addWidget(self._video_label)
 
         self._stage_info_label = QLabel(self._stage)
@@ -1053,6 +1057,11 @@ class SourceMonitorPanel(QWidget):
             self._video_label.setPixmap(scaled)
         else:
             self._video_label.clear()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        if self._current_frame is not None and self._video_label.isVisible():
+            self._render_current_frame()
 
     @Slot(object)
     def set_frame(self, frame: Any) -> None:
