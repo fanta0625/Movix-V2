@@ -1181,6 +1181,20 @@ def _apply_operation(
             editor.remove_track(operation.track_id)
         else:
             editor.set_main_media_track(operation.track_id)
+            if (
+                operation.track_id is not None
+                and operation.track_id != project.sequence.main_media_track_id
+            ):
+                track = candidate.timeline.get_track(operation.track_id)
+                at = Time.zero()
+                moves: list[tuple[EntityId, EntityId, Time]] = []
+                for clip in sorted(
+                    track.items, key=lambda item: item.timeline_range.start
+                ):
+                    if clip.timeline_range.start != at:
+                        moves.append((clip.id, track.id, at))
+                    at += clip.timeline_range.duration
+                editor.move_clips(moves)
         candidate.validate()
         return candidate
     if isinstance(operation, ReplaceProgramSettingsEdit):

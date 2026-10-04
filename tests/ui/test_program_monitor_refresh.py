@@ -40,7 +40,7 @@ from typing import Any
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog
 
 from movix.app import (
     CommandId,
@@ -118,12 +118,14 @@ def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
 @pytest.fixture(autouse=True)
 def _auto_discard_on_close(monkeypatch: pytest.MonkeyPatch):
     """Automatically answer Discard to the dirty save prompt upon tab/window close."""
-    def choose_discard(_parent, _title, _text, _buttons, _default_button):
-        return QMessageBox.StandardButton.Discard
+    from movix.ui.qt._message_dialog import _MessageDialog
+
+    def choose_discard(_parent, **_kwargs):
+        return "discard"
 
     monkeypatch.setattr(
-        QMessageBox,
-        "question",
+        _MessageDialog,
+        "choose",
         choose_discard,
     )
 

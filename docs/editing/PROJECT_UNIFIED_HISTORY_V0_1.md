@@ -977,7 +977,7 @@ M1–M3、H1–H3及后继private批次按各自时间点审核接受；它们�
 | `UnlinkAVClipsEdit` | **删除**，由 `DetachClipElementsEdit` 取代 |
 | `SplitClipEdit` | 保留，对 Element 容器分割（§15.6） |
 | `SetClipMuteEdit` | 由 `SetElementMuteEdit` 取代，作用于音频 Element |
-| `SetMainVideoTrackEdit` | 由 `SetMainMediaTrackEdit` 取代，作用于 Media Track |
+| `SetMainVideoTrackEdit` | 由 `SetMainMediaTrackEdit` 取代，作用于 Media Track；非空且不同于当前主轨时，将目标轨全部 Clip 按原开始时间排序，从精确 0 累加容器时长，无 gap 排列；身份与图变更同属一个 `TimelineChange` / history entry。Clip/Element identity、时长与源映射保持，其他轨内容不变；需移动 locked 内容则整体拒绝。清除身份不移动内容，同值为 NO_OP。取代 §14 旧身份-only 行为；正式 Qt 入口须按 `TE-REQ-096` 先确认 |
 | `PlaceClipsEdit` / `InsertClipsEdit` / `OverwriteClipsEdit` / `AppendClipsEdit` | 保留名称，payload 从 “一组 Clip + companion 轨” 改为 “一个 Clip + 其全部 Element + 单目标 Media/Subtitle 轨” |
 | `MoveClipEdit` / `MoveClipsEdit` / `TrimClipStartEdit` / `TrimClipEndEdit` / `RippleTrimClip*Edit` / `RollTrimEdit` / `SlipClipEdit` / `SlideClipEdit` / `DeleteClipEdit` | 保留名称与语义，实现改按 Clip 容器读写、按 Element 重算局部/源范围 |
 

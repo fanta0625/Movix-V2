@@ -448,6 +448,130 @@ def test_semantic_main_track_badge_menu_undo_redo_save_reopen(
         _dispose(window, qt_application)
 
 
+@pytest.mark.parametrize("locale", ["en", "zh_CN"])
+@pytest.mark.parametrize("action", ["enter", "escape", "close", "confirm"])
+def test_custom_main_track_dialog_safe_keyboard_and_layout(
+    qt_application: Any, tmp_path: Path, locale: str, action: str,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QToolButton
+
+    from movix.ui.qt._message_dialog import _DialogAction, _MessageDialog
+    from movix.ui.qt._translation import _QtTranslationOwner
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+    from tests.ui.support.semantic import QtSemanticDriver
+
+    theme = _QtSemanticThemeOwner(application=qt_application)
+    translation = _QtTranslationOwner(
+        application=qt_application, _locale_name=locale,
+    )
+    from PySide6.QtCore import QCoreApplication
+
+    tr = lambda text: QCoreApplication.translate("WorkspaceWindow", text)
+    dialog = _MessageDialog(
+        None, title=tr("Set Main Track"),
+        message=tr(
+            "This track will become the main track. All clips on this "
+            "track will be arranged consecutively from the start, "
+            "without gaps. Continue?"
+        ),
+        actions=(
+            _DialogAction("cancel", tr("Cancel"), accept=False),
+            _DialogAction("confirm", tr("Confirm"), primary=True),
+        ),
+        default="cancel",
+    )
+    driver = QtSemanticDriver(dialog, application=qt_application)
+    try:
+        dialog.show()
+        driver.process_events()
+        assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
+        assert driver.layout_violations() == ()
+        cancel = dialog.findChild(
+            QPushButton, "movix-message-dialog-cancel",
+        )
+        assert cancel.hasFocus()
+        assert cancel.isDefault()
+        if locale == "zh_CN":
+            message = dialog.findChild(
+                QLabel, "movix-message-dialog-message",
+            )
+            assert "紧挨着" in message.text()
+        assert dialog.grab().save(str(tmp_path / "confirmation.png"))
+        if action in ("enter", "escape"):
+            key = (
+                Qt.Key.Key_Return if action == "enter" else Qt.Key.Key_Escape
+            )
+            QTest.keyClick(dialog, key)
+        elif action == "close":
+            QTest.mouseClick(
+                dialog.findChild(QToolButton, "movix-message-dialog-close"),
+                Qt.MouseButton.LeftButton,
+            )
+        else:
+            QTest.mouseClick(
+                dialog.findChild(QPushButton, "movix-message-dialog-confirm"),
+                Qt.MouseButton.LeftButton,
+            )
+        driver.process_events()
+        expected = (
+            QDialog.DialogCode.Accepted if action == "confirm"
+            else QDialog.DialogCode.Rejected
+        )
+        assert dialog.result() == expected
+        assert not dialog.isVisible()
+    finally:
+        dialog.close()
+        translation.close()
+        theme._restore_application_visuals()
+
+
+def test_main_track_confirmation_cancel_and_gap_compaction(
+    qt_application: object, tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    project_file = _make_project_file(tmp_path, secondary_pair=True)
+    window = WorkspaceWindow()
+    try:
+        workspace = _open(window, qt_application, project_file)
+        timeline = workspace.timeline()
+        before = _session(window).observe().state
+        original_main = _starts(window, "track-v1")
+        original_secondary = _starts(window, "track-v2")
+        timeline.set_main_track(1, accept=False)
+        assert _session(window).observe().state == before
+        assert _starts(window, "track-v1") == original_main
+        assert _starts(window, "track-v2") == original_secondary
+        timeline.set_main_track(1)
+        workspace.wait_for(
+            lambda: _session(window).observe().project.sequence
+            .main_media_track_id == "track-v2",
+            description="confirmed main-track switch and compaction",
+        )
+        assert _starts(window, "track-v2") == {
+            "secondary-head": Time.zero(),
+            "overlay-downstream": Time.seconds(4),
+        }
+        assert _starts(window, "track-v1") == original_main
+        timeline.click_undo()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v2") == original_secondary,
+            description="undo restores all original gaps",
+        )
+        assert _session(window).observe().project.sequence.main_media_track_id == (
+            "track-v1"
+        )
+        timeline.click_redo()
+        workspace.wait_for(
+            lambda: _starts(window, "track-v2")["secondary-head"] == Time.zero(),
+            description="redo restores compacted main track",
+        )
+    finally:
+        _dispose(window, qt_application)
+
+
 def test_semantic_magnetic_toggle_is_session_only(
     qt_application: object,
     tmp_path: Path,

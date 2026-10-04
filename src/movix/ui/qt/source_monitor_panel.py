@@ -14,18 +14,21 @@ from typing import Any
 try:
     from PySide6.QtCore import (
         QCoreApplication,
+        QEvent,
+        QObject,
         QSignalBlocker,
-        QSize,
         QT_TRANSLATE_NOOP,
         Qt,
         Signal,
         Slot,
     )
-    from PySide6.QtGui import QImage, QPixmap, QResizeEvent
+    from PySide6.QtGui import QImage, QPixmap
     from PySide6.QtWidgets import (
         QComboBox,
         QFrame,
+        QGridLayout,
         QHBoxLayout,
+        QLayout,
         QLabel,
         QPushButton,
         QSlider,
@@ -45,6 +48,7 @@ from movix.app.source_range import SourceRange
 from movix.core import Time
 
 from ._source_audio_selection import SourceAudioSelectionControl
+from ._source_control_strip import _SourceControlStrip
 from .source_monitor_adapter import (
     BLOCKED_MEDIA_STATUSES,
     SourceMediaStatus,
@@ -140,35 +144,46 @@ class SourceMonitorPanel(QWidget):
     def _setup_ui(self) -> None:
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(6, 6, 6, 6)
-        root_layout.setSpacing(6)
+        root_layout.setSpacing(4)
 
         # 1. Header row: Media Badge, Range display, Feedback Hint
-        header_layout = QHBoxLayout()
+        header_layout = QGridLayout()
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(8)
 
         self._media_badge = QLabel(self)
         self._media_badge.setObjectName("movix-source-media-badge")
         self._media_badge.setAccessibleName(self.tr("Media status"))
-        header_layout.addWidget(self._media_badge)
+        header_layout.addWidget(self._media_badge, 0, 0)
 
         self._range_label = QLabel(self)
         self._range_label.setObjectName("movix-source-range-display")
         self._range_label.setAccessibleName(self.tr("Source range duration and bounds"))
-        header_layout.addWidget(self._range_label)
-
-        header_layout.addStretch(1)
+        self._range_label.setWordWrap(True)
+        self._range_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        header_layout.addWidget(self._range_label, 0, 1)
+        header_layout.setColumnStretch(1, 1)
 
         self._hint_label = QLabel(self)
         self._hint_label.setObjectName("movix-source-hint")
         self._hint_label.setAccessibleName(self.tr("Hint"))
+        self._hint_label.setWordWrap(True)
+        self._hint_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self._hint_label.setVisible(False)
-        header_layout.addWidget(self._hint_label)
+        header_layout.addWidget(self._hint_label, 1, 0, 1, 2)
 
         self._audio_hint_label = QLabel(self)
         self._audio_hint_label.setObjectName("movix-source-audio-hint")
+        self._audio_hint_label.setWordWrap(True)
+        self._audio_hint_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self._audio_hint_label.setVisible(False)
-        header_layout.addWidget(self._audio_hint_label)
+        header_layout.addWidget(self._audio_hint_label, 2, 0, 1, 2)
 
         root_layout.addLayout(header_layout)
 
@@ -179,7 +194,8 @@ class SourceMonitorPanel(QWidget):
         self._stage.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
-        self._stage.setMinimumSize(240, 160)
+        # Reserve transport space when the Workspace shrinks vertically.
+        self._stage.setMinimumSize(240, 48)
 
         stage_layout = QVBoxLayout(self._stage)
         stage_layout.setContentsMargins(4, 4, 4, 4)
@@ -194,6 +210,7 @@ class SourceMonitorPanel(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
         )
         self._video_label.setMinimumSize(0, 0)
+        self._video_label.installEventFilter(self)
         stage_layout.addWidget(self._video_label)
 
         self._stage_info_label = QLabel(self._stage)
@@ -232,10 +249,17 @@ class SourceMonitorPanel(QWidget):
 
         root_layout.addLayout(scrub_layout)
 
-        # 4. Transport buttons row
-        transport_layout = QHBoxLayout()
+        # 4. Common actions stay outside any scroll viewport.
+        self._transport = QWidget(self)
+        self._transport.setObjectName("movix-source-transport")
+        transport_layout = QGridLayout(self._transport)
+        self._transport_layout = transport_layout
+        self._transport_compact: bool | None = None
         transport_layout.setContentsMargins(0, 0, 0, 0)
         transport_layout.setSpacing(4)
+        transport_layout.setSizeConstraint(
+            QLayout.SizeConstraint.SetMinimumSize
+        )
 
         # Range mark buttons
         self._mark_in_button = QPushButton("[", self)
@@ -244,7 +268,7 @@ class SourceMonitorPanel(QWidget):
         self._mark_in_button.setToolTip(self.tr("Mark In"))
         self._mark_in_button.setFixedWidth(32)
         self._mark_in_button.clicked.connect(self.mark_in_requested)
-        transport_layout.addWidget(self._mark_in_button)
+        transport_layout.addWidget(self._mark_in_button, 0, 0)
 
         self._mark_out_button = QPushButton("]", self)
         self._mark_out_button.setObjectName("movix-source-mark-out")
@@ -252,14 +276,14 @@ class SourceMonitorPanel(QWidget):
         self._mark_out_button.setToolTip(self.tr("Mark Out"))
         self._mark_out_button.setFixedWidth(32)
         self._mark_out_button.clicked.connect(self.mark_out_requested)
-        transport_layout.addWidget(self._mark_out_button)
+        transport_layout.addWidget(self._mark_out_button, 0, 1)
 
         self._clear_range_button = QPushButton(self.tr("Clear Range"), self)
         self._clear_range_button.setObjectName("movix-source-clear-range")
         self._clear_range_button.setAccessibleName(self.tr("Clear In and Out range"))
         self._clear_range_button.setToolTip(self.tr("Clear In and Out range"))
         self._clear_range_button.clicked.connect(self.clear_range_requested)
-        transport_layout.addWidget(self._clear_range_button)
+        transport_layout.addWidget(self._clear_range_button, 0, 2, 1, 2)
 
         self._append_button = QPushButton(self.tr("Append"), self)
         self._append_button.setObjectName("movix-source-append")
@@ -267,7 +291,7 @@ class SourceMonitorPanel(QWidget):
         self._append_button.setToolTip(self.tr("Append to Timeline"))
         self._append_button.clicked.connect(self.append_requested)
         self._append_button.setEnabled(False)
-        transport_layout.addWidget(self._append_button)
+        transport_layout.addWidget(self._append_button, 1, 0, 1, 2)
         self._append_pending = False
         self._append_ready = False
 
@@ -277,7 +301,7 @@ class SourceMonitorPanel(QWidget):
         self._insert_button.setToolTip(self.tr("Insert into Timeline"))
         self._insert_button.clicked.connect(self.insert_requested)
         self._insert_button.setEnabled(False)
-        transport_layout.addWidget(self._insert_button)
+        transport_layout.addWidget(self._insert_button, 1, 2)
         self._insert_pending = False
         self._insert_ready = False
 
@@ -287,11 +311,10 @@ class SourceMonitorPanel(QWidget):
         self._overwrite_button.setToolTip(self.tr("Overwrite into Timeline"))
         self._overwrite_button.clicked.connect(self.overwrite_requested)
         self._overwrite_button.setEnabled(False)
-        transport_layout.addWidget(self._overwrite_button)
+        transport_layout.addWidget(self._overwrite_button, 1, 3)
         self._overwrite_pending = False
         self._overwrite_ready = False
 
-        transport_layout.addStretch(1)
 
         # Frame step and play buttons
         self._prev_frame_button = QPushButton("◀|", self)
@@ -300,7 +323,7 @@ class SourceMonitorPanel(QWidget):
         self._prev_frame_button.setToolTip(self.tr("Previous presentation frame"))
         self._prev_frame_button.setFixedWidth(36)
         self._prev_frame_button.clicked.connect(self.step_prev_requested)
-        transport_layout.addWidget(self._prev_frame_button)
+        transport_layout.addWidget(self._prev_frame_button, 2, 0)
 
         self._play_button = QPushButton("▶", self)
         self._play_button.setObjectName("movix-source-play")
@@ -308,7 +331,7 @@ class SourceMonitorPanel(QWidget):
         self._play_button.setToolTip(self.tr("Play source media"))
         self._play_button.setFixedWidth(36)
         self._play_button.clicked.connect(self.play_requested)
-        transport_layout.addWidget(self._play_button)
+        transport_layout.addWidget(self._play_button, 2, 1)
 
         self._pause_button = QPushButton("⏸", self)
         self._pause_button.setObjectName("movix-source-pause")
@@ -316,7 +339,7 @@ class SourceMonitorPanel(QWidget):
         self._pause_button.setToolTip(self.tr("Pause source media"))
         self._pause_button.setFixedWidth(36)
         self._pause_button.clicked.connect(self.pause_requested)
-        transport_layout.addWidget(self._pause_button)
+        transport_layout.addWidget(self._pause_button, 2, 2)
 
         self._next_frame_button = QPushButton("|▶", self)
         self._next_frame_button.setObjectName("movix-source-next-frame")
@@ -324,10 +347,9 @@ class SourceMonitorPanel(QWidget):
         self._next_frame_button.setToolTip(self.tr("Next presentation frame"))
         self._next_frame_button.setFixedWidth(36)
         self._next_frame_button.clicked.connect(self.step_next_requested)
-        transport_layout.addWidget(self._next_frame_button)
+        transport_layout.addWidget(self._next_frame_button, 2, 3)
 
-        transport_layout.addStretch(1)
-        root_layout.addLayout(transport_layout)
+        root_layout.addWidget(self._transport)
 
         # 5. Track target toggles (Timeline-local command destinations)
         self._target_row = QWidget(self)
@@ -337,12 +359,19 @@ class SourceMonitorPanel(QWidget):
         self._target_row_layout.setContentsMargins(0, 0, 0, 0)
         self._target_row_layout.setSpacing(4)
         self._target_row_layout.addStretch(1)
-        root_layout.addWidget(self._target_row)
+        self._target_strip = _SourceControlStrip(self._target_row, self)
+        self._target_strip.setObjectName("movix-source-track-target-list")
+        root_layout.addWidget(self._target_strip)
 
         # 6. Source patch mapping (component -> target track)
-        patch_layout = QHBoxLayout()
+        self._patch_controls = QWidget(self)
+        self._patch_controls.setObjectName("movix-source-patch-controls")
+        patch_layout = QGridLayout(self._patch_controls)
+        self._patch_layout = patch_layout
+        self._patch_compact: bool | None = None
         patch_layout.setContentsMargins(0, 0, 0, 0)
         patch_layout.setSpacing(6)
+        patch_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         self._video_patch_button = QPushButton("V", self)
         self._video_patch_button.setObjectName("movix-source-patch-video-toggle")
@@ -353,7 +382,7 @@ class SourceMonitorPanel(QWidget):
         self._video_patch_button.toggled.connect(
             lambda checked: self.patch_toggled.emit("video", checked)
         )
-        patch_layout.addWidget(self._video_patch_button)
+        patch_layout.addWidget(self._video_patch_button, 0, 0)
 
         self._video_stream_combo = QComboBox(self)
         self._video_stream_combo.setObjectName("movix-source-patch-video-stream")
@@ -363,7 +392,7 @@ class SourceMonitorPanel(QWidget):
         self._video_stream_combo.currentIndexChanged.connect(
             lambda index: self._on_stream_combo_changed("video", index)
         )
-        patch_layout.addWidget(self._video_stream_combo)
+        patch_layout.addWidget(self._video_stream_combo, 0, 1)
 
         self._video_target_combo = QComboBox(self)
         self._video_target_combo.setObjectName("movix-source-patch-video-target")
@@ -372,7 +401,7 @@ class SourceMonitorPanel(QWidget):
         self._video_target_combo.currentIndexChanged.connect(
             lambda index: self._on_target_combo_changed("video", index)
         )
-        patch_layout.addWidget(self._video_target_combo)
+        patch_layout.addWidget(self._video_target_combo, 0, 2)
 
         self._audio_patch_button = QPushButton("A", self)
         self._audio_patch_button.setObjectName("movix-source-patch-audio-toggle")
@@ -383,11 +412,11 @@ class SourceMonitorPanel(QWidget):
         self._audio_patch_button.toggled.connect(
             lambda checked: self.patch_toggled.emit("audio", checked)
         )
-        patch_layout.addWidget(self._audio_patch_button)
+        patch_layout.addWidget(self._audio_patch_button, 1, 0)
 
         self._audio_selection_control = SourceAudioSelectionControl(self)
         self._audio_selection_control.setObjectName("movix-source-audio-selection")
-        patch_layout.addWidget(self._audio_selection_control)
+        patch_layout.addWidget(self._audio_selection_control, 2, 0, 1, 3)
 
         self._audio_target_combo = QComboBox(self)
         self._audio_target_combo.setObjectName("movix-source-patch-audio-target")
@@ -396,17 +425,109 @@ class SourceMonitorPanel(QWidget):
         self._audio_target_combo.currentIndexChanged.connect(
             lambda index: self._on_target_combo_changed("audio", index)
         )
-        patch_layout.addWidget(self._audio_target_combo)
-
-        patch_layout.addStretch(1)
+        patch_layout.addWidget(self._audio_target_combo, 1, 1, 1, 2)
 
         self._patch_hint_label = QLabel(self)
         self._patch_hint_label.setObjectName("movix-source-patch-hint")
         self._patch_hint_label.setAccessibleName(self.tr("Source patch feedback"))
+        self._patch_hint_label.setWordWrap(True)
+        self._patch_hint_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self._patch_hint_label.setVisible(False)
-        patch_layout.addWidget(self._patch_hint_label)
+        patch_layout.addWidget(self._patch_hint_label, 3, 0, 1, 3)
 
-        root_layout.addLayout(patch_layout)
+        root_layout.addWidget(self._patch_controls)
+        self._transport.installEventFilter(self)
+        self._patch_controls.installEventFilter(self)
+        self._layout_actions()
+        self._layout_patch_controls()
+
+    @staticmethod
+    def _control_minimum_width(widget: QWidget) -> int:
+        return max(
+            widget.minimumWidth(),
+            min(widget.maximumWidth(), widget.minimumSizeHint().width()),
+        )
+
+    def _layout_actions(self) -> None:
+        range_buttons = (
+            self._mark_in_button, self._mark_out_button,
+            self._clear_range_button,
+        )
+        placement_buttons = (
+            self._append_button, self._insert_button, self._overwrite_button,
+        )
+        play_buttons = (
+            self._prev_frame_button, self._play_button,
+            self._pause_button, self._next_frame_button,
+        )
+        buttons = (*range_buttons, *placement_buttons, *play_buttons)
+        layout = self._transport_layout
+        required = sum(self._control_minimum_width(b) for b in buttons)
+        required += len(buttons) * layout.spacing()
+        compact = self._transport.width() < required
+        if compact == self._transport_compact:
+            return
+        self._transport_compact = compact
+        for button in buttons:
+            layout.removeWidget(button)
+        for column in range(11):
+            layout.setColumnStretch(column, 0)
+        if compact:
+            order = (*range_buttons, *play_buttons, *placement_buttons)
+            for column, button in enumerate((*range_buttons, *play_buttons)):
+                layout.addWidget(button, 0, column)
+            layout.addWidget(self._append_button, 1, 0, 1, 2)
+            layout.addWidget(self._insert_button, 1, 2, 1, 2)
+            layout.addWidget(self._overwrite_button, 1, 4, 1, 3)
+            layout.setColumnStretch(2, 1)
+        else:
+            order = buttons
+            grouped_buttons = (*range_buttons, *placement_buttons)
+            for column, button in enumerate(grouped_buttons):
+                layout.addWidget(button, 0, column)
+            layout.setColumnStretch(6, 1)
+            for column, button in enumerate(play_buttons, start=7):
+                layout.addWidget(button, 0, column)
+        for first, second in zip(order, order[1:]):
+            QWidget.setTabOrder(first, second)
+
+    def _layout_patch_controls(self) -> None:
+        controls = (
+            self._video_patch_button, self._video_stream_combo,
+            self._video_target_combo, self._audio_patch_button,
+            self._audio_target_combo,
+        )
+        layout = self._patch_layout
+        required = sum(
+            self._control_minimum_width(widget)
+            for widget in controls if not widget.isHidden()
+        ) + 4 * layout.spacing()
+        compact = self._patch_controls.width() < required
+        if compact == self._patch_compact:
+            return
+        self._patch_compact = compact
+        for widget in (
+            *controls, self._audio_selection_control, self._patch_hint_label,
+        ):
+            layout.removeWidget(widget)
+        if compact:
+            for column, widget in enumerate(controls[:3]):
+                layout.addWidget(widget, 0, column)
+            layout.addWidget(self._audio_patch_button, 1, 0)
+            layout.addWidget(self._audio_target_combo, 1, 1, 1, 2)
+            columns = 3
+            audio_row = 2
+        else:
+            for column, widget in enumerate(controls):
+                layout.addWidget(widget, 0, column)
+            columns = 5
+            audio_row = 1
+        layout.addWidget(
+            self._audio_selection_control, audio_row, 0, 1, columns
+        )
+        layout.addWidget(self._patch_hint_label, audio_row + 1, 0, 1, columns)
 
     def attach_adapter(self, adapter: SourceMonitorAdapter) -> None:
         """Bind this panel to an adapter, synchronizing signals and projections."""
@@ -613,6 +734,7 @@ class SourceMonitorPanel(QWidget):
         self, projection: SourcePatchProjection | None
     ) -> None:
         if projection is None:
+            self._target_strip.hide()
             self._target_option_signature = ()
             self._clear_target_row()
             self._populate_target_combo(self._video_target_combo, (), None)
@@ -631,6 +753,7 @@ class SourceMonitorPanel(QWidget):
             return
 
         self._rebuild_target_row(projection)
+        self._target_strip.setVisible(bool(projection.track_options))
         with QSignalBlocker(self._video_patch_button):
             self._video_patch_button.setChecked(projection.video_patch_enabled)
         with QSignalBlocker(self._audio_patch_button):
@@ -1048,9 +1171,12 @@ class SourceMonitorPanel(QWidget):
             pixmap = QPixmap.fromImage(frame)
 
         if pixmap is not None and not pixmap.isNull():
-            stage_size = self._stage.size() - QSize(8, 8)
+            surface_size = self._video_label.contentsRect().size()
+            if surface_size.isEmpty():
+                self._video_label.clear()
+                return
             scaled = pixmap.scaled(
-                stage_size,
+                surface_size,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -1058,10 +1184,36 @@ class SourceMonitorPanel(QWidget):
         else:
             self._video_label.clear()
 
-    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
-        super().resizeEvent(event)
-        if self._current_frame is not None and self._video_label.isVisible():
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            if watched is self._transport:
+                self._layout_actions()
+            elif watched is self._patch_controls:
+                self._layout_patch_controls()
+        if (
+            watched is self._video_label
+            and event.type() is QEvent.Type.Resize
+            and self._current_frame is not None
+        ):
+            # Fit only after the layout has assigned the actual video surface.
             self._render_current_frame()
+        return super().eventFilter(watched, event)
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if (
+            event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest)
+            and self.layout() is not None
+        ):
+            # Publish the real control budget to the enclosing splitters.
+            # A fixed workspace minimum must not compress the action rows.
+            minimum = max(
+                self.layout().minimumSize().height(),
+                self.layout().totalMinimumHeightForWidth(self.width()),
+            )
+            if self.minimumHeight() != minimum:
+                self.setMinimumHeight(minimum)
+        return handled
 
     @Slot(object)
     def set_frame(self, frame: Any) -> None:
@@ -1098,11 +1250,6 @@ class SourceMonitorPanel(QWidget):
     def _on_slider_released(self) -> None:
         self._is_scrubbing = False
         self.scrub_released.emit()
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        if self._current_frame is not None and self._video_label.isVisible():
-            self._render_current_frame()
 
     @staticmethod
     def _create_empty_projection() -> SourceMonitorProjection:

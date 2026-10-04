@@ -6,7 +6,7 @@ from pathlib import Path
 try:
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtCore import QUrl
-    from PySide6.QtWidgets import QMainWindow, QMessageBox
+    from PySide6.QtWidgets import QMainWindow
 except ModuleNotFoundError as error:
     if error.name == "PySide6":
         raise ModuleNotFoundError(
@@ -22,6 +22,9 @@ from movix.app import (
     WorkspaceCommandRouter,
 )
 from movix.app.workspace_commands import _workspace_caught_error_text
+
+
+from ._message_dialog import _DialogAction, _MessageDialog
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +127,15 @@ class _WorkspaceCommandEffectExecutor:
             if self._theme_callback(effect) is not True:
                 raise RuntimeError("The requested theme has no product sink")
         elif kind is CommandShellEffectKind.SHOW_ABOUT:
-            QMessageBox.about(self._window, "About Movix", "Movix")
+            _MessageDialog.choose(
+                self._window,
+                title=self._window.tr("About Movix"),
+                message="Movix",
+                actions=(_DialogAction(
+                    "ok", self._window.tr("OK"), primary=True
+                ),),
+                default="ok",
+            )
         elif kind is CommandShellEffectKind.SHOW_DIAGNOSTICS:
             if self._window._show_diagnostics_dialog() is not True:
                 raise RuntimeError("The Diagnostics dialog could not be opened")

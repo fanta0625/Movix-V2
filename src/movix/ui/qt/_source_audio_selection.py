@@ -28,6 +28,7 @@ try:
     from PySide6.QtWidgets import (
         QComboBox,
         QHBoxLayout,
+        QLayout,
         QLabel,
         QPushButton,
         QWidget,
@@ -38,6 +39,8 @@ except ModuleNotFoundError as error:
             "movix.ui.qt requires PySide6. Install PySide6 to use the Qt viewer."
         ) from error
     raise
+
+from ._source_control_strip import _SourceControlStrip
 
 __all__ = ("SourceAudioSelectionControl",)
 
@@ -56,18 +59,25 @@ class SourceAudioSelectionControl(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         self._view_combo = QComboBox(self)
         self._view_combo.setObjectName("movix-source-patch-audio-view")
         self._view_combo.setAccessibleName(self.tr("Viewed audio stream"))
         self._view_combo.setMinimumWidth(80)
+        self._view_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
         self._view_combo.currentIndexChanged.connect(self._on_view_changed)
         layout.addWidget(self._view_combo)
 
-        self._selection_layout = QHBoxLayout()
+        selection = QWidget(self)
+        self._selection_layout = QHBoxLayout(selection)
         self._selection_layout.setContentsMargins(0, 0, 0, 0)
         self._selection_layout.setSpacing(4)
-        layout.addLayout(self._selection_layout)
+        self._selection_scroll = _SourceControlStrip(selection, self)
+        self._selection_scroll.setObjectName("movix-source-audio-stream-list")
+        layout.addWidget(self._selection_scroll, 1)
         self._selection_buttons: dict[str, QPushButton] = {}
 
         self._count_label = QLabel(self)
@@ -75,7 +85,6 @@ class SourceAudioSelectionControl(QWidget):
         self._count_label.setAccessibleName(self.tr("Selected audio stream count"))
         self._count_label.setVisible(False)
         layout.addWidget(self._count_label)
-        layout.addStretch(1)
 
         self.setVisible(False)
 

@@ -190,6 +190,7 @@ class QtSemanticDriver:
             raise AssertionError(f"{description} is not visible")
         if not widget.isEnabled():
             raise AssertionError(f"{description} is not enabled")
+        self._scroll_to_widget(widget, description=description)
         if position is None:
             QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
         else:
@@ -200,6 +201,92 @@ class QtSemanticDriver:
                 position,
             )
         self.process_events()
+
+    def layout_violations(self) -> tuple[str, ...]:
+        """Observe containment and separation of native layout children.
+
+        Stacks, scroll viewports and the documented preview status overlay
+        have their own geometry semantics and are deliberately excluded.
+        """
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import (
+            QAbstractScrollArea,
+            QStackedWidget,
+            QWidget,
+        )
+
+        self.process_events()
+        findings = []
+        for parent in [self.root, *self.root.findChildren(QWidget)]:
+            if not parent.isVisible() or parent.layout() is None:
+                continue
+            if isinstance(parent, (QStackedWidget, QAbstractScrollArea)):
+                continue
+            name = parent.objectName() or type(parent).__name__
+            children = [
+                child for child in parent.findChildren(
+                    QWidget,
+                    options=Qt.FindChildOption.FindDirectChildrenOnly,
+                ) if child.isVisible() and not child.isWindow()
+            ]
+            for child in children:
+                if not parent.rect().contains(child.geometry()):
+                    findings.append(
+                        f"{name}: {child.objectName()} "
+                        f"{child.geometry().getRect()} outside "
+                        f"{parent.rect().getRect()}"
+                    )
+            if name == "movix-preview-stage":
+                continue
+            for index, child in enumerate(children):
+                for other in children[index + 1:]:
+                    overlap = child.geometry().intersected(other.geometry())
+                    if overlap.width() > 0 and overlap.height() > 0:
+                        findings.append(
+                            f"{name}: {child.objectName()} overlaps "
+                            f"{other.objectName()} by {overlap.getRect()}"
+                        )
+        return tuple(findings)
+
+    def _scroll_to_widget(self, widget: Any, *, description: str) -> None:
+        """Expose controls through real scrollbar keyboard actions."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QScrollArea
+
+        ancestor = widget.parentWidget()
+        while ancestor is not None:
+            if isinstance(ancestor, QScrollArea):
+                viewport = ancestor.viewport()
+                center = widget.rect().center()
+                axes = (
+                    (ancestor.verticalScrollBar(), "y", viewport.height()),
+                    (ancestor.horizontalScrollBar(), "x", viewport.width()),
+                )
+                for bar, coordinate, extent in axes:
+                    def is_inside() -> bool:
+                        point = widget.mapTo(viewport, center)
+                        return 0 <= getattr(point, coordinate)() < extent
+
+                    if not is_inside():
+                        QTest.keyClick(bar, Qt.Key.Key_Home)
+                        self.process_events()
+                        limit = 2 + bar.maximum() // max(1, bar.pageStep())
+                        for _ in range(limit):
+                            if is_inside():
+                                break
+                            before = bar.value()
+                            QTest.keyClick(bar, Qt.Key.Key_PageDown)
+                            self.process_events()
+                            if bar.value() == before:
+                                raise AssertionError(
+                                    f"{description} is outside its viewport"
+                                )
+                        else:
+                            raise AssertionError(
+                                f"{description} could not be scrolled into view"
+                            )
+            ancestor = ancestor.parentWidget()
 
 
 class WorkspaceDriver(QtSemanticDriver):
@@ -1036,10 +1123,45 @@ class TimelineDriver(QtSemanticDriver):
             )
         )
 
-    def set_main_track(self, index: int = 0) -> None:
+    def set_main_track(self, index: int = 0, *, accept: bool = True) -> None:
+        from PySide6.QtCore import QTimer, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+
         self._open_track_menu(index)
+        state: dict[str, Any] = {"attempts": 0, "finished": False}
+
+        def drive_confirmation() -> None:
+            dialog = QApplication.activeModalWidget()
+            if not isinstance(dialog, QDialog) or dialog.objectName() != (
+                "movix-set-main-track-confirmation"
+            ):
+                state["attempts"] += 1
+                if state["attempts"] < 100:
+                    QTimer.singleShot(0, drive_confirmation)
+                else:
+                    state["error"] = "Main Track confirmation did not appear"
+                    state["finished"] = True
+                    if isinstance(dialog, QDialog):
+                        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+                return
+            button = dialog.findChild(
+                QPushButton,
+                "movix-message-dialog-confirm" if accept
+                else "movix-message-dialog-cancel",
+            )
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            state["finished"] = True
+
+        QTimer.singleShot(0, drive_confirmation)
         self._click_track_action("set_main_track")
-        self.process_events()
+        self.wait_for(
+            lambda: state["finished"],
+            description="Main Track confirmation interaction to finish",
+            observe=lambda: state,
+        )
+        if "error" in state:
+            raise AssertionError(state["error"])
 
     def clear_main_track(self, index: int = 0) -> None:
         self._open_track_menu(index)

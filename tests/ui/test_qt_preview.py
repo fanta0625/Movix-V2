@@ -187,7 +187,7 @@ def test_reference_panel_visual_frame_and_transport_use_compact_roles() -> None:
         6,
         6,
     )
-    assert panel._preview_label.minimumHeight() == 128
+    assert panel._preview_label.minimumHeight() == 0
     assert panel._playhead_label.minimumHeight() == 28
     assert panel._playhead_label.maximumHeight() == 28
     assert not panel._preview_label.geometry().intersects(

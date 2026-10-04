@@ -495,6 +495,59 @@ def test_source_monitor_panel_video_frame_rendering(qapp: QApplication) -> None:
     panel.close()
 
 
+@pytest.mark.parametrize("frame_size", [(1920, 1080), (1080, 1920)])
+def test_source_frame_and_scrub_remain_separate_when_shrinking(
+    qapp: QApplication,
+    frame_size: tuple[int, int],
+) -> None:
+    from movix.ui.qt.semantic_theme import _load_theme_resources
+
+    _, style_sheet = _load_theme_resources()
+    qapp.setStyleSheet(style_sheet)
+    panel = SourceMonitorPanel()
+    # Match the explicit minimum used by the Workspace composition.
+    panel.setMinimumHeight(220)
+    panel.resize(1280, 600)
+    panel.show()
+    driver = SourceMonitorDriver(panel, application=qapp)
+    coordinator = SourcePlaybackCoordinator(
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        navigator=_video_navigator(duration=Time(10, 1)),
+    )
+    adapter = SourceMonitorAdapter(coordinator=coordinator)
+    panel.attach_adapter(adapter)
+    image = QImage(*frame_size, QImage.Format.Format_RGB32)
+    image.fill(QColor("blue"))
+    adapter.accept_video_frame(
+        coordinator.generation,
+        image,
+        asset_id="asset-1",
+        stream_id="stream-v1",
+        source_epoch=adapter.source_epoch,
+    )
+    driver.process_events()
+    stage = panel.findChild(object, "movix-source-stage")
+    surface = panel.findChild(object, "movix-source-video-surface")
+    slider = panel.findChild(object, "movix-source-scrub-bar")
+    for width, height in [(1280, 400), (640, 280), (640, 220), (1280, 600)]:
+        panel.resize(width, height)
+        driver.process_events()
+        assert stage.geometry().bottom() < slider.geometry().top()
+        assert stage.contentsRect().contains(surface.geometry())
+        pixmap = surface.pixmap()
+        assert pixmap is not None and not pixmap.isNull()
+        assert pixmap.width() <= surface.contentsRect().width()
+        assert pixmap.height() <= surface.contentsRect().height()
+        driver.drag_scrub_fraction(0.5)
+        assert driver.is_playing() is False
+        assert abs((driver.position() - Time(5, 1)).to_fraction()) < 1
+
+    panel.detach_adapter()
+    adapter.close()
+    panel.close()
+
+
 def test_source_monitor_panel_cross_source_and_invalidation_clears_frame(
     qapp: QApplication,
 ) -> None:

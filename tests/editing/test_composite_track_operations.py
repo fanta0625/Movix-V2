@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from dataclasses import replace
+
+import pytest
 
 from movix.core import (
     AudioStream,
+    Clip,
     CoreError,
     ErrorCode,
     FrameRate,
@@ -258,3 +262,74 @@ def test_set_main_media_track_is_reversible_and_undo_restores() -> None:
     assert isinstance(undone, CompositeEngineState)
     assert undone.project.sequence.main_media_track_id == "track-1"
     assert create_project_semantic_snapshot(undone.project) == before
+
+
+def test_set_main_track_compacts_all_clips_in_one_reversible_edit() -> None:
+    state = _state_with_clip()
+    editor = state.project.edit_timeline(state.project.timeline.id)
+    first = state.project.timeline.get_clip("clip-1")
+    elements = tuple(
+        replace(element, id=f"second-{element.id}")
+        for element in first.elements
+    )
+    editor.insert_clip("track-1", Clip(
+        id="clip-2",
+        name=first.name,
+        timeline_range=TimeRange(
+            Time.seconds(110), first.timeline_range.duration,
+        ),
+        elements=elements,
+        primary_element_id=f"second-{first.primary_element_id}",
+    ))
+    editor.set_main_media_track(None)
+    before = create_project_semantic_snapshot(state.project)
+    original = state.project.timeline.get_track("track-1").items
+    changed = _run(state, SetMainMediaTrackEdit("track-1"))
+    assert isinstance(changed, CompositeEngineState)
+    assert changed.revision == state.revision + 1
+    clips = changed.project.timeline.get_track("track-1").items
+    assert [clip.timeline_range.start for clip in clips] == [
+        Time.zero(), first.timeline_range.duration,
+    ]
+    for old, new in zip(original, clips, strict=True):
+        assert new.id == old.id
+        assert new.elements == old.elements
+        assert new.timeline_range.duration == old.timeline_range.duration
+    assert changed.project.timeline.get_track("track-2") == (
+        state.project.timeline.get_track("track-2")
+    )
+    undone = undo(changed, prepare_id=f"prepare-{_next()}")
+    assert isinstance(undone, CompositeEngineState)
+    assert create_project_semantic_snapshot(undone.project) == before
+    redone = redo(undone, prepare_id=f"prepare-{_next()}")
+    assert isinstance(redone, CompositeEngineState)
+    assert create_project_semantic_snapshot(redone.project) == (
+        create_project_semantic_snapshot(changed.project)
+    )
+
+
+def test_set_main_track_rejects_locked_compaction_without_side_effects() -> None:
+    state = _state_with_clip()
+    editor = state.project.edit_timeline(state.project.timeline.id)
+    editor.set_main_media_track(None)
+    editor.set_track_locked("track-1", True)
+    before = create_project_semantic_snapshot(state.project)
+    result = _run(state, SetMainMediaTrackEdit("track-1"))
+    assert not isinstance(result, CompositeEngineState)
+    assert result.status is ProjectEditStatus.REJECTED
+    assert create_project_semantic_snapshot(state.project) == before
+
+
+@pytest.mark.parametrize("track_id", ["track-1", None])
+def test_main_track_repeat_or_clear_preserves_existing_gaps(
+    track_id: str | None,
+) -> None:
+    state = _state_with_clip()
+    before = state.project.timeline
+    result = _run(state, SetMainMediaTrackEdit(track_id))
+    if track_id is None:
+        assert isinstance(result, CompositeEngineState)
+        assert result.project.timeline == before
+    else:
+        assert not isinstance(result, CompositeEngineState)
+        assert result.status is ProjectEditStatus.NO_OP

@@ -29,7 +29,6 @@ try:
         QLineEdit,
         QMainWindow,
         QMenu,
-        QMessageBox,
         QStackedWidget,
         QStatusBar,
         QTabWidget,
@@ -196,6 +195,7 @@ from movix.app.workspace_commands import (
 )
 from ._workspace_exit_driver import _ExitJob, _ExitJobKind, _WorkspaceExitDriver
 from ._workspace_exit_dialog import _WorkspaceExitDialog
+from ._message_dialog import _DialogAction, _MessageDialog
 from ._diagnostics_dialog import _DiagnosticsDialog
 from ._welcome_page import _WelcomePage
 from ._window_chrome import _WindowChrome
@@ -5942,6 +5942,30 @@ class WorkspaceWindow(QMainWindow):
         elif intent.action is _TrackHeaderAction.DELETE_TRACK:
             payload = RemoveTrackCommandPayload(track_id=intent.track_id)
         elif intent.action is _TrackHeaderAction.SET_MAIN_TRACK:
+            choice = _MessageDialog.choose(
+                self,
+                title=self.tr("Set Main Track"),
+                message=self.tr(
+                    "This track will become the main track. All clips on this "
+                    "track will be arranged consecutively from the start, "
+                    "without gaps. Continue?"
+                ),
+                actions=(
+                    _DialogAction("cancel", self.tr("Cancel"), accept=False),
+                    _DialogAction("confirm", self.tr("Confirm"), primary=True),
+                ),
+                default="cancel",
+                object_name="movix-set-main-track-confirmation",
+            )
+            confirmed = choice == "confirm"
+            self._publish_qt_interaction()
+            if not confirmed:
+                return None
+            if not runtime.timeline._track_header_intent_is_current(intent):
+                self.statusBar().showMessage(
+                    self.tr("Timeline track target is stale"), 5_000
+                )
+                return None
             payload = SetMainMediaTrackCommandPayload(intent.track_id)
         elif intent.action is _TrackHeaderAction.CLEAR_MAIN_TRACK:
             payload = SetMainMediaTrackCommandPayload(None)
@@ -6899,29 +6923,33 @@ class WorkspaceWindow(QMainWindow):
                     ContinueWorkspaceLifecycleRequest(inner, cancel=True),
                 )
                 return
-            choice = QMessageBox.question(
+            choice = _MessageDialog.choose(
                 self,
-                f'Close "{origin_tab.display_name}"',
-                (
-                    f"Project: {origin_tab.display_name}\n"
-                    f"Path: {decision.path}\n\n"
+                title=self.tr('Close "%1"').replace(
+                    "%1", origin_tab.display_name
+                ),
+                message=self.tr(
+                    "Project: {project}\nPath: {path}\n\n"
                     "Save - save this project, then close it.\n"
                     "Discard - discard its unsaved changes, then close it.\n"
                     "Cancel - keep this project open."
+                ).format(
+                    project=origin_tab.display_name, path=str(decision.path)
                 ),
-                QMessageBox.StandardButton.Save
-                | QMessageBox.StandardButton.Discard
-                | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Save,
+                actions=(
+                    _DialogAction("save", self.tr("Save"), primary=True),
+                    _DialogAction("discard", self.tr("Discard")),
+                    _DialogAction("cancel", self.tr("Cancel"), accept=False),
+                ),
+                default="save",
             )
-            if choice == QMessageBox.StandardButton.Cancel:
+            if choice not in ("save", "discard"):
                 request = ContinueWorkspaceLifecycleRequest(inner, cancel=True)
             else:
                 request = ContinueWorkspaceLifecycleRequest(
                     inner,
                     dirty_decision=(
-                        ExitTabDecision.SAVE
-                        if choice == QMessageBox.StandardButton.Save
+                        ExitTabDecision.SAVE if choice == "save"
                         else ExitTabDecision.DISCARD
                     ),
                 )
@@ -6944,62 +6972,64 @@ class WorkspaceWindow(QMainWindow):
         origin_tab: ProjectTabState,
     ) -> CloseTaskAction:
         self._stop_workspace_layout_motion()
-        box = QMessageBox(self)
-        box.setWindowTitle(f'Task Active - "{origin_tab.display_name}"')
         labels = {
-            CloseTaskAction.WAIT: "Wait",
-            CloseTaskAction.CANCEL: "Cancel Task",
-            CloseTaskAction.RETURN_TO_EDITING: "Return to Editing",
+            CloseTaskAction.WAIT: self.tr("Wait"),
+            CloseTaskAction.CANCEL: self.tr("Cancel Task"),
+            CloseTaskAction.RETURN_TO_EDITING: self.tr("Return to Editing"),
         }
         effects = {
-            CloseTaskAction.WAIT: (
+            CloseTaskAction.WAIT: self.tr(
                 "Wait - wait for the active task to finish; close this project "
                 "only after the task reaches a terminal state."
             ),
-            CloseTaskAction.CANCEL: (
+            CloseTaskAction.CANCEL: self.tr(
                 "Cancel Task - request task cancellation; close this project "
                 "only after the task reaches a terminal state."
             ),
-            CloseTaskAction.RETURN_TO_EDITING: (
+            CloseTaskAction.RETURN_TO_EDITING: self.tr(
                 "Return to Editing - keep this project open and leave the task "
                 "under its current owner."
             ),
         }
-        box.setText(
-            f"Project: {origin_tab.display_name}\n"
-            f"Path: {origin_tab.path}\n"
-            "This project has an active task. Closing it has these available "
-            "effects:\n\n"
-            + "\n".join(effects[action] for action in decision.allowed)
-        )
-        buttons = {}
-        for action in decision.allowed:
-            role = (
-                QMessageBox.ButtonRole.RejectRole
-                if action is CloseTaskAction.RETURN_TO_EDITING
-                else QMessageBox.ButtonRole.ActionRole
-            )
-            button = box.addButton(labels[action], role)
-            buttons[button] = action
-            if action is CloseTaskAction.RETURN_TO_EDITING:
-                box.setEscapeButton(button)
         safe_default = next(
-            (
-                action
-                for action in (
-                    CloseTaskAction.WAIT,
-                    CloseTaskAction.RETURN_TO_EDITING,
-                )
-                if action in decision.allowed
-            ),
+            (action for action in (
+                CloseTaskAction.WAIT, CloseTaskAction.RETURN_TO_EDITING
+            ) if action in decision.allowed),
             None,
         )
-        if safe_default is not None:
-            box.setDefaultButton(next(
-                button for button, action in buttons.items() if action is safe_default
-            ))
-        box.exec()
-        return buttons.get(box.clickedButton(), CloseTaskAction.RETURN_TO_EDITING)
+        # Never default to cancelling a running task.
+        if safe_default is None:
+            return CloseTaskAction.RETURN_TO_EDITING
+        actions = tuple(
+            _DialogAction(
+                action.value, labels[action],
+                primary=action is safe_default,
+                accept=action is not CloseTaskAction.RETURN_TO_EDITING,
+            )
+            for action in decision.allowed
+        )
+        choice = _MessageDialog.choose(
+            self,
+            title=self.tr('Task Active - "%1"').replace(
+                "%1", origin_tab.display_name
+            ),
+            message=self.tr(
+                "Project: {project}\nPath: {path}\n"
+                "This project has an active task. Closing it has these "
+                "available effects:\n\n{effects}"
+            ).format(
+                project=origin_tab.display_name, path=str(origin_tab.path),
+                effects="\n".join(
+                    effects[action] for action in decision.allowed
+                ),
+            ),
+            actions=actions,
+            default=safe_default.value,
+        )
+        return next(
+            (action for action in decision.allowed if action.value == choice),
+            CloseTaskAction.RETURN_TO_EDITING,
+        )
 
     def _finish_lifecycle_flow(
         self,
@@ -7902,14 +7932,19 @@ class WorkspaceWindow(QMainWindow):
         return path if path.suffix == ".movix" else path.with_suffix(".movix")
 
     def _confirm_exact_overwrite(self, path: Path) -> bool:
-        answer = QMessageBox.question(
+        answer = _MessageDialog.choose(
             self,
-            "Replace Existing Project",
-            f"Replace this exact file?\n{path}",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            title=self.tr("Replace Existing Project"),
+            message=self.tr("Replace this exact file?\n%1").replace(
+                "%1", str(path)
+            ),
+            actions=(
+                _DialogAction("cancel", self.tr("Cancel"), accept=False),
+                _DialogAction("replace", self.tr("Replace"), primary=True),
+            ),
+            default="cancel",
         )
-        return answer == QMessageBox.StandardButton.Yes
+        return answer == "replace"
 
     def _choose_export_path(self) -> Path | None:
         value, _ = QFileDialog.getSaveFileName(
@@ -7965,14 +8000,17 @@ class WorkspaceWindow(QMainWindow):
             )
         else:
             source = self.tr("Replace this exact file?\n%1")
-        answer = QMessageBox.question(
+        answer = _MessageDialog.choose(
             self,
-            title,
-            source.replace("%1", str(path)),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            title=title,
+            message=source.replace("%1", str(path)),
+            actions=(
+                _DialogAction("cancel", self.tr("Cancel"), accept=False),
+                _DialogAction("replace", self.tr("Replace"), primary=True),
+            ),
+            default="cancel",
         )
-        return answer == QMessageBox.StandardButton.Yes
+        return answer == "replace"
 
 
 def _tab_for_target(

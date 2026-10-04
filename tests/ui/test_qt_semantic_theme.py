@@ -466,10 +466,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
         "QToolButton#timeline-blade-button:disabled"
     )
     assert "border-radius: 4px;" in timeline_buttons
-    assert "min-width: 24px;" in timeline_buttons
-    assert "max-width: 24px;" in timeline_buttons
-    assert "min-height: 24px;" in timeline_buttons
-    assert "max-height: 24px;" in timeline_buttons
+    for dimension in ("min-width:", "max-width:", "min-height:", "max-height:"):
+        assert dimension not in timeline_buttons
     assert "background: {{hover_overlay}};" in timeline_buttons_hover
     assert "background: {{pressed_overlay}};" in timeline_buttons_pressed
     assert "color: {{text_disabled}};" in timeline_buttons_disabled

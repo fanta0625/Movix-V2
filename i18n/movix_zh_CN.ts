@@ -359,6 +359,44 @@ No visible video; canonical silence</source>
 </context>
 <context>
     <name>WorkspaceWindow</name>
+    <message><source>Close "%1"</source><translation>关闭“%1”</translation></message>
+    <message><source>Project: {project}
+Path: {path}
+
+Save - save this project, then close it.
+Discard - discard its unsaved changes, then close it.
+Cancel - keep this project open.</source><translation>工程：{project}
+路径：{path}
+
+保存：保存此工程，然后关闭。
+放弃：放弃未保存的更改，然后关闭。
+取消：保持工程打开。</translation></message>
+    <message><source>Save</source><translation>保存</translation></message>
+    <message><source>Discard</source><translation>放弃更改</translation></message>
+    <message><source>Wait</source><translation>等待</translation></message>
+    <message><source>Cancel Task</source><translation>取消任务</translation></message>
+    <message><source>Return to Editing</source><translation>返回编辑</translation></message>
+    <message><source>Wait - wait for the active task to finish; close this project only after the task reaches a terminal state.</source><translation>等待：等待当前任务结束，任务完成后再关闭此工程。</translation></message>
+    <message><source>Cancel Task - request task cancellation; close this project only after the task reaches a terminal state.</source><translation>取消任务：请求取消当前任务，任务结束后再关闭此工程。</translation></message>
+    <message><source>Return to Editing - keep this project open and leave the task under its current owner.</source><translation>返回编辑：保持此工程打开，任务继续由当前负责人管理。</translation></message>
+    <message><source>Task Active - "%1"</source><translation>任务运行中：“%1”</translation></message>
+    <message><source>Project: {project}
+Path: {path}
+This project has an active task. Closing it has these available effects:
+
+{effects}</source><translation>工程：{project}
+路径：{path}
+此工程有正在运行的任务，可以选择：
+
+{effects}</translation></message>
+    <message><source>Replace Existing Project</source><translation>替换现有工程</translation></message>
+    <message><source>Replace</source><translation>替换</translation></message>
+    <message><source>About Movix</source><translation>关于 Movix</translation></message>
+    <message><source>OK</source><translation>确定</translation></message>
+    <message><source>Set Main Track</source><translation>设为主轨道</translation></message>
+    <message><source>This track will become the main track. All clips on this track will be arranged consecutively from the start, without gaps. Continue?</source><translation>当前轨道将设置成主轨道，该轨道的所有 clip 将按当前时间顺序从起点开始紧挨着重新排列。是否继续？</translation></message>
+    <message><source>Confirm</source><translation>确认</translation></message>
+    <message><source>Cancel</source><translation>取消</translation></message>
     <message><source>The Media Asset removal target is no longer current.</source><translation>素材移除目标已不再是当前标签。</translation></message>
     <message><source>The Project is not ready for Media Asset removal.</source><translation>项目尚未就绪，无法移除素材。</translation></message>
     <message><source>The Media Asset removal review is stale and was discarded.</source><translation>素材移除复查已过期，已丢弃。</translation></message>

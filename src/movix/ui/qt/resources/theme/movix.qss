@@ -454,10 +454,6 @@ QToolButton#timeline-blade-button {
     border: 1px solid transparent;
     border-radius: 4px;
     color: {{text_secondary}};
-    min-width: 24px;
-    max-width: 24px;
-    min-height: 24px;
-    max-height: 24px;
     padding: 0;
 }
 
@@ -992,6 +988,24 @@ QScrollArea > QWidget > QWidget {
     background: {{panel}};
 }
 
+QScrollArea#movix-source-track-target-list,
+QScrollArea#movix-source-audio-stream-list,
+QScrollArea#movix-source-track-target-list > QWidget,
+QScrollArea#movix-source-audio-stream-list > QWidget,
+QScrollArea#movix-source-track-target-list > QWidget > QWidget,
+QScrollArea#movix-source-audio-stream-list > QWidget > QWidget {
+    background: {{panel}};
+    border: none;
+}
+
+QWidget#movix-source-transport,
+QWidget#movix-source-patch-controls,
+QWidget#movix-source-track-target-row,
+QWidget#movix-source-audio-selection {
+    background: {{panel}};
+    border: none;
+}
+
 QScrollBar:vertical,
 QScrollBar:horizontal {
     background: {{surface}};
@@ -1028,6 +1042,64 @@ QScrollBar::handle:horizontal:pressed {
 QDialogButtonBox {
     background: {{panel}};
     border-top: 1px solid {{divider}};
+}
+
+QDialog[movixMessageDialog="true"] {
+    background: transparent;
+}
+
+QWidget#movix-message-dialog-surface {
+    background: {{panel}};
+    border: 1px solid {{border}};
+    border-radius: 12px;
+}
+
+QLabel#movix-message-dialog-title {
+    font-size: 16px;
+    font-weight: 700;
+}
+
+QLabel#movix-message-dialog-message {
+    color: {{text_secondary}};
+    border: none;
+}
+
+QScrollArea#movix-message-dialog-body,
+QScrollArea#movix-message-dialog-body > QWidget {
+    background: {{panel}};
+    border: none;
+}
+
+QWidget#movix-message-dialog-surface QPushButton[primary="true"] {
+    background: {{accent}};
+    color: {{text_on_accent}};
+    border: 1px solid {{accent}};
+    border-radius: 4px;
+    font-weight: 700;
+}
+
+QWidget#movix-message-dialog-surface QPushButton[primary="true"]:hover,
+QWidget#movix-message-dialog-surface QPushButton[primary="true"]:focus {
+    background: {{accent_hover}};
+    border-color: {{accent_hover}};
+}
+
+QWidget#movix-message-dialog-surface QPushButton[primary="true"]:pressed {
+    background: {{brand_blue_pressed}};
+}
+
+QWidget#movix-message-dialog-surface QPushButton:focus {
+    border: 1px solid {{accent_hover}};
+}
+
+QToolButton#movix-message-dialog-close {
+    background: transparent;
+    border: none;
+    font-size: 20px;
+}
+
+QToolButton#movix-message-dialog-close:hover {
+    background: {{elevated_surface}};
 }
 
 QDialogButtonBox QPushButton:default {
@@ -1833,6 +1905,25 @@ QSlider#movix-source-scrub-bar::handle:horizontal {
 
 QSlider#movix-source-scrub-bar:focus {
     border: 1px solid {{focus_ring}};
+}
+
+QPushButton#movix-source-append,
+QPushButton#movix-source-insert,
+QPushButton#movix-source-overwrite,
+QPushButton#movix-source-patch-video-toggle,
+QPushButton#movix-source-patch-audio-toggle,
+QWidget#movix-source-track-target-row QPushButton,
+QWidget#movix-source-audio-selection QPushButton {
+    min-height: 24px;
+    padding: 0 6px;
+}
+
+QComboBox#movix-source-patch-video-stream,
+QComboBox#movix-source-patch-video-target,
+QComboBox#movix-source-patch-audio-target,
+QComboBox#movix-source-patch-audio-view {
+    min-height: 24px;
+    padding: 0 6px;
 }
 
 QPushButton#movix-source-play,

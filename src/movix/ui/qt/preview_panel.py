@@ -338,10 +338,10 @@ class ReferencePreviewPanel(QWidget):
             _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME
         )
         self._preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._preview_label.setMinimumHeight(128)
+        self._preview_label.setMinimumSize(0, 0)
         self._preview_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Ignored,
         )
         self._preview_label.setWordWrap(True)
         self._preview_label.setAccessibleName(self.tr("Program preview stage"))
@@ -460,15 +460,22 @@ class ReferencePreviewPanel(QWidget):
         self._transport.setObjectName("movix-preview-transport")
         self._transport.setAccessibleName(self.tr("Program transport"))
         self._transport.setFixedHeight(_PREVIEW_TRANSPORT_HEIGHT)
-        controls = QHBoxLayout(self._transport)
+        controls = QGridLayout(self._transport)
+        self._transport_grid = controls
+        self._transport_compact: bool | None = None
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(_PREVIEW_TRANSPORT_GAP)
-        controls.addWidget(self._prev_frame_button)
-        controls.addWidget(self._next_frame_button)
-        controls.addWidget(self._play_pause_button)
-        controls.addWidget(self._retry_slot)
-        controls.addWidget(self._playhead_slider, 1)
-        controls.addWidget(self._playhead_label)
+        controls.addWidget(self._prev_frame_button, 0, 0)
+        controls.addWidget(self._next_frame_button, 0, 1)
+        controls.addWidget(self._play_pause_button, 0, 2)
+        controls.addWidget(self._retry_slot, 0, 3)
+        controls.addWidget(self._playhead_slider, 0, 4)
+        controls.setColumnStretch(4, 1)
+        self._transport.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._transport.installEventFilter(self)
+        self._layout_transport()
 
         self._record_in_button = QPushButton(self.tr("Record In"), self)
         self._record_in_button.setObjectName("movix-preview-mark-in")
@@ -949,12 +956,43 @@ class ReferencePreviewPanel(QWidget):
             self._render_current_preview_image()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._transport and event.type() in (
+            QEvent.Type.Resize, QEvent.Type.LayoutRequest,
+        ):
+            self._layout_transport()
         if watched is self._preview_label and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.DevicePixelRatioChange,
         ):
             self._render_current_preview_image()
         return super().eventFilter(watched, event)
+
+    def _layout_transport(self) -> None:
+        widths = tuple(
+            max(widget.minimumWidth(), widget.minimumSizeHint().width())
+            for widget in (
+                self._prev_frame_button, self._next_frame_button,
+                self._play_pause_button, self._retry_slot,
+                self._playhead_slider, self._playhead_label,
+            )
+        )
+        required = sum(widths) + 5 * _PREVIEW_TRANSPORT_GAP
+        compact = self._transport.width() < required
+        if compact == self._transport_compact:
+            return
+        self._transport_compact = compact
+        self._transport_grid.removeWidget(self._playhead_label)
+        if compact:
+            self._transport_grid.addWidget(
+                self._playhead_label, 1, 0, 1, 6,
+                Qt.AlignmentFlag.AlignRight,
+            )
+        else:
+            self._transport_grid.addWidget(self._playhead_label, 0, 5)
+        self._transport.setFixedHeight(
+            2 * _PREVIEW_TRANSPORT_HEIGHT + _PREVIEW_TRANSPORT_GAP
+            if compact else _PREVIEW_TRANSPORT_HEIGHT
+        )
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

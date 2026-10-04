@@ -24,6 +24,7 @@ try:
     from PySide6.QtWidgets import (
         QApplication,
         QComboBox,
+        QGridLayout,
         QHBoxLayout,
         QLabel,
         QLineEdit,
@@ -412,12 +413,10 @@ class _WorkspaceMediaPanel(QWidget):
         primary_row.addWidget(import_button)
         primary_row.addStretch(1)
         primary_row.addWidget(self._summary)
-        filter_row = QHBoxLayout()
-        filter_row.setContentsMargins(0, 0, 0, 0)
-        filter_row.setSpacing(4)
-        filter_row.addWidget(self._search_edit, 1)
-        filter_row.addWidget(self._sort_field_combo)
-        filter_row.addWidget(self._sort_direction_combo)
+        self._filter_layout = QGridLayout()
+        self._filter_layout.setContentsMargins(0, 0, 0, 0)
+        self._filter_layout.setSpacing(4)
+        self._filter_layout_mode: int | None = None
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(4)
@@ -428,7 +427,7 @@ class _WorkspaceMediaPanel(QWidget):
         toolbar_layout.setContentsMargins(8, 6, 8, 4)
         toolbar_layout.setSpacing(4)
         toolbar_layout.addLayout(primary_row)
-        toolbar_layout.addLayout(filter_row)
+        toolbar_layout.addLayout(self._filter_layout)
         toolbar_layout.addLayout(action_row)
         self._apply_toolbar_density()
 
@@ -561,6 +560,7 @@ class _WorkspaceMediaPanel(QWidget):
     def _apply_toolbar_density(self) -> None:
         """Keep every Asset action reachable when the panel is narrow."""
 
+        self._layout_filter_controls()
         style = (
             Qt.ToolButtonStyle.ToolButtonIconOnly
             if self.width() < _TOOLBAR_TEXT_MIN_WIDTH
@@ -570,6 +570,44 @@ class _WorkspaceMediaPanel(QWidget):
             return
         for button in self._asset_action_buttons:
             button.setToolButtonStyle(style)
+
+    def _layout_filter_controls(self) -> None:
+        controls = (
+            self._search_edit,
+            self._sort_field_combo,
+            self._sort_direction_combo,
+        )
+        widths = tuple(
+            max(widget.minimumWidth(), widget.minimumSizeHint().width())
+            for widget in controls
+        )
+        margins = self._toolbar.layout().contentsMargins()
+        available = self.width() - margins.left() - margins.right()
+        gap = self._filter_layout.spacing()
+        mode = (
+            1 if available >= sum(widths) + 2 * gap
+            else 2 if available >= sum(widths[1:]) + gap
+            else 3
+        )
+        if mode == self._filter_layout_mode:
+            return
+        self._filter_layout_mode = mode
+        for widget in controls:
+            self._filter_layout.removeWidget(widget)
+        for column in range(3):
+            self._filter_layout.setColumnStretch(column, 0)
+        if mode == 1:
+            for column, widget in enumerate(controls):
+                self._filter_layout.addWidget(widget, 0, column)
+            self._filter_layout.setColumnStretch(0, 1)
+        elif mode == 2:
+            self._filter_layout.addWidget(controls[0], 0, 0, 1, 2)
+            self._filter_layout.addWidget(controls[1], 1, 0)
+            self._filter_layout.addWidget(controls[2], 1, 1)
+        else:
+            for row, widget in enumerate(controls):
+                self._filter_layout.addWidget(widget, row, 0)
+            self._filter_layout.setColumnStretch(0, 1)
 
     def _selected_projection(self) -> _MediaPanelAssetProjection | None:
         asset_id = self._asset_view.selected_asset_id

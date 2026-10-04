@@ -248,6 +248,45 @@ dock/AI handle 仍属 upper splitter。左侧列在每个 size class 都保留�
 测试自己的临时文件；此前未绑定该 scope 的 UI 测试会读取开发者真实的 `Movix.ini`，现在不再依赖
 本机保存的 splitter ratio。
 
+### 4.4 控件布局、收缩与内容可达性
+
+所有当前 Qt 面板、工具栏和对话框遵守以下共同规则。其目标是满足
+`VIS-003` 与 `PM-REQ-007` 的可用性，不改变 Region、命令、Theme、布局偏好或
+Project owner；尺寸档与明确折叠行为继续由 `_WorkspaceLayout` 拥有。
+
+- 普通控件由 Qt layout 分配独立区域；非浮层控件不得重叠或越出容器。
+  顶层允许的最小尺寸必须容纳内层尺寸约束；不得同时允许父容器收缩、又给子区域
+  设置不可满足的固定尺寸。画面等弹性内容先收缩，图片按最终显示控件的
+  `contentsRect` 等比缩放，既有 pixmap 不得反向抬高布局最小尺寸。
+- 几何预算包括布局 margin、spacing、字体、QStyle metric 和 QSS border/padding。
+  稳定外部尺寸由代码/layout 拥有；QSS 不为同一控件重复指定冲突的外部尺寸。
+- 一行放不下时使用明确的分行、滚动或既有视图切换。不得靠控件重叠、静默裁切
+  操作区、隐藏错误或压缩静态按钮文字使布局表面成立。响应阈值从实际控件需求
+  推导，缩小与恢复不得改变 selection、source patch、transport 或工程状态。
+- Monitor 的播放、逐帧、范围和放置按钮必须在画面下方直接可见，不纳入面板级
+  滚动区。宽度不足时按功能分组换行；高度不足时保留实际操作区和最小预览高度，
+  splitter 的收缩边界包括标题、换行文字和操作区的实际高度需求。
+- 动态映射、多流选择、长提示与错误参与布局；数量或文字增长时内容仍可经滚动
+  到达。ScrollArea 必须管理真实内容尺寸，键盘焦点与鼠标都能到达其中的操作。
+  Source 的轨道目标与多音频选择各自使用有界单行横向列表；溢出只在该列表内
+  滚动，不推动常用操作进入滚动区，也不按条目数量无限抬高 Monitor 最小高度。
+- Timeline 编辑画布、媒体卡片网格继续使用其既有坐标、viewport 和滚动 owner；
+  状态浮层、菜单与拖放预览允许显式覆盖。这些范围须保持有界几何、裁切与命中
+  规则，不作为普通表单控件的重叠例外。
+
+回归按真实 pane 尺寸检查 containment、非浮层的区域相交、显示图像尺寸、控件
+可达性与状态不变；不能只以顶层窗口的 `1024/1280/1920` 宽度推断内部空间。
+至少覆盖内容加载后连续缩小至 splitter hard-stop、恢复、Source/Program 切换、
+Settings/Export 切换、多音频流和长提示。采用既有语义 Driver 产生真实控件 intent。
+
+正式 GUI 复验：从 `movix tests/fixtures/media/linked_av_project.movix.json` 加载多流素材，
+分别在 `1920x1080`、`1280x720`、`1024x680` 下拖动 Media/Dock/root 分隔条至边界并恢复；
+检查筛选栏分行、Source 常用按钮始终可见、映射/多音频横向溢出与选择、Program
+画面/时间码、Export
+滚动与错误文字，以及 Timeline 工具按钮完整可见。检查焦点滚动、鼠标命中、
+100%/125%/150%/200% DPI 与控制台 traceback。自动 offscreen 证据不关闭本清单，
+正式窗口验收待用户经正式入口确认。
+
 ## 5. 视觉方向与 token 成熟度
 
 ### 5.1 方向
@@ -403,6 +442,71 @@ desktop/cursor scale 是默认基线。普通控件高度、间距、圆角、di
 | Status/Feedback | notice/positive/negative/pending 同时使用文本、图标和下一动作 | `QStatusBar`、inline feedback、progress/cancel 控件 | feedback 是 projection，不改变 Project/Workspace truth；恢复动作指向 Product owner |
 
 `Toolbar` 仍是可复用的组件映射名称，不表示目标 root 中保留 Main global toolbar。002A 已移除 Main toolbar 及其 New/Open/Save/Undo/Redo root 入口；未来 Timeline 局部工具区若显示 Undo/Redo，只能投影既有 `QAction`/CommandId 和当前 Project 统一 history，不创建第二 QAction、Timeline history 或 revision owner。
+
+### 5.4.1 通用消息弹窗：开发接入规则
+
+普通提示、确认和多选消息弹窗统一复用 `movix.ui.qt._message_dialog` 中的
+`_MessageDialog` 与 `_DialogAction`；调用方提供已翻译的标题、正文、按钮和默认动作，
+组件仅返回稳定动作 key，关闭或 Escape 返回 `None`。调用方负责映射业务取消结果、
+continuation/stale 校验与命令提交；弹窗不拥有 Project、history 或 lifecycle。
+组件统一深色主题、12px 圆角、模态边界、键盘焦点、标题拖动和长正文可达性。
+后续同类弹窗不得另建独立样式或恢复 `QMessageBox` 路线。文件选择和带表单、
+诊断或退出进度的专用对话框保留既有 owner，不将其复杂内容塞入消息组件。
+
+该组件是 Qt 包内部复用入口，不从 `movix.ui.qt.__all__` 导出；仅由 Qt
+presentation 调用，不进入 app、Core、Project JSON 或 editing history。
+实现见 [`_message_dialog.py`](../../src/movix/ui/qt/_message_dialog.py)，
+主题见 [`movix.qss`](../../src/movix/ui/qt/resources/theme/movix.qss)。
+
+开发接入使用 `_MessageDialog.choose(parent, *, title, message, actions,
+default, object_name="movix-message-dialog") -> str | None`：
+
+| 参数 / 结果 | 接入规则 |
+| --- | --- |
+| `parent` | 所属窗口；模态边界为 `WindowModal`。 |
+| `title`、`message` | 调用方使用既有 translator 翻译；正文为纯文本，可选择复制，长文仅正文滚动，按钮保持可见。 |
+| `actions` | 非空的 `_DialogAction` tuple；每项 `key` 唯一且稳定，`label` 已翻译；`primary=True` 使用主题强调样式；`accept` 默认 `True`，取消动作设为 `False`。 |
+| `default` | 必须匹配一个动作 key，决定初始焦点和 Enter 动作；破坏性确认默认取消，其他流程遵循各自 lifecycle 契约。 |
+| `object_name` | 可选业务专属稳定名称，用于语义 Driver 定位；不另建样式。 |
+| 返回值 | 点击按钮返回其 `key`，包括 `accept=False` 的取消按钮；Escape 或关闭返回 `None`。调用方必须处理两种取消路径，不以真值判断作为确认。 |
+
+Qt 调用方接入示例（`self.tr` 使用该调用方既有翻译 context，文案须登记到 catalogue）：
+
+```python
+from movix.ui.qt._message_dialog import _DialogAction, _MessageDialog
+
+choice = _MessageDialog.choose(
+    self,
+    title=self.tr("Set Main Track"),
+    message=self.tr("Confirm the change?"),
+    actions=(
+        _DialogAction("cancel", self.tr("Cancel"), accept=False),
+        _DialogAction("confirm", self.tr("Confirm"), primary=True),
+    ),
+    default="cancel",
+    object_name="movix-set-main-track-confirmation",
+)
+if choice != "confirm":
+    return
+# 回到调用方既有 observation / stale 校验，再分发原业务命令。
+```
+
+`choose` 在结束后释放弹窗；调用方直接构造组件时负责自己的生命周期。
+动作 key 不以翻译文字或按钮顺序推导；业务取消、路径覆盖、任务 choice 和
+continuation 的映射仍由原调用方拥有。模态期间状态可能变化，确认后仍须经
+既有 interaction publication 与目标有效性检查，不把弹窗确认当作提交授权快照。
+
+当前生产接入点：`product_shell.py` 的主轨确认、dirty Close、任务关闭选择、
+Project / Export 覆盖确认，以及 `_workspace_command_effect_executor.py` 的 About。
+新增同类弹窗直接接入本组件；文件 picker、Settings 表单、Diagnostics 与 aggregate
+Exit progress 继续按专用 owner 开发。
+
+组件回归入口为 `tests/ui/test_qt_message_dialog.py`，覆盖多按钮、默认焦点、
+Enter / Escape、长正文滚动和真实覆盖确认；主轨流程见
+`tests/ui/test_qt_main_track_magnetic_semantic.py`，生命周期调用方见
+`tests/ui/test_qt_workspace_window.py`。用既有 Qt semantic Driver 和真实输入验证，
+不通过直接调用业务 handler 代替按钮 intent。正式 `movix` 的圆角、标题拖动和
+DPI 复验仍按 §4.4 的人工验收边界执行，offscreen 回归不替代正式 GUI 验收。
 
 ### 5.5 Typography、CJK 与字体边界
 

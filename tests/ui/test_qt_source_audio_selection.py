@@ -89,3 +89,57 @@ def test_view_action_and_selection_action_are_distinct(
     assert control.isVisible() is False
 
     control.close()
+
+
+def test_many_audio_streams_use_one_horizontal_selection_row(
+    qt_application: QApplication,
+) -> None:
+    from PySide6.QtWidgets import QScrollArea
+
+    from tests.ui.support.semantic import QtSemanticDriver
+
+    control = SourceAudioSelectionControl()
+    options = tuple(_option(f"audio-{i}", f"Audio {i}") for i in range(12))
+    control.set_streams(options, ("audio-0",), "audio-0", True)
+    toggled = []
+    control.selection_toggled.connect(
+        lambda stream_id, checked: toggled.append((stream_id, checked))
+    )
+    control.resize(360, 80)
+    control.show()
+    driver = QtSemanticDriver(control, application=qt_application)
+    driver.process_events()
+    try:
+        assert driver.layout_violations() == ()
+        last = control.selection_button("audio-11")
+        assert last is not None
+        scroll = driver.find_child(
+            QScrollArea, "movix-source-audio-stream-list"
+        )
+        driver._click_widget(last, description="last audio selection")
+        assert toggled == [("audio-11", True)]
+        assert scroll.horizontalScrollBar().value() > 0
+        assert scroll.verticalScrollBar().maximum() == 0
+        assert scroll.viewport().rect().contains(
+            last.mapTo(scroll.viewport(), last.rect().center())
+        )
+        # Tab traversal must expose a clipped stream without pointer scrolling.
+        QTest.keyClick(last, Qt.Key.Key_Tab)
+        driver.process_events()
+        for _ in range(len(options) + 3):
+            focused = control.focusWidget()
+            if focused is last:
+                break
+            assert focused is not None
+            QTest.keyClick(focused, Qt.Key.Key_Tab)
+            driver.process_events()
+        assert control.focusWidget() is last
+        assert scroll.viewport().rect().contains(
+            last.mapTo(scroll.viewport(), last.rect().center())
+        )
+        QTest.keyClick(last, Qt.Key.Key_Space)
+        driver.process_events()
+        assert toggled == [("audio-11", True), ("audio-11", False)]
+        assert driver.layout_violations() == ()
+    finally:
+        control.close()

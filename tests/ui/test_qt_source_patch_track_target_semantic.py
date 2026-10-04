@@ -525,6 +525,11 @@ def test_source_range_marks_feed_into_patch_evaluation(
     _activate_source(window, driver, project)
     source = driver.source_monitor()
 
+    driver.wait_for(
+        lambda: source.patch_effective_range() is not None,
+        description="initial Source range projected into patch",
+    )
+
     initial_projection = source.patch_projection()
     assert initial_projection is not None
     # Initially uses the common range (start=0, duration=32)

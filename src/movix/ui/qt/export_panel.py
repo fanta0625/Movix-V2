@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 try:
-    from PySide6.QtCore import QCoreApplication, QSignalBlocker
+    from PySide6.QtCore import QCoreApplication, QSignalBlocker, Qt
     from PySide6.QtWidgets import (
         QComboBox,
+        QFrame,
         QGridLayout,
         QLabel,
         QLineEdit,
         QProgressBar,
         QPushButton,
+        QScrollArea,
+        QSizePolicy,
         QWidget,
     )
 except ModuleNotFoundError as error:
@@ -106,6 +109,21 @@ class ExportPanel(QWidget):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setHorizontalSpacing(8)
         layout.setVerticalSpacing(8)
+        self._scroll_area = QScrollArea(self)
+        self._scroll_area.setObjectName("movix-export-scroll")
+        self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll_area.setWidgetResizable(True)
+        self._scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        content = QWidget(self._scroll_area)
+        content.setObjectName("movix-export-scroll-content")
+        self._scroll_area.setWidget(content)
+        layout.addWidget(self._scroll_area, 0, 0)
+        layout = QGridLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setHorizontalSpacing(8)
+        layout.setVerticalSpacing(8)
         layout.addWidget(self._heading, 0, 0)
         layout.addWidget(self._preset, 0, 1)
         layout.addWidget(self._target, 1, 0, 1, 2)
@@ -115,14 +133,23 @@ class ExportPanel(QWidget):
         layout.addWidget(self._retry, 2, 2)
         layout.addWidget(self._progress, 3, 0, 1, 3)
         layout.addWidget(self._status, 4, 0, 1, 2)
-        layout.addWidget(self._open_output, 4, 2)
-        layout.addWidget(self._error, 5, 0, 1, 3)
-        layout.addWidget(self._recovery, 6, 0, 1, 3)
-        layout.addWidget(self._job_canvas_title, 7, 0)
-        layout.addWidget(self._job_canvas, 7, 1, 1, 2)
-        layout.addWidget(self._receipt_title, 8, 0)
-        layout.addWidget(self._receipt, 8, 1, 1, 2)
-        layout.addWidget(self._publication, 9, 0, 1, 3)
+        layout.addWidget(self._open_output, 5, 0, 1, 3)
+        layout.addWidget(self._error, 6, 0, 1, 3)
+        layout.addWidget(self._recovery, 7, 0, 1, 3)
+        layout.addWidget(self._job_canvas_title, 8, 0)
+        layout.addWidget(self._job_canvas, 8, 1, 1, 2)
+        layout.addWidget(self._receipt_title, 9, 0)
+        layout.addWidget(self._receipt, 9, 1, 1, 2)
+        layout.addWidget(self._publication, 10, 0, 1, 3)
+        layout.setRowStretch(11, 1)
+        for label in (
+            self._status, self._error, self._recovery, self._job_canvas,
+            self._receipt, self._publication,
+        ):
+            label.setWordWrap(True)
+            label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
 
         self._cancel.setEnabled(False)
         self._retry.setEnabled(False)

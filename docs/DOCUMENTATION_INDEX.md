@@ -113,7 +113,7 @@ ViewModel与Qt投影见对应Architecture和测试，不进入Project真相。�
 | 文档 | 设计范围 |
 | --- | --- |
 | [MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md](architecture/MOVIX_V2_WORKSPACE_COMPOSITION_ARCHITECTURE.md) | Accepted：Workspace/per-tab session、runtime与composition |
-| [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | Accepted：Theme/layout与Workspace；§20.16 Media shell、§20.17 i18n、§20.18 Timeline视觉行为与验收记录、§20.19 Media Panel 卡片网格与悬停详情 |
+| [MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md) | Accepted：Theme/layout与Workspace；§5.4.1 通用消息弹窗开发接入规则；§20.16 Media shell、§20.17 i18n、§20.18 Timeline视觉行为与验收记录、§20.19 Media Panel 卡片网格与悬停详情 |
 | [MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_TIMELINE_RENDERING_ARCHITECTURE_V0_1.md) | Accepted：Widgets壳、Qt Quick Timeline、immutable projection、输入/viewport与资源边界 |
 | [MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md](architecture/MOVIX_V2_DESKTOP_WINDOW_CHROME_V0_1.md) | Accepted：Window Chrome、Windows native state与Qt投影 |
 | [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | Accepted：Welcome、Recent与Compact Menu设计 |

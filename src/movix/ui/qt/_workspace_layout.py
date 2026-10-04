@@ -467,14 +467,17 @@ class _WorkspaceLayout(QObject):
 
         program.setObjectName("movix-program-monitor")
         program.setMinimumWidth(self._PROGRAM_MINIMUM_WIDTH)
-        program.setMinimumHeight(self._UPPER_MINIMUM_HEIGHT)
+        monitor_minimum_height = (
+            self._UPPER_MINIMUM_HEIGHT - self._PANEL_TITLE_HEIGHT
+        )
+        program.setMinimumHeight(monitor_minimum_height)
         self.program_panel = QWidget(self.upper_splitter)
         self.program_panel.setObjectName("movix-program-panel")
         self.program_panel.setMinimumWidth(self._PROGRAM_MINIMUM_WIDTH)
 
         if self._source_panel is not None:
             self._source_panel.setObjectName("movix-source-monitor")
-            self._source_panel.setMinimumHeight(self._UPPER_MINIMUM_HEIGHT)
+            self._source_panel.setMinimumHeight(monitor_minimum_height)
 
             # Segmented switch bar for narrow viewport
             self._monitor_segmented_control = QWidget(self.program_panel)
@@ -697,6 +700,7 @@ class _WorkspaceLayout(QObject):
         page.installEventFilter(self)
         self.root_splitter.handle(1).installEventFilter(self)
         self.workspace_splitter.handle(1).installEventFilter(self)
+        self.program_panel.installEventFilter(self)
         self.upper_splitter.handle(1).installEventFilter(self)
         self.upper_splitter.handle(2).installEventFilter(self)
         self.root_splitter.splitterMoved.connect(self._remember_root_ratio)
@@ -1080,14 +1084,6 @@ class _WorkspaceLayout(QObject):
                 False,
             )
 
-    @staticmethod
-    def _release_splitter_capture(handle: QSplitterHandle) -> None:
-        try:
-            if QWidget.mouseGrabber() is handle:
-                handle.releaseMouse()
-        except RuntimeError:
-            pass
-
     def _install_splitter_application_filter(self) -> None:
         if self._splitter_application_filter_installed:
             return
@@ -1127,7 +1123,6 @@ class _WorkspaceLayout(QObject):
                 pass
         if isinstance(handle, QSplitterHandle):
             self._splitter_cancel_pending_release = True
-            self._release_splitter_capture(handle)
         self._clear_splitter_drag_state()
         if isinstance(handle, QSplitterHandle):
             try:
@@ -1669,6 +1664,24 @@ class _WorkspaceLayout(QObject):
         for title in (self.source_title, self.program_title):
             if title is not None:
                 title.setVisible(visible)
+
+    def _refresh_monitor_minimum_height(self) -> None:
+        """Reserve the current monitor's real rows before resizing Timeline."""
+        minimum = max(
+            self._UPPER_MINIMUM_HEIGHT,
+            self.program_panel.layout().minimumSize().height(),
+        )
+        self.program_panel.setMinimumHeight(minimum)
+        self.upper_splitter.setMinimumHeight(minimum)
+        timeline_minimum = max(
+            self._TIMELINE_MINIMUM_HEIGHT,
+            self.timeline_panel.layout().minimumSize().height(),
+        )
+        self.timeline_panel.setMinimumHeight(timeline_minimum)
+        self.root_splitter.setMinimumHeight(
+            minimum + timeline_minimum
+            + self.root_splitter.handleWidth()
+        )
 
     def _on_upper_splitter_moved(self, _position: int, _index: int) -> None:
         """Re-project the monitor composition after any pane resize."""
@@ -2590,6 +2603,20 @@ class _WorkspaceLayout(QObject):
         self._update_handle_motion(handle)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            watched is self.program_panel
+            and event.type() is QEvent.Type.LayoutRequest
+        ):
+            self._refresh_monitor_minimum_height()
+        if event.type() in {
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseMove,
+            QEvent.Type.MouseButtonRelease,
+        } and not isinstance(watched, QWidget):
+            # Let Qt route window events to widgets first. Swallowing a window
+            # release bypasses Qt's implicit grab and enter/leave bookkeeping,
+            # leaving the splitter's default cursor active outside its handle.
+            return False
         root_handle = self.root_splitter.handle(1)
         media_handle = self.workspace_splitter.handle(1)
         dock_handle = self.upper_splitter.handle(1)
@@ -2685,8 +2712,8 @@ class _WorkspaceLayout(QObject):
             )
             self._layout_refresh_timer.stop()
             if isinstance(watched, QSplitterHandle):
+                # Qt owns the implicit button grab and the handle cursor.
                 self._install_splitter_application_filter()
-                watched.grabMouse()
             return True
         elif (
             self._splitter_drag_active
@@ -2767,7 +2794,6 @@ class _WorkspaceLayout(QObject):
                 )
             if was_user_drag and handle is root_handle and changed:
                 self._remember_root_ratio(0, 1)
-            self._release_splitter_capture(handle)
             self._remove_splitter_application_filter()
             self._clear_splitter_drag_state()
             self._update_handle_motion(handle, animate=False)

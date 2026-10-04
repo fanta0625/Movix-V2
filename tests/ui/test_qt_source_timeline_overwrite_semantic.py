@@ -185,7 +185,7 @@ def test_overwrite_replaces_without_moving_after_content(
         duration_before = _track_duration(driver)
 
         # Place the Program playhead strictly inside the first linked pair.
-        preview.seek_to_time(Time.seconds(5))
+        preview.seek_to_time(Time(11, 2))
         driver.process_events()
         record_time = preview.position()
         assert record_time > Time.seconds(5)

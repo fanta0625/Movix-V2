@@ -1316,6 +1316,80 @@ def test_workspace_splitter_visual_hover_keeps_geometry_and_hit_zone(
     _dispose_window(window, app)
 
 
+@pytest.mark.parametrize("splitter_kind", ["root", "media", "dock", "ai"])
+@pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("release_outside", [False, True])
+def test_splitter_window_events_restore_hover_after_drag(
+    tmp_path: Path,
+    splitter_kind: str,
+    cancel: bool,
+    release_outside: bool,
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from movix.ui.qt import WorkspaceWindow
+
+    app = _app()
+    window = WorkspaceWindow()
+    window.resize(1_920, 1_080)
+    _new_named_project(window, tmp_path / "cursor.movix", "Cursor")
+    window.show()
+    app.processEvents()
+    runtime = window._current_runtime()
+    assert runtime is not None
+    layout = runtime.workspace_layout
+    splitter, index, delta = _workspace_splitter_case(layout, splitter_kind)
+    handle = splitter.handle(index)
+    surface = window.windowHandle()
+    assert surface is not None
+
+    def handle_point() -> QPoint:
+        center = handle.mapToGlobal(handle.rect().center())
+        return window.mapFromGlobal(center)
+
+    tab_bar = window._tabs.tabBar()
+    away = window.mapFromGlobal(tab_bar.mapToGlobal(tab_bar.rect().center()))
+    QTest.mouseMove(surface, away)
+    QTest.mouseMove(surface, handle_point())
+    app.processEvents()
+    assert handle.underMouse()
+    expected_cursor = (
+        Qt.CursorShape.SplitHCursor
+        if splitter.orientation() == Qt.Orientation.Horizontal
+        else Qt.CursorShape.SplitVCursor
+    )
+    assert handle.cursor().shape() == expected_cursor
+    QTest.mousePress(surface, Qt.MouseButton.LeftButton, pos=handle_point())
+    offset = (
+        QPoint(delta, 0)
+        if splitter.orientation() == Qt.Orientation.Horizontal
+        else QPoint(0, delta)
+    )
+    QTest.mouseMove(surface, handle_point() + offset)
+    app.processEvents()
+    assert layout._splitter_drag_active
+    if cancel:
+        QTest.keyClick(window, Qt.Key.Key_Escape)
+    release_point = away if release_outside else handle_point()
+    QTest.mouseRelease(surface, Qt.MouseButton.LeftButton, pos=release_point)
+    app.processEvents()
+    assert not layout._splitter_drag_active
+    sizes = tuple(splitter.sizes())
+    QTest.mouseMove(surface, away)
+    app.processEvents()
+    assert not handle.underMouse()
+    assert tuple(splitter.sizes()) == sizes
+    assert QApplication.overrideCursor() is None
+    QTest.mouseMove(surface, handle_point())
+    app.processEvents()
+    assert handle.underMouse()
+    assert handle.cursor().shape() == expected_cursor
+    assert tuple(splitter.sizes()) == sizes
+    _dispose_window(window, app)
+
+
 def test_ai_reserved_shell_has_only_one_private_toggle_and_persists_state(
     tmp_path: Path,
     _workspace_layout_preferences_scope: _WorkspaceLayoutPreferences,
@@ -3105,7 +3179,8 @@ def test_workspace_splitter_cancel_blocks_late_qt_drag_and_allows_fresh_drag(
     QTest.mouseMove(handle, moved)
     app.processEvents()
     assert tuple(splitter.sizes()) != confirmed
-    assert QWidget.mouseGrabber() is handle
+    assert layout._splitter_drag_active is True
+    assert layout._splitter_drag_handle is handle
 
     if cancel_kind == "escape":
         QTest.keyClick(window, Qt.Key.Key_Escape)
@@ -3114,7 +3189,7 @@ def test_workspace_splitter_cancel_blocks_late_qt_drag_and_allows_fresh_drag(
     app.processEvents()
 
     assert tuple(splitter.sizes()) == confirmed
-    assert QWidget.mouseGrabber() is not handle
+    assert layout._splitter_drag_active is False
     _, _, late = _splitter_handle_points(
         splitter,
         index,
@@ -3228,7 +3303,8 @@ def test_workspace_splitter_resize_cancel_blocks_late_qt_drag(
     QTest.mouseMove(handle, moved)
     app.processEvents()
     assert tuple(splitter.sizes()) != confirmed
-    assert QWidget.mouseGrabber() is handle
+    assert layout._splitter_drag_active is True
+    assert layout._splitter_drag_handle is handle
 
     if splitter_kind == "root":
         window.resize(window.width() - 40, window.height())
@@ -3237,7 +3313,7 @@ def test_workspace_splitter_resize_cancel_blocks_late_qt_drag(
     app.processEvents()
 
     assert tuple(splitter.sizes()) == confirmed
-    assert QWidget.mouseGrabber() is not handle
+    assert layout._splitter_drag_active is False
     _, _, late = _splitter_handle_points(
         splitter,
         index,
@@ -4206,7 +4282,7 @@ def test_last_tab_close_cancel_keeps_editor_projection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
-    from PySide6.QtWidgets import QMessageBox
+    from movix.ui.qt._message_dialog import _MessageDialog
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -4214,9 +4290,9 @@ def test_last_tab_close_cancel_keeps_editor_projection(
     tab = window.workspace.observe().tabs[0]
     _dirty_tab(window, tab.tab_id, width=1_280)
     monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args, **_kwargs: QMessageBox.StandardButton.Cancel,
+        _MessageDialog,
+        "choose",
+        lambda *_args, **_kwargs: "cancel",
     )
 
     assert not window.close_current()
@@ -7204,7 +7280,7 @@ def test_noncurrent_tab_close_button_keeps_clicked_origin_after_current_b(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
-    from PySide6.QtWidgets import QMessageBox
+    from movix.ui.qt._message_dialog import _MessageDialog
     from movix.app import CommandId
     from movix.ui.qt import WorkspaceWindow
 
@@ -7217,13 +7293,16 @@ def test_noncurrent_tab_close_button_keeps_clicked_origin_after_current_b(
     app.processEvents()
     prompt = {}
 
-    def choose_discard(_parent, title, text, _buttons, default_button):
-        prompt.update(title=title, text=text, default=default_button)
-        return QMessageBox.StandardButton.Discard
+    def choose_discard(_parent, **kwargs):
+        prompt.update(
+            title=kwargs["title"], text=kwargs["message"],
+            default=kwargs["default"],
+        )
+        return "discard"
 
     monkeypatch.setattr(
-        QMessageBox,
-        "question",
+        _MessageDialog,
+        "choose",
         choose_discard,
     )
     dispatched = []
@@ -7248,7 +7327,7 @@ def test_noncurrent_tab_close_button_keeps_clicked_origin_after_current_b(
     assert "save this project, then close it" in prompt["text"]
     assert "discard its unsaved changes, then close it" in prompt["text"]
     assert "keep this project open" in prompt["text"]
-    assert prompt["default"] is QMessageBox.StandardButton.Save
+    assert prompt["default"] == "save"
     _dispose_window(window, app)
 
 
@@ -7257,7 +7336,7 @@ def test_active_task_close_names_origin_and_dialog_close_returns_to_editing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _app()
-    from PySide6.QtWidgets import QMessageBox
+    from movix.ui.qt._message_dialog import _MessageDialog
     from movix.app import CloseTaskAction, CloseTaskDecision
     from movix.ui.qt import WorkspaceWindow
 
@@ -7281,23 +7360,14 @@ def test_active_task_close_names_origin_and_dialog_close_returns_to_editing(
         (CloseTaskAction.WAIT, CloseTaskAction.RETURN_TO_EDITING),
     )
     captured = {"buttons": []}
-    add_button = QMessageBox.addButton
+    def dismiss_dialog(_parent, **kwargs):
+        captured.update(
+            title=kwargs["title"], text=kwargs["message"],
+            buttons=[action.label for action in kwargs["actions"]],
+        )
+        return None
 
-    def record_title(_box, title):
-        captured["title"] = title
-
-    def record_text(_box, text):
-        captured["text"] = text
-
-    def record_button(box, label, role):
-        captured["buttons"].append(label)
-        return add_button(box, label, role)
-
-    monkeypatch.setattr(QMessageBox, "setWindowTitle", record_title)
-    monkeypatch.setattr(QMessageBox, "setText", record_text)
-    monkeypatch.setattr(QMessageBox, "addButton", record_button)
-    monkeypatch.setattr(QMessageBox, "exec", lambda _box: 0)
-    monkeypatch.setattr(QMessageBox, "clickedButton", lambda _box: None)
+    monkeypatch.setattr(_MessageDialog, "choose", dismiss_dialog)
 
     action = window._choose_close_task_action(decision, a)
 
