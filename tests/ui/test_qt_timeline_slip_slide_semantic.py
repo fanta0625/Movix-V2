@@ -41,7 +41,7 @@ from movix.core._project_codec import project_to_bytes
 from tests.ui.support.composite import av_clip, video_clip
 
 _PIXELS_PER_SECOND = 100
-# The default per-tab viewport spans about 300 seconds, so one frame maps to far
+# The default per-tab viewport spans about 120 seconds, so one frame maps to far
 # less than a logical pixel. Slip/slide deltas are exact source and program
 # times, so a precise test first establishes an expressible density through the
 # real Zoom In tool instead of assuming the retired 1x default.

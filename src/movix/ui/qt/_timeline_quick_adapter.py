@@ -5495,7 +5495,7 @@ class _TimelineQuickAdapter(QWidget):
         usable_width: Fraction,
         pixels_per_second: int,
     ) -> Fraction:
-        span_seconds = Fraction(300, 1)
+        span_seconds = Fraction(120, 1)
         raw_scale = usable_width / (Fraction(pixels_per_second) * span_seconds)
         return min(
             _MAX_HORIZONTAL_SCALE,

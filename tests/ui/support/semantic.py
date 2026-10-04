@@ -1533,7 +1533,7 @@ class TimelineDriver(QtSemanticDriver):
     ) -> None:
         """Click the real Zoom In tool until the density reaches a floor.
 
-        The default per-tab viewport shows about 300 seconds, so one frame maps
+        The default per-tab viewport shows about 120 seconds, so one frame maps
         to far less than one logical pixel. A test that drives an exact-frame
         pointer delta must first establish an expressible density through the
         real toolbar control instead of assuming the retired 1x default.

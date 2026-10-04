@@ -1,6 +1,6 @@
 """Focused regressions for Timeline hit priority and menu wheel ownership.
 
-1. At the default ~300 second viewport a two-second Clip is only a few logical
+1. At the default ~120 second viewport a two-second Clip is only a few logical
    pixels wide, so its two fixed 14 logical-px edge lanes overlap. The card
    center must stay the body (``TE-REQ-042``/``TE-REQ-045``) instead of
    silently becoming a trim it did not ask for.

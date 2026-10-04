@@ -35,7 +35,7 @@ from movix.core._project_codec import project_to_bytes
 from tests.ui.support.composite import av_clip, video_clip
 
 _PIXELS_PER_SECOND = 100
-# The default per-tab viewport spans about 300 seconds, so one frame maps to far
+# The default per-tab viewport spans about 120 seconds, so one frame maps to far
 # less than a logical pixel and a right-click cannot place an exact-frame
 # marker. A test that drives an exact-frame trim first establishes an
 # expressible density through the real Zoom In tool instead of assuming the

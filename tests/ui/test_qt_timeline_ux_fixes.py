@@ -1,7 +1,7 @@
 """Focused tests for the four timeline editing and viewport UX fixes:
 1. Main track start trim shrink and restore (single gesture roundtrip & re-drag).
 2. Content shortening shrinks navigation tail and clamps overflowing playhead.
-3. Default visible timeline span around 300 seconds without jumpy zoom.
+3. Default visible timeline span around 120 seconds without jumpy zoom.
 4. Continuous playhead line covering the visible editing canvas down to the bottom.
 """
 
@@ -517,11 +517,11 @@ def test_issue2_content_shorten_clamps_playhead_and_shrinks_tail(
         _dispose(window, qt_application)
 
 
-def test_issue3_default_viewport_around_300_seconds(
+def test_issue3_default_viewport_around_120_seconds(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """Issue 3: Default visible span is ~300s, zoom步进平滑不跳变."""
+    """Issue 3: Default visible span is ~120s, zoom步进平滑不跳变."""
     from movix.ui.qt import WorkspaceWindow
     from movix.ui.qt._timeline_quick_adapter import _TIMELINE_GUTTER_WIDTH
 
@@ -547,12 +547,14 @@ def test_issue3_default_viewport_around_300_seconds(
             - 2 * envelope.viewport.framing_inset_x
         )
         visible_seconds = float(usable_width / (scale * pps))
-        # Default visible timeline should be ~300s (e.g. 250s - 350s depending on window size)
-        assert 250.0 <= visible_seconds <= 350.0
+        # The usable editing canvas initially spans two minutes.
+        assert visible_seconds == pytest.approx(120.0, rel=0.02)
 
-        # Verify 60s of content occupies ~1/5 of the usable width
+        # One minute occupies half of the usable editing canvas.
         sixty_sec_px = float(60 * pps * scale)
-        assert float(usable_width) * 0.15 <= sixty_sec_px <= float(usable_width) * 0.25
+        assert sixty_sec_px == pytest.approx(
+            float(usable_width) / 2, rel=0.02
+        )
 
         # Zoom in (+) and zoom out (-) should step smoothly by 1.2x without jump
         initial_scale = scale
@@ -565,6 +567,29 @@ def test_issue3_default_viewport_around_300_seconds(
         new_scale = adapter._input_envelope().viewport.horizontal_scale
         # Must be close to initial_scale * 1.2, definitely not jumped to 0.5 or 1.0!
         assert float(new_scale) == pytest.approx(float(initial_scale * Fraction(6, 5)), rel=0.05)
+        timeline.click_zoom_out()
+        workspace.wait_for(
+            lambda: (
+                adapter._input_envelope().viewport.horizontal_scale
+                == initial_scale
+            ),
+            description="zoom out restores the initial scale",
+            timeout_ms=5_000,
+        )
+        timeline.click_zoom_in()
+        workspace.wait_for(
+            lambda: (
+                adapter._input_envelope().viewport.horizontal_scale
+                == new_scale
+            ),
+            description="user zoom before resize",
+            timeout_ms=5_000,
+        )
+        window.resize(1600, 900)
+        workspace.process_events()
+        assert (
+            adapter._input_envelope().viewport.horizontal_scale == new_scale
+        )
     finally:
         _dispose(window, qt_application)
 
@@ -832,7 +857,7 @@ def test_issue3_resize_preserves_user_zoom(
         window.resize(QSize(1600, 900))
         workspace.process_events()
 
-        # Scale must remain user_scale! Not reset to 300s!
+        # Scale must remain user_scale! Not reset to 120s!
         assert adapter._input_envelope().viewport.horizontal_scale == user_scale
     finally:
         _dispose(window, qt_application)
@@ -1000,7 +1025,7 @@ def test_horizontal_overflow_scrollbar_range_shrinks_and_playhead_clamped_at_rig
         assert target is not None
         runtime = window._tabs_by_id[target.tab_id]
 
-        # 1. Horizontal scrollbar must be active due to 600s content vs ~300s viewport
+        # 1. Horizontal scrollbar must be active due to 600s content vs ~120s viewport
         h_bar = adapter._horizontal_scrollbar
         workspace.wait_for(
             lambda: h_bar.isVisible() and h_bar.isEnabled() and h_bar.maximum() > 0,
