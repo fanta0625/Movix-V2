@@ -159,14 +159,14 @@ def test_cut_prewarm_targets_the_next_contribution_cut_point() -> None:
 
     assert prewarm is not None
     assert prewarm.clip_id == "clip-b"
-    assert prewarm.asset_id == "b"
-    assert prewarm.source_revision == 2
+    assert prewarm.top_layer.asset_id == "b"
+    assert prewarm.top_layer.source_revision == 2
     # The prewarm is the exact cut point: the first frame of clip-b.
     assert prewarm.timeline_time == Time.seconds(1)
     assert prewarm.generation == 7
-    assert prewarm.window_sample is not None
-    assert prewarm.window_sample.video.clip_id == "clip-b"
-    assert prewarm.window_sample.program_time == Time.seconds(1)
+    assert prewarm.top_layer.window_sample is not None
+    assert prewarm.top_layer.window_sample.video.clip_id == "clip-b"
+    assert prewarm.top_layer.window_sample.program_time == Time.seconds(1)
 
 
 def test_cut_prewarm_targets_a_same_file_cut_on_the_next_frame() -> None:
@@ -249,8 +249,8 @@ def test_cut_prewarm_distinguishes_a_different_media_revision_of_the_same_file()
 
     assert prewarm is not None
     assert prewarm.clip_id == "clip-a2"
-    assert prewarm.source_revision == 2
-    assert prewarm.media_target == current.media_target
+    assert prewarm.top_layer.source_revision == 2
+    assert prewarm.top_layer.media_target == current.top_layer.media_target
 
 
 def test_cut_prewarm_prewarms_a_different_contribution_of_the_same_file() -> None:
@@ -264,6 +264,6 @@ def test_cut_prewarm_prewarms_a_different_contribution_of_the_same_file() -> Non
 
     assert prewarm is not None
     assert prewarm.clip_id == "clip-a2"
-    assert prewarm.source_revision == 1
-    assert prewarm.window_sample is not None
-    assert prewarm.window_sample.video.clip_id == "clip-a2"
+    assert prewarm.top_layer.source_revision == 1
+    assert prewarm.top_layer.window_sample is not None
+    assert prewarm.top_layer.window_sample.video.clip_id == "clip-a2"

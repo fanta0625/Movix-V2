@@ -51,6 +51,7 @@ from dataclasses import dataclass
 from ._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     ClipElement,
     VideoElement,
 )
@@ -290,6 +291,11 @@ def assemble_clip(
             )
         primary = requested
 
+    compositing: ClipCompositing | None = None
+    if any(component.kind is ElementKind.VIDEO for component in component_values):
+        # Placement/insert/append/new project default (Contract §3.4):
+        # identity transform, opacity 1, normal blend.
+        compositing = ClipCompositing()
     return Clip(
         id=clip_id,
         name=name,
@@ -300,4 +306,5 @@ def assemble_clip(
         elements=elements,
         primary_element_id=primary,
         metadata=metadata,
+        compositing=compositing,
     )

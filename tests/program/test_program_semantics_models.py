@@ -6,6 +6,8 @@ from fractions import Fraction
 import pytest
 
 from movix.core import (
+    ClipBlendMode,
+    ClipTransform,
     ConformPolicy,
     FrameRate,
     ProgramCanvas,
@@ -25,11 +27,11 @@ from movix.program import (
     ProgramHeader,
     ProgramInstantAudio,
     ProgramInstantSemantics,
-    ProgramFitMode,
+    ProgramInstantVideo,
     ProgramSegment,
     ProgramSourceKey,
     ProgramTimeState,
-    ProgramVideoSpan,
+    ProgramVideoLayer,
 )
 
 
@@ -49,8 +51,8 @@ def _audio_span() -> ProgramAudioSpan:
     )
 
 
-def _video_span() -> ProgramVideoSpan:
-    return ProgramVideoSpan(
+def _video_layer() -> ProgramVideoLayer:
+    return ProgramVideoLayer(
         track_id="video-track",
         clip_id="video-clip",
         element_id="video-element",
@@ -58,6 +60,26 @@ def _video_span() -> ProgramVideoSpan:
         timeline_range=BASE_RANGE,
         source_range=BASE_RANGE,
         conform=ConformPolicy.NONE,
+        transform=ClipTransform(),
+        opacity=Fraction(1),
+        blend_mode=ClipBlendMode.NORMAL,
+    )
+
+
+def _instant_video() -> ProgramInstantVideo:
+    return ProgramInstantVideo(
+        track_id="video-track",
+        clip_id="video-clip",
+        element_id="video-element",
+        source=VIDEO_SOURCE,
+        frame_time=Time.zero(),
+        source_time=Time.zero(),
+        sample_time=Time.zero(),
+        source_frame=0,
+        conform=ConformPolicy.NONE,
+        transform=ClipTransform(),
+        opacity=Fraction(1),
+        blend_mode=ClipBlendMode.NORMAL,
     )
 
 
@@ -70,13 +92,31 @@ def _header() -> ProgramHeader:
         edit_rate=FrameRate(25, 1),
         canvas_intent=ProgramCanvasIntent(
             canvas=ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
-            fit_mode=ProgramFitMode.FIT,
             alignment=ProgramAlignment.CENTER,
             background=ProgramBackground.BLACK,
-            crop=False,
-            stretch=False,
         ),
     )
+
+
+def test_video_layer_carries_compositing_and_has_no_fit_fields() -> None:
+    layer = _video_layer()
+    assert tuple(field.name for field in fields(ProgramVideoLayer)) == (
+        "track_id",
+        "clip_id",
+        "element_id",
+        "source",
+        "timeline_range",
+        "source_range",
+        "conform",
+        "transform",
+        "opacity",
+        "blend_mode",
+    )
+    assert layer.transform == ClipTransform()
+    assert layer.opacity == Fraction(1)
+    assert layer.blend_mode is ClipBlendMode.NORMAL
+    assert not hasattr(ProgramCanvasIntent, "fit_mode")
+    assert "ProgramFitMode" not in ProgramCanvasIntent.__annotations__
 
 
 def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
@@ -111,21 +151,26 @@ def test_audio_dtos_have_no_link_or_associated_video_fields() -> None:
 
 
 @pytest.mark.parametrize(
-    ("video", "contributions", "kind"),
+    ("layers", "contributions", "kind"),
     (
-        (None, (), ProgramContentKind.GAP),
-        (None, (_audio_span(),), ProgramContentKind.AUDIO_ONLY),
-        (_video_span(), (), ProgramContentKind.VIDEO_ONLY),
-        (_video_span(), (_audio_span(),), ProgramContentKind.VIDEO_AUDIO),
+        ((), (), ProgramContentKind.GAP),
+        ((), (_audio_span(),), ProgramContentKind.AUDIO_ONLY),
+        ((_video_layer(),), (), ProgramContentKind.VIDEO_ONLY),
+        (
+            (_video_layer(),),
+            (_audio_span(),),
+            ProgramContentKind.VIDEO_AUDIO,
+        ),
     ),
 )
-def test_segment_content_kind_is_derived_from_optional_video_and_tuple(
-    video: ProgramVideoSpan | None,
+def test_segment_content_kind_is_derived_from_layer_tuple(
+    layers: tuple[ProgramVideoLayer, ...],
     contributions: tuple[ProgramAudioSpan, ...],
     kind: ProgramContentKind,
 ) -> None:
-    segment = ProgramSegment(BASE_RANGE, kind, video, contributions)
+    segment = ProgramSegment(BASE_RANGE, kind, layers, contributions)
     assert segment.content_kind is kind
+    assert segment.video_layers == layers
 
 
 def test_segment_rejects_content_kind_that_does_not_match_contributions() -> None:
@@ -133,7 +178,7 @@ def test_segment_rejects_content_kind_that_does_not_match_contributions() -> Non
         ProgramSegment(
             BASE_RANGE,
             ProgramContentKind.VIDEO_ONLY,
-            None,
+            (),
             (_audio_span(),),
         )
 
@@ -153,7 +198,7 @@ def test_instant_audio_only_content_and_gap_use_empty_tuple_for_silence() -> Non
         at=Time(1, 2),
         state=ProgramTimeState.CONTENT,
         content_kind=ProgramContentKind.AUDIO_ONLY,
-        video=None,
+        video_layers=(),
         audio_contributions=(contribution,),
     )
     gap = ProgramInstantSemantics(
@@ -161,11 +206,26 @@ def test_instant_audio_only_content_and_gap_use_empty_tuple_for_silence() -> Non
         at=Time.zero(),
         state=ProgramTimeState.GAP,
         content_kind=ProgramContentKind.GAP,
-        video=None,
+        video_layers=(),
         audio_contributions=(),
     )
     assert content.audio_contributions == (contribution,)
     assert gap.audio_contributions == ()
+
+
+def test_instant_video_layers_are_ordered_and_content_kind_derived() -> None:
+    header = _header()
+    layer = _instant_video()
+    content = ProgramInstantSemantics(
+        header=header,
+        at=Time.zero(),
+        state=ProgramTimeState.CONTENT,
+        content_kind=ProgramContentKind.VIDEO_ONLY,
+        video_layers=(layer,),
+        audio_contributions=(),
+    )
+    assert content.video_layers == (layer,)
+    assert not hasattr(content, "video")
 
 
 def test_mix_capability_is_source_free_and_old_mapping_is_not_public() -> None:
@@ -178,3 +238,38 @@ def test_mix_capability_is_source_free_and_old_mapping_is_not_public() -> None:
             kind=ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX,
             source=AUDIO_SOURCE,
         )
+
+
+def test_clip_transform_capability_requires_source_and_value() -> None:
+    requirement = ProgramCapabilityRequirement(
+        kind=ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM,
+        source=VIDEO_SOURCE,
+        transform=ClipTransform(),
+    )
+    assert requirement.transform == ClipTransform()
+    with pytest.raises(ValueError, match="requires transform"):
+        ProgramCapabilityRequirement(
+            kind=ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM,
+            source=VIDEO_SOURCE,
+        )
+    with pytest.raises(ValueError, match="forbids populated fields"):
+        ProgramCapabilityRequirement(
+            kind=ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM,
+            source=VIDEO_SOURCE,
+            transform=ClipTransform(),
+            conform=ConformPolicy.NONE,
+        )
+
+
+def test_layer_composite_capability_is_parameter_free() -> None:
+    requirement = ProgramCapabilityRequirement(
+        kind=ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
+    )
+    assert requirement.source is None
+    assert requirement.transform is None
+    with pytest.raises(ValueError, match="forbids populated fields"):
+        ProgramCapabilityRequirement(
+            kind=ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
+            transform=ClipTransform(),
+        )
+    assert not hasattr(ProgramCapabilityKind, "VIDEO_CANVAS_FIT")

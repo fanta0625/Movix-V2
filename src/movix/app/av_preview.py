@@ -16,7 +16,6 @@ from movix.core import (
 from movix.media import AudioSampleFormat, audio_sample_index_at_or_after
 from movix.program import (
     ProgramEvaluationSuccess,
-    ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
 
@@ -98,6 +97,38 @@ def _preview_audio_contributions(
     ):
         return ()
     raise TypeError("Preview audio resolution has an unsupported value")
+
+
+def _same_layer_stack(left, right) -> bool:
+    """True when two frame requests carry the same ordered physical layer stack.
+
+    Only the sample time / frame number may differ; every Program contribution
+    identity, physical source identity, binding, revision, display transform,
+    pixel aspect and Clip-owned compositing parameter must match exactly.
+    """
+
+    left_layers = left.layers
+    right_layers = right.layers
+    if len(left_layers) != len(right_layers):
+        return False
+    for a, b in zip(left_layers, right_layers):
+        if (
+            a.track_id != b.track_id
+            or a.clip_id != b.clip_id
+            or a.element_id != b.element_id
+            or a.asset_id != b.asset_id
+            or a.stream_id != b.stream_id
+            or a.media_target != b.media_target
+            or a.binding != b.binding
+            or a.source_revision != b.source_revision
+            or a.display_transform != b.display_transform
+            or a.transform != b.transform
+            or a.opacity != b.opacity
+            or a.blend_mode != b.blend_mode
+            or a.source_pixel_aspect_ratio != b.source_pixel_aspect_ratio
+        ):
+            return False
+    return True
 
 
 class AVPreviewCoordinator:
@@ -1752,7 +1783,7 @@ class AVPreviewCoordinator:
         if (
             previous_request is None
             or previous_request.timeline_time != request.timeline_time
-            or previous_request.clip_id != request.clip_id
+            or not _same_layer_stack(previous_request, request)
         ):
             self._issue_video_request(request)
         self._sync_video_lookahead()
@@ -1772,16 +1803,11 @@ class AVPreviewCoordinator:
             # alive; the bounded lookahead can prepare the next sample and a
             # larger gap still takes the latest-wins path below.
             self._video_request_merged = (
-                request.source_frame == pending.source_frame + 1
+                request.top_layer.source_frame == pending.top_layer.source_frame + 1
             )
             return
-        sample = request.window_sample
-        if not isinstance(sample, ProgramExecutionWindowVideoSample):
-            raise TypeError(
-                f"PreviewRequest must contain a ProgramExecutionWindowVideoSample, got {type(sample).__name__}"
-            )
         try:
-            self._video_decoder.request(request, window_sample=sample)
+            self._video_decoder.request(request)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
             return
@@ -1799,24 +1825,15 @@ class AVPreviewCoordinator:
             or pending is None
             or pending.generation != request.generation
             or pending.timeline_id != request.timeline_id
-            or pending.track_id != request.track_id
-            or pending.clip_id != request.clip_id
-            or pending.asset_id != request.asset_id
-            or pending.stream_id != request.stream_id
-            or pending.media_target != request.media_target
-            or pending.binding != request.binding
-            or pending.source_revision != request.source_revision
-            or pending.display_transform != request.display_transform
             or pending.canvas != request.canvas
-            or pending.source_pixel_aspect_ratio
-            != request.source_pixel_aspect_ratio
-            or pending.source_frame is None
-            or request.source_frame is None
+            or not _same_layer_stack(pending, request)
+            or pending.top_layer.source_frame is None
+            or request.top_layer.source_frame is None
         ):
             return False
-        return request.source_frame in (
-            pending.source_frame,
-            pending.source_frame + 1,
+        return request.top_layer.source_frame in (
+            pending.top_layer.source_frame,
+            pending.top_layer.source_frame + 1,
         )
 
     def _sync_video_lookahead(self) -> None:
@@ -1842,13 +1859,8 @@ class AVPreviewCoordinator:
         self._video_lookahead_request = lookahead
         if lookahead is None or self._video_decoder is None:
             return
-        sample = lookahead.window_sample
-        if not isinstance(sample, ProgramExecutionWindowVideoSample):
-            raise TypeError(
-                f"PreviewRequest must contain a ProgramExecutionWindowVideoSample, got {type(sample).__name__}"
-            )
         try:
-            self._video_decoder.prefetch(lookahead, window_sample=sample)
+            self._video_decoder.prefetch(lookahead)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
         except Exception as error:
@@ -1863,7 +1875,7 @@ class AVPreviewCoordinator:
         if self._video_decoder is None:
             return
         try:
-            self._video_decoder.prewarm(None, window_sample=None)
+            self._video_decoder.prewarm(None)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
         except Exception as error:
@@ -1902,15 +1914,8 @@ class AVPreviewCoordinator:
         self._video_cut_prewarm_request = prewarm
         if self._video_decoder is None:
             return
-        window_sample = None if prewarm is None else prewarm.window_sample
-        if prewarm is not None and not isinstance(
-            window_sample, ProgramExecutionWindowVideoSample
-        ):
-            raise TypeError(
-                "PreviewRequest must contain a ProgramExecutionWindowVideoSample"
-            )
         try:
-            self._video_decoder.prewarm(prewarm, window_sample=window_sample)
+            self._video_decoder.prewarm(prewarm)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
         except Exception as error:

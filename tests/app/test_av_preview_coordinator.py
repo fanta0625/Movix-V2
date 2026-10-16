@@ -584,7 +584,7 @@ def test_playback_keeps_inflight_same_source_sample_until_completion() -> None:
     advanced = coordinator.pump()
     assert advanced.video_request is not None
     assert advanced.video_request.timeline_time == Time(2, 25)
-    assert advanced.video_request.sample_time == first.sample_time
+    assert advanced.video_request.top_layer.sample_time == first.top_layer.sample_time
     assert harness.video_decoder.pending_request == first
     assert len(harness.video_decoder.requests) == count
 
@@ -598,7 +598,10 @@ def test_playback_keeps_inflight_same_source_sample_until_completion() -> None:
     harness.clock.advance(Time(1, 25))
     next_sample = coordinator.pump()
     assert next_sample.video_request is not None
-    assert next_sample.video_request.sample_time != first.sample_time
+    assert (
+        next_sample.video_request.top_layer.sample_time
+        != first.top_layer.sample_time
+    )
     assert harness.video_decoder.pending_request == next_sample.video_request
     assert len(harness.video_decoder.requests) == count + 1
 
@@ -642,7 +645,10 @@ def test_late_same_sample_completion_reissues_current_video_demand(
     advanced = coordinator.pump()
     assert advanced.video_request is not None
     assert advanced.video_request.timeline_time == Time(2, 25)
-    assert advanced.video_request.sample_time == original.sample_time
+    assert (
+        advanced.video_request.top_layer.sample_time
+        == original.top_layer.sample_time
+    )
     assert harness.video_decoder.pending_request == original
     if freeze_before_delivery:
         waiting = coordinator._enter_hard_video_wait()
@@ -700,7 +706,10 @@ def test_next_source_sample_replaces_inflight_playback_request() -> None:
     harness.clock.advance(Time(2, 25))
     advanced = coordinator.pump()
     assert advanced.video_request is not None
-    assert advanced.video_request.sample_time != first.sample_time
+    assert (
+        advanced.video_request.top_layer.sample_time
+        != first.top_layer.sample_time
+    )
     assert harness.video_decoder.pending_request == advanced.video_request
     assert first in harness.video_decoder.cancelled_requests
 
@@ -726,12 +735,15 @@ def test_audio_master_reuses_one_source_frame_while_decode_is_inflight() -> None
     harness.clock.advance(Time(1, 25))
     coordinator.pump()
     first = harness.video_decoder.pending_request
-    assert first is not None and first.source_frame is not None
+    assert first is not None and first.top_layer.source_frame is not None
 
     harness.clock.advance(Time(1, 25))
     advanced = coordinator.pump()
     assert advanced.video_request is not None
-    assert advanced.video_request.source_frame == first.source_frame + 1
+    assert (
+        advanced.video_request.top_layer.source_frame
+        == first.top_layer.source_frame + 1
+    )
     assert harness.video_decoder.pending_request == first
 
 
@@ -1877,10 +1889,10 @@ def test_play_start_prefills_one_same_source_lookahead() -> None:
     assert lookahead is not None
     assert lookahead == harness.video_decoder.prefetched_requests[-1]
     assert lookahead.clip_id == current.clip_id
-    assert lookahead.asset_id == current.asset_id
-    assert lookahead.stream_id == current.stream_id
-    assert lookahead.binding == current.binding
-    assert lookahead.source_revision == current.source_revision
+    assert lookahead.top_layer.asset_id == current.top_layer.asset_id
+    assert lookahead.top_layer.stream_id == current.top_layer.stream_id
+    assert lookahead.top_layer.binding == current.top_layer.binding
+    assert lookahead.top_layer.source_revision == current.top_layer.source_revision
     assert lookahead.timeline_time == (
         current.timeline_time + coordinator.edit_rate.frame_duration
     )
@@ -2131,7 +2143,7 @@ def test_window_always_covers_lookahead_and_audio_prefill(
         assert window.range.start <= max(Time.zero(), position - frame)
         assert window.range.end >= min(position + reserve, duration)
         # The next-frame lookahead is always inside the window.
-        assert window.video_sample_at(position + frame) is not None or (
+        assert window.video_samples_at(position + frame) or (
             position + frame >= duration
         )
 
@@ -2408,19 +2420,19 @@ def test_audio_prefill_target_uses_playhead_not_cursor(
 def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
     from movix.program import ProgramExecutionWindowVideoSample
 
-    recorded_requests: list[tuple[Any, Any]] = []
-    recorded_prefetches: list[tuple[Any, Any]] = []
-    recorded_prewarms: list[tuple[Any, Any]] = []
+    recorded_requests: list[Any] = []
+    recorded_prefetches: list[Any] = []
+    recorded_prewarms: list[Any] = []
 
     class RecordingVideoDecoder:
-        def request(self, request: Any, *, window_sample: Any = None) -> None:
-            recorded_requests.append((request, window_sample))
+        def request(self, request: Any) -> None:
+            recorded_requests.append(request)
 
-        def prefetch(self, request: Any, *, window_sample: Any = None) -> None:
-            recorded_prefetches.append((request, window_sample))
+        def prefetch(self, request: Any) -> None:
+            recorded_prefetches.append(request)
 
-        def prewarm(self, request: Any, *, window_sample: Any = None) -> None:
-            recorded_prewarms.append((request, window_sample))
+        def prewarm(self, request: Any) -> None:
+            recorded_prewarms.append(request)
 
         def cancel(self, *, generation: int) -> None:
             pass
@@ -2433,7 +2445,8 @@ def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
     harness.coordinator.seek(Time.zero())
 
     assert len(recorded_requests) >= 1
-    req, sample = recorded_requests[-1]
+    req = recorded_requests[-1]
+    sample = req.top_layer.window_sample
     assert isinstance(sample, ProgramExecutionWindowVideoSample)
     assert sample.program_time == Time.zero()
     assert sample.video.clip_id == req.clip_id
@@ -2441,7 +2454,8 @@ def test_coordinator_passes_execution_window_sample_to_video_decoder() -> None:
     # Now play to trigger lookahead prefetch
     harness.coordinator.play()
     assert len(recorded_prefetches) >= 1
-    pre_req, pre_sample = recorded_prefetches[-1]
+    pre_req = recorded_prefetches[-1]
+    pre_sample = pre_req.top_layer.window_sample
     assert isinstance(pre_sample, ProgramExecutionWindowVideoSample)
     assert pre_sample.program_time == harness.coordinator.edit_rate.frame_duration
     assert pre_sample.video.clip_id == pre_req.clip_id

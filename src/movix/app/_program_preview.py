@@ -18,7 +18,7 @@ from movix.program import (
     ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
-from movix.ui import PreviewRequest
+from movix.ui import PreviewLayerRequest, PreviewRequest
 
 from .preview_audio import (
     PreviewAudioResolution,
@@ -117,27 +117,41 @@ class _ProgramPreviewProjection:
                 path="at",
                 details={"at": repr(at)},
             )
-        sample = self._window.video_sample_at(at)
-        if sample is None:
+        samples = self._window.video_samples_at(at)
+        if not samples:
             return None
-        video = sample.video
         return PreviewRequest(
             generation=generation,
             timeline_id=self.timeline_id,
-            timeline_time=sample.program_time,
+            timeline_time=samples[0].program_time,
+            canvas=self._window.canvas_intent.canvas,
+            layers=tuple(self._layer_request(sample) for sample in samples),
+        )
+
+    def _layer_request(
+        self,
+        sample: ProgramExecutionWindowVideoSample,
+    ) -> PreviewLayerRequest:
+        video = sample.video
+        return PreviewLayerRequest(
             track_id=video.track_id,
             clip_id=video.clip_id,
+            element_id=video.element_id,
             asset_id=video.source.asset_id,
             stream_id=video.source.stream_id,
             media_target=video.media_target,
+            binding=video.binding,
+            source_revision=self._video_revision(
+                video.media_revision, video.clip_id
+            ),
             source_time=sample.source_time,
             sample_time=sample.sample_time,
             source_frame=sample.source_frame,
-            binding=video.binding,
             display_transform=video.display_transform,
-            source_revision=self._video_revision(video.media_revision, video.clip_id),
+            transform=video.transform,
+            opacity=video.opacity,
+            blend_mode=video.blend_mode,
             window_sample=sample,
-            canvas=self._window.canvas_intent.canvas,
             source_pixel_aspect_ratio=self._source_pixel_aspect_ratio(video),
         )
 
@@ -171,7 +185,7 @@ class _ProgramPreviewProjection:
             return None
         if candidate is None or candidate == current:
             return None
-        if not _same_video_source(current, candidate):
+        if not _same_layer_stack(current, candidate):
             return None
         return candidate
 
@@ -196,10 +210,10 @@ class _ProgramPreviewProjection:
             raise TypeError("current must be a PreviewRequest")
         if self._window.range is None:
             return None
-        sample = current.window_sample
-        if not isinstance(sample, ProgramExecutionWindowVideoSample):
+        top_sample = current.layers[-1].window_sample
+        if not isinstance(top_sample, ProgramExecutionWindowVideoSample):
             return None
-        next_video = self._next_adjacent_video(sample.video)
+        next_video = self._next_adjacent_video(top_sample.video)
         if next_video is None:
             return None
         if next_video.binding is None or next_video.media_revision is None:
@@ -212,6 +226,12 @@ class _ProgramPreviewProjection:
         except CoreError:
             return None
         if candidate is None or candidate == current:
+            return None
+        # Only a single-layer cut target is prewarmed; a multi-layer cut is
+        # resolved by its own authoritative demand instead of a guess.
+        if len(candidate.layers) != 1:
+            return None
+        if candidate.layers[0].clip_id != next_video.clip_id:
             return None
         return candidate
 
@@ -341,20 +361,38 @@ class _ProgramPreviewProjection:
         )
 
 
-def _same_video_source(
+def _same_layer_stack(
     current: PreviewRequest,
     candidate: PreviewRequest,
 ) -> bool:
-    """True when two Program demands address the same physical video source."""
+    """True when two frames address the same ordered physical layer stack.
 
-    return (
-        current.clip_id == candidate.clip_id
-        and current.asset_id == candidate.asset_id
-        and current.stream_id == candidate.stream_id
-        and current.media_target == candidate.media_target
-        and current.binding == candidate.binding
-        and current.source_revision == candidate.source_revision
-    )
+    Only the sample times and frame numbers may differ (the next edit frame of
+    the same segment); every Program contribution identity, physical source
+    identity, binding, revision, display transform, pixel aspect and Clip-owned
+    parameter must match exactly.
+    """
+
+    if len(current.layers) != len(candidate.layers):
+        return False
+    for left, right in zip(current.layers, candidate.layers):
+        if (
+            left.track_id != right.track_id
+            or left.clip_id != right.clip_id
+            or left.element_id != right.element_id
+            or left.asset_id != right.asset_id
+            or left.stream_id != right.stream_id
+            or left.media_target != right.media_target
+            or left.binding != right.binding
+            or left.source_revision != right.source_revision
+            or left.display_transform != right.display_transform
+            or left.transform != right.transform
+            or left.opacity != right.opacity
+            or left.blend_mode != right.blend_mode
+            or left.source_pixel_aspect_ratio != right.source_pixel_aspect_ratio
+        ):
+            return False
+    return True
 
 
 __all__: list[str] = []

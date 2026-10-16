@@ -1,4 +1,4 @@
-"""Rebuild the embedded basic ExportPlan Project with the v0.5 writer."""
+"""Rebuild the embedded basic ExportPlan Project with the v0.6 writer."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from movix.core import (
     TrackKind,
     VideoStream,
 )
-from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core._clip import AudioElement, Clip, ClipCompositing, VideoElement
 from movix.core import Project
 
 
@@ -85,6 +85,7 @@ def build_project() -> Project:
             TimeRange(Time.seconds(1), Time.seconds(1)),
             (video_element, audio_element),
             primary_element_id="video-a-element",
+            compositing=ClipCompositing(),
         ),
     )
     return project

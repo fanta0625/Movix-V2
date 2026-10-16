@@ -20,7 +20,7 @@ from movix.core import (
     VideoFrameRateMode,
     VideoStream,
 )
-from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core._clip import AudioElement, Clip, ClipCompositing, VideoElement
 from movix.core import Project
 from movix.export import (
     ExportBackendRequest,
@@ -145,6 +145,7 @@ def make_backend_project(
             TimeRange(Time.zero(), duration),
             tuple(elements),
             primary_element_id="video-left-element",
+            compositing=ClipCompositing(),
         ),
     )
     return project, timeline.id

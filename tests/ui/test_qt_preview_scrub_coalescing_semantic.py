@@ -126,14 +126,14 @@ def _defer_first_video_request(adapter, delay_ms: int):
     original = adapter.request
     state = {"deferred": False}
 
-    def deferred(request, *, window_sample):
+    def deferred(request):
         if state["deferred"]:
-            original(request, window_sample=window_sample)
+            original(request)
             return
         state["deferred"] = True
         QTimer.singleShot(
             delay_ms,
-            lambda: original(request, window_sample=window_sample),
+            lambda: original(request),
         )
 
     adapter.request = deferred
@@ -341,9 +341,9 @@ def test_scrub_seek_failure_preserves_failed_target_not_coalesced_target(
         original_request = adapter.request
         armed = {"fail": False}
 
-        def failing_request(request, *, window_sample):
+        def failing_request(request):
             if not armed["fail"]:
-                original_request(request, window_sample=window_sample)
+                original_request(request)
                 return
             generation = request.generation
             epoch = coordinator.state.device_epoch
@@ -472,7 +472,7 @@ def test_late_result_during_coalesced_scrub_is_ignored_and_pending_kept(
         original_request = adapter.request
         held: list[object] = []
 
-        def hold_request(request, *, window_sample):
+        def hold_request(request):
             held.append(request)
 
         adapter.request = hold_request

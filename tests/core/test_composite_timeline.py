@@ -10,6 +10,7 @@ from movix.core import CoreError, ErrorCode, Time, TimeRange
 from movix.core._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     TrackKind,
     SubtitleElement,
     VideoElement,
@@ -80,12 +81,18 @@ def _clip(
     start: str | int | Fraction = 100,
     duration: str | int | Fraction = 4,
 ) -> Clip:
+    resolved = tuple(elements)  # type: ignore[arg-type]
     return Clip(
         clip_id,
         "Shot",
         TimeRange(_seconds(start), _seconds(duration)),
-        elements,  # type: ignore[arg-type]
+        resolved,
         primary_element_id=primary,
+        compositing=(
+            ClipCompositing()
+            if any(isinstance(item, VideoElement) for item in resolved)
+            else None
+        ),
     )
 
 

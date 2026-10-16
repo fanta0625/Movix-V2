@@ -53,6 +53,7 @@ from movix.core import (  # noqa: E402
 from movix.core._clip import (  # noqa: E402
     AudioElement,
     Clip,
+    ClipCompositing,
     SubtitleElement,
     VideoElement,
 )
@@ -142,6 +143,9 @@ def _project(
         _element(kind, index) for index, kind in enumerate(elements)
     )
     resolved_primary = primary_element_id or clip_elements[0].id
+    has_video = any(
+        isinstance(element, VideoElement) for element in clip_elements
+    )
     editor.insert_clip(
         "track-1",
         Clip(
@@ -150,6 +154,7 @@ def _project(
             timeline_range=TimeRange(Time.seconds(1), Time.seconds(2)),
             elements=clip_elements,
             primary_element_id=resolved_primary,
+            compositing=ClipCompositing() if has_video else None,
         ),
     )
     if locked:

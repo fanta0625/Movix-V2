@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "text_clip_unsupported",
   "project": {
-    "schema": "movix.project.v0.5",
+    "schema": "movix.project.v0.6",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},

@@ -1,19 +1,17 @@
-"""Program evaluation of a composite Project created by the official session.
+"""Program evaluation of a composite Core Project.
 
 Positive acceptance for the element-aware evaluator: a composite Clip with
 Video + two Audio Elements yields element-keyed spans, with Element identity
-preserved. The Program vector/consumer suites are still being migrated.
+preserved. This suite intentionally builds the composite graph through Core
+(``assemble_clip`` + ``TimelineEditor``) rather than the app session so the
+Program owner's own coverage does not depend on the app/preflight cutover
+batch.
 """
 
 from __future__ import annotations
 
 from fractions import Fraction
 
-from movix.app.project_session import (
-    DocumentSourceKind,
-    _StageProjectSessionRequest,
-    _stage_project_session,
-)
 from movix.core import (
     AudioStream,
     FrameRate,
@@ -25,13 +23,11 @@ from movix.core import (
     VideoStream,
 )
 from movix.core._clip import ElementKind
-from movix.core._placement import PlacementComponent
+from movix.core._placement import PlacementComponent, assemble_clip
 from movix.core import Project
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
-from movix.editing._edits import PlaceClipsEdit
-from movix.editing.project_edits import ProjectEditRequest
 from movix.program import (
     ProgramEvaluationSuccess,
     ProgramInputCorrelation,
@@ -97,64 +93,76 @@ def _component(element_id, stream_id, kind, offset, *, at, duration):
     )
 
 
-def test_project_from_official_session_evaluates_element_spans() -> None:
-    project = _project()
-    from pathlib import Path
-
-    snapshot = create_project_semantic_snapshot(project)
-    session = _stage_project_session(
-        _StageProjectSessionRequest(
-            operation_id="operation-1",
-            session_id="session-1",
-            project=project,
-            semantic_snapshot=snapshot,
-            source_kind=DocumentSourceKind.CANONICAL,
-            source_schema="movix.project.v0.5",
-            path=Path(__file__).resolve(),
-            saved_baseline=snapshot,
-        )
-    ).session
-    placed = session.editing.execute(
-        ProjectEditRequest(
-            expected=session.editing.observe().version,
-            operations=(
-                PlaceClipsEdit(
-                    components=(
-                        _component(
-                            "element-v", "stream-v", ElementKind.VIDEO,
-                            Time.seconds(1), at=1, duration=4,
-                        ),
-                        _component(
-                            "element-a1", "stream-a1", ElementKind.AUDIO,
-                            Time.seconds(2), at=3, duration=4,
-                        ),
-                        _component(
-                            "element-a2", "stream-a2", ElementKind.AUDIO,
-                            _A2_OFFSET, at=3, duration=4,
-                        ),
-                    ),
-                    clip_id="clip-1",
-                    name="Shot",
-                    track_id="track-1",
-                    at=_seconds(100),
-                ),
+def _place_composite(project: Project) -> None:
+    clip = assemble_clip(
+        clip_id="clip-1",
+        name="Shot",
+        at=_seconds(100),
+        components=(
+            _component(
+                "element-v", "stream-v", ElementKind.VIDEO,
+                Time.seconds(1), at=1, duration=4,
             ),
-            name="Place Clip",
-        )
+            _component(
+                "element-a1", "stream-a1", ElementKind.AUDIO,
+                Time.seconds(2), at=3, duration=4,
+            ),
+            _component(
+                "element-a2", "stream-a2", ElementKind.AUDIO,
+                _A2_OFFSET, at=3, duration=4,
+            ),
+        ),
+        primary_element_id="element-v",
     )
-    assert placed.status.value == "committed"
-    evaluated = session.observe().project
+    project.edit_timeline("timeline-1").insert_clip("track-1", clip)
 
-    correlation = ProgramInputCorrelation(
+
+def _correlation(project, *, revision: int = 1):
+    return ProgramInputCorrelation(
         session_id="session-1",
-        project_id=evaluated.id,
-        sequence_id=evaluated.sequence.id,
-        graph_id=evaluated.timeline.id,
-        project_revision=1,
-        project_snapshot=create_project_semantic_snapshot(evaluated),
+        project_id=project.id,
+        sequence_id=project.sequence.id,
+        graph_id=project.timeline.id,
+        project_revision=revision,
+        project_snapshot=create_project_semantic_snapshot(project),
     )
-    result = evaluate_full_program(evaluated, correlation=correlation)
+
+
+def _program_output(result):
+    """Project Element contributions, ignoring Track/Clip/Element identity."""
+
+    return tuple(
+        (
+            segment.timeline_range,
+            segment.content_kind,
+            tuple(
+                (
+                    layer.source,
+                    layer.source_range,
+                    layer.conform,
+                )
+                for layer in segment.video_layers
+            ),
+            tuple(
+                (c.source, c.source_range) for c in segment.audio_contributions
+            ),
+        )
+        for segment in result.semantics.segments
+    )
+
+
+def test_composite_project_evaluates_element_spans() -> None:
+    project = _project()
+    _place_composite(project)
+
+    result = evaluate_full_program(project, correlation=_correlation(project))
     assert isinstance(result, ProgramEvaluationSuccess)
+    video = [
+        layer
+        for segment in result.semantics.segments
+        for layer in segment.video_layers
+    ]
+    assert {layer.element_id for layer in video} == {"element-v"}
     audio = [
         contribution
         for segment in result.semantics.segments
@@ -168,12 +176,6 @@ def test_project_from_official_session_evaluates_element_spans() -> None:
     assert any(
         len(segment.audio_contributions) == 2 for segment in result.semantics.segments
     )
-    video_elements = [
-        segment.video.element_id
-        for segment in result.semantics.segments
-        if segment.video is not None
-    ]
-    assert set(video_elements) == {"element-v"}
     # Presenter/consumer identity is the real Element key, not the Clip alone.
     dependencies = result.source_dependencies
     assert {dependency.source.stream_id for dependency in dependencies} >= {
@@ -183,112 +185,21 @@ def test_project_from_official_session_evaluates_element_spans() -> None:
     }
 
 
-def _program_output(result):
-    """Project Element contributions, ignoring Track/Clip/Element identity."""
-
-    return tuple(
-        (
-            segment.timeline_range,
-            segment.content_kind,
-            None
-            if segment.video is None
-            else (
-                segment.video.source,
-                segment.video.source_range,
-                segment.video.conform,
-            ),
-            tuple(
-                (c.source, c.source_range) for c in segment.audio_contributions
-            ),
-        )
-        for segment in result.semantics.segments
-    )
-
-
 def test_detach_preserves_program_output_and_keeps_element_identity() -> None:
-    from pathlib import Path
-
-    from movix.editing._edits import DetachClipEdit
-
     project = _project()
-    snapshot = create_project_semantic_snapshot(project)
-    session = _stage_project_session(
-        _StageProjectSessionRequest(
-            operation_id="operation-1",
-            session_id="session-1",
-            project=project,
-            semantic_snapshot=snapshot,
-            source_kind=DocumentSourceKind.CANONICAL,
-            source_schema="movix.project.v0.5",
-            path=Path(__file__).resolve(),
-            saved_baseline=snapshot,
-        )
-    ).session
-    session.editing.execute(
-        ProjectEditRequest(
-            expected=session.editing.observe().version,
-            operations=(
-                PlaceClipsEdit(
-                    components=(
-                        _component(
-                            "element-v", "stream-v", ElementKind.VIDEO,
-                            Time.seconds(1), at=1, duration=4,
-                        ),
-                        _component(
-                            "element-a1", "stream-a1", ElementKind.AUDIO,
-                            Time.seconds(2), at=3, duration=4,
-                        ),
-                        _component(
-                            "element-a2", "stream-a2", ElementKind.AUDIO,
-                            _A2_OFFSET, at=3, duration=4,
-                        ),
-                    ),
-                    clip_id="clip-1",
-                    name="Shot",
-                    track_id="track-1",
-                    at=_seconds(100),
-                ),
-            ),
-            name="Place Clip",
-        )
-    )
-    from movix.core._timeline import Track as _Track  # noqa: F401
-
-    from movix.editing._edits import RenameTrackEdit
-
-    session.editing.execute(
-        ProjectEditRequest(
-            expected=session.editing.observe().version,
-            operations=(RenameTrackEdit("track-1", "M1"),),
-            name="Rename",
-        )
-    )
-    before_project = session.observe().project
-    before = evaluate_full_program(
-        before_project,
-        correlation=_correlation(before_project, revision=1),
-    )
+    _place_composite(project)
+    before = evaluate_full_program(project, correlation=_correlation(project))
     assert isinstance(before, ProgramEvaluationSuccess)
 
-    detached = session.editing.execute(
-        ProjectEditRequest(
-            expected=session.editing.observe().version,
-            operations=(
-                DetachClipEdit(
-                    clip_id="clip-1",
-                    element_ids=("element-a2",),
-                    new_clip_ids=("clip-detached",),
-                    new_track_ids=("track-detached",),
-                ),
-            ),
-            name="Detach Clip Elements",
-        )
+    project.edit_timeline("timeline-1").detach_clip(
+        "clip-1",
+        ["element-a2"],
+        new_clip_ids=["clip-detached"],
+        new_track_ids=["track-detached"],
     )
-    assert detached.status.value == "committed"
-    after_project = session.observe().project
     after = evaluate_full_program(
-        after_project,
-        correlation=_correlation(after_project, revision=2),
+        project,
+        correlation=_correlation(project, revision=2),
     )
     assert isinstance(after, ProgramEvaluationSuccess)
 
@@ -302,14 +213,3 @@ def test_detach_preserves_program_output_and_keeps_element_identity() -> None:
         if c.element_id == "element-a2"
     ]
     assert a2_spans and all(c.clip_id == "clip-detached" for c in a2_spans)
-
-
-def _correlation(project, *, revision: int):
-    return ProgramInputCorrelation(
-        session_id="session-1",
-        project_id=project.id,
-        sequence_id=project.sequence.id,
-        graph_id=project.timeline.id,
-        project_revision=revision,
-        project_snapshot=create_project_semantic_snapshot(project),
-    )

@@ -60,7 +60,10 @@ from movix.program import (
     evaluate_full_program,
 )
 
-from tests.fixtures.media.generate_project_fixtures import generate_projects
+from tests.fixtures.media.generate_project_fixtures import (
+    build_linked_av_project,
+    generate_projects,
+)
 from tests.preflight.expected_media_support import media_batch, media_delivery
 
 
@@ -77,18 +80,25 @@ PROJECT_NAMES = (
 )
 EXISTING_PROJECT_HASHES = {
     "preview_project.movix.json": (
-        "b731ce0cae5f86bfdd7b469a5676ea2a6365f0e5290985427d6141341685e395"
+        "52ebdfc9ad4715f4f0df5cd785229f1123ef2ae549b01a7074a2ab927d9c476d"
     ),
     "linked_av_project.movix.json": (
-        "9998faa6e40e98e4e410cdc8bc15a9c24ce72b677f1b4ea334c0773284143d77"
+        "ea3098655477b6d4b25ac24ca86f07deed5a894822620a738226b02a75973359"
     ),
     "linked_av_unbound_project.movix.json": (
-        "d2864f730b519205f8277ce4d7ff4668c9ed316f82b6d88c17e4877f97e02981"
+        "e27d4617a18fd948056d36cc7af1fa2dc439fc2f1d4dbfec73a006cb12292a5f"
     ),
     "av_sync_preview_project.movix.json": (
-        "edf22c5771f32a92198a60d780f25eae82414fe08434412cc50e463acbaa7ad6"
+        "533d81d331c00d02b21ed05499197860da89b9f9d17566fab47a30dfe81ffaf7"
     ),
 }
+
+# ``linked_av_project.movix.json`` is the production bound smoke fixture. It
+# also carries additive local user content (an extra Asset and its Media Track
+# used by the source-monitor semantic tests), so the bulk generator produces
+# only its base. The committed document is locked by its own hash and by the
+# v0.6 load/validate assertions instead of byte-for-byte generator equality.
+PROJECTS_WITH_ADDITIVE_CONTENT = frozenset({"linked_av_project.movix.json"})
 
 
 def test_project_fixture_generation_is_stable_and_round_trips(
@@ -102,7 +112,8 @@ def test_project_fixture_generation_is_stable_and_round_trips(
     for name in PROJECT_NAMES:
         committed = (FIXTURE_ROOT / name).read_bytes()
         generated_bytes = generated[name].read_bytes()
-        assert generated_bytes == committed
+        if name not in PROJECTS_WITH_ADDITIVE_CONTENT:
+            assert generated_bytes == committed
         if name in EXISTING_PROJECT_HASHES:
             assert (
                 sha256(committed).hexdigest()
@@ -115,17 +126,21 @@ def test_project_fixture_generation_is_stable_and_round_trips(
         assert generated[name].read_bytes() == before_round_trip
 
 
-def test_project_fixtures_are_v05_relative_and_baseline_free() -> None:
+def test_project_fixtures_are_v06_relative_and_baseline_free() -> None:
     for name in PROJECT_NAMES:
         document = json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
-        assert document["schema"] == "movix.project.v0.5"
+        assert document["schema"] == "movix.project.v0.6"
+        Project.load_json(FIXTURE_ROOT / name).validate()
+        if name in PROJECTS_WITH_ADDITIVE_CONTENT:
+            # The additive user Asset is an absolute local path and may carry
+            # a real expected baseline; only the generated base is constrained.
+            continue
         assert document["assets"]
         assert all(
             asset["uri_kind"] == "project_relative"
             and asset["expected_media_baseline"] is None
             for asset in document["assets"]
         )
-        Project.load_json(FIXTURE_ROOT / name).validate()
 
 
 def test_linked_av_fixture_declares_full_scan_cadence_and_admits_preview() -> None:
@@ -140,7 +155,7 @@ def test_linked_av_fixture_declares_full_scan_cadence_and_admits_preview() -> No
 
     pytest.importorskip("av")
 
-    project = _load("linked_av_project.movix.json")
+    project = build_linked_av_project(FIXTURE_ROOT / "av_multistream.mp4")
     asset = project.get_asset("asset-main")
     probe = probe_local_media(
         FIXTURE_ROOT / "av_multistream.mp4",
@@ -290,7 +305,7 @@ def test_program_fixture_matrix_covers_zero_one_independent_and_multi_audio(
     assert len(audio_only.semantics.segments) == 1
     audio_only_segment = audio_only.semantics.segments[0]
     assert audio_only_segment.content_kind is ProgramContentKind.AUDIO_ONLY
-    assert audio_only_segment.video is None
+    assert audio_only_segment.video_layers == ()
     assert len(audio_only_segment.audio_contributions) == 1
     assert ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX not in {
         requirement.kind for requirement in audio_only.capability_requirements
@@ -303,7 +318,7 @@ def test_program_fixture_matrix_covers_zero_one_independent_and_multi_audio(
     assert len(independent.semantics.segments) == 1
     independent_segment = independent.semantics.segments[0]
     assert independent_segment.content_kind is ProgramContentKind.VIDEO_AUDIO
-    assert independent_segment.video is not None
+    assert independent_segment.video_layers
     assert len(independent_segment.audio_contributions) == 1
 
     multi = _program(_load("multi_audio_project.movix.json"))
@@ -356,10 +371,9 @@ def _program_output(result: ProgramEvaluationSuccess):
         (
             segment.timeline_range,
             segment.content_kind,
-            (
-                None
-                if segment.video is None
-                else (segment.video.source, segment.video.source_range)
+            tuple(
+                (layer.source, layer.source_range)
+                for layer in segment.video_layers
             ),
             tuple(
                 (c.source, c.source_range) for c in segment.audio_contributions

@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "conform_none_known_unknown_cadence",
   "project": {
-    "schema": "movix.project.v0.5",
+    "schema": "movix.project.v0.6",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -157,7 +157,32 @@
                   "conform": "none"
                 }
               ],
-              "metadata": {}
+              "metadata": {},
+              "compositing": {
+                "transform": {
+                  "position_x": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "position_y": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "scale": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "rotation_degrees_cw": {
+                    "numerator": 0,
+                    "denominator": 1
+                  }
+                },
+                "opacity": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "blend_mode": "normal"
+              }
             },
             {
               "type": "clip",
@@ -203,7 +228,32 @@
                   "conform": "none"
                 }
               ],
-              "metadata": {}
+              "metadata": {},
+              "compositing": {
+                "transform": {
+                  "position_x": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "position_y": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "scale": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "rotation_degrees_cw": {
+                    "numerator": 0,
+                    "denominator": 1
+                  }
+                },
+                "opacity": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "blend_mode": "normal"
+              }
             }
           ]
         }
@@ -269,11 +319,8 @@
                   "denominator": 1
                 }
               },
-              "fit_mode": "fit",
               "alignment": "center",
-              "background": "black",
-              "crop": false,
-              "stretch": false
+              "background": "black"
             }
           },
           "at": {
@@ -282,30 +329,55 @@
           },
           "state": "content",
           "content_kind": "video_only",
-          "video": {
-            "track_id": "v1",
-            "clip_id": "known-clip",
-            "source": {
-              "asset_id": "known",
-              "stream_id": "known-video",
-              "kind": "video"
-            },
-            "frame_time": {
-              "value": 12,
-              "timescale": 25
-            },
-            "source_time": {
-              "value": 12,
-              "timescale": 25
-            },
-            "sample_time": {
-              "value": 12,
-              "timescale": 25
-            },
-            "source_frame": 12,
-            "conform": "none",
-            "element_id": "known-clip-element"
-          },
+          "video_layers": [
+            {
+              "track_id": "v1",
+              "clip_id": "known-clip",
+              "element_id": "known-clip-element",
+              "source": {
+                "asset_id": "known",
+                "stream_id": "known-video",
+                "kind": "video"
+              },
+              "frame_time": {
+                "value": 12,
+                "timescale": 25
+              },
+              "source_time": {
+                "value": 12,
+                "timescale": 25
+              },
+              "sample_time": {
+                "value": 12,
+                "timescale": 25
+              },
+              "source_frame": 12,
+              "conform": "none",
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
+          ],
           "audio_contributions": []
         },
         "source_dependencies": [
@@ -358,7 +430,8 @@
               "kind": "video"
             },
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "video_sample_conform",
@@ -368,7 +441,8 @@
               "kind": "video"
             },
             "conform": "none",
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "video_display_transform",
@@ -381,29 +455,50 @@
             "display_transform": {
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
-            }
+            },
+            "transform": null
           },
           {
-            "kind": "video_canvas_fit",
+            "kind": "video_clip_transform",
             "source": {
               "asset_id": "known",
               "stream_id": "known-video",
               "kind": "video"
             },
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": {
+              "position_x": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "position_y": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "scale": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "rotation_degrees_cw": {
+                "numerator": 0,
+                "denominator": 1
+              }
+            }
           },
           {
             "kind": "black_canvas_background",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "canonical_silence",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           }
         ],
         "issues": [],
@@ -460,11 +555,8 @@
                   "denominator": 1
                 }
               },
-              "fit_mode": "fit",
               "alignment": "center",
-              "background": "black",
-              "crop": false,
-              "stretch": false
+              "background": "black"
             }
           },
           "at": {
@@ -473,30 +565,55 @@
           },
           "state": "content",
           "content_kind": "video_only",
-          "video": {
-            "track_id": "v1",
-            "clip_id": "unknown-clip",
-            "source": {
-              "asset_id": "unknown",
-              "stream_id": "unknown-video",
-              "kind": "video"
-            },
-            "frame_time": {
-              "value": 37,
-              "timescale": 25
-            },
-            "source_time": {
-              "value": 12,
-              "timescale": 25
-            },
-            "sample_time": {
-              "value": 12,
-              "timescale": 25
-            },
-            "source_frame": null,
-            "conform": "none",
-            "element_id": "unknown-clip-element"
-          },
+          "video_layers": [
+            {
+              "track_id": "v1",
+              "clip_id": "unknown-clip",
+              "element_id": "unknown-clip-element",
+              "source": {
+                "asset_id": "unknown",
+                "stream_id": "unknown-video",
+                "kind": "video"
+              },
+              "frame_time": {
+                "value": 37,
+                "timescale": 25
+              },
+              "source_time": {
+                "value": 12,
+                "timescale": 25
+              },
+              "sample_time": {
+                "value": 12,
+                "timescale": 25
+              },
+              "source_frame": null,
+              "conform": "none",
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
+          ],
           "audio_contributions": []
         },
         "source_dependencies": [
@@ -546,7 +663,8 @@
               "kind": "video"
             },
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "video_sample_conform",
@@ -556,7 +674,8 @@
               "kind": "video"
             },
             "conform": "none",
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "video_display_transform",
@@ -569,29 +688,50 @@
             "display_transform": {
               "rotation_degrees_cw": 0,
               "mirrored_horizontally": false
-            }
+            },
+            "transform": null
           },
           {
-            "kind": "video_canvas_fit",
+            "kind": "video_clip_transform",
             "source": {
               "asset_id": "unknown",
               "stream_id": "unknown-video",
               "kind": "video"
             },
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": {
+              "position_x": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "position_y": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "scale": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "rotation_degrees_cw": {
+                "numerator": 0,
+                "denominator": 1
+              }
+            }
           },
           {
             "kind": "black_canvas_background",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "canonical_silence",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           }
         ],
         "issues": [],

@@ -405,26 +405,11 @@ class AudioDecoderPort(Protocol):
 
 
 class VideoDecoderPort(Protocol):
-    def request(
-        self,
-        request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
-    ) -> None: ...
+    def request(self, request: PreviewRequest) -> None: ...
 
-    def prefetch(
-        self,
-        request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
-    ) -> None: ...
+    def prefetch(self, request: PreviewRequest) -> None: ...
 
-    def prewarm(
-        self,
-        request: PreviewRequest | None,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample | None,
-    ) -> None:
+    def prewarm(self, request: PreviewRequest | None) -> None:
         """Set (or clear with ``None``) the cross-source cut prewarm target."""
         ...
 

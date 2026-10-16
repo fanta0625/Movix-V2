@@ -54,11 +54,17 @@ from movix.program._element_evaluation import (
     presentation_source_range,
     select_audio_contributions,
     segment_element_program,
-    select_visible_video,
+    select_video_layers,
     subtitle_unsupported_targets,
     video_contribution,
 )
 from tests.core.support import local_media_target
+
+
+def _top_layer(project: Project, *, at: Time):
+    layers = select_video_layers(project, at=at)
+    return layers[-1] if layers else None
+
 
 _EDIT_RATE = FrameRate(25)
 _VIDEO_OFFSET = Time.seconds(1)
@@ -238,7 +244,7 @@ def test_minimal_case_presentation_offset_applied_exactly_once() -> None:
     project = _project()
     _place(project, _minimal_clip())
 
-    video = select_visible_video(project, at=_seconds(100))
+    video = _top_layer(project, at=_seconds(100))
     video_span = video_contribution(video, timeline_range=_range(100, 4))
     assert video_span.source_range == _range(2, 4)
     assert presentation_source_range(project, video_span) == _range(3, 4)
@@ -290,12 +296,12 @@ def test_video_contributes_only_inside_its_own_validity() -> None:
     assert clip.video_elements[0].clip_range == _range(0, 1)
     assert clip.video_elements[0].source_range == _range(2, 1)
 
-    assert select_visible_video(project, at=_seconds(100)).key.element_id == (
+    assert _top_layer(project, at=_seconds(100)).key.element_id == (
         "element-v"
     )
     # Inside the container but outside the video Element: no picture at all.
-    assert select_visible_video(project, at=_seconds(101)) is None
-    assert select_visible_video(project, at=_seconds(103)) is None
+    assert _top_layer(project, at=_seconds(101)) is None
+    assert _top_layer(project, at=_seconds(103)) is None
     # Audio is unaffected by the video gap.
     assert [
         item.key.element_id
@@ -336,14 +342,14 @@ def test_video_layer_order_and_inner_gap_reveals_lower_track() -> None:
     )
 
     # The later Track wins while its video Element is valid...
-    assert select_visible_video(project, at=_seconds(100)).key.element_id == (
+    assert _top_layer(project, at=_seconds(100)).key.element_id == (
         "upper-v"
     )
     # ...and the lower Track is visible again once it is not.
-    assert select_visible_video(project, at=_seconds(101)).key.element_id == (
+    assert _top_layer(project, at=_seconds(101)).key.element_id == (
         "lower-v"
     )
-    assert select_visible_video(project, at=_seconds(103)).key.element_id == (
+    assert _top_layer(project, at=_seconds(103)).key.element_id == (
         "lower-v"
     )
 
@@ -471,11 +477,11 @@ def test_merge_video_requires_same_element_and_contiguity() -> None:
     _place(project, _minimal_clip())
 
     first = video_contribution(
-        select_visible_video(project, at=_seconds(100)),
+        _top_layer(project, at=_seconds(100)),
         timeline_range=_range(100, 1),
     )
     second = video_contribution(
-        select_visible_video(project, at=_seconds(101)),
+        _top_layer(project, at=_seconds(101)),
         timeline_range=_range(101, 1),
     )
     merged = merge_video_contributions(first, second)
@@ -511,7 +517,7 @@ def test_detach_keeps_element_identity_and_media_mapping() -> None:
     _place(project, _minimal_clip())
     before_full = _audio_fingerprint(project, _range(100, 4))
     before_sub = _audio_fingerprint(project, _range(101, 1))
-    video_before = select_visible_video(project, at=_seconds(100))
+    video_before = _top_layer(project, at=_seconds(100))
 
     editor = project.edit_timeline("timeline-1")
     editor.detach_clip(
@@ -532,7 +538,7 @@ def test_detach_keeps_element_identity_and_media_mapping() -> None:
     assert detached.key.clip_id == "clip-2"
     assert detached.key.track_id == "track-2"
 
-    video_after = select_visible_video(project, at=_seconds(100))
+    video_after = _top_layer(project, at=_seconds(100))
     assert video_after.key.element_id == video_before.key.element_id
     assert (
         video_contribution(
@@ -655,12 +661,14 @@ def test_segmented_evaluation_stops_video_at_element_and_layer_changes() -> None
 
     program = segment_element_program(project, scope=_range(100, 4))
 
-    # The layer change at 101 splits the video contributions instead of one span
-    # crossing it.
+    # Both layers remain Program layers: the lower layer continues under the
+    # upper layer, so the same Element's spans merge and the upper layer is a
+    # separate ordered layer over the overlap.
     assert [
         (item.key.element_id, item.timeline_range, item.source_range)
         for item in program.video
     ] == [
+        ("lower-v", _range(100, 1), _range(2, 1)),
         ("upper-v", _range(100, 1), _range(2, 1)),
         ("lower-v", _range(101, 3), _range(3, 3)),
     ]
@@ -742,13 +750,13 @@ def test_video_a_b_a_occlusion_keeps_three_time_ordered_spans() -> None:
 
     program = segment_element_program(project, scope=_range(100, 4))
 
-    # A -> B -> A in time: three spans, and A's two parts must NOT be merged
-    # across the occlusion even though they share an Element identity.
+    # A is a continuous lower layer; B is an upper layer only over its own
+    # span. A's spans merge because A never leaves the Program layer stack.
     assert [
         (item.key.element_id, item.timeline_range, item.source_range)
         for item in program.video
     ] == [
-        ("A-v", _range(100, 1), _range(2, 1)),
+        ("A-v", _range(100, 2), _range(2, 2)),
         ("B-v", _range(101, 1), _range(3, 1)),
         ("A-v", _range(102, 2), _range(4, 2)),
     ]

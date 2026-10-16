@@ -113,11 +113,13 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "TimelineWaveformChunkResult",
         "TimelineWaveformChunkSubscription",
         "TimelineWaveformOwner",
+        "CanvasCompositorLayer",
+        "compose_program_canvas_layers",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 96
-    assert len(set(media.__all__)) == 96
+    assert len(media.__all__) == 98
+    assert len(set(media.__all__)) == 98
     for name in expected:
         assert getattr(media, name) is not None
 

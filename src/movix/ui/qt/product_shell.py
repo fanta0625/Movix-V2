@@ -82,6 +82,8 @@ from movix.app import (
     ReorderTrackCommandPayload,
     SelectionSummary,
     SetClipMuteCommandPayload,
+    SetClipOpacityCommandPayload,
+    SetClipTransformCommandPayload,
     DetachClipCommandPayload,
     SetMainMediaTrackCommandPayload,
     SetTrackLockCommandPayload,
@@ -134,6 +136,7 @@ from movix.core import (
 from movix.export import ExportTargetObservationError, observe_local_file
 from movix.media import MediaObservationScope
 from movix.ui import SplitClipIntent
+from movix.app.clip_compositing import build_clip_compositing_projection
 
 _RETRY_OVERWRITE_DECLINED = object()
 
@@ -1997,6 +2000,7 @@ class WorkspaceWindow(QMainWindow):
                             tab.path,
                             tab.project_revision,
                         )
+                    self._refresh_clip_compositing_editor(runtime, tab)
                     playhead_clamped = False
                     if old_end is not None and new_end < old_end:
                         target = self._target_for_tab(tab)
@@ -2474,6 +2478,19 @@ class WorkspaceWindow(QMainWindow):
             playback_arbiter=playback_arbiter,
         )
         runtime.preview_runtime = preview_runtime
+        preview_panel.clip_transform_committed.connect(
+            lambda clip_id, transform, owned=runtime: (
+                self._dispatch_clip_transform(owned, clip_id, transform)
+            )
+        )
+        preview_panel.clip_opacity_committed.connect(
+            lambda clip_id, opacity, owned=runtime: (
+                self._dispatch_clip_opacity(owned, clip_id, opacity)
+            )
+        )
+        preview_panel.composition_drag_state_changed.connect(
+            lambda active: self._set_timeline_escape_shortcut_enabled(not active)
+        )
         self._command_router._bind_preview_runtime(preview_runtime)
         self._workspace._bind_preview_teardown(
             tab_id=runtime.tab_id,
@@ -2822,6 +2839,117 @@ class WorkspaceWindow(QMainWindow):
         if project is None:
             raise RuntimeError("A live Project tab must expose its Project")
         return project
+
+    def _refresh_clip_compositing_editor(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+    ) -> None:
+        """Project the selected single video Clip into the monitor editor.
+
+        Zero or multiple selected Clips (or a non-video Clip) clear the editor;
+        a numeric draft never persists across a selection/revision change. This
+        is a read-only projection and never writes Project state.
+        """
+
+        try:
+            target = self._target_for_tab(tab)
+            tab_projection = self._command_router._projection.tab_projection(
+                target
+            )
+        except (RuntimeError, ValueError):
+            runtime.preview_panel.set_clip_compositing_projection(None)
+            return
+        selection = (
+            None if tab_projection is None else tab_projection.interaction.selection
+        )
+        selected = () if selection is None else selection.selected_clip_ids
+        if len(selected) != 1:
+            runtime.preview_panel.set_clip_compositing_projection(None)
+            return
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            runtime.preview_panel.set_clip_compositing_projection(None)
+            return
+        runtime.preview_panel.set_clip_compositing_projection(
+            build_clip_compositing_projection(
+                project,
+                selected[0],
+                tab.project_revision,
+            )
+        )
+
+    def _dispatch_clip_transform(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        transform: object,
+    ) -> WorkspaceCommandResult | None:
+        return self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIP_TRANSFORM,
+            SetClipTransformCommandPayload(str(clip_id), transform),
+        )
+
+    def _dispatch_clip_opacity(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        opacity: object,
+    ) -> WorkspaceCommandResult | None:
+        return self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIP_OPACITY,
+            SetClipOpacityCommandPayload(str(clip_id), opacity),
+        )
+
+    def _dispatch_clip_compositing(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        input_method = QApplication.inputMethod()
+        if input_method is not None:
+            input_method.commit()
+        QApplication.processEvents()
+        self._publish_qt_interaction()
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None or state.current_tab_id != runtime.tab_id:
+            return None
+        if tab.project_revision != runtime.project_revision:
+            # The editor's bound revision is stale; refresh and drop the draft.
+            self._refresh_clip_compositing_editor(runtime, tab)
+            return None
+        target = self._target_for_tab(tab)
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"clip-compositing-invocation-{uuid4().hex}",
+                command_id,
+                state.workspace_revision,
+                target=target,
+                payload=payload,
+            )
+        )
+        if result.status is CommandResultStatus.EXECUTED:
+            self._sync_from_workspace()
+        elif result.status is CommandResultStatus.COMMAND_STATE_STALE:
+            self._sync_from_workspace()
+        return result
 
     def _dispatch_preview_command(
         self,
@@ -4019,6 +4147,7 @@ class WorkspaceWindow(QMainWindow):
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
         )
+        self._refresh_clip_compositing_editor(runtime, tab)
         self._project_actions(self._command_router.snapshot())
 
     def _publish_timeline_drag(self, runtime: _TabRuntime, active: bool) -> None:

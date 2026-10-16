@@ -13,6 +13,7 @@ import pytest
 from movix.core import (
     CoreError,
     MediaPathFlavor,
+    PROJECT_JSON_SCHEMA,
     ProjectDocumentContext,
     Time,
     TimeRange,
@@ -42,7 +43,6 @@ from movix.program import (
     evaluate_program_range,
 )
 from ._program_vector_support import (
-    fraction_from_json,
     result_to_vector_value,
     time_from_json,
 )
@@ -59,7 +59,7 @@ VECTOR_ROOT = (
     / "program_semantics"
     / "v0_1"
 )
-EXPECTED_PSE_IDS = frozenset(f"PSE-{index:03d}" for index in range(1, 37))
+EXPECTED_PSE_IDS = frozenset(f"PSE-{index:03d}" for index in range(1, 40))
 EXPECTED_PSE_MODE_MATRIX = {
     "PSE-001": frozenset(("full", "time")),
     "PSE-002": frozenset(("full", "time")),
@@ -83,7 +83,7 @@ EXPECTED_PSE_MODE_MATRIX = {
     "PSE-020": frozenset(("full",)),
     "PSE-021": frozenset(("full", "time")),
     "PSE-022": frozenset(("full",)),
-    "PSE-023": frozenset(("formula",)),
+    "PSE-023": frozenset(("full",)),
     "PSE-024": frozenset(("projection",)),
     "PSE-025": frozenset(("full", "time", "range")),
     "PSE-026": frozenset(("full", "time", "range")),
@@ -97,6 +97,9 @@ EXPECTED_PSE_MODE_MATRIX = {
     "PSE-034": frozenset(("full",)),
     "PSE-035": frozenset(("full", "time", "range")),
     "PSE-036": frozenset(("time", "range")),
+    "PSE-037": frozenset(("full",)),
+    "PSE-038": frozenset(("time",)),
+    "PSE-039": frozenset(("time",)),
 }
 
 
@@ -123,7 +126,7 @@ def _load_vector_documents() -> tuple[tuple[Path, dict[str, Any]], ...]:
     for path in sorted(VECTOR_ROOT.glob("*.json")):
         document = json.loads(path.read_text(encoding="utf-8"))
         assert document["vector_schema"] == VECTOR_SCHEMA
-        assert document["project"]["schema"] == "movix.project.v0.5"
+        assert document["project"]["schema"] == PROJECT_JSON_SCHEMA
         assert isinstance(document["cases"], list) and document["cases"]
         for case in document["cases"]:
             assert isinstance(case.get("pse_ids"), list) and case["pse_ids"]
@@ -274,6 +277,7 @@ def _apply_post_correlation_variant(
                         "timeline_range",
                         "elements",
                         "primary_element_id",
+                        "compositing",
                         "_metadata",
                     ):
                         object.__setattr__(
@@ -424,32 +428,6 @@ def _assert_result_kind(
     assert result.status.value == expected["status"]
 
 
-def _fit_projection(value: dict[str, Any]) -> dict[str, dict[str, int]]:
-    source = value["source"]
-    canvas = value["canvas"]
-    source_par = fraction_from_json(source["pixel_aspect_ratio"])
-    canvas_par = fraction_from_json(canvas["pixel_aspect_ratio"])
-    source_width = Fraction(source["width_pixels"]) * source_par
-    source_height = Fraction(source["height_pixels"])
-    if value["rotation_degrees_cw"] in (90, 270):
-        source_width, source_height = source_height, source_width
-    canvas_width = Fraction(canvas["width_pixels"]) * canvas_par
-    canvas_height = Fraction(canvas["height_pixels"])
-    scale = min(
-        canvas_width / source_width,
-        canvas_height / source_height,
-    )
-    rendered_width = source_width * scale
-    rendered_height = source_height * scale
-    return {
-        "scale": _fraction_value(scale),
-        "offset_x": _fraction_value((canvas_width - rendered_width) / 2),
-        "offset_y": _fraction_value((canvas_height - rendered_height) / 2),
-        "rendered_width": _fraction_value(rendered_width),
-        "rendered_height": _fraction_value(rendered_height),
-    }
-
-
 def _fraction_value(value: Fraction) -> dict[str, int]:
     return {"numerator": value.numerator, "denominator": value.denominator}
 
@@ -511,9 +489,9 @@ def _assert_case_controls(
             assert observed_result == result
 
     if "geometry_cases" in case:
-        for geometry_case in case["geometry_cases"]:
-            assert _fit_projection(geometry_case) == geometry_case["expected"]
-        executed_pse_modes.add("formula")
+        raise AssertionError(
+            "Program vectors no longer own an automatic-fit geometry formula"
+        )
 
     assertion = case.get("consumer_assertion")
     if assertion is None:
@@ -564,6 +542,7 @@ def _assert_case_controls(
             elements=(new_element,),
             primary_element_id="current-project-new-element",
             metadata=existing.metadata,
+            compositing=existing.compositing,
         )
         editor.insert_clip(media_track.id, new_clip)
         current_correlation = replace(
@@ -593,21 +572,21 @@ def _assert_case_controls(
         if hasattr(semantics, "segments"):
             gap, content = semantics.segments
             assert gap.content_kind is ProgramContentKind.GAP
-            assert gap.video is None
+            assert gap.video_layers == ()
             assert content.content_kind is ProgramContentKind.VIDEO_ONLY
-            assert content.video is not None
-            assert content.video.clip_id == "declared-black-frame"
+            assert content.video_layers
+            assert content.video_layers[0].clip_id == "declared-black-frame"
             kinds = tuple(
                 requirement.kind
                 for requirement in result.capability_requirements
             )
             assert ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND in kinds
-            assert ProgramCapabilityKind.VIDEO_CANVAS_FIT in kinds
+            assert ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM in kinds
         else:
             if semantics.state is ProgramTimeState.GAP:
-                assert semantics.video is None
+                assert semantics.video_layers == ()
             elif semantics.state is ProgramTimeState.CONTENT:
-                assert semantics.video is not None
+                assert semantics.video_layers
         executed_pse_modes.add("projection")
         return frozenset(executed_pse_modes)
     raise AssertionError(f"unrecognized consumer_assertion: {assertion}")
@@ -633,9 +612,7 @@ def test_program_semantic_vectors_cover_exact_pse_matrix() -> None:
             pse_operation_queries.append(
                 (pse_id, case["operation"], canonical_query)
             )
-            if pse_id == "PSE-023":
-                modes = {"formula"} if "geometry_cases" in case else set()
-            elif pse_id == "PSE-024":
+            if pse_id == "PSE-024":
                 modes = (
                     {"projection"}
                     if case.get("consumer_assertion")
@@ -736,7 +713,7 @@ def test_vector_expected_values_are_complete_ordered_and_float_free() -> None:
             assert "pse_ids" not in case["expected"]
             for additional in case.get("additional_evaluations", ()):
                 assert set(additional) == {"name", "project", "expected"}
-                assert additional["project"]["schema"] == "movix.project.v0.5"
+                assert additional["project"]["schema"] == PROJECT_JSON_SCHEMA
                 assert "pse_ids" not in additional["project"]
                 assert "pse_ids" not in additional["expected"]
         project_text = json.dumps(document["project"], ensure_ascii=False)

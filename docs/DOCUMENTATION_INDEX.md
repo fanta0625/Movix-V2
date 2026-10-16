@@ -60,8 +60,9 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_CORE_PYTHON_API_V0_1.md](core/TIMELINE_CORE_PYTHON_API_V0_1.md) | 未被后续版本替代的基础Python API说明 |
 | [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | Historical / Superseded：旧Timeline API；§12保留独立音频/unlink语义，当前导出以代码为准 |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
-| [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_5.md](formats/PROJECT_JSON_V0_5.md) | 当前 Project JSON：复合 Clip/Element、Media/Subtitle Track、`main_media_track_id`、无 `av_clip_links`；唯一生产 codec 与当前实现 |
+| [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
+| [PROJECT_JSON_V0_6.md](formats/PROJECT_JSON_V0_6.md) | 当前 Project JSON：v0.5 之上新增 Clip-owned `compositing`（transform/opacity/blend_mode）；唯一生产 reader/writer |
+| [PROJECT_JSON_V0_5.md](formats/PROJECT_JSON_V0_5.md) | Historical / Superseded：复合 Clip/Element、Media/Subtitle Track、`main_media_track_id`；已被 v0.6 取代 |
 | [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | Simple Plan输入、编译与locator边界 |
 | [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | Historical / Superseded：v0.3格式与单graph设计来源 |
 | [PROJECT_JSON_V0_2.md](formats/PROJECT_JSON_V0_2.md) | Historical：v0.2格式，不是当前reader/writer契约 |
@@ -81,6 +82,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_WAVEFORM_SAMPLING_V0_1.md](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) | Timeline 音频波形峰值取样、声道/振幅政策、artifact identity/缓存、有界调度、单边/双边 leaf 投影与失效语义 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | probe/import、cadence、display、binding与Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | sample grid、PTS、resampler phase与§13 source-independent decoder |
+| [PROGRAM_CANVAS_COMPOSITOR_V0_1.md](media/PROGRAM_CANVAS_COMPOSITOR_V0_1.md) | `movix.media` 唯一共享 Program Canvas compositor 公共纯值边界；像素语义由 Effects Contract §6 拥有 |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | ExportPlan、preset、segment、CFR/audio grid与source revision |
 | [EXPORT_BACKEND_V0_1.md](export/EXPORT_BACKEND_V0_1.md) | profile/spec/capability、颜色、PyAV backend、MP4验证与原子发布 |
 | [EXPORT_COORDINATION_V0_1.md](export/EXPORT_COORDINATION_V0_1.md) | job identity、state/progress、worker、cancel/retry/close与Qt导出协调 |
@@ -89,7 +91,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [EFFECTS_COMPOSITING_CONTRACT_V0_1.md](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) | 待复审：首批静态 Clip Transform + Opacity/Normal 多层合成；原尺寸/裁切、v0.6 和跨端像素阶段仍需收口 |
+| [EFFECTS_COMPOSITING_CONTRACT_V0_1.md](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) | 首批静态 Clip Transform + Opacity/Normal 多层合成契约；实现已落地于工作树，待最终复审与正式 GUI 人工验收 |
 
 ### 3.5 App、Workspace与Preview
 
@@ -119,7 +121,7 @@ ViewModel与Qt投影见对应Architecture和测试，不进入Project真相。�
 | [MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md](architecture/MOVIX_V2_DESKTOP_WELCOME_RECENT_COMPACT_MENU_V0_1.md) | Accepted：Welcome、Recent与Compact Menu设计 |
 | [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted：Sequence/Program、统一history、共享evaluation与§19独立音频 |
 | [PREVIEW_RESPONSIVENESS_PLAN.md](app/PREVIEW_RESPONSIVENESS_PLAN.md) | Preview 拖动/播放响应专项：分项归因、优化顺序与分层验收（计划，非性能契约） |
-| [MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md) | 待复审：Effects/Compositing 长期 owner、原尺寸/裁切及静态 Transform 首批范围、物理执行分工与原子切换；精确像素边界尚未接受 |
+| [MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md) | Effects/Compositing 长期 owner、静态 Transform 首批范围、共享 compositor 与原子切换；实现已落地于工作树，待最终复审与正式 GUI 人工验收 |
 | [MOVIX_V2_PORTABILITY_STRATEGY.md](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) | desktop-first的平台与未来移动边界 |
 | [MOVIX_V2_ARCHITECTURE_V0_2.md](architecture/MOVIX_V2_ARCHITECTURE_V0_2.md) | Historical：v0.2模块架构 |
 | [v0.3](architecture/MOVIX_V2_V0_3_PLAN.md)、[v0.4](architecture/MOVIX_V2_V0_4_PLAN.md)、[v0.5](architecture/MOVIX_V2_V0_5_PLAN.md)、[v0.6](architecture/MOVIX_V2_V0_6_PLAN.md)、[v0.7](architecture/MOVIX_V2_V0_7_PLAN.md)、[v0.8](architecture/MOVIX_V2_V0_8_PLAN.md)、[v0.9](architecture/MOVIX_V2_V0_9_PLAN.md)、[v0.10](architecture/MOVIX_V2_V0_10_PLAN.md)、[v0.11](architecture/MOVIX_V2_V0_11_PLAN.md) | 已完成阶段的设计、拆分与历史证据 |

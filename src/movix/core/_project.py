@@ -469,7 +469,7 @@ class Project:
         *,
         target_context: object,
     ) -> dict[str, object]:
-        """Encode the Project using the sole v0.5 document format."""
+        """Encode the Project using the sole v0.6 document format."""
         from ._project_codec import project_to_dict
 
         return project_to_dict(self, target_context=target_context)
@@ -481,7 +481,7 @@ class Project:
         *,
         source_context: object,
     ) -> "Project":
-        """Decode only the sole v0.5 document format."""
+        """Decode a Project document in the sole v0.6 format."""
         from ._project_codec import project_from_dict
 
         return project_from_dict(data, source_context=source_context)
@@ -505,7 +505,7 @@ class Project:
 
     @classmethod
     def load_json(cls, path: str) -> "Project":
-        """Read only current v0.5 Project JSON using the source path context."""
+        """Read current v0.6 Project JSON using the source path context."""
         import os
 
         from ._project_codec import project_from_bytes

@@ -79,7 +79,7 @@ def test_instant_audio_uses_exact_query_time_and_audio_only_content() -> None:
     )
     assert semantics.state is ProgramTimeState.CONTENT
     assert semantics.content_kind is ProgramContentKind.AUDIO_ONLY
-    assert semantics.video is None
+    assert semantics.video_layers == ()
     assert len(semantics.audio_contributions) == 1
     contribution = semantics.audio_contributions[0]
     assert contribution.program_time == at

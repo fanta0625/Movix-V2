@@ -264,7 +264,7 @@ def test_timeline_move_undo_redo_keep_media_panel_thumbnail(
         cache_size = _runtime(window)._thumbnail_owner.cache_size
 
         timeline.press_clip_body("clip-1")
-        timeline.move_drag_pointer(dx=120.0)
+        timeline.move_drag_pointer(dx=-30.0)
         timeline.release_drag_pointer()
         driver.wait_for(
             lambda: timeline.root.has_active_drag is False,
@@ -474,7 +474,7 @@ def test_blocked_recheck_across_a_move_finishes_after_release(
         # A Timeline move during the blocked re-check must neither drop the
         # check nor accept the retained evidence as finished.
         timeline.press_clip_body("clip-1")
-        timeline.move_drag_pointer(dx=120.0)
+        timeline.move_drag_pointer(dx=-30.0)
         timeline.release_drag_pointer()
         driver.wait_for(
             lambda: timeline.root.has_active_drag is False,

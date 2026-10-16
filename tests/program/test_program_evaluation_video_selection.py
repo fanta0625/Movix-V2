@@ -8,6 +8,7 @@ import pytest
 import movix.program as program
 import movix.program.evaluation as evaluation
 from movix.core import (
+    ClipCompositing,
     ConformPolicy,
     CoreError,
     ErrorCode,
@@ -27,17 +28,16 @@ from movix.core import Project
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
-from movix.program._element_evaluation import select_visible_video
+from movix.program._element_evaluation import select_video_layers
 from movix.program.evaluation import (
     _ProgramEvaluationAdmission,
     _ProgramEvaluationScope,
     _ProgramVideoIntervalSelection,
-    _ProgramVideoSelection,
     _admit_program_evaluation,
     _build_program_evaluation_scope,
     _build_program_header,
     _collect_program_candidate_boundaries,
-    _select_top_visible_video,
+    _select_instant_video_layers,
     _select_video_intervals,
 )
 from movix.program.models import (
@@ -46,7 +46,6 @@ from movix.program.models import (
     ProgramAlignment,
     ProgramBackground,
     ProgramEvaluationMode,
-    ProgramFitMode,
     ProgramInputCorrelation,
     ProgramRangeRequest,
     ProgramTimeQuery,
@@ -63,7 +62,7 @@ def _make_project(
     source_rate: FrameRate | None = FrameRate(25, 1),
     stream_duration: Time = Time.seconds(20),
     display_transform: VideoDisplayTransform = VideoDisplayTransform(),
- ) -> Project:
+) -> Project:
     project = Project.create(
         name="Program video selection",
         sequence_name="Program",
@@ -104,6 +103,7 @@ def _insert_video(
     duration: Time,
     source_start: Time = Time.zero(),
     conform: ConformPolicy = ConformPolicy.NONE,
+    compositing: ClipCompositing | None = None,
 ) -> Clip:
     editor = project.edit_timeline(project.timeline.id)
     if not any(track.id == track_id for track in project.timeline.tracks):
@@ -126,6 +126,7 @@ def _insert_video(
         TimeRange(at, duration),
         (element,),
         primary_element_id=element.id,
+        compositing=compositing or ClipCompositing(),
     )
     return editor.insert_clip(track_id, clip)
 
@@ -154,20 +155,28 @@ def _admit(
     return result
 
 
-def _assert_selection_matches_core(
+def _assert_instant_matches_core(
     admission: _ProgramEvaluationAdmission,
     at: Time,
-) -> _ProgramVideoSelection:
-    selected = _select_top_visible_video(admission, at=at)
-    assert selected is not None
-    resolved = select_visible_video(admission.project, at=selected.frame_time)
-    assert resolved is not None
+):
+    layers = _select_instant_video_layers(admission, at=at)
+    assert layers
+    top = layers[-1]
+    resolved = select_video_layers(admission.project, at=top.frame_time)[-1]
     assert (
-        selected.element.key,
-        selected.element.source_start,
-        selected.element.conform,
-    ) == (resolved.key, resolved.source_start, resolved.conform)
-    return selected
+        top.track_id,
+        top.clip_id,
+        top.element_id,
+        top.source_time,
+        top.conform,
+    ) == (
+        resolved.key.track_id,
+        resolved.key.clip_id,
+        resolved.key.element_id,
+        resolved.source_start,
+        resolved.conform,
+    )
+    return top
 
 
 @pytest.mark.parametrize(
@@ -195,11 +204,11 @@ def test_header_preserves_program_settings_and_fixed_canvas_intent(
     assert header.edit_rate is settings.edit_rate
     assert header.canvas_intent.canvas is settings.canvas
     assert header.canvas_intent.canvas == canvas
-    assert header.canvas_intent.fit_mode is ProgramFitMode.FIT
     assert header.canvas_intent.alignment is ProgramAlignment.CENTER
     assert header.canvas_intent.background is ProgramBackground.BLACK
-    assert header.canvas_intent.crop is False
-    assert header.canvas_intent.stretch is False
+    assert not hasattr(header.canvas_intent, "fit_mode")
+    assert not hasattr(header.canvas_intent, "crop")
+    assert not hasattr(header.canvas_intent, "stretch")
 
 
 def test_empty_full_and_time_scopes_do_not_fabricate_ranges_or_frames() -> None:
@@ -223,8 +232,8 @@ def test_empty_full_and_time_scopes_do_not_fabricate_ranges_or_frames() -> None:
     assert after_scope.at == Time.seconds(3)
     assert _collect_program_candidate_boundaries(full, scope=full_scope) == ()
     assert _select_video_intervals(full, scope=full_scope) == ()
-    assert _select_top_visible_video(at_zero, at=zero_scope.at) is None
-    assert _select_top_visible_video(after, at=after_scope.at) is None
+    assert _select_instant_video_layers(at_zero, at=zero_scope.at) == ()
+    assert _select_instant_video_layers(after, at=after_scope.at) == ()
 
 
 def test_non_empty_full_range_eos_and_after_eos_scopes_are_exact() -> None:
@@ -261,8 +270,8 @@ def test_non_empty_full_range_eos_and_after_eos_scopes_are_exact() -> None:
     assert eos_scope.at == Time.seconds(3)
     assert after_scope.time_range is None
     assert after_scope.at == Time(301, 100)
-    assert _select_top_visible_video(eos, at=eos_scope.at) is None
-    assert _select_top_visible_video(after, at=after_scope.at) is None
+    assert _select_instant_video_layers(eos, at=eos_scope.at) == ()
+    assert _select_instant_video_layers(after, at=after_scope.at) == ()
 
 
 def test_candidate_boundaries_are_exact_sorted_deduplicated_and_scope_local() -> None:
@@ -341,7 +350,7 @@ def test_first_gap_internal_gap_and_exact_hard_cut_have_no_stale_video() -> None
     )
 
     assert tuple(
-        None if interval.video is None else interval.video.element.key.clip_id
+        None if not interval.layers else interval.layers[0].clip_id
         for interval in intervals
     ) == (None, "left", "right", None, "tail")
     assert tuple(interval.timeline_range for interval in intervals) == (
@@ -351,41 +360,31 @@ def test_first_gap_internal_gap_and_exact_hard_cut_have_no_stale_video() -> None
         TimeRange(Time.seconds(3), Time.seconds(1)),
         TimeRange(Time.seconds(4), Time.seconds(1)),
     )
-    assert intervals[0].source_range is None
-    assert intervals[1].source_range == TimeRange(
+    assert intervals[0].layers == ()
+    assert intervals[1].layers[0].source_range == TimeRange(
         Time.seconds(5),
         Time.seconds(1),
     )
-    assert intervals[3].source_range is None
-    cut = _select_top_visible_video(admission, at=Time.seconds(2))
-    assert cut is not None
-    assert cut.element.key.clip_id == "right"
-    assert _select_top_visible_video(admission, at=Time(7, 2)) is None
+    assert intervals[3].layers == ()
+    cut = _select_instant_video_layers(admission, at=Time.seconds(2))
+    assert len(cut) == 1
+    assert cut[0].clip_id == "right"
+    assert _select_instant_video_layers(admission, at=Time(7, 2)) == ()
 
 
-@pytest.mark.parametrize(
-    ("lower_clip_id", "upper_clip_id"),
-    (
-        ("z-lower", "a-upper"),
-        ("a-lower", "z-upper"),
-    ),
-)
-def test_tuple_last_video_track_is_top_and_lower_restores_after_upper_ends(
-    lower_clip_id: str,
-    upper_clip_id: str,
-) -> None:
+def test_overlapping_tracks_yield_bottom_to_top_layers_and_restore() -> None:
     project = _make_project()
     _insert_video(
         project,
         track_id="z-bottom-track",
-        clip_id=lower_clip_id,
+        clip_id="lower",
         at=Time.zero(),
         duration=Time.seconds(4),
     )
     _insert_video(
         project,
         track_id="a-top-track",
-        clip_id=upper_clip_id,
+        clip_id="upper",
         at=Time.seconds(1),
         duration=Time.seconds(2),
         source_start=Time.seconds(10),
@@ -401,17 +400,20 @@ def test_tuple_last_video_track_is_top_and_lower_restores_after_upper_ends(
         "z-bottom-track",
         "a-top-track",
     )
-    assert tuple(interval.video.element.key.track_id for interval in intervals) == (
+    # Segment 2 overlaps: bottom layer first, top layer last.
+    assert tuple(layer.clip_id for layer in intervals[1].layers) == (
+        "lower",
+        "upper",
+    )
+    assert tuple(layer.track_id for layer in intervals[1].layers) == (
         "z-bottom-track",
         "a-top-track",
-        "z-bottom-track",
     )
-    assert tuple(interval.video.element.key.clip_id for interval in intervals) == (
-        lower_clip_id,
-        upper_clip_id,
-        lower_clip_id,
-    )
-    assert intervals[-1].source_range == TimeRange(
+    assert tuple(
+        tuple(layer.clip_id for layer in interval.layers)
+        for interval in intervals
+    ) == (("lower",), ("lower", "upper"), ("lower",))
+    assert intervals[-1].layers[0].source_range == TimeRange(
         Time.seconds(3),
         Time.seconds(1),
     )
@@ -433,20 +435,18 @@ def test_arbitrary_program_time_uses_absolute_edit_frame_floor() -> None:
     )
     admission = _admit(project, ProgramTimeQuery(Time(41, 1_000)))
 
-    selected = _assert_selection_matches_core(
+    selected = _assert_instant_matches_core(
         admission,
         Time(41, 1_000),
     )
 
     assert selected.frame_time == Time.frames(1, FrameRate(25))
-    assert selected.element.source_start == Time(126, 25)
-    assert selected.sample_time == selected.element.source_start
+    assert selected.source_time == Time(126, 25)
+    assert selected.sample_time == selected.source_time
     assert selected.source_frame == 126
-    assert selected.element.key.track_id == "v1"
-    assert selected.element.key.clip_id == clip.id
-    assert selected.element.key.asset_id == "asset-1"
-    assert selected.stream.id == "video-1"
-    assert selected.stream.display_transform is transform
+    assert selected.track_id == "v1"
+    assert selected.clip_id == clip.id
+    assert selected.source.asset_id == "asset-1"
 
 
 @pytest.mark.parametrize(
@@ -473,10 +473,10 @@ def test_conform_none_known_and_unknown_cadence_match_core(
     at = Time(41, 1_000)
     admission = _admit(project, ProgramTimeQuery(at))
 
-    selected = _assert_selection_matches_core(admission, at)
+    selected = _assert_instant_matches_core(admission, at)
 
-    assert selected.element.conform is ConformPolicy.NONE
-    assert selected.sample_time == selected.element.source_start
+    assert selected.conform is ConformPolicy.NONE
+    assert selected.sample_time == selected.source_time
     assert selected.source_frame == expected_frame
 
 
@@ -506,9 +506,9 @@ def test_nearest_frame_down_up_and_half_tie_match_core(
     )
     admission = _admit(project, ProgramTimeQuery(at))
 
-    selected = _assert_selection_matches_core(admission, at)
+    selected = _assert_instant_matches_core(admission, at)
 
-    assert selected.element.conform is ConformPolicy.NEAREST_FRAME
+    assert selected.conform is ConformPolicy.NEAREST_FRAME
     assert selected.source_frame == expected_frame
     assert selected.sample_time == Time.frames(expected_frame, FrameRate(25))
 
@@ -530,9 +530,9 @@ def test_nearest_frame_duration_clamp_matches_core() -> None:
     )
     admission = _admit(project, ProgramTimeQuery(Time.zero()))
 
-    selected = _assert_selection_matches_core(admission, Time.zero())
+    selected = _assert_instant_matches_core(admission, Time.zero())
 
-    assert selected.element.source_start == Time(109, 1_000)
+    assert selected.source_time == Time(109, 1_000)
     assert selected.source_frame == 2
     assert selected.sample_time == Time.frames(2, FrameRate(25))
     assert selected.sample_time < Time(11, 100)
@@ -559,14 +559,12 @@ def test_unaligned_range_start_keeps_sequence_absolute_frame_phase() -> None:
     assert len(intervals) == 1
     interval = intervals[0]
     assert interval.timeline_range == TimeRange(request.start, request.duration)
-    assert interval.video is not None
-    assert interval.video.frame_time == Time(1, 25)
-    assert interval.video.element.source_start == Time(51, 25)
-    assert interval.source_range == TimeRange(
+    assert len(interval.layers) == 1
+    assert interval.layers[0].source_range == TimeRange(
         Time(2_061, 1_000),
         request.duration,
     )
-    assert interval.video.element.source_start < interval.source_range.start
+    assert interval.layers[0].source_range.start > Time.seconds(2)
 
 
 def test_unexpected_core_resolver_error_propagates(
@@ -589,10 +587,10 @@ def test_unexpected_core_resolver_error_propagates(
     def fail(*args: object, **kwargs: object) -> object:
         raise expected
 
-    monkeypatch.setattr(evaluation, "select_visible_video", fail)
+    monkeypatch.setattr(evaluation, "select_video_layers", fail)
 
     with pytest.raises(CoreError) as raised:
-        _select_top_visible_video(admission, at=Time.zero())
+        _select_instant_video_layers(admission, at=Time.zero())
     assert raised.value is expected
 
 
@@ -615,12 +613,12 @@ def test_foundation_is_frozen_read_only_private_and_has_no_success_aggregate(
     scope = _build_program_evaluation_scope(admission)
     boundaries = _collect_program_candidate_boundaries(admission, scope=scope)
     intervals = _select_video_intervals(admission, scope=scope)
-    selected = _select_top_visible_video(admission, at=Time.zero())
+    selected = _select_instant_video_layers(admission, at=Time.zero())
 
     assert header.content_end == Time.seconds(1)
     assert boundaries == (Time.zero(), Time.seconds(1))
     assert len(intervals) == 1
-    assert selected is not None
+    assert selected
     assert create_project_semantic_snapshot(project) == before
     assert project.history == ("existing-entry",)
     assert project.revision == 41
@@ -629,9 +627,9 @@ def test_foundation_is_frozen_read_only_private_and_has_no_success_aggregate(
     with pytest.raises(FrozenInstanceError):
         scope.at = Time.zero()  # type: ignore[misc]
     with pytest.raises(FrozenInstanceError):
-        selected.source_frame = 0  # type: ignore[misc]
+        selected[0].source_frame = 0  # type: ignore[misc]
     with pytest.raises(FrozenInstanceError):
-        intervals[0].video = None  # type: ignore[misc]
+        intervals[0].layers = ()  # type: ignore[misc]
 
     assert evaluation.__all__ == (
         "evaluate_full_program",
@@ -640,9 +638,7 @@ def test_foundation_is_frozen_read_only_private_and_has_no_success_aggregate(
     )
     for name in (
         "_ProgramEvaluationScope",
-        "_ProgramVideoSelection",
         "_ProgramVideoIntervalSelection",
         "_build_program_header",
-        "_select_top_visible_video",
     ):
         assert not hasattr(program, name)

@@ -26,13 +26,12 @@ EXPECTED_PROGRAM_PUBLIC_API = (
     "ProgramEvaluationStatus",
     "ProgramTimeState",
     "ProgramContentKind",
-    "ProgramFitMode",
     "ProgramAlignment",
     "ProgramBackground",
     "ProgramCanvasIntent",
     "ProgramHeader",
     "ProgramSourceKey",
-    "ProgramVideoSpan",
+    "ProgramVideoLayer",
     "ProgramAudioSpan",
     "ProgramSegment",
     "ProgramInstantVideo",
@@ -60,8 +59,8 @@ EXPECTED_PROGRAM_PUBLIC_API = (
 
 def test_program_package_root_has_exact_contract_public_api() -> None:
     assert program.__all__ == EXPECTED_PROGRAM_PUBLIC_API
-    assert len(program.__all__) == 48
-    assert len(set(program.__all__)) == 48
+    assert len(program.__all__) == 47
+    assert len(set(program.__all__)) == 47
     for name in EXPECTED_PROGRAM_PUBLIC_API:
         assert getattr(program, name) is not None
 

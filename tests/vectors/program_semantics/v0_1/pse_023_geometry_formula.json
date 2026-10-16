@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "fit_center_black_formula",
   "project": {
-    "schema": "movix.project.v0.5",
+    "schema": "movix.project.v0.6",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -52,176 +52,6 @@
       "operation": "full",
       "query": {},
       "assert_read_only": true,
-      "geometry_cases": [
-        {
-          "name": "horizontal_exact",
-          "source": {
-            "width_pixels": 1920,
-            "height_pixels": 1080,
-            "pixel_aspect_ratio": {
-              "numerator": 1,
-              "denominator": 1
-            }
-          },
-          "canvas": {
-            "width_pixels": 1920,
-            "height_pixels": 1080,
-            "pixel_aspect_ratio": {
-              "numerator": 1,
-              "denominator": 1
-            }
-          },
-          "rotation_degrees_cw": 0,
-          "expected": {
-            "scale": {
-              "numerator": 1,
-              "denominator": 1
-            },
-            "offset_x": {
-              "numerator": 0,
-              "denominator": 1
-            },
-            "offset_y": {
-              "numerator": 0,
-              "denominator": 1
-            },
-            "rendered_width": {
-              "numerator": 1920,
-              "denominator": 1
-            },
-            "rendered_height": {
-              "numerator": 1080,
-              "denominator": 1
-            }
-          }
-        },
-        {
-          "name": "vertical_fit",
-          "source": {
-            "width_pixels": 1080,
-            "height_pixels": 1920,
-            "pixel_aspect_ratio": {
-              "numerator": 1,
-              "denominator": 1
-            }
-          },
-          "canvas": {
-            "width_pixels": 1920,
-            "height_pixels": 1080,
-            "pixel_aspect_ratio": {
-              "numerator": 1,
-              "denominator": 1
-            }
-          },
-          "rotation_degrees_cw": 0,
-          "expected": {
-            "scale": {
-              "numerator": 9,
-              "denominator": 16
-            },
-            "offset_x": {
-              "numerator": 2625,
-              "denominator": 4
-            },
-            "offset_y": {
-              "numerator": 0,
-              "denominator": 1
-            },
-            "rendered_width": {
-              "numerator": 1215,
-              "denominator": 2
-            },
-            "rendered_height": {
-              "numerator": 1080,
-              "denominator": 1
-            }
-          }
-        },
-        {
-          "name": "rotation_and_non_square_par",
-          "source": {
-            "width_pixels": 720,
-            "height_pixels": 576,
-            "pixel_aspect_ratio": {
-              "numerator": 16,
-              "denominator": 15
-            }
-          },
-          "canvas": {
-            "width_pixels": 1920,
-            "height_pixels": 1080,
-            "pixel_aspect_ratio": {
-              "numerator": 1,
-              "denominator": 1
-            }
-          },
-          "rotation_degrees_cw": 90,
-          "expected": {
-            "scale": {
-              "numerator": 45,
-              "denominator": 32
-            },
-            "offset_x": {
-              "numerator": 555,
-              "denominator": 1
-            },
-            "offset_y": {
-              "numerator": 0,
-              "denominator": 1
-            },
-            "rendered_width": {
-              "numerator": 810,
-              "denominator": 1
-            },
-            "rendered_height": {
-              "numerator": 1080,
-              "denominator": 1
-            }
-          }
-        },
-        {
-          "name": "canvas_non_square_par",
-          "source": {
-            "width_pixels": 1920,
-            "height_pixels": 1080,
-            "pixel_aspect_ratio": {
-              "numerator": 1,
-              "denominator": 1
-            }
-          },
-          "canvas": {
-            "width_pixels": 720,
-            "height_pixels": 576,
-            "pixel_aspect_ratio": {
-              "numerator": 16,
-              "denominator": 15
-            }
-          },
-          "rotation_degrees_cw": 0,
-          "expected": {
-            "scale": {
-              "numerator": 2,
-              "denominator": 5
-            },
-            "offset_x": {
-              "numerator": 0,
-              "denominator": 1
-            },
-            "offset_y": {
-              "numerator": 72,
-              "denominator": 1
-            },
-            "rendered_width": {
-              "numerator": 768,
-              "denominator": 1
-            },
-            "rendered_height": {
-              "numerator": 432,
-              "denominator": 1
-            }
-          }
-        }
-      ],
       "expected": {
         "correlation": "echo_input_exact",
         "query": {
@@ -255,11 +85,8 @@
                   "denominator": 1
                 }
               },
-              "fit_mode": "fit",
               "alignment": "center",
-              "background": "black",
-              "crop": false,
-              "stretch": false
+              "background": "black"
             }
           },
           "is_empty": true,
@@ -271,7 +98,8 @@
             "kind": "black_canvas_background",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           }
         ],
         "issues": [],

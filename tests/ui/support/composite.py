@@ -10,7 +10,7 @@ This module is test support only; it is never imported from ``src``.
 
 from __future__ import annotations
 
-from movix.core import Time, TimeRange
+from movix.core import ClipCompositing, Time, TimeRange
 from movix.core._clip import (
     AudioElement,
     Clip,
@@ -91,6 +91,7 @@ def video_clip(
             ),
         ),
         primary_element_id=element_id,
+        compositing=ClipCompositing(),
     )
 
 
@@ -177,4 +178,5 @@ def av_clip(
         timeline_range=TimeRange(timeline_start, duration),
         elements=(video, audio),
         primary_element_id=video.id,
+        compositing=ClipCompositing(),
     )

@@ -21,6 +21,8 @@ from movix.app import (
     PlaybackPortFailure,
 )
 from movix.core import (
+    ClipBlendMode,
+    ClipTransform,
     ConformPolicy,
     ContainerStreamBinding,
     ProgramCanvas,
@@ -35,7 +37,7 @@ from movix.program import (
     ProgramSourceKey,
 )
 from movix.media import AudioOutputSpec, AudioSampleFormat
-from movix.ui import PreviewRequest
+from movix.ui import PreviewLayerRequest, PreviewRequest
 
 
 def test_fake_clock_advances_only_by_exact_non_negative_time() -> None:
@@ -130,8 +132,8 @@ def test_fake_decoders_cancel_or_replace_pending_work_deterministically() -> Non
     video = FakeVideoDecoder()
     first = _video_request(generation=3, timeline_time=Time.zero())
     second = _video_request(generation=3, timeline_time=Time(1, 25))
-    video.request(first, window_sample=first.window_sample)
-    video.request(second, window_sample=second.window_sample)
+    video.request(first)
+    video.request(second)
 
     assert audio.retained_tasks == 0
     assert audio.cancelled_requests == (audio_request,)
@@ -205,6 +207,9 @@ def _video_request(*, generation: int, timeline_time: Time) -> PreviewRequest:
         frame_rate=None,
         declared_duration=Time.seconds(10),
         display_transform=VideoDisplayTransform(),
+        transform=ClipTransform(),
+        opacity=Fraction(1, 1),
+        blend_mode=ClipBlendMode.NORMAL,
         media_target=target,
         binding=binding,
         media_revision=0,
@@ -220,17 +225,26 @@ def _video_request(*, generation: int, timeline_time: Time) -> PreviewRequest:
         generation=generation,
         timeline_id="timeline-1",
         timeline_time=timeline_time,
-        track_id="track-v1",
-        clip_id="clip-video",
-        asset_id="asset-1",
-        stream_id="video-0",
-        media_target=target,
-        source_time=timeline_time,
-        sample_time=timeline_time,
-        source_frame=None,
-        binding=binding,
-        display_transform=VideoDisplayTransform(),
-        source_revision=0,
-        window_sample=sample,
         canvas=ProgramCanvas(1_920, 1_080, Fraction(1, 1)),
+        layers=(
+            PreviewLayerRequest(
+                track_id="track-v1",
+                clip_id="clip-video",
+                element_id="element-v1",
+                asset_id="asset-1",
+                stream_id="video-0",
+                media_target=target,
+                binding=binding,
+                source_revision=0,
+                source_time=timeline_time,
+                sample_time=timeline_time,
+                source_frame=None,
+                display_transform=VideoDisplayTransform(),
+                transform=ClipTransform(),
+                opacity=Fraction(1, 1),
+                blend_mode=ClipBlendMode.NORMAL,
+                window_sample=sample,
+                source_pixel_aspect_ratio=Fraction(1, 1),
+            ),
+        ),
     )

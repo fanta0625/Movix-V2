@@ -33,7 +33,7 @@ from .models import (
     EXPORT_AUDIO_SAMPLE_RATE,
     EXPORT_PLAN_VERSION,
     ExportAudioSpec,
-    ExportFitMode,
+    ExportLayerFrameTarget,
     ExportPlan,
     ExportPreset,
     ExportPresetId,
@@ -115,7 +115,6 @@ def get_export_preset(
             height=height,
             frame_rate=frame_rate,
             pixel_format="yuv420p",
-            fit_mode=ExportFitMode.FIT,
             output_color_contract=OutputColorContract(),
         ),
         audio=ExportAudioSpec(),
@@ -211,9 +210,8 @@ def _program_render_segment(
     dependencies: dict[object, ProgramSourceDependency],
 ) -> RenderSegment:
     timeline_range = segment.timeline_range
-    video = None
-    if segment.video is not None:
-        video_span = segment.video
+    video_layers: list[VideoRenderSource] = []
+    for video_span in segment.video_layers:
         video_dependency = dependencies[video_span.source]
         video_target = video_dependency.semantic_media_target
         if not isinstance(video_target, LocalSemanticMediaTarget):
@@ -222,20 +220,25 @@ def _program_render_segment(
                 "Export Program contains a non-local media target",
                 entity_id=video_span.source.asset_id,
             )
-        video = VideoRenderSource(
-            track_id=video_span.track_id,
-            clip_id=video_span.clip_id,
-            asset_id=video_span.source.asset_id,
-            stream_id=video_span.source.stream_id,
-            media_target=video_target,
-            binding=video_dependency.binding,
-            presentation_offset=video_dependency.presentation_offset,
-            source_range=video_span.source_range,
-            conform=video_span.conform,
-            frame_rate=video_dependency.frame_rate,
-            frame_rate_mode=video_dependency.frame_rate_mode,
-            stream_duration=video_dependency.declared_duration,
-            display_transform=video_dependency.display_transform,
+        video_layers.append(
+            VideoRenderSource(
+                track_id=video_span.track_id,
+                clip_id=video_span.clip_id,
+                asset_id=video_span.source.asset_id,
+                stream_id=video_span.source.stream_id,
+                media_target=video_target,
+                binding=video_dependency.binding,
+                presentation_offset=video_dependency.presentation_offset,
+                source_range=video_span.source_range,
+                conform=video_span.conform,
+                frame_rate=video_dependency.frame_rate,
+                frame_rate_mode=video_dependency.frame_rate_mode,
+                stream_duration=video_dependency.declared_duration,
+                display_transform=video_dependency.display_transform,
+                transform=video_span.transform,
+                opacity=video_span.opacity,
+                blend_mode=video_span.blend_mode,
+            )
         )
 
     audio_contributions: list[AudioRenderSource] = []
@@ -276,7 +279,7 @@ def _program_render_segment(
         )
     return RenderSegment(
         timeline_range=timeline_range,
-        video=video,
+        video_layers=tuple(video_layers),
         audio_contributions=tuple(audio_contributions),
         audio_output_window=_audio_output_window(timeline_range),
     )
@@ -332,7 +335,7 @@ def resolve_export_video_frame(
         )
     timeline_time = Time.frames(frame_index, plan.preset.video.frame_rate)
     segment_index, segment = _segment_at(plan, timeline_time)
-    if segment.video is None:
+    if not segment.video_layers:
         return ExportVideoFrameTarget(
             frame_index=frame_index,
             timeline_time=timeline_time,
@@ -340,7 +343,24 @@ def resolve_export_video_frame(
             kind=ExportVideoFrameKind.BLACK,
         )
 
-    source = segment.video
+    layer_targets = tuple(
+        _layer_frame_target(source, segment, timeline_time)
+        for source in segment.video_layers
+    )
+    return ExportVideoFrameTarget(
+        frame_index=frame_index,
+        timeline_time=timeline_time,
+        segment_index=segment_index,
+        kind=ExportVideoFrameKind.CONTENT,
+        layer_targets=layer_targets,
+    )
+
+
+def _layer_frame_target(
+    source: VideoRenderSource,
+    segment: RenderSegment,
+    timeline_time: Time,
+) -> ExportLayerFrameTarget:
     source_time = source.source_range.start + (
         timeline_time - segment.timeline_range.start
     )
@@ -366,11 +386,8 @@ def resolve_export_video_frame(
             "ExportPlan contains an unsupported conform policy",
             entity_id=source.clip_id,
         )
-    return ExportVideoFrameTarget(
-        frame_index=frame_index,
-        timeline_time=timeline_time,
-        segment_index=segment_index,
-        kind=ExportVideoFrameKind.CONTENT,
+    return ExportLayerFrameTarget(
+        source=source,
         source_time=source_time,
         sample_time=sample_time,
         source_frame=source_frame,
@@ -426,11 +443,7 @@ def _source_revision_requests(
         dict[tuple[str, str, StreamKind], SourceStreamRequirement],
     ] = {}
     for segment in segments:
-        sources = (
-            (segment.video,)
-            if segment.video is not None
-            else ()
-        ) + tuple(segment.audio_contributions)
+        sources = segment.video_layers + tuple(segment.audio_contributions)
         for source in sources:
             if source is None:
                 continue

@@ -1,13 +1,14 @@
-"""Target Project JSON v0.5 ``Track`` / ``Timeline`` document codec.
+"""Project JSON v0.6 ``Track`` / ``Timeline`` document codec.
 
 Owner: ``movix.core``. This module is the production consumer of
 :mod:`._clip_codec`: it encodes and decodes the
-``tracks[]`` / ``timeline`` document fragments from
-[Project JSON v0.5], delegating every ``items[]`` entry to ``parse_clip`` /
-``clip_document`` so the Clip document shape has exactly one owner.
+``tracks[]`` / ``timeline`` document fragments, delegating every ``items[]``
+entry to ``parse_clip`` / ``clip_document`` so the Clip document shape has
+exactly one owner.
 
-Status: **production reader/writer.** ``movix.project.v0.5`` is the only
-product format path; v0.4 documents are rejected structurally.
+Status: **production reader/writer.** ``movix.project.v0.6`` is the only writer
+format; the reader accepts only v0.6. v0.4 and v0.5 documents are
+rejected structurally.
 
 Wiring chain:
 
@@ -77,7 +78,7 @@ TIMELINE_DOCUMENT_FIELDS = frozenset({"id", "name", "metadata", "tracks"})
 
 
 def track_document(track: Track) -> dict[str, JSONValue]:
-    """Encode one ``Track`` as a closed v0.5 ``tracks[]`` document."""
+    """Encode one ``Track`` as a closed v0.6 ``tracks[]`` document."""
 
     if not isinstance(track, Track):
         raise TypeError("track_document requires a Track")
@@ -94,8 +95,11 @@ def track_document(track: Track) -> dict[str, JSONValue]:
     }
 
 
-def parse_track(value: object, path: str) -> Track:
-    """Decode a closed v0.5 ``tracks[]`` document into a ``Track``.
+def parse_track(
+    value: object,
+    path: str,
+) -> Track:
+    """Decode a closed ``tracks[]`` document into a ``Track``.
 
     Rejects legacy ``kind`` values (``video``/``audio``), any unknown field
     (including a residual ``av_clip_links``), and any Core graph invariant
@@ -114,7 +118,12 @@ def parse_track(value: object, path: str) -> Track:
     for index, item in enumerate(
         _array(_required(data, "items", f"{path}.items"), f"{path}.items")
     ):
-        items.append(parse_clip(item, f"{path}.items[{index}]"))
+        items.append(
+            parse_clip(
+                item,
+                f"{path}.items[{index}]",
+            )
+        )
 
     try:
         return Track(
@@ -151,7 +160,7 @@ def parse_track(value: object, path: str) -> Track:
 
 
 def timeline_document(timeline: Timeline) -> dict[str, JSONValue]:
-    """Encode one ``Timeline`` as a closed v0.5 ``timeline`` document."""
+    """Encode one ``Timeline`` as a closed v0.6 ``timeline`` document."""
 
     if not isinstance(timeline, Timeline):
         raise TypeError("timeline_document requires a Timeline")
@@ -163,8 +172,11 @@ def timeline_document(timeline: Timeline) -> dict[str, JSONValue]:
     }
 
 
-def parse_timeline(value: object, path: str) -> Timeline:
-    """Decode a closed v0.5 ``timeline`` document into a ``Timeline``."""
+def parse_timeline(
+    value: object,
+    path: str,
+) -> Timeline:
+    """Decode a closed ``timeline`` document into a ``Timeline``."""
 
     data = _closed_mapping(value, path, None)
     _require_closed_fields(data, path, set(TIMELINE_DOCUMENT_FIELDS))
@@ -173,7 +185,12 @@ def parse_timeline(value: object, path: str) -> Timeline:
     for index, track in enumerate(
         _array(_required(data, "tracks", f"{path}.tracks"), f"{path}.tracks")
     ):
-        tracks.append(parse_track(track, f"{path}.tracks[{index}]"))
+        tracks.append(
+            parse_track(
+                track,
+                f"{path}.tracks[{index}]",
+            )
+        )
 
     try:
         return Timeline(

@@ -49,6 +49,7 @@ from movix.core import (  # noqa: E402
 from movix.core._clip import (  # noqa: E402
     AudioElement,
     Clip,
+    ClipCompositing,
     SubtitleElement,
     VideoElement,
 )
@@ -140,6 +141,7 @@ def _av_clip(clip_id: str, *, start: Time = Time.seconds(1)) -> Clip:
             ),
         ),
         primary_element_id=f"{clip_id}-video",
+        compositing=ClipCompositing(),
     )
 
 
@@ -268,9 +270,9 @@ def _video_clip_ids(result) -> tuple[str, ...]:
     return tuple(
         sorted(
             {
-                segment.video.clip_id
+                layer.clip_id
                 for segment in result.semantics.segments
-                if segment.video is not None
+                for layer in segment.video_layers
             }
         )
     )

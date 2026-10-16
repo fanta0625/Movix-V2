@@ -527,21 +527,20 @@ def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     def _fake_video_request(
         _decoder: object,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
+        top = request.top_layer
+        window_sample = top.window_sample
         assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
-        assert window_sample.video.clip_id == request.clip_id
+        assert window_sample.video.clip_id == top.clip_id
         assert window_sample.program_time == request.timeline_time
 
     def _fake_video_prefetch(
         _decoder: object,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
-        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
-        assert window_sample.video.clip_id == request.clip_id
+        top = request.top_layer
+        assert isinstance(top.window_sample, ProgramExecutionWindowVideoSample)
+        assert top.window_sample.video.clip_id == top.clip_id
 
     monkeypatch.setattr(
         PyAVVideoDecoderAdapter,
@@ -1853,6 +1852,9 @@ def test_timeline_move_undo_redo_keeps_linked_ruler_horizon(
     # horizon bounds and scrollbar steps are driven by the moved Clip.
     doc = json.loads(project_path.read_text(encoding="utf-8"))
     doc["timeline"]["tracks"][0]["items"] = doc["timeline"]["tracks"][0]["items"][:3]
+    # The bound fixture may append long secondary Media Tracks for other
+    # scenarios; this test's ruler horizon is driven solely by the V1 clips.
+    doc["timeline"]["tracks"] = doc["timeline"]["tracks"][:1]
     project_path.write_text(json.dumps(doc), encoding="utf-8")
     opened = window.open_project(project_path)
     assert opened is not None and opened.status.value == "committed"
@@ -1939,6 +1941,9 @@ def test_real_move_path_updates_qml_right_edge_and_natural_ticks(
     # 1024 viewport without a horizontal scrollbar.
     doc = json.loads(project_path.read_text(encoding="utf-8"))
     doc["timeline"]["tracks"][0]["items"] = doc["timeline"]["tracks"][0]["items"][:3]
+    # The bound fixture may append long secondary Media Tracks for other
+    # scenarios; the initial viewport must fit the V1 clips alone.
+    doc["timeline"]["tracks"] = doc["timeline"]["tracks"][:1]
     project_path.write_text(json.dumps(doc), encoding="utf-8")
     window = WorkspaceWindow()
     opened = window.open_project(project_path)

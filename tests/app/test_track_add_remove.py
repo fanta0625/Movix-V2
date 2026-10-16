@@ -33,6 +33,7 @@ from movix.core import (
     TimeRange,
     TrackKind,
 )
+from movix.core import PROJECT_JSON_SCHEMA
 from movix.core import Project
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
@@ -59,7 +60,7 @@ def stage_session(
         project=project,
         semantic_snapshot=snapshot,
         source_kind=DocumentSourceKind.CANONICAL,
-        source_schema="movix.project.v0.5",
+        source_schema=PROJECT_JSON_SCHEMA,
         path=Path(f"E:/projects/{suffix}.movix"),
         saved_baseline=snapshot,
     )

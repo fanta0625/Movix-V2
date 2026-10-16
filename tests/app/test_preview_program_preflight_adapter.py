@@ -188,7 +188,7 @@ def test_video_request_source_revision_comes_from_media_observation() -> None:
     request = projection.resolve_video_request(Time.zero(), generation=1)
 
     assert request is not None
-    assert request.source_revision == 17
+    assert request.top_layer.source_revision == 17
 
 
 def test_video_request_without_media_revision_is_a_structured_failure() -> None:

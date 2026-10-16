@@ -41,14 +41,13 @@ def _program_output(result: ProgramEvaluationSuccess):
     return tuple(
         (
             segment.content_kind,
-            (
-                None
-                if segment.video is None
-                else (
-                    segment.video.source,
-                    segment.video.source_range,
-                    segment.video.conform,
+            tuple(
+                (
+                    layer.source,
+                    layer.source_range,
+                    layer.conform,
                 )
+                for layer in segment.video_layers
             ),
             tuple(
                 (contribution.source, contribution.source_range)
@@ -80,7 +79,7 @@ def test_audio_only_program_is_success_with_one_exact_audio_contribution() -> No
     )
     segment = result.semantics.segments[0]
     assert segment.content_kind is ProgramContentKind.AUDIO_ONLY
-    assert segment.video is None
+    assert segment.video_layers == ()
     assert len(segment.audio_contributions) == 1
     contribution = segment.audio_contributions[0]
     assert contribution.track_id == "a1"

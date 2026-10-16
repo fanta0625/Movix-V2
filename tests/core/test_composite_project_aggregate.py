@@ -31,6 +31,7 @@ from movix.core import (
 )
 from movix.core._clip import (
     Clip,
+    ClipCompositing,
     TrackKind,
     ElementKind,
     SubtitleElement,
@@ -270,6 +271,7 @@ def test_subtitle_primary_moves_the_inheritor_to_a_subtitle_track() -> None:
             ),
         ),
         primary_element_id="element-s",
+        compositing=ClipCompositing(),
     )
     _media_track(project, clip=clip)
     editor = project.edit_timeline("timeline-1")

@@ -1,0 +1,96 @@
+"""App-owned projection builder for the Program Monitor compositing editor.
+
+Owner: ``movix.app``. This module reads the current Project and produces the
+pure UI projection the Qt monitor consumes. It performs no mutation and owns no
+Project state: the numeric/pixel truth stays Clip-owned in ``movix.core`` and
+the physical pixel stage stays the single shared ``movix.media`` compositor.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+
+from movix.core import (
+    CoreError,
+    StreamKind,
+    VideoElement,
+)
+from movix.ui._compositing_editor import (
+    ClipCompositingEditorProjection,
+    source_display_extent,
+)
+
+__all__ = ["build_clip_compositing_projection"]
+
+
+def build_clip_compositing_projection(
+    project: object,
+    clip_id: str,
+    project_revision: int,
+) -> ClipCompositingEditorProjection | None:
+    """Build the monitor editor projection for one selected video Clip.
+
+    Reads only stable Project facts: the Clip's own compositing, its video
+    element, and the admitted physical source geometry. It never guesses a
+    missing source extent; an unresolvable geometry returns ``None`` so the
+    overlay stays hidden and the numeric fields remain unbound.
+    """
+
+    try:
+        clip = project.timeline.get_clip(clip_id)
+    except (AttributeError, CoreError):
+        return None
+    compositing = getattr(clip, "compositing", None)
+    if compositing is None:
+        return None
+    video_element = next(
+        (element for element in clip.elements if isinstance(element, VideoElement)),
+        None,
+    )
+    if video_element is None:
+        return None
+    try:
+        asset = project.get_asset(video_element.asset_id)
+        stream = asset.get_stream(video_element.stream_id)
+    except (AttributeError, CoreError):
+        return None
+    baseline = getattr(asset, "expected_media_baseline", None)
+    binding = getattr(stream, "binding", None)
+    physical = None
+    if baseline is not None and binding is not None:
+        physical = next(
+            (
+                candidate
+                for candidate in baseline.physical_streams
+                if candidate.container_stream_index
+                == binding.container_stream_index
+                and candidate.kind is StreamKind.VIDEO
+            ),
+            None,
+        )
+    if (
+        physical is None
+        or physical.coded_width_pixels is None
+        or physical.coded_height_pixels is None
+    ):
+        return None
+    display_transform = physical.display_transform or stream.display_transform
+    try:
+        source_width, source_height = source_display_extent(
+            physical.coded_width_pixels,
+            physical.coded_height_pixels,
+            physical.pixel_aspect_ratio or Fraction(1, 1),
+            display_transform,
+        )
+        return ClipCompositingEditorProjection(
+            clip_id=clip.id,
+            sequence_id=project.sequence.id,
+            project_revision=project_revision,
+            transform=compositing.transform,
+            opacity=compositing.opacity,
+            source_display_width=source_width,
+            source_display_height=source_height,
+            canvas=project.sequence.program_settings.canvas,
+        )
+    except (AttributeError, TypeError, ValueError):
+        return None

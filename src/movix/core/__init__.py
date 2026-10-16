@@ -7,9 +7,14 @@ public graph types; there is no second v0.4 model, reader, writer or alias.
 """
 
 from ._clip import (
+    CLIP_TRANSFORM_POSITION_LIMIT,
+    CLIP_TRANSFORM_SCALE_MAX,
+    CLIP_TRANSFORM_SCALE_MIN,
     AudioElement,
     Clip,
+    ClipCompositing,
     ClipElement,
+    ClipTransform,
     MediaElement,
     SubtitleElement,
     VideoElement,
@@ -38,7 +43,7 @@ from ._media_target import (
 from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
-from ._project_codec import PROJECT_JSON_V05_SCHEMA as PROJECT_JSON_SCHEMA
+from ._project_codec import PROJECT_JSON_V06_SCHEMA as PROJECT_JSON_SCHEMA
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
     ProjectSemanticSnapshot,
@@ -60,7 +65,14 @@ from ._timeline_editor import (
     participating_track_ids,
 )
 from ._types import EntityId, JSONValue, Metadata, SecondsValue
-from .enums import ConformPolicy, ElementKind, StreamKind, TrackKind, VideoFrameRateMode
+from .enums import (
+    ClipBlendMode,
+    ConformPolicy,
+    ElementKind,
+    StreamKind,
+    TrackKind,
+    VideoFrameRateMode,
+)
 from .errors import CoreError, ErrorCode
 from .models import (
     Asset,
@@ -73,12 +85,18 @@ from .models import (
 from .time import FrameRate, Time, TimeRange
 
 __all__ = [
+    "CLIP_TRANSFORM_POSITION_LIMIT",
+    "CLIP_TRANSFORM_SCALE_MAX",
+    "CLIP_TRANSFORM_SCALE_MIN",
     "Asset",
     "AssetStream",
     "AudioElement",
     "AudioStream",
     "Clip",
+    "ClipBlendMode",
+    "ClipCompositing",
     "ClipElement",
+    "ClipTransform",
     "ConformPolicy",
     "ContainerStreamBinding",
     "CoreError",

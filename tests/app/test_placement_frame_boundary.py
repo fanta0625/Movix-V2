@@ -62,6 +62,7 @@ from movix.core import (
     ProgramCanvas,
     ProgramSettings,
     Project,
+    PROJECT_JSON_SCHEMA,
     Time,
     TimeRange,
     TrackKind,
@@ -690,7 +691,7 @@ def test_official_session_dirty_undo_and_save_reopen(tmp_path: Path) -> None:
             project=_make_project(),
             semantic_snapshot=create_project_semantic_snapshot(_make_project()),
             source_kind=DocumentSourceKind.CANONICAL,
-            source_schema="movix.project.v0.5",
+            source_schema=PROJECT_JSON_SCHEMA,
             path=(tmp_path / "boundary.movix").resolve(),
             saved_baseline=create_project_semantic_snapshot(_make_project()),
         )

@@ -16,6 +16,7 @@ from movix.core import CoreError, ErrorCode, Time, TimeRange
 from movix.core._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     SubtitleElement,
     VideoElement,
 )
@@ -77,12 +78,18 @@ def _subtitle(
 
 
 def _clip(*elements: object, clip_id: str = "clip-a") -> Clip:
+    resolved = tuple(elements)  # type: ignore[arg-type]
     return Clip(
         clip_id,
         "Shot",
         TimeRange(_seconds(100), _seconds(10)),
-        elements,  # type: ignore[arg-type]
+        resolved,
         primary_element_id="element-v",
+        compositing=(
+            ClipCompositing()
+            if any(isinstance(item, VideoElement) for item in resolved)
+            else None
+        ),
     )
 
 
@@ -341,6 +348,7 @@ def test_split_reselects_primary_when_it_lives_on_the_right() -> None:
             _audio(element_id="element-a", clip_start=0, clip_duration=4),
         ),
         primary_element_id="element-v",
+        compositing=ClipCompositing(),
     )
 
     left, right = split_clip(

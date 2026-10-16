@@ -15,12 +15,10 @@ from movix.core import (
     ProjectFormatError,
     ProjectFormatErrorCode,
     ProjectSemanticSnapshot,
+    PROJECT_JSON_SCHEMA,
     create_project_semantic_snapshot,
 )
-from movix.core._project_codec import (
-    PROJECT_JSON_V05_SCHEMA,
-    project_from_dict,
-)
+from movix.core._project_codec import project_from_dict
 from movix.media import (
     MediaObservationOwner,
     RepresentativeThumbnailOwner,
@@ -2295,7 +2293,7 @@ class Workspace:
                     project=project,
                     semantic_snapshot=snapshot,
                     source_kind=DocumentSourceKind.CANONICAL,
-                    source_schema=PROJECT_JSON_V05_SCHEMA,
+                    source_schema=PROJECT_JSON_SCHEMA,
                     path=identity.publication_path,
                     saved_baseline=snapshot,
                 )
@@ -2378,7 +2376,7 @@ class Workspace:
             tab_id = self._identity_factory("tab")
             session_id = self._identity_factory("session")
             runtime_id = self._identity_factory("runtime")
-            if schema == PROJECT_JSON_V05_SCHEMA:
+            if schema == PROJECT_JSON_SCHEMA:
                 project = project_from_dict(
                     document,
                     source_context=_document_context_from_path(
@@ -2393,7 +2391,7 @@ class Workspace:
                         project=project,
                         semantic_snapshot=snapshot,
                         source_kind=DocumentSourceKind.CANONICAL,
-                        source_schema=schema,
+                        source_schema=PROJECT_JSON_SCHEMA,
                         path=identity.publication_path,
                         saved_baseline=snapshot,
                     )

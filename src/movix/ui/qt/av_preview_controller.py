@@ -95,7 +95,7 @@ class QtAVPreviewController(QObject):
         # recovers a result that finished before Qt signal wiring existed.
         if video_decoder is not None and coordinator.state.video_request is not None:
             initial_req = coordinator.state.video_request
-            video_decoder.request(initial_req, window_sample=initial_req.window_sample)
+            video_decoder.request(initial_req)
 
     @property
     def coordinator(self) -> AVPreviewCoordinator:

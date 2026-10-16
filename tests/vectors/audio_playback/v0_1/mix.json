@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.5",
+    "schema": "movix.project.v0.6",
     "id": "multi-audio-project",
     "name": "Movix Multi-audio Acceptance",
     "metadata": {},

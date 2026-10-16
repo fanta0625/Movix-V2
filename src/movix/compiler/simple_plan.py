@@ -6,6 +6,7 @@ from typing import NoReturn, TypeVar
 
 from movix.core import (
     AudioStream,
+    ClipCompositing,
     ConformPolicy,
     CoreError,
     ErrorCode,
@@ -486,6 +487,11 @@ def _insert_media_item(
         (element,),
         primary_element_id=element_id,
         metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
+        compositing=(
+            ClipCompositing()
+            if isinstance(element, VideoElement)
+            else None
+        ),
     )
     editor.insert_clip(track_id, clip)  # type: ignore[attr-defined]
 

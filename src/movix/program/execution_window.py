@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from movix.core import (
+    ClipBlendMode,
+    ClipTransform,
     ConformPolicy,
     ContainerStreamBinding,
     CoreError,
@@ -127,7 +129,7 @@ def _canonical_source_revisions(
 
 @dataclass(frozen=True, slots=True)
 class ProgramExecutionWindowVideo:
-    """One canonical video contribution clipped to the window range."""
+    """One ordered video layer clipped to the window range."""
 
     track_id: EntityId
     clip_id: EntityId
@@ -139,6 +141,9 @@ class ProgramExecutionWindowVideo:
     frame_rate: FrameRate | None
     declared_duration: Time | None
     display_transform: VideoDisplayTransform
+    transform: ClipTransform
+    opacity: Fraction
+    blend_mode: ClipBlendMode
     media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
     media_revision: int | None
@@ -179,6 +184,20 @@ class ProgramExecutionWindowVideo:
                 raise ValueError("declared_duration must be greater than zero")
         if not isinstance(self.display_transform, VideoDisplayTransform):
             raise TypeError("display_transform must be a VideoDisplayTransform")
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("transform must be a ClipTransform")
+        if (
+            not isinstance(self.opacity, Fraction)
+            or isinstance(self.opacity, bool)
+            or self.opacity < 0
+            or self.opacity > 1
+        ):
+            raise TypeError("opacity must be an exact Fraction within [0, 1]")
+        if (
+            not isinstance(self.blend_mode, ClipBlendMode)
+            or self.blend_mode is not ClipBlendMode.NORMAL
+        ):
+            raise TypeError("blend_mode must be the normal ClipBlendMode")
         if not isinstance(self.media_target, LocalSemanticMediaTarget):
             raise TypeError(
                 "media_target must be a LocalSemanticMediaTarget"
@@ -420,37 +439,50 @@ class ProgramExecutionWindow:
             raise ValueError(
                 "audio segments must partition the whole window range"
             )
-        previous_end: Time | None = None
+        previous_start: Time | None = None
         for value in self.video:
             if value.timeline_range.start < window_range.start:
-                raise ValueError("video contribution must be inside the window")
+                raise ValueError("video layer must be inside the window")
             if value.timeline_range.end > window_range.end:
-                raise ValueError("video contribution must be inside the window")
+                raise ValueError("video layer must be inside the window")
             if (
-                previous_end is not None
-                and value.timeline_range.start < previous_end
+                previous_start is not None
+                and value.timeline_range.start < previous_start
             ):
                 raise ValueError(
-                    "video contributions must be ordered and non-overlapping"
+                    "video layers must be ordered by timeline start"
                 )
-            previous_end = value.timeline_range.end
+            previous_start = value.timeline_range.start
 
-    def video_sample_at(self, at: Time) -> ProgramExecutionWindowVideoSample | None:
-        """Resolve the canonical video sample demand at one Program time."""
+    def video_samples_at(
+        self,
+        at: Time,
+    ) -> tuple[ProgramExecutionWindowVideoSample, ...]:
+        """Resolve every ordered layer sample demand at one Program time.
 
-        video = self._video_at(at)
-        if video is None:
-            return None
-        offset = at - video.timeline_range.start
-        source_time = video.source_range.start + offset
-        sample_time, source_frame = _resolve_video_sample(source_time, video)
-        return ProgramExecutionWindowVideoSample(
-            video=video,
-            program_time=at,
-            source_time=source_time,
-            sample_time=sample_time,
-            source_frame=source_frame,
-        )
+        The result is bottom-to-top: the last item is the top layer. An empty
+        tuple means no layer covers ``at`` (Program gap / uncovered canvas).
+        """
+
+        if self.range is None or not self.range.contains(at):
+            return ()
+        samples: list[ProgramExecutionWindowVideoSample] = []
+        for video in self.video:
+            if not video.timeline_range.contains(at):
+                continue
+            offset = at - video.timeline_range.start
+            source_time = video.source_range.start + offset
+            sample_time, source_frame = _resolve_video_sample(source_time, video)
+            samples.append(
+                ProgramExecutionWindowVideoSample(
+                    video=video,
+                    program_time=at,
+                    source_time=source_time,
+                    sample_time=sample_time,
+                    source_frame=source_frame,
+                )
+            )
+        return tuple(samples)
 
     def audio_segment_at(
         self,
@@ -472,14 +504,6 @@ class ProgramExecutionWindow:
             if segment.timeline_range.end > at and segment.contributions:
                 return True
         return self.has_audio_after_range
-
-    def _video_at(self, at: Time) -> ProgramExecutionWindowVideo | None:
-        if self.range is None or not self.range.contains(at):
-            return None
-        for video in self.video:
-            if video.timeline_range.contains(at):
-                return video
-        return None
 
 
 def _dependency(
@@ -505,6 +529,9 @@ def _video_contribution(
     timeline_range: TimeRange,
     source_range: TimeRange,
     conform: ConformPolicy,
+    transform: ClipTransform,
+    opacity: Fraction,
+    blend_mode: ClipBlendMode,
     dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
     revisions: Mapping[str, int],
 ) -> ProgramExecutionWindowVideo:
@@ -527,6 +554,9 @@ def _video_contribution(
         frame_rate=dependency.frame_rate,
         declared_duration=dependency.declared_duration,
         display_transform=display_transform,
+        transform=transform,
+        opacity=opacity,
+        blend_mode=blend_mode,
         media_target=dependency.semantic_media_target,
         binding=dependency.binding,
         media_revision=revisions.get(source.asset_id),
@@ -614,8 +644,7 @@ def compile_program_execution_window(
         end = min(segment.timeline_range.end, window_range.end)
         clipped = TimeRange(start, end - start)
         offset = start - segment.timeline_range.start
-        span = segment.video
-        if span is not None:
+        for span in segment.video_layers:
             video.append(
                 _video_contribution(
                     span.source,
@@ -628,6 +657,9 @@ def compile_program_execution_window(
                         clipped.duration,
                     ),
                     conform=span.conform,
+                    transform=span.transform,
+                    opacity=span.opacity,
+                    blend_mode=span.blend_mode,
                     dependencies=dependencies,
                     revisions=revisions,
                 )

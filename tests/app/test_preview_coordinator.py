@@ -120,4 +120,4 @@ def test_request_carries_program_canvas_and_admitted_source_pixel_aspect() -> No
     request = coordinator.state.request
     assert request is not None
     assert request.canvas == scenario.project.sequence.program_settings.canvas
-    assert request.source_pixel_aspect_ratio == Fraction(4, 3)
+    assert request.top_layer.source_pixel_aspect_ratio == Fraction(4, 3)

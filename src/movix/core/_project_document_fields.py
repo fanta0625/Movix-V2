@@ -1,4 +1,4 @@
-"""Shared pure field codecs for the sole Project JSON v0.5 format."""
+"""Shared pure field codecs for the sole Project JSON v0.6 format."""
 
 from __future__ import annotations
 
@@ -142,6 +142,39 @@ def _parse_marker(value: object, path: str) -> SequenceMarker:
 
 def _rate_document(value: FrameRate) -> dict[str, JSONValue]:
     return {"numerator": value.numerator, "denominator": value.denominator}
+
+
+def _signed_rational_document(value: Fraction) -> dict[str, JSONValue]:
+    """Encode an exact ``Fraction`` as the v0.6 signed-rational mapping."""
+
+    return {"numerator": value.numerator, "denominator": value.denominator}
+
+
+def _parse_signed_rational(value: object, path: str) -> Fraction:
+    """Decode a canonical signed ``{numerator, denominator}`` rational.
+
+    The denominator must be positive and the pair must already be the reduced
+    form (``gcd(|numerator|, denominator) == 1``), matching the canonical PAR
+    rule already used by :func:`_parse_program_settings`.
+    """
+
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, {"numerator", "denominator"})
+    numerator = _integer(
+        _required(data, "numerator", f"{path}.numerator"),
+        f"{path}.numerator",
+    )
+    denominator = _positive_int(
+        _required(data, "denominator", f"{path}.denominator"),
+        f"{path}.denominator",
+    )
+    if gcd(abs(numerator), denominator) != 1:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Rational must be in canonical reduced form",
+            path=path,
+        )
+    return Fraction(numerator, denominator)
 
 
 def _canvas_document(canvas: ProgramCanvas) -> dict[str, JSONValue]:

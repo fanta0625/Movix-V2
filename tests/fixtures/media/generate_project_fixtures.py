@@ -1,4 +1,4 @@
-"""Generate the current v0.5 media Project fixtures without encoding media."""
+"""Generate the current v0.6 media Project fixtures without encoding media."""
 
 from __future__ import annotations
 from tests.core.support import insert_av_clip, insert_media_clip

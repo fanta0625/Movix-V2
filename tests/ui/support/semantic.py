@@ -4040,6 +4040,151 @@ class PreviewDriver(QtSemanticDriver):
             raise AssertionError("Program monitor exposes no record range marks")
         return marks()
 
+    # --- Composition frame / settings editor (Contract §9) -----------------
+
+    def composition_projection(self) -> Any | None:
+        return self.root.clip_compositing_projection()
+
+    def composition_frame_points(self) -> tuple[tuple[float, float], ...]:
+        return self.root.composition_frame_points()
+
+    def composition_frame_visible(self) -> bool:
+        return bool(self.root.composition_frame_points())
+
+    def is_dragging_composition(self) -> bool:
+        return self.root.is_dragging_composition()
+
+    def monitor_zoom(self) -> float:
+        return self.root.monitor_zoom()
+
+    def _composition_label(self) -> Any:
+        return self.root.preview_canvas_label()
+
+    def _composition_center(self) -> tuple[float, float]:
+        points = self.composition_frame_points()
+        if not points:
+            raise AssertionError("composition frame is not visible")
+        return (
+            sum(point[0] for point in points) / len(points),
+            sum(point[1] for point in points) / len(points),
+        )
+
+    def press_composition_center(self) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        if not label.isVisible():
+            raise AssertionError("composition overlay is not visible")
+        center = self._composition_center()
+        point = QPoint(int(round(center[0])), int(round(center[1])))
+        QTest.mousePress(label, Qt.MouseButton.LeftButton, pos=point)
+        self.process_events()
+
+    def move_composition_by(self, dx: int, dy: int) -> None:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        center = self._composition_center()
+        point = QPoint(
+            int(round(center[0])) + int(dx),
+            int(round(center[1])) + int(dy),
+        )
+        QTest.mouseMove(label, point)
+        self.process_events()
+
+    def release_composition(self, dx: int = 0, dy: int = 0) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        center = self._composition_center()
+        point = QPoint(
+            int(round(center[0])) + int(dx),
+            int(round(center[1])) + int(dy),
+        )
+        QTest.mouseRelease(label, Qt.MouseButton.LeftButton, pos=point)
+        self.process_events()
+
+    def drag_composition_body(self, dx: int, dy: int) -> None:
+        self.press_composition_center()
+        self.move_composition_by(dx, dy)
+        self.release_composition(dx, dy)
+
+    def drag_composition_corner(self, index: int, factor: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        points = self.composition_frame_points()
+        if not points or index >= len(points):
+            raise AssertionError("composition frame has no corner handle")
+        center = self._composition_center()
+        corner = points[index]
+        target = (
+            center[0] + (corner[0] - center[0]) * factor,
+            center[1] + (corner[1] - center[1]) * factor,
+        )
+        start = QPoint(int(round(corner[0])), int(round(corner[1])))
+        end = QPoint(int(round(target[0])), int(round(target[1])))
+        QTest.mousePress(label, Qt.MouseButton.LeftButton, pos=start)
+        self.process_events()
+        QTest.mouseMove(label, end)
+        self.process_events()
+        QTest.mouseRelease(label, Qt.MouseButton.LeftButton, pos=end)
+        self.process_events()
+
+    def escape_composition_drag(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        label = self._composition_label()
+        QTest.keyClick(label, Qt.Key.Key_Escape)
+        self.process_events()
+
+    def set_compositing_field(self, object_name: str, text: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = self.root.findChild(QLineEdit, object_name)
+        if editor is None:
+            raise AssertionError(
+                f"composition editor has no field {object_name!r}"
+            )
+        if not editor.isEnabled():
+            raise AssertionError(f"composition field {object_name!r} is disabled")
+        editor.setFocus()
+        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(editor, text)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.process_events()
+
+    def compositing_field_text(self, object_name: str) -> str:
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = self.root.findChild(QLineEdit, object_name)
+        if editor is None:
+            raise AssertionError(
+                f"composition editor has no field {object_name!r}"
+            )
+        return editor.text()
+
+    def set_monitor_zoom(self, value: float) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QDoubleSpinBox
+
+        spin = self.root.findChild(QDoubleSpinBox, "movix-preview-monitor-zoom")
+        if spin is None:
+            raise AssertionError("composition editor has no monitor zoom control")
+        spin.setFocus()
+        QTest.keyClick(spin, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(spin, f"{value}")
+        QTest.keyClick(spin, Qt.Key.Key_Return)
+        self.process_events()
+
 
 class MediaPanelDriver(QtSemanticDriver):
     """Drive Media Panel card intents and inspect its frozen projections."""

@@ -22,6 +22,7 @@ from movix.app.magnetic import (
 from movix.app.timeline_editing import TimelineEditCoordinator
 from movix.core import (
     AudioStream,
+    ClipCompositing,
     ContainerStreamBinding,
     FrameRate,
     LocalSemanticMediaTarget,
@@ -143,6 +144,7 @@ def _clip(clip_id: str, start: Time, duration: Time) -> Clip:
             ),
         ),
         primary_element_id=f"{clip_id}-v",
+        compositing=ClipCompositing(),
     )
 
 

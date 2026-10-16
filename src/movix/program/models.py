@@ -9,6 +9,8 @@ from movix.core._project_snapshot import (
     ProjectSemanticSnapshot,
 )
 from movix.core import (
+    ClipBlendMode,
+    ClipTransform,
     ConformPolicy,
     ContainerStreamBinding,
     EntityId,
@@ -55,10 +57,6 @@ class ProgramContentKind(str, Enum):
     VIDEO_AUDIO = "video_audio"
 
 
-class ProgramFitMode(str, Enum):
-    FIT = "fit"
-
-
 class ProgramAlignment(str, Enum):
     CENTER = "center"
 
@@ -85,7 +83,8 @@ class ProgramCapabilityKind(str, Enum):
     VIDEO_DECODE_EXACT_STREAM = "video_decode_exact_stream"
     VIDEO_SAMPLE_CONFORM = "video_sample_conform"
     VIDEO_DISPLAY_TRANSFORM = "video_display_transform"
-    VIDEO_CANVAS_FIT = "video_canvas_fit"
+    VIDEO_CLIP_TRANSFORM = "video_clip_transform"
+    VIDEO_LAYER_COMPOSITE = "video_layer_composite"
     BLACK_CANVAS_BACKGROUND = "black_canvas_background"
     VIDEO_HARD_CUT = "video_hard_cut"
     AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
@@ -265,20 +264,22 @@ ProgramEvaluationQuery: TypeAlias = (
 
 @dataclass(frozen=True, slots=True)
 class ProgramCanvasIntent:
+    """Program-owned canvas geometry intent (Program §11).
+
+    Program expresses only the canvas geometry (its persistent raster and pixel
+    aspect) plus the fixed background/alignment intent. It no longer carries an
+    automatic source-fit mode: each layer's centering and placement is owned by
+    the Clip ``ClipTransform``. Pixel composition itself is a consumer concern,
+    not a Program one.
+    """
+
     canvas: ProgramCanvas
-    fit_mode: ProgramFitMode
     alignment: ProgramAlignment
     background: ProgramBackground
-    crop: bool
-    stretch: bool
 
     def __post_init__(self) -> None:
         if not isinstance(self.canvas, ProgramCanvas):
             raise TypeError("canvas must be a ProgramCanvas")
-        if not isinstance(self.fit_mode, ProgramFitMode):
-            raise TypeError("fit_mode must be a ProgramFitMode")
-        if self.fit_mode is not ProgramFitMode.FIT:
-            raise ValueError("fit_mode must be ProgramFitMode.FIT")
         if not isinstance(self.alignment, ProgramAlignment):
             raise TypeError("alignment must be a ProgramAlignment")
         if self.alignment is not ProgramAlignment.CENTER:
@@ -287,12 +288,6 @@ class ProgramCanvasIntent:
             raise TypeError("background must be a ProgramBackground")
         if self.background is not ProgramBackground.BLACK:
             raise ValueError("background must be ProgramBackground.BLACK")
-        if not isinstance(self.crop, bool):
-            raise TypeError("crop must be a bool")
-        if not isinstance(self.stretch, bool):
-            raise TypeError("stretch must be a bool")
-        if self.crop or self.stretch:
-            raise ValueError("v0.1 canvas intent forbids crop and stretch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,8 +340,29 @@ class ProgramSourceKey:
             raise TypeError("kind must be StreamKind.VIDEO or StreamKind.AUDIO")
 
 
+def _require_blend_mode(value: object, *, field_name: str) -> ClipBlendMode:
+    if not isinstance(value, ClipBlendMode) or value is not ClipBlendMode.NORMAL:
+        raise TypeError(f"{field_name} must be the normal ClipBlendMode")
+    return value
+
+
+def _require_opacity(value: object, *, field_name: str) -> Fraction:
+    if not isinstance(value, Fraction) or isinstance(value, bool):
+        raise TypeError(f"{field_name} must be an exact Fraction")
+    if value < 0 or value > 1:
+        raise ValueError(f"{field_name} must be within [0, 1]")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
-class ProgramVideoSpan:
+class ProgramVideoLayer:
+    """One ordered video layer at a Program segment (Contract §6.1).
+
+    Layers are ordered bottom-to-top by ``(track index, element index)``. Each
+    layer carries its Clip-local static compositing parameters exactly as Core
+    owns them; Program never reinterprets or bakes them into pixels.
+    """
+
     track_id: EntityId
     clip_id: EntityId
     element_id: EntityId
@@ -354,6 +370,9 @@ class ProgramVideoSpan:
     timeline_range: TimeRange
     source_range: TimeRange
     conform: ConformPolicy
+    transform: ClipTransform
+    opacity: Fraction
+    blend_mode: ClipBlendMode
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -377,6 +396,10 @@ class ProgramVideoSpan:
                 "video timeline_range and source_range durations must match"
             )
         _require_conform(self.conform, field_name="conform")
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("transform must be a ClipTransform")
+        _require_opacity(self.opacity, field_name="opacity")
+        _require_blend_mode(self.blend_mode, field_name="blend_mode")
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,7 +438,7 @@ class ProgramAudioSpan:
 class ProgramSegment:
     timeline_range: TimeRange
     content_kind: ProgramContentKind
-    video: ProgramVideoSpan | None
+    video_layers: tuple[ProgramVideoLayer, ...]
     audio_contributions: tuple[ProgramAudioSpan, ...]
 
     def __post_init__(self) -> None:
@@ -425,8 +448,15 @@ class ProgramSegment:
         )
         if not isinstance(self.content_kind, ProgramContentKind):
             raise TypeError("content_kind must be a ProgramContentKind")
-        if self.video is not None and not isinstance(self.video, ProgramVideoSpan):
-            raise TypeError("video must be a ProgramVideoSpan or None")
+        if not isinstance(self.video_layers, tuple):
+            raise TypeError("video_layers must be a tuple")
+        if any(
+            not isinstance(layer, ProgramVideoLayer)
+            for layer in self.video_layers
+        ):
+            raise TypeError(
+                "video_layers must contain ProgramVideoLayer values"
+            )
         if not isinstance(self.audio_contributions, tuple):
             raise TypeError("audio_contributions must be a tuple")
         if any(
@@ -437,8 +467,11 @@ class ProgramSegment:
                 "audio_contributions must contain ProgramAudioSpan values"
             )
 
-        if self.video is not None and self.video.timeline_range != timeline_range:
-            raise ValueError("video timeline_range must equal segment timeline_range")
+        for layer in self.video_layers:
+            if layer.timeline_range != timeline_range:
+                raise ValueError(
+                    "video layer timeline_range must equal segment timeline_range"
+                )
         for contribution in self.audio_contributions:
             if contribution.timeline_range != timeline_range:
                 raise ValueError(
@@ -448,16 +481,16 @@ class ProgramSegment:
 
         expected_kind = (
             ProgramContentKind.VIDEO_AUDIO
-            if self.video is not None and self.audio_contributions
+            if self.video_layers and self.audio_contributions
             else ProgramContentKind.VIDEO_ONLY
-            if self.video is not None
+            if self.video_layers
             else ProgramContentKind.AUDIO_ONLY
             if self.audio_contributions
             else ProgramContentKind.GAP
         )
         if self.content_kind is not expected_kind:
             raise ValueError(
-                "content_kind must match the optional video and audio "
+                "content_kind must match the optional video layers and audio "
                 "contributions"
             )
 
@@ -473,6 +506,9 @@ class ProgramInstantVideo:
     sample_time: Time
     source_frame: int | None
     conform: ConformPolicy
+    transform: ClipTransform
+    opacity: Fraction
+    blend_mode: ClipBlendMode
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -508,6 +544,10 @@ class ProgramInstantVideo:
             and self.source_frame is None
         ):
             raise ValueError("NEAREST_FRAME requires a resolved source_frame")
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("transform must be a ClipTransform")
+        _require_opacity(self.opacity, field_name="opacity")
+        _require_blend_mode(self.blend_mode, field_name="blend_mode")
 
 
 @dataclass(frozen=True, slots=True)
@@ -547,7 +587,7 @@ class ProgramInstantSemantics:
     at: Time
     state: ProgramTimeState
     content_kind: ProgramContentKind | None
-    video: ProgramInstantVideo | None
+    video_layers: tuple[ProgramInstantVideo, ...]
     audio_contributions: tuple[ProgramInstantAudio, ...]
 
     def __post_init__(self) -> None:
@@ -563,11 +603,15 @@ class ProgramInstantSemantics:
             raise TypeError(
                 "content_kind must be a ProgramContentKind or None"
             )
-        if self.video is not None and not isinstance(
-            self.video,
-            ProgramInstantVideo,
+        if not isinstance(self.video_layers, tuple):
+            raise TypeError("video_layers must be a tuple")
+        if any(
+            not isinstance(layer, ProgramInstantVideo)
+            for layer in self.video_layers
         ):
-            raise TypeError("video must be a ProgramInstantVideo or None")
+            raise TypeError(
+                "video_layers must contain ProgramInstantVideo values"
+            )
         if not isinstance(self.audio_contributions, tuple):
             raise TypeError("audio_contributions must be a tuple")
         if any(
@@ -615,7 +659,7 @@ class ProgramInstantSemantics:
         ):
             if (
                 self.content_kind is not None
-                or self.video is not None
+                or self.video_layers
                 or self.audio_contributions
             ):
                 raise ValueError(
@@ -626,32 +670,32 @@ class ProgramInstantSemantics:
         if self.state is ProgramTimeState.GAP:
             if self.content_kind is not ProgramContentKind.GAP:
                 raise ValueError("GAP state requires GAP content_kind")
-            if self.video is not None:
-                raise ValueError("GAP state must not contain video")
+            if self.video_layers:
+                raise ValueError("GAP state must not contain video layers")
             if self.audio_contributions:
                 raise ValueError("GAP state must not contain audio contributions")
             return
 
         expected_kind = (
             ProgramContentKind.VIDEO_AUDIO
-            if self.video is not None and self.audio_contributions
+            if self.video_layers and self.audio_contributions
             else ProgramContentKind.VIDEO_ONLY
-            if self.video is not None
+            if self.video_layers
             else ProgramContentKind.AUDIO_ONLY
             if self.audio_contributions
             else ProgramContentKind.GAP
         )
         if self.content_kind is not expected_kind:
             raise ValueError(
-                "content_kind must match the optional video and audio "
+                "content_kind must match the optional video layers and audio "
                 "contributions"
             )
         if self.content_kind is ProgramContentKind.GAP:
             raise ValueError("CONTENT state cannot represent an empty interval")
 
-        if self.video is not None:
-            expected_frame_time = _frame_time_at(at, self.header.edit_rate)
-            if self.video.frame_time != expected_frame_time:
+        expected_frame_time = _frame_time_at(at, self.header.edit_rate)
+        for layer in self.video_layers:
+            if layer.frame_time != expected_frame_time:
                 raise ValueError(
                     "instant video frame_time must be floor(at * edit_rate) / "
                     "edit_rate"
@@ -886,6 +930,7 @@ class ProgramCapabilityRequirement:
     source: ProgramSourceKey | None = None
     conform: ConformPolicy | None = None
     display_transform: VideoDisplayTransform | None = None
+    transform: ClipTransform | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, ProgramCapabilityKind):
@@ -905,38 +950,52 @@ class ProgramCapabilityRequirement:
             raise TypeError(
                 "display_transform must be a VideoDisplayTransform or None"
             )
+        if self.transform is not None and not isinstance(
+            self.transform,
+            ClipTransform,
+        ):
+            raise TypeError("transform must be a ClipTransform or None")
 
         if self.kind is ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM:
             self._require_video_source()
-            self._require_absent("conform", "display_transform")
+            self._require_absent("conform", "display_transform", "transform")
         elif self.kind is ProgramCapabilityKind.VIDEO_SAMPLE_CONFORM:
             self._require_video_source()
             if self.conform is None:
                 raise ValueError("video sample conform requires conform")
-            self._require_absent("display_transform")
+            self._require_absent("display_transform", "transform")
         elif self.kind is ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM:
             self._require_video_source()
             if self.display_transform is None:
                 raise ValueError("video display transform requires transform")
-            self._require_absent("conform")
-        elif self.kind is ProgramCapabilityKind.VIDEO_CANVAS_FIT:
+            self._require_absent("conform", "transform")
+        elif self.kind is ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM:
             self._require_video_source()
+            if self.transform is None:
+                raise ValueError("video clip transform requires transform")
             self._require_absent("conform", "display_transform")
         elif self.kind in (
             ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
             ProgramCapabilityKind.VIDEO_HARD_CUT,
             ProgramCapabilityKind.CANONICAL_SILENCE,
+            ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
         ):
             self._require_absent(
                 "source",
                 "conform",
                 "display_transform",
+                "transform",
             )
         elif self.kind is ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM:
             self._require_audio_source()
-            self._require_absent("conform", "display_transform")
+            self._require_absent("conform", "display_transform", "transform")
         elif self.kind is ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX:
-            self._require_absent("source", "conform", "display_transform")
+            self._require_absent(
+                "source",
+                "conform",
+                "display_transform",
+                "transform",
+            )
 
     def _require_video_source(self) -> None:
         if self.source is None or self.source.kind is not StreamKind.VIDEO:
@@ -1057,12 +1116,13 @@ _CAPABILITY_SORT_RANK = {
     ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM: 1,
     ProgramCapabilityKind.VIDEO_SAMPLE_CONFORM: 2,
     ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM: 3,
-    ProgramCapabilityKind.VIDEO_CANVAS_FIT: 4,
-    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 5,
-    ProgramCapabilityKind.VIDEO_HARD_CUT: 6,
-    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 7,
-    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 8,
-    ProgramCapabilityKind.CANONICAL_SILENCE: 9,
+    ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM: 4,
+    ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE: 5,
+    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 6,
+    ProgramCapabilityKind.VIDEO_HARD_CUT: 7,
+    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 8,
+    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 9,
+    ProgramCapabilityKind.CANONICAL_SILENCE: 10,
 }
 
 
@@ -1107,25 +1167,33 @@ def _canonical_source_dependencies(
 
 def _capability_sort_key(
     requirement: ProgramCapabilityRequirement,
-) -> tuple[int, str, str, str, str, int, int]:
+) -> tuple[object, ...]:
     source = requirement.source
-    transform = requirement.display_transform
-    rotation, mirror = (
-        (-1, -1)
-        if transform is None
-        else (
-            transform.rotation_degrees_cw,
-            int(transform.mirrored_horizontally),
+    display_transform = requirement.display_transform
+    transform = requirement.transform
+    if display_transform is None:
+        display_key = (Fraction(-1), Fraction(-1))
+    else:
+        display_key = (
+            Fraction(display_transform.rotation_degrees_cw),
+            Fraction(int(display_transform.mirrored_horizontally)),
         )
-    )
+    if transform is None:
+        transform_key = (Fraction(-1),) * 4
+    else:
+        transform_key = (
+            transform.position_x,
+            transform.position_y,
+            transform.scale,
+            transform.rotation_degrees_cw,
+        )
     return (
         _CAPABILITY_SORT_RANK[requirement.kind],
         "" if source is None else source.asset_id,
         "" if source is None else source.stream_id,
-        "",
+        display_key,
         "" if requirement.conform is None else requirement.conform.value,
-        rotation,
-        mirror,
+        transform_key,
     )
 
 
@@ -1145,7 +1213,7 @@ def _canonical_capability_requirements(
             unique.append(requirement)
 
     ordered = tuple(sorted(unique, key=_capability_sort_key))
-    keys: set[tuple[int, str, str, str, str, int, int]] = set()
+    keys: set[tuple[object, ...]] = set()
     for requirement in ordered:
         key = _capability_sort_key(requirement)
         if key in keys:

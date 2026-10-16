@@ -32,7 +32,13 @@ from movix.core import (
     VideoStream,
     assemble_clip,
 )
-from movix.core._clip import AudioElement, Clip, SubtitleElement, VideoElement
+from movix.core._clip import (
+    AudioElement,
+    Clip,
+    ClipCompositing,
+    SubtitleElement,
+    VideoElement,
+)
 from movix.core._project_codec import project_from_bytes, project_from_dict, project_to_bytes
 from movix.core._project_snapshot import create_project_semantic_snapshot
 from movix.core._media_target import LocalSemanticMediaTarget, MediaPathFlavor
@@ -81,6 +87,9 @@ def insert_media_clip(
         TimeRange(at, duration) if timeline_range is None else timeline_range,
         (element,),
         primary_element_id=resolved_element_id,
+        compositing=(
+            ClipCompositing() if isinstance(stream, VideoStream) else None
+        ),
     )
     return editor.insert_clip(track_id, clip)
 
@@ -438,6 +447,7 @@ def make_av_clip_scenario(
             ),
         ),
         primary_element_id="clip-video-left-video",
+        compositing=ClipCompositing(),
     )
     editor.insert_clip(video_track.id, clip)
     return AvClipScenario(

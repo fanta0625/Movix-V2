@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 
 try:
@@ -7,6 +8,7 @@ try:
         QCoreApplication,
         QEvent,
         QObject,
+        QPointF,
         QRect,
         QSize,
         QT_TRANSLATE_NOOP,
@@ -19,13 +21,16 @@ try:
         QPainter,
         QPalette,
         QPixmap,
+        QPolygonF,
         QResizeEvent,
     )
     from PySide6.QtWidgets import (
+        QDoubleSpinBox,
         QFrame,
         QGridLayout,
         QHBoxLayout,
         QLabel,
+        QLineEdit,
         QPushButton,
         QSlider,
         QSizePolicy,
@@ -41,7 +46,7 @@ except ModuleNotFoundError as error:
 
 from shiboken6 import isValid
 
-from movix.core import FrameRate, ProgramCanvas, Time
+from movix.core import ClipTransform, CoreError, FrameRate, ProgramCanvas, Time
 from movix.app import (
     AVPreviewState,
     AudioDeviceRunState,
@@ -49,6 +54,14 @@ from movix.app import (
     VisualStatus,
 )
 from movix.ui import PreviewRequest, PreviewState, PreviewStatus
+from movix.ui._compositing_editor import (
+    ClipCompositingEditorProjection,
+    canvas_display_extent,
+    composition_corners,
+    display_delta_to_fraction,
+    rectangle_scale_from_corner,
+    source_center_display,
+)
 
 from .real_media import QtAVPreviewFrame, QtPreviewFrame
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
@@ -106,14 +119,62 @@ _PREVIEW_TRANSPORT_HEIGHT = 30
 _PREVIEW_RECORD_BAR_HEIGHT = 3
 
 
+def _fraction_text(value: Fraction) -> str:
+    if value.denominator == 1:
+        return str(value.numerator)
+    return f"{value.numerator}/{value.denominator}"
+
+
+def _parse_fraction(text: str) -> Fraction | None:
+    candidate = text.strip()
+    if not candidate:
+        return None
+    try:
+        value = Fraction(candidate)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return value
+
+
+def _point_in_polygon(
+    x: float, y: float, points: tuple[tuple[float, float], ...]
+) -> bool:
+    """Ray-casting point-in-polygon test for the composition frame body."""
+
+    inside = False
+    count = len(points)
+    for index in range(count):
+        x0, y0 = points[index]
+        x1, y1 = points[(index + 1) % count]
+        if (y0 > y) != (y1 > y):
+            x_at = x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+            if x < x_at:
+                inside = not inside
+    return inside
+
+
 class _PreviewCanvasLabel(QLabel):
     """Aspect-ratio-constrained canvas box rendering a pure black (#000000) frame."""
+
+    composition_committed = Signal(object, object)
+    composition_drag_changed = Signal(bool)
+
+    _HANDLE_RADIUS = 7
 
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
         self._aspect_ratio: Fraction = Fraction(16, 9)
         self._current_pixmap: QPixmap | None = None
         self._is_gap: bool = False
+        self._compositing_projection: ClipCompositingEditorProjection | None = None
+        self._monitor_zoom: float = 1.0
+        self._draft_transform = None
+        self._drag_mode: str | None = None
+        self._drag_corner: int | None = None
+        self._drag_origin_transform = None
+        self._drag_pointer_display: tuple[float, float] | None = None
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def aspect_ratio(self) -> Fraction:
         return self._aspect_ratio
@@ -157,7 +218,17 @@ class _PreviewCanvasLabel(QLabel):
         fit_h = max(1, fit_h)
         x = rect.x() + (rect.width() - fit_w) // 2
         y = rect.y() + (rect.height() - fit_h) // 2
-        return QRect(x, y, fit_w, fit_h)
+        base = QRect(x, y, fit_w, fit_h)
+        if self._monitor_zoom != 1.0:
+            zoomed_w = max(1, round(fit_w * self._monitor_zoom))
+            zoomed_h = max(1, round(fit_h * self._monitor_zoom))
+            base = QRect(
+                round(base.center().x() - zoomed_w / 2.0),
+                round(base.center().y() - zoomed_h / 2.0),
+                zoomed_w,
+                zoomed_h,
+            )
+        return base
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
@@ -190,7 +261,226 @@ class _PreviewCanvasLabel(QLabel):
                     Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                     text,
                 )
+        self._paint_composition_frame(painter, canvas_box)
         painter.end()
+
+
+    def _paint_composition_frame(
+        self, painter: QPainter, canvas_box: QRect
+    ) -> None:
+        projection = self._active_composition_projection()
+        if projection is None or canvas_box.isEmpty():
+            return
+        scale, _ = self._display_scale(canvas_box)
+        if scale <= 0.0:
+            return
+        points = [
+            self._display_to_widget(x, y)
+            for x, y in composition_corners(projection)
+        ]
+        polygon = QPolygonF([QPointF(x, y) for x, y in points])
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = painter.pen()
+        pen.setColor(QColor(255, 196, 0))
+        pen.setWidthF(1.5)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPolygon(polygon)
+        painter.setBrush(QColor(255, 196, 0))
+        for x, y in points:
+            painter.drawEllipse(
+                QPointF(x, y), self._HANDLE_RADIUS, self._HANDLE_RADIUS
+            )
+        painter.restore()
+
+    def compositing_projection(self) -> ClipCompositingEditorProjection | None:
+        return self._compositing_projection
+
+    def set_compositing_projection(
+        self, projection: ClipCompositingEditorProjection | None
+    ) -> None:
+        if projection is not None and not isinstance(
+            projection, ClipCompositingEditorProjection
+        ):
+            raise TypeError(
+                "projection must be a ClipCompositingEditorProjection or None"
+            )
+        if self._drag_mode is not None:
+            # A projection/identity/revision refresh discards any in-flight draft
+            # without side effects (Contract §9 stale rule).
+            self._cancel_composition_drag()
+        self._compositing_projection = projection
+        self._draft_transform = None
+        self.update()
+
+    def clear_compositing_projection(self) -> None:
+        self.set_compositing_projection(None)
+
+    def set_monitor_zoom(self, zoom: float) -> None:
+        if not (0.05 <= float(zoom) <= 20.0):
+            raise ValueError("monitor zoom must be within [0.05, 20]")
+        if float(zoom) == self._monitor_zoom:
+            return
+        self._monitor_zoom = float(zoom)
+        self.update()
+
+    def monitor_zoom(self) -> float:
+        return self._monitor_zoom
+
+    def composition_frame_points(self) -> tuple[tuple[float, float], ...]:
+        projection = self._active_composition_projection()
+        if projection is None:
+            return ()
+        return tuple(
+            self._display_to_widget(x, y)
+            for x, y in composition_corners(projection)
+        )
+
+    def composition_handle_points(self) -> tuple[tuple[float, float], ...]:
+        return self.composition_frame_points()
+
+    def is_dragging_composition(self) -> bool:
+        return self._drag_mode is not None
+
+    def _active_composition_projection(
+        self,
+    ) -> ClipCompositingEditorProjection | None:
+        projection = self._compositing_projection
+        if projection is None:
+            return None
+        if self._draft_transform is not None:
+            return replace(projection, transform=self._draft_transform)
+        return projection
+
+    def _display_scale(self, canvas_box: QRect | None = None) -> tuple[float, QRect]:
+        box = self._compute_canvas_rect() if canvas_box is None else canvas_box
+        projection = self._compositing_projection
+        if projection is None or box.isEmpty():
+            return 0.0, box
+        display_w, _ = canvas_display_extent(projection.canvas)
+        if display_w <= 0:
+            return 0.0, box
+        return box.width() / float(display_w), box
+
+    def _display_to_widget(self, x: float, y: float) -> tuple[float, float]:
+        scale, box = self._display_scale()
+        return box.x() + x * scale, box.y() + y * scale
+
+    def _widget_to_display(self, x: float, y: float) -> tuple[float, float]:
+        scale, box = self._display_scale()
+        if scale <= 0.0:
+            return 0.0, 0.0
+        return (x - box.x()) / scale, (y - box.y()) / scale
+
+    def _hit_test(self, x: float, y: float) -> tuple[str, int | None] | None:
+        points = self.composition_frame_points()
+        if not points:
+            return None
+        for index, (px, py) in enumerate(points):
+            if (px - x) ** 2 + (py - y) ** 2 <= (self._HANDLE_RADIUS + 3) ** 2:
+                return "corner", index
+        if _point_in_polygon(x, y, points):
+            return "body", None
+        return None
+
+    def mousePressEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        projection = self._compositing_projection
+        if projection is None or event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        pos = event.position()
+        hit = self._hit_test(pos.x(), pos.y())
+        if hit is None:
+            super().mousePressEvent(event)
+            return
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        self._drag_mode, self._drag_corner = hit
+        self._drag_origin_transform = projection.transform
+        self._draft_transform = projection.transform
+        self._drag_pointer_display = self._widget_to_display(pos.x(), pos.y())
+        self.composition_drag_changed.emit(True)
+        self.update()
+
+    def mouseMoveEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        projection = self._compositing_projection
+        if self._drag_mode is None or projection is None:
+            super().mouseMoveEvent(event)
+            return
+        pos = event.position()
+        display_x, display_y = self._widget_to_display(pos.x(), pos.y())
+        origin = self._drag_origin_transform
+        assert origin is not None
+        if self._drag_mode == "body":
+            origin_pointer = self._drag_pointer_display
+            assert origin_pointer is not None
+            delta_x = display_x - origin_pointer[0]
+            delta_y = display_y - origin_pointer[1]
+            self._draft_transform = replace(
+                origin,
+                position_x=origin.position_x + display_delta_to_fraction(delta_x),
+                position_y=origin.position_y + display_delta_to_fraction(delta_y),
+            )
+        else:
+            assert self._drag_corner is not None
+            scale = rectangle_scale_from_corner(
+                projection,
+                corner_index=self._drag_corner,
+                display_x=display_x,
+                display_y=display_y,
+            )
+            if scale <= 0:
+                scale = origin.scale
+            self._draft_transform = replace(origin, scale=scale)
+        self.update()
+
+    def mouseReleaseEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        if self._drag_mode is None:
+            super().mouseReleaseEvent(event)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        projection = self._compositing_projection
+        draft = self._draft_transform
+        origin = self._drag_origin_transform
+        clip_id = None if projection is None else projection.clip_id
+        self._drag_mode = None
+        self._drag_corner = None
+        self._draft_transform = None
+        self._drag_origin_transform = None
+        self._drag_pointer_display = None
+        self.update()
+        self.composition_drag_changed.emit(False)
+        if (
+            projection is not None
+            and draft is not None
+            and origin is not None
+            and draft != origin
+            and clip_id is not None
+        ):
+            # Release is the single commit boundary; drag only ever moved the UI
+            # draft (Contract §9).
+            self.composition_committed.emit(clip_id, draft)
+
+    def keyPressEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
+        if (
+            self._drag_mode is not None
+            and event.key() == Qt.Key.Key_Escape
+        ):
+            self._cancel_composition_drag()
+            return
+        super().keyPressEvent(event)
+
+    def _cancel_composition_drag(self) -> None:
+        was_dragging = self._drag_mode is not None
+        self._drag_mode = None
+        self._drag_corner = None
+        self._draft_transform = None
+        self._drag_origin_transform = None
+        self._drag_pointer_display = None
+        self.update()
+        if was_dragging:
+            self.composition_drag_changed.emit(False)
 
 
 class _RecordRangeBar(QWidget):
@@ -285,6 +575,171 @@ class _RecordRangeBar(QWidget):
 
 
 
+class _ClipCompositingPanel(QWidget):
+    """Numeric Transform/Opacity editor bound to the current revision.
+
+    Every field is parsed to an exact :class:`~fractions.Fraction`; the panel
+    only emits intent, it never writes Project state. A parse or range failure
+    reverts the field to the current Project value and emits nothing.
+    """
+
+    transform_committed = Signal(object, object)
+    opacity_committed = Signal(object, object)
+    monitor_zoom_changed = Signal(float)
+
+    _FIELD_OBJECT_NAMES = {
+        "position_x": "movix-preview-transform-x",
+        "position_y": "movix-preview-transform-y",
+        "scale": "movix-preview-transform-scale",
+        "rotation_degrees_cw": "movix-preview-transform-rotation",
+    }
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-preview-compositing")
+        self.setMinimumWidth(0)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._projection: ClipCompositingEditorProjection | None = None
+        self._fields: dict[str, QLineEdit] = {}
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+        for column, (field_name, label) in enumerate(
+            (
+                ("position_x", "X"),
+                ("position_y", "Y"),
+                ("scale", "Scale"),
+                ("rotation_degrees_cw", "Rotation"),
+            )
+        ):
+            caption = QLabel(label, self)
+            caption.setMinimumWidth(0)
+            layout.addWidget(caption, 0, column * 2)
+            editor = QLineEdit(self)
+            editor.setObjectName(self._FIELD_OBJECT_NAMES[field_name])
+            editor.setAccessibleName(label)
+            editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+            editor.setMinimumWidth(0)
+            editor.setMaximumWidth(64)
+            editor.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            )
+            editor.editingFinished.connect(
+                lambda name=field_name: self._commit_transform_field(name)
+            )
+            layout.addWidget(editor, 0, column * 2 + 1)
+            self._fields[field_name] = editor
+        opacity_caption = QLabel("Opacity", self)
+        opacity_caption.setMinimumWidth(0)
+        layout.addWidget(opacity_caption, 0, 8)
+        self._opacity_field = QLineEdit(self)
+        self._opacity_field.setObjectName("movix-preview-opacity")
+        self._opacity_field.setAccessibleName("Opacity")
+        self._opacity_field.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self._opacity_field.setMinimumWidth(0)
+        self._opacity_field.setMaximumWidth(64)
+        self._opacity_field.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._opacity_field.editingFinished.connect(self._commit_opacity_field)
+        layout.addWidget(self._opacity_field, 0, 9)
+        zoom_caption = QLabel("Zoom", self)
+        zoom_caption.setMinimumWidth(0)
+        layout.addWidget(zoom_caption, 0, 10)
+        self._zoom_spin = QDoubleSpinBox(self)
+        self._zoom_spin.setObjectName("movix-preview-monitor-zoom")
+        self._zoom_spin.setAccessibleName("Monitor zoom")
+        self._zoom_spin.setRange(0.1, 10.0)
+        self._zoom_spin.setSingleStep(0.1)
+        self._zoom_spin.setDecimals(2)
+        self._zoom_spin.setValue(1.0)
+        self._zoom_spin.setMinimumWidth(0)
+        self._zoom_spin.setMaximumWidth(72)
+        self._zoom_spin.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._zoom_spin.valueChanged.connect(self.monitor_zoom_changed.emit)
+        layout.addWidget(self._zoom_spin, 0, 11)
+        self._set_fields_enabled(False)
+        self.setVisible(False)
+
+    def projection(self) -> ClipCompositingEditorProjection | None:
+        return self._projection
+
+    def set_projection(
+        self, projection: ClipCompositingEditorProjection | None
+    ) -> None:
+        if projection is not None and not isinstance(
+            projection, ClipCompositingEditorProjection
+        ):
+            raise TypeError(
+                "projection must be a ClipCompositingEditorProjection or None"
+            )
+        self._projection = projection
+        if projection is None:
+            self._set_fields_enabled(False)
+            for field in self._fields.values():
+                field.clear()
+            self._opacity_field.clear()
+            self.setVisible(False)
+            return
+        self.setVisible(True)
+        self._set_fields_enabled(True)
+        transform = projection.transform
+        self._fields["position_x"].setText(_fraction_text(transform.position_x))
+        self._fields["position_y"].setText(_fraction_text(transform.position_y))
+        self._fields["scale"].setText(_fraction_text(transform.scale))
+        self._fields["rotation_degrees_cw"].setText(
+            _fraction_text(transform.rotation_degrees_cw)
+        )
+        self._opacity_field.setText(_fraction_text(projection.opacity))
+
+    def _set_fields_enabled(self, enabled: bool) -> None:
+        for field in self._fields.values():
+            field.setEnabled(enabled)
+        self._opacity_field.setEnabled(enabled)
+
+    def _commit_transform_field(self, field_name: str) -> None:
+        projection = self._projection
+        if projection is None:
+            return
+        values: dict[str, Fraction] = {}
+        for name, field in self._fields.items():
+            parsed = _parse_fraction(field.text())
+            if parsed is None:
+                field.setText(_fraction_text(getattr(projection.transform, name)))
+                return
+            values[name] = parsed
+        try:
+            transform = ClipTransform(
+                position_x=values["position_x"],
+                position_y=values["position_y"],
+                scale=values["scale"],
+                rotation_degrees_cw=values["rotation_degrees_cw"],
+            )
+        except (TypeError, ValueError, CoreError):
+            self.set_projection(projection)
+            return
+        if transform == projection.transform:
+            return
+        self.transform_committed.emit(projection.clip_id, transform)
+
+    def _commit_opacity_field(self) -> None:
+        projection = self._projection
+        if projection is None:
+            return
+        parsed = _parse_fraction(self._opacity_field.text())
+        if parsed is None or parsed < 0 or parsed > 1:
+            self._opacity_field.setText(_fraction_text(projection.opacity))
+            return
+        if parsed == projection.opacity:
+            return
+        self.opacity_committed.emit(projection.clip_id, parsed)
+
+
 class ReferencePreviewPanel(QWidget):
     """Display platform-independent preview state and emit transport requests."""
 
@@ -300,6 +755,10 @@ class ReferencePreviewPanel(QWidget):
     record_in_requested = Signal()
     record_out_requested = Signal()
     clear_record_range_requested = Signal()
+    clip_transform_committed = Signal(object, object)
+    clip_opacity_committed = Signal(object, object)
+    monitor_zoom_changed = Signal(float)
+    composition_drag_state_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -549,6 +1008,24 @@ class ReferencePreviewPanel(QWidget):
         layout.addWidget(self._transport, 0)
         layout.addWidget(self._record_bar_row, 0)
         layout.addWidget(self._record_controls, 0)
+        self._compositing_panel = _ClipCompositingPanel(self)
+        layout.addWidget(self._compositing_panel, 0)
+
+        self._preview_label.composition_committed.connect(
+            self.clip_transform_committed.emit
+        )
+        self._preview_label.composition_drag_changed.connect(
+            self.composition_drag_state_changed.emit
+        )
+        self._compositing_panel.transform_committed.connect(
+            self.clip_transform_committed.emit
+        )
+        self._compositing_panel.opacity_committed.connect(
+            self.clip_opacity_committed.emit
+        )
+        self._compositing_panel.monitor_zoom_changed.connect(
+            self._on_monitor_zoom_changed
+        )
 
         self._prev_frame_button.clicked.connect(
             self.step_prev_requested.emit
@@ -584,6 +1061,48 @@ class ReferencePreviewPanel(QWidget):
     @property
     def av_state(self) -> AVPreviewState | None:
         return self._av_state
+
+    def set_clip_compositing_projection(
+        self, projection: ClipCompositingEditorProjection | None
+    ) -> None:
+        """Bind or clear the selected Clip's Transform/Opacity editor.
+
+        A None projection (no single video Clip selected) hides the overlay and
+        disables the numeric fields without touching Project state.
+        """
+
+        self._preview_label.set_compositing_projection(projection)
+        self._compositing_panel.set_projection(projection)
+
+    def clip_compositing_projection(
+        self,
+    ) -> ClipCompositingEditorProjection | None:
+        return self._preview_label.compositing_projection()
+
+    def composition_frame_points(self) -> tuple[tuple[float, float], ...]:
+        return self._preview_label.composition_frame_points()
+
+    def composition_handle_points(self) -> tuple[tuple[float, float], ...]:
+        return self._preview_label.composition_handle_points()
+
+    def is_dragging_composition(self) -> bool:
+        return self._preview_label.is_dragging_composition()
+
+    def preview_canvas_label(self) -> _PreviewCanvasLabel:
+        return self._preview_label
+
+    def compositing_panel(self) -> _ClipCompositingPanel:
+        return self._compositing_panel
+
+    def set_monitor_zoom(self, zoom: float) -> None:
+        self._compositing_panel._zoom_spin.setValue(float(zoom))
+
+    def monitor_zoom(self) -> float:
+        return self._preview_label.monitor_zoom()
+
+    def _on_monitor_zoom_changed(self, zoom: float) -> None:
+        self._preview_label.set_monitor_zoom(zoom)
+        self.monitor_zoom_changed.emit(zoom)
 
     @property
     def preview_text(self) -> str:
@@ -1385,32 +1904,57 @@ def _preview_text(state: PreviewState) -> str:
     return state.status.value.upper()
 
 
+def _same_layer_stack(left: PreviewRequest, right: PreviewRequest) -> bool:
+    """True when two demands carry the same ordered physical layer stack.
+
+    Only the exact sample time / frame number may differ; every Program
+    contribution identity, physical source identity, binding, revision,
+    display transform, pixel aspect and Clip-owned compositing parameter must
+    match exactly, in the same bottom-to-top order.
+    """
+
+    left_layers = left.layers
+    right_layers = right.layers
+    if len(left_layers) != len(right_layers):
+        return False
+    for a, b in zip(left_layers, right_layers):
+        if (
+            a.track_id != b.track_id
+            or a.clip_id != b.clip_id
+            or a.element_id != b.element_id
+            or a.asset_id != b.asset_id
+            or a.stream_id != b.stream_id
+            or a.media_target != b.media_target
+            or a.binding != b.binding
+            or a.source_revision != b.source_revision
+            or a.display_transform != b.display_transform
+            or a.transform != b.transform
+            or a.opacity != b.opacity
+            or a.blend_mode != b.blend_mode
+            or a.source_pixel_aspect_ratio != b.source_pixel_aspect_ratio
+        ):
+            return False
+    return True
+
+
 def _same_video_contribution(
     left: PreviewRequest,
     right: PreviewRequest,
 ) -> bool:
-    """True when two demands still address the same video contribution.
+    """True when two demands still address the same layered contribution.
 
     The coordinator keeps the displayed stable frame while the *next* demand of
-    the same contribution is in flight; the demand differs by timeline/source
-    sample only.  A different generation, Clip, asset, stream, media target,
-    binding, observation revision or display transform is a different (or
-    invalidated) contribution and must never reuse the old pixels.
+    the same layer stack is in flight; the demand differs by sample only.  A
+    different generation, ordered layer stack, timeline or canvas is a
+    different (or invalidated) contribution and must never reuse the old
+    pixels.
     """
 
     return (
         left.generation == right.generation
         and left.timeline_id == right.timeline_id
-        and left.track_id == right.track_id
-        and left.clip_id == right.clip_id
-        and left.asset_id == right.asset_id
-        and left.stream_id == right.stream_id
-        and left.media_target == right.media_target
-        and left.binding == right.binding
-        and left.source_revision == right.source_revision
-        and left.display_transform == right.display_transform
         and left.canvas == right.canvas
-        and left.source_pixel_aspect_ratio == right.source_pixel_aspect_ratio
+        and _same_layer_stack(left, right)
     )
 
 
@@ -1419,16 +1963,8 @@ def _same_video_source(left: PreviewRequest, right: PreviewRequest) -> bool:
 
     return (
         left.timeline_id == right.timeline_id
-        and left.track_id == right.track_id
-        and left.clip_id == right.clip_id
-        and left.asset_id == right.asset_id
-        and left.stream_id == right.stream_id
-        and left.media_target == right.media_target
-        and left.binding == right.binding
-        and left.source_revision == right.source_revision
-        and left.display_transform == right.display_transform
         and left.canvas == right.canvas
-        and left.source_pixel_aspect_ratio == right.source_pixel_aspect_ratio
+        and _same_layer_stack(left, right)
     )
 
 
@@ -1495,20 +2031,21 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
         lines.append("failure=" + error_text.split("\n", 1)[0])
     request = state.video_request
     if request is not None:
+        layer = request.top_layer
         lines.extend(
             (
-                f"clip={request.clip_id}",
-                f"asset={request.asset_id}",
-                f"stream={request.stream_id}",
-                f"source_time={_format_time(request.source_time)}",
-                f"sample_time={_format_time(request.sample_time)}",
+                f"clip={layer.clip_id}",
+                f"asset={layer.asset_id}",
+                f"stream={layer.stream_id}",
+                f"source_time={_format_time(layer.source_time)}",
+                f"sample_time={_format_time(layer.sample_time)}",
                 "source_frame="
                 + (
                     "unknown"
-                    if request.source_frame is None
-                    else str(request.source_frame)
+                    if layer.source_frame is None
+                    else str(layer.source_frame)
                 ),
-                f"target={request.media_target.normalized_absolute_path}",
+                f"target={layer.media_target.normalized_absolute_path}",
             )
         )
     return "  |  ".join(lines)
@@ -1523,20 +2060,21 @@ def _diagnostics_text(state: PreviewState) -> str:
     ]
     request = state.request
     if request is not None:
+        layer = request.top_layer
         lines.extend(
             (
-                f"clip={request.clip_id}",
-                f"asset={request.asset_id}",
-                f"stream={request.stream_id}",
-                f"source_time={_format_time(request.source_time)}",
-                f"sample_time={_format_time(request.sample_time)}",
+                f"clip={layer.clip_id}",
+                f"asset={layer.asset_id}",
+                f"stream={layer.stream_id}",
+                f"source_time={_format_time(layer.source_time)}",
+                f"sample_time={_format_time(layer.sample_time)}",
                 "source_frame="
                 + (
                     "unknown"
-                    if request.source_frame is None
-                    else str(request.source_frame)
+                    if layer.source_frame is None
+                    else str(layer.source_frame)
                 ),
-                f"target={request.media_target.normalized_absolute_path}",
+                f"target={layer.media_target.normalized_absolute_path}",
             )
         )
     return "  |  ".join(lines)

@@ -104,9 +104,9 @@ def test_full_window_matches_canonical_video_and_audio_contributions() -> None:
         for dependency in program.source_dependencies
     }
     canonical_video = [
-        segment.video
+        layer
         for segment in program.semantics.segments
-        if segment.video is not None
+        for layer in segment.video_layers
     ]
     assert len(window.video) == len(canonical_video)
     for compiled, span in zip(window.video, canonical_video):
@@ -117,6 +117,9 @@ def test_full_window_matches_canonical_video_and_audio_contributions() -> None:
         assert compiled.timeline_range == span.timeline_range
         assert compiled.source_range == span.source_range
         assert compiled.conform is span.conform
+        assert compiled.transform == span.transform
+        assert compiled.opacity == span.opacity
+        assert compiled.blend_mode == span.blend_mode
         assert compiled.binding == dependencies[span.source].binding
         assert compiled.media_target == dependencies[span.source].semantic_media_target
         assert compiled.media_revision == 3
@@ -196,8 +199,7 @@ def test_window_video_sample_resolution_uses_exact_conform_rules() -> None:
         source_revisions=_revisions(program),
     )
 
-    aligned = window.video_sample_at(Time(3, 25))
-    assert aligned is not None
+    aligned = window.video_samples_at(Time(3, 25))[0]
     assert aligned.program_time == Time(3, 25)
     assert aligned.source_time == Time(3, 25)
     assert aligned.sample_time == Time(3, 25)
@@ -208,7 +210,7 @@ def test_window_video_sample_resolution_uses_exact_conform_rules() -> None:
     from movix.core import CoreError
 
     with pytest.raises(CoreError):
-        window.video_sample_at(Time(1, 2))
+        window.video_samples_at(Time(1, 2))
 
 
 def test_nearest_frame_conform_resolves_the_expected_sample() -> None:
@@ -232,13 +234,11 @@ def test_nearest_frame_conform_resolves_the_expected_sample() -> None:
     )
 
     # Exact half-frame ties round down; a remainder above half rounds up.
-    tie = window.video_sample_at(Time(1, 2))
-    assert tie is not None
+    tie = window.video_samples_at(Time(1, 2))[0]
     assert tie.source_frame == 12
     assert tie.sample_time == Time(12, 25)
 
-    up = window.video_sample_at(Time(51, 100))
-    assert up is not None
+    up = window.video_samples_at(Time(51, 100))[0]
     assert up.source_frame == 13
     assert up.sample_time == Time(13, 25)
 
@@ -312,7 +312,7 @@ def test_audio_only_gap_and_silence_segments_partition_the_window() -> None:
     assert window.audio_segment_at(Time(3, 2)) is not None
     assert len(window.audio_segment_at(Time(3, 2)).contributions) == 1
     # Outside the compiled range there is no demand.
-    assert window.video_sample_at(Time.seconds(3)) is None
+    assert window.video_samples_at(Time.seconds(3)) == ()
 
 
 def test_empty_program_compiles_to_a_window_without_a_range() -> None:
@@ -428,8 +428,7 @@ def test_window_video_sample_preserves_pure_contribution_values() -> None:
         program,
         source_revisions={"v": 10},
     )
-    sample = window.video_sample_at(Time(1, 25))
-    assert sample is not None
+    sample = window.video_samples_at(Time(1, 25))[0]
     assert sample.program_time == Time(1, 25)
     assert sample.source_time == Time(1, 25)
     assert sample.sample_time == Time(1, 25)

@@ -10,6 +10,7 @@ from movix.core import CoreError, ErrorCode, Time, TimeRange
 from movix.core._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     SubtitleElement,
     VideoElement,
 )
@@ -56,6 +57,7 @@ def _clip(*, metadata: dict | None = None) -> Clip:
         ),
         primary_element_id="element-v",
         metadata=metadata,
+        compositing=ClipCompositing(),
     )
 
 

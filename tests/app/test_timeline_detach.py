@@ -31,6 +31,7 @@ from movix.app import (
 )
 from movix.core import (
     AudioStream,
+    ClipCompositing,
     ContainerStreamBinding,
     FrameRate,
     LocalSemanticMediaTarget,
@@ -134,6 +135,9 @@ def _project(
             timeline_range=_ONE_SECOND,
             elements=clip_elements,
             primary_element_id=primary_id,
+            compositing=(
+                ClipCompositing() if "video" in elements else None
+            ),
         ),
     )
     if locked:

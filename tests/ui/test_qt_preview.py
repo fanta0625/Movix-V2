@@ -32,6 +32,15 @@ from movix.ui import PreviewError, PreviewErrorKind, PreviewStatus
 from tests.core.support import make_composite_scenario
 
 
+def _replace_top_layer(request, **changes):
+    """Return a frame request with its top layer's sample/identity replaced."""
+
+    return replace(
+        request,
+        layers=(replace(request.top_layer, **changes),),
+    )
+
+
 PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 pytestmark = pytest.mark.skipif(
     not PYSIDE6_AVAILABLE,
@@ -94,7 +103,7 @@ def test_fake_adapter_request_success_and_error_chain() -> None:
     adapter.frame_ready.connect(frames.append)
     adapter.error_ready.connect(errors.append)
 
-    adapter.request(first.request, window_sample=first.request.window_sample)
+    adapter.request(first.request)
     adapter.succeed(first.request)
     frame_state = coordinator.accept_frame(frames[-1])
 
@@ -105,7 +114,7 @@ def test_fake_adapter_request_success_and_error_chain() -> None:
 
     second = coordinator.seek(Time.frames(1, coordinator.edit_rate))
     assert second.request is not None
-    adapter.request(second.request, window_sample=second.request.window_sample)
+    adapter.request(second.request)
     adapter.fail(request=second.request, code="offline", message="offline fixture")
     error_state = coordinator.accept_error(errors[-1])
 
@@ -574,8 +583,8 @@ def test_reference_panel_reuses_av_frame_pixmaps_across_state_updates(
         request=request,
         frame=accepted_frame,
         image=image,
-        source_presentation_time=request.source_time,
-        source_frame=request.source_frame,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
         media_path=Path("cached-frame.mp4"),
     )
     assert panel.set_av_preview_frame(qt_frame) is True
@@ -653,10 +662,12 @@ def test_reference_panel_reuses_av_frame_pixmaps_across_state_updates(
     assert len(scaled_projections) == 3
 
     next_position = Time.frames(10, coordinator.edit_rate)
-    next_request = replace(
-        request,
-        generation=request.generation + 1,
-        timeline_time=next_position,
+    next_request = _replace_top_layer(
+        replace(
+            request,
+            generation=request.generation + 1,
+            timeline_time=next_position,
+        ),
         source_time=next_position,
         sample_time=next_position,
     )
@@ -743,11 +754,10 @@ def _make_stable_av_frame_state():
     )
     frame_duration = coordinator.edit_rate.frame_duration
     next_time = request.timeline_time + frame_duration
-    next_request = replace(
-        request,
-        timeline_time=next_time,
-        source_time=request.source_time + frame_duration,
-        sample_time=request.sample_time + frame_duration,
+    next_request = _replace_top_layer(
+        replace(request, timeline_time=next_time),
+        source_time=request.top_layer.source_time + frame_duration,
+        sample_time=request.top_layer.sample_time + frame_duration,
         source_frame=None,
     )
     retained_state = replace(
@@ -794,8 +804,8 @@ def test_reference_panel_keeps_stable_frame_across_same_contribution_demand() ->
         request=request,
         frame=displayed,
         image=red,
-        source_presentation_time=request.source_time,
-        source_frame=request.source_frame,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
         media_path=Path("stable-frame.mp4"),
     )
     assert panel.set_av_preview_frame(stable_qt_frame) is True
@@ -829,7 +839,7 @@ def test_reference_panel_keeps_stable_frame_across_same_contribution_demand() ->
         request=next_request,
         frame=next_frame,
         image=blue,
-        source_presentation_time=next_request.source_time,
+        source_presentation_time=next_request.top_layer.source_time,
     )
     panel.set_av_preview_state(replace(retained_state, frame=next_frame))
     assert panel.set_av_preview_frame(next_qt_frame) is True
@@ -865,8 +875,8 @@ def test_reference_panel_keeps_pixels_during_active_scrub_loading() -> None:
         request=request,
         frame=displayed,
         image=image,
-        source_presentation_time=request.source_time,
-        source_frame=request.source_frame,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
         media_path=Path("scrub-frame.mp4"),
     )
     assert panel.set_av_preview_frame(frame) is True
@@ -914,8 +924,8 @@ def test_reference_panel_clears_stable_frame_on_invalidation() -> None:
         request=request,
         frame=displayed,
         image=red,
-        source_presentation_time=request.source_time,
-        source_frame=request.source_frame,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
         media_path=Path("stable-frame.mp4"),
     )
 
@@ -929,19 +939,19 @@ def test_reference_panel_clears_stable_frame_on_invalidation() -> None:
         # Different Clip on the same track.
         replace(
             retained_state,
-            video_request=replace(next_request, clip_id="clip-other"),
+            video_request=_replace_top_layer(next_request, clip_id="clip-other"),
         ),
         # Different physical source but same Clip identity.
         replace(
             retained_state,
-            video_request=replace(next_request, asset_id="asset-other"),
+            video_request=_replace_top_layer(next_request, asset_id="asset-other"),
         ),
         # Same path but a different media observation revision.
         replace(
             retained_state,
-            video_request=replace(
+            video_request=_replace_top_layer(
                 next_request,
-                source_revision=next_request.source_revision + 1,
+                source_revision=next_request.top_layer.source_revision + 1,
             ),
         ),
         # A new generation with a new accepted frame (seek/refresh/edit).
@@ -1067,8 +1077,8 @@ def test_reference_panel_clears_stable_frame_after_sustained_video_only_stall() 
         request=request,
         frame=displayed,
         image=red,
-        source_presentation_time=request.source_time,
-        source_frame=request.source_frame,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
         media_path=Path("video-only-stall.mp4"),
     )
     assert panel.set_av_preview_frame(qt_frame) is True
@@ -1126,8 +1136,8 @@ def test_reference_panel_reuses_legacy_frame_pixmap_on_state_update() -> None:
         generation=request.generation,
         clip_id=request.clip_id,
         image=image,
-        presentation_time=request.sample_time,
-        source_frame=request.source_frame,
+        presentation_time=request.top_layer.sample_time,
+        source_frame=request.top_layer.source_frame,
         media_path=Path("legacy-cached-frame.mp4"),
     )
     frame_state = coordinator.accept_frame(qt_frame.to_preview_frame())
@@ -1207,8 +1217,8 @@ def test_reference_panel_non_frame_state_clears_cache_and_rejects_stale_frame(
         request=request,
         frame=accepted_frame,
         image=image,
-        source_presentation_time=request.source_time,
-        source_frame=request.source_frame,
+        source_presentation_time=request.top_layer.source_time,
+        source_frame=request.top_layer.source_frame,
         media_path=Path("stale-frame.mp4"),
     )
     error = None
@@ -1480,7 +1490,7 @@ def test_rebuild_and_close_clear_qt_fake_adapter_transient_requests() -> None:
     from movix.ui.qt import FakeMediaAdapter
 
     adapter = FakeMediaAdapter(auto_complete=False)
-    adapter.request(initial.request, window_sample=initial.request.window_sample)
+    adapter.request(initial.request)
     refreshed = coordinator.refresh()
     adapter.clear()
 

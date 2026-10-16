@@ -45,6 +45,7 @@ from movix.core import (  # noqa: E402
 from movix.core._clip import (  # noqa: E402
     AudioElement,
     Clip,
+    ClipCompositing,
     VideoElement,
 )
 from movix.core import Project  # noqa: E402
@@ -130,6 +131,7 @@ def _project() -> Project:
                 ),
             ),
             primary_element_id="el-video",
+            compositing=ClipCompositing(),
         ),
     )
     return project
@@ -207,10 +209,13 @@ def test_composite_loop_open_card_select_move_detach_undo_save(
         assert timeline.selected_clip_ids() == ("clip-av",)
 
         # Body drag commits one exact Move through the shared history owner.
+        # The main Media Track is magnetic and packed, so a rightward drag onto
+        # the Clip's own end boundary is the documented identity move; a
+        # leftward drag into the leading boundary commits a real reorder.
         before = session.observe()
         timeline.press_clip_body("clip-av")
         assert timeline.pointer_mode() == "move"
-        timeline.move_drag_pointer(dx=40)
+        timeline.move_drag_pointer(dx=-40)
         timeline.release_drag_pointer()
         workspace.wait_for(
             lambda: session.observe().project.timeline.get_clip(

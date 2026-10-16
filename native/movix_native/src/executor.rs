@@ -35,6 +35,9 @@ use pyo3::prelude::*;
 
 use crate::rational::Rational;
 use crate::session::{DecodeError, VideoSourceSession};
+use crate::compositor::{
+    canvas_raster_size, compose_canvas_layers as compose_layers_impl, CompositorLayer,
+};
 
 /// Maximum number of simultaneously retained physical source sessions.
 ///
@@ -76,8 +79,6 @@ pub struct WindowVideoContribution {
     pub clip_id: String,
     pub asset_id: String,
     pub stream_id: String,
-    pub timeline_start: Rational,
-    pub timeline_duration: Rational,
     pub media_path: String,
     pub container_stream_index: i64,
     pub format_stream_id: Option<i64>,
@@ -85,6 +86,16 @@ pub struct WindowVideoContribution {
     pub media_revision: i64,
     pub mirrored_horizontally: bool,
     pub rotation_degrees_cw: i64,
+    /// Clip-owned static position on the horizontal canvas axis (exact).
+    pub position_x: Rational,
+    /// Clip-owned static position on the vertical canvas axis (exact).
+    pub position_y: Rational,
+    /// Clip-owned uniform scale (`1` keeps the original display size).
+    pub scale: Rational,
+    /// Clip-owned static rotation about the display rectangle centre.
+    pub clip_rotation_degrees_cw: Rational,
+    /// Clip-owned Normal source-over opacity within `[0, 1]`.
+    pub opacity: Rational,
     /// Core Program canvas raster width in pixels (`ProgramCanvas.width_pixels`).
     pub canvas_width_pixels: i64,
     /// Core Program canvas raster height in pixels (`ProgramCanvas.height_pixels`).
@@ -103,16 +114,6 @@ impl WindowVideoContribution {
             source_revision: self.media_revision,
         }
     }
-
-    pub fn contains_program_time(&self, time: Rational) -> bool {
-        let end = Rational::from_i128(
-            self.timeline_start.num as i128 * self.timeline_duration.den as i128
-                + self.timeline_duration.num as i128 * self.timeline_start.den as i128,
-            self.timeline_start.den as i128 * self.timeline_duration.den as i128,
-        );
-        time.cmp_to(&self.timeline_start) != std::cmp::Ordering::Less
-            && time.cmp_to(&end) == std::cmp::Ordering::Less
-    }
 }
 
 /// Physical source identity used for session reuse.
@@ -125,68 +126,97 @@ pub struct SourceIdentity {
     pub source_revision: i64,
 }
 
-/// One exact sample demand derived from the Program execution window.
+/// One exact sample demand derived from one ordered Program video layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoDemand {
+pub struct VideoLayerDemand {
     pub contribution: Arc<WindowVideoContribution>,
-    pub generation: i64,
-    pub timeline_id: String,
-    pub program_time: Rational,
     pub source_time: Rational,
     pub sample_time: Rational,
     pub source_frame: Option<i64>,
     /// Admitted source pixel aspect ratio for the bound stream.
     ///
     /// This is a media observation resource fact, not Program semantics.  It is
-    /// part of the demand identity so a changed pixel aspect can never promote
+    /// part of the layer identity so a changed pixel aspect can never promote
     /// a cached frame composed under the previous geometry.
     pub source_pixel_aspect: Rational,
 }
 
+impl VideoLayerDemand {
+    #[inline]
+    pub fn source_identity(&self) -> SourceIdentity {
+        self.contribution.source_identity()
+    }
+}
+
+/// One authoritative frame demand: the complete ordered layer stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoDemand {
+    pub layers: Vec<VideoLayerDemand>,
+    pub generation: i64,
+    pub timeline_id: String,
+    pub program_time: Rational,
+}
+
 impl VideoDemand {
+    /// The topmost layer (bottom-to-top order, so the last layer is on top).
+    #[inline]
+    pub fn top_layer(&self) -> &VideoLayerDemand {
+        self.layers
+            .last()
+            .expect("a video demand always carries at least one layer")
+    }
+
+    #[inline]
+    pub fn top_contribution(&self) -> &Arc<WindowVideoContribution> {
+        &self.top_layer().contribution
+    }
+
     #[inline]
     pub fn clip_id(&self) -> &str {
-        &self.contribution.clip_id
+        &self.top_contribution().clip_id
     }
 
     #[inline]
     pub fn asset_id(&self) -> &str {
-        &self.contribution.asset_id
+        &self.top_contribution().asset_id
     }
 
     #[inline]
     pub fn stream_id(&self) -> &str {
-        &self.contribution.stream_id
+        &self.top_contribution().stream_id
     }
 
     #[inline]
     pub fn media_path(&self) -> &str {
-        &self.contribution.media_path
+        &self.top_contribution().media_path
     }
 
     #[inline]
     pub fn container_stream_index(&self) -> i64 {
-        self.contribution.container_stream_index
+        self.top_contribution().container_stream_index
     }
 
     #[inline]
     pub fn format_stream_id(&self) -> Option<i64> {
-        self.contribution.format_stream_id
+        self.top_contribution().format_stream_id
     }
 
     #[inline]
     pub fn binding_kind(&self) -> &str {
-        &self.contribution.binding_kind
+        &self.top_contribution().binding_kind
     }
 
     #[inline]
     pub fn source_revision(&self) -> i64 {
-        self.contribution.media_revision
+        self.top_contribution().media_revision
     }
 
-    #[inline]
-    pub fn source_identity(&self) -> SourceIdentity {
-        self.contribution.source_identity()
+    /// All physical source identities referenced by this frame's layers.
+    pub fn source_identities(&self) -> Vec<SourceIdentity> {
+        self.layers
+            .iter()
+            .map(|layer| layer.source_identity())
+            .collect()
     }
 }
 
@@ -213,7 +243,7 @@ impl FrameData {
 /// `width * 3` bytes) and 90/270 degree rotation swaps the frame dimensions.
 /// This is the single CPU presentation path for the first production
 /// milestone; the RGB24 shape is not a long-term cross-language contract.
-fn finalize_frame(
+pub(crate) fn finalize_frame(
     frame: FrameData,
     mirrored_horizontally: bool,
     rotation_degrees_cw: i64,
@@ -926,7 +956,7 @@ struct State {
     /// Last issued prewarm target; survives steady authoritative submits and
     /// the worker taking the task.
     prewarm_demand: Option<VideoDemand>,
-    pinned_source: Option<SourceIdentity>,
+    pinned_sources: Vec<SourceIdentity>,
     /// Authoritative frames promoted from a cross-source cut prewarm slot.
     promoted_prewarms: u64,
     closed: bool,
@@ -946,7 +976,7 @@ impl State {
             prewarm_token: 0,
             lookahead_demand: None,
             prewarm_demand: None,
-            pinned_source: None,
+            pinned_sources: Vec::new(),
             promoted_prewarms: 0,
             closed: false,
         }
@@ -957,7 +987,7 @@ impl State {
             return;
         }
         self.latest_serial = serial;
-        self.pinned_source = Some(demand.source_identity());
+        self.pinned_sources = demand.source_identities();
         // A new authoritative request invalidates any *queued* same-source
         // lookahead; completed speculative slots survive as promotion
         // candidates.  The cut prewarm is intentionally left queued: it is a
@@ -1145,10 +1175,10 @@ impl State {
     fn speculative_source_identities(&self) -> Vec<SourceIdentity> {
         let mut identities = Vec::new();
         if let Some(demand) = &self.lookahead_demand {
-            identities.push(demand.source_identity());
+            identities.extend(demand.source_identities());
         }
         if let Some(demand) = &self.prewarm_demand {
-            identities.push(demand.source_identity());
+            identities.extend(demand.source_identities());
         }
         identities
     }
@@ -1424,12 +1454,12 @@ fn prune_sessions(
     shared: &Shared,
     sessions: &mut HashMap<SourceIdentity, VideoSourceSession>,
     order: &mut VecDeque<SourceIdentity>,
-    keep: &SourceIdentity,
+    keep: &[SourceIdentity],
 ) {
     let protected = shared.state.lock().unwrap().speculative_source_identities();
     let victims: Vec<SourceIdentity> = sessions
         .keys()
-        .filter(|identity| *identity != keep && !protected.contains(*identity))
+        .filter(|identity| !keep.contains(*identity) && !protected.contains(*identity))
         .cloned()
         .collect();
     for victim in victims {
@@ -1477,12 +1507,8 @@ fn worker_loop(shared: Arc<Shared>) {
                             cancelled: false,
                         },
                     );
-                    prune_sessions(
-                        &shared,
-                        &mut sessions,
-                        &mut order,
-                        &task.demand.source_identity(),
-                    );
+                    let keep = task.demand.source_identities();
+                    prune_sessions(&shared, &mut sessions, &mut order, &keep);
                     continue;
                 }
                 task
@@ -1579,28 +1605,30 @@ fn worker_loop(shared: Arc<Shared>) {
 fn eviction_victim(
     order: &VecDeque<SourceIdentity>,
     keep: &SourceIdentity,
-    pinned: Option<&SourceIdentity>,
+    pinned: &[SourceIdentity],
 ) -> Option<usize> {
     order
         .iter()
-        .position(|key| key != keep && Some(key) != pinned)
-        .or(if order.is_empty() { None } else { Some(0) })
+        .position(|key| key != keep && !pinned.contains(key))
 }
 
-fn decode_task(
+/// Open (or refresh LRU order of) the physical source session for one layer.
+///
+/// The pinned set is every physical source of the current authoritative frame,
+/// so decoding a multi-layer frame never evicts another of its own layers.  The
+/// retained session count is bounded by `max(MAX_SESSIONS, layer count)` and
+/// never grows with playback length or speculative work.
+fn ensure_session(
     shared: &Shared,
     sessions: &mut HashMap<SourceIdentity, VideoSourceSession>,
     order: &mut VecDeque<SourceIdentity>,
-    task: &Task,
-) -> Result<FrameData, DecodeError> {
-    if task.demand.binding_kind().is_empty() {
-        return Err(DecodeError::BindingMissing);
-    }
-    let identity = task.demand.source_identity();
-    if !sessions.contains_key(&identity) {
-        let pinned = shared.state.lock().unwrap().pinned_source.clone();
+    contribution: &WindowVideoContribution,
+    identity: &SourceIdentity,
+) -> Result<(), DecodeError> {
+    if !sessions.contains_key(identity) {
+        let pinned = shared.state.lock().unwrap().pinned_sources.clone();
         while sessions.len() >= MAX_SESSIONS {
-            match eviction_victim(order, &identity, pinned.as_ref()) {
+            match eviction_victim(order, identity, &pinned) {
                 Some(index) => {
                     if let Some(oldest) = order.remove(index) {
                         sessions.remove(&oldest);
@@ -1610,10 +1638,10 @@ fn decode_task(
             }
         }
         let session = VideoSourceSession::open(
-            task.demand.media_path(),
-            task.demand.container_stream_index(),
-            task.demand.binding_kind(),
-            task.demand.format_stream_id(),
+            &contribution.media_path,
+            contribution.container_stream_index,
+            &contribution.binding_kind,
+            contribution.format_stream_id,
             shared.forward_window,
             Some(Arc::clone(&shared.cancel_flag)),
         )?;
@@ -1623,59 +1651,106 @@ fn decode_task(
         shared
             .retained_sessions
             .store(sessions.len(), Ordering::SeqCst);
-    } else if let Some(position) = order.iter().position(|key| key == &identity) {
+    } else if let Some(position) = order.iter().position(|key| key == identity) {
         order.remove(position);
         order.push_back(identity.clone());
     }
-    shared.cancel_flag.store(false, Ordering::SeqCst);
-    // Reset the previous interrupt before a new decode: only a cancel that
-    // arrives after this point may abort it.
-    let session = sessions.get_mut(&identity).expect("session inserted above");
-    let decode_result = Python::attach(|py| {
-        let cancel_flag = Arc::clone(&shared.cancel_flag);
-        let task_ref = task;
-        let shared_ref = shared;
-        let mut cancel = move |_py: Python<'_>| -> bool {
-            if cancel_flag.load(Ordering::SeqCst) {
-                return true;
-            }
-            task_should_abort(shared_ref, task_ref)
-        };
-        session.decode_at(
-            py,
-            task.demand.sample_time,
-            task.demand.generation,
-            &mut cancel,
-        )
-    });
-    let contribution = &task.demand.contribution;
-    // Composition runs after the decode predicate returns; poll the same
-    // supersede/close predicate so a large canvas cannot monopolise the worker.
+    Ok(())
+}
+
+fn decode_task(
+    shared: &Shared,
+    sessions: &mut HashMap<SourceIdentity, VideoSourceSession>,
+    order: &mut VecDeque<SourceIdentity>,
+    task: &Task,
+) -> Result<FrameData, DecodeError> {
+    // Composition and every layer decode poll the same supersede/close
+    // predicate so a large frame cannot monopolise the worker.
     let composition_cancel = || {
         shared.cancel_flag.load(Ordering::SeqCst) || task_should_abort(shared, task)
     };
-    decode_result.and_then(|frame| {
-        let display = finalize_frame(
-            FrameData {
-                presentation: frame.presentation,
-                width: frame.width,
-                height: frame.height,
-                line_size: frame.line_size,
-                payload: frame.payload,
-            },
-            contribution.mirrored_horizontally,
-            contribution.rotation_degrees_cw,
-            &composition_cancel,
-        )?;
-        compose_canvas_frame(
-            display,
-            contribution.rotation_degrees_cw,
-            task.demand.source_pixel_aspect,
-            contribution.canvas_width_pixels,
-            contribution.canvas_height_pixels,
-            contribution.canvas_pixel_aspect,
-            &composition_cancel,
-        )
+    let mut compositor_layers: Vec<CompositorLayer> =
+        Vec::with_capacity(task.demand.layers.len());
+    let mut presentation: Option<Rational> = None;
+    for layer in &task.demand.layers {
+        let contribution = &layer.contribution;
+        if contribution.binding_kind.is_empty() {
+            return Err(DecodeError::BindingMissing);
+        }
+        let identity = contribution.source_identity();
+        ensure_session(shared, sessions, order, contribution, &identity)?;
+        shared.cancel_flag.store(false, Ordering::SeqCst);
+        // Reset the previous interrupt before a new decode: only a cancel that
+        // arrives after this point may abort it.
+        let session = sessions.get_mut(&identity).expect("session inserted above");
+        let decode_result = Python::attach(|py| {
+            let cancel_flag = Arc::clone(&shared.cancel_flag);
+            let task_ref = task;
+            let shared_ref = shared;
+            let mut cancel = move |_py: Python<'_>| -> bool {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return true;
+                }
+                task_should_abort(shared_ref, task_ref)
+            };
+            session.decode_at(
+                py,
+                layer.sample_time,
+                task.demand.generation,
+                &mut cancel,
+            )
+        })?;
+        if presentation.is_none() {
+            presentation = Some(decode_result.presentation);
+        }
+        // The shared compositor owns the Core display transform, so hand it the
+        // raw decoded raster tightly packed (never pre-transformed) to avoid
+        // applying mirror/rotation twice.
+        let row_bytes = decode_result.width as usize * 3;
+        let raster = if decode_result.line_size == row_bytes {
+            decode_result.payload
+        } else {
+            let mut tight = Vec::with_capacity(row_bytes * decode_result.height as usize);
+            for row in 0..decode_result.height as usize {
+                let start = row * decode_result.line_size;
+                tight.extend_from_slice(&decode_result.payload[start..start + row_bytes]);
+            }
+            tight
+        };
+        compositor_layers.push(CompositorLayer {
+            raster,
+            width: decode_result.width,
+            height: decode_result.height,
+            mirrored_horizontally: contribution.mirrored_horizontally,
+            display_rotation_degrees_cw: contribution.rotation_degrees_cw,
+            source_pixel_aspect: layer.source_pixel_aspect,
+            position_x: contribution.position_x,
+            position_y: contribution.position_y,
+            scale: contribution.scale,
+            rotation_degrees_cw: contribution.clip_rotation_degrees_cw,
+            opacity: contribution.opacity,
+        });
+    }
+    let canvas = task.demand.top_contribution();
+    let payload = compose_layers_impl(
+        canvas.canvas_width_pixels,
+        canvas.canvas_height_pixels,
+        canvas.canvas_pixel_aspect,
+        &compositor_layers,
+        &composition_cancel,
+    )?;
+    let (output_width, output_height) = canvas_raster_size(
+        canvas.canvas_width_pixels,
+        canvas.canvas_height_pixels,
+        canvas.canvas_pixel_aspect,
+    )?;
+    let line_size = output_width as usize * 3;
+    Ok(FrameData {
+        presentation: presentation.unwrap_or(task.demand.program_time),
+        width: output_width,
+        height: output_height,
+        line_size,
+        payload,
     })
 }
 
@@ -1688,8 +1763,6 @@ mod tests {
             clip_id: format!("clip-{asset}"),
             asset_id: asset.to_string(),
             stream_id: "video".to_string(),
-            timeline_start: Rational::new(0, 25),
-            timeline_duration: Rational::new(100, 25),
             media_path: format!("/media/{asset}.mp4"),
             container_stream_index: 0,
             format_stream_id: Some(0),
@@ -1697,22 +1770,33 @@ mod tests {
             media_revision: revision,
             mirrored_horizontally: false,
             rotation_degrees_cw: 0,
+            position_x: Rational::new(0, 1),
+            position_y: Rational::new(0, 1),
+            scale: Rational::new(1, 1),
+            clip_rotation_degrees_cw: Rational::new(0, 1),
+            opacity: Rational::new(1, 1),
             canvas_width_pixels: 100,
             canvas_height_pixels: 40,
             canvas_pixel_aspect: Rational::new(1, 1),
         })
     }
 
-    fn demand(generation: i64, asset: &str, timeline_num: i64) -> VideoDemand {
-        VideoDemand {
+    fn layer(asset: &str, timeline_num: i64) -> VideoLayerDemand {
+        VideoLayerDemand {
             contribution: contribution(asset, 1),
-            generation,
-            timeline_id: "timeline".to_string(),
-            program_time: Rational::new(timeline_num, 25),
             source_time: Rational::new(timeline_num, 25),
             sample_time: Rational::new(timeline_num, 25),
             source_frame: Some(timeline_num),
             source_pixel_aspect: Rational::new(1, 1),
+        }
+    }
+
+    fn demand(generation: i64, asset: &str, timeline_num: i64) -> VideoDemand {
+        VideoDemand {
+            layers: vec![layer(asset, timeline_num)],
+            generation,
+            timeline_id: "timeline".to_string(),
+            program_time: Rational::new(timeline_num, 25),
         }
     }
 
@@ -1869,16 +1953,8 @@ mod tests {
         assert!(state.take_promotable(&demand(2, "a", 1)).is_none());
         assert!(state.take_promotable(&demand(1, "a", 2)).is_none());
 
-        let diff_rev = VideoDemand {
-            contribution: contribution("a", 2),
-            generation: 1,
-            timeline_id: "timeline".to_string(),
-            program_time: Rational::new(1, 25),
-            source_time: Rational::new(1, 25),
-            sample_time: Rational::new(1, 25),
-            source_frame: Some(1),
-            source_pixel_aspect: Rational::new(1, 1),
-        };
+        let mut diff_rev = demand(1, "a", 1);
+        diff_rev.layers[0].contribution = contribution("a", 2);
         assert!(state.take_promotable(&diff_rev).is_none());
 
         let promoted = state.take_promotable(&target).expect("promoted");
@@ -1895,11 +1971,11 @@ mod tests {
         let mut changed_canvas = demand(1, "a", 1);
         let mut contribution = (*contribution("a", 1)).clone();
         contribution.canvas_width_pixels = 200;
-        changed_canvas.contribution = Arc::new(contribution);
+        changed_canvas.layers[0].contribution = Arc::new(contribution);
         assert!(state.take_promotable(&changed_canvas).is_none());
 
         let mut changed_par = demand(1, "a", 1);
-        changed_par.source_pixel_aspect = Rational::new(2, 1);
+        changed_par.layers[0].source_pixel_aspect = Rational::new(2, 1);
         assert!(state.take_promotable(&changed_par).is_none());
 
         let promoted = state.take_promotable(&target).expect("promoted");
@@ -1930,7 +2006,7 @@ mod tests {
             Arc::new(second_clip.clone()).source_identity()
         );
         let mut other_clip_demand = demand(1, "a", 5);
-        other_clip_demand.contribution = Arc::new(second_clip);
+        other_clip_demand.layers[0].contribution = Arc::new(second_clip);
         state.store_speculative(other_clip_demand.clone(), frame(7));
         assert!(state.take_promotable(&demand(1, "a", 5)).is_none());
         assert!(state.take_promotable(&other_clip_demand).is_some());
@@ -2365,25 +2441,28 @@ mod tests {
         order.push_back(a.clone());
         order.push_back(b.clone());
         // Opening c must evict the unpinned prewarm session b, not the pinned a.
-        assert_eq!(eviction_victim(&order, &c, Some(&a)), Some(1));
-        // With only the pinned source left, it is the last resort.
+        assert_eq!(eviction_victim(&order, &c, &[a.clone()]), Some(1));
+        // With only pinned sources left there is no eviction victim.
         let mut only_pinned: VecDeque<SourceIdentity> = VecDeque::new();
         only_pinned.push_back(a.clone());
-        assert_eq!(eviction_victim(&only_pinned, &c, Some(&a)), Some(0));
+        assert_eq!(eviction_victim(&only_pinned, &c, &[a.clone()]), None);
         // Below budget there is nothing to evict.
         let empty: VecDeque<SourceIdentity> = VecDeque::new();
-        assert_eq!(eviction_victim(&empty, &c, Some(&a)), None);
+        assert_eq!(eviction_victim(&empty, &c, &[a.clone()]), None);
         assert_eq!(MAX_SESSIONS, 2);
     }
 
     #[test]
-    fn window_video_contribution_contains_program_time_bounds() {
-        let contrib = contribution("a", 1);
-        assert!(contrib.contains_program_time(Rational::new(0, 25)));
-        assert!(contrib.contains_program_time(Rational::new(50, 25)));
-        assert!(contrib.contains_program_time(Rational::new(99, 25)));
-        assert!(!contrib.contains_program_time(Rational::new(100, 25)));
-        assert!(!contrib.contains_program_time(Rational::new(-1, 25)));
+    fn eviction_never_evicts_another_pinned_layer_of_the_frame() {
+        let a = contribution("a", 1).source_identity();
+        let b = contribution("b", 1).source_identity();
+        let c = contribution("c", 1).source_identity();
+        let mut order: VecDeque<SourceIdentity> = VecDeque::new();
+        order.push_back(a.clone());
+        order.push_back(b.clone());
+        // Both a and b belong to the current multi-layer frame; only c (a
+        // prewarm source) may be evicted.
+        assert_eq!(eviction_victim(&order, &c, &[a.clone(), b.clone()]), None);
     }
 
     fn rgb_frame(width: u32, height: u32, pad: usize) -> FrameData {

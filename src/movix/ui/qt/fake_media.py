@@ -55,15 +55,9 @@ class FakeMediaAdapter(QObject):
     def request(
         self,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
         if not isinstance(request, PreviewRequest):
             raise TypeError("request must be a PreviewRequest")
-        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
-            raise TypeError(
-                "window_sample must be a ProgramExecutionWindowVideoSample"
-            )
         if self._closed:
             raise RuntimeError("fake media adapter is closed")
         if self.latest_request == request:
@@ -125,10 +119,13 @@ class FakeMediaAdapter(QObject):
 
 
 def _frame_label(request: PreviewRequest) -> str:
-    source_frame = "unknown" if request.source_frame is None else str(request.source_frame)
+    layer = request.top_layer
+    source_frame = (
+        "unknown" if layer.source_frame is None else str(layer.source_frame)
+    )
     return (
-        f"FAKE FRAME  clip={request.clip_id}  asset={request.asset_id}  "
-        f"stream={request.stream_id}  source_frame={source_frame}"
+        f"FAKE FRAME  clip={layer.clip_id}  asset={layer.asset_id}  "
+        f"stream={layer.stream_id}  source_frame={source_frame}"
     )
 
 

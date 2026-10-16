@@ -54,6 +54,16 @@ def _activate_source(
     asset_id = media.root.projections[0].asset_id
     media.double_click_asset(asset_id)
     driver.process_events()
+    runtime = window._current_runtime()
+    source_runtime = None if runtime is None else runtime.source_runtime
+    # The formal Source Monitor observation is asynchronous; a real user waits
+    # for the loaded Asset to settle before the patch can be ready.
+    driver.wait_for(
+        lambda: source_runtime is not None
+        and not source_runtime._current_observation_checking,
+        description="activated source media observation to settle",
+        timeout_ms=10_000,
+    )
     return driver, asset_id
 
 

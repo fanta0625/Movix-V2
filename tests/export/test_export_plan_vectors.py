@@ -104,7 +104,9 @@ def _plan_to_json(plan: object, inspect_frames: list[int]) -> dict[str, Any]:
                     "duration": _time_to_json(segment.timeline_range.duration),
                 },
                 "video_clip_id": (
-                    segment.video.clip_id if segment.video is not None else None
+                    segment.video_layers[0].clip_id
+                    if segment.video_layers
+                    else None
                 ),
                 "audio_contribution_clip_ids": [
                     contribution.clip_id
@@ -123,8 +125,8 @@ def _plan_to_json(plan: object, inspect_frames: list[int]) -> dict[str, Any]:
                 "kind": target.kind.value,
                 "timeline_time": _time_to_json(target.timeline_time),
                 "source_time": (
-                    _time_to_json(target.source_time)
-                    if target.source_time is not None
+                    _time_to_json(target.layer_targets[0].source_time)
+                    if target.layer_targets
                     else None
                 ),
             }

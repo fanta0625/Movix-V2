@@ -30,7 +30,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from ._clip import Clip, ClipElement
+from ._clip import Clip, ClipCompositing, ClipElement, VideoElement
 from ._types import EntityId
 from ._validation import validate_entity_id
 from .errors import CoreError, ErrorCode
@@ -203,6 +203,11 @@ def detach_clip_elements(
         )
         else remaining_elements[0].id
     )
+    remaining_compositing: ClipCompositing | None = None
+    if any(
+        isinstance(element, VideoElement) for element in remaining_elements
+    ):
+        remaining_compositing = clip.compositing
     remaining = Clip(
         id=clip.id,
         name=clip.name,
@@ -210,6 +215,7 @@ def detach_clip_elements(
         elements=remaining_elements,
         primary_element_id=remaining_primary,
         metadata=clip.metadata,
+        compositing=remaining_compositing,
     )
     results = [
         _single_element_clip(clip, element, new_id)
@@ -228,6 +234,11 @@ def _single_element_clip(
     element: ClipElement,
     clip_id: EntityId,
 ) -> Clip:
+    # A detached video result copies the source compositing; a detached
+    # audio-only/subtitle-only result must not carry an orphan field.
+    compositing: ClipCompositing | None = (
+        clip.compositing if isinstance(element, VideoElement) else None
+    )
     return Clip(
         id=clip_id,
         name=clip.name,
@@ -235,6 +246,7 @@ def _single_element_clip(
         elements=(element,),
         primary_element_id=element.id,
         metadata=clip.metadata,
+        compositing=compositing,
     )
 
 

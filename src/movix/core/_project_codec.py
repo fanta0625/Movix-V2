@@ -1,7 +1,7 @@
-"""Target Project JSON v0.5 document codec for the composite aggregate.
+"""Project JSON v0.6 document codec for the composite aggregate.
 
 Owner: ``movix.core``. This module encodes and decodes the whole
-``movix.project.v0.5`` document for
+``movix.project.v0.6`` document for
 :class:`~movix.core._project.Project`, reusing every
 fragment codec that already has an owner instead of duplicating them:
 
@@ -14,9 +14,8 @@ fragment codec that already has an owner instead of duplicating them:
   :mod:`._timeline_codec`, so the Clip document shape keeps exactly
   one owner.
 
-Status: **production reader/writer.** ``movix.core`` reads and writes only
-``movix.project.v0.5``; this codec is the product entry, and v0.4 documents are
-rejected structurally.
+Status: **production reader/writer.** ``movix.core`` writes and reads only
+``movix.project.v0.6``; v0.5 and every other schema are rejected structurally.
 
 Wiring chain: production consumer of ``_timeline_codec``,
 ``_project`` and the v0.4 asset fragment codec; its next consumer is
@@ -59,14 +58,15 @@ from ._types import JSONValue
 from .errors import CoreError
 
 __all__ = (
-    "PROJECT_JSON_V05_SCHEMA",
+    "PROJECT_JSON_V06_SCHEMA",
     "project_from_bytes",
     "project_from_dict",
     "project_to_bytes",
     "project_to_dict",
 )
 
-PROJECT_JSON_V05_SCHEMA = "movix.project.v0.5"
+# Current single writer/reader schema (Contract §4).
+PROJECT_JSON_V06_SCHEMA = "movix.project.v0.6"
 
 _ROOT_FIELDS = {"schema", "id", "name", "metadata", "assets", "sequence", "timeline"}
 _SEQUENCE_FIELDS = {
@@ -84,13 +84,13 @@ def project_to_dict(
     *,
     target_context: ProjectDocumentContext,
 ) -> dict[str, JSONValue]:
-    """Encode one ``Project`` as a closed v0.5 document."""
+    """Encode one ``Project`` as a closed v0.6 document."""
 
     if not isinstance(project, Project):
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V05_SCHEMA,
+        "schema": PROJECT_JSON_V06_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -119,20 +119,20 @@ def project_from_dict(
     *,
     source_context: ProjectDocumentContext,
 ) -> Project:
-    """Decode a closed v0.5 document; reject v0.4 and every other schema."""
+    """Decode a closed v0.6 document; reject every other schema."""
 
     context = _require_context(source_context, field="source_context")
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V05_SCHEMA:
+    if schema != PROJECT_JSON_V06_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V05_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V06_SCHEMA],
             },
         )
 
@@ -277,7 +277,7 @@ def project_from_bytes(
     *,
     source_context: ProjectDocumentContext,
 ) -> Project:
-    """Decode v0.5 bytes, rejecting duplicate keys and non-finite numbers."""
+    """Decode Project JSON bytes, rejecting duplicate keys and non-finite numbers."""
 
     if not isinstance(data, (bytes, bytearray)):
         raise TypeError("data must be bytes")

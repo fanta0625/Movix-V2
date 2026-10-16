@@ -28,6 +28,7 @@ from movix.app import (
 )
 from movix.core import (
     AudioStream,
+    ClipCompositing,
     ContainerStreamBinding,
     FrameRate,
     LocalSemanticMediaTarget,
@@ -144,6 +145,7 @@ def _make_project(name: str, *, linked: bool = False) -> Project:
                 TimeRange(Time.seconds(1), Time.seconds(4)),
                 (video, audio),
                 primary_element_id=video.id,
+                compositing=ClipCompositing(),
             ),
         )
     else:

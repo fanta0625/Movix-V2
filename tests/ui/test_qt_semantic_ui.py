@@ -161,21 +161,20 @@ def test_semantic_preview_transport_survives_real_mouse_seek(
     def _fake_video_request(
         _decoder: object,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
+        top = request.top_layer
+        window_sample = top.window_sample
         assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
-        assert window_sample.video.clip_id == request.clip_id
+        assert window_sample.video.clip_id == top.clip_id
         assert window_sample.program_time == request.timeline_time
 
     def _fake_video_prefetch(
         _decoder: object,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
-        assert isinstance(window_sample, ProgramExecutionWindowVideoSample)
-        assert window_sample.video.clip_id == request.clip_id
+        top = request.top_layer
+        assert isinstance(top.window_sample, ProgramExecutionWindowVideoSample)
+        assert top.window_sample.video.clip_id == top.clip_id
 
     monkeypatch.setattr(
         PyAVVideoDecoderAdapter,

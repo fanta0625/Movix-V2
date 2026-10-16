@@ -28,6 +28,10 @@ from .playback_audio import (
     decode_audio_with_pyav,
     select_bound_pyav_stream,
 )
+from .compositing import (
+    CanvasCompositorLayer,
+    compose_program_canvas_layers,
+)
 from .preview_video import (
     DecodedVideoFrame,
     PreviewVideoCancelToken,
@@ -215,4 +219,6 @@ __all__ = [
     "PreviewVideoSession",
     "PreviewVideoSource",
     "open_preview_video_session",
+    "CanvasCompositorLayer",
+    "compose_program_canvas_layers",
 ]

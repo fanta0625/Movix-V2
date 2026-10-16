@@ -1542,6 +1542,7 @@ def _relocate_clip(clip: Clip, new_start: Time) -> Clip:
         timeline_range=TimeRange(new_start, clip.timeline_range.duration),
         elements=clip.elements,
         primary_element_id=clip.primary_element_id,
+        compositing=clip.compositing,
         metadata=clip.metadata,
     )
 

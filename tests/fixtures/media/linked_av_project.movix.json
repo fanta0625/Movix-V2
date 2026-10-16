@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.5",
+  "schema": "movix.project.v0.6",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -250,6 +250,142 @@
           "metadata": {}
         }
       ]
+    },
+    {
+      "id": "asset-0230441fa79f40f0873fb5ac755f49f5",
+      "name": "81dd3f55cf0f1aa0c3e189f79518d288",
+      "uri_kind": "absolute_local",
+      "uri": "file:///C:/Users/xin/Videos/81dd3f55cf0f1aa0c3e189f79518d288.mp4",
+      "expected_media_baseline": {
+        "signature_kind": "lightweight_file_stream.v0.1",
+        "file_identity": "795755198437594915:844424931182006",
+        "size_bytes": 8595907,
+        "modified_time_ns": 1662525149954519000,
+        "physical_streams": [
+          {
+            "container_stream_index": 0,
+            "format_stream_id": 1,
+            "kind": "video",
+            "time_base": {
+              "numerator": 1,
+              "denominator": 16384
+            },
+            "first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "duration": {
+              "value": 67,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 16,
+              "denominator": 1
+            },
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "coded_width_pixels": 480,
+            "coded_height_pixels": 150,
+            "pixel_aspect_ratio": {
+              "numerator": 1,
+              "denominator": 1
+            },
+            "sample_rate": null,
+            "channel_count": null
+          },
+          {
+            "container_stream_index": 1,
+            "format_stream_id": 2,
+            "kind": "audio",
+            "time_base": {
+              "numerator": 1,
+              "denominator": 22050
+            },
+            "first_presentation_time": {
+              "value": 0,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "duration": {
+              "value": 738763,
+              "timescale": 11025
+            },
+            "frame_rate_mode": null,
+            "frame_rate": null,
+            "display_transform": null,
+            "coded_width_pixels": null,
+            "coded_height_pixels": null,
+            "pixel_aspect_ratio": null,
+            "sample_rate": 22050,
+            "channel_count": 1
+          }
+        ]
+      },
+      "confirmed_stream_ids": [
+        "video-stream-0",
+        "audio-stream-1"
+      ],
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "video",
+          "id": "video-stream-0",
+          "duration": {
+            "value": 67,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "frame_rate_mode": "constant",
+          "frame_rate": {
+            "numerator": 16,
+            "denominator": 1
+          },
+          "display_transform": {
+            "rotation_degrees_cw": 0,
+            "mirrored_horizontally": false
+          },
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 0,
+            "kind": "video",
+            "format_stream_id": 1
+          },
+          "metadata": {}
+        },
+        {
+          "kind": "audio",
+          "id": "audio-stream-1",
+          "duration": {
+            "value": 738763,
+            "timescale": 11025
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "sample_rate": 22050,
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 1,
+            "kind": "audio",
+            "format_stream_id": 2
+          },
+          "metadata": {}
+        }
+      ]
     }
   ],
   "sequence": {
@@ -271,7 +407,7 @@
       }
     },
     "markers": [],
-    "main_media_track_id": null
+    "main_media_track_id": "track-v1"
   },
   "timeline": {
     "id": "timeline-main",
@@ -360,7 +496,32 @@
                 "muted": false
               }
             ],
-            "metadata": {}
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
           },
           {
             "type": "clip",
@@ -369,7 +530,7 @@
             "primary_element_id": "8b8cda5a-0d4a-4416-9b26-483f8c550d51-element-v",
             "timeline_range": {
               "start": {
-                "value": 7,
+                "value": 1,
                 "timescale": 25
               },
               "duration": {
@@ -434,7 +595,32 @@
                 "muted": false
               }
             ],
-            "metadata": {}
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
           },
           {
             "type": "clip",
@@ -443,7 +629,7 @@
             "primary_element_id": "854a3c7a-785c-4936-bfa5-e8122b676357-element-v",
             "timeline_range": {
               "start": {
-                "value": 58,
+                "value": 12,
                 "timescale": 25
               },
               "duration": {
@@ -508,7 +694,32 @@
                 "muted": false
               }
             ],
-            "metadata": {}
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
           },
           {
             "type": "clip",
@@ -517,8 +728,8 @@
             "primary_element_id": "a5bb7d7c-eb2b-49d0-afde-7d43f898d285",
             "timeline_range": {
               "start": {
-                "value": 66,
-                "timescale": 25
+                "value": 4,
+                "timescale": 5
               },
               "duration": {
                 "value": 40,
@@ -582,7 +793,143 @@
                 "muted": false
               }
             ],
-            "metadata": {}
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
+          }
+        ]
+      },
+      {
+        "id": "eb44f626-5e2f-47f3-a9a9-7dbdae325e10",
+        "name": "M1",
+        "kind": "media",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "metadata": {},
+        "items": [
+          {
+            "type": "clip",
+            "id": "e9056d14-faae-472d-b40f-da9c95a76b1f",
+            "name": "",
+            "primary_element_id": "57e0bbbe-d186-4ca8-a879-a79145e9fb8a",
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 67,
+                "timescale": 1
+              }
+            },
+            "elements": [
+              {
+                "kind": "video",
+                "id": "57e0bbbe-d186-4ca8-a879-a79145e9fb8a",
+                "asset_id": "asset-0230441fa79f40f0873fb5ac755f49f5",
+                "stream_id": "video-stream-0",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 67,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 67,
+                    "timescale": 1
+                  }
+                },
+                "conform": "nearest_frame"
+              },
+              {
+                "kind": "audio",
+                "id": "685c3243-8af6-4725-86b2-1ca673b233ce",
+                "asset_id": "asset-0230441fa79f40f0873fb5ac755f49f5",
+                "stream_id": "audio-stream-1",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 67,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 67,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none",
+                "muted": false
+              }
+            ],
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
           }
         ]
       }

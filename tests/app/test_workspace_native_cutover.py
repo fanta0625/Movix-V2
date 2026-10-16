@@ -128,8 +128,8 @@ EXIT_PUBLIC_API_FAMILY = (
 def test_exit_public_api_family_is_exact_at_package_root() -> None:
     import movix.app as app_module
 
-    assert len(app_module.__all__) == 199
-    assert len(set(app_module.__all__)) == 199
+    assert len(app_module.__all__) == 202
+    assert len(set(app_module.__all__)) == 202
     for name in EXIT_PUBLIC_API_FAMILY:
         assert name in app_module.__all__
         assert getattr(app_module, name) is getattr(workspace_module, name)
@@ -4720,7 +4720,7 @@ def test_new_edit_undo_redo_save_open_is_one_v05_project_chain(tmp_path: Path) -
         before_save.editing.history
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "movix.project.v0.5"
+    assert document["schema"] == "movix.project.v0.6"
     assert document["sequence"]["program_settings"]["canvas"]["width_pixels"] == 1_280
     assert create_project_semantic_snapshot(
         Project.load_json(str(target))
@@ -7474,7 +7474,7 @@ def test_open_rejects_malformed_project_document_with_typed_error(
     ("case_name", "content"),
     (
         ("v0.1", json.dumps({"schema": "movix.project.v0.1"})),
-        ("future", json.dumps({"schema": "movix.project.v0.5"})),
+        ("unsupported_schema_v0_5", json.dumps({"schema": "movix.project.v0.5"})),
         ("invalid_json", "not-json {"),
         ("missing_schema", json.dumps({"id": "x"})),
         ("schema_type", json.dumps({"schema": 42})),

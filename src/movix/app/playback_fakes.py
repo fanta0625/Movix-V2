@@ -434,14 +434,8 @@ class FakeVideoDecoder:
     def request(
         self,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
         self._ensure_open()
-        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
-            raise TypeError(
-                "window_sample must be a ProgramExecutionWindowVideoSample"
-            )
         if self._failure is not None:
             failure = self._failure
             self._failure = None
@@ -454,14 +448,8 @@ class FakeVideoDecoder:
     def prefetch(
         self,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
         self._ensure_open()
-        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
-            raise TypeError(
-                "window_sample must be a ProgramExecutionWindowVideoSample"
-            )
         if self._pending_prefetch is not None:
             self._cancelled.append(self._pending_prefetch)
         self._pending_prefetch = request
@@ -470,8 +458,6 @@ class FakeVideoDecoder:
     def prewarm(
         self,
         request: PreviewRequest | None,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample | None,
     ) -> None:
         self._ensure_open()
         if self._pending_prewarm is not None:
@@ -479,10 +465,6 @@ class FakeVideoDecoder:
             self._pending_prewarm = None
         if request is None:
             return
-        if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
-            raise TypeError(
-                "window_sample must be a ProgramExecutionWindowVideoSample"
-            )
         self._pending_prewarm = request
         self._prewarmed.append(request)
 

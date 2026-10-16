@@ -8,7 +8,7 @@ elements.
 
 Status: **production graph.** ``movix.core`` exposes these names as the sole
 product graph; ``TrackKind.VIDEO``/``AUDIO`` and ``av_clip_links`` are deleted
-and the v0.5 reader/writer is the only product format path.
+and the v0.6 reader/writer is the sole product format path.
 
 Wiring chain (each step is a production consumer of the previous one):
 

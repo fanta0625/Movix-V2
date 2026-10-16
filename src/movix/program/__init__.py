@@ -32,7 +32,6 @@ from .models import (
     ProgramEvaluationSuccess,
     ProgramEvaluationUnknown,
     ProgramEvaluationUnsupported,
-    ProgramFitMode,
     ProgramFullSemantics,
     ProgramHeader,
     ProgramInputCorrelation,
@@ -52,7 +51,7 @@ from .models import (
     ProgramTimeState,
     ProgramUnknownCode,
     ProgramUnsupportedCode,
-    ProgramVideoSpan,
+    ProgramVideoLayer,
 )
 
 __all__ = (
@@ -75,13 +74,12 @@ __all__ = (
     "ProgramEvaluationStatus",
     "ProgramTimeState",
     "ProgramContentKind",
-    "ProgramFitMode",
     "ProgramAlignment",
     "ProgramBackground",
     "ProgramCanvasIntent",
     "ProgramHeader",
     "ProgramSourceKey",
-    "ProgramVideoSpan",
+    "ProgramVideoLayer",
     "ProgramAudioSpan",
     "ProgramSegment",
     "ProgramInstantVideo",

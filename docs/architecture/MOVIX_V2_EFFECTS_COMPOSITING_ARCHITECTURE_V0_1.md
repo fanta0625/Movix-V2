@@ -3,12 +3,12 @@
 ## 1. 状态、范围与真实来源
 
 - 架构版本：`movix.effects-compositing.v0.1`。
-- 状态：**待复审的设计草案**。owner/依赖与临时执行器退出条件已有决定；新增原尺寸/裁切/手动 Transform 产品结果后，原“首批 B 不含 Transform”及完整画面逐字节验收不再成立。§7–§10 的相关旧陈述在下文增量覆盖处不作为实施授权；精确 Transform 表示、颜色/取样阶段和跨端向量收口后方可重新审核接受。本任务仅持久记录设计，不实施代码或 Git 操作。
-- 直接产品来源：[Effects / Compositing / Keyframes R1h](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)（`FXK-REQ-001`–`FXK-REQ-143`、`FXK-SC-001`–`FXK-SC-041`）与 [Desktop Requirements](../product/DESKTOP_EDITOR_REQUIREMENTS_V0_1.md) `FX-001`–`FX-003`。
+- 状态：**Accepted（设计已记录并经复审；实现已落地于工作树，待最终复审与正式 GUI 人工验收）**。owner/依赖、首批范围、静态 Transform 表示、v0.6 破坏性切换方向、共享 compositor 与原子接线边界已收口为依据。`Accepted` 不表示实现、GUI、Export 或产品验收完成；按 §10.4 的原子批次实施并通过最终门后，才可声明对应能力完成。颜色归一化统一不在本批范围。
+- 直接产品来源：[Effects / Compositing / Keyframes R1h](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)（`FXK-REQ-001`–`FXK-REQ-143`、`FXK-SC-001`–`FXK-SC-041`），尤其 `FXK-REQ-053A`–`FXK-REQ-053D`、`FXK-SC-011A`。
 - 上位长期决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)（Sequence 聚合、统一 Program 语义、graph-owned 节目对象、consumer preflight 与 realtime/offline 执行分离）、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)（Clip 聚合根、每 Clip 至多一个视频 Element、层序 = Track 顺序 + Element 顺序）、[ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md)（本地 Rust 共享引擎长期方向）、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)（执行窗口、`movix.program` 唯一语义、compositor 长期归共享本地执行器）、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)（首次发布前破坏性兼容政策）。
 - 相关 Accepted Architecture：[Sequence / Program 长期架构](MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)。
-- 当前模型、语义与执行来源：[Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Program §8/§26/§27/§28](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan §13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md)。
-- 配套契约：[Effects / Compositing Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有首批持久模型、JSON 边界、editing/history、Program/Preview/Export 行为与结果矩阵。
+- 当前模型、语义与执行来源：[Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Program §8/§11/§26/§27/§28](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan §13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md)。
+- 配套契约：[Effects / Compositing Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有首批持久模型、JSON 边界、editing/history、Program/Preview/Export 行为、像素阶段与结果矩阵。本版把原先散落的“待收口”收敛为具体建议规范；两文档仍为待总控复审。
 
 真实来源优先级：
 
@@ -26,17 +26,17 @@ owner、依赖、compositor 边界 -> 本 Architecture + ADR-0004 / 0008 / 0009 
 
 1. transition / Clip Transform / Clip Opacity / blend mode / effect stack / mask / keyframe 的持久真相与身份归属。
 2. 多层视频与 compositing 的语义 owner，以及 Preview 实时、Export 离线执行的边界与唯一性。
-3. 固定处理顺序（有序 effect stack → Clip Transform → Clip Opacity / blend compositing）的唯一解释位置。
+3. 固定处理顺序（有序 effect stack → Clip Transform → Clip Opacity / blend compositing）的唯一解释位置，以及与之配套的唯一像素阶段顺序。
 4. 首批可独立验收的完整用户闭环（编辑入口、Save/Reopen、Undo/Redo、dirty、Preview/Export 一致消费），以及原子切换与旧路线删除条件。
 5. Effects 与 Color、Audio、Titles、Media、Timeline、AI 的交接边界。
 
 ### 2.2 非目标
 
 - 公开 Python API、DTO、Protocol、enum、错误码的具体字段（由配套 Contract 与实现批次在 owner 内收口）。
-- Project JSON 精确编码算法与迁移算法（由 format Contract 拥有）。
+- Project JSON 精确编码算法与迁移算法（由 format Contract 拥有）。本架构不提出 v0.6 reader。
 - 渲染库、GPU API、shader、线程、缓存、预渲染、proxy、资源预算或效果引擎选型。
 - Qt Inspector / Timeline lane 的控件布局（由 Desktop UI Foundation 与 Timeline Rendering Architecture 拥有）。
-- 首批之外的 transition 类型、blend mode、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。
+- 首批之外的 transition 类型、blend mode、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。首批不含 keyframe / 非 Normal blend / effect stack / mask / transition。
 
 ### 2.3 不得破坏的不变量
 
@@ -46,24 +46,27 @@ owner、依赖、compositor 边界 -> 本 Architecture + ADR-0004 / 0008 / 0009 
 - 缺失、失败、不支持或未知效果不得被静默跳过，或把旧 frame / 无效果画面冒充成功（`FXK-REQ-131`、`FXK-REQ-132`）。
 - 所有持久值精确、可解释；工程真相不以 float 表达（`FXK-REQ-006`）。
 - 每个持久 mutation 进入每标签单一线性 Project history 并准确影响 dirty；取消、失败或 stale 零副作用（`FXK-REQ-117`、`FXK-REQ-122`）。
+- 层外区域不因该层填黑而遮挡下层；只有全部层未覆盖处才使用节目黑背景（`FXK-REQ-053D`）。
+- 完整画面逐字节等价不是承诺：可逐字节比较的是共享 compositor 的 Canvas RGB24；编码/显示阶段单独以有界容差验证（Contract §6.6）。
 
 ## 3. 已核实事实与历史快照纠正
 
-按当前代码、Git 与 Accepted Contract 核实；**R1h §21 的“当前来源或实际行为”列是早期（v0.2 / 有限 hard-cut / 单活动 runtime）实施快照，不是当前事实**，本架构不引用其作为设计依据：
+按当前代码、Git 与 Accepted Contract 核实；**R1h §21 的“当前来源或实际行为”列是早期实施快照，不是当前事实**，本架构不引用其作为设计依据：
 
 | 事实 | 当前状态 | 依据 |
 | --- | --- | --- |
-| Project 真相 | 单 Project、单 Sequence、恰好一个 Timeline graph；`ProgramSettings` 拥有 edit rate 与 Canvas；唯一 `movix.project.v0.5` 生产 reader/writer | [Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md) |
-| Clip/Element | `Clip` 聚合根持有有序 `elements`；每 Clip 至多一个视频 Element；Track 只有 `MEDIA` / `SUBTITLE` | [ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[Core §15.11](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md) |
-| 视频节目语义 | 每个 segment 仍是**单** top-visible `ProgramVideoSpan`；多轨重叠合法但不合成 | [Program §8.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) |
-| 执行窗口 | `ProgramExecutionWindow.video` 有序、**互不重叠**；不是同刻多层 | [Program §28.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) |
-| Preview 执行 | decode / display transform / canvas fit 由 `movix._native.NativeVideoExecutor` 承担；Qt 只桥接呈现 | [Program §28.4](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md) |
-| Export 消费 | 从同一 `ProgramEvaluationSuccess` 构建 plan；离线 backend 是 PyAV filtergraph，当前 top-visible、不合成 lower layer | [ExportPlan §6/§13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md) |
+| Project 真相 | 单 Project、单 Sequence、恰好一个 Timeline graph；`ProgramSettings` 拥有 edit rate 与 Canvas；唯一 `movix.project.v0.6` 生产 reader/writer | [Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md) |
+| Clip/Element | `Clip` 聚合根持有有序 `elements`；每 Clip 至多一个视频 Element；Track 只有 `MEDIA` / `SUBTITLE`；`Clip` 无任何 compositing / transform 字段 | [ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[Core §15.11](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、`src/movix/core/_clip.py` |
+| 视频节目语义 | 每个 segment 仍是**单** top-visible `ProgramVideoSpan`；多轨重叠合法但不合成 | [Program §8.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、`src/movix/program/_element_evaluation.py::select_visible_video` |
+| 执行窗口 | `ProgramExecutionWindow.video` 有序、**互不重叠**；不是同刻多层 | [Program §28.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、`src/movix/program/execution_window.py` |
+| Source geometry | Core `VideoStream` 持久 `VideoDisplayTransform`（mirror + rotation），**不**持久 coded raster / source PAR；PAR 是 admission 取得的资源事实 | [Program §11.2](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、`src/movix/core/models.py`、`src/movix/app/_program_preview.py` |
+| Preview 构图 | decode / display transform / canvas **fit**/center/black 由 `movix._native.NativeVideoExecutor` 承担；当前是自动 fit（`scale = min(...)`），非原尺寸/裁切 | `native/movix_native/src/executor.rs::canvas_layout`、`compose_canvas_frame` |
+| Export 构图 | PyAV filtergraph `hflip`/`transpose` → `scale=bicubic` → `setsar=1` → `pad=black` → `colorspace=bt709 tv` → `format`；当前自动 fit，单源 top-visible，非方形 Canvas PAR 在 plan 层以 `export_preset_unsupported` 拒绝 | `src/movix/export/_pyav_backend.py::_FrameTransformer`、`planning.py::_canvas_preset` |
 | Editing / history | 每标签 `ProjectSession` 唯一拥有 Project/history/saved baseline/dirty/revision；复合 Clip operation 已在同一 history engine 内接线 | [Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md) |
 | 多标签 | 多标签 Workspace / per-tab ProjectSession 已接线 | [Workspace Lifecycle](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) |
 | Python 依赖边 | `movix.media` 当前**不**导入 `movix.program`；`movix.app`/`movix.export` 是把 Program 纯值转成 media/native 请求的桥 | 根 `AGENTS.md`、`src/movix/media/`、`src/movix/app/_program_preview.py` |
 
-仍真实存在的缺口：没有 transition / Transform / Opacity / blend / effect stack / mask / keyframe 的持久模型；Program 仍是单 top-visible；执行窗口与两端 backend 不表示同刻多层。
+仍真实存在的缺口：没有 transition / Transform / Opacity / blend / effect stack / mask / keyframe 的持久模型；Program 仍是单 top-visible；执行窗口与两端 backend 不表示同刻多层；两端构图都是自动 fit。本架构的 §6–§10 是对这些缺口的受控扩展，不改变 §2.3 的不变量。
 
 ## 4. Owner、合法依赖方向与本地执行器
 
@@ -84,8 +87,8 @@ owner、依赖、compositor 边界 -> 本 Architecture + ADR-0004 / 0008 / 0009 
 
 ### 4.2 本地 Rust 执行器职责
 
-- owns：物理 decode session、display transform、按 Clip Transform 取样并裁切到 Canvas、**物理视频合成**、运行时调度/latest-wins/取消/有界缓存、音频 work 调度。
-- 输入：由调用方传入的**纯值**（source binding/revision、精确 `source_range`、`display_transform`、`canvas_intent`、每层 `opacity`/`blend_mode`、exact PTS）。
+- owns：物理 decode session、Core display transform、按 Clip Transform 布置每层、边取样边裁切到 Canvas、**唯一共享物理视频合成**（`movix.media` 公共纯值入口包装的同一编译实现，Preview 与 Export 同批消费）、运行时调度/latest-wins/取消/有界缓存、音频 work 调度。
+- 输入：由调用方传入的**纯值**（每层 source binding/revision、精确 `source_range`、`display_transform`、`ClipTransform`、`opacity`、`blend_mode`、source pixel aspect、exact PTS，以及 `canvas_intent`）。
 - 不 owns：Project/Timeline/Track/Clip 结构、层选择、层顺序、节目时间映射、transition 进度、Program 参数含义。
 - 不接收：Qt/PyAV 自持对象作为工程真相；Project/Program 类型作为可写状态。
 
@@ -108,12 +111,12 @@ movix.media 公共纯值 / 本地执行器（decode + display transform + Clip T
 ## 5. 持久真相与身份
 
 - **每种持久对象只在一个 graph-owned 位置拥有唯一真相**（ADR-0004 §3、ADR-0008）：
-  - **Clip 固定属性**：Transform、Clip Opacity、blend mode 是 **Clip-owned** 固定值，不可添加/删除/重排，不进入 effect stack。每 Clip 至多一份。
+  - **Clip 固定属性**：Transform、Clip Opacity、blend mode 是 **Clip-owned** 固定值，不可添加/删除/重排，不进入 effect stack。每 Clip 至多一份，身份由 `clip.id` 唯一确定。
   - **transition**：Timeline-owned 独立对象集合，稳定 ID + 精确 cut 引用（同一 Track 上无 gap/overlap 的相邻左/右 Clip）。
   - **effect stack**：Clip-owned 有序 entry 集合；每 entry 稳定 ID、类型、参数、`enabled`；只有 crop/blur/sharpen。
   - **mask**：至多一个，owner 是关联的 blur/sharpen entry。
   - **keyframe**：属于一个 Clip 的一个可动画参数，保存 Clip-local 精确时间、值与固定插值。
-- 身份稳定：rename、settings 修改、Save/Save As、视图重建、Undo/Redo 都不改变上述 ID。
+- 身份稳定：rename、settings 修改、Save/Save As、视图重建、Undo/Redo 都不改变上述 ID。Clip compositing 没有独立 ID，它随宿主 Clip 身份。
 - ProgramSettings 不吸收上述内容；即使 Sequence-master effect 落地，也仍是 graph-owned 对象（ADR-0004 §4）。
 - 每 Clip 仍至多一个视频 Element。**多层由多条 Media Track 各自持有视频 Clip 实现**，不由单 Clip 多视频 Element 实现；若未来需要单 Clip 多视频，必须以新 ADR 显式 supersede ADR-0008 并解决层序归属。
 
@@ -121,117 +124,124 @@ movix.media 公共纯值 / 本地执行器（decode + display transform + Clip T
 
 ### 6.1 语义 owner
 
-`movix.program` 是层序、transition 进度、参数含义与固定处理顺序的**唯一**解释者。它决定每个 Program 时刻存在哪些视觉层、其 bottom-to-top 顺序（`(track index, element index)` 升序，最后一项为顶层）、每层的 Clip-local 参数，以及平台无关 capability requirement。Program 不做像素运算、不 decode、不读写 Project/history。
+`movix.program` 是层序、transition 进度、参数含义与固定处理顺序的**唯一**解释者。它决定每个 Program 时刻存在哪些视觉层、其 bottom-to-top 顺序（`(track index, element index)` 升序，最后一项为顶层）、每层的 Clip-local 静态参数，以及平台无关 capability requirement。Program 不做像素运算、不 decode、不读写 Project/history。
 
 ### 6.2 从 top-visible 到有序多层（原子替换义务）
 
 [Program §8.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) 已声明：一旦 Core 加入 opacity/blend/mask/transition，必须在同一 program owner 与 Contract 内扩展，不得继续用 top-visible 冒充合成。本架构落实该扩展，并固定实施义务：
 
-- `ProgramSegment` 的单一 `video` 被**有序视频层集合**取代；同一时刻允许多层重叠。
-- segment 边界是 query 边界与所有层起止/层序变化的有序并集；相邻 segment 只在全部层 identity 与 affine source mapping 连续时合并。
+- `ProgramSegment` 的单一 `video` 被**有序视频层集合**取代；同一时刻允许多层重叠。每层携带 identity、`timeline_range`、`source_range`、`conform` 与 Clip-local 静态 `ClipTransform` / `opacity` / `blend_mode`。
+- segment 边界是 query 边界与所有层起止/层序变化的有序并集；相邻 segment 只在全部层的 identity、affine source mapping 连续且 `ClipTransform`/`opacity`/`blend_mode` 逐值相同时合并。
 - **实现时必须由 owner 在同一批内原子替换** [Program §8.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) 与 [Program §28.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)（“窗口视频互不重叠”→“区间内有序层栈”），并同批替换 DTO、语言向量与全部 consumer；不得并存 top-visible-only 与多层两条产品路线、兼容字段或 fallback（ADR-0006）。
-- 单层、Normal、opacity = 1 的层选择与源时间仍可沿用回归 oracle；画面必须以新默认原尺寸/裁切向量验收，不等同旧自动 fit。
+- 单层、Normal、identity Transform、opacity = 1 的层选择与源时间仍可沿用回归 oracle；画面必须以新默认原尺寸/裁切向量验收，不等同旧自动 fit。
 
-### 6.3 capability requirement
+### 6.3 固定处理顺序
+
+```text
+有序 effect stack -> Clip Transform -> Clip Opacity / blend compositing
+```
+
+首批 stack 缺席（恒等），实际执行 Clip Transform 与 opacity/Normal 合成。默认 Transform 将源显示尺寸居中保持 1:1，大于 Canvas 时裁切；用户手动移动/等比缩放/旋转。后续批次按同一顺序插入，不改变已交付语义。数值范围、单位、锚点与规范化由配套 Contract §3 拥有。
+
+### 6.4 capability requirement
 
 Program 声明平台无关能力需求，consumer 各自提供 evidence：
 
 | 输入 | 视频 requirement |
 | --- | --- |
 | 每个 unique exact Video source | `VIDEO_DECODE_EXACT_STREAM`（既有） |
-| 单层默认 Transform、Normal、opacity = 1 | 仍需可执行默认原尺寸/裁切构图；具体 closed requirement 待复审，不可直接复用旧自动 fit 能力证明 |
-| 任一静态 Transform 变更或层合成 | 必须有相应 Transform/合成能力 evidence；旧候选 `VIDEO_LAYER_COMPOSITE` 只覆盖层合成，不足以证明单层 Transform 可执行 |
+| 每个 unique exact Video source 的 sample conform | `VIDEO_SAMPLE_CONFORM`（既有） |
+| 每个 unique exact Video source 的 Core display transform | `VIDEO_DISPLAY_TRANSFORM`（既有） |
+| 每个 unique exact Video source 的静态 Clip Transform（含默认 identity） | **`VIDEO_CLIP_TRANSFORM`**，逐值携带该层的 `ClipTransform`；替换旧 `VIDEO_CANVAS_FIT` |
+| 任一求值 instant 存在 ≥2 个重叠视频层，或任一视频层 `opacity < 1` | **`VIDEO_LAYER_COMPOSITE`**（无参数；首批 blend 仅 `normal`，未来非 Normal 也由本 requirement 覆盖） |
+| 任一 success | `BLACK_CANVAS_BACKGROUND`（既有） |
+| full/range 相邻 segment 的层 identity/source 改变 | `VIDEO_HARD_CUT`（既有） |
 
-consumer 缺少所需 evidence 时以既有 `CAPABILITY_UNSUPPORTED` / `CAPABILITY_UNKNOWN` 进入 `BLOCKED`；新 closed requirement 名称与触发谓词待 Contract 复审确定。Program 语义与层集合不因单端能力改变（ADR-0004 §11、`FXK-REQ-132`）。
-
-### 6.4 固定处理顺序
-
-stack → Transform → Opacity/blend。首批须交付静态 Transform 与 Opacity/Normal；stack 缺席时为恒等。默认 Transform 将源显示尺寸居中保持 1:1，大于 Canvas 时裁切；用户手动移动/等比缩放。后续批次按同一顺序插入，不改变已交付语义。
+- 旧 `VIDEO_CANVAS_FIT` 随本批删除：默认原尺寸/裁切与旧自动 fit 是不同节目语义，不能复用旧能力证明。
+- `VIDEO_LAYER_COMPOSITE` 不能遗漏**单层移动/缩放/旋转**：单层非 identity Transform 仍至少需要 `VIDEO_CLIP_TRANSFORM`；只有 ≥2 层或 opacity<1 才额外要求 `VIDEO_LAYER_COMPOSITE`。
+- consumer 缺少所需 evidence 时以既有 `CAPABILITY_UNSUPPORTED` / `CAPABILITY_UNKNOWN` 进入 `BLOCKED`；Program 语义与层集合不因单端能力改变（ADR-0004 §11、`FXK-REQ-132`）。
+- 同时可执行的视频层数不是 Program 语义的一部分，也不设固定产品层数上限；consumer evidence 声明共享 compositor 的确定性执行资源预算，preflight 按冻结窗口的 canvas 显示光栅与每层源栅格/PAR 计算具体 instant 工作集，超过预算时 typed `BLOCKED`，不得静默丢弃层或降级。
 
 ## 7. 物理合成路径决策（对照 ADR-0011）
 
 ### 7.1 决定
 
-- **语义 owner 唯一**：`movix.program` 决定层集合、层顺序、源时间与合成参数；两个 backend 都不得重新选层或重算参数。
-- **首批物理执行**：Preview 由本地执行器（`movix._native.NativeVideoExecutor` 扩展）执行合成；Export 由离线 PyAV backend 执行合成。两端都消费同一 Program 层集合与同一 owner 定义的合成语义。
-- 这是**有界的 realtime/offline executor 分工**，不是长期双 compositor：见 §7.4 退出条件。
+- **语义 owner 唯一**：`movix.program` 决定层集合、层顺序、源时间与合成参数；任何执行端都不得重新选层或重算参数。
+- **单一共享物理 compositor**：`movix.media` 本地边界提供一个纯值入口“规范化有序层栅格 + 参数 + canvas 几何 -> 最终 Canvas RGB24”，并只保留一份编译实现。Preview（`NativeVideoExecutor` 内部）与 Export（PyAV decode 后经 `movix.media` 公共 API）**同批消费同一实现**；Export 只保留自身 decode/encode/mux owner。
+- **旧 §7 选择被替换的依据（待实施核实）**：旧草案选择“Preview native + Export per-backend PyAV filtergraph 两个 compositor，并以 §7.4 作为限时退出条件”。本版设计拟采用如下依据：native decode 输出已是 RGB24，既有 native 已有 RGB24/PAR/canvas 取样与预算/取消框架，可抽出纯值共享 compositor；Export 拟在 PyAV decode 后调用它，不需迁移 Export 解码/编码/任务 owner。因此 §7.4“共享离线合成边界先行便利”的条件按本设计**拟成立**，实际可行性必须在实施批次核实；核实前不得视为已成立。
+- **代价与退出条件**：Export 从自持 FFmpeg filtergraph 合成改为调用共享 compositor，离线每帧多一次 Python↔native 纯值边界与 RGB24 缓冲拷贝；成本由离线预算与 `movix.media` 公共入口承担并可测。首个需要组合多个合成语义（transition/effect stack/mask/keyframe）的批次前，共享 compositor 必须已承载该批次语义；若不能，按 §7.4 升级 ADR-0011，而不是恢复第二 compositor。
 
-### 7.2 与 ADR-0011 / ADR-0004 的相容性论证（不依赖“成本低”或“共享向量”）
+### 7.2 与 ADR-0011 / ADR-0004 的相容性论证
 
-- ADR-0004 §10 明确：Program Monitor 与 Export **可以因 realtime/offline 能力不同得到不同的显式结果**，但共同消费同一节目语义与能力需求。实时与离线本就是两个 executor。
-- ADR-0011 §6 明确：Preview 与 Export 消费**同一 Program execution semantics**；“Neither may independently choose contributions, source time, layer order, transition progress, or effect parameters.” 该禁令约束的是**语义选择**，不是物理实现数量。ADR-0011 §3 的“eventual shared executor owns video composition”是**迁移目标**，不是禁止在迁移期内由两个 consumer 各自执行。
-- 因此，per-backend 合成**只有**在同时满足以下全部条件时才是相容的（缺一即不相容，见 §7.4）：
-  1. `movix.program` 是唯一层选择/排序/参数解释者；backend 只执行收到的层；
-  2. 共同颜色/取样阶段与可比较像素边界先经 Contract 复审锁定；当前 Preview bilinear RGB24 与 Export bicubic/BT.709 limited 不支持宣称完整画面逐字节等价；
-  3. 无 fallback：任一端缺复审后确定的 Transform/合成能力 evidence 时 `BLOCKED`，不得静默丢层、换算法或退回旧自动 fit；
-  4. 不存在第二产品路线或第二 Program 解释；
-  5. 有明确的、可判定的迁移退出条件，使重复实现不得长期存在。
-
-  这不是“没有双 owner”的宣称：本文明确承认存在**两个物理合成实现**；本文的结论是它们作为 realtime/offline executor 与 ADR-0004 §10 / ADR-0011 §6 相容，但只允许作为**限时迁移**存在。
+- ADR-0004 §10 允许实时/离线因能力不同得到不同显式结果，但要求共同消费同一节目语义与能力需求。共享 compositor 同时满足“同一语义 + 同一物理合成实现”，比 ADR-0004 的下限更严格。
+- ADR-0011 §6 要求 Preview 与 Export 消费同一 Program execution semantics 且不得各自选择层/源时间/顺序/参数；共享 compositor 由 Program 纯值驱动，执行端不重选。
+- ADR-0011 §3 的“eventual shared executor owns video composition”拟在本批对**合成**一项兑现（**待实施**）：decode 仍是 realtime native vs offline PyAV 的合理分工，实施完成后合成不再有第二实现。
 
 ### 7.3 真实过渡范围
 
 | 维度 | 是否共享 | 说明 |
 | --- | --- | --- |
 | 层集合、层顺序、源时间、每层 Transform/opacity/blend | 共享（Program 唯一） | 两端逐值消费同一 Program 输出 |
-| capability requirement 词汇与 preflight 子判定 | 共享（`movix.preflight`） | Transform/合成 evidence 两端各自提供；closed requirement 待复审 |
-| 合成公式与舍入 | 规范化输入上的计算规则（待覆盖率复审） | 完整画面逐字节等价需另行统一颜色/取样阶段 |
+| capability requirement 词汇与 preflight 子判定 | 共享（`movix.preflight`） | `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE` evidence 两端各自提供 |
+| display transform + PAR 几何 + Clip Transform + 取样 + 边缘 alpha + Normal 合成 + 单次舍入 | **共享（同一编译 compositor）** | `movix.media` 公共纯值入口；Preview 内部与 Export 同批调用 |
+| 输入颜色归一化到 BT.709 RGB24 | 各自解码实现（本批不统一） | native swscale vs PyAV；只承诺相同归一化输入 -> 相同 Canvas RGB24。跨端颜色归一化统一与 Preview 颜色政策属 Color 工作范围（`COLR-REQ-014`/`015`/`017`/`035`/`049`），本批不实现、不迁移、不声明跨端颜色一致（见 Contract §6.6） |
 | 物理 decode | 各自 | Preview 本地引擎；Export PyAV |
-| display transform / canvas sampling | 各自（当前事实；待复审） | 旧自动 fit 将在 Program/consumer 同批替换；新的原尺寸/裁切与颜色/取样等价边界尚未锁定 |
-| 物理 compositing 实现 | 各自（本批临时） | Preview native；Export PyAV |
-| 输出封装 | 各自 | Preview→QImage；Export→PyAV encode/mux |
+| 输出封装 | 各自 | Preview→QImage（RGB24）；Export→PyAV encode/mux（BT.709 limited） |
 
-### 7.4 退出条件（硬性）
+### 7.4 退出条件（本批拟触发，待实施核实）
 
-以下条件**先到者**触发 Export 合成实现必须原子切换到共享本地执行器并删除 PyAV 合成实现：
+旧条件是“共享本地执行器提供可用的离线合成边界后，Export 合成必须原子切换并删除 PyAV 合成实现”。本版设计拟以本批新增的共享 compositor 纯值入口作为该边界（**待实施核实**）：它消费纯值有序层栅格与精确样本，返回确定性的最终 Canvas RGB24。因此：
 
-1. 共享本地执行器提供可用的离线合成边界（deterministic frame pull + exact PTS）之后的首个 Effects 批次；或
-2. 首个需要组合多个合成语义（transition / effect stack / mask / keyframe）的批次开始之前。
+1. **本批拟满足退出条件（待实施）**：Preview 与 Export 同批切换到共享 compositor，删除 Export filtergraph 合成与旧 native 自动 fit 构图；不保留第二 compositor。实施完成并通过最终门之前，退出条件不算已满足。
+2. 首个需要组合多个合成语义（transition / effect stack / mask / keyframe）的批次开始前，共享 compositor 必须扩展承载该批次语义；若不能，按 ADR-0011 显式增量处理，而不是恢复 per-backend 合成。
 
-若在该窗口内无法完成切换，**不得**继续扩展 per-backend 合成；必须先把本决定升级为 ADR-0011 的显式增量（Supersede 或以新 ADR 记录），说明为何长期共享执行器不能承载，而不是让重复实现默认长期化。
+若实现阶段发现共享 compositor 无法在两端交付（例如 Export 无法在 decode 后构造归一化输入），必须停止该切换并升级 ADR-0011，不得静默保留两套合成。
 
 ### 7.5 跨端等价验证
 
-- 固定 fixture 上断言：层集合、层顺序、每层 identity/source_range、`opacity`/`blend_mode`、capability requirement 逐值相同。
-- 固定规范化输入上的合成计算验证层序、覆盖率与舍入；完整输出逐字节断言需先固定两端共同的颜色/缩放/取样阶段，当前不得用合成向量代替最终画面证明。
-- 扫描证明 backend 没有 Track/Clip 遍历或层重选路径。
+- 固定 fixture 上断言：层集合、层顺序、每层 identity/source_range、`ClipTransform`、`opacity`、`blend_mode`、capability requirement 逐值相同。
+- 两端以相同归一化 RGB24 层栅格与参数调用同一共享 compositor，逐字节断言 **Canvas RGB24** 相等；同时验证默认原尺寸、超界裁切、层外透出、手动等比缩放/任意角旋转的边缘 alpha 与单次舍入。
+- 编码/显示阶段（RGB24→yuv420p→H.264；RGB24→QImage）以有界容差单独验证，不并入逐字节门。
+- 扫描证明 backend 没有 Track/Clip 遍历、层重选或第二合成路径。
 
 ### 7.6 被拒绝的替代方案
 
-- **永久双 compositor**：拒绝。违反 ADR-0011 §3 的长期共享执行器方向，且无退出条件。
-- **首批即强制共享执行器**：技术上可行，但要求 Export 视频 pipeline 从 PyAV filtergraph 迁移到本地执行器，属独立的大范围 cutover；本批选择限时 per-backend 迁移并以 §7.4 收口。若用户要求同批共享，应按 §7.4 直接执行共享接线，而不是保留双实现。
+- **永久或限时双 compositor**：拒绝。本设计拟采用共享纯值 compositor 路线；实施核实可行后不发生双 compositor。
+- **强制迁移 Export 全部 decode/encode/task owner 到本地执行器**：拒绝。超出共享合成本身且非必要；Export 保留 PyAV decode/encode/mux，只把合成委托给共享 compositor。
+- **在 Preview 静默只显示顶层而 Export 合成**（或反之）：拒绝。违反 `FXK-REQ-132`。
+- **用精确有理数中间值 + 任意角仿射**：拒绝。sin/cos 一般非有理数；持久值精确与物理取样浮点是两层，见 Contract §6.4/§6.5。
 
 ## 8. Preview 执行
 
-- 执行窗口从“互不重叠的视频时间序列”扩展为“按区间划分的有序层栈”：每段携带自底向上的层，每层含 identity、source_range、静态 Transform、opacity、blend。
+- 执行窗口从“互不重叠的视频时间序列”扩展为“按区间划分的有序层栈”：每段携带自底向上的层，每层含 identity、source_range、`ClipTransform`、opacity、blend。窗口提供“某时刻的有序层样本 tuple”，不再只返回单个 top-visible 样本。
 - 本地执行器在 Core display transform 后按 Clip 静态 Transform 布置每层；只在层实际覆盖的 Canvas 区域合成，大于 Canvas 的部分裁切；全部层无覆盖才以节目黑填充。
 - 执行器只消费窗口纯值，不遍历 Track/Clip、不重算层序/参数。
-- Qt 只桥接 `QImage` 与呈现区，不重做 transform/fit/compositing。
+- 一个权威 Preview 帧需求携带**该时刻全部有序层**；任一层失败使整个帧失败并指出失败层，不得降级为“只显示下层成功”。帧需求身份、每层 revision/binding、取消/latest-wins/cache 预算由 Contract §7 拥有。
+- Qt 只桥接 `QImage` 与呈现区，不重做 transform/fit/compositing；Program Monitor 的越界编辑框是 session-only 的呈现与 intent，不进入节目像素。
 - 未提交草稿不改变 Program；stale/generation 旧结果不覆盖新 revision；失败不产生“无效果成功”画面（`FXK-REQ-130`、`FXK-REQ-131`）。
 - 严格物理 present 门按 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md) 仍 `Deferred`；本架构不据此宣称已验收。
 
 ## 9. Export 消费
 
 - Export 从同一 `ProgramEvaluationSuccess` 构建离线 plan；`RenderSegment` 的视频从单一 source 扩展为有序层集合，携带与 Preview 相同的层序与参数。
-- 离线 backend 按同一固定顺序合成后再编码；不得重新选层、顺序或参数，不得删除已启用能力后继续（`FXK-REQ-132`）。
-- 离线 backend 缺少复审后确定的 Transform/合成能力 evidence 时 preflight `BLOCKED`，不生成语义错误的“成功”文件。
+- 离线 backend 按同一固定顺序（Contract §6.4）合成后再编码；不得重新选层、顺序或参数，不得删除已启用能力后继续（`FXK-REQ-132`）。
+- 离线 backend 保留 PyAV decode/encode/mux owner：decode 后按归一同颜色政策转为 RGB24，调用 `movix.media` 公共共享 compositor（§7.1）得到 Canvas RGB24，再 `format`/`colorspace` 转 yuv420p BT.709 limited 编码。缺共享 compositor 或 `format`/`colorspace` evidence 时 preflight `BLOCKED`，不生成语义错误文件。
+- 非方形 Canvas PAR 仍按现有 Export 契约在 plan 层以 `export_preset_unsupported` 拒绝；Preview 继续支持非方形 Canvas PAR。
 - frozen job 只消费启动时冻结的 Project / 媒体 revision / 节目设置 / 合成意图；后续编辑、Undo/Redo、Save、切标签不改 active job（`FXK-REQ-135`、`FXK-REQ-136`）。
-- Export 合成为 §7.4 限时实现；退出条件触发时必须切换到共享执行器。
+- Export 合成拟不再是 per-backend 限时实现：本批拟切换到共享 compositor（§7.4，**待实施**）。
 
 ## 10. 首批交付范围、真实 consumer、原子切换与删除条件
 
 ### 10.1 首批范围（B：完整用户闭环）
 
-**首批修订目标：Clip-owned 静态 Transform + 静态 Opacity + Normal 多层视频合成**，须具备用户可提交、可保存重开、可撤销且 Preview/Export 一致的完整闭环；下列 B 旧清单仅在本增量下解读：
+**首批目标：Clip-owned 静态 Transform（position/scale/rotation）+ 静态 Opacity + Normal 多层视频合成**，须具备用户可提交、可保存重开、可撤销且 Preview/Export 一致的完整闭环：
 
-- 默认保持原始显示尺寸居中，小素材不放大，大素材由 Canvas 裁切；用户可在 Program Monitor 的越界构图框拖动/等比缩放，也可在设置面板精确设置同一 Transform。框/手柄仅可越出 Canvas、不可越出应用窗口；监看视图缩放是 session-only。
+- 默认保持原始显示尺寸居中，小素材不放大，大素材由 Canvas 裁切；用户可在 Program Monitor 的越界构图框拖动/等比缩放/（设置面板）旋转，也可在设置面板精确设置同一 Transform。框/手柄仅可越出 Canvas、不可越出应用窗口 Preview 编辑区域；监看视图缩放是 session-only。
 - 层外区域没有该层的颜色/opacity，须透出下层；最终无层覆盖处是节目黑底。
-- 精确 Transform 数值、v0.6 持久编码、edge coverage 与跨端颜色/取样验收在配套 Contract 复审收口前不得实施。
-
-- 每个含视频 Element 的 Clip 拥有持久 `opacity`（精确有理数 [0,1]，默认 1）与 `blend_mode`（closed token，首批唯一值 `normal`）。
-- 存在**真实用户编辑入口**（见 Contract §9）：用户可提交一次 opacity（及 blend）变更，经 app command → editing transaction → 统一 history 落地。
+- 每个含视频 Element 的 Clip 拥有持久 `ClipCompositing`（精确有理数 opacity [0,1] 默认 1、closed blend token 首批唯一值 `normal`、唯一 `ClipTransform`）。
+- 存在**真实用户编辑入口**（见 Contract §9）：用户可提交一次 Transform 或 opacity 变更，经 app command → editing transaction → 统一 history 落地。
 - Save/Reopen 完整恢复；Undo/Redo 精确恢复；dirty 与 saved baseline 一致。
-- Preview 与 Export 一致消费同一层语义。
+- Preview 与 Export 共享同一合成实现；在 Canvas RGB24 阶段逐字节一致，编码/显示阶段一致性以有界容差验证。
 - 每个 Project/标签独立；多标签隔离；迟到结果丢弃。
 
 ### 10.2 首批非目标
@@ -242,30 +252,33 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 | owner | 必须消费/改变 |
 | --- | --- |
-| `movix.core` | Clip-owned 静态 Transform 与合成参数、校验、精确值表示 |
+| `movix.core` | `ClipCompositing`/`ClipTransform` 值、校验、精确值表示、`Clip.compositing` 字段 |
 | Project JSON format | 唯一 v0.6 reader/writer；旧 schema 拒绝 |
-| `movix.compiler` | 由 Core 构造默认 `normal`/1 的合法 v0.6 Clip |
-| `movix.editing` | 静态 Transform 与 Opacity/Normal 编辑；同一 history engine |
-| `movix.app` | Command id/payload、Router、effect executor、per-tab session、UI intent 路径 |
-| `movix.ui.qt` | Program Monitor 越界构图框与设置面板的真实编辑入口 + Preview 呈现 |
-| `movix.program` | 有序多层 segment、每层 Transform/Opacity/Blend 参数、复审后的能力 requirement |
-| `movix.media`（本地执行器） | Preview 物理合成；只消费纯值，不 import program |
-| `movix.preflight` | 复审后的 Transform/合成 evidence 子判定（两端） |
-| `movix.export` | plan 层集合、离线 backend 合成、preflight |
+| `movix.compiler` | 由 Core 构造默认 identity/normal/1 的合法 v0.6 Clip |
+| `movix.editing` | 静态 Transform 与 Opacity/Normal 编辑；同一 history engine；propagation |
+| `movix.app` | Command id/payload、Router、effect executor、per-tab session、UI intent 路径、多层的 Preview demand 投影 |
+| `movix.ui.qt` | Program Monitor 越界构图框与设置面板的真实编辑入口 + Preview 多层呈现 |
+| `movix.program` | 有序多层 segment、执行窗口、每层 Transform/Opacity/Blend 参数、新的能力 requirement |
+| `movix.media`（本地执行器 + Rust） | **唯一共享物理多层 compositor** 公共纯值入口，Preview 与 Export 同批消费；只消费纯值，不 import program |
+| `movix.preflight` | `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE` evidence 子判定（两端） |
+| `movix.export` | plan 层集合；decode 后经 `movix.media` 公共 API 调用共享 compositor，保留 PyAV decode/encode/mux；preflight |
 | fixtures / examples / smoke / vectors | 重建为 v0.6 与多层语义 |
 
 ### 10.4 原子切换点
 
-1. **格式切换**：v0.6 唯一 reader/writer 上线；`ProjectStorage`/`ProjectSession`/Compiler/fixture/example/smoke 同批切换；旧 schema 拒绝。
-2. **Program 语义切换**：有序多层 DTO、执行窗口、Preview 适配器、Export plan、语言向量同批切换；删除 top-visible-only 选择路径。
-3. **合成执行切换**：Preview 本地执行器与 Export 离线 backend 同批具备复审后的 Transform/合成能力；两端按锁定的像素阶段验证等价。
-4. **编辑入口切换**：真实 UI 入口 + command/history 同批可用；不得先上假按钮。
+以下切换点必须在一个授权批次内完成；批次内部按顺序构建，但不得在中间态留下“半 v0.5/半 v0.6”“半 top-visible/半多层”的可发布绿态：
+
+1. **Core 地基**：`ClipCompositing`/`ClipTransform` 值对象、校验、规范化与 typed 错误；`Clip` 构造/`_rebuild`/`slip_clip`/detach/placement/compiler 的传播。此步与第 2 步同批提交，不单独发布。
+2. **格式切换**：v0.6 唯一 reader/writer 上线；`ProjectStorage`/`ProjectSession`/Compiler/fixture/example/smoke 同批切换；v0.5 结构化拒绝。
+3. **Program 语义切换**：有序多层 DTO、执行窗口、Preview 适配器、Export plan、语言向量同批切换；删除 top-visible-only 选择路径与 `VIDEO_CANVAS_FIT`。
+4. **合成执行切换**：共享 compositor 公共入口落地；Preview 本地执行器与 Export 离线 backend 同批调用同一实现，具备 `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE` 能力；两端按 Contract §6.6 在同一 Canvas RGB24 阶段逐字节验证，编码/显示阶段单独验证。
+5. **编辑入口切换**：真实 UI 入口 + command/history 同批可用；不得先上假按钮。
 
 ### 10.5 旧路线删除条件
 
 - v0.6 成为唯一 reader/writer 且全部 fixture/example/smoke 重建后，删除 v0.5 reader/writer 与 v0.5 fixture。
-- Program 多层与全部 consumer 切换后，删除单 `video` `ProgramSegment`、top-visible-only 选择路径、自动 fit 作为节目默认构图的路径、ExportPlan §6 的 lower-layer 忽略语义与相关旧向量。
-- §7.4 退出条件触发后，删除 Export PyAV 合成实现（若已切换到共享执行器）。
+- Program 多层与全部 consumer 切换后，删除单 `video` `ProgramSegment`、top-visible-only 选择路径、自动 fit 作为节目默认构图的路径、`VIDEO_CANVAS_FIT`、ExportPlan §6 的 lower-layer 忽略语义与相关旧向量。
+- 共享 compositor 切换同批删除 Export PyAV filtergraph 合成实现与 native 旧自动 fit 构图；§7.4 条件按本设计**拟触发**（待实施核实）。
 - 全程不得保留兼容 reader、migration、fallback、双 writer 或双产品路线（ADR-0006）。
 
 ### 10.6 需重建的正式 fixture / example / smoke 输入（实施盘点）
@@ -276,15 +289,14 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 - language vectors：`tests/vectors/program_semantics/v0_1/pse_*.json`、`tests/vectors/export_plan/v0_1/basic_program.json`、`tests/vectors/preview_video/v0_1/frame_selection.json` 及其 generator。
 - example：`examples/simple_plan_to_project.py`。
 - smoke 文档中登记的本地工程输入（`tests/fixtures/media/*.movix.json` 派生项）。
-- **受保护用户工程 `test/测试用/test02.movix` 不得覆盖或迁移**；它由用户在正式入口人工验证时自行处理。
-
-盘点结果与重建清单由实现批次负责；本设计只登记边界，不列出可提交文件白名单。
+- **受保护用户工程 `test/测试用/test02.movix` 不得覆盖、迁移、格式化或重建**；它在 v0.6 切换后按 ADR-0006 被结构化拒绝，属预期行为，由用户在正式入口自行处理。
+- 本任务临时文件只放 `tests/.tmp/static-transform-compositing/`；盘点结果与重建清单由实现批次负责，本设计只登记边界，不列可提交文件白名单。
 
 ### 10.7 后续批次依赖顺序
 
 ```text
-1. 首批：静态 Transform + 静态 Opacity + Normal 多层合成完整闭环；精确值、持久格式、两端消费与像素边界必须在实施前同步收口
-2. transition 家族：复用首批的层语义与合成，新增 transition 身份/handles/进度
+1. 首批：静态 Transform + 静态 Opacity + Normal 多层合成完整闭环
+2. transition 家族：复用首批的层语义与共享 compositor，新增 transition 身份/handles/进度；此批次前共享 compositor 必须已能承载 transition 语义（§7.4）
 3. effect stack + mask：Clip-owned entry 与关联 mask，按固定顺序执行
 4. keyframe：为 Transform / Opacity 增加 Clip-local 动画与插值
 5. 其余 blend mode 与更复杂编辑入口：逐项受控扩展
@@ -292,23 +304,25 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 ### 10.8 验证范围
 
-- **聚焦（复审后）**：Core 静态 Transform/Opacity 值校验与 no-op；v0.6 完整 codec round-trip 和旧 schema 拒绝；editing/真实 UI 两入口同一事务、Undo/Redo/stale/dirty；Program 原尺寸/裁切/层外透明向量；Preview offscreen semantic Driver 与 Export frozen/preflight；跨端仅按复审锁定的像素阶段比较。
+- **聚焦（复审后）**：Core 值校验/规范化/no-op；v0.6 完整 codec round-trip 和旧 schema 拒绝；editing/真实 UI 两入口同一事务、Undo/Redo/stale/dirty/locked；Clip 传播（split/detach/trim/placement）；Program 原尺寸/裁切/层外透明/多层序向量；Preview offscreen semantic Driver 与 Export frozen/preflight；跨端按 Contract §6.6 在同一 Canvas RGB24 阶段逐字节比较，编码/显示阶段单独容差验证。
 - **全量**：`python -m pytest`（含 offscreen UI）。
-- **人工（DEFERRED）**：正式 Windows `movix` 入口 GUI smoke；Preview 严格 present / surface interval 门（ADR-0011）仍 `Deferred`，不因本设计或 offscreen 通过而视为通过。
+- **人工（DEFERRED）**：正式 Windows `movix` 入口 GUI smoke（构图框拖动/缩放、设置面板、Undo/Redo/Save-Reopen、多层透出）；Preview 严格 present / surface interval 门（ADR-0011）仍 `Deferred`，不因本设计或 offscreen 通过而视为通过。
 
 ## 11. 风险与缓解
 
-- **两端合成实现分叉**：§7.4 硬退出条件；规范化输入上的合成向量，待共同像素阶段确定后再验证最终输出；backend 重选扫描。
+- **合成实现**：本批拟收敛为单一共享 compositor（**待实施**）；跨端在 Canvas RGB24 阶段逐字节比较，编码/显示阶段单独容差验证；backend 重选扫描。
 - **Program/执行窗口破坏性切换**：按 ADR-0006 同批替换全部 consumer 与语言向量，删除旧路线，不保留兼容字段。
-- **Export 迁移量**：§7.4 限定窗口；若无法在窗口内切换，升级 ADR-0011 而不是默认长期化。
-- **Transform 精确值及像素边界待收口**：首批已包含静态 Transform；需定义 source PAR 后的 1:1 单位、中心锚点、位置/缩放合法范围、边界像素覆盖/滤镜、v0.6 格式与 Preview/Export 共同比较阶段，不能引用旧自动 fit/单层逐像素等价作为 oracle。
-- **Color 未实现**：首批不新增颜色参数，沿用既有 BT.709 输出契约与既有 missing/conflicting 颜色阻塞政策（`FXK-REQ-059`、`FXK-REQ-139`）；不重建 Color。
+- **Export 迁移量**：本批拟同批切换到共享 compositor，不保留 filtergraph 合成（**待实施**）；离线每帧多一次 Python↔native 纯值边界与 RGB24 拷贝成本，由离线预算与 `movix.media` 公共入口承担。若无法交付共享入口，升级 ADR-0011 而不是默认长期化；`format`/`colorspace` 为 Export 仍需的证据，缺一即 `BLOCKED`。
+- **多层 Preview 预算**：权威帧需求携带全部层，会话/缓存预算按物理 source 去重；consumer evidence 声明确定性资源预算而非固定层数上限，超过即 typed `BLOCKED`，不静默丢层。
+- **Transform 精确值及像素边界**：契约已固定单位、锚点、范围、规范化、v0.6 编码、边缘 alpha、双精度累积与单次舍入，以及 Preview/Export 在同一共享 compositor 的 Canvas RGB24 阶段逐字节比较；不得引用旧自动 fit/单层逐像素等价作为 oracle。
+- **Color 未实现**：本批不新增颜色参数、不改变任何颜色政策、不迁移颜色词汇；沿用既有 BT.709 输出契约与既有 missing/conflicting 颜色阻塞政策（`FXK-REQ-059`、`FXK-REQ-139`）。跨端颜色归一化统一与 Preview 颜色政策留待 Color 工作按其产品要求收口，本批不声明跨端颜色一致（见 Contract §6.6）。
 
 ## 12. 复审结论
 
-- **待复审的边界**：ADR-0008 的多层经多 Track 表达、Program §8.3 已预期扩展、ADR-0004 §10 / ADR-0011 §6 支持 realtime/offline executor 分离、ADR-0006 支持 v0.6 破坏性切换；但 Program §11 的当前自动 fit/无裁切与新构图目标不一致，须在同一实施批替换。
-- 首批已确认 Clip 归属与 schema 切换方向；本设计保留 compositor 路径（§7）及原子接线边界，原 Opacity-only 首批范围被静态 Transform 增量替换，待重新复审。
-- **当前复审结论**：新增静态 Transform 与默认裁切后，旧的“无剩余待用户决定项/Accepted”不再适用；本架构及配套 Contract 进入待复审。下一门是固定精确构图与跨端规范化像素阶段，再重新审核首批范围与验收。
+- **待复审的边界**：ADR-0008 的多层经多 Track 表达、Program §8.3 已预期扩展、ADR-0004 §10 / ADR-0011 §6 支持 realtime/offline executor 分离、ADR-0006 支持 v0.6 破坏性切换；Program §11 的当前自动 fit/无裁切与新构图目标不一致，须在同一实施批替换，并同步 Program Contract §11/§15/§28。
+- 首批已确认 Clip 归属与 schema 切换方向；compositor 路径（§7）由旧“限时双实现”更新为“本批单一共享 compositor”，原 Opacity-only 首批范围由静态 Transform 增量替换。
+- **收口内容**：静态 Transform 表示、v0.6 closed 编码、多层 Program/window、唯一像素阶段顺序、capability 触发谓词、Preview 多层 demand/failure、Export 消费、UI 入口与原子批次文件地图均由配套 Contract §3–§12 与本架构 §6–§10 固定；本任务不实施、不验收。
+- **当前复审结论**：待总控复审本收口；复审通过后按 §10.4 在一个授权批次内实施，完成后才可重新审核接受首批范围与验收。
 
 ## 13. 已核实的替代边界
 
@@ -316,4 +330,5 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 - 不用单 Clip 多视频 Element 实现多层：违反 ADR-0008 P1 = A。
 - 不让 `movix.media` 依赖 `movix.program`：违反根依赖边；Program 纯值由 app/export 适配器传入执行器。
 - 不用 Qt/PyAV/GPU 对象作为效果真相或跨层共享状态：违反 ADR-0004 §12。
-- 不永久保留双 compositor，也不做“Preview 静默 bypass 而 Export 执行”或反之（`FXK-REQ-132`、ADR-0011 §3）。
+- 不保留第二 compositor：Preview 与 Export 同批调用 `movix.media` 的同一编译实现；不做“Preview 静默 bypass 而 Export 执行”或反之（`FXK-REQ-132`、ADR-0011 §3）。
+- 不在 Core 手写通用图形库、不在执行器中新增每像素任意精度有理数或解析多边形面积算法：Core 只拥有精确值、范围与规范化；物理取样、边缘 alpha 与 Normal 合成由 `movix.media` 的单一共享 compositor 承担（Contract §6.4/§6.5），其浮点权重的确定性边界由 Contract 固定。

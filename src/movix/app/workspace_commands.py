@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from movix.core import (
     Asset,
+    ClipBlendMode,
+    ClipTransform,
     CoreError,
     EntityId,
     LocalFileObservation,
@@ -40,6 +42,8 @@ from movix.editing import (
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
+    SetClipOpacityEdit,
+    SetClipTransformEdit,
     SplitClipEdit,
 )
 from movix.editing._edits import (
@@ -217,6 +221,8 @@ class CommandId(str, Enum):
     EDIT_SET_TRACK_MUTE = "edit.set_track_mute"
     EDIT_SET_TRACK_SOLO = "edit.set_track_solo"
     EDIT_SET_CLIP_MUTE = "edit.set_clip_mute"
+    EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
+    EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
     EDIT_SET_MAIN_TRACK = "edit.set_main_track"
     EDIT_ADD_MARKER = "edit.add_marker"
     EDIT_MOVE_MARKER = "edit.move_marker"
@@ -793,6 +799,46 @@ class SetClipMuteCommandPayload:
 
     def __post_init__(self) -> None:
         _strict_bool(self.muted, "muted")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipTransformCommandPayload:
+    """Replace one video Clip's whole persistent :class:`ClipTransform`.
+
+    The target Clip is explicit; a UI selection is never used in its place
+    (Contract §5/§9). The Core value object already rejects non-exact or
+    out-of-range fields, so an illegal draft never reaches the command.
+    """
+
+    clip_id: EntityId
+    transform: ClipTransform
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("transform must be a ClipTransform")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipOpacityCommandPayload:
+    """Replace one video Clip's opacity and Normal blend mode."""
+
+    clip_id: EntityId
+    opacity: Fraction
+    blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if isinstance(self.opacity, bool) or not isinstance(
+            self.opacity, Fraction
+        ):
+            raise TypeError("opacity must be an exact Fraction")
+        if self.opacity < 0 or self.opacity > 1:
+            raise ValueError("opacity must be within [0, 1]")
+        if not isinstance(self.blend_mode, ClipBlendMode):
+            raise TypeError("blend_mode must be a ClipBlendMode")
+        if self.blend_mode is not ClipBlendMode.NORMAL:
+            raise ValueError("blend_mode must be the normal token")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1785,6 +1831,34 @@ _COMMAND_DEFINITIONS = (
         "project_edit",
     ),
     _definition(
+        CommandId.EDIT_SET_CLIP_TRANSFORM,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipTransformCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_transform",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_OPACITY,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipOpacityCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_opacity",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
         CommandId.EDIT_SET_MAIN_TRACK,
         _C,
         None,
@@ -2003,7 +2077,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 56
+    or len(_COMMAND_REGISTRY) != 58
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -3841,6 +3915,30 @@ class WorkspaceCommandRouter:
                     "Set Clip Mute payload gate accepted an invalid value"
                 )
             request_or_reason = _clip_mute_edit_request(b_projection, payload.muted)
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_SET_CLIP_TRANSFORM,
+            CommandId.EDIT_SET_CLIP_OPACITY,
+        }:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip compositing command requires a target projection"
+                )
+            request_or_reason = _clip_compositing_edit_request(
+                b_projection, invocation.payload
+            )
             if isinstance(request_or_reason, str):
                 return self._command_rejected(
                     origin,
@@ -6225,6 +6323,52 @@ def _clip_mute_edit_request(
     )
 
 
+def _clip_compositing_edit_request(
+    projection: _TabProjection,
+    payload: SetClipTransformCommandPayload | SetClipOpacityCommandPayload,
+) -> ProjectEditRequest | str:
+    """Resolve an explicit Clip Transform/Opacity submission (Contract §5).
+
+    The target is the payload's explicit ``clip_id``; a UI selection is never
+    used in its place. A missing Clip, a locked Track or a Clip without a
+    video element is rejected with a stable code and zero side effects. The
+    rebuilding operation is a no-op when the submitted value equals the
+    current value; the editing engine reports ``NO_OP`` with no entry and no
+    revision advance.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    try:
+        clip = project.timeline.get_clip(payload.clip_id)
+    except CoreError:
+        return "clip_target_invalid"
+    if clip.compositing is None:
+        return "clip_compositing_target_invalid"
+    if isinstance(payload, SetClipTransformCommandPayload):
+        operation: SetClipTransformEdit | SetClipOpacityEdit = (
+            SetClipTransformEdit(
+                clip_id=payload.clip_id,
+                transform=payload.transform,
+            )
+        )
+        name = "Set clip transform"
+    else:
+        operation = SetClipOpacityEdit(
+            clip_id=payload.clip_id,
+            opacity=payload.opacity,
+            blend_mode=payload.blend_mode,
+        )
+        name = "Set clip opacity"
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        (operation,),
+        name,
+        impact_summary=(payload.clip_id,),
+    )
+
+
 def _detach_target(project, selection: SelectionSummary | None):
     """Resolve the exact composite Clip a Detach command may act on.
 
@@ -6462,6 +6606,8 @@ __all__ = [
     "ReorderTrackCommandPayload",
     "DetachClipCommandPayload",
     "SetClipMuteCommandPayload",
+    "SetClipOpacityCommandPayload",
+    "SetClipTransformCommandPayload",
     "SetMainMediaTrackCommandPayload",
     "SetTrackLockCommandPayload",
     "SetTrackMuteCommandPayload",

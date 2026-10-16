@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.5",
+  "schema": "movix.project.v0.6",
   "id": "sync-project",
   "name": "v0.10 A/V sync preview",
   "metadata": {},
@@ -175,7 +175,32 @@
                 "muted": false
               }
             ],
-            "metadata": {}
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
           },
           {
             "type": "clip",
@@ -249,7 +274,32 @@
                 "muted": false
               }
             ],
-            "metadata": {}
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
           },
           {
             "type": "clip",
@@ -323,7 +373,32 @@
                 "muted": false
               }
             ],
-            "metadata": {}
+            "metadata": {},
+            "compositing": {
+              "transform": {
+                "position_x": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "position_y": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "scale": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "rotation_degrees_cw": {
+                  "numerator": 0,
+                  "denominator": 1
+                }
+              },
+              "opacity": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "blend_mode": "normal"
+            }
           }
         ]
       },

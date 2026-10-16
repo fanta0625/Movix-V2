@@ -29,7 +29,6 @@ from movix.core import (
     TimeRange,
 )
 from movix.program import (
-    ProgramExecutionWindowVideo,
     ProgramExecutionWindowVideoSample,
     ProgramSourceKey,
 )
@@ -42,7 +41,7 @@ from movix.app import (
 )
 from movix.media import DecodedVideoFrame, MediaError
 from movix.media._native import load_native_module
-from movix.ui import PreviewFrame, PreviewRequest
+from movix.ui import PreviewFrame, PreviewLayerRequest, PreviewRequest
 
 
 _CLOSE_TIMEOUT_MS = 5_000
@@ -160,8 +159,6 @@ class _PreviewVideoDecodeThread(QThread):
         self,
         request: PreviewRequest,
         serial: int,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
         with self._condition:
             if self._closed:
@@ -173,12 +170,12 @@ class _PreviewVideoDecodeThread(QThread):
                 if oldest == serial:
                     break
                 del self._requests[oldest]
-        failure = _window_sample_failure(request, window_sample)
+        failure = _frame_layers_failure(request)
         if failure is not None:
             self._defer_failure(request, serial, failure)
             return
         try:
-            demand = self._demand(request, window_sample=window_sample)
+            demand = self._demand(request)
             executor = self._ensure_executor()
         except MediaError as error:
             self._defer_failure(
@@ -200,18 +197,16 @@ class _PreviewVideoDecodeThread(QThread):
         self,
         request: PreviewRequest,
         serial: int,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
         """Best-effort same-source future demand for the live serial."""
 
         with self._condition:
             if self._closed or serial != self._latest_serial:
                 return
-        if _window_sample_failure(request, window_sample) is not None:
+        if _frame_layers_failure(request) is not None:
             return
         try:
-            demand = self._demand(request, window_sample=window_sample)
+            demand = self._demand(request)
             executor = self._ensure_executor()
         except Exception:
             return
@@ -220,8 +215,6 @@ class _PreviewVideoDecodeThread(QThread):
     def prewarm(
         self,
         request: PreviewRequest | None,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample | None,
     ) -> None:
         """Set or clear the bounded cross-source cut prewarm target.
 
@@ -241,10 +234,10 @@ class _PreviewVideoDecodeThread(QThread):
                 return
             executor.prewarm(None)
             return
-        if _window_sample_failure(request, window_sample) is not None:
+        if _frame_layers_failure(request) is not None:
             return
         try:
-            demand = self._demand(request, window_sample=window_sample)
+            demand = self._demand(request)
             executor = self._ensure_executor()
         except Exception:
             return
@@ -328,21 +321,12 @@ class _PreviewVideoDecodeThread(QThread):
     def _demand(
         self,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ):
         module = self._module
         if module is None:
             module = load_native_module()
             self._module = module
-        return encode_native_video_demand(
-            module,
-            window_sample,
-            generation=request.generation,
-            timeline_id=request.timeline_id,
-            canvas=request.canvas,
-            source_pixel_aspect_ratio=request.source_pixel_aspect_ratio,
-        )
+        return encode_native_video_demand(module, request)
 
     @property
     def promoted_frames(self) -> int:
@@ -528,8 +512,6 @@ class PyAVVideoDecoderAdapter(QObject):
     def request(
         self,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
         if not isinstance(request, PreviewRequest):
             raise TypeError("request must be a PreviewRequest")
@@ -543,7 +525,7 @@ class PyAVVideoDecoderAdapter(QObject):
             # is the same authoritative work. An explicit invalid or
             # conflicting sample must still be rejected by the worker with a
             # fresh serial instead of being swallowed as a repeat request.
-            if _window_sample_failure(request, window_sample) is None:
+            if _frame_layers_failure(request) is None:
                 return
         self._latest_serial += 1
         self._latest_request = request
@@ -551,14 +533,11 @@ class PyAVVideoDecoderAdapter(QObject):
         self._thread.submit(
             request,
             self._latest_serial,
-            window_sample=window_sample,
         )
 
     def prefetch(
         self,
         request: PreviewRequest,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample,
     ) -> None:
         """Best-effort decode of one same-source future Program demand.
 
@@ -574,14 +553,11 @@ class PyAVVideoDecoderAdapter(QObject):
         self._thread.prefetch(
             request,
             self._latest_serial,
-            window_sample=window_sample,
         )
 
     def prewarm(
         self,
         request: PreviewRequest | None,
-        *,
-        window_sample: ProgramExecutionWindowVideoSample | None,
     ) -> None:
         """Set or clear the cross-source cut prewarm target.
 
@@ -595,7 +571,7 @@ class PyAVVideoDecoderAdapter(QObject):
             raise TypeError("request must be a PreviewRequest or None")
         if self._closed:
             return
-        self._thread.prewarm(request, window_sample=window_sample)
+        self._thread.prewarm(request)
 
     def cancel(self, *, generation: int) -> None:
         if self._closed:
@@ -668,97 +644,97 @@ class PyAVVideoDecoderAdapter(QObject):
         )
 
 
-def _window_sample_failure(
-    request: PreviewRequest,
-    window_sample: object,
-) -> _MediaDecodeError | None:
-    """Return the typed setup failure for one explicit window sample demand.
+def _frame_layers_failure(request: PreviewRequest) -> _MediaDecodeError | None:
+    """Return the typed setup failure for one authoritative frame demand.
 
-    This is the single validation order shared by the adapter and the worker.
-    A non-video binding, a missing/invalid sample, or a sample that conflicts
-    with the request is always rejected before any de-duplication decision, so
-    an explicit invalid sample can never be swallowed as a repeat demand.
+    A non-video binding, a missing/invalid layer window sample, a sample that
+    conflicts with its layer, or a missing admitted source pixel aspect is
+    always rejected before any de-duplication decision, so an explicit invalid
+    demand can never be swallowed as a repeat request.  A partial layer set is
+    rejected here too: an authoritative frame request never decodes only some
+    of its layers.
     """
 
-    if request.binding is not None and request.binding.kind is not StreamKind.VIDEO:
-        return _MediaDecodeError(
-            "media_binding_kind_mismatch",
-            "Preview binding kind is not video",
-        )
-    if not isinstance(window_sample, ProgramExecutionWindowVideoSample):
-        return _MediaDecodeError(
-            "media_window_sample_missing",
-            "Video decode demand requires an exact ProgramExecutionWindowVideoSample",
-        )
-    mismatch = _check_request_sample_consistency(request, window_sample)
-    if mismatch is not None:
-        return _MediaDecodeError(
-            "request_window_sample_mismatch",
-            f"PreviewRequest conflicts with window sample: {mismatch}",
-        )
-    if request.source_pixel_aspect_ratio is None:
-        return _MediaDecodeError(
-            "video_pixel_aspect_ratio_missing",
-            "Video decode demand requires an admitted source pixel aspect ratio",
-        )
+    for layer in request.layers:
+        if layer.binding is not None and layer.binding.kind is not StreamKind.VIDEO:
+            return _MediaDecodeError(
+                "media_binding_kind_mismatch",
+                "Preview binding kind is not video",
+            )
+        sample = layer.window_sample
+        if not isinstance(sample, ProgramExecutionWindowVideoSample):
+            return _MediaDecodeError(
+                "media_window_sample_missing",
+                "Video decode demand requires an exact ProgramExecutionWindowVideoSample",
+            )
+        if sample.video.clip_id != layer.clip_id:
+            return _MediaDecodeError(
+                "request_window_sample_mismatch",
+                f"Preview layer conflicts with window sample: clip_id "
+                f"mismatch: layer={layer.clip_id!r}, sample={sample.video.clip_id!r}",
+            )
+        mismatch = _check_layer_sample_consistency(layer, sample)
+        if mismatch is not None:
+            return _MediaDecodeError(
+                "request_window_sample_mismatch",
+                f"Preview layer conflicts with window sample: {mismatch}",
+            )
+        if layer.source_pixel_aspect_ratio is None:
+            return _MediaDecodeError(
+                "video_pixel_aspect_ratio_missing",
+                "Video decode demand requires an admitted source pixel aspect ratio",
+            )
     return None
 
 
-def _check_request_sample_consistency(
-    request: PreviewRequest,
+def _check_layer_sample_consistency(
+    layer: PreviewLayerRequest,
     sample: ProgramExecutionWindowVideoSample,
 ) -> str | None:
     video = sample.video
-    if request.clip_id != video.clip_id:
-        return f"clip_id mismatch: request={request.clip_id!r}, sample={video.clip_id!r}"
-    if request.asset_id != video.source.asset_id:
-        return f"asset_id mismatch: request={request.asset_id!r}, sample={video.source.asset_id!r}"
-    if request.stream_id != video.source.stream_id:
-        return f"stream_id mismatch: request={request.stream_id!r}, sample={video.source.stream_id!r}"
-    if request.binding != video.binding:
-        return f"binding mismatch: request={request.binding!r}, sample={video.binding!r}"
-    if request.source_revision != video.media_revision:
-        return f"source_revision mismatch: request={request.source_revision!r}, sample={video.media_revision!r}"
-    if request.media_target != video.media_target:
-        return f"media_target mismatch: request={request.media_target!r}, sample={video.media_target!r}"
-    if request.timeline_time != sample.program_time:
-        return f"timeline_time mismatch: request={request.timeline_time!r}, sample={sample.program_time!r}"
-    if request.source_time != sample.source_time:
-        return f"source_time mismatch: request={request.source_time!r}, sample={sample.source_time!r}"
-    if request.sample_time != sample.sample_time:
-        return f"sample_time mismatch: request={request.sample_time!r}, sample={sample.sample_time!r}"
-    if request.source_frame != sample.source_frame:
-        return f"source_frame mismatch: request={request.source_frame!r}, sample={sample.source_frame!r}"
-    if request.display_transform != video.display_transform:
-        return f"display_transform mismatch: request={request.display_transform!r}, sample={video.display_transform!r}"
+    if layer.clip_id != video.clip_id:
+        return f"clip_id mismatch: layer={layer.clip_id!r}, sample={video.clip_id!r}"
+    if layer.asset_id != video.source.asset_id:
+        return f"asset_id mismatch: layer={layer.asset_id!r}, sample={video.source.asset_id!r}"
+    if layer.stream_id != video.source.stream_id:
+        return f"stream_id mismatch: layer={layer.stream_id!r}, sample={video.source.stream_id!r}"
+    if layer.binding != video.binding:
+        return f"binding mismatch: layer={layer.binding!r}, sample={video.binding!r}"
+    if layer.source_revision != video.media_revision:
+        return f"source_revision mismatch: layer={layer.source_revision!r}, sample={video.media_revision!r}"
+    if layer.media_target != video.media_target:
+        return f"media_target mismatch: layer={layer.media_target!r}, sample={video.media_target!r}"
+    if layer.source_time != sample.source_time:
+        return f"source_time mismatch: layer={layer.source_time!r}, sample={sample.source_time!r}"
+    if layer.sample_time != sample.sample_time:
+        return f"sample_time mismatch: layer={layer.sample_time!r}, sample={sample.sample_time!r}"
+    if layer.source_frame != sample.source_frame:
+        return f"source_frame mismatch: layer={layer.source_frame!r}, sample={sample.source_frame!r}"
+    if layer.display_transform != video.display_transform:
+        return f"display_transform mismatch: layer={layer.display_transform!r}, sample={video.display_transform!r}"
     return None
 
 
-def encode_native_video_contribution(
+def encode_native_video_layer(
     module: object,
-    video: ProgramExecutionWindowVideo,
+    layer: PreviewLayerRequest,
     *,
     canvas: ProgramCanvas,
 ) -> object:
-    """Encode one immutable ProgramExecutionWindowVideo as a pure native value.
+    """Encode one ordered frame layer as a pure native contribution value.
 
-    The Core-issued canvas intent is carried with the contribution so the native
-    executor can produce the final canvas-composed Program frame; the source
-    pixel aspect travels on the demand because it is an admitted resource fact,
-    not part of the Program contribution.
+    The Core-issued canvas intent is carried with the contribution so the
+    native executor can produce the final canvas-composed Program frame; the
+    source pixel aspect travels on the layer demand because it is an admitted
+    resource fact, not part of the Program contribution.
     """
 
-    if not isinstance(video, ProgramExecutionWindowVideo):
-        raise TypeError("video must be a ProgramExecutionWindowVideo")
+    if not isinstance(layer, PreviewLayerRequest):
+        raise TypeError("layer must be a PreviewLayerRequest")
     if not isinstance(canvas, ProgramCanvas):
         raise TypeError("canvas must be a ProgramCanvas")
-    if video.media_revision is None:
-        raise _MediaDecodeError(
-            "media_revision_missing",
-            "Program video contribution has no media observation revision",
-        )
-    media_path = local_media_path_from_target(video.media_target)
-    binding = video.binding
+    media_path = local_media_path_from_target(layer.media_target)
+    binding = layer.binding
     if binding is None:
         binding_kind = ""
         container_stream_index = -1
@@ -773,81 +749,87 @@ def encode_native_video_contribution(
         container_stream_index = binding.container_stream_index
         format_stream_id = binding.format_stream_id
 
-    tl_start = video.timeline_range.start.to_fraction()
-    tl_dur = video.timeline_range.duration.to_fraction()
-    display_transform = video.display_transform
+    display_transform = layer.display_transform
+    transform = layer.transform
     canvas_par = canvas.pixel_aspect_ratio
 
     return module.NativeExecutionWindowVideo(
-        clip_id=video.clip_id,
-        asset_id=video.source.asset_id,
-        stream_id=video.source.stream_id,
-        timeline_start_num=tl_start.numerator,
-        timeline_start_den=tl_start.denominator,
-        timeline_duration_num=tl_dur.numerator,
-        timeline_duration_den=tl_dur.denominator,
+        clip_id=layer.clip_id,
+        asset_id=layer.asset_id,
+        stream_id=layer.stream_id,
         media_path=str(media_path),
         container_stream_index=container_stream_index,
         binding_kind=binding_kind,
-        media_revision=video.media_revision,
+        media_revision=layer.source_revision,
         format_stream_id=format_stream_id,
-        mirrored_horizontally=display_transform.mirrored_horizontally,
-        rotation_degrees_cw=display_transform.rotation_degrees_cw,
         canvas_width_pixels=canvas.width_pixels,
         canvas_height_pixels=canvas.height_pixels,
         canvas_pixel_aspect_num=canvas_par.numerator,
         canvas_pixel_aspect_den=canvas_par.denominator,
+        mirrored_horizontally=display_transform.mirrored_horizontally,
+        rotation_degrees_cw=display_transform.rotation_degrees_cw,
+        position_x_num=transform.position_x.numerator,
+        position_x_den=transform.position_x.denominator,
+        position_y_num=transform.position_y.numerator,
+        position_y_den=transform.position_y.denominator,
+        scale_num=transform.scale.numerator,
+        scale_den=transform.scale.denominator,
+        clip_rotation_num=transform.rotation_degrees_cw.numerator,
+        clip_rotation_den=transform.rotation_degrees_cw.denominator,
+        opacity_num=layer.opacity.numerator,
+        opacity_den=layer.opacity.denominator,
     )
 
 
 def encode_native_video_demand(
     module: object,
-    sample: ProgramExecutionWindowVideoSample,
-    *,
-    generation: int,
-    timeline_id: str,
-    canvas: ProgramCanvas,
-    source_pixel_aspect_ratio: Fraction | None,
+    request: PreviewRequest,
 ) -> object:
-    """Encode one exact window sample demand as a pure cross-language value."""
+    """Encode one authoritative multi-layer frame demand as a native value."""
 
-    if not isinstance(sample, ProgramExecutionWindowVideoSample):
-        raise TypeError("sample must be a ProgramExecutionWindowVideoSample")
-    if not isinstance(canvas, ProgramCanvas):
-        raise TypeError("canvas must be a ProgramCanvas")
-    if source_pixel_aspect_ratio is None:
-        raise _MediaDecodeError(
-            "video_pixel_aspect_ratio_missing",
-            "Video decode demand requires an admitted source pixel aspect ratio",
+    if not isinstance(request, PreviewRequest):
+        raise TypeError("request must be a PreviewRequest")
+    native_layers = []
+    for layer in request.layers:
+        if layer.source_pixel_aspect_ratio is None:
+            raise _MediaDecodeError(
+                "video_pixel_aspect_ratio_missing",
+                "Video decode demand requires an admitted source pixel aspect ratio",
+            )
+        native_video = encode_native_video_layer(
+            module,
+            layer,
+            canvas=request.canvas,
         )
-    native_video = encode_native_video_contribution(
-        module,
-        sample.video,
-        canvas=canvas,
-    )
-    program = sample.program_time.to_fraction()
-    source = sample.source_time.to_fraction()
-    exact_sample = sample.sample_time.to_fraction()
+        aspect = layer.source_pixel_aspect_ratio
+        source = layer.source_time.to_fraction()
+        exact_sample = layer.sample_time.to_fraction()
+        native_layers.append(
+            module.NativeVideoLayerDemand(
+                native_video,
+                source_num=source.numerator,
+                source_den=source.denominator,
+                sample_num=exact_sample.numerator,
+                sample_den=exact_sample.denominator,
+                source_pixel_aspect_num=aspect.numerator,
+                source_pixel_aspect_den=aspect.denominator,
+                source_frame=layer.source_frame,
+            )
+        )
+    program = request.timeline_time.to_fraction()
     return module.NativeVideoDemand(
-        native_video,
-        generation=generation,
-        timeline_id=timeline_id,
+        native_layers,
+        generation=request.generation,
+        timeline_id=request.timeline_id,
         program_num=program.numerator,
         program_den=program.denominator,
-        source_num=source.numerator,
-        source_den=source.denominator,
-        sample_num=exact_sample.numerator,
-        sample_den=exact_sample.denominator,
-        source_frame=sample.source_frame,
-        source_pixel_aspect_num=source_pixel_aspect_ratio.numerator,
-        source_pixel_aspect_den=source_pixel_aspect_ratio.denominator,
     )
 
 
 def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFrame:
     # The Rust executor already applied the Core video display transform and
-    # owns the final Program frame; this bridge only performs the Qt image
-    # format conversion and pairing it with the accepted request identity.
+    # owns the final composite Program frame; this bridge only performs the Qt
+    # image format conversion and pairing it with the accepted frame identity.
     image = QImage(
         bytes(delivery.payload),
         delivery.width,
@@ -863,7 +845,8 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
     presentation = Time.seconds(
         Fraction(delivery.presentation_num, delivery.presentation_den)
     )
-    media_path = local_media_path_from_target(request.media_target)
+    top = request.top_layer
+    media_path = local_media_path_from_target(top.media_target)
     return QtAVPreviewFrame(
         request=request,
         frame=AVPreviewFrame(
@@ -872,13 +855,13 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
             presentation_time=request.timeline_time,
             label=_preview_frame_label(
                 request.clip_id,
-                request.source_frame,
+                top.source_frame,
                 presentation,
             ),
         ),
         image=image,
         source_presentation_time=presentation,
-        source_frame=request.source_frame,
+        source_frame=top.source_frame,
         media_path=media_path,
     )
 
@@ -966,8 +949,8 @@ __all__ = [
     "PyAVVideoDecoderAdapter",
     "QtAVPreviewFrame",
     "QtPreviewFrame",
-    "encode_native_video_contribution",
     "encode_native_video_demand",
+    "encode_native_video_layer",
     "media_dependency_available",
     "local_media_path_from_target",
 ]

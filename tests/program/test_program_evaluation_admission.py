@@ -26,6 +26,7 @@ from movix.core import (
 from movix.core._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     SubtitleElement,
     VideoElement,
 )
@@ -144,6 +145,7 @@ def _add_video_clip(
             TimeRange(at, duration),
             (element,),
             primary_element_id=element.id,
+            compositing=ClipCompositing(),
         ),
     )
 
@@ -659,6 +661,7 @@ def test_linked_audio_is_admitted_without_link_specific_program_issue() -> None:
             range_5s,
             (video_element, audio_element),
             primary_element_id=video_element.id,
+            compositing=ClipCompositing(),
         ),
     )
     correlation = _make_correlation(project)

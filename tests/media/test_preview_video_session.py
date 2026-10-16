@@ -460,16 +460,14 @@ def test_native_module_is_importable() -> None:
 
 
 def test_native_execution_window_video_and_demand_pure_value_port() -> None:
+    from fractions import Fraction
+
     import movix._native as native
 
     video = native.NativeExecutionWindowVideo(
         clip_id="clip-v1",
         asset_id="asset-1",
         stream_id="video-0",
-        timeline_start_num=0,
-        timeline_start_den=25,
-        timeline_duration_num=100,
-        timeline_duration_den=25,
         media_path="/media/video.mp4",
         container_stream_index=0,
         binding_kind="video",
@@ -481,6 +479,16 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
         format_stream_id=1,
         mirrored_horizontally=True,
         rotation_degrees_cw=90,
+        position_x_num=-3,
+        position_x_den=2,
+        position_y_num=5,
+        position_y_den=4,
+        scale_num=3,
+        scale_den=2,
+        clip_rotation_num=45,
+        clip_rotation_den=2,
+        opacity_num=1,
+        opacity_den=3,
     )
     assert video.clip_id == "clip-v1"
     assert video.asset_id == "asset-1"
@@ -496,18 +504,16 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
     assert video.canvas_height_pixels == 1080
     assert video.canvas_pixel_aspect_num == 1
     assert video.canvas_pixel_aspect_den == 1
-    from fractions import Fraction
-    assert Fraction(video.timeline_start_num, video.timeline_start_den) == Fraction(0, 1)
-    assert Fraction(video.timeline_duration_num, video.timeline_duration_den) == Fraction(4, 1)
-    assert video.contains_program_time(2, 25)
-    assert not video.contains_program_time(100, 25)
+    assert Fraction(video.position_x_num, video.position_x_den) == Fraction(-3, 2)
+    assert Fraction(video.position_y_num, video.position_y_den) == Fraction(5, 4)
+    assert Fraction(video.scale_num, video.scale_den) == Fraction(3, 2)
+    assert Fraction(video.clip_rotation_num, video.clip_rotation_den) == Fraction(
+        45, 2
+    )
+    assert Fraction(video.opacity_num, video.opacity_den) == Fraction(1, 3)
 
-    demand = native.NativeVideoDemand(
+    layer = native.NativeVideoLayerDemand(
         video,
-        generation=3,
-        timeline_id="timeline-main",
-        program_num=5,
-        program_den=25,
         source_num=15,
         source_den=25,
         sample_num=15,
@@ -516,38 +522,69 @@ def test_native_execution_window_video_and_demand_pure_value_port() -> None:
         source_pixel_aspect_den=3,
         source_frame=15,
     )
+    assert layer.video.clip_id == "clip-v1"
+    assert Fraction(layer.source_time_num, layer.source_time_den) == Fraction(3, 5)
+    assert Fraction(layer.sample_time_num, layer.sample_time_den) == Fraction(3, 5)
+    assert layer.source_frame == 15
+    assert layer.source_pixel_aspect_num == 4
+    assert layer.source_pixel_aspect_den == 3
+
+    demand = native.NativeVideoDemand(
+        [layer],
+        generation=3,
+        timeline_id="timeline-main",
+        program_num=5,
+        program_den=25,
+    )
     assert demand.generation == 3
     assert demand.timeline_id == "timeline-main"
-    assert demand.clip_id == "clip-v1"
-    assert demand.asset_id == "asset-1"
-    assert demand.source_revision == 7
-    assert Fraction(demand.program_time_num, demand.program_time_den) == Fraction(1, 5)
-    assert Fraction(demand.source_time_num, demand.source_time_den) == Fraction(3, 5)
-    assert Fraction(demand.sample_time_num, demand.sample_time_den) == Fraction(3, 5)
-    assert demand.source_frame == 15
+    assert demand.layer_count == 1
     assert demand.video.clip_id == "clip-v1"
+    assert demand.layers[0].source_frame == 15
 
     with pytest.raises(ValueError, match="rational denominator must be non-zero"):
         native.NativeExecutionWindowVideo(
             clip_id="c", asset_id="a", stream_id="s",
-            timeline_start_num=0, timeline_start_den=0,
-            timeline_duration_num=1, timeline_duration_den=25,
             media_path="/p", container_stream_index=0,
             binding_kind="video", media_revision=1,
             canvas_width_pixels=1920, canvas_height_pixels=1080,
             canvas_pixel_aspect_num=1, canvas_pixel_aspect_den=1,
+            position_x_den=0,
         )
 
     with pytest.raises(ValueError, match="rotation_degrees_cw"):
         native.NativeExecutionWindowVideo(
             clip_id="c", asset_id="a", stream_id="s",
-            timeline_start_num=0, timeline_start_den=25,
-            timeline_duration_num=1, timeline_duration_den=25,
             media_path="/p", container_stream_index=0,
             binding_kind="video", media_revision=1,
             canvas_width_pixels=1920, canvas_height_pixels=1080,
             canvas_pixel_aspect_num=1, canvas_pixel_aspect_den=1,
             rotation_degrees_cw=45,
+        )
+
+    with pytest.raises(ValueError, match="clip scale must be positive"):
+        native.NativeExecutionWindowVideo(
+            clip_id="c", asset_id="a", stream_id="s",
+            media_path="/p", container_stream_index=0,
+            binding_kind="video", media_revision=1,
+            canvas_width_pixels=1920, canvas_height_pixels=1080,
+            canvas_pixel_aspect_num=1, canvas_pixel_aspect_den=1,
+            scale_num=0,
+        )
+
+    with pytest.raises(ValueError, match="clip opacity must be within"):
+        native.NativeExecutionWindowVideo(
+            clip_id="c", asset_id="a", stream_id="s",
+            media_path="/p", container_stream_index=0,
+            binding_kind="video", media_revision=1,
+            canvas_width_pixels=1920, canvas_height_pixels=1080,
+            canvas_pixel_aspect_num=1, canvas_pixel_aspect_den=1,
+            opacity_num=2, opacity_den=1,
+        )
+
+    with pytest.raises(ValueError, match="at least one layer"):
+        native.NativeVideoDemand(
+            [], generation=1, timeline_id="t", program_num=0, program_den=1
         )
 
 

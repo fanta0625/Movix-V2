@@ -68,7 +68,7 @@ def project_with_video(
     expected_baseline: ExpectedMediaBaseline | None,
 ):
     from movix.core import ProgramCanvas, ProgramSettings
-    from movix.core._clip import Clip, VideoElement
+    from movix.core._clip import Clip, ClipCompositing, VideoElement
     from movix.core import Project
 
     project = Project.create(
@@ -113,6 +113,7 @@ def project_with_video(
             TimeRange(Time.zero(), Time.seconds(1)),
             (element,),
             primary_element_id=element.id,
+            compositing=ClipCompositing(),
         ),
     )
     return project, asset

@@ -100,14 +100,14 @@ def test_workspace_panel_keeps_stable_frame_across_same_contribution_demand(
     original_request = adapter.request
     deferred: dict[str, object] = {"done": False}
 
-    def defer_first_successor(request, *, window_sample):
+    def defer_first_successor(request):
         if deferred["done"]:
-            original_request(request, window_sample=window_sample)
+            original_request(request)
             return
         deferred["done"] = True
         QTimer.singleShot(
             _DEFER_MS,
-            lambda: original_request(request, window_sample=window_sample),
+            lambda: original_request(request),
         )
 
     adapter.request = defer_first_successor

@@ -10,7 +10,7 @@
 - Media Admission reset状态：**Accepted；001C3已完成Export batch-only admission cutover，001D2完整自动门已通过（`2371 passed、1 skipped`，退出码`0`，唯一skip为`WinError 1314` symlink权限环境项），001D4正式`movix`入口人工复验已通过；v0.4-only Media cutover = Accepted，已提交为`21c54e4`**。plan的纯输入与owner不变；只有最终Export admission READY后才能建立plan，fresh完整`unverified` observation可以READY，`changed/missing/unsupported`不得建立plan。完整Media Product仍未完成。
 - Python 公共入口：`movix.export`
 
-本契约定义从exact Program Semantic Evaluation成功结果到不可变离线导出节目计划的纯 Python 边界。当前Project writer/schema为[`movix.project.v0.4`](../formats/PROJECT_JSON_V0_4.md)；Program已经冻结节目帧率、Canvas、segment、source dependency与capability requirement。Export plan不回读Project，也不拥有第二份节目解析或媒体locator。
+本契约定义从exact Program Semantic Evaluation成功结果到不可变离线导出节目计划的纯 Python 边界。当前Project writer/schema为[`movix.project.v0.6`](../formats/PROJECT_JSON_V0_6.md)；Program已经冻结节目帧率、Canvas、segment、source dependency与capability requirement。Export plan不回读Project，也不拥有第二份节目解析或媒体locator。
 
 本阶段不执行媒体 I/O、decode、resample、scale、encode、mux、文件发布或 Qt 交互。`ExportPlan`只冻结调用`build_export_plan()`时的Program语义与Core-issued local target；不复制、不锁定，也不声称冻结目标指向的媒体字节。
 
@@ -112,7 +112,8 @@ def resolve_export_video_frame(
 主要不可变纯值：
 
 ```text
-ExportPresetId / ExportFitMode / ExportPreset
+ExportPresetId / ExportPreset
+ExportLayerFrameTarget / ExportVideoFrameKind
 ExportVideoSpec / ExportAudioSpec
 VideoRenderSource / AudioRenderSource
 AudioOutputWindow / RenderSegment / ExportPlan
@@ -217,7 +218,7 @@ encoded_duration = N / F
 
 `VideoRenderSource` 同时冻结 Core Stream ID 与 `ContainerStreamBinding`。前者只作领域 identity，后者才允许用于物理 stream 选择。
 
-`VideoDisplayTransform`原样进入source DTO；它表达先horizontal mirror、再clockwise rotation的Core intent。fit/居中和最终Program Canvas raster在plan内的preset video spec中表达；这只是冻结后的DTO承载位置，不让preset ID成为第二Canvas owner。v0.11.1不执行pixel运算。
+`VideoDisplayTransform`、source pixel aspect 与 Clip-owned 静态 `ClipTransform`/`opacity`/`blend_mode` 原样进入 source DTO；前者表达先 horizontal mirror、再 clockwise rotation 的 Core intent，后者表达用户 Transform。Program Canvas 光栅与 program 构图几何在 plan 的 preset video spec 中表达，但默认原尺寸居中/裁切语义由 `ClipTransform`（默认 identity）与共享 compositor 承担，preset ID 不是第二 Canvas owner；plan 不执行 pixel 运算。
 
 ## 8. 绝对 48 kHz audio grid 与 phase
 
@@ -342,7 +343,7 @@ movix.export_plan.vector.v0.1
 v0.1 固定以下可观察行为：
 
 - 两个显式 preset 与相同节目/grid；
-- 交付族preset ID不能覆盖Project v0.4的精确Program Canvas；
+- 交付族preset ID不能覆盖Project v0.6的精确Program Canvas；
 - top-visible linked content、gap black/silence 与半开边界；
 - 25 和 30000/1001 CFR ceil counts及尾部 padding；
 - 48 kHz absolute windows、44.1 kHz source ownership与 `source_time(k)`；
@@ -391,16 +392,16 @@ source_sample_window（可在现有规则下为None并由READY observation补足
 @dataclass(frozen=True, slots=True)
 class RenderSegment:
     timeline_range: TimeRange
-    video: VideoRenderSource | None
+    video_layers: tuple[VideoRenderSource, ...]
     audio_contributions: tuple[AudioRenderSource, ...]
     audio_output_window: AudioOutputWindow
 ```
 
-`audio_contributions`顺序与Program逐值相同；零项就是该window的规范静音，不再用link-derived `ExportAudioSilenceReason`建立第二节目解释。多项的每个source time均按其自身`source_range`和相同absolute output grid计算；任何source-time helper必须显式指定contribution identity/index，不能沿用singular `segment.audio`暗中选择一项。
+`audio_contributions`顺序与Program逐值相同；零项就是该window的规范静音，不再用link-derived `ExportAudioSilenceReason`建立第二节目解释。`video_layers`按Program层序bottom-to-top逐值相同，每项携带identity、`source_range`、`display_transform`、`ClipTransform`、`opacity`、`blend_mode`；零项表示该window无视频层（节目黑背景），多项由Export backend解码后调用`movix.media`共享compositor合成。多项的每个source time均按其自身`source_range`和相同absolute output grid计算；任何source-time helper必须显式指定contribution identity/index，不能沿用singular `segment.audio`暗中选择一项。
 
 `ExportPlan.has_audio_stream`当且仅当任一segment存在至少一项audio contribution。若为true，backend创建覆盖完整encoded duration的audio stream，并对零贡献segment及CFR padding写规范silence；若全程零贡献则不创建纯静音audio stream。
 
-这些字段已经作为同一DTO家族的当前公共实现；没有v2 plan、compat field、adapter或第二wire路线。当前`movix.export.__all__`为91项，公开模型与API Map已删除`ExportAudioSilenceReason`及singular audio字段。
+这些字段已经作为同一DTO家族的当前公共实现；没有v2 plan、compat field、adapter或第二wire路线。当前`movix.export.__all__`已删除`ExportAudioSilenceReason`、singular audio字段与`ExportFitMode`；名称与数量以[API Map](../PYTHON_PACKAGE_API_MAPS.md)为准。
 
 ### 13.3 final preflight、plan与backend
 

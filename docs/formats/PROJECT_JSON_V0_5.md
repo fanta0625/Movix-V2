@@ -4,7 +4,7 @@
 
 - 契约版本：`movix.project_json.v0.5`。
 - schema：`movix.project.v0.5`。
-- 状态：**已实现并接线**（唯一生产 codec）。每 Clip 至多一个视频 Element、任意个 Audio Element；多视频 Element 与后续能力分层见 [Core §15.11–15.13](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)。
+- 状态：**Historical / Superseded**。v0.5 不再是生产 reader/writer；当前唯一生产格式为 [Project JSON v0.6](PROJECT_JSON_V0_6.md)，v0.5 及更早文档被结构化拒绝。本节及以下内容只在调查迁移理由时读取。每 Clip 至多一个视频 Element、任意个 Audio Element；多视频 Element 与后续能力分层见 [Core §15.11–15.13](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)。
 - 目标 owner：`movix.core` 拥有字段、规范编码与唯一 v0.5 reader/writer；`movix.app` 只提供 source/target document context 并协调原子发布。
 - 直接取代：[Project JSON v0.4](PROJECT_JSON_V0_4.md) 的 `av_clip_links`、`TrackKind`、`items` 与 `main_video_track_id`。未在本节改写的 v0.4 条款（顶层 closed 字段集合、Asset、expected baseline、locator/context、Save As、错误边界、独立音频表示）继续有效并作为本格式的一部分被引用，不复制第二份。
 - 产品锚点：[Timeline Requirements §26](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087) `TE-REQ-139`–`TE-REQ-155`、`TE-SC-056`–`TE-SC-062`。

@@ -534,6 +534,12 @@ def test_drop_collision_is_rejected_without_side_effect(
         asset_id = _asset_ids(driver)[0]
         before_items = _tracks(window)[0].items
 
+        # Per-Track magnetic defaults on, which would insert and push the
+        # existing Clip. Turn it off so this lane exercises the plain exact
+        # drop collision rule (``target_collision``).
+        timeline.toggle_magnetic(0)
+        assert timeline.magnetic_button_active(0) is False
+
         target = timeline.lane_global_point(0, Time.seconds(5))
         media.drag_asset_over(asset_id, (target,))
         ghost = timeline.placement_ghost()
@@ -628,8 +634,10 @@ def test_magnetic_main_media_track_drop_inserts_at_the_boundary(
         # The item before the boundary stays; the downstream item is displaced.
         assert by_id["m1-clip-0"].timeline_range == before["m1-clip-0"]
         displaced = by_id[downstream_id]
-        shifted = inserted.timeline_range.duration
-        assert displaced.timeline_range.start == before[downstream_id].start + shifted
+        # ``TE-REQ-102``: the inserted Clip and the displaced downstream Clip
+        # are packed contiguously, so the downstream Clip starts at the
+        # inserted Clip's end boundary.
+        assert displaced.timeline_range.start == inserted.timeline_range.end
 
         timeline.click_undo()
         driver.wait_for(

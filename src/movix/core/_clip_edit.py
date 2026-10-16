@@ -31,8 +31,10 @@ from dataclasses import replace
 
 from ._clip import (
     Clip,
+    ClipCompositing,
     ClipElement,
     SubtitleElement,
+    VideoElement,
 )
 from ._types import EntityId
 from ._validation import validate_entity_id
@@ -104,6 +106,21 @@ def _reselect_primary(
     return elements[0].id
 
 
+def _retained_compositing(
+    clip: Clip, elements: Sequence[ClipElement]
+) -> ClipCompositing | None:
+    """Return the compositing a rebuilt result must carry (Contract §3.4).
+
+    A result that keeps at least one video element copies the source Clip's
+    compositing value; a result with no video element must carry ``None`` so no
+    orphan field survives a detach/overwrite-derived removal.
+    """
+
+    if any(isinstance(element, VideoElement) for element in elements):
+        return clip.compositing
+    return None
+
+
 def _rebuild(
     clip: Clip,
     *,
@@ -128,6 +145,7 @@ def _rebuild(
             element_values, clip.primary_element_id
         ),
         metadata=clip.metadata,
+        compositing=_retained_compositing(clip, element_values),
     )
 
 
@@ -384,6 +402,7 @@ def slip_clip(clip: Clip, delta: Time) -> Clip:
         elements=tuple(elements),
         primary_element_id=clip.primary_element_id,
         metadata=clip.metadata,
+        compositing=clip.compositing,
     )
 
 

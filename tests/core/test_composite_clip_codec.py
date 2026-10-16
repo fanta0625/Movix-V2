@@ -11,6 +11,7 @@ from movix.core import ConformPolicy, CoreError, FrameRate, Time, TimeRange
 from movix.core._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     TrackKind,
     SubtitleElement,
     VideoElement,
@@ -77,12 +78,18 @@ def _clip(
     primary: str = "element-v",
     clip_id: str = "clip-a",
 ) -> Clip:
+    resolved = tuple(elements)  # type: ignore[arg-type]
     return Clip(
         clip_id,
         "Shot 01",
         TimeRange(_seconds(100), _seconds(10)),
-        elements,  # type: ignore[arg-type]
+        resolved,
         primary_element_id=primary,
+        compositing=(
+            ClipCompositing()
+            if any(isinstance(item, VideoElement) for item in resolved)
+            else None
+        ),
     )
 
 
@@ -133,7 +140,7 @@ def test_audio_only_clip_round_trips_with_multiple_audio_elements() -> None:
     assert track_kind_token(restored) == TRACK_KIND_MEDIA_TOKEN
 
 
-def test_clip_document_uses_closed_v05_fields_only() -> None:
+def test_clip_document_uses_closed_v06_fields_only() -> None:
     document = clip_document(_clip(_video(), _audio(), _subtitle()))
 
     assert set(document) == {
@@ -144,6 +151,7 @@ def test_clip_document_uses_closed_v05_fields_only() -> None:
         "timeline_range",
         "elements",
         "metadata",
+        "compositing",
     }
     assert document["type"] == CLIP_DOCUMENT_TYPE
     # Legacy clip level fields are gone; they live on elements now.

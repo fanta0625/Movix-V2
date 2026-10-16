@@ -36,10 +36,10 @@ from movix.core._project_snapshot import (
 from movix.core._timeline import Timeline, Track
 
 from ._element_evaluation import (
-    VisibleVideoElement,
+    VisibleVideoLayer,
     collect_boundaries,
     select_audio_contributions,
-    select_visible_video,
+    select_video_layers,
     subtitle_unsupported_targets,
     video_contribution,
 )
@@ -62,7 +62,6 @@ from .models import (
     ProgramEvaluationSuccess,
     ProgramEvaluationUnknown,
     ProgramEvaluationUnsupported,
-    ProgramFitMode,
     ProgramFullSemantics as _ProgramFullSemantics,
     ProgramHeader,
     ProgramInputCorrelation,
@@ -80,7 +79,7 @@ from .models import (
     ProgramTimeState,
     ProgramUnknownCode,
     ProgramUnsupportedCode,
-    ProgramVideoSpan as _ProgramVideoSpan,
+    ProgramVideoLayer,
     _AUDIO_REQUIRED_FACTS,
     _VIDEO_REQUIRED_FACTS,
     _frame_time_at,
@@ -131,26 +130,22 @@ class _ProgramEvaluationScope:
 
 
 @dataclass(frozen=True, slots=True)
-class _ProgramVideoSelection:
-    element: VisibleVideoElement
-    asset: Asset
-    stream: VideoStream
-    frame_time: Time
-    sample_time: Time
-    source_frame: int | None
-
-
-@dataclass(frozen=True, slots=True)
 class _ProgramVideoIntervalSelection:
     timeline_range: TimeRange
-    video: _ProgramVideoSelection | None
-    source_range: TimeRange | None
+    layers: tuple[ProgramVideoLayer, ...]
 
     def __post_init__(self) -> None:
-        if (self.video is None) != (self.source_range is None):
-            raise ValueError(
-                "video and source_range must either both exist or both be None"
-            )
+        if not isinstance(self.timeline_range, TimeRange):
+            raise TypeError("timeline_range must be a TimeRange")
+        if not isinstance(self.layers, tuple) or any(
+            not isinstance(layer, ProgramVideoLayer) for layer in self.layers
+        ):
+            raise TypeError("layers must contain ProgramVideoLayer values")
+        for layer in self.layers:
+            if layer.timeline_range != self.timeline_range:
+                raise ValueError(
+                    "layer timeline_range must equal interval timeline_range"
+                )
 
 
 _ProgramEvaluationAdmissionResult: TypeAlias = (
@@ -302,11 +297,8 @@ def _build_program_header(
         edit_rate=settings.edit_rate,
         canvas_intent=ProgramCanvasIntent(
             canvas=settings.canvas,
-            fit_mode=ProgramFitMode.FIT,
             alignment=ProgramAlignment.CENTER,
             background=ProgramBackground.BLACK,
-            crop=False,
-            stretch=False,
         ),
     )
 
@@ -407,36 +399,27 @@ def _resolve_video_sample(
     )
 
 
-def _select_top_visible_video(
-    admission: _ProgramEvaluationAdmission,
+def _program_video_layer(
+    layer: VisibleVideoLayer,
     *,
-    at: Time,
-) -> _ProgramVideoSelection | None:
-    if at >= admission.content_end:
-        return None
-    edit_rate = admission.project.sequence.program_settings.edit_rate
-    frame_time = _frame_time_at(at, edit_rate)
-    selection = select_visible_video(admission.project, at=frame_time)
-    if selection is None:
-        return None
-    asset = admission.project.get_asset(selection.key.asset_id)
-    stream = asset.get_stream(selection.key.stream_id)
-    if not isinstance(stream, VideoStream):
-        raise RuntimeError(
-            "admitted Core video selection violated selection invariants"
-        )
-    sample_time, source_frame = _resolve_video_sample(
-        stream,
-        source_time=selection.source_start,
-        conform=selection.conform,
-    )
-    return _ProgramVideoSelection(
-        element=selection,
-        asset=asset,
-        stream=stream,
-        frame_time=frame_time,
-        sample_time=sample_time,
-        source_frame=source_frame,
+    timeline_range: TimeRange,
+) -> ProgramVideoLayer:
+    contribution = video_contribution(layer, timeline_range=timeline_range)
+    return ProgramVideoLayer(
+        track_id=layer.key.track_id,
+        clip_id=layer.key.clip_id,
+        element_id=layer.key.element_id,
+        source=ProgramSourceKey(
+            asset_id=layer.key.asset_id,
+            stream_id=layer.key.stream_id,
+            kind=StreamKind.VIDEO,
+        ),
+        timeline_range=timeline_range,
+        source_range=contribution.source_range,
+        conform=layer.conform,
+        transform=layer.transform,
+        opacity=layer.opacity,
+        blend_mode=layer.blend_mode,
     )
 
 
@@ -449,21 +432,22 @@ def _select_video_intervals(
         admission,
         scope=scope,
     )
+    edit_rate = admission.project.sequence.program_settings.edit_rate
     intervals: list[_ProgramVideoIntervalSelection] = []
     for start, end in zip(boundaries, boundaries[1:]):
         timeline_range = TimeRange.from_start_end(start, end)
-        selection = _select_top_visible_video(admission, at=start)
-        source_range = None
-        if selection is not None:
-            source_range = video_contribution(
-                selection.element,
-                timeline_range=timeline_range,
-            ).source_range
+        frame_time = _frame_time_at(start, edit_rate)
+        layers = tuple(
+            _program_video_layer(layer, timeline_range=timeline_range)
+            for layer in select_video_layers(
+                admission.project,
+                at=frame_time,
+            )
+        )
         intervals.append(
             _ProgramVideoIntervalSelection(
                 timeline_range=timeline_range,
-                video=selection,
-                source_range=source_range,
+                layers=layers,
             )
         )
     return tuple(intervals)
@@ -564,33 +548,13 @@ def _build_program_segment(
             "Program audio contribution must match its interval Timeline range"
         )
 
-    video_selection = video_interval.video
-    video_span = None
-    if video_selection is not None:
-        if video_interval.source_range is None:
-            raise RuntimeError(
-                "selected Program video interval must contain a source range"
-            )
-        key = video_selection.element.key
-        video_span = _ProgramVideoSpan(
-            track_id=key.track_id,
-            clip_id=key.clip_id,
-            element_id=key.element_id,
-            source=ProgramSourceKey(
-                asset_id=key.asset_id,
-                stream_id=key.stream_id,
-                kind=StreamKind.VIDEO,
-            ),
-            timeline_range=timeline_range,
-            source_range=video_interval.source_range,
-            conform=video_selection.element.conform,
-        )
+    video_layers = video_interval.layers
 
     content_kind = (
         ProgramContentKind.VIDEO_AUDIO
-        if video_span is not None and audio_contributions
+        if video_layers and audio_contributions
         else ProgramContentKind.VIDEO_ONLY
-        if video_span is not None
+        if video_layers
         else ProgramContentKind.AUDIO_ONLY
         if audio_contributions
         else ProgramContentKind.GAP
@@ -599,7 +563,7 @@ def _build_program_segment(
     return _ProgramSegment(
         timeline_range=timeline_range,
         content_kind=content_kind,
-        video=video_span,
+        video_layers=video_layers,
         audio_contributions=audio_contributions,
     )
 
@@ -611,7 +575,10 @@ def _program_segments_can_merge(
     return (
         left.timeline_range.end == right.timeline_range.start
         and left.content_kind is right.content_kind
-        and _program_video_spans_can_merge(left.video, right.video)
+        and _program_video_layers_can_merge(
+            left.video_layers,
+            right.video_layers,
+        )
         and _program_audio_contributions_can_merge(
             left.audio_contributions,
             right.audio_contributions,
@@ -619,19 +586,21 @@ def _program_segments_can_merge(
     )
 
 
-def _program_video_spans_can_merge(
-    left: _ProgramVideoSpan | None,
-    right: _ProgramVideoSpan | None,
+def _program_video_layers_can_merge(
+    left: tuple[ProgramVideoLayer, ...],
+    right: tuple[ProgramVideoLayer, ...],
 ) -> bool:
-    if left is None or right is None:
-        return left is right
-    return (
-        left.track_id == right.track_id
-        and left.clip_id == right.clip_id
-        and left.element_id == right.element_id
-        and left.source == right.source
-        and left.conform is right.conform
-        and left.source_range.end == right.source_range.start
+    return len(left) == len(right) and all(
+        left_item.track_id == right_item.track_id
+        and left_item.clip_id == right_item.clip_id
+        and left_item.element_id == right_item.element_id
+        and left_item.source == right_item.source
+        and left_item.conform is right_item.conform
+        and left_item.transform == right_item.transform
+        and left_item.opacity == right_item.opacity
+        and left_item.blend_mode == right_item.blend_mode
+        and left_item.source_range.end == right_item.source_range.start
+        for left_item, right_item in zip(left, right)
     )
 
 
@@ -660,20 +629,27 @@ def _merge_program_segments(
         left.timeline_range.start,
         right.timeline_range.end,
     )
-    video = None
-    if left.video is not None and right.video is not None:
-        video = _ProgramVideoSpan(
-            track_id=left.video.track_id,
-            clip_id=left.video.clip_id,
-            element_id=left.video.element_id,
-            source=left.video.source,
+    video_layers = tuple(
+        ProgramVideoLayer(
+            track_id=left_item.track_id,
+            clip_id=left_item.clip_id,
+            element_id=left_item.element_id,
+            source=left_item.source,
             timeline_range=timeline_range,
             source_range=TimeRange.from_start_end(
-                left.video.source_range.start,
-                right.video.source_range.end,
+                left_item.source_range.start,
+                right_item.source_range.end,
             ),
-            conform=left.video.conform,
+            conform=left_item.conform,
+            transform=left_item.transform,
+            opacity=left_item.opacity,
+            blend_mode=left_item.blend_mode,
         )
+        for left_item, right_item in zip(
+            left.video_layers,
+            right.video_layers,
+        )
+    )
 
     audio_contributions = tuple(
         ProgramAudioSpan(
@@ -696,7 +672,7 @@ def _merge_program_segments(
     return _ProgramSegment(
         timeline_range=timeline_range,
         content_kind=left.content_kind,
-        video=video,
+        video_layers=video_layers,
         audio_contributions=audio_contributions,
     )
 
@@ -799,7 +775,7 @@ def _build_instant_program_semantics(
             at=at,
             state=state,
             content_kind=None,
-            video=None,
+            video_layers=(),
             audio_contributions=(),
         )
     if at == admission.content_end:
@@ -808,7 +784,7 @@ def _build_instant_program_semantics(
             at=at,
             state=ProgramTimeState.EOS,
             content_kind=None,
-            video=None,
+            video_layers=(),
             audio_contributions=(),
         )
     if at > admission.content_end:
@@ -817,43 +793,25 @@ def _build_instant_program_semantics(
             at=at,
             state=ProgramTimeState.AFTER_EOS,
             content_kind=None,
-            video=None,
+            video_layers=(),
             audio_contributions=(),
         )
 
-    video_selection = _select_top_visible_video(admission, at=at)
+    video_layers = _select_instant_video_layers(admission, at=at)
     audio_contributions = _select_instant_audio(admission, at=at)
-    if video_selection is None and not audio_contributions:
+    if not video_layers and not audio_contributions:
         return ProgramInstantSemantics(
             header=header,
             at=at,
             state=ProgramTimeState.GAP,
             content_kind=ProgramContentKind.GAP,
-            video=None,
+            video_layers=(),
             audio_contributions=(),
         )
 
-    video = None
-    if video_selection is not None:
-        key = video_selection.element.key
-        video = ProgramInstantVideo(
-            track_id=key.track_id,
-            clip_id=key.clip_id,
-            element_id=key.element_id,
-            source=ProgramSourceKey(
-                asset_id=key.asset_id,
-                stream_id=key.stream_id,
-                kind=StreamKind.VIDEO,
-            ),
-            frame_time=video_selection.frame_time,
-            source_time=video_selection.element.source_start,
-            sample_time=video_selection.sample_time,
-            source_frame=video_selection.source_frame,
-            conform=video_selection.element.conform,
-        )
-    if audio_contributions and video_selection is not None:
+    if audio_contributions and video_layers:
         content_kind = ProgramContentKind.VIDEO_AUDIO
-    elif video_selection is not None:
+    elif video_layers:
         content_kind = ProgramContentKind.VIDEO_ONLY
     else:
         content_kind = ProgramContentKind.AUDIO_ONLY
@@ -862,24 +820,81 @@ def _build_instant_program_semantics(
         at=at,
         state=ProgramTimeState.CONTENT,
         content_kind=content_kind,
-        video=video,
+        video_layers=video_layers,
         audio_contributions=audio_contributions,
     )
 
 
-def _selected_video_requirements(
+def _select_instant_video_layers(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    at: Time,
+) -> tuple[ProgramInstantVideo, ...]:
+    edit_rate = admission.project.sequence.program_settings.edit_rate
+    frame_time = _frame_time_at(at, edit_rate)
+    layers: list[ProgramInstantVideo] = []
+    for layer in select_video_layers(admission.project, at=frame_time):
+        asset = admission.project.get_asset(layer.key.asset_id)
+        stream = asset.get_stream(layer.key.stream_id)
+        if not isinstance(stream, VideoStream):
+            raise RuntimeError(
+                "admitted Core video selection violated selection invariants"
+            )
+        sample_time, source_frame = _resolve_video_sample(
+            stream,
+            source_time=layer.source_start,
+            conform=layer.conform,
+        )
+        layers.append(
+            ProgramInstantVideo(
+                track_id=layer.key.track_id,
+                clip_id=layer.key.clip_id,
+                element_id=layer.key.element_id,
+                source=ProgramSourceKey(
+                    asset_id=layer.key.asset_id,
+                    stream_id=layer.key.stream_id,
+                    kind=StreamKind.VIDEO,
+                ),
+                frame_time=frame_time,
+                source_time=layer.source_start,
+                sample_time=sample_time,
+                source_frame=source_frame,
+                conform=layer.conform,
+                transform=layer.transform,
+                opacity=layer.opacity,
+                blend_mode=layer.blend_mode,
+            )
+        )
+    return tuple(layers)
+
+
+def _all_video_layers(
     semantics: _ProgramFullSemantics
     | ProgramInstantSemantics
     | _ProgramRangeSemantics,
-) -> tuple[tuple[ProgramSourceKey, ConformPolicy], ...]:
+) -> tuple[ProgramVideoLayer | ProgramInstantVideo, ...]:
     if isinstance(semantics, ProgramInstantSemantics):
-        if semantics.video is None:
-            return ()
-        return ((semantics.video.source, semantics.video.conform),)
+        return semantics.video_layers
     return tuple(
-        (segment.video.source, segment.video.conform)
+        layer
         for segment in semantics.segments
-        if segment.video is not None
+        for layer in segment.video_layers
+    )
+
+
+def _semantics_contains_layer_composite(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> bool:
+    if isinstance(semantics, ProgramInstantSemantics):
+        return any(layer.opacity < 1 for layer in semantics.video_layers) or (
+            len(semantics.video_layers) >= 2
+        )
+    return any(
+        len(segment.video_layers) >= 2
+        or any(layer.opacity < 1 for layer in segment.video_layers)
+        for segment in semantics.segments
     )
 
 
@@ -930,15 +945,13 @@ def _segments_have_hard_cut(
     segments: tuple[_ProgramSegment, ...],
 ) -> bool:
     for left, right in zip(segments, segments[1:]):
-        left_video = (
-            None
-            if left.video is None
-            else (left.video.clip_id, left.video.element_id, left.video.source)
+        left_video = tuple(
+            (layer.clip_id, layer.element_id, layer.source)
+            for layer in left.video_layers
         )
-        right_video = (
-            None
-            if right.video is None
-            else (right.video.clip_id, right.video.element_id, right.video.source)
+        right_video = tuple(
+            (layer.clip_id, layer.element_id, layer.source)
+            for layer in right.video_layers
         )
         left_audio = tuple(
             (
@@ -1020,7 +1033,7 @@ def _collect_source_dependencies(
     | _ProgramRangeSemantics,
 ) -> tuple[ProgramSourceDependency, ...]:
     sources = tuple(
-        source for source, _ in _selected_video_requirements(semantics)
+        layer.source for layer in _all_video_layers(semantics)
     ) + _selected_audio_requirements(semantics)
     return tuple(_build_source_dependency(project, source) for source in sources)
 
@@ -1036,7 +1049,8 @@ def _collect_capability_requirements(
             kind=ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
         )
     ]
-    for source, conform in _selected_video_requirements(semantics):
+    for layer in _all_video_layers(semantics):
+        source = layer.source
         _, stream = _resolve_source(project, source)
         if not isinstance(stream, VideoStream):
             raise RuntimeError("selected Program video source was not a VideoStream")
@@ -1049,7 +1063,7 @@ def _collect_capability_requirements(
                 ProgramCapabilityRequirement(
                     kind=ProgramCapabilityKind.VIDEO_SAMPLE_CONFORM,
                     source=source,
-                    conform=conform,
+                    conform=layer.conform,
                 ),
                 ProgramCapabilityRequirement(
                     kind=ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM,
@@ -1057,8 +1071,9 @@ def _collect_capability_requirements(
                     display_transform=stream.display_transform,
                 ),
                 ProgramCapabilityRequirement(
-                    kind=ProgramCapabilityKind.VIDEO_CANVAS_FIT,
+                    kind=ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM,
                     source=source,
+                    transform=layer.transform,
                 ),
             )
         )
@@ -1070,6 +1085,13 @@ def _collect_capability_requirements(
                     kind=ProgramCapabilityKind.VIDEO_HARD_CUT,
                 )
             )
+
+    if _semantics_contains_layer_composite(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
+            )
+        )
 
     for source in _selected_audio_requirements(semantics):
         requirements.append(

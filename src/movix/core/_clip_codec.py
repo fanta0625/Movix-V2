@@ -1,15 +1,16 @@
-"""Target Project JSON v0.5 ``Clip`` / ``Element`` codec (``OPEN-087``).
+"""Project JSON v0.6 ``Clip`` / ``Element`` codec (``OPEN-087``).
 
 Owner: ``movix.core``. This module is the single place that encodes and decodes
-the target ``clip`` / ``element`` document fragments described by
-[Project JSON v0.5]. It reuses the existing exact ``Time`` / ``TimeRange`` /
-metadata field codecs from :mod:`._project_document_fields` instead of
-introducing a second numeric encoding.
+the ``clip`` / ``element`` document fragments described by Project JSON v0.6. It
+reuses the existing exact ``Time`` / ``TimeRange`` / metadata field codecs from
+:mod:`._project_document_fields` instead of introducing a second numeric
+encoding, and adds the Clip-owned ``compositing`` closed mapping.
 
 Status: **production reader/writer.** This module is the codec behind
 ``Project.to_dict`` / ``Project.from_dict`` for the ``clip`` / ``element``
-document fragments. The v0.4 ``MediaClip``/``TextClip``/``AVClipLink`` shape and
-its codec are deleted; there is no compatibility reader or dual writer.
+document fragments. The single reader/writer is v0.6 only; there is no legacy
+``compositing`` default and no v0.5 read path. The v0.4
+``MediaClip``/``TextClip``/``AVClipLink`` shape and its codec are deleted.
 
 Element capacity (P1 = A, 2026-09-19) is enforced by ``Clip`` itself, so a
 document with two video elements is rejected here through the same invariant a
@@ -19,11 +20,17 @@ construction path would hit, not by a codec-only rule.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from fractions import Fraction
 
 from ._clip import (
+    CLIP_TRANSFORM_POSITION_LIMIT,
+    CLIP_TRANSFORM_SCALE_MAX,
+    CLIP_TRANSFORM_SCALE_MIN,
     AudioElement,
     Clip,
+    ClipCompositing,
     ClipElement,
+    ClipTransform,
     TrackKind,
     SubtitleElement,
     VideoElement,
@@ -40,13 +47,15 @@ from ._project_document_fields import (
     _parse_enum,
     _parse_metadata,
     _parse_range,
+    _parse_signed_rational,
     _range_document,
     _required,
     _require_closed_fields,
+    _signed_rational_document,
     _string,
 )
 from ._types import JSONValue
-from .enums import ConformPolicy
+from .enums import ClipBlendMode, ConformPolicy
 from .errors import CoreError
 
 __all__ = (
@@ -63,7 +72,7 @@ CLIP_DOCUMENT_TYPE = "clip"
 TRACK_KIND_MEDIA_TOKEN = TrackKind.MEDIA.value
 TRACK_KIND_SUBTITLE_TOKEN = TrackKind.SUBTITLE.value
 
-_CLIP_FIELDS = {
+_CLIP_BASE_FIELDS = {
     "type",
     "id",
     "name",
@@ -72,6 +81,16 @@ _CLIP_FIELDS = {
     "elements",
     "metadata",
 }
+_CLIP_COMPOSITING_FIELDS = _CLIP_BASE_FIELDS | {"compositing"}
+_COMPOSITING_FIELDS = {"transform", "opacity", "blend_mode"}
+_TRANSFORM_FIELDS = {
+    "position_x",
+    "position_y",
+    "scale",
+    "rotation_degrees_cw",
+}
+
+_MISSING = object()
 _ELEMENT_IDENTITY_FIELDS = {"kind", "id", "clip_range"}
 _MEDIA_ELEMENT_FIELDS = _ELEMENT_IDENTITY_FIELDS | {
     "asset_id",
@@ -114,11 +133,15 @@ def parse_track_kind(value: object, path: str) -> TrackKind:
 
 
 def clip_document(clip: Clip) -> dict[str, JSONValue]:
-    """Encode one ``Clip`` as a closed v0.5 ``type="clip"`` document."""
+    """Encode one ``Clip`` as a closed v0.6 ``type="clip"`` document.
+
+    A Clip with a video element always writes its ``compositing`` mapping; a
+    Clip with no video element never writes the field (Contract §4).
+    """
 
     if not isinstance(clip, Clip):
         raise TypeError("clip_document requires a Clip")
-    return {
+    document: dict[str, JSONValue] = {
         "type": CLIP_DOCUMENT_TYPE,
         "id": clip.id,
         "name": clip.name,
@@ -127,20 +150,32 @@ def clip_document(clip: Clip) -> dict[str, JSONValue]:
         "elements": [_element_document(element) for element in clip.elements],
         "metadata": _metadata_document(clip.metadata),
     }
+    if clip.compositing is not None:
+        document["compositing"] = _compositing_document(clip.compositing)
+    return document
 
 
-def parse_clip(value: object, path: str) -> Clip:
-    """Decode a closed v0.5 ``type="clip"`` document into a ``Clip``.
+def parse_clip(
+    value: object,
+    path: str,
+) -> Clip:
+    """Decode a closed v0.6 ``type="clip"`` document into a ``Clip``.
 
     Rejections are typed ``ProjectFormatError``: unknown or missing fields,
-    wrong value types, an unsupported element ``kind``, and any ``Clip``
-    invariant violation (empty ``elements``, unresolvable
-    ``primary_element_id``, duplicate element IDs, ``clip_range`` outside the
-    container, more than one video element, and so on).
+    wrong value types, an unsupported element ``kind``, an unknown blend token,
+    a non-canonical/out-of-range compositing value, a ``compositing`` field that
+    does not match the video-element presence, and any ``Clip`` invariant
+    violation (empty ``elements``, unresolvable ``primary_element_id``, duplicate
+    element IDs, ``clip_range`` outside the container, more than one video
+    element, and so on).
     """
 
     data = _closed_mapping(value, path, None)
-    _require_closed_fields(data, path, _CLIP_FIELDS)
+    _require_closed_fields(
+        data,
+        path,
+        _CLIP_COMPOSITING_FIELDS,
+    )
     document_type = _string(
         _required(data, "type", f"{path}.type"),
         f"{path}.type",
@@ -161,6 +196,12 @@ def parse_clip(value: object, path: str) -> Clip:
         )
     ):
         elements.append(_parse_element(item, f"{path}.elements[{index}]"))
+
+    compositing = _resolve_clip_compositing(
+        data,
+        path,
+        elements=elements,
+    )
 
     try:
         return Clip(
@@ -186,9 +227,146 @@ def parse_clip(value: object, path: str) -> Clip:
                 _required(data, "metadata", f"{path}.metadata"),
                 f"{path}.metadata",
             ),
+            compositing=compositing,
         )
     except CoreError as error:
         raise _format_from_core(error) from error
+
+
+def _resolve_clip_compositing(
+    data: Mapping[str, object],
+    path: str,
+    *,
+    elements: list[ClipElement],
+) -> ClipCompositing | None:
+    if not elements:
+        # The Clip will reject the empty element list; do not mask that
+        # invariant with a compositing-presence mismatch derived from it.
+        value = data.get("compositing", _MISSING)
+        if value is _MISSING:
+            return None
+        return _parse_compositing(value, f"{path}.compositing")
+    has_video = any(isinstance(element, VideoElement) for element in elements)
+    value = data.get("compositing", _MISSING)
+    if has_video:
+        if value is _MISSING:
+            raise ProjectFormatError(
+                ProjectFormatErrorCode.MISSING_FIELD,
+                "Clip with a video element requires compositing",
+                path=f"{path}.compositing",
+                details={"field": "compositing"},
+            )
+        return _parse_compositing(value, f"{path}.compositing")
+    if value is not _MISSING:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Clip without a video element must not carry compositing",
+            path=f"{path}.compositing",
+        )
+    return None
+
+
+def _compositing_document(compositing: ClipCompositing) -> dict[str, JSONValue]:
+    transform = compositing.transform
+    return {
+        "transform": {
+            "position_x": _signed_rational_document(transform.position_x),
+            "position_y": _signed_rational_document(transform.position_y),
+            "scale": _signed_rational_document(transform.scale),
+            "rotation_degrees_cw": _signed_rational_document(
+                transform.rotation_degrees_cw
+            ),
+        },
+        "opacity": _signed_rational_document(compositing.opacity),
+        "blend_mode": compositing.blend_mode.value,
+    }
+
+
+def _parse_compositing(value: object, path: str) -> ClipCompositing:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, _COMPOSITING_FIELDS)
+    transform_path = f"{path}.transform"
+    transform = _closed_mapping(
+        _required(data, "transform", transform_path), transform_path, None
+    )
+    _require_closed_fields(transform, transform_path, _TRANSFORM_FIELDS)
+    position_x = _parse_signed_rational(
+        _required(transform, "position_x", f"{transform_path}.position_x"),
+        f"{transform_path}.position_x",
+    )
+    position_y = _parse_signed_rational(
+        _required(transform, "position_y", f"{transform_path}.position_y"),
+        f"{transform_path}.position_y",
+    )
+    scale = _parse_signed_rational(
+        _required(transform, "scale", f"{transform_path}.scale"),
+        f"{transform_path}.scale",
+    )
+    rotation = _parse_signed_rational(
+        _required(
+            transform,
+            "rotation_degrees_cw",
+            f"{transform_path}.rotation_degrees_cw",
+        ),
+        f"{transform_path}.rotation_degrees_cw",
+    )
+    opacity = _parse_signed_rational(
+        _required(data, "opacity", f"{path}.opacity"),
+        f"{path}.opacity",
+    )
+    blend_text = _string(
+        _required(data, "blend_mode", f"{path}.blend_mode"),
+        f"{path}.blend_mode",
+    )
+    try:
+        blend_mode = ClipBlendMode(blend_text)
+    except ValueError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "compositing blend_mode is not a supported token",
+            path=f"{path}.blend_mode",
+            details={"value": blend_text},
+        ) from error
+    if abs(position_x) > CLIP_TRANSFORM_POSITION_LIMIT:
+        _invalid_compositing(
+            f"{transform_path}.position_x", "position_x exceeds the position limit"
+        )
+    if abs(position_y) > CLIP_TRANSFORM_POSITION_LIMIT:
+        _invalid_compositing(
+            f"{transform_path}.position_y", "position_y exceeds the position limit"
+        )
+    if scale < CLIP_TRANSFORM_SCALE_MIN or scale > CLIP_TRANSFORM_SCALE_MAX:
+        _invalid_compositing(
+            f"{transform_path}.scale", "scale is outside the supported range"
+        )
+    if not (Fraction(0) <= rotation < Fraction(360)):
+        _invalid_compositing(
+            f"{transform_path}.rotation_degrees_cw",
+            "rotation_degrees_cw must be in canonical [0, 360)",
+        )
+    if not (Fraction(0) <= opacity <= Fraction(1)):
+        _invalid_compositing(f"{path}.opacity", "opacity must be within [0, 1]")
+    try:
+        return ClipCompositing(
+            transform=ClipTransform(
+                position_x=position_x,
+                position_y=position_y,
+                scale=scale,
+                rotation_degrees_cw=rotation,
+            ),
+            opacity=opacity,
+            blend_mode=blend_mode,
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
+
+
+def _invalid_compositing(path: str, message: str) -> None:
+    raise ProjectFormatError(
+        ProjectFormatErrorCode.INVALID_FIELD,
+        message,
+        path=path,
+    )
 
 
 def _element_document(element: ClipElement) -> dict[str, JSONValue]:

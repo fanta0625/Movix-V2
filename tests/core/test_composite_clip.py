@@ -28,6 +28,7 @@ from movix.core import (
 from movix.core._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     SubtitleElement,
     VideoElement,
     absolute_element_range,
@@ -123,12 +124,18 @@ def _clip(
     start: str | int | Fraction = 100,
     duration: str | int | Fraction = 10,
 ) -> Clip:
+    resolved = tuple(elements)  # type: ignore[arg-type]
     return Clip(
         clip_id,
         "Shot 01",
         TimeRange(_seconds(start), _seconds(duration)),
-        elements,  # type: ignore[arg-type]
+        resolved,
         primary_element_id=primary,
+        compositing=(
+            ClipCompositing()
+            if any(isinstance(item, VideoElement) for item in resolved)
+            else None
+        ),
     )
 
 

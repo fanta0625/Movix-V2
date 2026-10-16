@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.export_plan.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.5",
+    "schema": "movix.project.v0.6",
     "id": "export-vector-project",
     "name": "Export vector",
     "metadata": {},
@@ -174,7 +174,32 @@
                   "muted": false
                 }
               ],
-              "metadata": {}
+              "metadata": {},
+              "compositing": {
+                "transform": {
+                  "position_x": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "position_y": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "scale": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "rotation_degrees_cw": {
+                    "numerator": 0,
+                    "denominator": 1
+                  }
+                },
+                "opacity": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "blend_mode": "normal"
+              }
             }
           ]
         }

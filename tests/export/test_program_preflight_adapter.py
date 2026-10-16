@@ -77,6 +77,28 @@ def test_complete_observation_is_ready_without_mutating_project(
     assert create_project_semantic_snapshot(project) == before
 
 
+def test_single_layer_emits_clip_transform_not_layer_composite() -> None:
+    project, asset = project_with_video(
+        project_id="project-export-capability",
+        expected_baseline=None,
+    )
+
+    result = _evaluate(project, observed(asset))
+
+    assert isinstance(result.result, ProgramPreflightReady)
+    kinds = {requirement.kind for requirement in result.program.capability_requirements}
+    assert ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM in kinds
+    assert ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE not in kinds
+    assert not hasattr(ProgramCapabilityKind, "VIDEO_CANVAS_FIT")
+
+
+def test_export_advertises_both_compositor_capabilities() -> None:
+    assert {
+        ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM,
+        ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
+    } <= export_preflight._EXPORT_SUPPORTED_CAPABILITIES
+
+
 def test_unadvertised_export_capability_is_typed_blocked_without_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

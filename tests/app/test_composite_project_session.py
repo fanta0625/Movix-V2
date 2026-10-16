@@ -19,7 +19,7 @@ from movix.app.project_session import (
     _stage_project_session,
 )
 from movix.core import (
-    AudioStream,
+    PROJECT_JSON_SCHEMA,    AudioStream,
     FrameRate,
     ProgramCanvas,
     ProgramSettings,
@@ -136,7 +136,7 @@ def _stage(project: Project):
             project=project,
             semantic_snapshot=snapshot,
             source_kind=DocumentSourceKind.CANONICAL,
-            source_schema="movix.project.v0.5",
+            source_schema=PROJECT_JSON_SCHEMA,
             path=(Path(__file__).resolve().parent / "_composite_session.movix").resolve(),
             saved_baseline=snapshot,
         )

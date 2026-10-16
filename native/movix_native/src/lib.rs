@@ -7,6 +7,7 @@
 
 mod audio;
 mod audio_executor;
+mod compositor;
 mod executor;
 mod ffmpeg_error;
 mod ffmpeg_log;
@@ -22,11 +23,14 @@ use ffmpeg_next as ffmpeg;
 use pyo3::exceptions::PyValueError;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyList};
 
 use audio::{AudioSpec, BlockingIo, SampleFormat};
+use compositor::{compose_canvas_layers as compose_layers_impl, CompositorLayer};
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
-use executor::{Delivery, VideoDemand, VideoExecutor, WindowVideoContribution};
+use executor::{
+    Delivery, VideoDemand, VideoExecutor, VideoLayerDemand, WindowVideoContribution,
+};
 use rational::Rational;
 use session::{DecodeError, DecodedFrame, VideoSourceSession};
 
@@ -267,10 +271,6 @@ impl NativeExecutionWindowVideo {
         clip_id,
         asset_id,
         stream_id,
-        timeline_start_num,
-        timeline_start_den,
-        timeline_duration_num,
-        timeline_duration_den,
         media_path,
         container_stream_index,
         binding_kind,
@@ -282,16 +282,22 @@ impl NativeExecutionWindowVideo {
         format_stream_id=None,
         mirrored_horizontally=false,
         rotation_degrees_cw=0,
+        position_x_num=0,
+        position_x_den=1,
+        position_y_num=0,
+        position_y_den=1,
+        scale_num=1,
+        scale_den=1,
+        clip_rotation_num=0,
+        clip_rotation_den=1,
+        opacity_num=1,
+        opacity_den=1,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         clip_id: String,
         asset_id: String,
         stream_id: String,
-        timeline_start_num: i64,
-        timeline_start_den: i64,
-        timeline_duration_num: i64,
-        timeline_duration_den: i64,
         media_path: String,
         container_stream_index: i64,
         binding_kind: String,
@@ -303,12 +309,17 @@ impl NativeExecutionWindowVideo {
         format_stream_id: Option<i64>,
         mirrored_horizontally: bool,
         rotation_degrees_cw: i64,
+        position_x_num: i64,
+        position_x_den: i64,
+        position_y_num: i64,
+        position_y_den: i64,
+        scale_num: i64,
+        scale_den: i64,
+        clip_rotation_num: i64,
+        clip_rotation_den: i64,
+        opacity_num: i64,
+        opacity_den: i64,
     ) -> PyResult<Self> {
-        if timeline_start_den == 0 || timeline_duration_den == 0 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "rational denominator must be non-zero",
-            ));
-        }
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "rotation_degrees_cw must be one of 0, 90, 180, or 270",
@@ -324,13 +335,31 @@ impl NativeExecutionWindowVideo {
                 "canvas pixel aspect ratio must be positive",
             ));
         }
+        if position_x_den == 0
+            || position_y_den == 0
+            || scale_den == 0
+            || clip_rotation_den == 0
+            || opacity_den == 0
+        {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rational denominator must be non-zero",
+            ));
+        }
+        if scale_num <= 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "clip scale must be positive",
+            ));
+        }
+        if opacity_num < 0 || opacity_num > opacity_den {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "clip opacity must be within [0, 1]",
+            ));
+        }
         Ok(NativeExecutionWindowVideo {
             inner: Arc::new(WindowVideoContribution {
                 clip_id,
                 asset_id,
                 stream_id,
-                timeline_start: Rational::new(timeline_start_num, timeline_start_den),
-                timeline_duration: Rational::new(timeline_duration_num, timeline_duration_den),
                 media_path,
                 container_stream_index,
                 format_stream_id,
@@ -338,6 +367,14 @@ impl NativeExecutionWindowVideo {
                 media_revision,
                 mirrored_horizontally,
                 rotation_degrees_cw,
+                position_x: Rational::new(position_x_num, position_x_den),
+                position_y: Rational::new(position_y_num, position_y_den),
+                scale: Rational::new(scale_num, scale_den),
+                clip_rotation_degrees_cw: Rational::new(
+                    clip_rotation_num,
+                    clip_rotation_den,
+                ),
+                opacity: Rational::new(opacity_num, opacity_den),
                 canvas_width_pixels,
                 canvas_height_pixels,
                 canvas_pixel_aspect: Rational::new(
@@ -419,32 +456,53 @@ impl NativeExecutionWindowVideo {
     }
 
     #[getter]
-    fn timeline_start_num(&self) -> i64 {
-        self.inner.timeline_start.num
+    fn position_x_num(&self) -> i64 {
+        self.inner.position_x.num
     }
 
     #[getter]
-    fn timeline_start_den(&self) -> i64 {
-        self.inner.timeline_start.den
+    fn position_x_den(&self) -> i64 {
+        self.inner.position_x.den
     }
 
     #[getter]
-    fn timeline_duration_num(&self) -> i64 {
-        self.inner.timeline_duration.num
+    fn position_y_num(&self) -> i64 {
+        self.inner.position_y.num
     }
 
     #[getter]
-    fn timeline_duration_den(&self) -> i64 {
-        self.inner.timeline_duration.den
+    fn position_y_den(&self) -> i64 {
+        self.inner.position_y.den
     }
 
-    fn contains_program_time(&self, num: i64, den: i64) -> PyResult<bool> {
-        if den == 0 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "rational denominator must be non-zero",
-            ));
-        }
-        Ok(self.inner.contains_program_time(Rational::new(num, den)))
+    #[getter]
+    fn scale_num(&self) -> i64 {
+        self.inner.scale.num
+    }
+
+    #[getter]
+    fn scale_den(&self) -> i64 {
+        self.inner.scale.den
+    }
+
+    #[getter]
+    fn clip_rotation_num(&self) -> i64 {
+        self.inner.clip_rotation_degrees_cw.num
+    }
+
+    #[getter]
+    fn clip_rotation_den(&self) -> i64 {
+        self.inner.clip_rotation_degrees_cw.den
+    }
+
+    #[getter]
+    fn opacity_num(&self) -> i64 {
+        self.inner.opacity.num
+    }
+
+    #[getter]
+    fn opacity_den(&self) -> i64 {
+        self.inner.opacity.den
     }
 }
 
@@ -453,20 +511,17 @@ impl NativeExecutionWindowVideo {
 /// This is the pure-value cross-language port value: video identity, exact
 /// sample time, strict binding and media observation revision.  It is never a
 /// Program model or a second interpreter.
+/// One exact ordered video layer demand for one Program frame.
 #[pyclass(module = "movix._native", frozen)]
-struct NativeVideoDemand {
-    inner: VideoDemand,
+struct NativeVideoLayerDemand {
+    inner: VideoLayerDemand,
 }
 
 #[pymethods]
-impl NativeVideoDemand {
+impl NativeVideoLayerDemand {
     #[new]
     #[pyo3(signature = (
         video,
-        generation,
-        timeline_id,
-        program_num,
-        program_den,
         source_num,
         source_den,
         sample_num,
@@ -478,10 +533,6 @@ impl NativeVideoDemand {
     #[allow(clippy::too_many_arguments)]
     fn new(
         video: &NativeExecutionWindowVideo,
-        generation: i64,
-        timeline_id: String,
-        program_num: i64,
-        program_den: i64,
         source_num: i64,
         source_den: i64,
         sample_num: i64,
@@ -490,7 +541,7 @@ impl NativeVideoDemand {
         source_pixel_aspect_den: i64,
         source_frame: Option<i64>,
     ) -> PyResult<Self> {
-        if program_den == 0 || source_den == 0 || sample_den == 0 {
+        if source_den == 0 || sample_den == 0 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "rational denominator must be non-zero",
             ));
@@ -500,12 +551,9 @@ impl NativeVideoDemand {
                 "source pixel aspect ratio must be positive",
             ));
         }
-        Ok(NativeVideoDemand {
-            inner: VideoDemand {
+        Ok(NativeVideoLayerDemand {
+            inner: VideoLayerDemand {
                 contribution: Arc::clone(&video.inner),
-                generation,
-                timeline_id,
-                program_time: Rational::new(program_num, program_den),
                 source_time: Rational::new(source_num, source_den),
                 sample_time: Rational::new(sample_num, sample_den),
                 source_frame,
@@ -525,6 +573,91 @@ impl NativeVideoDemand {
     }
 
     #[getter]
+    fn source_time_num(&self) -> i64 {
+        self.inner.source_time.num
+    }
+
+    #[getter]
+    fn source_time_den(&self) -> i64 {
+        self.inner.source_time.den
+    }
+
+    #[getter]
+    fn sample_time_num(&self) -> i64 {
+        self.inner.sample_time.num
+    }
+
+    #[getter]
+    fn sample_time_den(&self) -> i64 {
+        self.inner.sample_time.den
+    }
+
+    #[getter]
+    fn source_frame(&self) -> Option<i64> {
+        self.inner.source_frame
+    }
+
+    #[getter]
+    fn source_pixel_aspect_num(&self) -> i64 {
+        self.inner.source_pixel_aspect.num
+    }
+
+    #[getter]
+    fn source_pixel_aspect_den(&self) -> i64 {
+        self.inner.source_pixel_aspect.den
+    }
+}
+
+/// One authoritative frame demand: the complete ordered layer stack.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeVideoDemand {
+    inner: VideoDemand,
+}
+
+#[pymethods]
+impl NativeVideoDemand {
+    #[new]
+    #[pyo3(signature = (layers, generation, timeline_id, program_num, program_den))]
+    fn new(
+        py: Python<'_>,
+        layers: Vec<Py<NativeVideoLayerDemand>>,
+        generation: i64,
+        timeline_id: String,
+        program_num: i64,
+        program_den: i64,
+    ) -> PyResult<Self> {
+        if program_den == 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "rational denominator must be non-zero",
+            ));
+        }
+        if layers.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "a video demand must carry at least one layer",
+            ));
+        }
+        let mut materialized = Vec::with_capacity(layers.len());
+        for layer in &layers {
+            materialized.push(layer.borrow(py).inner.clone());
+        }
+        Ok(NativeVideoDemand {
+            inner: VideoDemand {
+                layers: materialized,
+                generation,
+                timeline_id,
+                program_time: Rational::new(program_num, program_den),
+            },
+        })
+    }
+
+    #[getter]
+    fn video(&self) -> NativeExecutionWindowVideo {
+        NativeExecutionWindowVideo {
+            inner: Arc::clone(self.inner.top_contribution()),
+        }
+    }
+
+    #[getter]
     fn generation(&self) -> i64 {
         self.inner.generation
     }
@@ -532,6 +665,21 @@ impl NativeVideoDemand {
     #[getter]
     fn timeline_id(&self) -> &str {
         &self.inner.timeline_id
+    }
+
+    #[getter]
+    fn layer_count(&self) -> usize {
+        self.inner.layers.len()
+    }
+
+    #[getter]
+    fn layers(&self) -> Vec<NativeVideoLayerDemand> {
+        self.inner
+            .layers
+            .iter()
+            .cloned()
+            .map(|inner| NativeVideoLayerDemand { inner })
+            .collect()
     }
 
     #[getter]
@@ -567,31 +715,6 @@ impl NativeVideoDemand {
     #[getter]
     fn program_time_den(&self) -> i64 {
         self.inner.program_time.den
-    }
-
-    #[getter]
-    fn source_time_num(&self) -> i64 {
-        self.inner.source_time.num
-    }
-
-    #[getter]
-    fn source_time_den(&self) -> i64 {
-        self.inner.source_time.den
-    }
-
-    #[getter]
-    fn sample_time_num(&self) -> i64 {
-        self.inner.sample_time.num
-    }
-
-    #[getter]
-    fn sample_time_den(&self) -> i64 {
-        self.inner.sample_time.den
-    }
-
-    #[getter]
-    fn source_frame(&self) -> Option<i64> {
-        self.inner.source_frame
     }
 }
 
@@ -1516,6 +1639,178 @@ impl NativeAudioMixer {
     }
 }
 
+/// One normalized RGB24 layer for the shared compositor binding.
+///
+/// The Python `movix.media` entry constructs these from pure values; every
+/// exact rational is passed as an explicit numerator/denominator pair so the
+/// boundary never uses `float` for persistent program values.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeCompositorLayer {
+    raster: Vec<u8>,
+    width: u32,
+    height: u32,
+    mirrored_horizontally: bool,
+    display_rotation_degrees_cw: i64,
+    source_pixel_aspect_num: i64,
+    source_pixel_aspect_den: i64,
+    position_x_num: i64,
+    position_x_den: i64,
+    position_y_num: i64,
+    position_y_den: i64,
+    scale_num: i64,
+    scale_den: i64,
+    rotation_num: i64,
+    rotation_den: i64,
+    opacity_num: i64,
+    opacity_den: i64,
+}
+
+#[pymethods]
+impl NativeCompositorLayer {
+    #[new]
+    #[pyo3(signature = (
+        raster,
+        width,
+        height,
+        mirrored_horizontally,
+        display_rotation_degrees_cw,
+        source_pixel_aspect_num,
+        source_pixel_aspect_den,
+        position_x_num,
+        position_x_den,
+        position_y_num,
+        position_y_den,
+        scale_num,
+        scale_den,
+        rotation_num,
+        rotation_den,
+        opacity_num,
+        opacity_den,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        raster: Vec<u8>,
+        width: u32,
+        height: u32,
+        mirrored_horizontally: bool,
+        display_rotation_degrees_cw: i64,
+        source_pixel_aspect_num: i64,
+        source_pixel_aspect_den: i64,
+        position_x_num: i64,
+        position_x_den: i64,
+        position_y_num: i64,
+        position_y_den: i64,
+        scale_num: i64,
+        scale_den: i64,
+        rotation_num: i64,
+        rotation_den: i64,
+        opacity_num: i64,
+        opacity_den: i64,
+    ) -> Self {
+        NativeCompositorLayer {
+            raster,
+            width,
+            height,
+            mirrored_horizontally,
+            display_rotation_degrees_cw,
+            source_pixel_aspect_num,
+            source_pixel_aspect_den,
+            position_x_num,
+            position_x_den,
+            position_y_num,
+            position_y_den,
+            scale_num,
+            scale_den,
+            rotation_num,
+            rotation_den,
+            opacity_num,
+            opacity_den,
+        }
+    }
+}
+
+fn exact_rational(num: i64, den: i64, field: &str) -> PyResult<Rational> {
+    Rational::checked_from_i128(num as i128, den as i128)
+        .ok_or_else(|| PyValueError::new_err(format!("{field} is not a representable rational")))
+}
+
+/// Compose ordered normalized RGB24 layers onto the Program canvas.
+///
+/// This is the PyO3 binding of the single shared physical compositor; the
+/// pure-value ``movix.media.compose_program_canvas_layers`` entry calls it.
+#[pyfunction]
+#[pyo3(signature = (
+    canvas_width_pixels,
+    canvas_height_pixels,
+    canvas_pixel_aspect_num,
+    canvas_pixel_aspect_den,
+    layers,
+    cancelled=None,
+))]
+fn compose_canvas_layers(
+    py: Python<'_>,
+    canvas_width_pixels: i64,
+    canvas_height_pixels: i64,
+    canvas_pixel_aspect_num: i64,
+    canvas_pixel_aspect_den: i64,
+    layers: &Bound<'_, PyList>,
+    cancelled: Option<Py<PyAny>>,
+) -> PyResult<Py<PyBytes>> {
+    let canvas_pixel_aspect = exact_rational(
+        canvas_pixel_aspect_num,
+        canvas_pixel_aspect_den,
+        "canvas_pixel_aspect",
+    )?;
+    let mut parsed: Vec<CompositorLayer> = Vec::with_capacity(layers.len());
+    for item in layers.iter() {
+        let layer: PyRef<'_, NativeCompositorLayer> = item.extract()?;
+        parsed.push(CompositorLayer {
+            raster: layer.raster.clone(),
+            width: layer.width,
+            height: layer.height,
+            mirrored_horizontally: layer.mirrored_horizontally,
+            display_rotation_degrees_cw: layer.display_rotation_degrees_cw,
+            source_pixel_aspect: exact_rational(
+                layer.source_pixel_aspect_num,
+                layer.source_pixel_aspect_den,
+                "source_pixel_aspect",
+            )?,
+            position_x: exact_rational(layer.position_x_num, layer.position_x_den, "position_x")?,
+            position_y: exact_rational(layer.position_y_num, layer.position_y_den, "position_y")?,
+            scale: exact_rational(layer.scale_num, layer.scale_den, "scale")?,
+            rotation_degrees_cw: exact_rational(
+                layer.rotation_num,
+                layer.rotation_den,
+                "rotation_degrees_cw",
+            )?,
+            opacity: exact_rational(layer.opacity_num, layer.opacity_den, "opacity")?,
+        });
+    }
+    let cancel = cancel_predicate(py, &cancelled);
+    let output = compose_layers_impl(
+        canvas_width_pixels,
+        canvas_height_pixels,
+        canvas_pixel_aspect,
+        &parsed,
+        &cancel,
+    )
+    .map_err(to_pyerr)?;
+    Ok(PyBytes::new(py, &output).unbind())
+}
+
+fn cancel_predicate<'a>(
+    py: Python<'a>,
+    cancelled: &'a Option<Py<PyAny>>,
+) -> impl Fn() -> bool + 'a {
+    move || match cancelled {
+        Some(callback) => match callback.bind(py).call0() {
+            Ok(value) => value.is_truthy().unwrap_or(true),
+            Err(_) => true,
+        },
+        None => false,
+    }
+}
+
 fn make_cancel<'a>(
     py: Python<'a>,
     cancelled: &'a Option<Py<PyAny>>,
@@ -1535,6 +1830,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeDecodedFrame>()?;
     module.add_class::<NativeCancelToken>()?;
     module.add_class::<NativeExecutionWindowVideo>()?;
+    module.add_class::<NativeVideoLayerDemand>()?;
     module.add_class::<NativeVideoDemand>()?;
     module.add_class::<NativeVideoDelivery>()?;
     module.add_class::<NativeVideoExecutor>()?;
@@ -1545,6 +1841,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativePcmBlock>()?;
     module.add_class::<NativeAudioSegmentResult>()?;
     module.add_class::<NativeAudioMixer>()?;
+    module.add_class::<NativeCompositorLayer>()?;
+    module.add_function(wrap_pyfunction!(compose_canvas_layers, module)?)?;
     module.add(
         "NativeMediaError",
         module.py().get_type::<NativeMediaError>(),

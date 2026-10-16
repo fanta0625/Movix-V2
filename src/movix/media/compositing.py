@@ -1,0 +1,163 @@
+"""Public pure-value entry for the single shared Program compositor.
+
+This module owns the ``movix.media`` face of the one physical compositor: it
+accepts already normalized 8-bit RGB24 layer rasters plus the caller's Core
+display transform, source pixel aspect, Clip transform and Normal opacity, and
+returns the final Canvas RGB24 bytes.  It never imports ``movix.program`` or
+``movix.export`` and never reads Project/Timeline semantics; the caller (the
+Program/Export adapter) decides the ordered layer stack and every parameter.
+
+The physical implementation is the local Rust ``movix._native`` compositor;
+Preview and Export both call this one entry, so there is no second
+implementation.  Per the Effects / Compositing Contract §6.6 the input is
+assumed already normalized to BT.709 RGB24; color normalization ownership is
+outside this batch.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+
+from movix.core import (
+    ClipBlendMode,
+    ClipTransform,
+    ProgramCanvas,
+    VideoDisplayTransform,
+)
+
+from ._native import load_native_module
+from .errors import _media_error
+
+
+@dataclass(frozen=True, slots=True)
+class CanvasCompositorLayer:
+    """One normalized RGB24 layer and its exact compositing parameters.
+
+    ``raster`` is tightly packed RGB24 (``width * height * 3`` bytes) in the
+    normalized input representation.  ``display_transform`` is the Core
+    ``VideoDisplayTransform`` (horizontal mirror first, then clockwise
+    rotation) and ``source_pixel_aspect_ratio`` is the admission resource fact.
+    ``transform`` / ``opacity`` / ``blend_mode`` are the Clip-owned values.
+    """
+
+    raster: bytes
+    width: int
+    height: int
+    display_transform: VideoDisplayTransform
+    source_pixel_aspect_ratio: Fraction
+    transform: ClipTransform
+    opacity: Fraction
+    blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.raster, bytes):
+            raise TypeError("CanvasCompositorLayer raster must be bytes")
+        for field_name in ("width", "height"):
+            value = getattr(self, field_name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(
+                    f"CanvasCompositorLayer {field_name} must be a positive integer"
+                )
+        expected = self.width * self.height * 3
+        if len(self.raster) != expected:
+            raise ValueError(
+                "CanvasCompositorLayer raster must be tightly packed RGB24"
+            )
+        if not isinstance(self.display_transform, VideoDisplayTransform):
+            raise TypeError(
+                "CanvasCompositorLayer display_transform must be a "
+                "VideoDisplayTransform"
+            )
+        if (
+            not isinstance(self.source_pixel_aspect_ratio, Fraction)
+            or self.source_pixel_aspect_ratio <= 0
+        ):
+            raise ValueError(
+                "CanvasCompositorLayer source_pixel_aspect_ratio must be a "
+                "positive Fraction"
+            )
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("CanvasCompositorLayer transform must be a ClipTransform")
+        if not isinstance(self.opacity, Fraction) or not 0 <= self.opacity <= 1:
+            raise ValueError("CanvasCompositorLayer opacity must be a Fraction in [0, 1]")
+        if not isinstance(self.blend_mode, ClipBlendMode):
+            raise TypeError("CanvasCompositorLayer blend_mode must be a ClipBlendMode")
+        if self.blend_mode is not ClipBlendMode.NORMAL:
+            raise ValueError("CanvasCompositorLayer blend_mode must be normal")
+
+
+def compose_program_canvas_layers(
+    canvas: ProgramCanvas,
+    layers: Sequence[CanvasCompositorLayer],
+) -> bytes:
+    """Compose ordered layers (bottom-to-top) into the final Canvas RGB24.
+
+    The returned bytes are tightly packed ``round(CW * CP) x CH`` RGB24.  Every
+    layer must already be normalized RGB24; this function does not decode,
+    interpret color, re-select layers or re-order them.
+    """
+
+    if not isinstance(canvas, ProgramCanvas):
+        raise TypeError("canvas must be a ProgramCanvas")
+    if isinstance(layers, (str, bytes)) or not isinstance(layers, Sequence):
+        raise TypeError("layers must be a sequence of CanvasCompositorLayer")
+    materialized = tuple(layers)
+    for layer in materialized:
+        if not isinstance(layer, CanvasCompositorLayer):
+            raise TypeError("layers must contain CanvasCompositorLayer values")
+    module = load_native_module()
+    native_layers = [_to_native_layer(module, layer) for layer in materialized]
+    aspect = canvas.pixel_aspect_ratio
+    try:
+        payload = module.compose_canvas_layers(
+            canvas.width_pixels,
+            canvas.height_pixels,
+            aspect.numerator,
+            aspect.denominator,
+            native_layers,
+        )
+    except module.NativeMediaError as error:
+        code, message, index = _native_error_parts(error)
+        raise _media_error(code, message, container_stream_index=index) from None
+    return bytes(payload)
+
+
+def _to_native_layer(module: object, layer: CanvasCompositorLayer) -> object:
+    transform = layer.transform
+    return module.NativeCompositorLayer(
+        layer.raster,
+        layer.width,
+        layer.height,
+        layer.display_transform.mirrored_horizontally,
+        layer.display_transform.rotation_degrees_cw,
+        layer.source_pixel_aspect_ratio.numerator,
+        layer.source_pixel_aspect_ratio.denominator,
+        transform.position_x.numerator,
+        transform.position_x.denominator,
+        transform.position_y.numerator,
+        transform.position_y.denominator,
+        transform.scale.numerator,
+        transform.scale.denominator,
+        transform.rotation_degrees_cw.numerator,
+        transform.rotation_degrees_cw.denominator,
+        layer.opacity.numerator,
+        layer.opacity.denominator,
+    )
+
+
+def _native_error_parts(error: BaseException) -> tuple[str, str, int | None]:
+    args = getattr(error, "args", ())
+    code = str(args[0]) if len(args) > 0 else "media_compose_failed"
+    message = str(args[1]) if len(args) > 1 else code
+    index = args[2] if len(args) > 2 else None
+    if isinstance(index, bool) or not isinstance(index, int):
+        index = None
+    return code, message, index
+
+
+__all__ = [
+    "CanvasCompositorLayer",
+    "compose_program_canvas_layers",
+]

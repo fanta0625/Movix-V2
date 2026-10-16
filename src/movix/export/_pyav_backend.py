@@ -24,6 +24,7 @@ from movix.core import (
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
+    ProgramCanvas,
     StreamKind,
     Time,
     TimeRange,
@@ -35,8 +36,10 @@ from movix.media import (
     AudioMixRequest,
     AudioOutputSpec,
     AudioSampleFormat,
+    CanvasCompositorLayer,
     MediaError,
     bytes_per_output_frame,
+    compose_program_canvas_layers,
     decode_and_mix_audio,
     select_bound_pyav_stream,
 )
@@ -89,9 +92,7 @@ _FFMPEG_BT709 = 1
 _FFMPEG_COLOR_UNSPECIFIED = 2
 _FFMPEG_RANGE_UNSPECIFIED = 0
 _FFMPEG_LIMITED = 1
-_REQUIRED_FILTERS = frozenset(
-    {"buffer", "buffersink", "scale", "pad", "format", "colorspace", "hflip", "transpose"}
-)
+_REQUIRED_FILTERS = frozenset({"buffer", "buffersink", "format", "colorspace"})
 _AUDIO_OUTPUT_SPEC = AudioOutputSpec(
     sample_rate=48_000,
     channel_count=2,
@@ -542,7 +543,15 @@ def _iter_video_frames(
     cancelled: Callable[[], bool],
     color_assumption: Callable[[SourceColorAssumption], None],
 ) -> Iterator[_BufferedFrame]:
-    session: _VideoSegmentSession | None = None
+    av = _load_pyav()
+    canvas = ProgramCanvas(request.spec.width, request.spec.height, Fraction(1, 1))
+    encoder = _CanvasEncoderConverter(
+        av,
+        request.spec.width,
+        request.spec.height,
+        request.spec,
+    )
+    sessions: dict[tuple[int, int], _VideoSegmentSession] = {}
     active_segment = -1
     try:
         for frame_index in range(request.plan.video_frame_count):
@@ -550,31 +559,50 @@ def _iter_video_frames(
             target = resolve_export_video_frame(request.plan, frame_index)
             descriptor = VideoFrameDescriptor(frame_index, frame_index, 1)
             if target.kind is ExportVideoFrameKind.BLACK:
-                payload = _black_video_frame(_load_pyav(), request.spec, descriptor)
+                payload = _black_video_frame(av, request.spec, descriptor)
             else:
-                segment = request.plan.segments[target.segment_index]
-                assert segment.video is not None and target.sample_time is not None
                 if active_segment != target.segment_index:
-                    if session is not None:
+                    for session in sessions.values():
                         session.close()
-                    _revalidate_target(
-                        segment.video.media_target,
-                        request,
-                        observer,
-                        baselines,
-                        phase=ExportPhase.RENDER,
-                    )
-                    session = _VideoSegmentSession(
-                        segment.video,
-                        request.spec,
-                        color_assumption,
-                    )
+                    sessions.clear()
                     active_segment = target.segment_index
-                assert session is not None
-                payload = session.render(target.sample_time, descriptor)
+                layers: list[CanvasCompositorLayer] = []
+                for layer_index, layer_target in enumerate(target.layer_targets):
+                    source = layer_target.source
+                    key = (target.segment_index, layer_index)
+                    session = sessions.get(key)
+                    if session is None:
+                        _revalidate_target(
+                            source.media_target,
+                            request,
+                            observer,
+                            baselines,
+                            phase=ExportPhase.RENDER,
+                        )
+                        session = _VideoSegmentSession(
+                            source,
+                            request.spec,
+                            color_assumption,
+                        )
+                        sessions[key] = session
+                    decoded = session.render(layer_target.sample_time)
+                    layers.append(
+                        CanvasCompositorLayer(
+                            decoded.payload,
+                            decoded.width,
+                            decoded.height,
+                            source.display_transform,
+                            decoded.source_pixel_aspect_ratio,
+                            source.transform,
+                            source.opacity,
+                            source.blend_mode,
+                        )
+                    )
+                canvas_rgb24 = compose_program_canvas_layers(canvas, layers)
+                payload = encoder.convert(canvas_rgb24, descriptor, request.spec)
             yield _BufferedFrame(descriptor, payload)
     finally:
-        if session is not None:
+        for session in sessions.values():
             session.close()
 
 
@@ -697,9 +725,9 @@ class _VideoSegmentSession:
         self._previous_time: Fraction | None = None
         self._next: Any | None = None
         self._next_time: Fraction | None = None
-        self._transformer: _FrameTransformer | None = None
+        self._converter: _Rgb24LayerConverter | None = None
 
-    def render(self, sample_time: Time, descriptor: VideoFrameDescriptor) -> Any:
+    def render(self, sample_time: Time) -> _DecodedLayer:
         physical_target = self._physical_first.to_fraction() + sample_time.to_fraction()
         if self._frames is None:
             timestamp = _floor_fraction(physical_target / self._time_base)
@@ -719,23 +747,21 @@ class _VideoSegmentSession:
                     diagnostics=(str(error),),
                 ) from error
         selected = self._select_at(physical_target)
-        if self._transformer is None:
+        if self._converter is None:
             observation = _source_color_observation(selected, self._stream)
             decision = validate_source_color(observation, self._spec)
             if decision.assumed_bt709_limited:
                 self._color_assumption(
                     _source_color_assumption(self._source, observation, decision)
                 )
-            self._transformer = _FrameTransformer(
-                _load_pyav(),
-                selected,
-                self._source,
-                self._spec,
-                source_pixel_aspect=_stream_pixel_aspect_ratio(self._stream),
-            )
-        output = self._transformer.convert(selected)
-        _set_video_descriptor(output, descriptor, self._spec)
-        return output
+            self._converter = _Rgb24LayerConverter(_load_pyav(), selected)
+        output = self._converter.convert(selected)
+        return _DecodedLayer(
+            width=output.width,
+            height=output.height,
+            payload=_tight_rgb24_plane(output),
+            source_pixel_aspect_ratio=_stream_pixel_aspect_ratio(self._stream),
+        )
 
     def _select_at(self, target: Fraction) -> Any:
         assert self._frames is not None
@@ -798,117 +824,45 @@ def _stream_pixel_aspect_ratio(stream: Any) -> Fraction:
     return ratio
 
 
-def _even(value: int) -> int:
-    return value if value % 2 == 0 else value + 1
+@dataclass(frozen=True, slots=True)
+class _DecodedLayer:
+    """One decoded layer normalized to the shared compositor's RGB24 input."""
+
+    width: int
+    height: int
+    payload: bytes
+    source_pixel_aspect_ratio: Fraction
 
 
-def _canvas_content_size(
-    *,
-    raster_width: int,
-    raster_height: int,
-    rotation_degrees_cw: int,
-    source_pixel_aspect: Fraction,
-    target_width: int,
-    target_height: int,
-) -> tuple[int, int]:
-    """Resolve the Program §11 content raster in canvas display coordinates.
+def _tight_rgb24_plane(frame: Any) -> bytes:
+    plane = frame.planes[0]
+    row_bytes = int(frame.width) * 3
+    line_size = int(plane.line_size)
+    data = bytes(plane)
+    if line_size == row_bytes:
+        return data[: row_bytes * int(frame.height)]
+    return b"".join(
+        data[y * line_size : y * line_size + row_bytes]
+        for y in range(int(frame.height))
+    )
 
-    The source display extent uses the coded raster and the source pixel aspect
-    ratio; a quarter turn swaps the raster and moves the horizontal pixel
-    aspect to the display height.  The result is a uniform fit, rounded to an
-    even raster at this single sampling boundary, so the caller can scale with
-    explicit dimensions and normalize the output to square pixels.
+
+class _Rgb24LayerConverter:
+    """Normalize one decoded source frame into the shared compositor input.
+
+    This keeps only the source color normalization (BT.709 limited) and the
+    RGB24 conversion; the Core display transform, source PAR, Clip Transform
+    and composition are owned by the single shared `movix.media` compositor.
     """
 
-    if raster_width <= 0 or raster_height <= 0:
-        raise _export_backend_error(
-            ExportBackendErrorCode.DECODER_FAILED,
-            "Decoded video frame has an empty raster",
-            ExportPhase.RENDER,
-            details={
-                "raster_width": str(raster_width),
-                "raster_height": str(raster_height),
-            },
-        )
-    if source_pixel_aspect <= 0:
-        source_pixel_aspect = Fraction(1, 1)
-    if rotation_degrees_cw in (90, 270):
-        display_width = Fraction(raster_height)
-        display_height = Fraction(raster_width) * source_pixel_aspect
-    else:
-        display_width = Fraction(raster_width) * source_pixel_aspect
-        display_height = Fraction(raster_height)
-    scale = min(
-        Fraction(target_width) / display_width,
-        Fraction(target_height) / display_height,
-    )
-    content_width = _even(max(2, _round_half_up(display_width * scale)))
-    content_height = _even(max(2, _round_half_up(display_height * scale)))
-    return (
-        min(content_width, target_width),
-        min(content_height, target_height),
-    )
-
-
-def _round_half_up(value: Fraction) -> int:
-    shifted = value + Fraction(1, 2)
-    return shifted.numerator // shifted.denominator
-
-
-class _FrameTransformer:
-    def __init__(
-        self,
-        av: Any,
-        template: Any,
-        source: VideoRenderSource,
-        spec: ResolvedEncodingSpec,
-        *,
-        source_pixel_aspect: Fraction,
-    ) -> None:
+    def __init__(self, av: Any, template: Any) -> None:
         graph = av.filter.Graph()
         first = graph.add_buffer(template=template)
-        nodes = [first]
-        if source.display_transform.mirrored_horizontally:
-            nodes.append(graph.add("hflip"))
-        rotation = source.display_transform.rotation_degrees_cw
-        if rotation == 90:
-            nodes.append(graph.add("transpose", "clock"))
-        elif rotation == 180:
-            nodes.extend((graph.add("transpose", "clock"), graph.add("transpose", "clock")))
-        elif rotation == 270:
-            nodes.append(graph.add("transpose", "cclock"))
-        content_width, content_height = _canvas_content_size(
-            raster_width=int(template.width),
-            raster_height=int(template.height),
-            rotation_degrees_cw=rotation,
-            source_pixel_aspect=source_pixel_aspect,
-            target_width=spec.width,
-            target_height=spec.height,
-        )
-        # Resize with the explicit display-axis dimensions, then normalize to
-        # square pixels before centering on the canvas.  This preserves the
-        # Program §11 uniform fit and applies a non-square source PAR to the
-        # correct axis without relying on the decoder's implicit SAR handling.
-        nodes.append(
-            graph.add(
-                "scale",
-                f"{content_width}:{content_height}:flags=bicubic:in_range=tv:out_range=tv",
-            )
-        )
-        nodes.append(graph.add("setsar", "1"))
-        nodes.append(
-            graph.add(
-                "pad",
-                f"{spec.width}:{spec.height}:(ow-iw)/2:(oh-ih)/2:color=black",
-            )
-        )
-        nodes.append(
-            graph.add(
-                "colorspace",
-                "iall=bt709:irange=tv:all=bt709:range=tv",
-            )
-        )
-        nodes.append(graph.add("format", f"pix_fmts={spec.encoder_input_pixel_format}"))
+        nodes = [
+            first,
+            graph.add("colorspace", "iall=bt709:irange=tv:all=bt709:range=tv"),
+            graph.add("format", "pix_fmts=rgb24"),
+        ]
         sink = graph.add("buffersink")
         nodes.append(sink)
         graph.link_nodes(*nodes)
@@ -920,11 +874,77 @@ class _FrameTransformer:
     def convert(self, frame: Any) -> Any:
         try:
             self._source.push(frame)
+            return self._sink.pull()
+        except Exception as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
+                "FFmpeg could not normalize the decoded source to RGB24",
+                ExportPhase.RENDER,
+                diagnostics=(str(error),),
+            ) from error
+
+
+class _CanvasEncoderConverter:
+    """Normalize the composited Canvas RGB24 to the encoder pixel format.
+
+    Export keeps only the `colorspace` + `format` conversion (RGB24 ->
+    yuv420p/BT.709 limited); the removed `overlay`/`scale`/`pad`/`hflip`/
+    `transpose` filtergraph composition no longer exists.
+    """
+
+    def __init__(
+        self,
+        av: Any,
+        width: int,
+        height: int,
+        spec: ResolvedEncodingSpec,
+    ) -> None:
+        template = av.VideoFrame(width, height, "rgb24")
+        template.time_base = Fraction(1, 1)
+        graph = av.filter.Graph()
+        first = graph.add_buffer(template=template)
+        nodes = [
+            first,
+            graph.add("colorspace", "iall=bt709:irange=tv:all=bt709:range=tv"),
+            graph.add("format", f"pix_fmts={spec.encoder_input_pixel_format}"),
+        ]
+        sink = graph.add("buffersink")
+        nodes.append(sink)
+        graph.link_nodes(*nodes)
+        graph.configure()
+        self._av = av
+        self._graph = graph
+        self._source = first
+        self._sink = sink
+        self._width = width
+        self._height = height
+
+    def convert(
+        self,
+        payload: bytes,
+        descriptor: VideoFrameDescriptor,
+        spec: ResolvedEncodingSpec,
+    ) -> Any:
+        frame = self._av.VideoFrame(self._width, self._height, "rgb24")
+        plane = frame.planes[0]
+        row_bytes = self._width * 3
+        line_size = int(plane.line_size)
+        if line_size == row_bytes:
+            plane.update(payload)
+        else:
+            buffer = bytearray(line_size * self._height)
+            for y in range(self._height):
+                start = y * row_bytes
+                target = y * line_size
+                buffer[target : target + row_bytes] = payload[start : start + row_bytes]
+            plane.update(bytes(buffer))
+        try:
+            self._source.push(frame)
             output = self._sink.pull()
         except Exception as error:
             raise _export_backend_error(
                 ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
-                "FFmpeg could not apply the explicit display/color conversion",
+                "FFmpeg could not encode the composited Canvas",
                 ExportPhase.RENDER,
                 diagnostics=(str(error),),
             ) from error
@@ -932,6 +952,7 @@ class _FrameTransformer:
         output.color_trc = _FFMPEG_BT709
         output.colorspace = _FFMPEG_BT709
         output.color_range = _FFMPEG_LIMITED
+        _set_video_descriptor(output, descriptor, spec)
         return output
 
 

@@ -3,20 +3,21 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**待复审的设计草案**。首批新增静态 Clip Transform（原始尺寸、裁切和手动构图），原“Opacity-only”模型与完整画面逐字节断言不再是可直接实施的 Accepted 契约。以下既有 v0.6 字段仅覆盖 opacity/blend；Transform 精确参数、格式与规范化像素阶段尚待同批收口。owner/依赖边界保留，不表示代码、UI 或 Product 场景完成。
-- 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界与 Export 离线 backend；consumer policy 归 `movix.app` / `movix.export`。
-- 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
+- 状态：**Accepted（设计已记录并经复审；实现已落地于工作树，待最终复审与正式 GUI 人工验收）**。首批 Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成的精确参数、v0.6 closed 编码、Program/Preview/Export 行为、唯一像素阶段顺序与验收矩阵已收口。`Accepted` 表示设计边界已被接受，**不表示代码、schema、GUI、Export 或产品验收已完成**；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为实施依据，不是当前运行行为。
+- 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
+- 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
-- 覆盖范围（修订目标）：首批为 **Clip-owned 静态 Transform + Opacity + Normal 多层视频合成完整闭环**。effect stack、mask、非 Normal blend、transition、keyframe 延后。以下旧 B 条目如称 Transform 不在首批或构图仍自动 fit，均以本增量为准；尚未确定的参数/格式不作为实施依据。
+- 覆盖范围（修订目标）：首批为 **Clip-owned 静态 Transform + Opacity + Normal 多层视频合成完整闭环**。effect stack、mask、非 Normal blend、transition、keyframe 延后。旧“Opacity-only / Transform 不在首批 / 自动 fit”的表述均以本版为准。
 
 ## 2. 首批目标、非目标与不变量
 
 ### 2.1 目标（用户可观察完整闭环）
 
-1. 不同 Media Track 上重叠的视频 Clip，上层 Clip 降低 Clip Opacity 后，下层按 Track 顺序透出。
-2. 用户通过**真实编辑入口**提交 opacity（及 blend）变更；一次明确提交只产生一个可撤销 history transaction。
-3. Save/Reopen 完整恢复；Undo/Redo 精确恢复；dirty 与 saved baseline 一致；多标签隔离。
-4. Preview 与 Export 对同一冻结 Project 使用相同层序、构图、覆盖率与合成语义；逐字节验收仅能在已定义相同颜色/取样的规范化像素阶段进行，完整画面等价尚待设计复审。
+1. 源经 display transform / PAR 解释后按**原始显示尺寸居中**进入 Program Canvas：小素材不放大、大素材不缩小并由 Canvas 裁切；层实际覆盖区之外透出下层；全部层未覆盖处为节目黑底。
+2. 不同 Media Track 上重叠的视频 Clip，上层 Clip 降低 Clip Opacity 后按 Track 顺序透出下层。
+3. 用户通过**真实编辑入口**（Program Monitor 越界构图框 + 设置面板）提交 Transform / opacity 变更；一次明确提交只产生一个可撤销 history transaction。
+4. Save/Reopen 完整恢复；Undo/Redo 精确恢复；dirty 与 saved baseline 一致；多标签隔离。
+5. Preview 与 Export 对同一冻结 Project 使用相同层序、构图、覆盖率与合成语义；逐字节验收仅能在 §6.6 定义的规范化像素阶段进行，完整画面等价不作承诺。
 
 ### 2.2 非目标
 
@@ -27,110 +28,332 @@
 
 ### 2.3 不变量
 
-- Clip Opacity / blend mode 是 **Clip-owned** 持久节目意图；切换 Monitor、窗口、Track 可见性、Export preset 不得改写（`FXK-REQ-057`）。
+- Clip Transform / Opacity / blend mode 是 **Clip-owned** 持久节目意图；切换 Monitor、窗口、Track 可见性、Export preset 不得改写（`FXK-REQ-057`）。
 - `Normal` 是明确、可重复的中性/默认语义；Clip Opacity 默认 1（`FXK-REQ-054`）。
-- 同一 Clip 只有一份 Clip Opacity 与一个 blend mode；不得由 effect stack 或 Transform 提供第二份同义参数（`FXK-REQ-037`、`FXK-REQ-057`）。
+- 同一 Clip 只有一份 Transform、一份 Opacity 与一个 blend mode；不得由 effect stack 或任何近义字段提供第二份同义参数（`FXK-REQ-037`、`FXK-REQ-057`）。
 - 层序由 Track 顺序（`timeline.tracks` 规范 tuple，bottom-to-top）+ Element 顺序决定；Effects 不引入第二层序 owner（`FXK-REQ-052`、ADR-0008）。
 - 未交付/未知 blend 值不得 fallback 到 Normal；不得冒充可靠结果（`FXK-REQ-056`）。
+- 层外区域不因该层填黑而遮住下层；最终无层覆盖处才用节目黑背景（`FXK-REQ-053D`）。
 - 单层、Normal、opacity = 1 仍须通过当前画面回归，但新默认 1:1 / crop 与当前自动 fit 不同，不得宣称新旧全图逐像素等价。
 - 所有持久值精确、可解释；不使用 float 工程真相（`FXK-REQ-006`）。
 
 ## 3. 持久模型与身份
 
-### 3.1 Clip 合成参数（旧 B 字段，新增 Transform 待收口）
+### 3.1 `ClipTransform`（新增）
 
-新增一个 **Clip-owned** 固定参数值对象（`ClipCompositing`），仅当 Clip 含视频 Element 时存在且必填：
+一个 **Clip-owned** 固定值对象，仅当 Clip 含视频 Element 时存在：
 
 ```text
+position_x:          Fraction   # 画布中心偏移，正方形显示像素；+x 向右
+position_y:          Fraction   # 画布中心偏移，正方形显示像素；+y 向下
+scale:               Fraction   # 等比缩放因子，> 0；默认 1
+rotation_degrees_cw: Fraction   # 顺时针角度（度）；规范化为 [0, 360)；默认 0
+```
+
+- **锚点固定为源显示矩形的中心**：变换只由 `(position_x, position_y, scale, rotation_degrees_cw)` 描述，不可有第二锚点或 per-edge 数值。默认（0, 0, 1, 0）表示源显示尺寸居中且不缩放、不旋转。
+- **单位**：`position` 是相对**画布显示坐标**中心的正方形显示像素；画布显示坐标为 `(CW * CP) × CH`（`CW/CH = canvas.width_pixels/height_pixels`，`CP = canvas.pixel_aspect_ratio`），x 向右、y 向下、单位 1 = 1 个正方形显示像素。非方形 Canvas PAR 因此被显式归一为正方形象素单位，`position` 不随 Canvas PAR 或窗口/DPI/zoom 改变。源像素宽高比（source PAR）是 admission 资源事实，只影响源显示尺寸，不改变 `position` 单位。
+- **旋转与源 metadata 旋转不是同一个值**：`VideoStream.display_transform`（Core 持久，mirror + 90° 步进 rotation）先执行；`ClipTransform.rotation_degrees_cw` 是用户 Transform 的连续角度，在 display transform **之后**、围绕源显示矩形中心应用。两者不得互相写入或合并为单一持久字段。
+- **默认不是自动 fit**：`scale = 1` 保持 display transform / PAR 后的原始显示尺寸；小素材不上采样放大，大素材不下采样缩小，超出 Canvas 的部分由 Canvas 裁切。
+
+### 3.2 `ClipCompositing`（新增）
+
+```text
+transform:  ClipTransform
 opacity:    Fraction，规范化（最简分式），0 <= opacity <= 1，默认 1
 blend_mode: ClipBlendMode closed token，首批唯一合法值 normal
 ```
 
 - 它不是 effect stack entry：不可添加、删除、disable、重排或重复（`FXK-REQ-037`）。
 - 归属是 **Clip**，不是唯一视频 Element；P1 每 Clip 至多一个视频 Element，但持久 owner 固定为 Clip。未来多视频 Element 落地前须重新决定参数 owner。
-- 身份：由 `clip.id` 唯一确定；Program 贡献身份仍为 `(track_id, clip_id, element_id)`（既有）。
-- 合法值在 Core 构造/mutation 前校验；非法值结构化拒绝，不在 consumer 端钳制（`FXK-REQ-040`）。
-- 当前旧 B 字段只定义合成参数；首批还需要每个视频 Clip 的唯一静态 Transform，其默认值必须表达经 source display transform/PAR 后原尺寸居中且不自动适配 Canvas。位置、缩放单位和精确范围、锚点、格式与非法值结果尚未定义，不得仅用本节的 `ClipCompositing` 作为完整首批模型。
+- 身份：由 `clip.id` 唯一确定（compositing 无独立 ID）；Program 层身份仍为 `(track_id, clip_id, element_id)`（既有）。
+- **存在规则**：Clip 含 ≥1 个视频 Element ⇔ `clip.compositing` 必为 `ClipCompositing`；无视频 Element 的 Clip（纯音频 / 纯字幕 / 空不可能）`clip.compositing` 必须为 `None`。构造、mutation、codec 都按此双向规则校验。
 - audio-only / subtitle-only Clip 不持有视频 Transform 或该合成参数对象。
 
-### 3.2 后续身份骨架（仅归属，不在首批实现）
+### 3.3 合法范围、规范化与非法 typed 结果
 
-- transition：Timeline-owned 独立对象，稳定 ID + 精确 cut 引用（track_id、left_clip_id、right_clip_id）。
-- effect entry：Clip-owned 有序集合，稳定 ID + 类型 + 参数 + `enabled`。
-- mask：至多一个，owner 是关联 blur/sharpen entry。
-- keyframe：Clip-owned，一个可动画参数，Clip-local 精确时间 + 值 + 插值。
+| 字段 | 合法范围 | 规范化 |
+| --- | --- | --- |
+| `position_x`、`position_y` | `abs(value) <= CLIP_TRANSFORM_POSITION_LIMIT = Fraction(100_000)` | 精确 `Fraction`（自动约分） |
+| `scale` | `CLIP_TRANSFORM_SCALE_MIN = Fraction(1, 100) <= scale <= CLIP_TRANSFORM_SCALE_MAX = Fraction(100)` | 精确 `Fraction` |
+| `rotation_degrees_cw` | 任意有限 `Fraction` | Core 规范化为 `value % 360`，落在 `[0, 360)`；`0` 保留为 `0` |
+| `opacity` | `0 <= opacity <= 1` | 精确 `Fraction` |
+| `blend_mode` | `normal` | closed token |
 
-以上名称与字段不是首批承诺，也不得在实现前进入 `src/` 或 API Map。
+- 范围常量属于 `movix.core` 领域，不由 Canvas/窗口/DPI 推导；position limit 远大于任何可执行 Canvas（native `MAX_CANVAS_DIMENSION = 16_384`），保证不依赖 renderer 常量。scale 1%–10000% 覆盖实际构图且保持精确有理数可表示。
+- 非法值在 Core 构造/mutation 前结构化拒绝，不在 consumer 端钳制（`FXK-REQ-040`）：
+  - `CoreError(ErrorCode.INVALID_CLIP, path="clips.<id>.compositing.transform.<field>", details={...})`，reason token 固定为 `invalid_clip_transform`；
+  - `CoreError(ErrorCode.INVALID_CLIP, path="clips.<id>.compositing.<field>", ...)`，reason token 固定为 `invalid_clip_compositing`；
+  - 缺失/多余 compositing 与视频 Element 不匹配时同用 `invalid_clip_compositing`。
+- 不接受 float、NaN、无穷、bool；负 scale、越界 position、越界 opacity、未知 blend token 一律拒绝。
 
-## 4. Project JSON 边界
+### 3.4 结构编辑传播规则（split / copy / detach / placement）
 
-- 基准格式：[Project JSON v0.5](../formats/PROJECT_JSON_V0_5.md) 的顶层 closed 字段集合、`assets`、expected baseline、locator/context、Track/Clip/Element 结构继续有效。
+compositing 是 Clip-owned 固定内容，不因时间编辑改变；以下为精确规则：
+
+| 编辑 | 规则 |
+| --- | --- |
+| move / slip / trim / ripple / roll | compositing 值逐值不变（同一 Clip 对象或等价重建） |
+| split | 左右两侧按各自是否含视频 Element 决定：含视频的一侧复制原 compositing（值相等、无新身份）；不含视频的一侧为 `None`。跨越切点的视频 Element 会留在两侧，故两侧通常都有 compositing。 |
+| overwrite residues（`split_clip_residues`） | 每个 residue 按其保留的元素集合：含视频则复制原 compositing，否则 `None` |
+| copy / duplicate | 含视频的复制 Clip 复制原 compositing 值；新 Clip 获得新 `clip.id`，compositing 随宿主身份 |
+| detach（部分/全部） | 每个结果 Clip 按“是否含视频 Element”决定：含视频的结果复制原 compositing，不含视频的结果为 `None`。分离出的视频 Clip 复制该值，纯音频/纯字幕结果不得带 compositing |
+| placement / overwrite / insert / append / 新建工程 | 含视频的新 Clip 使用 `ClipCompositing()` 默认值（identity / opacity 1 / normal） |
+| compiler（Simple Plan） | 同默认值 |
+| Remove video element（经由 detach/overwrite 使结果无视频） | 结果 Clip 的 compositing 被丢弃（`None`）；不得保留孤儿字段 |
+| Undo/Redo | 逐值恢复 compositing（含默认与 `None`） |
+
+实现必须在所有重建路径（`_clip_edit._rebuild`、`slip_clip`、`_detach._single_element_clip`、`_placement`、`_timeline_editor`、`app.timeline_editing`、compiler）显式传递或按上表清除该字段；不得依赖 dataclass 默认值静默丢失。
+
+## 4. Project JSON v0.6 边界
+
+- 基准格式：[Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md) 的顶层 closed 字段集合、`assets`、expected baseline、locator/context、Track/Element 结构继续有效（除本节新增 compositing 外；v0.6 自身继承 v0.5 未改写条款）。
 - 首批采用**单一新 schema** `movix.project.v0.6`（用户已确认方向）。按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：
-  - 同批唯一 reader/writer；v0.5 `.movix` 结构化拒绝。
+  - 同批唯一 reader/writer；v0.5 与更早 `.movix` 结构化拒绝（`project_format_unsupported_schema`）。
   - **不提供**兼容 reader、migration、fallback、双 writer 或 v0.5 并存字段。
-  - 正式 fixture、example、smoke 输入同批重建；不得覆盖用户工程。
-- v0.6 新增边界（仅 opacity/blend 编码候选；首批静态 Transform 的精确编码尚未定义，不得据此创建不完整的唯一 reader/writer）：
-  - 含视频 Element 的 `items[]` Clip 增加必填 `compositing` 对象：`{ "opacity": {"numerator": n, "denominator": d}, "blend_mode": "normal" }`。
-  - `opacity` 必须是最简分式且 `0 <= n <= d`、`d > 0`；`blend_mode` 是 closed token，首批只接受 `normal`。
-  - reader 对缺失、多余、类型不符、非最简分式、越界 opacity、未知 `blend_mode` 一律以 `ProjectFormatError` 拒绝整个 document；不猜、不降级、不 fallback、不隐式默认。
-- 反向：writer 只输出一份合成参数；不得输出归一化前的重复字段或 UI/session 派生值。
+  - 正式 fixture、example、smoke 输入同批重建；**不得覆盖或迁移用户工程** `test/测试用/test02.movix`，它在 v0.6 下被结构化拒绝属预期。
+- `items[]` 的 Clip closed 字段集合为 `{type, id, name, primary_element_id, timeline_range, compositing, elements, metadata}`。
+  - 含视频 Element 的 Clip 必填 `compositing`；无视频 Element 的 Clip 出现 `compositing` 即拒绝。
+- `compositing` 是 closed mapping：
+
+```json
+{
+  "transform": {
+    "position_x": {"numerator": 0, "denominator": 1},
+    "position_y": {"numerator": 0, "denominator": 1},
+    "scale": {"numerator": 1, "denominator": 1},
+    "rotation_degrees_cw": {"numerator": 0, "denominator": 1}
+  },
+  "opacity": {"numerator": 1, "denominator": 1},
+  "blend_mode": "normal"
+}
+```
+
+- 编码规则：
+  - 每条有理数以 `{"numerator": <int>, "denominator": <positive int>}` 编码；`position`/`rotation` 的 numerator 可为负，`scale`/`opacity` 的 numerator 非负；`denominator > 0`；`gcd(|numerator|, denominator) == 1`（规范最简分式，沿用 v0.5 PAR 的 canonical 规则）。
+  - `rotation_degrees_cw` 的 numerator 必须满足 `0 <= numerator < 360 * denominator`（规范区间 `[0, 360)`）。
+  - `opacity` 满足 `0 <= numerator <= denominator`。
+  - `scale` 满足 `CLIP_TRANSFORM_SCALE_MIN <= n/d <= CLIP_TRANSFORM_SCALE_MAX`；`position` 满足 `|n/d| <= CLIP_TRANSFORM_POSITION_LIMIT`。
+  - `blend_mode` 是 closed token，首批只接受 `normal`。
+  - reader 对缺失、多余、类型不符、非最简分式、越界、未知 `blend_mode`、compositing 与视频 Element 不匹配一律以 `ProjectFormatError`（`INVALID_FIELD`/`MISSING_FIELD`/`UNKNOWN_FIELD`）拒绝整个 document；不猜、不降级、不 fallback、不隐式默认。
+- 反向：writer 只输出一份 compositing；不得输出归一化前的重复字段或 UI/session 派生值（如 monitor zoom、编辑框像素坐标）。
+- 语义快照（revision/freshness 比较用）必须包含每个视频 Clip 的 compositing 全部字段，否则“仅改 Transform/Opacity”不被识别为 Project 内容变化。
+- 实现复用现有 `_project_document_fields` 的有理数 canonical 校验模式，新增 signed rational helper，不建第二套数值编码。
 
 ## 5. Editing、history、dirty 与 revision
 
-- `movix.editing` 的静态 Transform/Opacity 编辑复用**同一** history engine 与 `ProjectChangeSet` 家族；不新建第二 history owner（[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)）。Monitor 拖框与设置面板修改同一 Clip Transform；成功提交只产生一个 entry，拖动预演与取消不写 Project，stale 拒绝无副作用。Transform 命令字段与合法范围待复审，不得从视图像素推断 Project 单位。
+- `movix.editing` 提供两个新的 Clip mutation：`SetClipTransformEdit`（整组 position/scale/rotation，或按用户提交的完整 `ClipTransform`）与 `SetClipOpacityEdit`（含 blend mode 时同为该 family），复用**同一** history engine 与 `ProjectChangeSet` 家族；不新建第二 history owner（[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)）。
+- Monitor 拖框与设置面板修改同一 Clip 的同一持久 Transform；成功提交只产生一个 entry；拖动预演与取消不写 Project；stale 拒绝无副作用。
+- Transform 命令字段使用 Core 的 `ClipTransform` 单位（正方形显示像素 / 等比 / 顺时针角度），**不得**从视图像素、窗口 zoom、DPI 或编辑框坐标推断 Project 单位。
+- 当前仅含视频 Element 的 Clip 可作为目标；target 必须显式 `(tab, sequence, clip_id)`，不能以“当前 selection”代替。目标 Track `locked` 或 `sync_locked` 适用既有锁定政策，拒绝时零副作用。
 - 一次明确的有效提交 = 一个可理解、可定位的 history entry + 恰好一次 revision 推进。
-- **no-op**（提交值与当前值相同）：不产生 history entry、不推进 revision、不改变 dirty；命令结果必须表达为 **unchanged**，不得报告为“成功修改 Project 的事务”。
+- **no-op**（提交值与当前值逐值相同）：不产生 history entry、不推进 revision、不改变 dirty；命令结果必须表达为 **unchanged**，不得报告为“成功修改 Project 的事务”。
 - 失败、取消、非法值、stale、locked/非法目标：Project、history cursor/branch、dirty、revision、selection、playhead 逐值不变（`FXK-REQ-122`、`FXK-REQ-137`）。
 - Undo/Redo 精确恢复两类参数及 revision/dirty；Undo 回保存内容时 clean，离开时 dirty（`FXK-REQ-119`）。
 - Save 不截断 history；Save/Reopen 完整恢复参数，不恢复 selection/bypass/frame/cache（`FXK-REQ-120`）。
-- 多标签：每标签独立 Project、history、dirty、selection 与合成参数；切标签不改旧标签内容，迟到结果按 generation/correlation 丢弃（`FXK-REQ-123`–`FXK-REQ-125`）。
+- 多标签：每标签独立 Project、history、dirty、selection 与 compositing；切标签不改旧标签内容，迟到结果按 generation/correlation 丢弃（`FXK-REQ-123`–`FXK-REQ-125`）。
 
 ## 6. Program 语义
 
-- `movix.program` 是层序、参数含义与固定处理顺序的唯一解释者；静态 Transform 须随同一 Program 贡献交给两端执行器。
-- 每个 Program 时刻产生**有序视频层集合**（bottom-to-top）：顺序为 `(timeline.tracks 索引升序, elements 索引升序)`；最后一项是顶层。每项携带 identity、`timeline_range`、`source_range`、`conform` 与 Clip-local 静态 Transform / `opacity` / `blend_mode`。
-- `ProgramSegment` 的单一 `video` 被有序视频层集合取代（实现批次在其 owner 内定名）；`ProgramContentKind` 的“有视频”判据改为“层集合非空”。
-- segment 边界是 query 边界与所有层起止/层序变化的有序并集；相邻 segment 只在全部层 identity 与 affine source mapping 连续时合并。
-- 固定处理顺序为 **effect stack → Transform → Opacity/blend**；首批执行静态 Transform 与最右段，stack 缺席为恒等。默认构图替换当前自动 fit。
-- capability requirement：需要在复审时定义静态 Transform 和多层覆盖所需的 closed requirements 及缺失时的失败行为；旧候选 `VIDEO_LAYER_COMPOSITE` 仅覆盖多层/非中性 Opacity/Blend，不能遗漏单层移动或缩放的执行能力。每个 unique exact Video source 仍需 `VIDEO_DECODE_EXACT_STREAM`。
+### 6.1 有序视频层
 
-### 6.1 覆盖与合成（计算阶段待复审）
-
-每层只在变换后实际覆盖的 Canvas 区域提供颜色与覆盖率。层外覆盖率为 0（包括源图像外、移出画布的部分），不得先将每层填黑至 Canvas 再合成。只在所有层都没有贡献时使用最终节目黑背景。默认 opacity = 1，不能在层内自动半透明。下面旧公式仅适用于**已规范化且每层完全覆盖目标像素**的 8-bit RGB 输入，不能定义边缘像素覆盖，也不能证明现有两条颜色/缩放管线完整画面逐字节相等；边缘规则与跨端比较阶段须复审后补足。
-
-对按 bottom-to-top 排列的层 `L1..Ln`，每层有精确 opacity `o_i = p_i/q_i ∈ [0,1]`：
+`movix.program` 是层序、参数含义与固定处理顺序的唯一解释者；静态 Transform 随同一 Program 贡献交给两端执行器。每个 Program 时刻产生**有序视频层集合**（bottom-to-top）：
 
 ```text
-A_0 = 0
-A_i = A_{i-1} * (1 - o_i) + C_i * o_i      # 逐通道，精确有理数累加
-out = floor(A_n + 1/2)                      # 逐通道单次四舍五入，clamp 到 [0,255]
+ProgramVideoLayer {
+    track_id, clip_id, element_id
+    source: ProgramSourceKey
+    timeline_range, source_range
+    conform
+    transform: ClipTransform
+    opacity:   Fraction
+    blend_mode: normal
+}
 ```
 
-- `C_i` 是该层在该像素的 8-bit 通道值；`normal` 的 blend 结果取上层值（source-over）。
-- 只在最终写入 8-bit 输出时舍入一次；中间一律精确有理数，禁用 float 中间值。
-- 黑背景参与为 `A_0 = 0`；无层覆盖的像素为黑。
-- 该公式只约束相同规范化输入的内部合成计算；Preview bilinear RGB24 与 Export bicubic/BT.709 limited 的当前物理输出不能据此声明最终逐字节等价。
+- 顺序为 `(timeline.tracks 索引升序, elements 索引升序)`；最后一项是顶层。相同 Track 重叠被 Core 拒绝。
+- `ProgramSegment.video_layers: tuple[ProgramVideoLayer, ...]`；`ProgramContentKind` 的“有视频”判据改为“层集合非空”。
+- segment 边界是 query 边界与所有层起止/层序变化的有序并集；相邻 segment 只在全部层的 identity、affine source mapping 连续且 `transform`/`opacity`/`blend_mode` 逐值相同时合并。
+- 执行窗口 `ProgramExecutionWindow` 携带有序层集合，并提供“某 Program 时刻的有序层样本 tuple”（每项含 `program_time`/`source_time`/`sample_time`/`source_frame` 与其层参数）。窗口不再只返回单个 top-visible。
+- 固定处理顺序为 **effect stack → Clip Transform → Opacity/blend**；首批 stack 缺席为恒等。
 
-### 6.2 Program Owner 交接（实现批必须执行）
+### 6.2 capability requirement
 
-[Program §8.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) 已声明 opacity/blend 必须在同一 program owner 内扩展；[Program §28.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) 的“窗口视频互不重叠”必须由 Program Contract owner 在原 section 内原子替换为“区间内有序层栈”，并同批替换 DTO、语言向量与全部 consumer。不得并存 top-visible-only 与多层两条产品路线、兼容字段或 fallback。
+在既有 closed 词汇上新增/替换：
+
+| kind | 参数 | 触发谓词 |
+| --- | --- | --- |
+| `VIDEO_CLIP_TRANSFORM`（新增，替换 `VIDEO_CANVAS_FIT`） | `source` + 逐值 `ClipTransform` | 每个实际选择的 unique exact Video source（**含默认 identity**），因为默认原尺寸/居中/裁切与旧自动 fit 是不同语义 |
+| `VIDEO_LAYER_COMPOSITE`（新增） | 无 | 任一求值 instant 存在 ≥2 个重叠视频层，或任一视频层 `opacity < 1` |
+
+- 单层、idempotent Transform 仍需 `VIDEO_CLIP_TRANSFORM`；单层移动/缩放/旋转不触发 `VIDEO_LAYER_COMPOSITE`。多层或半透明一定触发。
+- 既有 `VIDEO_DECODE_EXACT_STREAM`、`VIDEO_SAMPLE_CONFORM`、`VIDEO_DISPLAY_TRANSFORM`、`BLACK_CANVAS_BACKGROUND`、`VIDEO_HARD_CUT` 保留。
+- consumer 缺 `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE` evidence 时以 `CAPABILITY_UNSUPPORTED`/`CAPABILITY_UNKNOWN` 进入 `BLOCKED`；不得静默退回旧 fit、丢层或只显示下层。
+- consumer evidence **不声明固定层数上限**；它声明共享 compositor 的确定性执行资源预算（工作字节上限）。preflight 按冻结窗口的 canvas 显示光栅、每层源栅格尺寸与 PAR 计算具体 instant 的执行工作集，超过声明预算时以 typed 资源失败 `BLOCKED`，不得静默丢层或降级。Program 语义与层集合不因单端预算改变。
+- 本契约与 Program Contract §11/§15/§28 由 Program owner 在同批原子替换；`ProgramCapabilityRequirement` 需要一个 `transform: ClipTransform | None` 字段（仅 `VIDEO_CLIP_TRANSFORM` 填充）。
+
+### 6.3 Program Owner 交接（实现批必须执行）
+
+[Program §8.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) 已声明 opacity/blend 必须在同一 program owner 内扩展；[Program §11](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) 的 `ProgramCanvasIntent` fit 语义与 [Program §28.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md) 的“窗口视频互不重叠”必须由 Program Contract owner 在原 section 内原子替换为“区间内有序层栈 + Clip Transform”，并同批替换 DTO、语言向量与全部 consumer，删除 `VIDEO_CANVAS_FIT` 与 top-visible-only 选择路径。不得并存两套节目语义、兼容字段或 fallback。
+
+### 6.4 唯一像素阶段顺序
+
+对每个视频层 `i`（bottom-to-top），严格按以下顺序：
+
+```text
+1. decode              在解析后的 source sample time 解码源帧（conform 见 Program §28.3）
+2. source color        按既有 Color/Export 政策解释源颜色（BT.709 limited 假设/校验）
+3. display transform   Core VideoDisplayTransform：先水平镜像，再顺时针旋转
+4. source display extent  按 source pixel aspect 计算源显示矩形 (Dw, Dh)（见下）
+5. Clip Transform      以源显示矩形中心为锚点：等比 scale -> 顺时针 rotation -> 平移 position
+6. canvas sampling     在画布显示坐标按逆变换取样，得到该像素颜色与覆盖分类
+7. coverage/opacity    与下层按 Normal source-over、精确opacity合成；层外不参与
+8. final encode        无层覆盖处为节目黑；最终一次 8-bit 舍入；Preview->RGB24/QImage；Export->BT.709 limited 编码
+```
+
+- 源显示矩形（源 PAR 只作用一次）：设 Core display transform 后的源栅格为 `W' × H'`（`VideoDisplayTransform` 先水平镜像、再顺时针旋转 0/90/180/270，`W'/H'` 已是旋转后的栅格），源 PAR 为 `P`。此处旋转量指 Core `VideoDisplayTransform.rotation_degrees_cw`（不是用户 `ClipTransform.rotation_degrees_cw`）：
+  - `VideoDisplayTransform.rotation_degrees_cw in {0,180}`：`Dw = W' · P`，`Dh = H'`；显示坐标 `s=(sx,sy) ∈ [0,Dw]×[0,Dh]` 到源栅格坐标的映射为 `r = (sx / P, sy)`。
+  - `VideoDisplayTransform.rotation_degrees_cw in {90,270}`：`Dw = W'`，`Dh = H' · P`；映射为 `r = (sx, sy / P)`。
+  - 即源 PAR 只作用于旋转前的原始水平轴；90/270 后该轴成为显示纵轴。整个来源只在上述映射里除一次 `P`，forward 与 inverse 不得各除一次（禁止双重 PAR）。该语义与既有 `canvas_layout` 的 90/270 交换一致。用户 `ClipTransform.rotation_degrees_cw` 只在显示坐标中旋转上述已定 PAR 的源显示矩形，不再改变 PAR 轴。
+- **源像素宽高比是 admission 资源事实，不是用户可编辑的 Transform/节目参数**：source PAR 由 admission 观察为物理源事实，并作为 expected media baseline 的物理 stream 签名（`ExpectedMediaBaseline` / `pixel_aspect_ratio`，见 [`_expected_media_baseline_codec.py`](../../src/movix/core/_expected_media_baseline_codec.py) 与 [Expected Media Baseline §physical streams](../media/EXPECTED_MEDIA_BASELINE_V0_1.md)）随 Project **持久记录**。它**不是** `ClipTransform` 字段、不改变 `position` 单位、也不由用户编辑；`position`/`scale`/`rotation` 都在该 admission PAR 确立的源显示矩形之上解释。因此“source PAR 不进入 Project”只对 Transform/节目参数成立，对 expected baseline 事实不成立，两者不得混称。缺失时的取值属于 §6.6 的政策决定：既有 Export/media 政策在缺失时按 square（`1/1`）归一化并不得在其他地方另猜比例；已声明但超出受支持 bounded anamorphic 范围时结构化拒绝。
+- **画布坐标、显示网格与输出光栅**：Program canvas 持久光栅为 `CW × CH` 像素、pixel aspect `CP`（有理数）。几何一律在连续**画布显示坐标**中进行：显示宽高精确为 `(Wd, Hd) = (CW · CP, CH)`（正方形显示像素），画布显示中心为 `(Wd/2, Hd/2)`，层 `position` 也在此坐标表达；不得在别处再次乘除 `CP`。compositor 的整数输出光栅为 `Rw × Rh = round(CW · CP) × CH`（与既有 `canvas_layout` 的舍入一致）；`round` 只用于选定输出光栅大小，**不重定义几何**，因此当 `CW · CP` 非整数时输出右边缘 `Rw` 与几何右边缘 `Wd` 可相差至多 `1/2` 个显示像素：几何中心、层位置与源显示矩形始终按精确 `(Wd, Hd)` 计算，输出第 `u` 列/第 `j` 行只在其中心 `p = (u + 1/2, j + 1/2)` 处取样。Program 持久光栅列 `k` 的中心为 `((k + 1/2) · CP, j + 1/2)`，仅在 `CP = 1` 时与 `u = k` 的输出列中心重合；`CP != 1` 时二者是按同一连续显示坐标表达的两套网格，不得互相替换。
+- **既有 native `scale_rgb24` 不是本契约的取样实现**：`native/movix_native/src/executor.rs::scale_rgb24` 当前使用 corner-align `(W-1)/(T-1)` 并把越界 tap 钳制到边缘像素，与 §6.5 的像素中心、透明边界定义不同；它只描述当前自动 fit 行为，**不得**作为新 compositor 的 oracle 或复用其采样核。共享 compositor 必须按 §6.5 重新实现并替换该采样。
+- **参考取样坐标（规范化 oracle）**：画布显示坐标原点在画布显示矩形左上角。前向映射为 `p = canvas_center + position + R(θ) · (scale · (s - source_center))`，其中 `s` 是源显示坐标、`θ` 是 `ClipTransform.rotation_degrees_cw`、`R(θ)` 由 `sin θ`/`cos θ` 给出。逆映射为 `s = source_center + (1/scale) · R(-θ) · (p - canvas_center - position)`，再按上表除以一次 `P` 得到源栅格坐标 `r`。`sin`/`cos` 是任意有理数角的确定性浮点近似，**不是**精确有理数；`θ ∈ {0, 90, 180, 270}` 时几何才精确有理。持久参数精确、物理取样与覆盖分类由共享 compositor 的确定性数值实现承担，二者是两层，不得混称，也不得一边禁止浮点中间值一边使用任意角仿射。
+- **执行范围与依赖**：取样（bilinear）、覆盖 alpha、Normal 合成与单次舍入由 `movix.media` 本地边界的**唯一共享 compositor** 实现；Preview 与 Export 物理路径调用同一编译实现（§6.6/§8），不保留第二 compositor。该 compositor 复用 native 现有 RGB24 缓冲/预算/取消框架，并可用 FFmpeg swscale 完成解码格式到归一化 RGB24 的颜色转换；不引入第三方图形库、不实现每像素任意精度有理数、不实现解析多边形面积算法。任意角旋转在物理取样时用确定性 IEEE-754 double 权重完成；不把它描述为“精确像素”，也不得在文档同时保留精确有理数与浮点两套合成 oracle。已评估 libavfilter `rotate`/`scale`/`overlay`：它可独立实现单端构图，但无法在两端提供同一编译的覆盖/单次舍入语义，且会重新引入被删除的 Export filtergraph compositor，故不作为共享 compositor 的物理实现。
+- 非方形 Canvas PAR：Preview 支持任何正 `CP`，compositor 输出画布显示光栅 `round(CW · CP) × CH`；Export 现有 profile 在 plan 层以 `export_preset_unsupported` 拒绝 `CP != 1`，本契约不放宽该拒绝。
+
+### 6.5 覆盖与合成（规范化定义）
+
+在共享 compositor 的归一化 8-bit RGB24 画布显示光栅上，对每层 `i`（bottom-to-top）在每个输出像素中心 `p = (u + 1/2, j + 1/2)` 定义。
+
+**源栅格坐标与像素中心**：源栅格连续坐标 `r` 以左上角为原点、单位 1 = 1 个源栅格像素，栅格像素 `(x, y)` 覆盖 `[x, x+1) × [y, y+1)`，其**中心**为 `r = (x + 1/2, y + 1/2)`。逆映射 `r_i(p)` 由 §6.4 的参考取样坐标给出（先 `s = source_center + (1/scale)·R(-θ)·(p - canvas_center - position)`，再由 `s` 按旋转轴除一次 `P` 得 `r`），得到的是连续边缘原点坐标，不是像素索引；**不得遗漏 `source_center`**。
+
+```text
+o_i = on_i / od_i                           # 该层精确 opacity 分式，0 <= o_i <= 1
+r_i = r_i(p)                                # 连续源栅格坐标（边缘原点，除一次 PAR）
+q_i = r_i - (1/2, 1/2)                      # 像素中心索引坐标：像素中心落在整数点
+x0 = floor(q_i.x); x1 = x0 + 1              # floor，可为负或 >= W'_i
+y0 = floor(q_i.y); y1 = y0 + 1
+fx = q_i.x - x0;  fy = q_i.y - y0           # 0 <= fx, fy < 1
+tap_k = [(x0,y0),(x1,y0),(x0,y1),(x1,y1)]   # 固定四个栅格 tap 与固定累加顺序
+w(x0,y0) = (1-fx)(1-fy);  w(x1,y0) = fx(1-fy)
+w(x0,y1) = (1-fx)fy;      w(x1,y1) = fx·fy
+a_i = Σ_k w_k · I(0 <= tap_k.x < W'_i and 0 <= tap_k.y < H'_i)
+c_i = (Σ_k w_k · I_k · rgb_k) / a_i          # 仅存 a_i > 0；a_i = 0 时无贡献
+α_i = a_i · o_i                              # 有效 alpha
+A_0 = (0, 0, 0)
+A_i = A_{i-1} · (1 - α_i) + c_i · α_i        # double 累积，逐通道
+out(p) = clamp(floor(A_n + 1/2), 0, 255)     # 逐通道、仅最终一次 round_half_up
+```
+
+- **透明边界，不钳制**：任一坐标 `< 0` 或 `>= W'_i`/`H'_i` 的越界 tap 按 alpha 0 处理并从 `a_i` 中排除（等价于其 `I_k = 0`），**不得**钳到边缘像素。这是与既有 `scale_rgb24` corner-align/边缘钳制的关键区别。
+- **零权重 tap**：`fx = 0`（或 `fy = 0`）使 `x1`（或 `y1`）两个 tap 的权重为 0；权重为 0 的 tap 对 `a_i` 与 `c_i` 均无贡献，其越界与否不改变结果。`fx`/`fy` 严格在 `(0,1)` 时四个 tap 都参与。
+- **`a_i = 0`**：所有四个 tap 都越界（或权重为 0）时 `a_i = 0`，该层在该像素不贡献颜色或 alpha（`α_i = 0`），等价于层外；**不得**先用黑填充该像素再合成。
+- **边缘 alpha 内建**：`a_i < 1` 只在源显示矩形边缘出现（部分 tap 越界），必须进入 `α_i`；漏掉它即为合成错误。
+
+- `normal` blend 取上层值（source-over）；黑背景以 `A_0 = 0` 参与。
+- 覆盖分类只由每个 bilinear tap 是否落在该层变换后源栅格 `[0,W'_i)×[0,H'_i)` 内决定；不再使用“点完全在内/外”的二值 `k`，也不再声明边界像素由各家 filter 自行产生 alpha。边缘 alpha 内建于 `a_i(p)` 且**必须**进入 `α_i(p)`；漏掉它即为合成错误。
+- 层外（`a_i=0`）不贡献颜色或 alpha，不得先把每层铺黑到 Canvas 再合成；最终无任何层覆盖的像素为 `out=0`。
+- 中间累积使用确定性 IEEE-754 double（同一编译实现、同一输入与顺序逐位可重复），**不再**声明“中间一律精确有理数”。`a_i`/`c_i` 的 tap 累加按 `(x0,y0),(x1,y0),(x0,y1),(x1,y1)` 的固定顺序求和（与浮点确定性一致，不因实现任意重排）；逐层 `A_i` 按 bottom-to-top 固定顺序累积。最终只用一次 `round_half_up` 落到 8-bit；持久 `opacity`/`transform`/`rotation` 仍为精确有理数。
+- 旧的“精确有理数逐通道 `A_i = A_{i-1}(1-o_i) + c_i·o_i`、无边缘 alpha、二值 `k`”draft **未被 Accepted**，本版替换为上述可实现的单一公式；不得在同一文档保留两套 oracle。
+- 该公式只约束共享 compositor 的物理输出，不改变 Program 语义，也不承诺经过有损编码后的最终文件逐字节相等（见 §6.6）。
+
+**可手算最小例子**（均在 `CP = 1`、`θ = 0`、`P = 1`、Normal、单层、`o_i = 1` 下；`out` 为最终 `round_half_up`）：
+
+1. **同尺寸 identity 逐字节保持**：源显示栅格 `W' × H' = 4 × 3`、画布 `CW × CH = 4 × 3`、`position = (0,0)`、`scale = 1`。每个输出像素中心 `p = (u+1/2, j+1/2)` 逆映射得 `r = (u+1/2, j+1/2)`，故 `q = (u, j)`、`fx = fy = 0`，唯一非零 tap `(u,j)` 权重 1 且在界，`a_i = 1`、`c_i = rgb(u,j)`，`out = rgb(u,j)`：与原图逐字节相同。
+2. **1×1 源**：`W' = H' = 1`。在源中心输出 `q = (0,0)` → `x0 = y0 = 0`，唯一在界 tap `(0,0)` 权重 1，`a_i = 1`、`c_i = rgb(0,0)`、`out = rgb(0,0)`。取 `qy = 0`（即 `fy = 0`）、`q.x = -0.25`（源中心**左侧** 0.25 像素，不是右边缘外）→ `x0 = -1`（越界）、`x1 = 0`、`fx = 0.75`，只有 `x1` 的 tap 参与，权重为 `fx = 0.75`，故 `a_i = 0.75 < 1`，颜色仍是 `rgb(0,0)`，但 `α_i = a_i < 1`（`o_i = 1`）：该侧边缘半透明、透出下层。
+3. **整数位移**：源与画布同尺寸，`position = (2, 1)`（显示像素）。输出 `(u,j)` 映射 `q = (u-2, j-1)`、`fx = fy = 0`；映射落回源范围内的像素 `out = rgb(u-2, j-1)`（精确平移、逐字节保持），映射出源范围的像素 `a_i = 0`，不贡献、透出下层。
+4. **半像素位移**：源与画布同尺寸、源宽 `W' = 2`、`rgb(0) = 0`（黑）、`rgb(1) = 255`（白），`position = (1/2, 0)`，取输出落在源中心行（`fy = 0`）。输出列 `u = 1`：`q.x = 1/2` → `x0 = 0`、`x1 = 1`、`fx = 1/2`，两 tap 都在界，`a_i = 1`，`c_i = (1/2)·0 + (1/2)·255 = 127.5`，`out = floor(127.5 + 0.5) = 128`。输出列 `u = 0`：`q.x = -1/2` → `x0 = -1`（越界）、`x1 = 0`、`fx = 1/2`，越界后只剩 `x1`，其权重为 `fx`（**不是** `1 - fx`；此处 `fx` 恰为 `1/2`，恰好掩盖了差别），故 `a_i = fx = 1/2`，`c_i = rgb(0) = 0`，`α_i = 1/2`。据此可逐列手算整幅位移。
+5. **边缘 alpha**：`W' = 4`、取 `qy = 0`（`fy = 0`，两个 y tap 都在界）、`r.x = 3.75` → `q.x = 3.25` → `x0 = 3`、`x1 = 4`（越界）、`fx = 0.25`。`x1` 越界，只剩 `x0` 的两个在界 tap，权重各为 `(1-fx)(1-fy)` 与 `(1-fx)fy`，求和 `= 1-fx = 0.75`，故 `a_i = 0.75`；颜色 `c_i = rgb(3,...)`，有效 alpha `α_i = 0.75·o_i`；右边缘按 75% 覆盖合成，而不是钳到 `rgb(3,...)` 后整像素覆盖。
+
+### 6.6 跨端比较阶段与近似声明
+
+- **唯一共享归一化取样/合成阶段（真实生产消费，不是 test-only 公式）**：`movix.media` 本地边界提供一个纯值入口：`规范化有序层栅格 + 每层 display transform/ClipTransform/opacity + canvas 几何 -> 最终 Canvas RGB24`。Preview 的 native executor 与 Export 的 PyAV backend 在各自 decode 后**都调用这一个编译实现**；它同时完成 display transform、PAR 几何、Clip Transform 取样、边缘 alpha、Normal 合成与单次舍入。因此“规范化输入 -> 编码前最终 Canvas RGB24”是两端可逐字节比较的真实阶段。
+- **输入颜色规范**：共享 compositor 输入为 8-bit **RGB24**，BT.709 primaries/transfer、全范围 0..255（归一化输入栅格）。两端必须先把各自解码源归一化到该表示再进入 compositor。
+- **当前 owner 与真实边界（不得声称已实现）**：closed 策略 `REQUIRE_DECLARED_SUPPORTED_SDR` / `ASSUME_UNSPECIFIED_HD_BT709_LIMITED`、`SourceColorObservation`、`SourceColorDecision`、`validate_source_color` 目前由 `movix.export` 拥有（[`profiles.py`](../../src/movix/export/profiles.py)、[`validation.py`](../../src/movix/export/validation.py)），并作为 `EncoderProfileFamily.source_color_policy` 由 Export plan 选择与记录；**Preview 当前没有任何颜色策略**，native `VideoSourceSession::convert`（[`session.rs`](../../native/movix_native/src/session.rs)）只把解码帧经 `swscale` 转成 RGB24、不校验也不记录颜色。因此“Preview/Export 沿用两种 policy”不成立；本版不再以“Preview 沿用 Export policy”为前提。
+- **颜色政策不在本批范围（撤销先前建议，不阻塞共享 compositor）**：closed 策略与 `SourceColorObservation`/`SourceColorDecision`/`validate_source_color` 目前由 `movix.export` 拥有，并作为 `EncoderProfileFamily.source_color_policy` 由 Export plan 选择与记录；**Preview 当前没有任何颜色策略**，native `VideoSourceSession::convert` 只把解码帧经 `swscale` 转成 RGB24、不校验也不记录颜色。先前建议的“把该纯值词汇迁到 `movix.media` 并让 Preview 自动采纳 `ASSUME_UNSPECIFIED_HD_BT709_LIMITED`”**从本批撤销**：缺失颜色 metadata 由用户确认并形成持久 history 是 [Color Requirements](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) 的独立产品要求（`COLR-REQ-014`/`015`/`017`/`035`/`049`），不属于本批交付或验收声明。
+  - 本批**不迁移**该词汇、**不新增** Preview 颜色政策、**不改变** Export V1/V2 的当前选择/判定/`ExportReceipt.color_assumptions`，也不新增 Project 颜色字段。
+  - 颜色归一化的跨端统一与 Preview 侧策略留待 Color 工作按其产品要求收口；本批共享 compositor 只接受调用方已归一化的 RGB24 输入，不对归一化来源作任何保证。因本批不改变任何颜色行为，颜色政策**不构成本批的用户决策阻塞**。
+  - `FXK-REQ-059` 继续适用：blend/effect 不重新猜输入颜色空间或节目色彩意图。
+- **两端真实解码归一化边界**：`movix.media` 不依赖 `movix.program`/`movix.export`；输入为调用方已归一化的 RGB24 层栅格。物理解码仍各自拥有（Preview native / Export PyAV），两端各自按当前行为完成 decode→RGB24；本批不新增跨端共享颜色 decision。本契约只承诺“相同归一化输入与参数 -> 相同 Canvas RGB24”，不承诺解码器差异消失，也不承诺两端解码颜色一致（见上条）。
+- **验证证据（真实 decoder 路径，不得只用人工 RGB 数组）**：至少对同一物理 fixture 覆盖三类真实源——(a) 显式声明 BT.709 limited、(b) 合格 HD 但 primaries/transfer/matrix/range 缺失（可接受缺失）、(c) 明确冲突或非目标（如 full range / BT.2020 / PQ）——并让每类同时经过 native `VideoSourceSession` 与 Export PyAV 两条真实解码路径。证据必须在**编码前**、并区分两种比较：
+  - **(A) 相同归一化输入 -> 共享 compositor，逐字节**：把同一份归一化 RGB24 层栅格作为 compositor 输入喂给两个真实 consumer 路径，比较各自调用共享 compositor 得到的 **Canvas RGB24**，逐字节相等。这才是“相同归一化输入与参数 -> 相同 Canvas RGB24”的可逐字节门。
+  - **(B) 同物理 fixture 各自真实 decode，输入已经不同，容差比较**：native 与 PyAV 各自真实 decode 得到的归一化 RGB24 输入本身存在解码器差异时，其 Canvas RGB24 的跨端比较也必须使用**明确容差方案**并报告实测差异，**不得**在输入有差异时仍无条件要求逐字节；容差与方案属实施验证必须锁定的量，本文不发明未经验证的阈值，也不得声称已通过。
+  测试自造的 RGB 数组或未经真实解码的合成帧不足以作为 oracle；冲突类必须断言 typed 拒绝、无输出、无回退。
+- **本批颜色范围（不新增颜色能力，也不声称跨端颜色等价）**：本契约不新增 HDR/广色域/色彩管理参数，不新增 Project 颜色字段，也不实现 Color 的 input interpretation / 用户确认 / program color intent（属 [Color Requirements](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) 的独立范围）。因此本批**不统一 Preview 与 Export 的解码颜色归一化**：两端各自沿用当前行为把自己的 decode 结果转成 RGB24 后交给共享 compositor，共享 compositor 只承诺“相同归一化输入与参数 -> 相同 Canvas RGB24”。跨端颜色归一化统一与 Preview 颜色政策留待 Color 工作按其产品要求收口（`FXK-REQ-059`、`COLR-REQ-026`/`031`/`046`/`047`）；本批不得据此声明 Preview/Export 颜色一致，也不得把任何自动假设写入 Preview。
+- **可比较与不可比较**：可逐字节比较的是共享 compositor 的 **Canvas RGB24 输出**；它是 8-bit 边界，不走有损编码。Export 之后的 RGB24→yuv420p/BT.709 limited 转换与 H.264 编码、Preview 之后的 QImage 呈现属于有损/显示阶段，**单独验证**（有界容差、非逐字节门），不得用编码后文件反推合成公式。
+- **几何向量**：源 PAR/display transform/Clip Transform 组合后的源显示矩形位置、大小、默认 identity、超界裁切与旋转后 tap 内外分类，在该共享实现上比较；`θ ∈ {0,90,180,270}` 可断言精确有理几何，任意角断言共享实现的一致数值结果。由 libm 差异导致的跨平台最后一位不同不承诺消除。
+
+### 6.7 黑语义不得混淆（沿用并扩展）
+
+| 可见黑色来源 | Program 语义 | 说明 |
+| --- | --- | --- |
+| gap / empty / EOS | 无视频层 | 整幅 Canvas 背景，无假 frame |
+| 全部层未覆盖 | 无层覆盖 | 节目黑背景，参与 `A_0 = 0` |
+| 层覆盖区外的下层透出 | 有层但该层 `a_i=0` | 该层不贡献，非黑 |
+| 真实黑色视频帧 | 有层且 `a_i>0` | 层颜色就是黑，不得判成 gap |
+| 错误占位 | 非 Program 语义 | consumer readiness/runtime 错误 |
 
 ## 7. Preview 执行
 
-- 执行窗口从“互不重叠的视频时间序列”扩展为“按区间划分的有序层栈”：每段携带自底向上的层，每层含 identity、source_range、静态 Transform、opacity、blend。
-- 本地执行器在 Core display transform 后按持久静态 Transform 布置与取样素材（默认原始显示尺寸居中，大于 Canvas 裁切）；仅在素材实际覆盖区域按 §6.1 参与合成，最终无层覆盖处填黑。具体取样与边界像素规则待收口。
-- 执行器只消费调用方传入的 Program 纯值；不 import `movix.program`、不遍历 Track/Clip、不重算层序/参数（见 [Architecture §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)）。
-- Qt 只桥接 `QImage` 与呈现区，不重做 transform/fit/compositing。
-- 未提交草稿不改变 Program；stale/generation 旧结果不覆盖新 revision；失败不产生“无效果成功”画面（`FXK-REQ-130`、`FXK-REQ-131`）。
-- 严格物理 present 门按 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md) 仍 `Deferred`；本契约不据此宣称已验收。
+### 7.1 多层 demand 与身份
+
+- 权威 Preview 帧需求携带该 Program 时刻**全部有序层**：
+
+```text
+PreviewFrameRequest {
+    generation, timeline_id, at, canvas
+    layers: tuple[PreviewLayerRequest, ...]   # bottom-to-top
+}
+PreviewLayerRequest {
+    track_id, clip_id, element_id
+    source, media_target, binding
+    source_revision: int            # per-asset media observation revision
+    source_time, sample_time, source_frame
+    display_transform
+    source_pixel_aspect_ratio: Fraction | None
+    transform: ClipTransform
+    opacity: Fraction
+    blend_mode: normal
+}
+```
+
+- **帧身份（完整合成帧身份）** = `(generation, timeline_id, at, canvas（含 ProgramCanvas 光栅与 PAR）, 有序层序列)`。每层身份由三部分组成，逐值完整：
+  - **Program 贡献身份**（该层在节目中的独立贡献，不得与物理 source 身份混用）：`(track_id, clip_id, element_id, asset_id)`；
+  - **完整物理 source 身份**（与 native `SourceIdentity` 逐字段一致，仅这五项）：`(media_path, container_stream_index, format_stream_id, binding_kind, source_revision)`；
+  - **精确取样与参数**：精确 sample 身份 `(source_time, sample_time, source_frame)`、`source_range`、`conform`、`display_transform`、`source_pixel_aspect_ratio`、`transform`、`opacity`、`blend_mode`。
+  任一逐值变化即为新需求；旧结果不得入帧。
+- **不同身份禁止误复用**：Program 贡献身份（`track_id`/`clip_id`/`element_id`/`asset_id`）任一不同即为不同层贡献，不得互相替代；物理 `SourceIdentity` 五项任一不同即为不同物理 source，不得复用 decode session。不同精确 sample 身份、不同 `source_pixel_aspect_ratio`、不同 `transform`/`opacity`/`blend_mode`、不同层序不得复用已合成帧。Program 贡献身份**不进入** §7.2 的 decoder session key。
+- 每层独立携带自己的 `binding` 与 `source_revision`；缺失 binding/revision 的层使该帧需求结构化拒绝，不得用其他层或缓存替代。
+- **decode 复用 ≠ 合成帧复用**：同一物理 `SourceIdentity` 被不同 Clip/层引用时可以复用 decode session；但只要 Clip 参数、精确 sample、PAR 或层序任一不同，就必须重新合成，不得把按旧参数生成的 Canvas 帧复用到新参数。
+- 层集合与顺序逐值来自 `ProgramExecutionWindow`；Preview 适配器不重选层、不重排、不重算参数、不遍历 Track/Clip。
+
+### 7.2 取消 / latest-wins / cache 预算
+
+- 同一 generation 只有一个权威帧需求；新的帧需求 supersede 所有在途层工作，旧 serial 结果零投递。
+- **部分完成不产生帧**：只有全部层结果都属于当前帧身份时才合成并交付；缺任一层不得用下层、旧帧或黑占位冒充本帧成功。
+- **decoder session 预算按完整物理 source 身份** `SourceIdentity = (media_path, container_stream_index, format_stream_id, binding_kind, source_revision)`（与 `native/movix_native/src/executor.rs::SourceIdentity` 逐字段一致）去重并有界；它**不含** Clip/参数/时间，因此同一物理 source 被多个 Clip 引用时共享 decode session。`asset_id` 是 Program/Core 身份，与该物理身份是两层，不得互相替代。
+- **物理 source 身份不同即禁止复用**：`media_path`、`container_stream_index`、`format_stream_id`、`binding_kind`、`source_revision` 任一不同都不得命中共有 decode session，也不得用另一绑定/路径/revision 的已解码帧冒充。
+- **合成帧缓存以完整合成帧身份（§7.1）为键**：同一物理 source 的不同 `transform`/`opacity`/`blend`/精确 sample/PAR/层序必须各自独立合成；decode 可复用，但不得把某参数组合的 Canvas 帧复用到另一参数组合。
+- 执行预算由共享 compositor 的工作字节模型与声明预算决定，不设固定层数产品上限；具体 instant 超过预算时以 typed 资源失败 `BLOCKED`，不得静默丢层。有界 speculative（lookahead/prewarm）不计入交付，且在新权威需求到达时让出。
+- **聚焦身份向量**：至少覆盖 (a) 同 `asset_id` 但 `binding_kind` 不同（如 stream selection 变化）→ 不共用 decode、各自取样；(b) 同物理 `media_path` 但 `source_revision` 变化 → 旧 session 不得复用、旧帧不得投递；(c) 同物理 `SourceIdentity`、仅 `ClipTransform`/`opacity` 不同 → decode 复用、合成帧必须按新参数重算（结果不得等同旧参数）；(d) 同物理 source 不同 `container_stream_index`/`format_stream_id` → 分开 session；(e) 不同 `media_path`（relink/replace）→ 不得命中共有 session。
+- 同源 lookahead 仅在同段（有序层 identity 集合与参数不变）且下一 edit-frame 完整可解析时发出，按层预取；跨段不预取。cut-prewarm 仅对窗口内可解析的相邻贡献保持既有有界语义；跨 gap/EOS/缺 revision 一律 `None`。
+- seek / scrub / retry / refresh / 编辑 / 切标签使 generation 失效并丢弃旧窗口，不得复用。
+
+### 7.3 失败规则
+
+- 任一层 decode / display transform / Clip Transform / canvas 取样 / 合成失败 → **整个帧失败**，错误携带失败层 identity 与稳定 code；不得只显示下层、显示旧帧或报告“无效果成功”（`FXK-REQ-131`）。
+- **不改变音频选择或时钟**：视频层的失败/取消/默认变化不得修改 audio contribution 选择、mute/solo、program mix 或 audio clock；视频 hard cut 不重启独立音频 clock（`FXK-REQ-061`、`FXK-REQ-138`）。
+- Qt 只桥接 `QImage` 与呈现区，不重做 transform/fit/compositing；帧最终画布尺寸由执行器拥有。
 
 ## 8. Export 消费
 
-- Export 从同一 `ProgramEvaluationSuccess` 构建离线 plan；`RenderSegment` 的视频从单一 source 扩展为有序层集合，携带与 Preview 相同的层序与参数。
-- 离线 backend 对实际覆盖像素按 §6.1 的规范化合成约束执行，再编码；部分覆盖像素的取样/舍入阶段尚待复审。不得重新选层、顺序或参数，不得删除已启用能力后继续（`FXK-REQ-132`）。
-- 离线 backend 缺少复审后确定的 Transform/合成能力 evidence 时 preflight `BLOCKED`，不生成语义错误的“成功”文件。
+- Export 从同一 `ProgramEvaluationSuccess` 构建离线 plan；`RenderSegment.video` 扩展为 `video_layers: tuple[VideoRenderSource, ...]`，每项携带与 Preview 相同的层序、identity、source_range、`display_transform`、`transform`、`opacity`、`blend_mode`。
+- 离线 backend 按 §6.4/§6.5 同一语义合成后再编码；不得重新选层、顺序或参数，不得删除已启用能力后继续（`FXK-REQ-132`）。
+- 离线 backend 保留自身 decode/encode/mux owner：PyAV 在精确样本时间解码每层源，按归一同颜色政策转为共享 compositor 输入；随后调用 `movix.media` 公共共享 compositor 入口（§6.4/§6.6）得到 Canvas RGB24，再转 `yuv420p`/BT.709 limited 编码。不得重新选层、顺序或参数，不得删除已启用能力后继续（`FXK-REQ-132`）。
+- 离线**不再**用 `overlay`/`color`/`colorchannelmixer`/`rotate`/`scale`/`pad`/`hflip`/`transpose` filtergraph 做合成或 display transform；这些 filter 从 required set 移除，display transform/Clip Transform/覆盖/合成由共享 compositor 承担。Export backend 仍需 `format`/`colorspace`（RGB24→yuv420p BT.709 limited），其证据进入 `ExportBackend` capability evidence；缺证据即 preflight `BLOCKED`。`movix.export` 只经 `movix.media` 公共 API 调用 compositor，不得直接 import `movix._native` 私有实现。
+- 非方形 Canvas PAR 继续在 plan 层以 `export_preset_unsupported` 拒绝；不得静默改变输出 SAR。
 - frozen job 只消费启动时冻结的 Project / 媒体 revision / 节目设置 / 合成意图；后续编辑、Undo/Redo、Save、切标签不改 active job（`FXK-REQ-135`、`FXK-REQ-136`）。
-- 首批物理合成为 [Architecture §7](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md) 的限时 realtime/offline executor 分工；§7.4 退出条件触发时必须切换到共享本地执行器并删除重复实现。
+- 退出条件：[Architecture §7.4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md) 的“共享离线合成边界先行便利”由本批的共享 compositor 兑现，因此**本批不保留第二 compositor**；Preview 与 Export 同批调用同一编译实现。若该共享入口最终无法交付，则按 §7.4 升级 ADR-0011，而不是让 per-backend 合成默认长期化。
 
 ## 9. 真实编辑入口与 command/history 路径
 
@@ -139,15 +362,19 @@ out = floor(A_n + 1/2)                      # 逐通道单次四舍五入，clam
 ```text
 用户操作（Program Monitor 越界构图框 / 设置面板 / Inspector）
    -> intent（WorkspaceCommandInvocation）
-   -> Clip Transform 或 Opacity command（movix.app）
+   -> SetClipTransformEdit / SetClipOpacityEdit command（movix.app）
    -> Clip-owned mutation（movix.editing）
    -> 唯一 history engine / ProjectSession transaction
    -> Project revision / dirty / Preview 重新观察 / Export 新计划
 ```
 
-- 控件必须绑定真实 command 与当前 Project revision；未提交草稿只存在于 UI，不写 Project。
+- **Program Monitor 越界构图框**：选中单个视频 Clip 时，在 Preview 编辑区域内按 session-only monitor zoom 绘制该层的构图框与角手柄；框可越出 Canvas 显示矩形但被裁剪在 Preview 编辑区域内，不得越出应用窗口（`FXK-REQ-053B`、`FXK-REQ-053C`）。
+  - 拖动框体 = 平移 `(position_x, position_y)`；拖动角手柄 = 以源显示矩形中心为锚点等比缩放 `scale`；旋转仅由设置面板数值编辑（首批无旋转手柄）。
+  - 拖动过程只更新 UI 草稿并即时预览；**释放时**才发出一次 command；Escape/Cancel/stale 丢弃草稿且零副作用（`FXK-REQ-053B`）。
+  - 画布外编辑空间、构图框、手柄、素材越界部分**不进入** Program 像素或 Export；monitor zoom 不改变持久 Transform。
+- **设置面板**：选中 Clip 的 Transform 数值字段（position x/y、scale、rotation）与 opacity 字段，绑定当前 Project revision；提交走同一 command 与同一持久参数。
 - 控件发现 stale（标签/Sequence/Clip/revision 变化）时丢弃草稿并按既有规则刷新，不提交。
-- 具体控件类型与布局由 Desktop UI owner 定义；本契约只要求入口真实、可提交、可撤销且不是 Effect stack 的假按钮。
+- 具体控件类型与布局由 Desktop UI owner 定义；本契约只要求入口真实、可提交、可撤销、绑定当前 revision，且不是 Effect stack 的假按钮。
 
 ## 10. 用户可见结果矩阵
 
@@ -155,34 +382,98 @@ out = floor(A_n + 1/2)                      # 逐通道单次四舍五入，clam
 | --- | --- | --- | --- | --- |
 | 有效提交并改变值 | 成功后改变 | 一个事务 / dirty 按 baseline | fresh 多层合成 | 使用新结果 |
 | no-op（提交值 = 当前值） | 不变 | 不产生 entry、不推进 revision、dirty 不变；结果为 unchanged | 不变 | 不变 |
-| 非法 opacity 草稿提交被拒绝 | 不变（草稿不写入） | 不变 | **当前合法 Project 继续按原值正常 Preview** | **当前合法 Project 继续可正常 Export** |
+| 非法 Transform/opacity 草稿提交被拒绝 | 不变（草稿不写入） | 不变 | 当前合法 Project 继续正常 Preview | 当前合法 Project 继续可正常 Export |
 | 未支持/未知 blend 草稿提交被拒绝 | 不变（草稿不写入） | 不变 | 当前合法 Project 继续正常 Preview | 当前合法 Project 继续可正常 Export |
-| 持久文件含未支持/未知 blend（旧版本打开新工程） | document 被 typed 拒绝 | 不建立 session/history | 不进入求值 | 不进入 plan |
-| 上游合成层 media missing/changed | 声明保留、不变 | 不变 | 受影响层/范围标错，不用旧 frame 或下层冒充成功 | preflight 阻止受影响输出 |
+| 持久文件含未支持/未知 blend 或非法 Transform | document 被 typed 拒绝 | 不建立 session/history | 不进入求值 | 不进入 plan |
+| 上层源 media missing/changed | 声明保留、不变 | 不变 | 受影响层/范围标错，不用旧 frame 或下层冒充成功 | preflight 阻止受影响输出 |
 | stale revision / 取消 / 迟到结果 | 不变 | 不变 | 丢弃旧结果，不回退 Project | active job 不受影响 |
-| 执行失败（decode/composite） | 不变 | 不变 | 稳定错误 + 可定位层/范围，无“无效果成功” | 阻止新任务 |
+| 任一层 decode/composite 失败 | 不变 | 不变 | 整帧稳定错误 + 失败层 identity，无“无效果成功” | 阻止新任务 |
 | active Export 后继续编辑 | 当前 Project 改变 | 正常记录 | 当前 Project fresh 结果 | active job 仍用冻结输入 |
-| 单层 Normal opacity = 1 | 不变（若本来就是） | unchanged | 按新默认原尺寸/裁切构图 | 同一构图语义；不以旧自动 fit 作逐像素 oracle |
+| 单层 Normal identity Transform opacity = 1 | 不变（若本来就是） | unchanged | 按新默认原尺寸/裁切构图 | 同一构图语义；不以旧自动 fit 作逐像素 oracle |
+| locked 目标提交 | 不变 | 不变 | 不变 | 不变 |
 
 要点：**草稿被拒绝不会使当前合法的 Project 或 Export 变为受阻**；只有 document 本身含非法/未支持持久值时，才在 reader 或 preflight 阶段阻止。**no-op 不是一次成功改变 Project 的事务**。
 
 ## 11. 关键验收
 
-1. **Core 合法性**：opacity 精确范围/最简表示、blend closed token、缺失/未知/类型错误 typed 拒绝；no-op 无变化。
-2. **JSON round-trip**：v0.6 参数编码/解码逐值不变；writer 不含重复参数；v0.5 结构化拒绝。
-3. **editing/history**：单 entry、revision、Undo/Redo、no-op unchanged、stale、失败不入历史；dirty 与 saved baseline 一致。
+1. **Core 合法性**：`ClipTransform`/`ClipCompositing` 范围、rotation 规范化、最简表示、blend closed token、compositing 与视频 Element 双向存在规则；缺失/越界/类型错误 typed 拒绝；no-op 无变化；传播规则逐项。
+2. **JSON round-trip**：v0.6 参数编码/解码逐值不变（含负 position、非整 scale、非零 rotation、`None`）；writer 不含重复参数；v0.5 与更早 schema 结构化拒绝；compositing 与视频 Element 不匹配拒绝。
+3. **editing/history**：单 entry、revision、Undo/Redo、no-op unchanged、stale、locked、失败不入历史；dirty 与 saved baseline 一致。
 4. **Save/Reopen**：参数完整恢复；selection/frame/cache 不伪装恢复。
-5. **真实编辑入口**：UI 控件经真实 intent→command→transaction 路径提交；草稿不写 Project；stale 丢弃。
-6. **Preview 消费**：新 revision 重新合成、无 stale 覆盖；单层中性输入按新默认原尺寸/裁切构图，不能使用旧自动 fit hard-cut 作逐像素 oracle。
-7. **Export frozen + preflight**：冻结快照；缺能力阻止；非法/未支持 typed 失败；草稿拒绝不影响当前合法 Export。
-8. **跨端一致性**：先确定相同规范化颜色/取样阶段，验证层外无覆盖、默认原尺寸、超界裁切、手动等比缩放、层序及合成计算；完整画面逐字节验收不能仅凭旧公式宣称通过。
+5. **真实编辑入口**：构图框拖动/缩放、设置面板数值均经真实 intent→command→transaction 路径提交；释放才提交；草稿不写 Project；stale 丢弃；monitor zoom 不改 Project。
+6. **Preview 消费**：多层新 revision 重新合成、无 stale 覆盖；层外透下层；全无覆盖为黑；任一层失败不降级；单层 identity 按新默认原尺寸/裁切构图，不能使用旧自动 fit hard-cut 作逐像素 oracle。
+7. **Export frozen + preflight**：冻结快照；缺 `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE`/`format`/`colorspace` 或共享 compositor 不可用即阻止；非法/未支持 typed 失败；草稿拒绝不影响当前合法 Export；非方形 Canvas PAR 仍拒绝。
+8. **跨端一致性（真实共享阶段）**：两端以相同归一化 RGB24 层栅格与参数调用同一共享 compositor，逐字节断言 **Canvas RGB24** 相等；编码/显示误差按 §6.6 单独以有界容差验证，不得用编码后文件反推合成公式。
 9. **多标签隔离**：切标签/关闭/迟到结果互不影响。
 
 ## 12. 反向检查
 
-- Program/Preview/Export 都不再从 `AVClipLink`、link 或“唯一 audio stream”推导层或贡献。
+- Program/Preview/Export 都不再从 link 或“唯一 audio stream”推导层或贡献。
 - 不存在 top-visible-only 与多层合成两条并行路线；多层切换是原子替换。
-- 不存在 session-only / UI-only 的 opacity 或 blend；不存在第二份同义参数。
+- 不存在 session-only / UI-only 的 Transform、opacity 或 blend；不存在第二份同义参数；不存在 monitor zoom / 编辑框像素进入 Project。
 - `movix.media`/本地执行器不 import `movix.program`；执行器不遍历 Track/Clip。
-- 不存在永久双 compositor：per-backend 实现受 [Architecture §7.4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md) 退出条件约束。
+- 不存在第二 compositor：Preview 与 Export 同批调用 `movix.media` 的同一共享 compositor；Export 只保留 decode/encode/mux。
 - `src/`、API Map 在实现前不含未实现候选名称；本契约不新增公共 API。
+- compositing 与视频 Element 的存在规则在 codec、Core 构造、editing、detach、placement 各路径一致，不产生孤儿字段。
+- 旋转值不写入 `VideoStream.display_transform`，display transform 不写入 `ClipTransform`。
+
+## 13. 实现接线清单与原子批次顺序（供复审与实施批次）
+
+以下为同一授权批次内的构建顺序；不得单独发布中间半态（半 v0.5/半 v0.6、半 top-visible/半多层、schema 已切但 consumer 未切）。Core 值对象与 `Clip` 字段、codec、全部 consumer 必须同批。
+
+```text
+A. Core 地基（与 B 同批提交）
+   src/movix/core/_clip.py            ClipTransform/ClipCompositing 值、校验、Clip.compositing、_rebuild 传播
+   src/movix/core/models.py / __init__.py  公共导出
+   src/movix/core/_clip_edit.py       _rebuild/slip/split/residues 传播
+   src/movix/core/_detach.py          含视频结果复制、无视频结果 None
+   src/movix/core/_placement.py       placement 默认
+   src/movix/core/_timeline_editor.py move/trim 重建路径传播
+   src/movix/core/_project_snapshot.py  快照含 compositing
+
+B. 格式切换
+   src/movix/core/_clip_codec.py      compositing 编解码 + 存在规则
+   src/movix/core/_project_codec.py   schema movix.project.v0.6；v0.5 拒绝
+   src/movix/core/_project_document_fields.py / _project_document.py  signed rational helper
+   src/movix/compiler/simple_plan.py  默认 compositing
+   src/movix/app/project_storage.py / project_session.py  同批切 v0.6
+   tests/fixtures、tests/vectors、examples、manual smoke 输入重建（用户工程不覆盖）
+
+C. Editing / command
+   src/movix/editing/*                SetClipTransformEdit/SetClipOpacityEdit + ProjectChangeSet
+   src/movix/app/timeline_editing.py  Clip 重建传播
+   src/movix/app/ 命令 id/payload、Router、effect executor、per-tab session
+   src/movix/ui/qt/_workspace_command_interaction.py / _workspace_command_effect_executor.py
+
+D. Program 语义切换
+   src/movix/program/models.py        ProgramVideoLayer、Segment.video_layers、ProgramCapabilityKind
+   src/movix/program/_element_evaluation.py  全层选择（替换 select_visible_video）
+   src/movix/program/evaluation.py    层收集 + capability 产生规则
+   src/movix/program/execution_window.py  有序层窗口与层样本 tuple
+   tests/vectors/program_semantics/v0_1/*.json  多层向量
+
+E. Preview 执行 + 共享 compositor 地基
+   src/movix/media/__init__.py + _native.py   共享 compositor 公共纯值入口（真实 consumer：Preview + Export）
+   native/movix_native/src/*                  单一编译 compositor：display transform + PAR 几何 + bilinear + 边缘 alpha + Normal 合成 + 单次舍入；NativeVideoExecutor 多层调用
+   src/movix/app/_program_preview.py  多层 demand 投影
+   src/movix/app/av_preview.py        帧身份/取消/latest-wins/资源预算/失败
+   src/movix/ui/preview.py            PreviewFrameRequest/PreviewLayerRequest
+   src/movix/ui/qt/_workspace_preview.py / preview_panel.py  呈现与构图框
+
+F. Export
+   src/movix/export/models.py / planning.py  video_layers + VideoRenderSource 参数
+   src/movix/export/_pyav_backend.py         decode 后调用 movix.media 共享 compositor；保留 PyAV decode/encode/mux；移除 filtergraph 合成
+   src/movix/export/preflight.py             VIDEO_CLIP_TRANSFORM/VIDEO_LAYER_COMPOSITE + format/colorspace evidence
+   src/movix/preflight/*                     共享 evidence 子判定
+
+G. UI 编辑入口
+   src/movix/ui/qt/preview_panel.py 或新 inspector  构图框/手柄（session-only）+ 设置面板数值
+   真实 semantic Driver 扩展
+
+H. 删除旧路线
+   v0.5 reader/writer、VIDEO_CANVAS_FIT、top-visible-only 选择、自动 fit 节目构图路径、旧向量
+```
+
+- `movix.media` 不得 import `movix.program`；`movix.export` 不得 import `movix.app` 或 `movix._native` 私有实现，只能经 `movix.media` 公共 API 调用共享 compositor；Qt 不成为节目真相。
+- 不允许只有测试 consumer 的 foundation 进入 `src/`；每个新公共名称必须有真实生产 consumer 与 `__all__` 验证。
+- 正式 Windows 人工 smoke 与 Preview 严格 present 门在实施批次后按 Architecture §10.8 标记 `DEFERRED`，不得据 offscreen 通过宣称完成。

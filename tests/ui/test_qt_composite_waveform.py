@@ -24,7 +24,7 @@ from movix.core import (
     TrackKind,
     VideoStream,
 )
-from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core._clip import AudioElement, Clip, ClipCompositing, VideoElement
 from movix.core import Project
 from movix.ui.viewmodel import TimelineViewModel
 
@@ -96,6 +96,7 @@ def _project() -> Project:
                 ),
             ),
             primary_element_id="el-video",
+            compositing=ClipCompositing(),
         ),
     )
     editor.insert_clip(

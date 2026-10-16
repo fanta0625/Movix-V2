@@ -193,13 +193,15 @@ def test_program_preview_consumes_real_anamorphic_source_pixel_aspect(
     try:
         preview = driver.preview()
         _wait_for_frame_size(preview, (1_920, 1_080), driver)
-        # The admitted 2:1 source PAR produces a 320x96 display extent, so the
-        # 160x96 raster fits as 1920x576 content with a 252-pixel letterbox.
+        # Identity ClipTransform keeps the 2:1 160x96 source at its 320x96
+        # display extent, centered on the 1920x1080 canvas (no auto-fit scaling).
         assert preview.displayed_pixel_rgb(960, 0) == (0, 0, 0)
         assert preview.displayed_pixel_rgb(960, 1_079) == (0, 0, 0)
-        left = preview.displayed_pixel_rgb(100, 540)
+        assert preview.displayed_pixel_rgb(100, 540) == (0, 0, 0)
+        assert preview.displayed_pixel_rgb(1_820, 540) == (0, 0, 0)
+        left = preview.displayed_pixel_rgb(850, 540)
         middle = preview.displayed_pixel_rgb(960, 540)
-        right = preview.displayed_pixel_rgb(1_820, 540)
+        right = preview.displayed_pixel_rgb(1_070, 540)
         assert left is not None and left[0] >= 160
         assert middle is not None and middle[1] >= 160
         assert right is not None and right[2] >= 160

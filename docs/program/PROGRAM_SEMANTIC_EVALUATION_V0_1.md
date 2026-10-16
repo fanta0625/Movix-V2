@@ -39,10 +39,10 @@
 首版必须使Preview与Export逐值消费相同的：
 
 - Program起点、内容结束时间和EOS；
-- hard-cut top-visible视频选择与精确source time mapping；
+- 有序多层视频选择与精确source time mapping；
 - linked original audio或有因果理由的规范静音；
 - empty、gap、content、EOS和after-EOS状态；
-- 持久Program Canvas、source display transform及fit/center/black构图意图；
+- 持久Program Canvas、source display transform及逐层ClipTransform/opacity/blend参数；
 - source/resource dependencies；
 - platform-independent capability requirements；
 - exact输入与ProjectSession revision correlation。
@@ -54,7 +54,7 @@
 1. 当前第一代exactly one Sequence + exactly one排他Timeline graph；
 2. `ProgramSettings.edit_rate`与完整`ProgramCanvas`；
 3. Video Track上的`MediaClip`；
-4. 多Video Track重叠时的opaque hard-cut top-visible选择；
+4. 多Video Track重叠时的有序多层选择（bottom-to-top）；
 5. visible video对应exact `AVClipLink`的linked original audio；
 6. video-only、visible video unlinked、节目gap及其规范静音；
 7. `ConformPolicy.NONE`和`ConformPolicy.NEAREST_FRAME`；
@@ -324,16 +324,16 @@ Core graph边界本身按Program edit rate对齐，因此`video_frame_time`和`a
 
 range不钳制、不裁剪、不自动交换。跨cut或gap但仍完全位于`[0, EOS]`内是合法成功range；跨EOS是invalid且没有`[start, EOS)`部分成功。
 
-## 8. hard-cut top-visible视频语义
+## 8. 有序多层视频语义
 
 ### 8.1 Track层级与确定性
 
 Core `Timeline.tracks`的规范tuple顺序就是bottom-to-top节目层级。求值规则固定为：
 
-1. 按tuple从前到后扫描，仅考虑`TrackKind.VIDEO`；
+1. 按tuple从前到后扫描，仅考虑`TrackKind.MEDIA`，收集`at`处所有有效Video Element；
 2. 每个Video Track在`at`最多有一个命中item；同Track重叠由Core合法性拒绝，evaluator不建立tie-break；
-3. 命中item必须是引用`VideoStream`的`MediaClip`；否则按§10分类；
-4. 所有命中video从bottom到top形成内部选择序列；首版opaque hard-cut最终video是最后一项；
+3. 命中Element必须引用`VideoStream`；否则按§10分类；
+4. `at`处的全部命中video形成一个**有序层集合**，顺序为`(track index, element index)`升序，最后一项为顶层；
 5. Track名称、Clip名称、ID字典序、容器迭代顺序、对象地址、创建线程、cache或consumer都不参与选择。
 
 调整`Timeline.tracks`的规范顺序是持久graph编辑，会改变节目；只改变metadata/object key顺序不会改变节目。
@@ -349,14 +349,14 @@ raw_source_time(t) = clip.source_range.start + (t - clip.timeline_range.start)
 
 - instant先按§7.3取得`frame_time`，再令`ProgramInstantVideo.source_time = raw_source_time(frame_time)`；它不是`raw_source_time(at)`。`ConformPolicy.NONE`令`sample_time = source_time`；已知source frame rate时source time必须满足Core合法性，未知cadence保留`source_frame=None`和presentation-timing dependency。
 - `ConformPolicy.NEAREST_FRAME`从上述`source_time`使用Core已固定的nearest、half tie取earlier和known duration末帧clamp规则产生`sample_time / source_frame`。
-- full/range `ProgramVideoSpan.source_range`保存其`timeline_range`按`raw_source_time(t)`得到的连续、未量化range；其duration与span timeline duration相同。若range起点不对齐edit frame，首个实际video sample可以早于该连续range起点：准确raw sample仍由`span.source_range.start + (frame_time - span.timeline_range.start)`得到，不能把range起点当成新的frame phase。
+- full/range `ProgramVideoLayer.source_range`保存其`timeline_range`按`raw_source_time(t)`得到的连续、未量化range；其duration与span timeline duration相同。若range起点不对齐edit frame，首个实际video sample可以早于该连续range起点：准确raw sample仍由`span.source_range.start + (frame_time - span.timeline_range.start)`得到，不能把range起点当成新的frame phase。
 - 送往物理source presentation domain的video sample time固定为`ProgramSourceDependency.presentation_offset + sample_time`。presentation offset来自同一exact Core Stream dependency；consumer不得把raw source time直接冒充container PTS，也不得回读graph重算。
 
-### 8.3 多轨重叠
+### 8.3 多层重叠
 
-多Video Track重叠在首版是合法成功，不要求compositor：上层opaque Clip完全决定当前video。下层video及其link在被遮挡区间不是资源依赖，也不能让其audio穿透；当上层结束、下层重新成为top-visible时，新的segment重新选择下层及其exact link。
+多个Video Track（以及同一范围的多层）重叠在首版就是合法成功，且**不再collapsing为单个top-visible**。每个命中video层都进入`ProgramSegment.video_layers` / `ProgramInstantSemantics.video_layers`，自底向上排列；每层携带其Clip的静态`ClipTransform`、`opacity`与`blend_mode`（首批blend只有`normal`）。`ProgramContentKind`的“有视频”判据是层集合非空。
 
-未来若Core加入opacity、blend、mask、transition或其他使lower layer参与最终像素的已知语义，必须扩展同一个program owner和Contract；在扩展前不得继续用top-visible规则假装已合成。
+Program不做像素合成、不决定某层是否覆盖某画布像素：层外透出下层、全部层未覆盖处为节目黑底属于consumer共享compositor的职责（[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)）。Program只声明层集合、层序与逐层参数，并以`VIDEO_LAYER_COMPOSITE` capability要求consumer在任一求值instant存在≥2个重叠层或任一视频层`opacity < 1`时提供合成证据；consumer缺证据时按§15进入`BLOCKED`，不得静默丢层或只显示下层。
 
 ## 9. linked original audio与规范静音
 
@@ -576,10 +576,6 @@ unsupported issue的形成也固定：graph含至少一个Audio `MediaClip`且�
 ### 11.1 `ProgramCanvasIntent`
 
 ```python
-class ProgramFitMode(str, Enum):
-    FIT = "fit"
-
-
 class ProgramAlignment(str, Enum):
     CENTER = "center"
 
@@ -591,35 +587,20 @@ class ProgramBackground(str, Enum):
 @dataclass(frozen=True, slots=True)
 class ProgramCanvasIntent:
     canvas: ProgramCanvas
-    fit_mode: ProgramFitMode
     alignment: ProgramAlignment
     background: ProgramBackground
-    crop: bool
-    stretch: bool
 ```
 
-首版当前唯一合法组合是`FIT + CENTER + BLACK + crop=False + stretch=False`。`canvas`逐值来自`ProgramSettings.canvas`；窗口、DPI、Monitor zoom、Export preset、素材方向或backend默认都不能覆盖它。
+首版唯一合法组合是`CENTER + BLACK`。`canvas`逐值来自`ProgramSettings.canvas`；窗口、DPI、Monitor zoom、Export preset、素材方向或backend默认都不能覆盖它。
 
-**Effects 构图待切换目标（尚未实现）**：产品已决定 Video Clip 默认按 display transform / pixel aspect 后的原始显示尺寸居中，小素材不放大，大素材不缩小而由 Canvas 裁切；用户可持久编辑 Clip Transform。多层时每层在实际覆盖区之外不提供不透明黑色像素，仅最终所有层未覆盖处使用节目黑背景。本节现有 `FIT` DTO、公式和黑边分类只描述当前生产版本；Effects 实施批须在同一 Program owner 内替换本节和所有 Preview/Export consumer，不得把两套规则同时当作当前合法节目语义。相关参数表示、像素采样和跨端等价验收在 Effects Contract 复审后收口。
+**不再携带自动 fit 语义**：Program只表达节目画布几何（持久光栅与pixel aspect）与背景/对齐意图。每个视频层的默认原尺寸居中、小素材不放大、大素材由Canvas裁切，由Core的`ClipTransform`（默认identity）与consumer共享compositor（[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)）共同表达；Program不再输出`VIDEO_CANVAS_FIT`，也不拥有source-to-canvas的自动fit公式。旧的`fit_mode`/`crop`/`stretch`字段与`ProgramFitMode`已随本批删除。
 
 ### 11.2 source display语义
 
 - `VideoDisplayTransform`逐值来自Core `VideoStream`，顺序固定为先horizontal mirror、再clockwise rotation。
 - 当前Core `VideoStream`不持久化coded width/height或source pixel aspect；evaluator不得probe媒体、读文件或从Canvas/preset猜测。
-- 每个被选择video source因此输出`video_coded_raster`和`video_pixel_aspect_ratio`资源事实依赖，并输出`video_canvas_fit`能力需求。
-- display aspect由consumer在preflight取得exact资源事实后按本文公式计算，不成为新的节目owner。
-
-若source coded raster为`W × H`、source pixel aspect为`P`、Canvas为`CW × CH`且Canvas pixel aspect为`CP`：
-
-```text
-source display extent before rotation = (W * P, H)
-rotation 0/180  -> (SW, SH) = (W * P, H)
-rotation 90/270 -> (SW, SH) = (H, W * P)
-canvas display extent = (CW * CP, CH)
-uniform scale = min((CW * CP) / SW, CH / SH)
-```
-
-结果在Canvas display coordinates中居中；未覆盖区域使用black background。计算保持精确有理数到renderer取样边界，不crop、不分别缩放X/Y。具体pixel filter属于renderer能力，不改变上述构图。`source_pixel_aspect_ratio`的支持范围由consumer声明：Preview执行器接受任何正有理数source PAR；Export接受`1/16`–`16`的source PAR并在fit后把输出归一化为square SAR。非方形Canvas PAR（`canvas.pixel_aspect_ratio != 1`）由Preview支持，但当前Export profile在plan层以`export_preset_unsupported`拒绝，不得写成两侧全部支持。
+- 每个被选择video source因此输出`video_coded_raster`和`video_pixel_aspect_ratio`资源事实依赖，并输出`video_clip_transform`能力需求（逐值携带该层的`ClipTransform`，含默认identity）。
+- 静态Transform、PAR几何、画布取样、边缘alpha与Normal合成都由consumer的共享compositor按[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)执行；Program只提供层参数，不成为像素owner。源PAR只作用一次，缺失时按Effects Contract §6.4/§6.6的政策取值。
 
 ### 11.3 black语义不得混淆
 
@@ -699,9 +680,9 @@ class ProgramSourceKey:
 
 `ProgramSourceKey.asset_id/stream_id`必须是非空Core `EntityId`，`kind`只允许当前`StreamKind.VIDEO/AUDIO`，并必须逐值匹配该Asset中的exact Stream；同一key不得指向两种kind。URI、binding和媒体观察变化不会另造source identity。
 
-### 12.3 当前linked-only实现的span DTO（目标由§26 Supersede）
+### 12.3 历史linked-only span DTO（已由§26/§8.3替换）
 
-以下类型与字段是当前公共实现事实；其中singular audio、`link_id`和`linked_video_source`不是后继独立音频目标。
+以下类型与字段是历史公共实现事实（当前已由有序`ProgramVideoLayer`/`video_layers`与独立有序音频贡献取代）；其中singular audio、`link_id`和`linked_video_source`不是后继独立音频目标。
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -822,7 +803,7 @@ ProgramSemantics: TypeAlias = (
 
 ### 12.6 历史linked-only公共面汇总（已由§26替换）
 
-以下47项是已由§26替换的历史package-root公共面；当前48项公共面以API Map、`src/movix/program/__init__.py`和§26.8为准：
+以下47项是已由§26替换的历史package-root公共面；当前47项公共面以API Map、`src/movix/program/__init__.py`和§26.8为准：
 
 ```text
 constant
@@ -1001,13 +982,16 @@ class ProgramCapabilityKind(str, Enum):
     VIDEO_DECODE_EXACT_STREAM = "video_decode_exact_stream"
     VIDEO_SAMPLE_CONFORM = "video_sample_conform"
     VIDEO_DISPLAY_TRANSFORM = "video_display_transform"
-    VIDEO_CANVAS_FIT = "video_canvas_fit"
+    VIDEO_CLIP_TRANSFORM = "video_clip_transform"
+    VIDEO_LAYER_COMPOSITE = "video_layer_composite"
     BLACK_CANVAS_BACKGROUND = "black_canvas_background"
     VIDEO_HARD_CUT = "video_hard_cut"
     AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
-    LINKED_AUDIO_TIME_MAPPING = "linked_audio_time_mapping"
+    AUDIO_CONTRIBUTION_MIX = "audio_contribution_mix"
     CANONICAL_SILENCE = "canonical_silence"
 ```
+
+旧`VIDEO_CANVAS_FIT`已随自动fit语义删除。
 
 ### 15.2 requirement DTO与参数矩阵
 
@@ -1016,21 +1000,22 @@ class ProgramCapabilityKind(str, Enum):
 class ProgramCapabilityRequirement:
     kind: ProgramCapabilityKind
     source: ProgramSourceKey | None = None
-    link_id: EntityId | None = None
     conform: ConformPolicy | None = None
     display_transform: VideoDisplayTransform | None = None
+    transform: ClipTransform | None = None
 ```
 
-| kind | source | link_id | conform | transform |
+| kind | source | conform | display_transform | transform |
 | --- | --- | --- | --- | --- |
 | video decode | exact VIDEO | `None` | `None` | `None` |
-| video sample conform | exact VIDEO | `None` | exact Core conform | `None` |
-| display transform | exact VIDEO | `None` | `None` | exact Core transform |
-| video Canvas fit | exact VIDEO | `None` | `None` | `None` |
+| video sample conform | exact VIDEO | exact Core conform | `None` | `None` |
+| display transform | exact VIDEO | `None` | exact Core transform | `None` |
+| clip transform | exact VIDEO | `None` | `None` | exact `ClipTransform`（含identity） |
+| layer composite | `None` | `None` | `None` | `None` |
 | black background | `None` | `None` | `None` | `None` |
 | hard cut | `None` | `None` | `None` | `None` |
 | audio decode | exact AUDIO | `None` | `None` | `None` |
-| linked audio mapping | exact AUDIO | exact link | `None` | `None` |
+| audio mix | `None` | `None` | `None` | `None` |
 | canonical silence | `None` | `None` | `None` | `None` |
 
 其他参数组合构造即拒绝。Canvas、source ranges和silence reason已经在semantics中，不复制为自由参数。
@@ -1042,12 +1027,14 @@ requirement描述忠实执行需要的能力，不描述当前机器、实时dea
 | scope内语义 | 必须产生的requirement |
 | --- | --- |
 | 任一success，包括EMPTY/EOS/AFTER_EOS | 一项`black_canvas_background`，固定Canvas背景意图 |
-| 每个实际选择的unique video source | decode、sample conform、display transform、Canvas fit各一项 |
-| full/range存在相邻segment且video Clip/source identity、gap/content或link在边界改变 | 一项`video_hard_cut` |
-| 每个实际选择的unique linked audio source/link | audio decode与linked audio mapping各一项 |
+| 每个实际选择的video层 | decode、sample conform、display transform、clip transform各一项；clip transform逐值携带该层`ClipTransform`（含默认identity） |
+| 任一求值instant存在≥2个重叠视频层，或任一视频层`opacity < 1` | 整个scope一项无参数`video_layer_composite` |
+| full/range存在相邻segment且video层identity/source或gap/content在边界改变 | 一项`video_hard_cut` |
+| 每个实际选择的unique audio source | audio decode一项 |
+| 任一instant两项及以上audio贡献 | 一项`audio_contribution_mix` |
 | scope内任一gap、video-only或unlinked silence | 一项`canonical_silence` |
 
-Time求值只声明该instant所需能力，不因query之外未来cut增加hard-cut requirement；完整run preflight必须使用full或对应range。相同source、link或无参数能力按exact DTO去重。
+单层、identity Transform、opacity=1仍产生`video_clip_transform`；单层的移动/缩放/旋转不触发`video_layer_composite`。相同source、无参数能力按exact DTO去重；同一source的不同`ClipTransform`各自保留一项。Time求值只声明该instant所需能力，不因query之外未来cut增加hard-cut requirement；完整run preflight必须使用full或对应range。
 
 ### 15.4 规范排序
 
@@ -1055,18 +1042,19 @@ Time求值只声明该instant所需能力，不因query之外未来cut增加hard
 
 1. segment按`timeline_range.start`；相同start非法，不设tie-break；
 2. dependency按`(source.kind.value, asset_id, stream_id)`；
-3. requirement先按以下固定rank，再按`asset_id, stream_id, link_id, conform.value, rotation, mirror`：
+3. requirement先按以下固定rank，再按`asset_id, stream_id, display transform, conform.value, ClipTransform`：
 
 ```text
 1 video_decode_exact_stream
 2 video_sample_conform
 3 video_display_transform
-4 video_canvas_fit
-5 black_canvas_background
-6 video_hard_cut
-7 audio_decode_exact_stream
-8 linked_audio_time_mapping
-9 canonical_silence
+4 video_clip_transform
+5 video_layer_composite
+6 black_canvas_background
+7 video_hard_cut
+8 audio_decode_exact_stream
+9 audio_contribution_mix
+10 canonical_silence
 ```
 
 4. issue按`(path, code.value, entity_id or "", related_entity_ids)`；
@@ -1074,7 +1062,7 @@ Time求值只声明该instant所需能力，不因query之外未来cut增加hard
 
 每个dependency内部`required_facts`按§14.1的`ProgramResourceFact`声明顺序排序并去重；不得按调用方发现顺序输出。
 
-上述所有字符串键按Unicode scalar value序列逐项升序比较，不使用locale、case folding或平台collation。optional requirement参数先规范为总序键：缺失ID/enum为`""`，缺失transform为`(-1, -1)`，存在transform为`(rotation_degrees_cw, 0或1的mirror)`；`Time`按精确有理数值比较。由于每个capability rank的允许字段组合已经closed，这些sentinel只固定跨语言表示，不能形成新的合法DTO组合。
+上述所有字符串键按Unicode scalar value序列逐项升序比较，不使用locale、case folding或平台collation。optional requirement参数先规范为总序键：缺失ID/enum为`""`，缺失transform为`(-1, -1)`，存在transform为`(rotation_degrees_cw, 0或1的mirror)`；`Time`按精确有理数值比较。`ClipTransform`由精确`Fraction`四元组`(position_x, position_y, scale, rotation_degrees_cw)`参与该总序。由于每个capability rank的允许字段组合已经closed，这些sentinel只固定跨语言表示，不能形成新的合法DTO组合。
 
 实现可以内部用dict/set加速，但不得把其迭代顺序泄漏到DTO。
 
@@ -1092,7 +1080,7 @@ Time求值只声明该instant所需能力，不因query之外未来cut增加hard
 5. 按Timeline规范顺序扫描全graph的已知unsupported语义
 6. 取得ProgramHeader和求值scope
 7. 建立全部video边界、Audio Clip边界、scope边界 + EOS候选
-8. 每个半开区间左端按§8选择top-visible video
+8. 每个半开区间左端按§8选择全部有序video层
 9. 按§26选择有序exact Audio contributions或规范静音
 10. 生成最大连续segments或instant sample
 11. 收集实际选择的dependency和requirement
@@ -1375,7 +1363,7 @@ Program Semantic Evaluation本身不存在需要保留的TBD、第二owner、兼
 
 ### 26.2 唯一节目选择与有序贡献
 
-对full、range和Time三类求值，视频继续按§8选择可选的top-visible `ProgramVideoSpan`/`ProgramInstantVideo`。音频独立执行以下规则：
+对full、range和Time三类求值，视频继续按§8选择可选的有序`ProgramVideoLayer`/`ProgramInstantVideo`集合（含多层叠加）。音频独立执行以下规则：
 
 1. 在query scope内扫描全部Audio Track的合法Audio `MediaClip`，不先选择video，也不遍历`AVClipLink`。
 2. 当前节目时刻覆盖的每个合法、按当前Project节目控制仍可听的Audio Clip形成一项贡献。当前Project节目控制为持久Clip/Track `muted`与Track `soloed`：Clip mute只排除该Clip；Track mute排除整条Audio Track；任一Audio Track soloed时只保留solo Track。mute优先于solo，派生筛除不得写回其他Track。solo scope是本Sequence的全部Audio Track（含空Track），不受query范围、可见lane或linked显示压缩限制。未设置任何Audio mix控制时，每个覆盖时刻的Audio Clip均形成贡献。
@@ -1518,9 +1506,8 @@ runner必须继续逐值比较tuple顺序、exact rational、dependency、capabi
 
 ### 27.2 视觉层序
 
-- 同一 Timeline instant 的视觉候选按 `(track 在 `timeline.tracks` 中的索引升序, Element 在 Clip `elements[]` 中的索引升序)` 排列；最高层（`visible`）是该顺序的最后一项。这与现有 `ResolvedVideoContent.visible = layers[-1]` 的约定一致，只是把选择粒度从 “每条 Track 一个 Clip” 细化为 “每个视频 Element”。
-- 第一版仍是 hard-cut top-visible：没有任何 alpha 合成、混合模式或 transform 叠加。多个视频 Element 同时有效时只有最高层进入 Program 画面，其余仍然是合法容器内容但不产生画面。
-- **多视频不在支持范围**：首版每个 Clip 至多一个视频 Element（[Core §15.11 P1 = A](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)），因此“多个视频 Element 同时有效”的层序计算不可能出现在合法输入中，Program 也不依赖它。已复核的反例是：`[V1, V2, V3]` 部分拆出 V2 到源轨正下方新轨后层序变为 `[V1,V3,V2]`、`visible` 由 V3 变 V2；因 A 使该输入非法，**“全部分离多视频必然保持画面”是无效推论，不得作为首版承诺、验收预期或等价性证据**。合法输入下的等价性只用“每 Clip 至多一个视频”证明：分离只把该唯一视频在源轨与其紧邻新轨之间移动，不改变它相对于其它轨的顺序，“是否存在更靠后的视频贡献”逐时刻不变。若未来重新提案多视频，必须在 Accepted owner 中先解决层序归属。
+- 同一 Timeline instant 的视觉候选按 `(track 在 `timeline.tracks` 中的索引升序, Element 在 Clip `elements[]` 中的索引升序)` 排列；最后一项是顶层。当前实现已从单 top-visible 切换为**有序多层集合**：`ProgramSegment.video_layers` / `ProgramInstantSemantics.video_layers` 携带全部重叠视频层，每层含其 Clip 的静态 `ClipTransform`/`opacity`/`blend_mode`（§8.3）。这与 Core display transform 先执行、再应用用户 Clip Transform 的固定顺序一致。
+- 多视频不再只是“合法但不参与画面”：多层重叠是 Program 的合法成功语义，并由 `VIDEO_LAYER_COMPOSITE` capability 声明共享合成需求；层外透出下层、全部层未覆盖为黑底由 consumer 共享 compositor 执行（[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)）。
 - `primary_element_id` 不参与层序计算，也不让其它视频 Element 停止参与节目输出；它只服务默认呈现与名称来源（`TE-REQ-141`）。
 - Core `resolve_video_at` 与 `resolve_clip_video_sample` 的查找必须从 `TrackKind.VIDEO` 改为 `TrackKind.MEDIA` 并遍历 Clip 内的视频 Element；`ResolvedVideoLayer` 增加 `element_id`。filmstrip/resolver 的逐值一致性测试继续作为同一 oracle。
 
@@ -1562,7 +1549,7 @@ runner必须继续逐值比较tuple顺序、exact rational、dependency、capabi
 
 坐标口径按 [Core §15.5](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)：`Element.source_range` 是**流内**坐标，`clip_range` 是容器内局部偏移，绝对节目区间 = `clip.timeline_range.start + clip_range.start/end`。聚焦测试 `tests/program/test_element_evaluation.py` 以手算期望固定该口径（同一 Asset：video offset 1 / a1 offset 2 / a2 offset 2.5，容器 `[100,104)`，a2 局部 `[0.5,3.0)`、流内 `[1,3.5)`），并覆盖子区间映射、半开边界、视频内部空白与层序、mute/solo、合并不丢 Element 身份、Detach 保持 Element ID 与媒体映射、字幕 unsupported。
 
-**尚未接线**：`ProgramVideoSpan`/`ProgramAudioSpan` 仍是 `(track_id, clip_id)`，本模块尚未被 evaluator 调用；`element_id` 必填与 `§20` 语言无关向量格式、向量夹具、字段集合断言、preflight/Preview/Export/媒体请求消费者属于**原子接线批**，同批删除旧 Clip 级选择路径。**本模块是 Program 侧算法证据，不是产品接线或播放/导出证据。**
+**已接线**：`_element_evaluation` 已被 evaluator 调用；视频为 `ProgramVideoLayer`/`video_layers` 有序层集合，音频为独立有序 0..N 贡献；`element_id`、§20 语言无关向量、向量夹具、字段集合断言、preflight/Preview/Export/媒体请求消费者已同批切换，旧 Clip 级 top-visible 选择路径已删除。实际播放/导出与共享 compositor 证据见 [AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md#27-accepted独立贡献驱动的-program-preview-执行边界) 与 [Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
 
 **分段是必要条件**（2026-09-19 补）：`select_audio_contributions` 要求元素覆盖整个查询区间，因此最终 evaluator **必须**先用 `collect_boundaries` 分段、再逐段调用贡献选择（`segment_element_program` 即该形状）；直接拿整个容器区间查询会漏掉延迟/短元素。`video_contribution` 同样只能消费合法分段，不得跨越元素结束点或层序变化点。分段结果的合并按 **Element 分组**进行（`merge_contributions`）：平坦列表相邻合并在两个元素交错时会漏并，这一点已由聚焦测试捕获并修正。
 
@@ -1589,17 +1576,17 @@ def compile_program_execution_window(
 ) -> ProgramExecutionWindow: ...
 ```
 
-- `ProgramExecutionWindow` 携带 `correlation`（Program/project identity 与 `project_revision`）、`range: TimeRange | None`、`edit_rate`、`duration`、来自 `ProgramHeader` 的 `canvas_intent: ProgramCanvasIntent`、有序 `video: tuple[ProgramExecutionWindowVideo, ...]`、`audio: tuple[ProgramExecutionWindowAudioSegment, ...]` 与 `has_audio_after_range: bool`。
-- `ProgramExecutionWindowVideo` 记录 `(track_id, clip_id, element_id)`、`ProgramSourceKey`、窗口裁剪后的 `timeline_range`/`source_range`、`conform`、`frame_rate`、`declared_duration`、`display_transform`、严格 `binding`、`media_target` 与 `media_revision: int | None`。
+- `ProgramExecutionWindow` 携带 `correlation`（Program/project identity 与 `project_revision`）、`range: TimeRange | None`、`edit_rate`、`duration`、来自 `ProgramHeader` 的 `canvas_intent: ProgramCanvasIntent`、有序 `video: tuple[ProgramExecutionWindowVideo, ...]`、`audio: tuple[ProgramExecutionWindowAudioSegment, ...]` 与 `has_audio_after_range: bool`。`video` 现在是按区间划分的**有序多层**，同一 instant 可以有多个重叠层；同一 segment 内自底向上排列。
+- `ProgramExecutionWindowVideo` 记录 `(track_id, clip_id, element_id)`、`ProgramSourceKey`、窗口裁剪后的 `timeline_range`/`source_range`、`conform`、`frame_rate`、`declared_duration`、`display_transform`、静态 `transform`/`opacity`/`blend_mode`、严格 `binding`、`media_target` 与 `media_revision: int | None`。
 - `ProgramExecutionWindowAudioSegment` 记录一个连续 Program-time 子区间与其按 Program 规范顺序排列的 `ProgramExecutionWindowAudio`；每项记录 `(track_id, clip_id, element_id)`、`ProgramSourceKey`、覆盖整段的 `source_range`、`binding`、`media_target`、`media_revision`、`presentation_offset` 与 `sample_rate`。
-- `ProgramExecutionWindowVideoSample` 由 `video_sample_at(at)` 返回，记录 `program_time`、`source_time`、`sample_time` 与 `source_frame`。音频的 source time 由窗口 `source_range` 与段 `timeline_range` 的仿射差一次性得到，消费方只做平移，不重新选择贡献。
+- `ProgramExecutionWindowVideoSample` 由 `video_samples_at(at)` 返回**该时刻全部有序层样本的 tuple**（自底向上，最后一项为顶层），每项记录 `program_time`、`source_time`、`sample_time` 与 `source_frame`；空 tuple 表示该时刻无视频层覆盖。音频的 source time 由窗口 `source_range` 与段 `timeline_range` 的仿射差一次性得到，消费方只做平移，不重新选择贡献。
 
 ### 28.3 不变量
 
 - 非空 Program 的窗口 `range` 严格位于 `[0, EOS)`；空 Program（`EOS == 0`）编译为 `range is None` 的空窗口。
-- `audio` 段按时间有序并严格 partition `range`（含 gap/零贡献 silence）；每个贡献的 `source_range.duration` 等于其段 `timeline_range.duration`。`video` 有序、互不重叠且都位于 `range` 内。
+- `audio` 段按时间有序并严格 partition `range`（含 gap/零贡献 silence）；每个贡献的 `source_range.duration` 等于其段 `timeline_range.duration`。`video` 按 `timeline_range.start` 非递减有序、都位于 `range` 内；同一 instant 允许重叠层，`video_samples_at` 按窗口元组顺序（同一 segment 内即自底向上）返回全部层。
 - 窗口裁剪一个跨边界 segment 时，`source_range` 起点按同一偏移平移，保证同一 Program time 的 source time 与 canonical semantics 逐值一致。
-- `video_sample_at` 使用与 canonical §26.4/§27.7 相同的取帧规则：`conform=none` 必须精确对齐 `frame_rate`，否则 `CoreError(FRAME_MISALIGNED)`；`nearest_frame` 按半帧取最近帧（ties 向下）并在有 `declared_duration` 时钳制最后一帧；未知 conform 为 `CoreError(UNSUPPORTED_CONFORM)`。
+- `video_samples_at` 使用与 canonical §26.4/§27.7 相同的取帧规则：`conform=none` 必须精确对齐 `frame_rate`，否则 `CoreError(FRAME_MISALIGNED)`；`nearest_frame` 按半帧取最近帧（ties 向下）并在有 `declared_duration` 时钳制最后一帧；未知 conform 为 `CoreError(UNSUPPORTED_CONFORM)`。
 - `has_future_audio(at)` 由窗口内 `at` 之后的贡献或 `has_audio_after_range` 决定，因此一个有界窗口仍能正确回答 Program 级“之后是否还有音频”，不需要消费方回退到完整 semantics。
 - 缺少 observation revision 的贡献记录 `media_revision=None`；需要 revision 的视频消费者必须结构化拒绝，不得猜测。
 - 窗口是短时有界值：其 `range.duration` 不超过消费方的有界 horizon，且不随播放时长或 tick 数增长。连续播放复用同一窗口；只有真实播放位置加 forward reserve（单帧 lookahead 与音频 high-watermark 的较大者）超出窗口末端时才编译下一窗口。Preview 消费方额外用一个有界的切点预热前向余量（`_PREVIEW_PREWARM_LEAD`）扩大 horizon，使当前时间之后确定存在的下一视频贡献在切点前进入窗口；它只扩大有界 horizon，不改变窗口左边界、不随播放增长。
@@ -1613,7 +1600,7 @@ def compile_program_execution_window(
 
 ### 28.5 当前实现与验证证据
 
-- `movix.program.__all__` 为48项；执行窗口6项由 `movix.program.execution_window` 拥有，并由 `tests/program/test_program_public_api.py` 的 owner 映射验证。
+- `movix.program.__all__` 为47项；执行窗口6项由 `movix.program.execution_window` 拥有，并由 `tests/program/test_program_public_api.py` 的 owner 映射验证。
 - `tests/program/test_program_execution_window.py` 逐值比较窗口与 canonical `ProgramEvaluationSuccess`（可选视频、0..N 独立音频、严格 binding、精确 source range、裁剪边界、空 Program、缺 revision、`has_future_audio`、conform 取帧）。
 - `tests/app/test_av_preview_coordinator.py` 覆盖窗口有界性与按播放位置重编译；`tests/app/test_preview_audio.py`、`tests/app/test_preview_program_preflight_adapter.py`、`tests/ui/test_qt_preview*.py`、`tests/ui/test_program_monitor_refresh.py` 覆盖 app 映射、lookahead/取消/refresh 与真实 Workspace semantic Driver。
 - `tests/ui/test_qt_audio_playback.py` 覆盖 native work 队列经真实 PyAV 共享 DSP 的多贡献混合、latest-wins/取消/离线错误与关闭；`tests/media/test_native_audio_executor.py` 覆盖有序 0..N 贡献与零贡献 demand、latest-wins、A→B→A serial stale、generation cancel 与 close 释放阻塞 `acquire_work`。

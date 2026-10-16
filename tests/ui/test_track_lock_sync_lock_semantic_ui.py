@@ -51,6 +51,7 @@ from movix.core import (  # noqa: E402
 from movix.core._clip import (  # noqa: E402
     AudioElement,
     Clip,
+    ClipCompositing,
     VideoElement,
 )
 from movix.core import Project  # noqa: E402
@@ -140,6 +141,7 @@ def _av_clip(
             ),
         ),
         primary_element_id=f"{clip_id}-video",
+        compositing=ClipCompositing(),
     )
 
 
@@ -186,6 +188,7 @@ def _video_only_clip(
             ),
         ),
         primary_element_id=f"{clip_id}-video",
+        compositing=ClipCompositing(),
     )
 
 

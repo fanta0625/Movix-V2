@@ -65,7 +65,7 @@ def test_full_segments_partition_gap_video_and_audio_content() -> None:
         cursor = segment.timeline_range.end
     assert cursor == result.semantics.header.eos
     assert segments[0].audio_contributions == ()
-    assert segments[3].video is None
+    assert segments[3].video_layers == ()
     assert len(segments[3].audio_contributions) == 1
 
 

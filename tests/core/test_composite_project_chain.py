@@ -29,7 +29,7 @@ from movix.core._clip import TrackKind, ElementKind
 from movix.core._placement import PlacementComponent, assemble_clip
 from movix.core import Project
 from movix.core._project_codec import (
-    PROJECT_JSON_V05_SCHEMA,
+    PROJECT_JSON_V06_SCHEMA,
     project_from_bytes,
     project_from_dict,
     project_to_bytes,
@@ -352,17 +352,39 @@ def project_state_of(encoded: bytes) -> Project:
     return project_from_bytes(encoded, source_context=_CONTEXT)
 
 
-def test_dict_round_trip_uses_only_the_v05_schema() -> None:
+def test_dict_round_trip_uses_only_the_v06_schema() -> None:
     project = _populated_project()
     document = project_to_dict(project, target_context=_CONTEXT)
 
-    assert document["schema"] == PROJECT_JSON_V05_SCHEMA
+    assert document["schema"] == PROJECT_JSON_V06_SCHEMA
     assert "av_clip_links" not in document["timeline"]
     assert "main_video_track_id" not in document["sequence"]
     assert document["sequence"]["main_media_track_id"] == "track-1"
 
     restored = project_from_dict(document, source_context=_CONTEXT)
     _assert_equivalent(project, restored)
+
+
+def test_v05_document_is_rejected() -> None:
+    from copy import deepcopy
+
+    from movix.core._project_document_fields import (
+        ProjectFormatError,
+        ProjectFormatErrorCode,
+    )
+
+    project = _populated_project()
+    document = project_to_dict(project, target_context=_CONTEXT)
+    legacy = deepcopy(document)
+    legacy["schema"] = "movix.project.v0.5"
+    for track in legacy["timeline"]["tracks"]:
+        for item in track["items"]:
+            item.pop("compositing", None)
+
+    with pytest.raises(ProjectFormatError) as error:
+        project_from_dict(legacy, source_context=_CONTEXT)
+
+    assert error.value.code is ProjectFormatErrorCode.UNSUPPORTED_SCHEMA
 
 
 def test_v04_documents_are_rejected() -> None:

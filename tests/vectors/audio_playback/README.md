@@ -8,7 +8,7 @@
 - `evidence` 区分证据强度（缺省 `contract_exact`）：
   - `contract_exact`：Contract 直接要求的精确值，跨实现必须一致。
   - `provider_reference`：特定 provider/build 的参考输出；记录环境指纹与被测 fixture 的 SHA-256。每个 case 把 provider-independent 的 `expected`（规范 window/count、payload 字节数与稳定错误码）与 provider 相关的 `reference`（PCM SHA-256、phase time base、first rebased input time）分开。环境指纹只门控 `reference`；window/count、完整连续覆盖与稳定错误码在 decoder 可用时始终断言，不因环境漂移或 fixture 变化而跳过。fixture SHA-256 不匹配是明确的 provenance 失败，不是 skip。参考不引入浮点容差，也不要求跨 provider PCM 逐位一致。
-- 可选 `project` 是完整 `movix.project.v0.5`；执行器必须重新加载纯 Project 数据，不能保存运行时播放器对象。
+- 可选 `project` 是完整 `movix.project.v0.6`；执行器必须重新加载纯 Project 数据，不能保存运行时播放器对象。
 - `cases` 中每项包含稳定 `name`、`operation`、输入和 `expected`。name 在全部文档中唯一。
 - Time 使用 `{ "value": int, "timescale": positive-int }`，比较前约分为最简有理数。
 - TimeRange 使用 `{ "start": Time, "duration": positive-Time }`，所有区间均为左闭右开。

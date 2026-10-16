@@ -12,7 +12,7 @@ exists.
 
 Production consumers:
 
-* the v0.5 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
+* the v0.6 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
   ``movix.program`` evaluation, the semantic snapshot and the Qt projection;
 * ``Clip`` is ``Track.items`` membership; the v0.4 linked-A/V types no
   longer exist.
@@ -21,7 +21,7 @@ Scope of this foundation: value objects, single ownership, ``primary``,
 precise local (``clip_range``) and source mapping, the settled element level
 alignment rules, and the P1 capacity rule (at most one video element per Clip).
 The production consumers listed above build on exactly these invariants, so a
-Clip built by the v0.5 reader, by an editing primitive or by a placement plan
+Clip built by the v0.6 reader, by an editing primitive or by a placement plan
 is validated once, here.
 """
 
@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from fractions import Fraction
 from typing import TYPE_CHECKING, TypeAlias
 
 from ._types import EntityId, JSONValue, Metadata
@@ -39,7 +40,7 @@ from ._validation import (
     validate_entity_time_range,
     validate_metadata,
 )
-from .enums import ConformPolicy, ElementKind, TrackKind
+from .enums import ClipBlendMode, ConformPolicy, ElementKind, TrackKind
 from .errors import CoreError, ErrorCode
 from .time import FrameRate, TimeRange
 
@@ -47,15 +48,24 @@ if TYPE_CHECKING:
     from .models import Asset, AudioStream, VideoStream
 
 __all__ = (
+    "CLIP_TRANSFORM_POSITION_LIMIT",
+    "CLIP_TRANSFORM_SCALE_MAX",
+    "CLIP_TRANSFORM_SCALE_MIN",
     "AudioElement",
     "Clip",
+    "ClipCompositing",
     "ClipElement",
+    "ClipTransform",
     "MediaElement",
     "SubtitleElement",
     "VideoElement",
     "absolute_element_range",
     "validate_clip_media_bindings",
 )
+
+CLIP_TRANSFORM_POSITION_LIMIT = Fraction(100_000)
+CLIP_TRANSFORM_SCALE_MIN = Fraction(1, 100)
+CLIP_TRANSFORM_SCALE_MAX = Fraction(100)
 
 
 def _require_text(value: object, *, field_name: str, message: str) -> str:
@@ -90,6 +100,141 @@ def _validate_bool(value: object, *, field_name: str, element_id: EntityId) -> b
             details={"value": repr(value)},
         )
     return value
+
+
+def _clip_transform_error(
+    field_name: str, message: str, value: object
+) -> None:
+    raise CoreError(
+        ErrorCode.INVALID_CLIP,
+        message,
+        path=f"compositing.transform.{field_name}",
+        details={
+            "reason": "invalid_clip_transform",
+            field_name: repr(value),
+        },
+    )
+
+
+def _clip_compositing_error(
+    field_name: str, message: str, value: object
+) -> None:
+    raise CoreError(
+        ErrorCode.INVALID_CLIP,
+        message,
+        path=f"compositing.{field_name}",
+        details={
+            "reason": "invalid_clip_compositing",
+            field_name: repr(value),
+        },
+    )
+
+
+def _require_transform_fraction(value: object, *, field_name: str) -> Fraction:
+    if not isinstance(value, Fraction):
+        _clip_transform_error(
+            field_name,
+            f"ClipTransform {field_name} must be an exact Fraction",
+            value,
+        )
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class ClipTransform:
+    """Clip-owned static video transform (Contract §3.1).
+
+    The anchor is the source display rectangle center. ``position`` is the
+    center offset in square display pixels of the canvas display grid, ``+y``
+    down; ``scale`` is a positive uniform factor; ``rotation_degrees_cw`` is a
+    clockwise angle in degrees normalized to ``[0, 360)``. The identity value
+    is ``(0, 0, 1, 0)`` and means original display size, centered, no scale or
+    rotation. All values are exact ``Fraction``; floats, booleans, out-of-range
+    positions and scales, and non-finite rotation are rejected here.
+    """
+
+    position_x: Fraction = Fraction(0)
+    position_y: Fraction = Fraction(0)
+    scale: Fraction = Fraction(1)
+    rotation_degrees_cw: Fraction = Fraction(0)
+
+    def __post_init__(self) -> None:
+        for field_name in ("position_x", "position_y"):
+            value = _require_transform_fraction(
+                getattr(self, field_name),
+                field_name=field_name,
+            )
+            if abs(value) > CLIP_TRANSFORM_POSITION_LIMIT:
+                _clip_transform_error(
+                    field_name,
+                    f"ClipTransform {field_name} exceeds the position limit",
+                    value,
+                )
+        scale = _require_transform_fraction(self.scale, field_name="scale")
+        if (
+            scale < CLIP_TRANSFORM_SCALE_MIN
+            or scale > CLIP_TRANSFORM_SCALE_MAX
+        ):
+            _clip_transform_error(
+                "scale",
+                "ClipTransform scale is outside the supported range",
+                scale,
+            )
+        rotation = _require_transform_fraction(
+            self.rotation_degrees_cw,
+            field_name="rotation_degrees_cw",
+        )
+        # Exact modulo keeps canonical values while folding any finite angle
+        # into [0, 360); ``0`` stays ``0``.
+        object.__setattr__(
+            self,
+            "rotation_degrees_cw",
+            rotation % 360,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ClipCompositing:
+    """Clip-owned static compositing intent (Contract §3.2).
+
+    It is not an effect-stack entry: it exists exactly once on a Clip that has
+    at least one video element. ``opacity`` is an exact ``Fraction`` in
+    ``[0, 1]`` (default 1) and ``blend_mode`` is the closed
+    :class:`ClipBlendMode` token (first release: only ``normal``).
+    """
+
+    transform: ClipTransform = field(default_factory=ClipTransform)
+    opacity: Fraction = Fraction(1)
+    blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transform, ClipTransform):
+            _clip_compositing_error(
+                "transform",
+                "ClipCompositing transform must be a ClipTransform",
+                self.transform,
+            )
+        if not isinstance(self.opacity, Fraction):
+            _clip_compositing_error(
+                "opacity",
+                "ClipCompositing opacity must be an exact Fraction",
+                self.opacity,
+            )
+        if self.opacity < 0 or self.opacity > 1:
+            _clip_compositing_error(
+                "opacity",
+                "ClipCompositing opacity must be within [0, 1]",
+                self.opacity,
+            )
+        if (
+            not isinstance(self.blend_mode, ClipBlendMode)
+            or self.blend_mode is not ClipBlendMode.NORMAL
+        ):
+            _clip_compositing_error(
+                "blend_mode",
+                "ClipCompositing blend_mode must be the normal token",
+                self.blend_mode,
+            )
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -303,6 +448,7 @@ class Clip:
     elements: tuple[ClipElement, ...]
     primary_element_id: EntityId
     _metadata: dict[str, JSONValue] = field(repr=False)
+    compositing: ClipCompositing | None = None
 
     def __init__(
         self,
@@ -313,6 +459,7 @@ class Clip:
         *,
         primary_element_id: EntityId,
         metadata: Metadata | None = None,
+        compositing: ClipCompositing | None = None,
     ) -> None:
         clip_id = validate_entity_id(id)
         resolved_name = _require_text(
@@ -405,12 +552,40 @@ class Clip:
                 details={"primary_element_id": primary_id},
             )
 
+        # Bidirectional existence rule (Contract §3.2): a Clip with at least
+        # one video element must own exactly one ClipCompositing; a Clip with
+        # no video element must not carry one.
+        if first_video_element_id is not None:
+            if not isinstance(compositing, ClipCompositing):
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Clip with a video element requires a ClipCompositing",
+                    entity_id=clip_id,
+                    path=f"clips.{clip_id}.compositing",
+                    details={
+                        "reason": "invalid_clip_compositing",
+                        "compositing": repr(compositing),
+                    },
+                )
+        elif compositing is not None:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip without a video element must not carry compositing",
+                entity_id=clip_id,
+                path=f"clips.{clip_id}.compositing",
+                details={
+                    "reason": "invalid_clip_compositing",
+                    "compositing": repr(compositing),
+                },
+            )
+
         object.__setattr__(self, "id", clip_id)
         object.__setattr__(self, "name", resolved_name)
         object.__setattr__(self, "timeline_range", timeline)
         object.__setattr__(self, "elements", element_values)
         object.__setattr__(self, "primary_element_id", primary_id)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
+        object.__setattr__(self, "compositing", compositing)
 
     @property
     def metadata(self) -> Metadata:

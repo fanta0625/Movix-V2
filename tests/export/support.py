@@ -20,7 +20,7 @@ from movix.core import (
     VideoFrameRateMode,
     VideoStream,
 )
-from movix.core._clip import AudioElement, Clip, VideoElement
+from movix.core._clip import AudioElement, Clip, ClipCompositing, VideoElement
 from movix.core import Project
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
@@ -167,6 +167,7 @@ def make_export_scenario(
             TimeRange(Time.zero(), duration),
             tuple(elements),
             primary_element_id="video-left-element",
+            compositing=ClipCompositing(),
         ),
     )
     return ExportScenario(
@@ -192,7 +193,7 @@ def insert_linked_av_composite(
 ):
     """Insert one composite Clip carrying a Video and an Audio Element."""
 
-    from movix.core._clip import AudioElement, Clip, VideoElement
+    from movix.core._clip import AudioElement, Clip, ClipCompositing, VideoElement
 
     local_range = TimeRange(Time.zero(), source_range.duration)
     video = VideoElement(
@@ -219,5 +220,6 @@ def insert_linked_av_composite(
             TimeRange(at, source_range.duration),
             (video, audio),
             primary_element_id=video.id,
+            compositing=ClipCompositing(),
         ),
     )

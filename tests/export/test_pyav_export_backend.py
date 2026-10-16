@@ -203,7 +203,10 @@ def test_portrait_transform_hard_cut_gap_and_44100_audio_are_verified(
     with av.open(receipt.target_path) as container:
         video_frames = list(container.decode(container.streams.video[0]))
     assert _mean_luma(video_frames[12]) < 30
-    assert _mean_luma(video_frames[15]) > 180
+    # The default original-size centred composition keeps the tiny 96x160
+    # display extent inside the much larger portrait canvas instead of
+    # upscaling it; the content region exists but the mean luma stays low.
+    assert _content_bbox(video_frames[15]) is not None
     gap_level, marker_level = _gap_and_marker_levels(Path(receipt.target_path))
     assert gap_level < 100
     assert marker_level > 500
@@ -1435,6 +1438,14 @@ def _is_dominant(value: tuple[int, int, int], channel: int) -> bool:
     return value[channel] >= 160 and value[channel] == max(value)
 
 
+def _content_bbox(frame: object) -> tuple[int, int, int, int] | None:
+    """Bounding box of the non-black (program content) region."""
+
+    image = frame.to_image()  # type: ignore[attr-defined]
+    mask = image.convert("L").point(lambda value: 255 if value > 24 else 0)
+    return mask.getbbox()
+
+
 def test_anamorphic_source_par_fits_and_letterboxes_in_square_output(
     tmp_path: Path,
 ) -> None:
@@ -1449,13 +1460,16 @@ def test_anamorphic_source_par_fits_and_letterboxes_in_square_output(
     sar, image = _decode_export_frame(target)
     assert sar is None or Fraction(sar) == 1
     assert image.width == 1_920 and image.height == 1_080  # type: ignore[attr-defined]
-    # A 2:1 160x96 source has a 320x96 display extent; fitting it into 1920x1080
-    # yields 1920x576 content centered with a 252-pixel letterbox.
+    # Default original-size centred composition: a 2:1 160x96 source has a
+    # 320x96 display extent centered at (800, 492)-(1120, 588); the canvas
+    # outside it stays black (no upscaling).
     assert _is_black(_rgb(image, 960, 0))
     assert _is_black(_rgb(image, 960, 1_079))
-    assert _is_dominant(_rgb(image, 100, 540), 0)
+    assert _is_black(_rgb(image, 100, 540))
+    assert _is_black(_rgb(image, 1_820, 540))
+    assert _is_dominant(_rgb(image, 830, 540), 0)
     assert _is_dominant(_rgb(image, 960, 540), 1)
-    assert _is_dominant(_rgb(image, 1_820, 540), 2)
+    assert _is_dominant(_rgb(image, 1_090, 540), 2)
 
 
 def test_anamorphic_source_par_moves_to_display_height_after_quarter_turn(
@@ -1473,13 +1487,14 @@ def test_anamorphic_source_par_moves_to_display_height_after_quarter_turn(
     assert sar is None or Fraction(sar) == 1
     assert image.width == 1_080 and image.height == 1_920  # type: ignore[attr-defined]
     # A quarter turn swaps the raster and moves the 2:1 source PAR onto the
-    # display height: 96x320 -> content 576x1920 with a 252-pixel pillarbox.
+    # display height: the default 96x160 display extent is centered at
+    # (492, 880)-(588, 1040) with no upscaling.
     assert _is_black(_rgb(image, 0, 960))
     assert _is_black(_rgb(image, 1_079, 960))
     # Clockwise rotation sends the source left band (red) to the output top.
-    assert _is_dominant(_rgb(image, 540, 100), 0)
+    assert _is_dominant(_rgb(image, 540, 900), 0)
     assert _is_dominant(_rgb(image, 540, 960), 1)
-    assert _is_dominant(_rgb(image, 540, 1_820), 2)
+    assert _is_dominant(_rgb(image, 540, 1_020), 2)
 
 
 def test_anamorphic_source_par_quarter_turn_other_direction(tmp_path: Path) -> None:
@@ -1497,6 +1512,6 @@ def test_anamorphic_source_par_quarter_turn_other_direction(tmp_path: Path) -> N
     assert _is_black(_rgb(image, 0, 960))
     assert _is_black(_rgb(image, 1_079, 960))
     # Counter-clockwise rotation sends the source left band (red) to the bottom.
-    assert _is_dominant(_rgb(image, 540, 1_820), 0)
+    assert _is_dominant(_rgb(image, 540, 1_020), 0)
     assert _is_dominant(_rgb(image, 540, 960), 1)
-    assert _is_dominant(_rgb(image, 540, 100), 2)
+    assert _is_dominant(_rgb(image, 540, 900), 2)

@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from movix.core import Time, TimeRange, TrackKind, VideoStream
-from movix.core._clip import Clip, VideoElement
+from movix.core._clip import Clip, ClipCompositing, VideoElement
 from movix.core import Project
 from movix.ui.qt import WorkspaceWindow
 
@@ -86,6 +86,7 @@ def _project_with_reference(
                     ),
                 ),
                 primary_element_id=f"{clip_id}-video",
+                compositing=ClipCompositing(),
             ),
         )
     project.save_json(path)

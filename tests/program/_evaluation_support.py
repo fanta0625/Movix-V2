@@ -11,6 +11,7 @@ from fractions import Fraction
 
 from movix.core import (
     AudioStream,
+    ClipCompositing,
     ConformPolicy,
     ContainerStreamBinding,
     FrameRate,
@@ -161,6 +162,7 @@ def _insert(
     clip_id: str,
     at: Time,
     components: tuple[PlacementComponent, ...],
+    compositing: ClipCompositing | None = None,
 ) -> None:
     clip = assemble_clip(
         clip_id=clip_id,
@@ -169,6 +171,8 @@ def _insert(
         components=components,
         primary_element_id=components[0].element_id,
     )
+    if compositing is not None:
+        object.__setattr__(clip, "compositing", compositing)
     project.edit_timeline(project.timeline.id).insert_clip(track_id, clip)
 
 
@@ -184,6 +188,7 @@ def insert_video(
     source_start: Time = Time.zero(),
     conform: ConformPolicy = ConformPolicy.NONE,
     element_id: str | None = None,
+    compositing: ClipCompositing | None = None,
 ) -> None:
     component = _media_component(
         project,
@@ -195,7 +200,14 @@ def insert_video(
         duration=duration,
         conform=conform,
     )
-    _insert(project, track_id=track_id, clip_id=clip_id, at=at, components=(component,))
+    _insert(
+        project,
+        track_id=track_id,
+        clip_id=clip_id,
+        at=at,
+        components=(component,),
+        compositing=compositing,
+    )
 
 
 def insert_audio(

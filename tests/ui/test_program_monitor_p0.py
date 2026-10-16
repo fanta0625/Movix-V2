@@ -155,7 +155,7 @@ def test_program_preview_uses_media_observation_revision_not_project_revision(
     request = coordinator.state.video_request
     assert request is not None
     assert session_owner.observe().state.project_revision == 0
-    assert request.source_revision >= 1
+    assert request.top_layer.source_revision >= 1
 
     window.close()
     driver.process_events()

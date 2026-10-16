@@ -23,10 +23,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from uuid import uuid4
 
 from movix.core import (
     Asset,
+    Clip,
+    ClipBlendMode,
+    ClipCompositing,
+    ClipTransform,
     CoreError,
     EntityId,
     ErrorCode,
@@ -76,6 +81,8 @@ __all__ = (
     "RemoveTrackEdit",
     "ReorderTrackEdit",
     "ReplaceProgramSettingsEdit",
+    "SetClipOpacityEdit",
+    "SetClipTransformEdit",
     "SetElementMuteEdit",
     "SetMainMediaTrackEdit",
     "SetTrackLockEdit",
@@ -616,6 +623,56 @@ class SetElementMuteEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SetClipTransformEdit:
+    """Replace one video Clip's whole persistent :class:`ClipTransform`.
+
+    The target Clip is explicit: the request's ``expected.sequence_id`` plus
+    this ``clip_id``; a UI selection is never used in its place. Only a Clip
+    carrying a video element is a legal target. The Core value object already
+    rejects non-exact or out-of-range fields, so an illegal draft never reaches
+    the engine (Contract §5).
+    """
+
+    clip_id: EntityId
+    transform: ClipTransform
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("transform must be a ClipTransform")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipOpacityEdit:
+    """Replace one video Clip's opacity and Normal blend mode (Contract §5).
+
+    Blend mode is part of the same Clip-compositing family; the first release
+    only has the closed ``normal`` token. The exact opacity must stay in
+    ``[0, 1]``; illegal drafts raise here, so the engine is never handed a
+    value it must reject with side effects.
+    """
+
+    clip_id: EntityId
+    opacity: Fraction
+    blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        if isinstance(self.opacity, bool) or not isinstance(self.opacity, Fraction):
+            raise TypeError("opacity must be an exact Fraction")
+        if self.opacity < 0 or self.opacity > 1:
+            raise ValueError("opacity must be within [0, 1]")
+        if not isinstance(self.blend_mode, ClipBlendMode):
+            raise TypeError("blend_mode must be a ClipBlendMode")
+        if self.blend_mode is not ClipBlendMode.NORMAL:
+            raise ValueError("blend_mode must be the normal token")
+
+
+@dataclass(frozen=True, slots=True)
 class ReplaceProgramSettingsEdit:
     program_settings: ProgramSettings
 
@@ -760,6 +817,8 @@ GraphEditOperation = (
     | SetTrackMuteEdit
     | SetTrackSoloEdit
     | SetElementMuteEdit
+    | SetClipTransformEdit
+    | SetClipOpacityEdit
     | SetMainMediaTrackEdit
     | AddTrackEdit
     | RemoveTrackEdit
@@ -795,6 +854,8 @@ _DEFAULT_NAMES = {
     SetTrackMuteEdit: "Set Track Mute",
     SetTrackSoloEdit: "Set Track Solo",
     SetElementMuteEdit: "Set Element Mute",
+    SetClipTransformEdit: "Set Clip Transform",
+    SetClipOpacityEdit: "Set Clip Opacity",
     SetMainMediaTrackEdit: "Set Main Media Track",
     AddTrackEdit: "Add Track",
     RemoveTrackEdit: "Remove Track",
@@ -891,6 +952,53 @@ def _remove_emptied_move_sources(
             continue
         if not track.items:
             editor.remove_track(track_id)
+
+
+def _apply_clip_compositing(
+    editor: object,
+    operation: SetClipTransformEdit | SetClipOpacityEdit,
+) -> None:
+    """Rewrite one video Clip's persistent compositing in place.
+
+    The existing ``_locked_owner`` guard resolves the owning Track and rejects
+    a locked Track with no candidate, so a locked target has zero side effects.
+    A Clip without a video element has no ``ClipCompositing`` and is not a
+    legal target (Contract §5).
+    """
+
+    track, clip = editor._locked_owner(  # type: ignore[attr-defined]
+        operation.clip_id
+    )
+    if clip.compositing is None:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Clip Transform/Opacity requires a Clip with a video Element",
+            entity_id=clip.id,
+            path=f"clips.{clip.id}.compositing",
+            details={"reason": "clip_has_no_video_element"},
+        )
+    if isinstance(operation, SetClipTransformEdit):
+        updated_compositing = ClipCompositing(
+            transform=operation.transform,
+            opacity=clip.compositing.opacity,
+            blend_mode=clip.compositing.blend_mode,
+        )
+    else:
+        updated_compositing = ClipCompositing(
+            transform=clip.compositing.transform,
+            opacity=operation.opacity,
+            blend_mode=operation.blend_mode,
+        )
+    updated = Clip(
+        clip.id,
+        clip.name,
+        clip.timeline_range,
+        clip.elements,
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=updated_compositing,
+    )
+    editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
 
 def _apply_operation(
@@ -1195,6 +1303,12 @@ def _apply_operation(
                         moves.append((clip.id, track.id, at))
                     at += clip.timeline_range.duration
                 editor.move_clips(moves)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, (SetClipTransformEdit, SetClipOpacityEdit)):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_clip_compositing(editor, operation)
         candidate.validate()
         return candidate
     if isinstance(operation, ReplaceProgramSettingsEdit):

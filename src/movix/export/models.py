@@ -6,6 +6,8 @@ from fractions import Fraction
 from typing import TypeAlias
 
 from movix.core import (
+    ClipBlendMode,
+    ClipTransform,
     ConformPolicy,
     ContainerStreamBinding,
     EntityId,
@@ -29,10 +31,6 @@ EXPORT_AUDIO_SAMPLE_RATE = 48_000
 class ExportPresetId(str, Enum):
     LANDSCAPE_1080P_V0_1 = "movix.mp4.h264_aac.landscape_1080p.v0_1"
     PORTRAIT_1080P_V0_1 = "movix.mp4.h264_aac.portrait_1080p.v0_1"
-
-
-class ExportFitMode(str, Enum):
-    FIT = "fit"
 
 
 class ExportDynamicRange(str, Enum):
@@ -100,7 +98,6 @@ class ExportVideoSpec:
     height: int
     frame_rate: FrameRate
     pixel_format: str = "yuv420p"
-    fit_mode: ExportFitMode = ExportFitMode.FIT
     output_color_contract: OutputColorContract = OutputColorContract()
 
     def __post_init__(self) -> None:
@@ -116,8 +113,6 @@ class ExportVideoSpec:
             raise TypeError("ExportVideoSpec frame_rate must be a FrameRate")
         if not isinstance(self.pixel_format, str) or not self.pixel_format:
             raise ValueError("ExportVideoSpec pixel_format must be non-empty")
-        if not isinstance(self.fit_mode, ExportFitMode):
-            raise TypeError("ExportVideoSpec fit_mode must be an ExportFitMode")
         if not isinstance(self.output_color_contract, OutputColorContract):
             raise TypeError(
                 "ExportVideoSpec output_color_contract must be an "
@@ -176,6 +171,19 @@ class VideoRenderSource:
     frame_rate_mode: VideoFrameRateMode
     stream_duration: Time | None
     display_transform: VideoDisplayTransform
+    transform: ClipTransform = ClipTransform()
+    opacity: Fraction = Fraction(1)
+    blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transform, ClipTransform):
+            raise TypeError("VideoRenderSource transform must be a ClipTransform")
+        if not isinstance(self.opacity, Fraction) or not 0 <= self.opacity <= 1:
+            raise ValueError("VideoRenderSource opacity must be a Fraction in [0, 1]")
+        if not isinstance(self.blend_mode, ClipBlendMode):
+            raise TypeError("VideoRenderSource blend_mode must be a ClipBlendMode")
+        if self.blend_mode is not ClipBlendMode.NORMAL:
+            raise ValueError("VideoRenderSource blend_mode must be normal")
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,13 +236,22 @@ class AudioOutputWindow:
 @dataclass(frozen=True, slots=True)
 class RenderSegment:
     timeline_range: TimeRange
-    video: VideoRenderSource | None
+    video_layers: tuple[VideoRenderSource, ...]
     audio_contributions: tuple[AudioRenderSource, ...]
     audio_output_window: AudioOutputWindow
 
     def __post_init__(self) -> None:
         if self.audio_output_window.timeline_range != self.timeline_range:
             raise ValueError("RenderSegment audio window must match timeline_range")
+        if not isinstance(self.video_layers, tuple):
+            raise TypeError("RenderSegment video_layers must be a tuple")
+        if any(
+            not isinstance(value, VideoRenderSource)
+            for value in self.video_layers
+        ):
+            raise ValueError(
+                "RenderSegment video_layers must contain VideoRenderSource values"
+            )
         if not isinstance(self.audio_contributions, tuple):
             raise TypeError("RenderSegment audio_contributions must be a tuple")
         if any(
@@ -244,6 +261,10 @@ class RenderSegment:
             raise ValueError(
                 "RenderSegment audio_contributions must contain AudioRenderSource values"
             )
+
+    @property
+    def has_video(self) -> bool:
+        return bool(self.video_layers)
 
     def source_time_for_output_frame(
         self,
@@ -303,14 +324,48 @@ class RenderSegment:
 
 
 @dataclass(frozen=True, slots=True)
+class ExportLayerFrameTarget:
+    """One ordered layer's exact decode target within an output frame."""
+
+    source: VideoRenderSource
+    source_time: Time
+    sample_time: Time
+    source_frame: int | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source, VideoRenderSource):
+            raise TypeError("ExportLayerFrameTarget source must be a VideoRenderSource")
+        if not isinstance(self.source_time, Time) or not isinstance(self.sample_time, Time):
+            raise TypeError("ExportLayerFrameTarget times must be Time")
+        if self.source_frame is not None and (
+            isinstance(self.source_frame, bool) or not isinstance(self.source_frame, int)
+        ):
+            raise TypeError("ExportLayerFrameTarget source_frame must be an int or None")
+
+
+@dataclass(frozen=True, slots=True)
 class ExportVideoFrameTarget:
     frame_index: int
     timeline_time: Time
     segment_index: int
     kind: ExportVideoFrameKind
-    source_time: Time | None = None
-    sample_time: Time | None = None
-    source_frame: int | None = None
+    layer_targets: tuple[ExportLayerFrameTarget, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.layer_targets, tuple):
+            raise TypeError("ExportVideoFrameTarget layer_targets must be a tuple")
+        if any(
+            not isinstance(value, ExportLayerFrameTarget)
+            for value in self.layer_targets
+        ):
+            raise ValueError(
+                "ExportVideoFrameTarget layer_targets must contain "
+                "ExportLayerFrameTarget values"
+            )
+        if self.kind is ExportVideoFrameKind.BLACK and self.layer_targets:
+            raise ValueError("A black ExportVideoFrameTarget cannot have layers")
+        if self.kind is ExportVideoFrameKind.CONTENT and not self.layer_targets:
+            raise ValueError("A content ExportVideoFrameTarget requires layers")
 
 
 @dataclass(frozen=True, slots=True)
@@ -508,7 +563,7 @@ __all__ = [
     "ExportColorRange",
     "ExportColorTransfer",
     "ExportDynamicRange",
-    "ExportFitMode",
+    "ExportLayerFrameTarget",
     "ExportPlan",
     "ExportPreset",
     "ExportPresetId",

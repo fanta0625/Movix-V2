@@ -251,6 +251,12 @@ def test_source_monitor_multitab_lifecycle_isolation(
     driver.process_events()
 
     source0 = driver.source_monitor()
+    source0.wait_for(
+        lambda: not source0.projection.is_empty
+        and source0.projection.media_status != 'empty',
+        description="Source media observation to settle",
+        timeout_ms=10_000,
+    )
     source0.click_play()
     source0.wait_for_playing(True)
 

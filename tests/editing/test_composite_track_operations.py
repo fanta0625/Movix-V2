@@ -280,6 +280,7 @@ def test_set_main_track_compacts_all_clips_in_one_reversible_edit() -> None:
         ),
         elements=elements,
         primary_element_id=f"second-{first.primary_element_id}",
+        compositing=first.compositing,
     ))
     editor.set_main_media_track(None)
     before = create_project_semantic_snapshot(state.project)

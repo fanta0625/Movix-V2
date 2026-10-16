@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "audio_only_program",
   "project": {
-    "schema": "movix.project.v0.5",
+    "schema": "movix.project.v0.6",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -221,11 +221,8 @@
                   "denominator": 1
                 }
               },
-              "fit_mode": "fit",
               "alignment": "center",
-              "background": "black",
-              "crop": false,
-              "stretch": false
+              "background": "black"
             }
           },
           "is_empty": false,
@@ -242,11 +239,12 @@
                 }
               },
               "content_kind": "audio_only",
-              "video": null,
+              "video_layers": [],
               "audio_contributions": [
                 {
                   "track_id": "a1",
                   "clip_id": "audio-B",
+                  "element_id": "audio-B-element",
                   "source": {
                     "asset_id": "audio-asset",
                     "stream_id": "audio",
@@ -271,8 +269,7 @@
                       "value": 1,
                       "timescale": 1
                     }
-                  },
-                  "element_id": "audio-B-element"
+                  }
                 }
               ]
             },
@@ -288,7 +285,7 @@
                 }
               },
               "content_kind": "gap",
-              "video": null,
+              "video_layers": [],
               "audio_contributions": []
             },
             {
@@ -303,11 +300,12 @@
                 }
               },
               "content_kind": "audio_only",
-              "video": null,
+              "video_layers": [],
               "audio_contributions": [
                 {
                   "track_id": "a1",
                   "clip_id": "audio-A",
+                  "element_id": "audio-A-element",
                   "source": {
                     "asset_id": "audio-asset",
                     "stream_id": "audio",
@@ -332,8 +330,7 @@
                       "value": 1,
                       "timescale": 1
                     }
-                  },
-                  "element_id": "audio-A-element"
+                  }
                 }
               ]
             }
@@ -377,13 +374,15 @@
             "kind": "black_canvas_background",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "video_hard_cut",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "audio_decode_exact_stream",
@@ -393,13 +392,15 @@
               "kind": "audio"
             },
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "canonical_silence",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           }
         ],
         "issues": [],
@@ -456,11 +457,8 @@
                   "denominator": 1
                 }
               },
-              "fit_mode": "fit",
               "alignment": "center",
-              "background": "black",
-              "crop": false,
-              "stretch": false
+              "background": "black"
             }
           },
           "at": {
@@ -469,11 +467,12 @@
           },
           "state": "content",
           "content_kind": "audio_only",
-          "video": null,
+          "video_layers": [],
           "audio_contributions": [
             {
               "track_id": "a1",
               "clip_id": "audio-B",
+              "element_id": "audio-B-element",
               "source": {
                 "asset_id": "audio-asset",
                 "stream_id": "audio",
@@ -486,8 +485,7 @@
               "source_time": {
                 "value": 0,
                 "timescale": 1
-              },
-              "element_id": "audio-B-element"
+              }
             }
           ]
         },
@@ -529,7 +527,8 @@
             "kind": "black_canvas_background",
             "source": null,
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           },
           {
             "kind": "audio_decode_exact_stream",
@@ -539,7 +538,8 @@
               "kind": "audio"
             },
             "conform": null,
-            "display_transform": null
+            "display_transform": null,
+            "transform": null
           }
         ],
         "issues": [],

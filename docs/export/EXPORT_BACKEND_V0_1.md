@@ -5,11 +5,11 @@
 - 契约版本：`movix.export_backend.v0.1`
 - 历史实现阶段：Movix v2 v0.11.2；source color profile V2于v0.11.3人工验收bugfix补充
 - 历史状态：backend与V2 bugfix已于2026-07-16通过自动、真实PyAV编码与Windows交互桌面最终验收；v0.11.3及v0.11全阶段最终完成
-- 当前状态：backend、Program Canvas与Workspace产品composition已经存在；当前产品writer/schema为Project v0.4。v0.4-only Media Admission reset已经**Accepted**，001C3已完成Export的唯一owner batch-only admission接线，001D2完整自动门及001D4正式`movix`入口人工复验均已通过；它不改变backend/profile/provider/receipt契约，完整artifact与正式发布门仍属于后续产品发布范围。
+- 当前状态：backend、Program Canvas与Workspace产品composition已经存在；当前产品writer/schema为`movix.project.v0.6`。v0.4-only Media Admission reset已经**Accepted**，001C3已完成Export的唯一owner batch-only admission接线，001D2完整自动门及001D4正式`movix`入口人工复验均已通过；它不改变backend/profile/provider/receipt契约，完整artifact与正式发布门仍属于后续产品发布范围。
 - Python 公共入口：`movix.export`
 - 架构决策：[Accepted ADR-0002](../adr/0002-desktop-export-codec-provider-and-distribution.md)
 
-本契约固定第一代离线MP4 reference backend的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数和`OutputColorContract`没有改变。该段是历史时点说明：当时实施没有修改旧Project JSON；当前产品Project writer/schema已经是[`movix.project.v0.4`](../formats/PROJECT_JSON_V0_4.md)，且当前`ExportPlan`的精确raster来自`ProgramSettings.canvas`。job行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。
+本契约固定第一代离线MP4 reference backend的纯策略、输入时间、颜色、capability、source revision、编码/mux、验证与原子发布行为。v0.11.2是同步、协作取消的bounded pipeline；Movix自有decoded frame/audio block/descriptor/验证状态不随输出时长线性累计，但不把该证据扩大为第三方FFmpeg muxer内部或整个进程RSS的严格常量上限。v0.11.3接入公开job/Qt并在人工验收bugfix中增加profile V2；两个provider revision、编码参数和`OutputColorContract`没有改变。该段是历史时点说明：当时实施没有修改旧Project JSON；当前产品Project writer/schema已经是 [`movix.project.v0.6`](../formats/PROJECT_JSON_V0_6.md)，且当前`ExportPlan`的精确raster来自`ProgramSettings.canvas`。job行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。
 
 > 2026-07-17阶段重划：本文backend公开行为与证据保持不变。受控build、wheel/DLL、installer、SBOM、notices、对应源码、平台矩阵和法律/发布审批已从v0.12延后到用户决定正式发布时的独立阶段；ADR-0002的门槛继续有效。本次同步不批准当前wheel、libx264或h264_mf正式分发，不改变profile/provider revision、receipt、颜色、时间或原子输出契约。
 
@@ -270,7 +270,7 @@ v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无�
 - AAC tail门槛已验证当前FFmpeg组合；跨允许版本仍需CI/发布矩阵。
 - 常量状态回归只约束Movix持有的decoded frame/audio descriptor/验证对象；尚无覆盖任意长真实MP4与不同FFmpeg构建的进程RSS上限证据。
 - 无完整source内容哈希；无directory-fsync portability保证；无subprocess强取消。
-- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。Preview已按同一Program Canvas执行单视频fit/center/black视觉构图（见[`AV_PREVIEW_COORDINATION_V0_1.md` §27](../app/AV_PREVIEW_COORDINATION_V0_1.md#27-accepted独立贡献驱动的-program-preview-执行边界)）；anamorphic source PAR（`1/16`–`16`）已在Preview与Export同时验证：两者按Program §11把source PAR作用于正确display轴、等比适配、居中并输出square SAR。仍不在当前范围内的是非1:1 Program Canvas PAR（Export plan层拒绝）与完整多视频/Transition/Effect parity。
+- v0.11.3公开coordinator/worker/progress/Qt入口与Windows人工验收是历史证据；当前Workspace job/lifecycle行为见[`EXPORT_COORDINATION_V0_1.md`](EXPORT_COORDINATION_V0_1.md)。Program Canvas多层视频现已由`RenderSegment`的有序`video_layers`与`movix.media`唯一共享compositor（`compose_program_canvas_layers`）合成：Export backend在PyAV decode后调用该共享入口得到Canvas RGB24，再转yuv420p/BT.709 limited编码，不再用filtergraph做合成；[Effects Contract §6–§8](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)拥有精确像素阶段。非1:1 Program Canvas PAR仍在plan层拒绝；Preview与Export共消费同一compositor，跨端只在“相同归一化RGB24输入→相同Canvas RGB24”阶段承诺一致（颜色归一化本批不统一）。
 - backend只执行冻结`ExportPlan`的可选video与有序audio contributions，并在音频侧调用共享`movix.media` mixer；完整Program Semantic Evaluation/mix/effects/titles/captions/color与完整Product preflight/媒体恢复面仍未完成，不能由真实MP4成功推断完整Export / Delivery Product完成。
 - overwrite授权stale保护已实现“安全拒绝”子集：`movix.core.LocalFileObservation`在确认时冻结并沿唯一命令路径进入immutable request，runtime不再在preflight后重新observe；无法观察target时抛出结构化`ExportTargetObservationError`并返回`export_target_unobservable`；已有目标在任何平台返回`export_atomic_publish_unsupported`且不修改目标，stale返回`export_target_stale`并保留外部对象，新目标走可证明no-clobber；cleanup失败（含意外异常路径）进入typed report并由正式`ExportPanel`从typed字段渲染。尚未实现可证明conditional overwrite/CAS，因此overwrite产品工作流仍受`export_atomic_publish_unsupported`限制；`EDL-REQ-028`/`056`/`130`不得声明为完整覆盖可用。
 - 当前libx264仍只用于development/reference；h264_mf仍只是当前单机非分发candidate。按ADR-0002，受控build、wheel/DLL/installer、SBOM、notices、对应源码、Windows矩阵和正式法律/发布审批是正式分发硬门禁；两者均未获正式发布批准。

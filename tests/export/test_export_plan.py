@@ -5,11 +5,6 @@ from fractions import Fraction
 
 import pytest
 
-from movix.app import (
-    ResolvedPreviewAudioContent,
-    ResolvedPreviewAudioSilence,
-    resolve_preview_audio_at,
-)
 from movix.core import (
     AudioStream,
     ConformPolicy,
@@ -29,7 +24,6 @@ from movix.core import Project
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
-from movix.program._element_evaluation import select_visible_video
 from movix.export import (
     EXPORT_AUDIO_SAMPLE_RATE,
     EXPORT_PLAN_VERSION,
@@ -39,7 +33,6 @@ from movix.export import (
     ExportColorRange,
     ExportColorTransfer,
     ExportDynamicRange,
-    ExportFitMode,
     ExportPlanError,
     ExportPlanErrorCode,
     ExportPresetId,
@@ -79,7 +72,6 @@ def test_explicit_versioned_presets_share_fixed_product_envelope(
     assert (preset.video.width, preset.video.height) == size
     assert preset.video.frame_rate == FrameRate(30_000, 1_001)
     assert preset.video.pixel_format == "yuv420p"
-    assert preset.video.fit_mode is ExportFitMode.FIT
     color = preset.video.output_color_contract
     assert color.dynamic_range is ExportDynamicRange.SDR
     assert color.primaries is ExportColorPrimaries.BT709
@@ -181,15 +173,15 @@ def test_hard_cut_is_half_open_and_not_merged_across_clip_identity() -> None:
         TimeRange(Time.zero(), Time.seconds(1)),
         TimeRange(Time.seconds(1), Time.seconds(1)),
     ]
-    assert plan.segments[0].video is not None
-    assert plan.segments[0].video.clip_id == split_left.id
-    assert plan.segments[1].video is not None
-    assert plan.segments[1].video.clip_id == split_right.id
+    assert len(plan.segments[0].video_layers) == 1
+    assert plan.segments[0].video_layers[0].clip_id == split_left.id
+    assert len(plan.segments[1].video_layers) == 1
+    assert plan.segments[1].video_layers[0].clip_id == split_right.id
     assert resolve_export_video_frame(plan, 24).segment_index == 0
     assert resolve_export_video_frame(plan, 25).segment_index == 1
 
 
-def test_irrelevant_lower_layer_boundaries_merge_to_maximal_visible_segment() -> None:
+def test_overlapping_layer_boundaries_partition_the_ordered_stack() -> None:
     scenario = make_export_scenario(source_rate=None, duration=Time.seconds(2))
     editor = scenario.project.edit_timeline(scenario.timeline_id)
     lower = editor.add_track(
@@ -215,9 +207,17 @@ def test_irrelevant_lower_layer_boundaries_merge_to_maximal_visible_segment() ->
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
 
-    assert len(plan.segments) == 1
-    assert plan.segments[0].video is not None
-    assert plan.segments[0].video.clip_id == "video-left"
+    # The lower layer's start/end are real ordered-layer boundaries, so the
+    # segment partition includes them and each segment exposes its stack in
+    # bottom-to-top order.
+    assert [
+        [layer.clip_id for layer in segment.video_layers]
+        for segment in plan.segments
+    ] == [
+        ["video-left"],
+        ["lower-video", "video-left"],
+        ["video-left"],
+    ]
 
 
 def test_video_overlay_does_not_change_independent_audio_policy() -> None:
@@ -242,18 +242,14 @@ def test_video_overlay_does_not_change_independent_audio_policy() -> None:
     )
 
     assert len(plan.segments) == 3
-    program = make_export_program(scenario.project, scenario.timeline_id)
-    for segment in plan.segments:
-        preview = resolve_preview_audio_at(
-            program,
-            segment.timeline_range.start,
-        )
-        if segment.audio_contributions:
-            assert isinstance(preview, ResolvedPreviewAudioContent)
-            assert preview.clip_id == segment.audio_contributions[0].clip_id
-        else:
-            assert isinstance(preview, ResolvedPreviewAudioSilence)
-            assert preview.reason.value == "canonical_silence"
+    # The unlinked top video overlay changes no audio contribution: every
+    # audio-bearing segment still belongs to the linked clip only.
+    audio_clip_ids = {
+        contribution.clip_id
+        for segment in plan.segments
+        for contribution in segment.audio_contributions
+    }
+    assert audio_clip_ids == {"video-left"}
 
 
 def test_gap_emits_black_and_silence_while_later_audio_creates_stream() -> None:
@@ -269,7 +265,7 @@ def test_gap_emits_black_and_silence_while_later_audio_creates_stream() -> None:
 
     assert plan.has_audio_stream
     assert len(plan.segments) == 2
-    assert plan.segments[0].video is None
+    assert plan.segments[0].video_layers == ()
     assert plan.segments[0].audio_contributions == ()
     assert resolve_export_video_frame(plan, 0).kind is ExportVideoFrameKind.BLACK
     assert len(plan.segments[1].audio_contributions) == 1
@@ -335,11 +331,15 @@ def test_vfr_target_preserves_exact_source_time_and_display_transform() -> None:
     )
 
     target = resolve_export_video_frame(plan, 1)
-    assert target.source_time == target.sample_time == Time(37, 50)
-    assert target.source_frame is None
-    assert plan.segments[0].video is not None
-    assert plan.segments[0].video.frame_rate_mode is VideoFrameRateMode.VARIABLE
-    assert plan.segments[0].video.display_transform == transform
+    layer = target.layer_targets[0]
+    assert layer.source_time == layer.sample_time == Time(37, 50)
+    assert layer.source_frame is None
+    assert plan.segments[0].video_layers
+    assert (
+        plan.segments[0].video_layers[0].frame_rate_mode
+        is VideoFrameRateMode.VARIABLE
+    )
+    assert plan.segments[0].video_layers[0].display_transform == transform
 
 
 def test_nearest_frame_target_matches_core_conform_resolution() -> None:
@@ -356,13 +356,16 @@ def test_nearest_frame_target_matches_core_conform_resolution() -> None:
     )
 
     target = resolve_export_video_frame(plan, 1)
-    core = select_visible_video(
-        scenario.project,
-        at=Time.frames(1, FrameRate(25)),
+    program = make_export_program(scenario.project, scenario.timeline_id)
+    at = Time.frames(1, FrameRate(25))
+    program_segment = next(
+        segment
+        for segment in program.semantics.segments
+        if segment.timeline_range.start <= at < segment.timeline_range.end
     )
-
-    assert core is not None
-    assert target.source_time == core.source_start
+    layer = program_segment.video_layers[0]
+    expected = layer.source_range.start + (at - program_segment.timeline_range.start)
+    assert target.layer_targets[0].source_time == expected
 
 
 def test_unknown_audio_sample_rate_preserves_phase_without_inventing_ownership() -> None:
@@ -389,8 +392,8 @@ def test_unbound_is_preserved_for_strict_backend_preflight_without_fallback() ->
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
 
-    assert plan.segments[0].video is not None
-    assert plan.segments[0].video.binding is None
+    assert plan.segments[0].video_layers
+    assert plan.segments[0].video_layers[0].binding is None
     assert len(plan.segments[0].audio_contributions) == 1
     assert plan.segments[0].audio_contributions[0].binding is None
     request = plan.source_revision_requests[0]
@@ -448,7 +451,7 @@ def test_audio_only_program_builds_black_video_and_frame_range_stays_structural(
         ExportPresetId.LANDSCAPE_1080P_V0_1,
     )
     assert plan.has_audio_stream
-    assert plan.segments[0].video is None
+    assert plan.segments[0].video_layers == ()
     assert len(plan.segments[0].audio_contributions) == 1
     assert resolve_export_video_frame(plan, 0).kind is ExportVideoFrameKind.BLACK
 

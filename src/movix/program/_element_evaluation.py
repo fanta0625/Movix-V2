@@ -43,11 +43,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 
 from movix.core import CoreError, ErrorCode, Time, TimeRange
 from movix.core import (
     AudioElement,
     Clip,
+    ClipBlendMode,
+    ClipCompositing,
+    ClipTransform,
     Project,
     SubtitleElement,
     Track,
@@ -60,7 +64,7 @@ __all__ = (
     "ElementAudioContribution",
     "ElementContributionKey",
     "ElementVideoContribution",
-    "VisibleVideoElement",
+    "VisibleVideoLayer",
     "SegmentedElementProgram",
     "collect_boundaries",
     "merge_audio_contributions",
@@ -69,7 +73,7 @@ __all__ = (
     "sequence_video_contributions",
     "presentation_source_range",
     "select_audio_contributions",
-    "select_visible_video",
+    "select_video_layers",
     "segment_element_program",
     "subtitle_unsupported_targets",
     "video_contribution",
@@ -95,6 +99,9 @@ class ElementVideoContribution:
     timeline_range: TimeRange
     source_range: TimeRange
     conform: object
+    transform: ClipTransform
+    opacity: Fraction
+    blend_mode: ClipBlendMode
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,18 +112,23 @@ class ElementAudioContribution:
 
 
 @dataclass(frozen=True, slots=True)
-class VisibleVideoElement:
-    """The topmost video Element at one instant, with its source anchor.
+class VisibleVideoLayer:
+    """One video Element at one instant, with its Clip-local parameters.
 
     ``source_start`` is the stream-local source position at ``anchor_time``, so
-    an interval starting at that instant maps to it directly.
+    an interval starting at that instant maps to it directly. ``order`` is the
+    canonical bottom-to-top key ``(track index, element index)``.
     """
 
     key: ElementContributionKey
+    order: tuple[int, int]
     absolute_range: TimeRange
     anchor_time: Time
     source_start: Time
     conform: object
+    transform: ClipTransform
+    opacity: Fraction
+    blend_mode: ClipBlendMode
 
 
 def _require_project(project: object) -> Project:
@@ -177,17 +189,28 @@ def collect_boundaries(
     )
 
 
-def select_visible_video(
+def _compositing_for_clip(clip: Clip) -> ClipCompositing:
+    compositing = clip.compositing
+    if not isinstance(compositing, ClipCompositing):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "video contribution requires Clip compositing",
+            entity_id=clip.id,
+        )
+    return compositing
+
+
+def select_video_layers(
     project: Project,
     *,
     at: Time,
-) -> VisibleVideoElement | None:
-    """Topmost video Element at ``at``, or ``None`` inside a program gap.
+) -> tuple[VisibleVideoLayer, ...]:
+    """Every overlapping video Element at ``at``, bottom-to-top.
 
     Layer order is ``(track index, element index)`` ascending with the last one
-    visible, matching the existing ``ResolvedVideoContent.visible`` convention.
-    Only a video Element whose own ``clip_range`` contains ``at`` contributes, so
-    an inner container gap never extends the picture (`TE-REQ-143`).
+    on top. Each layer carries the owning Clip's static ``ClipCompositing``
+    parameters. Only a video Element whose own ``clip_range`` contains ``at``
+    contributes, so an inner container gap never extends the picture.
     """
 
     resolved = _require_project(project)
@@ -197,51 +220,56 @@ def select_visible_video(
             "Program instant must be a non-negative Time",
             details={"at": repr(at)},
         )
-    winner: VisibleVideoElement | None = None
-    winner_order: tuple[int, int] | None = None
+    layers: list[VisibleVideoLayer] = []
     for track_index, track in enumerate(resolved.timeline.tracks):
         if track.kind is not TrackKind.MEDIA:
             continue
         for item in track.items:
             if not item.timeline_range.contains(at):
                 continue
+            compositing: ClipCompositing | None = None
             for element_index, element in enumerate(item.elements):
                 if not isinstance(element, VideoElement):
                     continue
                 absolute = absolute_element_range(item, element)
                 if not absolute.contains(at):
                     continue
-                order = (track_index, element_index)
-                if winner_order is not None and order <= winner_order:
-                    continue
-                winner_order = order
-                winner = VisibleVideoElement(
-                    key=_key(track, item, element),
-                    absolute_range=absolute,
-                    anchor_time=at,
-                    source_start=(
-                        element.source_range.start + (at - absolute.start)
-                    ),
-                    conform=element.conform,
+                if compositing is None:
+                    compositing = _compositing_for_clip(item)
+                layers.append(
+                    VisibleVideoLayer(
+                        key=_key(track, item, element),
+                        order=(track_index, element_index),
+                        absolute_range=absolute,
+                        anchor_time=at,
+                        source_start=(
+                            element.source_range.start + (at - absolute.start)
+                        ),
+                        conform=element.conform,
+                        transform=compositing.transform,
+                        opacity=compositing.opacity,
+                        blend_mode=compositing.blend_mode,
+                    )
                 )
-    return winner
+    layers.sort(key=lambda layer: layer.order)
+    return tuple(layers)
 
 
 def video_contribution(
-    selection: VisibleVideoElement,
+    selection: VisibleVideoLayer,
     *,
     timeline_range: TimeRange,
 ) -> ElementVideoContribution:
-    """Build one interval video contribution from a selection.
+    """Build one interval video contribution from a layer selection.
 
     The stream-local source window continues from the anchor, so a delayed or
     short video Element keeps its own mapping.
     """
 
-    if not isinstance(selection, VisibleVideoElement):
+    if not isinstance(selection, VisibleVideoLayer):
         raise CoreError(
             ErrorCode.INVALID_CLIP,
-            "video_contribution requires a VisibleVideoElement",
+            "video_contribution requires a VisibleVideoLayer",
         )
     if not isinstance(timeline_range, TimeRange):
         raise CoreError(
@@ -259,6 +287,9 @@ def video_contribution(
             duration=timeline_range.duration,
         ),
         conform=selection.conform,
+        transform=selection.transform,
+        opacity=selection.opacity,
+        blend_mode=selection.blend_mode,
     )
 
 
@@ -369,11 +400,20 @@ def _merge(
     )
     if isinstance(left, ElementVideoContribution):
         assert isinstance(right, ElementVideoContribution)
+        if (
+            left.transform != right.transform
+            or left.opacity != right.opacity
+            or left.blend_mode != right.blend_mode
+        ):
+            return None
         return ElementVideoContribution(
             key=left.key,
             timeline_range=merged_range,
             source_range=merged_source,
             conform=left.conform,
+            transform=left.transform,
+            opacity=left.opacity,
+            blend_mode=left.blend_mode,
         )
     assert isinstance(right, ElementAudioContribution)
     return ElementAudioContribution(
@@ -544,9 +584,10 @@ def segment_element_program(
     audio: list[ElementAudioContribution] = []
     for start, end in zip(boundaries, boundaries[1:]):
         segment = TimeRange.from_start_end(start, end)
-        selection = select_visible_video(resolved, at=start)
-        if selection is not None:
-            video.append(video_contribution(selection, timeline_range=segment))
+        for selection in select_video_layers(resolved, at=start):
+            video.append(
+                video_contribution(selection, timeline_range=segment)
+            )
         audio.extend(
             select_audio_contributions(resolved, timeline_range=segment)
         )

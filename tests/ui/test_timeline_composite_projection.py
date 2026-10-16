@@ -28,6 +28,7 @@ from movix.core import (
 from movix.core._clip import (
     AudioElement,
     Clip,
+    ClipCompositing,
     SubtitleElement,
     VideoElement,
 )
@@ -119,6 +120,7 @@ def _project() -> Project:
                 ),
             ),
             primary_element_id="el-video",
+            compositing=ClipCompositing(),
         ),
     )
     editor.insert_clip(
@@ -455,6 +457,7 @@ def test_card_has_audio_flag_drives_the_filmstrip_region() -> None:
                 ),
             ),
             primary_element_id="el-video-only",
+            compositing=ClipCompositing(),
         ),
     )
     projection = _TimelineRenderProjection(
