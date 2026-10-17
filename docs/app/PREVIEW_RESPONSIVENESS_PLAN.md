@@ -17,8 +17,8 @@
 - 代码确认：旧执行器按物理 source 共享唯一有状态游标，同文件不同源时间片段重叠会反复 seek。native 固定 fixture 回归对照 8 个双层需求（源时间相差 1.2 秒）：单游标需 16 次 seek，分离连续时间映射后共 2 次初始 seek；逐层 PTS 与 RGB payload 相等。该结果证明消除了 seek thrashing，不代表正式窗口 FPS 或用户工程性能。
 - 当前实现：物理 source 验证不变，按精确 source/Program 偏移隔离播放游标，cut-prewarm 使用独立 lane；任务完成后回收无效工作集。native worker 解码/RGB 转换不获取 GIL；共享 compositor 复用清零后的累加缓冲，无 display transform 时不复制源 raster。正式规则由 [Effects Contract §7.2](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#72-取消--latest-wins--cache-预算) 拥有。
 - 本批不增加 GPU/硬解/降分辨率，不改变像素混合、完整帧身份或现有 app 背压阈值。不同文件的多层仍串行解码，CPU 合成与 Qt raster 呈现仍可能限制吞吐；不宣称专项完成。
-- 人工复验：重启正式 `movix tests/fixtures/media/preview_project.movix.json`（含本机媒体引用，须对应文件可用），或 `movix PATH_TO_PROJECT`；在物理 Windows console、原窗口大小与 DPI 下重复播放同源错位重叠区，检查画面持续更新、声音连续、暂停恢复/seek/退出重叠区可响应且控制台无 traceback。用户已通过正式入口人工确认本次多轨重叠播放优化无问题（该反馈未逐项声明其余 GUI 场景，不扩大验收范围）；定量前后对照未执行，用户工程分项耗时与 Preview present/FPS 均 `NOT-MEASURED`。
-- 验证限制：聚焦 native 与相关 Python/Qt 回归通过；完整 pytest 未获得通过结论。工作区本机媒体版 `preview_project.movix.json` 与标准 fixture 前提不一致，产生 fixture/部分 UI 回归失败；该本机工程修改不纳入性能修复提交。使用 HEAD 标准 fixture 的独立对照中，Program Monitor refresh 回归通过。全量运行另有超时，不据此声明全仓绿色。
+- 人工复验：使用正式 `movix PATH_TO_PROJECT` 打开单独保存的本机重叠测试工程（标准 fixture 已恢复，不再承载本机编辑数据）；在物理 Windows console、原窗口大小与 DPI 下重复播放同源错位重叠区，检查画面持续更新、声音连续、暂停恢复/seek/退出重叠区可响应且控制台无 traceback。用户已通过正式入口人工确认本次多轨重叠播放优化无问题（该反馈未逐项声明其余 GUI 场景，不扩大验收范围）；定量前后对照未执行，用户工程分项耗时与 Preview present/FPS 均 `NOT-MEASURED`。
+- 自动验证收口（代码基线 `2e4dbda`）：本机工程已逐字节备份并校验 SHA-256，相对媒体同步复制、Core 校验通过；标准 `preview_project.movix.json` 恢复为 HEAD 内容。恢复后 fixture/Program Monitor refresh 聚焦回归通过，完整 pytest 为 **4633 passed、6 skipped、5 warnings，729.11 秒**；native `cargo test` 为 **120 passed**，native 环境检查与生产 loader 导入通过。6 个跳过分别为 5 个不同音频 provider/build 的参考元数据检查、1 个环境不允许创建 symlink 的测试，不是 PySide6 缺失；5 个 warning 均为 Qt seek signal disconnect 警告，未作为错误屏蔽。此前 600 秒运行限制不足以完成全量回归，多标签疑似挂起用例独立及全量运行均通过，未复现死锁。完整自动回归通过不替代物理 GUI、性能量化或发布门。
 
 ## 本轮测量与判断
 
