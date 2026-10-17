@@ -216,6 +216,7 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 - 执行窗口从“互不重叠的视频时间序列”扩展为“按区间划分的有序层栈”：每段携带自底向上的层，每层含 identity、source_range、`ClipTransform`、opacity、blend。窗口提供“某时刻的有序层样本 tuple”，不再只返回单个 top-visible 样本。
 - 本地执行器在 Core display transform 后按 Clip 静态 Transform 布置每层；只在层实际覆盖的 Canvas 区域合成，大于 Canvas 的部分裁切；全部层无覆盖才以节目黑填充。
 - 执行器只消费窗口纯值，不遍历 Track/Clip、不重算层序/参数。
+- native decoder 以物理 source 验证资源，以精确 source/Program 时间偏移与 playback/prewarm lane 隔离连续游标；同源错位重叠不再共用一个来回 seek 的游标。工作集回收、promotion 转交和预算由 Contract §7.2 拥有；Program、transport、音频与 Qt owner 不变。
 - 一个权威 Preview 帧需求携带**该时刻全部有序层**；任一层失败使整个帧失败并指出失败层，不得降级为“只显示下层成功”。帧需求身份、每层 revision/binding、取消/latest-wins/cache 预算由 Contract §7 拥有。
 - Qt 只桥接 `QImage` 与呈现区，不重做 transform/fit/compositing；Program Monitor 的越界编辑框是 session-only 的呈现与 intent，不进入节目像素。
 - 未提交草稿不改变 Program；stale/generation 旧结果不覆盖新 revision；失败不产生“无效果成功”画面（`FXK-REQ-130`、`FXK-REQ-131`）。

@@ -229,7 +229,7 @@ hard condition hold = 100 ms master progress
 ```
 
 - future frame 在其 presentation time 前只进入 bounded future queue，不提前显示。
-- 一个尚未显示的 frame 被选中时的 lag 超过 soft（`lag = position - frame.presentation_time`，`soft = max(one edit frame, 40 ms)`）才丢弃并增加 `dropped_video_frames`；音频不等待或变速。已在显示的稳定 frame 不因后续 demand 在途而在每次 pump 中被重新判定为 late：它是最近稳定画面（`PM-REQ-064`），继续保留到有更新的 frame 到达或 hard 条件成立，其累积 lag 仍用于 hard 判定。真实迟到（到达时已超过 soft）的 frame 仍被丢弃并计入计数，不由保留规则隐藏。
+- 一个尚未显示的 frame 被选中时的 lag 超过 soft（`lag = position - frame.presentation_time`，`soft = max(one edit frame, 40 ms)`）通常丢弃并增加 `dropped_video_frames`；音频不等待或变速。连续播放可在 generation、timeline、canvas 与完整有序层栈身份不变时合并在途请求：当前 Program demand 与在途 demand 的时间差不超过 hard 时，不因跨过一个或多个 source frame 反复取消同一合成任务。该合并请求完成时，实际 lag 不超过 hard 可接受；超过 hard 仍丢弃。seek、层栈变化和 generation 失效不适用此规则。已在显示的稳定 frame 不因后续 demand 在途而在每次 pump 中被重新判定为 late：它是最近稳定画面（`PM-REQ-064`），继续保留到有更新的 frame 到达或 hard 条件成立，其累积 lag 仍用于 hard 判定。
 - cut/gap 重新解析当前 visual；gap 清 frame，不能保留上一 Clip。
 - Qt 呈现边界只接受已接受且与 `state.frame` 逐值对应的帧：其 request 等于当前 demand，或与当前 demand 属于同一完整合成帧身份（generation、canvas、有序层序列及各层 identity/精确 sample/display transform/`ClipTransform`/opacity/blend/source pixel aspect 全等）。同贡献下一 demand 在途时允许保留该帧的像素，新权威帧到达后替换；不同贡献/generation、gap/EOS、seek/scrub、refresh/Undo/Redo、标签切换、错误或 close 一律清除，speculative 帧不得进入面板，worker 的 serial/权威接受权不变。
 - 无可用目标 frame或旧 frame 落后超过 hard，并持续 hold 时间时，冻结最后确认 position 并进入 BUFFERING。audio-device master 按绝对 grid `reset device`、`device_epoch+1` 并从绝对 grid 重建；silent/video-only run 没有 audio-device epoch，只冻结确认 position、进入 BUFFERING 并清除旧 frame（`visual_status=LOADING`、`frame=None`），不得 reset device、制造静音或启动第二时钟。两种路径都保留最后确认 position，不把旧 frame 标作当前已播放内容；有效新权威 frame 到达后从冻结 position 恢复同一 run。
@@ -822,6 +822,8 @@ movix PATH_TO_PROJECT
 - 可保留并接线进入 Rust 批的既有价值：canonical Program 的同源未来 demand 解析、`VideoDecoderPort.prefetch` 语义、有界完成与复用意图、观察计数。被 Rust session 取代的是 PyAV `PreviewVideoSession` 内部实现（cursor/seek/raw lookahead/`retained_raw_frame_count`）。
 
 ## 27. Accepted：独立贡献驱动的 Program Preview 执行边界
+
+多层执行的当前补充规范见 [Effects Contract §7.2](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#72-取消--latest-wins--cache-预算)：物理 source 验证与连续解码游标分离，同源错位层及 cut-prewarm 隔离游标；native worker 解码不获取 GIL，并复用合成累加缓冲。以下有日期的单源/session 预算历史不覆盖该多层规则。此优化不改变 transport、音频时钟、完整帧身份或 GUI 验收门。
 
 本节落实 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)，取代 §26 的未实施单点视频 session 路线；§25.6 描述当前已提交实现，§25.7 描述未最终复审的工作树，均不与本节形成并列的未来架构 authority。视频物理执行已切换到 `movix._native` 本地 Rust session，并由 `NativeVideoExecutor` 直接消费 Program 执行窗口的视频贡献与精确样本需求；Preview 音频的 work 队列/latest-wins/取消/结果接受由 Rust `NativeAudioExecutor` 拥有，Preview/Export 共享 decode/resample/mix 执行由 Rust `NativeAudioMixer` 拥有，Qt `QAudioSink` 仍是唯一设备 owner，`AVPreviewCoordinator` 仍是唯一 transport/master clock/generation/buffer owner；完整全链路执行器（设备边界迁移、多视频/Transition/Effect compositor）尚未建立，单源 `ProgramCanvasIntent` fit/center/black 画布构图已由 Rust executor 执行。当前分支为集成中间态，**集成未完成，不得合并或发布**。此处定义运行行为与 owner，不预登记尚不存在的 Python/Rust 公共 API 或具体 provider。
 

@@ -150,6 +150,36 @@ def test_cut_prewarm_is_none_across_a_same_source_gap() -> None:
     assert projection.resolve_video_cut_prewarm(current, generation=1) is None
 
 
+def test_cut_prewarm_includes_a_continuing_overlay() -> None:
+    project = _two_source_project()
+    add_track(project, "v2", TrackKind.MEDIA)
+    insert_video(
+        project,
+        track_id="v2",
+        asset_id="b",
+        stream_id="v-b",
+        clip_id="clip-overlay",
+        at=Time.zero(),
+        duration=Time.seconds(2),
+    )
+    projection = _projection(project, source_revisions={"a": 1, "b": 2})
+    current = projection.resolve_video_request(Time.zero(), generation=3)
+    assert current is not None
+    assert {layer.clip_id for layer in current.layers} == {
+        "clip-a",
+        "clip-overlay",
+    }
+
+    prewarm = projection.resolve_video_cut_prewarm(current, generation=3)
+
+    assert prewarm is not None
+    assert prewarm.timeline_time == Time.seconds(1)
+    assert {layer.clip_id for layer in prewarm.layers} == {
+        "clip-b",
+        "clip-overlay",
+    }
+
+
 def test_cut_prewarm_targets_the_next_contribution_cut_point() -> None:
     projection = _projection(_two_source_project(), source_revisions={"a": 1, "b": 2})
     current = projection.resolve_video_request(Time.zero(), generation=7)

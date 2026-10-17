@@ -322,7 +322,7 @@ PreviewLayerRequest {
   - **完整物理 source 身份**（与 native `SourceIdentity` 逐字段一致，仅这五项）：`(media_path, container_stream_index, format_stream_id, binding_kind, source_revision)`；
   - **精确取样与参数**：精确 sample 身份 `(source_time, sample_time, source_frame)`、`source_range`、`conform`、`display_transform`、`source_pixel_aspect_ratio`、`transform`、`opacity`、`blend_mode`。
   任一逐值变化即为新需求；旧结果不得入帧。
-- **不同身份禁止误复用**：Program 贡献身份（`track_id`/`clip_id`/`element_id`/`asset_id`）任一不同即为不同层贡献，不得互相替代；物理 `SourceIdentity` 五项任一不同即为不同物理 source，不得复用 decode session。不同精确 sample 身份、不同 `source_pixel_aspect_ratio`、不同 `transform`/`opacity`/`blend_mode`、不同层序不得复用已合成帧。Program 贡献身份**不进入** §7.2 的 decoder session key。
+- **不同身份禁止误复用**：Program 贡献身份（`track_id`/`clip_id`/`element_id`/`asset_id`）任一不同即为不同层贡献，不得互相替代；物理 `SourceIdentity` 五项任一不同即为不同物理 source，不得复用 decode session；相同物理 source 是否共享连续解码游标还须满足 §7.2 的时间映射与执行 lane 条件。不同精确 sample 身份、不同 `source_pixel_aspect_ratio`、不同 `transform`/`opacity`/`blend_mode`、不同层序不得复用已合成帧。Program 贡献身份**不进入** §7.2 的 decoder session key。
 - 每层独立携带自己的 `binding` 与 `source_revision`；缺失 binding/revision 的层使该帧需求结构化拒绝，不得用其他层或缓存替代。
 - **decode 复用 ≠ 合成帧复用**：同一物理 `SourceIdentity` 被不同 Clip/层引用时可以复用 decode session；但只要 Clip 参数、精确 sample、PAR 或层序任一不同，就必须重新合成，不得把按旧参数生成的 Canvas 帧复用到新参数。
 - 层集合与顺序逐值来自 `ProgramExecutionWindow`；Preview 适配器不重选层、不重排、不重算参数、不遍历 Track/Clip。
@@ -331,11 +331,14 @@ PreviewLayerRequest {
 
 - 同一 generation 只有一个权威帧需求；新的帧需求 supersede 所有在途层工作，旧 serial 结果零投递。
 - **部分完成不产生帧**：只有全部层结果都属于当前帧身份时才合成并交付；缺任一层不得用下层、旧帧或黑占位冒充本帧成功。
-- **decoder session 预算按完整物理 source 身份** `SourceIdentity = (media_path, container_stream_index, format_stream_id, binding_kind, source_revision)`（与 `native/movix_native/src/executor.rs::SourceIdentity` 逐字段一致）去重并有界；它**不含** Clip/参数/时间，因此同一物理 source 被多个 Clip 引用时共享 decode session。`asset_id` 是 Program/Core 身份，与该物理身份是两层，不得互相替代。
+- **物理 source 验证与连续游标分离**：`SourceIdentity = (media_path, container_stream_index, format_stream_id, binding_kind, source_revision)`（与 native 逐字段一致）仍是不可放宽的物理验证身份，`asset_id` 是独立的 Program/Core 身份。一个物理 source 可拥有多个有界连续游标，不能因来自同一文件而强制所有重叠层共享一个有状态 decoder。
+- **连续游标 key**：物理 `SourceIdentity` + 精确 `source_time - program_time`（归一化有理数）+ lane。权威与同段 lookahead 共用 playback lane，cut-prewarm 使用独立 lane，避免未来切点取样破坏正在播放的游标。同物理 source、相同时间映射且仅 Clip/Transform/opacity 不同仍共享游标；不同源时间偏移必须隔离。此 key 不用于完整合成帧 promotion，也不改变 Program 贡献身份。
+- **生命周期与预算**：只保护最新权威需求与当前在途任务的上下文，未保护上下文按 LRU 淘汰；每次任务结束（含取消/失败）清除不属于最新权威或有效 speculative 需求的上下文。瞬时 session 数不超过 `max(MAX_SESSIONS, 最新权威与在途任务的去重上下文并集大小)`，不随播放长度或工程中非活动 Clip 数增长。精确 cut promotion 可把 prewarm 游标转交给尚不存在的 playback key，已有 playback 游标不被覆盖；未 promotion 的预热结果不改变播放 lane。
 - **物理 source 身份不同即禁止复用**：`media_path`、`container_stream_index`、`format_stream_id`、`binding_kind`、`source_revision` 任一不同都不得命中共有 decode session，也不得用另一绑定/路径/revision 的已解码帧冒充。
+- native executor 的 open/decode/swscale/像素复制与取消谓词不获取 Python GIL；独立 session 的 Python API 仍保留原有 callback 与 I/O 释放 GIL 行为。共享 compositor 可复用 worker-owned `f64` 累加缓冲，但每次必须清零；无 Core display transform 时借用输入 raster，不复制整图。逐层混合与最终量化均保持协作取消，像素阶段和舍入规则不变。
 - **合成帧缓存以完整合成帧身份（§7.1）为键**：同一物理 source 的不同 `transform`/`opacity`/`blend`/精确 sample/PAR/层序必须各自独立合成；decode 可复用，但不得把某参数组合的 Canvas 帧复用到另一参数组合。
 - 执行预算由共享 compositor 的工作字节模型与声明预算决定，不设固定层数产品上限；具体 instant 超过预算时以 typed 资源失败 `BLOCKED`，不得静默丢层。有界 speculative（lookahead/prewarm）不计入交付，且在新权威需求到达时让出。
-- **聚焦身份向量**：至少覆盖 (a) 同 `asset_id` 但 `binding_kind` 不同（如 stream selection 变化）→ 不共用 decode、各自取样；(b) 同物理 `media_path` 但 `source_revision` 变化 → 旧 session 不得复用、旧帧不得投递；(c) 同物理 `SourceIdentity`、仅 `ClipTransform`/`opacity` 不同 → decode 复用、合成帧必须按新参数重算（结果不得等同旧参数）；(d) 同物理 source 不同 `container_stream_index`/`format_stream_id` → 分开 session；(e) 不同 `media_path`（relink/replace）→ 不得命中共有 session。
+- **聚焦身份向量**：至少覆盖 (a) 同 `asset_id` 但 `binding_kind` 不同（如 stream selection 变化）→ 不共用 decode、各自取样；(b) 同物理 `media_path` 但 `source_revision` 变化 → 旧 session 不得复用、旧帧不得投递；(c) 同物理 `SourceIdentity`、同时间映射且仅 `ClipTransform`/`opacity` 不同 → decode 复用、合成帧必须按新参数重算（结果不得等同旧参数）；(d) 同物理 source 不同 `container_stream_index`/`format_stream_id` → 分开 session；(e) 不同 `media_path`（relink/replace）→ 不得命中共有 session。
 - 同源 lookahead 仅在同段（有序层 identity 集合与参数不变）且下一 edit-frame 完整可解析时发出，按层预取；跨段不预取。cut-prewarm 仅对窗口内可解析的相邻贡献保持既有有界语义；跨 gap/EOS/缺 revision 一律 `None`。
 - seek / scrub / retry / refresh / 编辑 / 切标签使 generation 失效并丢弃旧窗口，不得复用。
 

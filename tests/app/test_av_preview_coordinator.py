@@ -617,7 +617,7 @@ def test_playback_keeps_inflight_same_source_sample_until_completion() -> None:
 
 
 @pytest.mark.parametrize("freeze_before_delivery", [False, True])
-def test_late_same_sample_completion_reissues_current_video_demand(
+def test_same_sample_completion_within_hard_budget_is_displayed(
     freeze_before_delivery: bool,
 ) -> None:
     scenario = make_composite_scenario(
@@ -655,30 +655,21 @@ def test_late_same_sample_completion_reissues_current_video_demand(
         assert waiting.playback_status is PlaybackStatus.BUFFERING
         assert harness.video_decoder.pending_request == original
 
-    dropped = coordinator.accept_video_frame(
-        harness.video_decoder.complete_next(label="too late")
+    delivered = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="bounded completion")
     )
-    assert dropped.dropped_video_frames == 1
-    assert dropped.visual_status is VisualStatus.LOADING
-    assert dropped.frame is None
+    assert delivered.dropped_video_frames == 0
+    assert delivered.visual_status is VisualStatus.FRAME
+    assert delivered.frame is not None
+    assert delivered.frame.label == "bounded completion"
+    assert delivered.playback_status is PlaybackStatus.PLAYING
     assert harness.video_decoder.pending_request is None
 
-    if freeze_before_delivery:
-        waiting = coordinator.pump()
-    else:
-        waiting = coordinator._enter_hard_video_wait()
-    assert waiting.playback_status is PlaybackStatus.BUFFERING
-    assert harness.video_decoder.pending_request == waiting.video_request
 
-    recovered = coordinator.accept_video_frame(
-        harness.video_decoder.complete_next(label="current")
-    )
-    assert recovered.playback_status is PlaybackStatus.PLAYING
-    assert recovered.visual_status is VisualStatus.FRAME
-    assert recovered.frame is not None and recovered.frame.label == "current"
-
-
-def test_next_source_sample_replaces_inflight_playback_request() -> None:
+@pytest.mark.parametrize("layer_count", [1, 2])
+def test_slow_playback_request_survives_multiple_source_frames(
+    layer_count: int,
+) -> None:
     scenario = make_composite_scenario(
         source_rate=FrameRate(16), edit_rate=FrameRate(25)
     )
@@ -691,6 +682,21 @@ def test_next_source_sample_replaces_inflight_playback_request() -> None:
         source_range=TimeRange(Time.zero(), Time.seconds(2)),
         conform=ConformPolicy.NEAREST_FRAME,
     )
+    for index in range(1, layer_count):
+        track = scenario.editor.add_track(
+            track_id=f"overlay-{index}",
+            name=f"Overlay {index}",
+            kind=TrackKind.MEDIA,
+        )
+        scenario.editor.insert_media_clip(
+            track_id=track.id,
+            clip_id=f"overlay-clip-{index}",
+            asset_id=scenario.asset.id,
+            stream_id="video-0",
+            at=Time.zero(),
+            source_range=TimeRange(Time.zero(), Time.seconds(2)),
+            conform=ConformPolicy.NEAREST_FRAME,
+        )
     harness = _harness(scenario.project, scenario.timeline.id)
     coordinator = harness.coordinator
     coordinator.accept_video_frame(harness.video_decoder.complete_next())
@@ -701,8 +707,8 @@ def test_next_source_sample_replaces_inflight_playback_request() -> None:
     first = harness.video_decoder.pending_request
     assert first is not None and first.timeline_time == Time(2, 25)
 
-    # A two-source-frame jump is outside the audio-master merge window and
-    # must still take the latest-wins path.
+    # Crossing multiple source frames must not continually cancel a slow
+    # composite while its Program-time lag is within the hard sync budget.
     harness.clock.advance(Time(2, 25))
     advanced = coordinator.pump()
     assert advanced.video_request is not None
@@ -710,8 +716,24 @@ def test_next_source_sample_replaces_inflight_playback_request() -> None:
         advanced.video_request.top_layer.sample_time
         != first.top_layer.sample_time
     )
-    assert harness.video_decoder.pending_request == advanced.video_request
-    assert first in harness.video_decoder.cancelled_requests
+    assert harness.video_decoder.pending_request == first
+    assert first not in harness.video_decoder.cancelled_requests
+    delivered = coordinator.accept_video_frame(
+        harness.video_decoder.complete_next(label="slow composite")
+    )
+    assert delivered.visual_status is VisualStatus.FRAME
+    assert delivered.frame is not None
+    assert delivered.frame.label == "slow composite"
+    assert delivered.dropped_video_frames == 0
+
+    harness.clock.advance(Time(1, 25))
+    coordinator.pump()
+    pending = harness.video_decoder.pending_request
+    assert pending is not None
+    harness.clock.advance(Time.seconds(1))
+    coordinator.pump()
+    assert pending in harness.video_decoder.cancelled_requests
+    assert harness.video_decoder.pending_request != pending
 
 
 def test_audio_master_reuses_one_source_frame_while_decode_is_inflight() -> None:

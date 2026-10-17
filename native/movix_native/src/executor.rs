@@ -17,9 +17,10 @@
 //!
 //! Two distinct equality rules are intentional and must not be merged:
 //!
-//! * **session reuse** keys on the physical `SourceIdentity` (media path,
+//! * **session reuse** validates the physical `SourceIdentity` (media path,
 //!   stream index, format stream id, binding kind, media revision), so two
-//!   clips that share one file reuse one session, while a different binding or
+//!   clips with the same source/Program offset reuse one playback cursor;
+//!   different offsets and cut prewarm use independent cursors. A different binding or
 //!   a different media observation revision opens a new one;
 //! * **speculative promotion** requires the whole `VideoDemand` to match
 //!   exactly (source identity plus generation, Program/source/sample time and
@@ -36,15 +37,14 @@ use pyo3::prelude::*;
 use crate::rational::Rational;
 use crate::session::{DecodeError, VideoSourceSession};
 use crate::compositor::{
-    canvas_raster_size, compose_canvas_layers as compose_layers_impl, CompositorLayer,
+    canvas_raster_size, compose_canvas_layers_with_scratch, CompositorLayer,
 };
 
-/// Maximum number of simultaneously retained physical source sessions.
+/// Base LRU session budget, extended only for the protected active work set.
 ///
-/// One session serves the authoritative/lookahead source, one serves the
-/// cross-source cut prewarm target.  A hard cut or media revision change
-/// evicts the least-recently-used session that is not the pinned authoritative
-/// source; the budget never grows with playback length.
+/// Concurrent source-time offsets and prewarm lanes need independent cursors.
+/// A task protects its complete context set and the latest authoritative set;
+/// unused contexts are reclaimed after each task, not retained per Clip.
 pub const MAX_SESSIONS: usize = 2;
 /// Per-frame byte ceiling for a retained speculative frame.
 pub const MAX_SPECULATIVE_BYTES: usize = 96 * 1024 * 1024;
@@ -124,6 +124,33 @@ pub struct SourceIdentity {
     pub format_stream_id: Option<i64>,
     pub binding_kind: String,
     pub source_revision: i64,
+}
+
+/// A continuous source-time mapping, independent of Clip presentation parameters.
+///
+/// Equal physical sources share a cursor only when they advance along the same
+/// exact source/Program offset. Cut prewarm has a separate lane so a future
+/// sample cannot seek a live playback cursor away from its next frame.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DecodeContextIdentity {
+    source: SourceIdentity,
+    offset_num: i64,
+    offset_den: i64,
+    prewarm: bool,
+}
+
+fn decode_context(
+    layer: &VideoLayerDemand,
+    program_time: Rational,
+    prewarm: bool,
+) -> DecodeContextIdentity {
+    let offset = layer.source_time.sub(&program_time);
+    DecodeContextIdentity {
+        source: layer.source_identity(),
+        offset_num: offset.num,
+        offset_den: offset.den,
+        prewarm,
+    }
 }
 
 /// One exact sample demand derived from one ordered Program video layer.
@@ -211,13 +238,6 @@ impl VideoDemand {
         self.top_contribution().media_revision
     }
 
-    /// All physical source identities referenced by this frame's layers.
-    pub fn source_identities(&self) -> Vec<SourceIdentity> {
-        self.layers
-            .iter()
-            .map(|layer| layer.source_identity())
-            .collect()
-    }
 }
 
 pub struct FrameData {
@@ -956,7 +976,7 @@ struct State {
     /// Last issued prewarm target; survives steady authoritative submits and
     /// the worker taking the task.
     prewarm_demand: Option<VideoDemand>,
-    pinned_sources: Vec<SourceIdentity>,
+    pinned_sources: Vec<DecodeContextIdentity>,
     /// Authoritative frames promoted from a cross-source cut prewarm slot.
     promoted_prewarms: u64,
     closed: bool,
@@ -987,7 +1007,9 @@ impl State {
             return;
         }
         self.latest_serial = serial;
-        self.pinned_sources = demand.source_identities();
+        self.pinned_sources = demand.layers.iter()
+            .map(|layer| decode_context(layer, demand.program_time, false))
+            .collect();
         // A new authoritative request invalidates any *queued* same-source
         // lookahead; completed speculative slots survive as promotion
         // candidates.  The cut prewarm is intentionally left queued: it is a
@@ -1172,13 +1194,16 @@ impl State {
         });
     }
 
-    fn speculative_source_identities(&self) -> Vec<SourceIdentity> {
+    fn speculative_source_identities(&self) -> Vec<DecodeContextIdentity> {
         let mut identities = Vec::new();
-        if let Some(demand) = &self.lookahead_demand {
-            identities.extend(demand.source_identities());
-        }
-        if let Some(demand) = &self.prewarm_demand {
-            identities.extend(demand.source_identities());
+        for (demand, prewarm) in [
+            (&self.lookahead_demand, false), (&self.prewarm_demand, true),
+        ] {
+            if let Some(demand) = demand {
+                identities.extend(demand.layers.iter().map(|layer| {
+                    decode_context(layer, demand.program_time, prewarm)
+                }));
+            }
         }
         identities
     }
@@ -1452,12 +1477,12 @@ fn push_delivery(shared: &Shared, delivery: Delivery) {
 /// old source is freed promptly instead of lingering until the next eviction.
 fn prune_sessions(
     shared: &Shared,
-    sessions: &mut HashMap<SourceIdentity, VideoSourceSession>,
-    order: &mut VecDeque<SourceIdentity>,
-    keep: &[SourceIdentity],
+    sessions: &mut HashMap<DecodeContextIdentity, VideoSourceSession>,
+    order: &mut VecDeque<DecodeContextIdentity>,
+    keep: &[DecodeContextIdentity],
 ) {
     let protected = shared.state.lock().unwrap().speculative_source_identities();
-    let victims: Vec<SourceIdentity> = sessions
+    let victims: Vec<DecodeContextIdentity> = sessions
         .keys()
         .filter(|identity| !keep.contains(*identity) && !protected.contains(*identity))
         .cloned()
@@ -1472,8 +1497,9 @@ fn prune_sessions(
 }
 
 fn worker_loop(shared: Arc<Shared>) {
-    let mut sessions: HashMap<SourceIdentity, VideoSourceSession> = HashMap::new();
-    let mut order: VecDeque<SourceIdentity> = VecDeque::new();
+    let mut sessions: HashMap<DecodeContextIdentity, VideoSourceSession> = HashMap::new();
+    let mut order: VecDeque<DecodeContextIdentity> = VecDeque::new();
+    let mut accumulator = Vec::new();
     while let Some(work) = next_work(&shared) {
         let task = match work {
             Work::SupersededAuthoritative { serial } => {
@@ -1488,6 +1514,19 @@ fn worker_loop(shared: Arc<Shared>) {
             }
             Work::Authoritative { task, promoted } => {
                 if let Some(frame) = promoted {
+                    // A promoted cut owns the prewarmed cursor too. Transfer it
+                    // only when no live playback cursor already owns that key.
+                    for layer in &task.demand.layers {
+                        let warm = decode_context(layer, task.demand.program_time, true);
+                        let live = decode_context(layer, task.demand.program_time, false);
+                        if !sessions.contains_key(&live) {
+                            if let Some(session) = sessions.remove(&warm) {
+                                order.retain(|key| key != &warm);
+                                sessions.insert(live.clone(), session);
+                                order.push_back(live);
+                            }
+                        }
+                    }
                     push_delivery(
                         &shared,
                         Delivery::Frame {
@@ -1507,7 +1546,9 @@ fn worker_loop(shared: Arc<Shared>) {
                             cancelled: false,
                         },
                     );
-                    let keep = task.demand.source_identities();
+                    let keep: Vec<_> = task.demand.layers.iter()
+                        .map(|layer| decode_context(layer, task.demand.program_time, false))
+                        .collect();
                     prune_sessions(&shared, &mut sessions, &mut order, &keep);
                     continue;
                 }
@@ -1520,7 +1561,7 @@ fn worker_loop(shared: Arc<Shared>) {
                 task
             }
         };
-        match decode_task(&shared, &mut sessions, &mut order, &task) {
+        match decode_task(&shared, &mut sessions, &mut order, &task, &mut accumulator) {
             Ok(frame) => {
                 if task.kind.is_authoritative() {
                     push_delivery(
@@ -1594,6 +1635,8 @@ fn worker_loop(shared: Arc<Shared>) {
                 }
             }
         }
+        let keep = shared.state.lock().unwrap().pinned_sources.clone();
+        prune_sessions(&shared, &mut sessions, &mut order, &keep);
     }
     sessions.clear();
     shared.retained_sessions.store(0, Ordering::SeqCst);
@@ -1601,11 +1644,11 @@ fn worker_loop(shared: Arc<Shared>) {
 
 /// Choose the session to evict when the budget is reached: the oldest entry
 /// that is neither the source being opened nor the pinned authoritative source.
-/// The pinned source is only evicted when nothing else is available.
-fn eviction_victim(
-    order: &VecDeque<SourceIdentity>,
-    keep: &SourceIdentity,
-    pinned: &[SourceIdentity],
+/// Pinned contexts are never evicted by another layer or speculative work.
+fn eviction_victim<T: PartialEq>(
+    order: &VecDeque<T>,
+    keep: &T,
+    pinned: &[T],
 ) -> Option<usize> {
     order
         .iter()
@@ -1614,19 +1657,21 @@ fn eviction_victim(
 
 /// Open (or refresh LRU order of) the physical source session for one layer.
 ///
-/// The pinned set is every physical source of the current authoritative frame,
-/// so decoding a multi-layer frame never evicts another of its own layers.  The
-/// retained session count is bounded by `max(MAX_SESSIONS, layer count)` and
-/// never grows with playback length or speculative work.
+/// Protect all contexts of both the latest authoritative frame and this task.
+/// A multi-layer decode cannot evict its own earlier layers. Retention is
+/// bounded by the base budget or this protected union, whichever is larger;
+/// post-task pruning removes obsolete offsets and speculative lanes.
 fn ensure_session(
     shared: &Shared,
-    sessions: &mut HashMap<SourceIdentity, VideoSourceSession>,
-    order: &mut VecDeque<SourceIdentity>,
+    sessions: &mut HashMap<DecodeContextIdentity, VideoSourceSession>,
+    order: &mut VecDeque<DecodeContextIdentity>,
     contribution: &WindowVideoContribution,
-    identity: &SourceIdentity,
+    identity: &DecodeContextIdentity,
+    task_contexts: &[DecodeContextIdentity],
 ) -> Result<(), DecodeError> {
     if !sessions.contains_key(identity) {
-        let pinned = shared.state.lock().unwrap().pinned_sources.clone();
+        let mut pinned = shared.state.lock().unwrap().pinned_sources.clone();
+        pinned.extend_from_slice(task_contexts);
         while sessions.len() >= MAX_SESSIONS {
             match eviction_victim(order, identity, &pinned) {
                 Some(index) => {
@@ -1660,9 +1705,10 @@ fn ensure_session(
 
 fn decode_task(
     shared: &Shared,
-    sessions: &mut HashMap<SourceIdentity, VideoSourceSession>,
-    order: &mut VecDeque<SourceIdentity>,
+    sessions: &mut HashMap<DecodeContextIdentity, VideoSourceSession>,
+    order: &mut VecDeque<DecodeContextIdentity>,
     task: &Task,
+    accumulator: &mut Vec<f64>,
 ) -> Result<FrameData, DecodeError> {
     // Composition and every layer decode poll the same supersede/close
     // predicate so a large frame cannot monopolise the worker.
@@ -1672,34 +1718,29 @@ fn decode_task(
     let mut compositor_layers: Vec<CompositorLayer> =
         Vec::with_capacity(task.demand.layers.len());
     let mut presentation: Option<Rational> = None;
+    let task_contexts: Vec<_> = task.demand.layers.iter().map(|layer| {
+        decode_context(layer, task.demand.program_time, task.kind == TaskKind::Prewarm)
+    }).collect();
     for layer in &task.demand.layers {
         let contribution = &layer.contribution;
         if contribution.binding_kind.is_empty() {
             return Err(DecodeError::BindingMissing);
         }
-        let identity = contribution.source_identity();
-        ensure_session(shared, sessions, order, contribution, &identity)?;
+        let identity = decode_context(
+            layer, task.demand.program_time, task.kind == TaskKind::Prewarm,
+        );
+        ensure_session(
+            shared, sessions, order, contribution, &identity, &task_contexts,
+        )?;
         shared.cancel_flag.store(false, Ordering::SeqCst);
         // Reset the previous interrupt before a new decode: only a cancel that
         // arrives after this point may abort it.
         let session = sessions.get_mut(&identity).expect("session inserted above");
-        let decode_result = Python::attach(|py| {
-            let cancel_flag = Arc::clone(&shared.cancel_flag);
-            let task_ref = task;
-            let shared_ref = shared;
-            let mut cancel = move |_py: Python<'_>| -> bool {
-                if cancel_flag.load(Ordering::SeqCst) {
-                    return true;
-                }
-                task_should_abort(shared_ref, task_ref)
-            };
-            session.decode_at(
-                py,
-                layer.sample_time,
-                task.demand.generation,
-                &mut cancel,
-            )
-        })?;
+        let decode_result = session.decode_native(
+            layer.sample_time,
+            task.demand.generation,
+            &mut || composition_cancel(),
+        )?;
         if presentation.is_none() {
             presentation = Some(decode_result.presentation);
         }
@@ -1732,12 +1773,13 @@ fn decode_task(
         });
     }
     let canvas = task.demand.top_contribution();
-    let payload = compose_layers_impl(
+    let payload = compose_canvas_layers_with_scratch(
         canvas.canvas_width_pixels,
         canvas.canvas_height_pixels,
         canvas.canvas_pixel_aspect,
         &compositor_layers,
         &composition_cancel,
+        accumulator,
     )?;
     let (output_width, output_height) = canvas_raster_size(
         canvas.canvas_width_pixels,
@@ -1808,6 +1850,119 @@ mod tests {
             line_size: 3,
             payload: vec![marker, marker, marker],
         }
+    }
+
+    #[test]
+    fn cursor_identity_shares_equal_offsets_but_isolates_prewarm() {
+        let first = layer("a", 0);
+        let mut second = layer("a", 1);
+        let mut parameters = (*second.contribution).clone();
+        parameters.clip_id = "other-clip".into();
+        parameters.opacity = Rational::new(1, 2);
+        second.contribution = Arc::new(parameters);
+        assert_eq!(
+            decode_context(&first, Rational::new(0, 1), false),
+            decode_context(&second, Rational::new(1, 25), false),
+        );
+        assert_ne!(
+            decode_context(&first, Rational::new(0, 1), false),
+            decode_context(&first, Rational::new(0, 1), true),
+        );
+        assert_ne!(
+            decode_context(&first, Rational::new(0, 1), false),
+            decode_context(&second, Rational::new(0, 1), false),
+        );
+    }
+
+    #[test]
+    fn overlapping_source_offsets_decode_forward_without_seek_thrashing() {
+        let shared = shared_state();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/media/preview_25fps.mp4");
+        let mut video = (*contribution("a", 1)).clone();
+        video.media_path = path.to_str().unwrap().to_string();
+        video.format_stream_id = None;
+        let video = Arc::new(video);
+        let mut sessions = HashMap::new();
+        let mut order = VecDeque::new();
+        let mut scratch = Vec::new();
+        let mut baseline = VideoSourceSession::open(
+            &video.media_path, 0, "video", None, Rational::new(1, 1), None,
+        ).unwrap();
+        for index in 0..8 {
+            let mut current = demand(1, "a", index);
+            for offset in [0, 30] {
+                let mut sample = layer("a", index + offset);
+                sample.contribution = Arc::clone(&video);
+                if offset == 0 {
+                    current.layers.clear();
+                }
+                current.layers.push(sample);
+            }
+            let task = {
+                let mut state = shared.state.lock().unwrap();
+                state.submit(current, index);
+                state.authoritative.take().unwrap()
+            };
+            let output = decode_task(
+                &shared, &mut sessions, &mut order, &task, &mut scratch,
+            ).expect("multi-layer frame");
+            assert_eq!(output.payload.len(), 100 * 40 * 3);
+            assert_eq!(sessions.len(), 2);
+            for sample in &task.demand.layers {
+                let key = decode_context(sample, task.demand.program_time, false);
+                let session = sessions.get_mut(&key).unwrap();
+                let actual = session.decode_native(sample.sample_time, 1, &mut || false)
+                    .unwrap();
+                let expected = baseline.decode_native(sample.sample_time, 1, &mut || false)
+                    .unwrap();
+                assert_eq!(actual.presentation, sample.sample_time);
+                assert_eq!(actual.presentation, expected.presentation);
+                assert_eq!(actual.payload, expected.payload);
+                assert_eq!(session.seek_count(), 1, "only the initial seek");
+                assert!(session.decoded_frame_count() <= index + 32);
+            }
+        }
+        assert_eq!(shared.sessions_opened.load(Ordering::SeqCst), 2);
+        assert_eq!(baseline.seek_count(), 16, "shared cursor seeks for every layer");
+        assert_eq!(sessions.values().map(|s| s.seek_count()).sum::<i64>(), 2);
+        // Future composition must not advance either of the live cursors.
+        let mut future = demand(1, "a", 12);
+        future.layers = [12, 42].into_iter().map(|index| {
+            let mut sample = layer("a", index);
+            sample.contribution = Arc::clone(&video);
+            sample
+        }).collect();
+        let warm = {
+            let mut state = shared.state.lock().unwrap();
+            state.set_prewarm(Some(future));
+            state.prewarm.take().unwrap()
+        };
+        decode_task(&shared, &mut sessions, &mut order, &warm, &mut scratch).unwrap();
+        assert_eq!(sessions.len(), 4, "two live and two isolated warm cursors");
+        let mut current = demand(1, "a", 8);
+        current.layers = [8, 38].into_iter().map(|index| {
+            let mut sample = layer("a", index);
+            sample.contribution = Arc::clone(&video);
+            sample
+        }).collect();
+        let next = {
+            let mut state = shared.state.lock().unwrap();
+            state.submit(current, 8);
+            state.authoritative.take().unwrap()
+        };
+        decode_task(&shared, &mut sessions, &mut order, &next, &mut scratch).unwrap();
+        let keep: Vec<_> = next.demand.layers.iter().map(|sample| {
+            decode_context(sample, next.demand.program_time, false)
+        }).collect();
+        for key in &keep {
+            assert_eq!(sessions.get(key).unwrap().seek_count(), 1);
+        }
+        shared.state.lock().unwrap().set_prewarm(None);
+        prune_sessions(&shared, &mut sessions, &mut order, &keep);
+        assert_eq!(sessions.len(), 2, "cleared prewarm contexts are reclaimed");
+        prune_sessions(&shared, &mut sessions, &mut order, &[]);
+        assert!(sessions.is_empty());
     }
 
     #[test]

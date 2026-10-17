@@ -2,7 +2,7 @@
 
 ## 定位与边界
 
-状态：待实施的专项工作计划；不是 Product SLA、已接受的架构变更、性能通过证明或专利交底。用户反馈正式窗口中拖动 Timeline 播放头时 Preview 跟不上，连续播放也有可感知卡顿。两条路径分别归因、优化和复验；不因能够播放或应用层无 drop 就宣称流畅，也不因尚未完成人工测试而阻止有自动证据支撑的局部改进。Preview 阶段和发布门仍按 [项目上下文](../PROJECT_CONTEXT.md)判定。
+状态：已实施多轨重叠的局部执行优化，用户已通过正式入口人工确认本次优化无问题；专项其他归因与量化对照仍未完成；不是 Product SLA、已接受的架构变更、性能通过证明或专利交底。用户反馈正式窗口中拖动 Timeline 播放头时 Preview 跟不上，连续播放也有可感知卡顿。两条路径分别归因、优化和复验；不因能够播放或应用层无 drop 就宣称流畅，也不因尚未完成人工测试而阻止有自动证据支撑的局部改进。Preview 阶段和发布门仍按 [项目上下文](../PROJECT_CONTEXT.md)判定。
 
 当前可观察语义由 [Preview Product](../product/PREVIEW_MONITORING_REQUIREMENTS_V0_1.md)、[Performance Product](../product/PERFORMANCE_PROXY_CACHE_REQUIREMENTS_V0_1.md)（尤其 `PPC-REQ-145`–`151`）、[AV Preview Contract](AV_PREVIEW_COORDINATION_V0_1.md)和 [ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)拥有。此计划不另建 transport、Program、媒体身份或性能政策 owner；不改变 Project、Export、音画同步及精确 Time 语义。
 
@@ -11,6 +11,14 @@
 - Timeline 拖动更新经 `src/movix/ui/qt/_timeline_quick_adapter.py` 发出 scrub intent，`src/movix/ui/qt/_workspace_preview.py` 随后执行 `AVPreviewCoordinator.seek()`；新 generation 会取消旧工作并清除待处理视频和预取状态。高频 intent 可能使解码反复失效，但当前没有该用户工程的 intent/submit/cancel/accept 比率，不能将它定为唯一根因。
 - Rust 视频执行器已有持久 session、有界 speculative work 和过期结果过滤；“每帧重新打开解码器”不是当前实现。最终画面仍经 RGB24 payload、Python/`QImage`、`QPixmap` 和 raster 缩放；各段当前耗时未独立量化，不能预先决定切 GPU 或硬解。
 - [Preview workspace 基线](../../tools/perf/preview_workspace_baseline/README.md)保存历史 fixture、指标和 post-fix 观察；后者已消除部分应用层错误 drop/稳定帧清空，却不证明当前正式窗口的物理呈现节奏。已有 Preview 区域像素变化采样是可见更新代理，不是 Preview surface present 或完整掉帧证据。旧样本不可当作本轮前后对照。
+
+## 多轨重叠的已实施局部修复
+
+- 代码确认：旧执行器按物理 source 共享唯一有状态游标，同文件不同源时间片段重叠会反复 seek。native 固定 fixture 回归对照 8 个双层需求（源时间相差 1.2 秒）：单游标需 16 次 seek，分离连续时间映射后共 2 次初始 seek；逐层 PTS 与 RGB payload 相等。该结果证明消除了 seek thrashing，不代表正式窗口 FPS 或用户工程性能。
+- 当前实现：物理 source 验证不变，按精确 source/Program 偏移隔离播放游标，cut-prewarm 使用独立 lane；任务完成后回收无效工作集。native worker 解码/RGB 转换不获取 GIL；共享 compositor 复用清零后的累加缓冲，无 display transform 时不复制源 raster。正式规则由 [Effects Contract §7.2](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#72-取消--latest-wins--cache-预算) 拥有。
+- 本批不增加 GPU/硬解/降分辨率，不改变像素混合、完整帧身份或现有 app 背压阈值。不同文件的多层仍串行解码，CPU 合成与 Qt raster 呈现仍可能限制吞吐；不宣称专项完成。
+- 人工复验：重启正式 `movix tests/fixtures/media/preview_project.movix.json`（含本机媒体引用，须对应文件可用），或 `movix PATH_TO_PROJECT`；在物理 Windows console、原窗口大小与 DPI 下重复播放同源错位重叠区，检查画面持续更新、声音连续、暂停恢复/seek/退出重叠区可响应且控制台无 traceback。用户已通过正式入口人工确认本次多轨重叠播放优化无问题（该反馈未逐项声明其余 GUI 场景，不扩大验收范围）；定量前后对照未执行，用户工程分项耗时与 Preview present/FPS 均 `NOT-MEASURED`。
+- 验证限制：聚焦 native 与相关 Python/Qt 回归通过；完整 pytest 未获得通过结论。工作区本机媒体版 `preview_project.movix.json` 与标准 fixture 前提不一致，产生 fixture/部分 UI 回归失败；该本机工程修改不纳入性能修复提交。使用 HEAD 标准 fixture 的独立对照中，Program Monitor refresh 回归通过。全量运行另有超时，不据此声明全仓绿色。
 
 ## 本轮测量与判断
 

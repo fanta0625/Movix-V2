@@ -19,6 +19,12 @@ ffmpeg-next = { version = "8.1", default-features = false, features = [
     "software-resampling",
 ] }
 
+[profile.dev]
+# Preview's canvas compositor runs for every video frame. Keep the development
+# extension representative of the interactive CPU path; unoptimized debug code
+# cannot sustain edit-rate playback even for a single 1080p layer.
+opt-level = 2
+
 [features]
 default = []
 # Enabled by the production build so the cdylib does not link libpython; the

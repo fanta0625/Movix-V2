@@ -1798,12 +1798,11 @@ class AVPreviewCoordinator:
             return
         pending = self._video_request_pending
         if self._can_reuse_inflight_video_request(pending, request):
-            # Audio-master playback advances continuously while the decoder
-            # finishes the current sample.  Keep a one-frame lead request
-            # alive; the bounded lookahead can prepare the next sample and a
-            # larger gap still takes the latest-wins path below.
+            # Let the current composite finish within the hard sync budget
+            # while playback advances. Larger gaps and changed layer stacks
+            # still take the latest-wins path below.
             self._video_request_merged = (
-                request.top_layer.source_frame == pending.top_layer.source_frame + 1
+                request.timeline_time > pending.timeline_time
             )
             return
         try:
@@ -1831,10 +1830,11 @@ class AVPreviewCoordinator:
             or request.top_layer.source_frame is None
         ):
             return False
-        return request.top_layer.source_frame in (
-            pending.top_layer.source_frame,
-            pending.top_layer.source_frame + 1,
-        )
+        # Bound continuous-playback backpressure by the hard sync budget,
+        # using Program time across the complete stack. Source frame numbers
+        # from just the top layer cannot describe mixed-rate compositions.
+        delta = request.timeline_time - pending.timeline_time
+        return Time.zero() <= delta <= self._hard_sync_threshold
 
     def _sync_video_lookahead(self) -> None:
         """Issue at most one canonical same-source future video demand.

@@ -210,28 +210,39 @@ class _ProgramPreviewProjection:
             raise TypeError("current must be a PreviewRequest")
         if self._window.range is None:
             return None
-        top_sample = current.layers[-1].window_sample
-        if not isinstance(top_sample, ProgramExecutionWindowVideoSample):
+        adjacent = []
+        for current_layer in current.layers:
+            sample = current_layer.window_sample
+            if not isinstance(sample, ProgramExecutionWindowVideoSample):
+                continue
+            next_video = self._next_adjacent_video(sample.video)
+            if (
+                next_video is not None
+                and next_video.binding is not None
+                and next_video.media_revision is not None
+                and next_video.timeline_range.start > current.timeline_time
+            ):
+                adjacent.append(next_video)
+        if not adjacent:
             return None
-        next_video = self._next_adjacent_video(top_sample.video)
-        if next_video is None:
-            return None
-        if next_video.binding is None or next_video.media_revision is None:
-            return None
+        next_video = min(
+            adjacent,
+            key=lambda video: video.timeline_range.start,
+        )
         cut = next_video.timeline_range.start
-        if cut <= current.timeline_time:
-            return None
         try:
             candidate = self.resolve_video_request(cut, generation=generation)
         except CoreError:
             return None
         if candidate is None or candidate == current:
             return None
-        # Only a single-layer cut target is prewarmed; a multi-layer cut is
-        # resolved by its own authoritative demand instead of a guess.
-        if len(candidate.layers) != 1:
-            return None
-        if candidate.layers[0].clip_id != next_video.clip_id:
+        # The authoritative demand at the cut contains every layer that will
+        # be displayed there.  Prewarm that complete stack, including overlays
+        # that continue across the cut, so promotion can remove the loading
+        # flash without inventing a second composition path.
+        if not any(
+            layer.clip_id == next_video.clip_id for layer in candidate.layers
+        ):
             return None
         return candidate
 

@@ -138,6 +138,21 @@ pub fn compose_canvas_layers(
     layers: &[CompositorLayer],
     cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, DecodeError> {
+    compose_canvas_layers_with_scratch(
+        canvas_width_pixels, canvas_height_pixels, canvas_pixel_aspect,
+        layers, cancel, &mut Vec::new(),
+    )
+}
+
+/// Reuse the worker-owned accumulator; output remains owned by its delivery.
+pub(crate) fn compose_canvas_layers_with_scratch(
+    canvas_width_pixels: i64,
+    canvas_height_pixels: i64,
+    canvas_pixel_aspect: Rational,
+    layers: &[CompositorLayer],
+    cancel: &dyn Fn() -> bool,
+    accumulator: &mut Vec<f64>,
+) -> Result<Vec<u8>, DecodeError> {
     if canvas_width_pixels <= 0 || canvas_height_pixels <= 0 {
         return Err(compositor_error("Program canvas dimensions must be positive"));
     }
@@ -180,7 +195,8 @@ pub fn compose_canvas_layers(
         ));
     }
     // Accumulator channels are `f64` and are rounded only once at the end.
-    let mut accumulator = vec![0.0f64; output_width as usize * output_height as usize * 3];
+    accumulator.resize(output_width as usize * output_height as usize * 3, 0.0);
+    accumulator.fill(0.0);
     for layer in layers {
         compose_layer(
             layer,
@@ -188,13 +204,20 @@ pub fn compose_canvas_layers(
             output_height,
             canvas_center_x,
             canvas_center_y,
-            &mut accumulator,
+            accumulator,
             cancel,
         )?;
     }
     let mut output = vec![0u8; output_bytes];
-    for (index, value) in accumulator.iter().enumerate() {
-        output[index] = clamp_round_half_up(*value);
+    let row_bytes = output_width as usize * 3;
+    for row in 0..output_height as usize {
+        if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let start = row * row_bytes;
+        for index in start..start + row_bytes {
+            output[index] = clamp_round_half_up(accumulator[index]);
+        }
     }
     Ok(output)
 }
@@ -235,7 +258,7 @@ fn compose_layer(
     if !layer.source_pixel_aspect.is_positive() {
         return Err(compositor_error("Source pixel aspect ratio must be positive"));
     }
-    if !(0..=1).contains(&layer.opacity.num) || layer.opacity.den <= 0 {
+    if layer.opacity.num < 0 || layer.opacity.num > layer.opacity.den || layer.opacity.den <= 0 {
         return Err(compositor_error("Clip opacity must be in [0, 1]"));
     }
     let opacity = rational_to_f64(layer.opacity);
@@ -247,20 +270,29 @@ fn compose_layer(
     }
     // Apply the Core display transform; the returned frame is the W' x H'
     // raster used by the source display extent and sampling.
-    let display = finalize_frame(
-        FrameData {
-            presentation: Rational::from_i64(0),
-            width: layer.width,
-            height: layer.height,
-            line_size: layer.width as usize * 3,
-            payload: layer.raster.clone(),
-        },
-        layer.mirrored_horizontally,
-        layer.display_rotation_degrees_cw,
-        cancel,
-    )?;
-    let display_width = display.width as usize;
-    let display_height = display.height as usize;
+    let transformed;
+    let (display_width, display_height, display_payload) =
+        if !layer.mirrored_horizontally && layer.display_rotation_degrees_cw == 0 {
+            (layer.width as usize, layer.height as usize, layer.raster.as_slice())
+        } else {
+            transformed = finalize_frame(
+                FrameData {
+                    presentation: Rational::from_i64(0),
+                    width: layer.width,
+                    height: layer.height,
+                    line_size: layer.width as usize * 3,
+                    payload: layer.raster.clone(),
+                },
+                layer.mirrored_horizontally,
+                layer.display_rotation_degrees_cw,
+                cancel,
+            )?;
+            (
+                transformed.width as usize,
+                transformed.height as usize,
+                transformed.payload.as_slice(),
+            )
+        };
     let source_par = rational_to_f64(layer.source_pixel_aspect);
     if !source_par.is_finite() || source_par <= 0.0 {
         return Err(compositor_error(
@@ -297,14 +329,44 @@ fn compose_layer(
     let (cos, sin) = clip_rotation(rotation);
     let inverse_scale = 1.0 / scale;
     let source_stride = display_width * 3;
-    let display_payload = &display.payload;
-    for row in 0..output_height {
+    if display_width as i64 == output_width
+        && display_height as i64 == output_height
+        && source_par == 1.0
+        && position_x == 0.0
+        && position_y == 0.0
+        && scale == 1.0
+        && rotation == 0.0
+    {
+        compose_identity_layer(
+            display_payload,
+            output_width,
+            output_height,
+            opacity,
+            accumulator,
+            cancel,
+        )?;
+        return Ok(());
+    }
+    // Bilinear filtering has half a source pixel of support beyond each
+    // edge. Visit only its transformed bounding rectangle; pixels outside
+    // have zero coverage and cannot change the accumulator.
+    let half_w = (display_extent_w + par_x) * scale / 2.0;
+    let half_h = (display_extent_h + par_y) * scale / 2.0;
+    let radius_x = cos.abs() * half_w + sin.abs() * half_h;
+    let radius_y = sin.abs() * half_w + cos.abs() * half_h;
+    let center_x = canvas_center_x + position_x;
+    let center_y = canvas_center_y + position_y;
+    let left = ((center_x - radius_x - 0.5).floor() as i64).clamp(0, output_width);
+    let right = ((center_x + radius_x + 0.5).ceil() as i64).clamp(0, output_width);
+    let top = ((center_y - radius_y - 0.5).floor() as i64).clamp(0, output_height);
+    let bottom = ((center_y + radius_y + 0.5).ceil() as i64).clamp(0, output_height);
+    for row in top..bottom {
         if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
             return Err(DecodeError::Cancelled);
         }
         let pixel_y = row as f64 + 0.5;
         let delta_y = pixel_y - canvas_center_y - position_y;
-        for column in 0..output_width {
+        for column in left..right {
             let pixel_x = column as f64 + 0.5;
             let delta_x = pixel_x - canvas_center_x - position_x;
             // Inverse Clip Transform: s = source_center + (1/scale) R(-θ) d.
@@ -327,6 +389,29 @@ fn compose_layer(
             let w10 = fx * (1.0 - fy);
             let w01 = (1.0 - fx) * fy;
             let w11 = fx * fy;
+            // Interior samples have full coverage. Keep the same tap and
+            // arithmetic order as the edge path, without checking every
+            // tap's bounds and weight for every pixel.
+            if x0i >= 0 && y0i >= 0
+                && x1i < display_width as i64 && y1i < display_height as i64
+            {
+                let a = y0i as usize * source_stride + x0i as usize * 3;
+                let b = a + 3;
+                let c = a + source_stride;
+                let d = c + 3;
+                let coverage = ((w00 + w10) + w01) + w11;
+                let alpha = coverage * opacity;
+                let index = (row as usize * output_width as usize + column as usize) * 3;
+                for channel in 0..3 {
+                    let color = ((w00 * display_payload[a + channel] as f64
+                        + w10 * display_payload[b + channel] as f64)
+                        + w01 * display_payload[c + channel] as f64)
+                        + w11 * display_payload[d + channel] as f64;
+                    accumulator[index + channel] = accumulator[index + channel]
+                        * (1.0 - alpha) + (color / coverage) * alpha;
+                }
+                continue;
+            }
             let mut coverage = 0.0f64;
             let mut color = [0.0f64; 3];
             for (x, y, weight) in [
@@ -357,6 +442,30 @@ fn compose_layer(
                 accumulator[index + channel] =
                     accumulator[index + channel] * (1.0 - alpha) + sampled * alpha;
             }
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn compose_identity_layer(
+    payload: &[u8],
+    output_width: i64,
+    output_height: i64,
+    opacity: f64,
+    accumulator: &mut [f64],
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), DecodeError> {
+    let width = output_width as usize;
+    for row in 0..output_height as usize {
+        if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let row_start = row * width * 3;
+        for pixel in 0..width * 3 {
+            let index = row_start + pixel;
+            let source = payload[index] as f64;
+            accumulator[index] = accumulator[index] * (1.0 - opacity) + source * opacity;
         }
     }
     Ok(())
@@ -507,6 +616,35 @@ mod tests {
             .expect("opacity compose");
         // A = lower * (1 - 0.5) + upper * 0.5 = (50, 0, 100).
         assert_eq!(&output[..], &[50, 0, 100]);
+    }
+
+    #[test]
+    fn reused_accumulator_matches_fresh_composition_and_clears_old_pixels() {
+        let mut scratch = Vec::new();
+        let mut layer = identity_layer(solid(4, 4, [200, 100, 40]), 4, 4);
+        for opacity in [Rational::new(1, 1), Rational::new(3, 4), Rational::new(0, 1)] {
+            layer.opacity = opacity;
+            let expected = compose_canvas_layers(4, 4, one(), &[layer.clone()], &never_cancel())
+                .unwrap();
+            let actual = compose_canvas_layers_with_scratch(
+                4, 4, one(), &[layer.clone()], &never_cancel(), &mut scratch,
+            ).unwrap();
+            assert_eq!(actual, expected);
+        }
+        let empty = compose_canvas_layers_with_scratch(
+            2, 2, one(), &[], &never_cancel(), &mut scratch,
+        ).unwrap();
+        assert_eq!(empty, vec![0; 12]);
+        assert_eq!(scratch.len(), 12);
+    }
+
+    #[test]
+    fn opacity_accepts_non_unit_numerators() {
+        let mut layer = identity_layer(solid(4, 4, [200, 100, 40]), 4, 4);
+        layer.opacity = Rational::new(3, 4);
+        let output = compose_canvas_layers(4, 4, one(), &[layer], &never_cancel())
+            .expect("three quarter opacity");
+        assert_eq!(output, solid(4, 4, [150, 75, 30]));
     }
 
     #[test]

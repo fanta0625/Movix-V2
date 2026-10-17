@@ -415,6 +415,26 @@ impl VideoSourceSession {
         generation: i64,
         cancelled: &mut dyn FnMut(Python<'_>) -> bool,
     ) -> Result<DecodedFrame, DecodeError> {
+        self.decode_impl(Some(py), target, generation, &mut || cancelled(py))
+    }
+
+    /// Decode on the native worker without acquiring the Python GIL.
+    pub fn decode_native(
+        &mut self,
+        target: Rational,
+        generation: i64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<DecodedFrame, DecodeError> {
+        self.decode_impl(None, target, generation, cancelled)
+    }
+
+    fn decode_impl(
+        &mut self,
+        py: Option<Python<'_>>,
+        target: Rational,
+        generation: i64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<DecodedFrame, DecodeError> {
         if self.closed || self.core.is_none() {
             return Err(DecodeError::SessionClosed);
         }
@@ -426,7 +446,7 @@ impl VideoSourceSession {
                 ),
             });
         }
-        if cancelled(py) {
+        if cancelled() {
             return Err(DecodeError::Cancelled);
         }
         if self.active_generation != Some(generation) {
@@ -483,19 +503,19 @@ impl VideoSourceSession {
 
     fn scan_to(
         &mut self,
-        py: Python<'_>,
+        py: Option<Python<'_>>,
         target: &Rational,
-        cancelled: &mut dyn FnMut(Python<'_>) -> bool,
+        cancelled: &mut dyn FnMut() -> bool,
     ) -> Result<Option<DecodedFrame>, DecodeError> {
         loop {
-            if cancelled(py) {
+            if cancelled() {
                 return Err(DecodeError::Cancelled);
             }
             let raw = self.take_raw(py)?;
             if raw.is_none() {
                 return self.decoded_cursor();
             }
-            if cancelled(py) {
+            if cancelled() {
                 self.lookahead = raw;
                 return Err(DecodeError::Cancelled);
             }
@@ -515,14 +535,14 @@ impl VideoSourceSession {
                     if let Some(value) = raw {
                         self.set_cursor(value);
                     }
-                    if cancelled(py) {
+                    if cancelled() {
                         return Err(DecodeError::Cancelled);
                     }
                     return self.decoded_cursor();
                 }
                 RawAction::Lookahead => {
                     self.lookahead = raw;
-                    if cancelled(py) {
+                    if cancelled() {
                         return Err(DecodeError::Cancelled);
                     }
                     return self.decoded_cursor();
@@ -549,14 +569,14 @@ impl VideoSourceSession {
         self.cursor_decoded = None;
     }
 
-    fn take_raw(&mut self, py: Python<'_>) -> Result<Option<RawFrame>, DecodeError> {
+    fn take_raw(&mut self, py: Option<Python<'_>>) -> Result<Option<RawFrame>, DecodeError> {
         if let Some(raw) = self.lookahead.take() {
             return Ok(Some(raw));
         }
         self.read_next_raw(py)
     }
 
-    fn read_next_raw(&mut self, py: Python<'_>) -> Result<Option<RawFrame>, DecodeError> {
+    fn read_next_raw(&mut self, py: Option<Python<'_>>) -> Result<Option<RawFrame>, DecodeError> {
         loop {
             if self.is_interrupted() {
                 return Err(DecodeError::Cancelled);
@@ -605,9 +625,13 @@ impl VideoSourceSession {
                 .map(|core| unsafe { core.input.as_ptr() as usize })
                 .ok_or(DecodeError::SessionClosed)?;
             let packet = self.packet as usize;
-            let read = py.detach(move || unsafe {
+            let read_packet = move || unsafe {
                 ffi::av_read_frame(context as *mut _, packet as *mut _)
-            });
+            };
+            let read = match py {
+                Some(py) => py.detach(read_packet),
+                None => read_packet(),
+            };
             if read == ffi::AVERROR_EOF {
                 let core = self.core.as_mut().ok_or(DecodeError::SessionClosed)?;
                 let sent =
@@ -651,7 +675,7 @@ impl VideoSourceSession {
         }
     }
 
-    fn seek(&mut self, py: Python<'_>, target: &Rational) -> Result<(), DecodeError> {
+    fn seek(&mut self, py: Option<Python<'_>>, target: &Rational) -> Result<(), DecodeError> {
         if self.is_interrupted() {
             return Err(DecodeError::Cancelled);
         }
@@ -667,14 +691,18 @@ impl VideoSourceSession {
             .map(|core| unsafe { core.input.as_ptr() as usize })
             .ok_or(DecodeError::SessionClosed)?;
         let stream_index = self.stream_index as i32;
-        let result = py.detach(move || unsafe {
+        let seek_frame = move || unsafe {
             ffi::av_seek_frame(
                 context as *mut _,
                 stream_index,
                 ticks,
                 AVSEEK_FLAG_BACKWARD,
             )
-        });
+        };
+        let result = match py {
+            Some(py) => py.detach(seek_frame),
+            None => seek_frame(),
+        };
         if result < 0 {
             return Err(cancelled_if_interrupted(
                 self.is_interrupted(),
