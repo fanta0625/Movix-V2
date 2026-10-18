@@ -333,3 +333,46 @@ Product/Contract 拥有，不采用自动补帧或自动缩短行为。未增加
 `E:\projects\Movix-V2\tests\.tmp\transition-inspection-20261018\`，含测试日志、
 中英文截图、输入与 bytecode cache；待操作者确认无进程使用并复核路径归属后，
 仅清除此任务目录。它不是可提交 fixture 或长期证据 owner；行为回归保存在上述测试中。
+
+## 视频转场前置：实际媒体信息复查（2026-10-18）
+
+正式 Workspace 的“转场余量”面板新增“检查实际媒体”和“取消检查”，复用 Workspace
+唯一 `MediaObservationOwner` 的异步 FULL_SCAN。只请求两侧 Video Element 对应的
+Asset，按当前 owner 的基线分类及严格 Stream facts 比较拒绝离线、缺失、改变、
+binding mismatch、无法扫描/解码的素材；无保存基线的完整 fresh 结果保持“未验证”。
+当前观察的 duration 用于重新计算余量，不写入 Project。
+
+成功提示明确限定为“当前素材信息符合”，同时说明转场渲染和精确余量取帧尚未验证。
+这不是实际 transition，也不是 Preview/Export admission。仍需完整接入 Timeline-owned
+转场对象、持久格式、统一编辑历史、剪辑破坏保护、Program 进度及共享 compositor。
+没有新增 schema、公共导出或依赖；此次可独立集成的范围仅为上述只读复查，不关闭
+真实 transition 的后续实现或完整产品验收门。
+
+验证结果：
+
+- 受影响回归 **326 passed，0 skipped**：转场声明与实际媒体检查、Media Relink、
+  Timeline observation planning、MediaObservationOwner、正式 Workspace 语义、
+  Qt translation、窗口及布局、中英文窄面板渲染。
+- 最终边界补测 **24 passed，0 skipped**（与上一组有重叠，不相加）：实际文件
+  FULL_SCAN 与重试、不可用素材拒绝、无基线标签、基线变化与 Stream facts 变化、
+  未知声明时长及观察时长、混入其他 scope 的 member、NTSC 精确帧数。正式 Qt
+  控件覆盖 Cancel、修改 duration、切 selection、真实 opacity edit 推进 revision、
+  隐藏窗口后的迟到回调丢弃，并逐次检查无额外 Project/history/dirty 副作用。
+- 第一组命令：`python -m pytest tests/app/test_transition_inspection.py tests/app/test_transition_media_inspection.py tests/app/test_media_relink_product.py tests/app/test_timeline_media_observation_planning.py tests/media/test_observation_owner.py tests/ui/test_transition_inspection_semantic.py tests/ui/test_transition_media_inspection_semantic.py tests/ui/test_preview_composition_gestures.py tests/ui/test_qt_translation.py tests/ui/test_qt_workspace_layout_geometry.py tests/ui/test_qt_workspace_window.py -q --tb=short`。
+- 最终聚焦命令：`python -m pytest tests/app/test_transition_media_inspection.py tests/ui/test_transition_media_inspection_semantic.py -q --tb=short`。
+  两组均使用本任务目录内 TMP/TEMP/TMPDIR、PYTHONPYCACHEPREFIX 和独立 `--basetemp`。
+- PySide6/PyAV 均可用。280/480 宽中英文截图已复核，新按钮可见、文案完整、未越界；
+  字体注册仍在既有隔离渲染进程中。translation catalogue 无重复条目及未完成翻译；
+  新 Python 行宽与 `git diff --check` 通过。未改后端像素或执行协议，不复跑无关 native 门。
+
+按用户授权采用上述自动验收，不要求用户重复人工确认。可选正式入口复验：`movix`
+打开包含同轨相邻视频的工程，选择前一个 Clip，点“转场余量 → 检查实际媒体”；
+预期异步显示当前信息与余量，取消/改时长/换选区清除结果，缺失素材拒绝且不会
+新增转场或 dirty。本范围不产生物理声音、DPI、性能或精确 handle 取帧完成证据。
+
+验证进程已结束，临时路径已单独解析核验在当前仓库 `tests/.tmp/` 下且不是链接。
+自动审批审查拒绝 `Remove-Item -LiteralPath ... -Recurse -Force` 清理，返回
+`blocked by policy`，未绕过。保留精确目录为
+`E:\projects\Movix-V2\tests\.tmp\video-transitions-20261018\`，包括失败调查及最终通过
+日志、隔离渲染截图、输入和 bytecode。操作者复核没有进程使用且路径仍属本任务后，
+仅清除此目录；它不是可提交 fixture 或长期 snapshot owner。

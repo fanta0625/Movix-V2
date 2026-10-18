@@ -401,9 +401,10 @@ Cross Dissolve 估算面板。它对应 `FXK-REQ-019`–`024` 的结构/声明�
   `Q = min(右侧可见视频帧数, 左侧出点后声明余量帧数)`，则声明时长上限分别为
   居中 `min(2P + 1, 2Q)`、切点前 `P`、切点后 `Q`。上限允许为零；超过时显示
   缩短时长/重新修剪提示，不自动钳制输入、冻结/重复画面或修改 Clip。
-- 面板持续说明“工程声明估算，尚未验证实际媒体，不会添加转场”。offline/changed/
+- 声明区域持续说明“工程声明估算，尚未验证实际媒体，不会添加转场”。offline/changed/
   decode failure 不会被该估算宣布为可执行；结果不能作为 Preview/Export 或持久修改的
-  admission evidence。实际媒体 observation、转场对象、进度与共享 compositor 接线仍未实现。
+  admission evidence。实际媒体信息复查见下文；转场对象、精确 handle 取帧、进度与
+  共享 compositor 接线仍未实现。
 - 计算与控件草稿为 per-tab session-only；selection/revision 改变时重算并清除旧目标结果，
   不写 Project、JSON、history、dirty 或 revision。无新增公共导出或持久字段。
 
@@ -412,6 +413,35 @@ Cross Dissolve 估算面板。它对应 `FXK-REQ-019`–`024` 的结构/声明�
 验证入口为 `tests/app/test_transition_inspection.py` 与
 `tests/ui/test_transition_inspection_semantic.py`，中英文窄面板渲染复用
 `tests/ui/test_preview_composition_gestures.py` 的隔离 Qt 字体进程。
+
+#### 实际媒体信息复查
+
+同一面板的“检查实际媒体”只读动作由 Workspace 的唯一 `MediaObservationOwner`
+执行异步 FULL_SCAN，不在 GUI 线程 probe，也不创建另一 observation owner：
+
+- 只请求切点两侧 Video Element 的 Asset；同 Asset 去重，不因无关轨或 Audio Element
+  的问题阻止此检查。请求绑定 tab/session/runtime/generation、Project revision 与
+  source context，返回值必须精确覆盖原 batch/request/member scope。
+- 复用现有 Timeline 媒体分类及严格 Stream facts 比较；missing/offline/changed、
+  unsupported、unbound、binding mismatch、扫描/解码失败均不得显示成功。路径、
+  全局 Stream index、format Stream ID、duration、cadence、presentation offset
+  及 display transform 按既有 owner 规则核对，不替用户接受新的媒体基线。
+- 使用当前观察的 Stream duration 重新计算两侧余量和时长上限，沿用上述精确帧规则。
+  工程 duration 未知时可以展示当前完整观察得到的时长，但不反写工程。无已保存
+  baseline 的 fresh 完整结果始终附“未验证”标签，不伪造基线匹配。
+- 成功提示仅表示当前媒体信息符合该范围计算，并明确“尚未验证转场渲染及精确余量
+  取帧”；FULL_SCAN 的完整 cadence 观察不是任意 conform/sample 的可执行性保证。
+  该结果是前置诊断，仍不能作为真实转场添加、Preview 或 Export admission。
+- Cancel、selection/revision、对齐/时长改变及面板隐藏立即撤销本 consumer 的结果与
+  pending subscription；其他 consumer 的物理工作不受影响。迟到结果按 subscription
+  和当前 source scope 丢弃。重试建立新 batch，不把已完成结果当作新的 fresh 检查。
+- 正常、拒绝、取消与重试都不修改 Project、JSON、history、dirty 或 revision；不增加
+  公共导出、schema、第三方依赖或第二渲染路线。
+
+纯消费检查由 `movix.app._transition_media_inspection` 拥有，Qt 面板只管理自身订阅和
+可见反馈。验证入口为 `tests/app/test_transition_media_inspection.py`、
+`tests/ui/test_transition_media_inspection_semantic.py`；后者包含实际媒体扫描与真实
+Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 
 ## 10. 用户可见结果矩阵
 

@@ -307,7 +307,8 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 ### 10.8 验证范围
 
-转场接线前的只读声明余量检查已由正式 Workspace 消费，行为与证据边界见
+转场接线前的只读声明余量检查与实际媒体信息异步复查已由正式 Workspace 消费，
+后者复用唯一 MediaObservationOwner，不构成精确 handle 取帧 admission。行为与证据边界见
 [Effects Contract §9.1](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#91-转场声明余量的只读检查)。
 它不改变持久模型或 Program owner，不完成 transition 家族；实际添加/调整/删除前，
 仍须同批确定并接入 Timeline-owned 转场、fresh media handles 验证、编辑破坏保护、

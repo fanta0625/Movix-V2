@@ -367,6 +367,30 @@ class WorkspaceDriver(QtSemanticDriver):
             raise AssertionError("missing transition inspection result")
         return tuple(label.text() for label in labels)
 
+    def check_transition_media(self, *, cancel: bool = False) -> None:
+        """Start or cancel a source check through the real inspector button."""
+        from PySide6.QtWidgets import QPushButton
+
+        name = "CancelCheck" if cancel else "CheckMedia"
+        button = self._tabs.currentWidget().findChild(
+            QPushButton, f"transitionInspection{name}",
+        )
+        if button is None:
+            raise AssertionError("missing transition media check button")
+        self._click_widget(button, description="transition media check")
+        self.process_events()
+
+    def transition_media_status(self) -> str:
+        """Observe source-check feedback without accessing a private handler."""
+        from PySide6.QtWidgets import QLabel
+
+        label = self._tabs.currentWidget().findChild(
+            QLabel, "transitionInspectionMediaStatus",
+        )
+        if label is None:
+            raise AssertionError("missing transition media check status")
+        return label.text()
+
     def open_audio_mix(self) -> None:
         """Reveal audio controls through the visible Workspace rail entry."""
         from PySide6.QtWidgets import QComboBox, QToolButton

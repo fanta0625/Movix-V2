@@ -2241,7 +2241,13 @@ class WorkspaceWindow(QMainWindow):
         audio_panel.project(project, session.editing.version)
         content_layout = panel._scroll_content.layout()
         content_layout.insertWidget(content_layout.count() - 1, audio_panel)
-        transition_panel = _TransitionInspectionPanel(panel._scroll_content)
+        transition_panel = _TransitionInspectionPanel(
+            panel._scroll_content,
+            observation_owner=self._workspace.media_observation_owner,
+            session=session_owner,
+            identity=(tab.tab_id, tab.session_id, tab.runtime_id,
+                      tab.runtime_generation),
+        )
         transition_panel.project(project, tab.project_revision, ())
         content_layout.insertWidget(content_layout.count() - 1, transition_panel)
         export_panel = ExportPanel(page)

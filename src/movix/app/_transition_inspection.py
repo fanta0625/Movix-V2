@@ -82,13 +82,17 @@ def _inspect_cross_dissolve(
     selected: tuple[str, ...],
     duration_frames: int,
     alignment: _CutAlignment,
+    *,
+    _source_durations: dict[str, Time] | None = None,
 ) -> _TransitionInspection:
     """Estimate a dissolve without probing, mutation, rounding or fallback.
 
     Odd centered durations put the extra frame after the cut. The outgoing
     Clip needs post-cut handles; the incoming Clip needs pre-cut handles.
     The interval must also stay inside both participating visible video
-    ranges. Unknown duration stays unknown, including a zero-required side.
+    ranges. Declared mode keeps unknown duration unknown, including a
+    zero-required side. The fresh media consumer can supply observed durations
+    only after checking the exact source bindings and stream facts.
     """
     if not isinstance(project, Project):
         raise TypeError("project must be a Project")
@@ -138,12 +142,16 @@ def _inspect_cross_dissolve(
             return _TransitionInspection(
                 "stream_confirmation_required", **identity,
             )
-        if stream.duration is None:
+        duration = (
+            stream.duration if _source_durations is None
+            else _source_durations[video.id]
+        )
+        if duration is None:
             return _TransitionInspection("source_duration_unknown", **identity)
-        if video.source_range.end > stream.duration:
+        if video.source_range.end > duration:
             return _TransitionInspection("source_bounds_invalid", **identity)
         available = (
-            stream.duration - video.source_range.end
+            duration - video.source_range.end
             if outgoing else video.source_range.start
         )
         handles.append(_whole_frames(available, rate))

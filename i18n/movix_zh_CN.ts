@@ -2183,5 +2183,81 @@ Declared duration limit: %5 frames</source><translation>工程声明的余量（
     <message><source>Source duration is unknown; a duration limit cannot be proved.</source><translation>源时长未知，无法确定时长上限。</translation></message>
     <message><source>A declared source range exceeds the stream duration.</source><translation>工程声明的源范围超出了流时长。</translation></message>
     <message><source>Exceeds declared handles or visible video. Shorten the duration or trim the clips; no frames will be repeated.</source><translation>超出声明余量或可见视频范围。请缩短时长或重新修剪片段；不会重复画面补帧。</translation></message>
+    <message>
+        <source>Actual source duration is unknown; bounds cannot be proved.</source>
+        <translation>实际素材时长未知，无法确认余量范围。</translation>
+    </message>
+    <message>
+        <source>Cancel check</source>
+        <translation>取消检查</translation>
+    </message>
+    <message>
+        <source>Check actual media</source>
+        <translation>检查实际媒体</translation>
+    </message>
+    <message>
+        <source>Checking actual media…</source>
+        <translation>正在检查实际媒体…</translation>
+    </message>
+    <message>
+        <source>Current handles (frames): left %1, right %2; limit %3.</source>
+        <translation>当前余量（帧）：左侧 %1，右侧 %2；时长上限 %3。</translation>
+    </message>
+    <message>
+        <source>Current source bounds are insufficient. Shorten the duration or trim the clips.</source>
+        <translation>实际素材余量不足。请缩短转场时长或重新修剪片段。</translation>
+    </message>
+    <message>
+        <source>Current source facts fit. Transition rendering and exact handle samples are not yet verified.</source>
+        <translation>当前素材信息符合要求。尚未验证转场渲染及精确余量取帧。</translation>
+    </message>
+    <message>
+        <source>Media changed. Relink or replace it first.</source>
+        <translation>媒体已改变。请先重新链接或替换。</translation>
+    </message>
+    <message>
+        <source>Media check could not start. Retry the check.</source>
+        <translation>无法开始媒体检查，请重试。</translation>
+    </message>
+    <message>
+        <source>Media is missing. Relink it first.</source>
+        <translation>媒体缺失。请先重新链接。</translation>
+    </message>
+    <message>
+        <source>Media is offline. Restore access and retry.</source>
+        <translation>媒体离线。请恢复访问后重试。</translation>
+    </message>
+    <message>
+        <source>Media verification failed. Retry with current media.</source>
+        <translation>媒体检查失败。请使用当前媒体重试。</translation>
+    </message>
+    <message>
+        <source>Reselect both source streams first.</source>
+        <translation>请先重新选择两侧素材的媒体流。</translation>
+    </message>
+    <message>
+        <source>Source stream facts changed. Reselect the stream first.</source>
+        <translation>素材流信息已改变。请先重新选择媒体流。</translation>
+    </message>
+    <message>
+        <source>The clip range exceeds the actual source duration.</source>
+        <translation>片段范围超出实际素材时长。</translation>
+    </message>
+    <message>
+        <source>The source stream binding mismatches.</source>
+        <translation>素材流绑定不匹配。</translation>
+    </message>
+    <message>
+        <source>The target changed. Select the cut again and retry.</source>
+        <translation>目标已改变。请重新选择切点后重试。</translation>
+    </message>
+    <message>
+        <source>This media source is unsupported.</source>
+        <translation>不支持此媒体来源。</translation>
+    </message>
+    <message>
+        <source>Unverified: this asset has no saved media baseline.</source>
+        <translation>未验证：此素材没有已保存的媒体基线。</translation>
+    </message>
   </context>
 </TS>

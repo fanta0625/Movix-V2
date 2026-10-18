@@ -54,6 +54,11 @@ API Map只导航当前公共面，不是运行时manifest或计划API oracle。�
 
 ## 集成、foundation与原子切换
 
+用户当前采用串行开发：默认直接在现有 workspace 的 `main` 分支修改，不自行新建
+workspace、worktree 或功能/集成分支。需要隔离开发时，先说明具体原因并取得用户
+明确授权；下述隔离分支流程仅在用户选择该方式后适用。此约定不改变提交、合并或
+push 仍须明确 Git 授权的规则，也不放宽模型、格式和 consumer 必须原子接线的要求。
+
 跨多个子任务且长期占用工作树的硬切换使用`integration/*`分支或独立worktree，稳定分支只接收通过最终门的结果。即使剩余consumer未迁移、全仓有已登记预期失败，也只有单批聚焦测试、`git diff --check`和归属审计全部通过后，用户才能授权checkpoint commit。checkpoint必须同时满足：
 
 ```text

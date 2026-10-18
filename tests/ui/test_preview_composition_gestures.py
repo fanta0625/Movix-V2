@@ -271,9 +271,17 @@ def test_static_effects_controls_translate_and_render_within_panels(
                 "符合声明范围；仍需验证实际媒体。" if locale == "zh_CN"
                 else "Fits declared bounds; media verification is still required."
             )
+            assert inspector.check_media.text() == (
+                "检查实际媒体" if locale == "zh_CN" else "Check actual media"
+            )
+            assert inspector.cancel_check.text() == (
+                "取消检查" if locale == "zh_CN" else "Cancel check"
+            )
             for control in (
                 inspector.alignment, inspector.duration, inspector.target,
                 inspector.details, inspector.status,
+                inspector.check_media, inspector.cancel_check,
+                inspector.media_status,
             ):
                 assert inspector.rect().contains(control.geometry())
             assert inspector.grab().save(str(

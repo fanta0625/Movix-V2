@@ -1,0 +1,119 @@
+"""Fresh source-fact checks for the read-only transition inspector.
+
+The Workspace consumes owner-issued FULL_SCAN deliveries. A successful check
+establishes current stream facts, not a persisted transition or per-sample
+handle execution guarantee.
+"""
+
+from dataclasses import dataclass
+
+from movix.core import Project, Time
+from movix.media import (
+    AssetObservedMedia,
+    MediaObservationBatchDelivery,
+    MediaObservationBatchRequest,
+    MediaObservationLifecycle,
+    MediaObservationScope,
+)
+
+from ._transition_inspection import (
+    _CutAlignment,
+    _TransitionInspection,
+    _inspect_cross_dissolve,
+    _selected_cut,
+)
+from .media_observation_planning import (
+    _classify_timeline_media_against_asset,
+    _timeline_media_observation_request,
+)
+from .media_relink import _stream_facts_match
+
+
+@dataclass(frozen=True, slots=True)
+class _TransitionMediaInspection:
+    """A scoped source check; never usable as transition admission evidence."""
+
+    reason: str | None
+    inspection: _TransitionInspection | None = None
+    unverified: bool = False
+
+
+def _transition_media_request(
+    project: Project, selected: tuple[str, ...], scope: MediaObservationScope,
+) -> MediaObservationBatchRequest:
+    """Request only the two cut video assets, deduplicating shared sources."""
+    pair = _selected_cut(project, selected)
+    if pair is None or any(not clip.video_elements for clip in pair):
+        raise ValueError("A touching video cut is required")
+    asset_ids = sorted({clip.video_elements[0].asset_id for clip in pair})
+    return MediaObservationBatchRequest(tuple(
+        _timeline_media_observation_request(project, asset_id, scope)
+        for asset_id in asset_ids
+    ))
+
+
+def _inspect_transition_media(
+    project: Project,
+    selected: tuple[str, ...],
+    duration_frames: int,
+    alignment: _CutAlignment,
+    *,
+    scope: MediaObservationScope,
+    delivery: MediaObservationBatchDelivery,
+) -> _TransitionMediaInspection:
+    """Reject stale, incomplete, changed and mismatched source evidence."""
+    request = _transition_media_request(project, selected, scope)
+    if (
+        scope.project_id != project.id or delivery.request != request
+        or delivery.lifecycle not in (
+            MediaObservationLifecycle.READY, MediaObservationLifecycle.FAILED,
+        )
+        or delivery.revision is None
+        or any(member.request != expected for member, expected in zip(
+            delivery.members, request.requests, strict=True,
+        ))
+    ):
+        return _TransitionMediaInspection("stale")
+    members = {member.request.asset_id: member for member in delivery.members}
+    durations: dict[str, Time] = {}
+    unverified = False
+    pair = _selected_cut(project, selected)
+    assert pair is not None  # Validated by the request builder above.
+    for clip in pair:
+        video = clip.video_elements[0]
+        asset = project.get_asset(video.asset_id)
+        stream = asset.get_stream(video.stream_id)
+        member = members[asset.id]
+        observation = member.result
+        classification = _classify_timeline_media_against_asset(
+            asset_baseline=asset.expected_media_baseline,
+            observation=observation, failure=member.failure,
+            expected_asset_id=asset.id, expected_binding=stream.binding,
+        )
+        if classification.token not in ("match", "unverified"):
+            return _TransitionMediaInspection(classification.token)
+        if (
+            member.lifecycle is not MediaObservationLifecycle.READY
+            or member.evidence_id is None
+            or not isinstance(observation, AssetObservedMedia)
+            or observation.location != member.request.location
+        ):
+            return _TransitionMediaInspection("observation_failed")
+        signature = next(
+            value for value in observation.revision_signature.physical_streams
+            if value.container_stream_index
+            == stream.binding.container_stream_index
+        )
+        if not _stream_facts_match(stream, signature):
+            return _TransitionMediaInspection("stream_facts_changed")
+        if signature.duration is None:
+            return _TransitionMediaInspection("source_duration_unknown")
+        durations[video.id] = signature.duration
+        unverified |= classification.token == "unverified"
+    inspection = _inspect_cross_dissolve(
+        project, selected, duration_frames, alignment,
+        _source_durations=durations,
+    )
+    return _TransitionMediaInspection(
+        inspection.reason, inspection, unverified,
+    )
