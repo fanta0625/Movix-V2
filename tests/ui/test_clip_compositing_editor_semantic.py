@@ -17,7 +17,6 @@ from fractions import Fraction
 import importlib.util
 import os
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 
@@ -26,13 +25,8 @@ pytestmark = pytest.mark.skipif(
     reason="PySide6 is not installed",
 )
 
-from movix.app import (  # noqa: E402
-    CommandId,
-    CommandResultStatus,
-    SaveWorkspaceProjectRequest,
-    WorkspaceCommandInvocation,
-)
 from movix.core import (  # noqa: E402
+    ClipTransform,
     ContainerStreamBinding,
     FrameRate,
     LocalSemanticMediaTarget,
@@ -282,6 +276,14 @@ def test_settings_fields_commit_same_persistent_values(
         )
         assert after_scale.editing.history.entry_count == 2
 
+        preview.set_compositing_field(_TRANSFORM_ROTATION, "-90")
+        workspace.wait_for(
+            lambda: _compositing(session).transform.rotation_degrees_cw
+            == Fraction(270),
+            description="negative rotation to normalize through the real field",
+        )
+        assert preview.compositing_field_text(_TRANSFORM_ROTATION) == "270"
+
         # A no-op submission must not create an entry or advance the revision.
         frozen = session.observe()
         preview.set_compositing_field(_TRANSFORM_SCALE, "3/2")
@@ -301,6 +303,7 @@ def test_settings_fields_commit_same_persistent_values(
         compositing = _compositing(session)
         assert compositing.transform.position_x == Fraction(100)
         assert compositing.transform.scale == Fraction(3, 2)
+        assert compositing.transform.rotation_degrees_cw == Fraction(270)
 
         # An out-of-range opacity reverts to the current Project value.
         preview.set_compositing_field(_OPACITY, "3/2")
@@ -378,25 +381,13 @@ def test_save_reopen_restores_compositing(
             description="opacity to commit before save",
             observe=lambda: _compositing(session).opacity,
         )
-        router = window._command_router
-        target = router.snapshot().current_target
-        assert target is not None
-        save = router.dispatch(
-            WorkspaceCommandInvocation(
-                f"save-{uuid4().hex}",
-                CommandId.DOCUMENT_SAVE,
-                router.snapshot().workspace_revision,
-                target=target,
-                payload=SaveWorkspaceProjectRequest(
-                    target.tab_id,
-                    target.session_id,
-                    target.expected_tab_revision,
-                    target.expected_session_revision,
-                    target.expected_project_revision,
-                ),
-            )
+        preview.set_compositing_field(_TRANSFORM_ROTATION, "45/2")
+        preview.set_compositing_field(_TRANSFORM_SCALE, "3/2")
+        workspace.save_current_project()
+        workspace.wait_for(
+            lambda: not session.observe().state.is_dirty,
+            description="Ctrl+S to save the current compositing values",
         )
-        assert save.status is CommandResultStatus.EXECUTED
 
         reopened = WorkspaceWindow()
         try:
@@ -408,9 +399,156 @@ def test_save_reopen_restores_compositing(
             compositing = project.timeline.get_clip("clip-v1").compositing
             assert compositing is not None
             assert compositing.transform.position_x == Fraction(120)
+            assert compositing.transform.scale == Fraction(3, 2)
+            assert compositing.transform.rotation_degrees_cw == Fraction(45, 2)
             assert compositing.opacity == Fraction(1, 4)
         finally:
             reopened.close()
+    finally:
+        window.hide()
+        window.deleteLater()
+        qt_application.processEvents()
+
+
+def test_tab_switch_cancels_drag_and_keeps_compositing_isolated(
+    qt_application: object,
+    tmp_path: Path,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    first_path = _project(tmp_path / "first.movix")
+    second_path = _project(tmp_path / "second.movix")
+    window = WorkspaceWindow()
+    try:
+        window, workspace, timeline, first, preview = _select(
+            window, qt_application, first_path
+        )
+        preview.set_compositing_field(_TRANSFORM_X, "25")
+        baseline = first.observe()
+        preview.press_composition_center()
+        preview.move_composition_by(40, 20)
+        assert preview.is_dragging_composition()
+
+        assert window.open_project(second_path) is not None
+        workspace.process_events()
+        second = _current_session(window)
+        assert not preview.is_dragging_composition()
+        second_timeline = workspace.timeline()
+        second_timeline.select_clip("clip-v1")
+        second_preview = workspace.preview()
+        second_preview.set_compositing_field(_OPACITY, "1/3")
+        assert _compositing(second).opacity == Fraction(1, 3)
+        assert _compositing(second).transform.position_x == Fraction(0)
+
+        workspace.select_tab(0)
+        preview.release_composition()
+        assert first.observe().state == baseline.state
+        assert first.observe().editing == baseline.editing
+        assert _compositing(first).opacity == Fraction(1)
+        assert _compositing(first).transform.position_x == Fraction(25)
+        assert _compositing(second).opacity == Fraction(1, 3)
+    finally:
+        window.hide()
+        window.deleteLater()
+        qt_application.processEvents()
+
+
+@pytest.mark.parametrize("opacity", [False, True])
+def test_static_reset_is_one_undoable_edit_and_preserves_other_family(
+    qt_application: object,
+    tmp_path: Path,
+    opacity: bool,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    path = _project(tmp_path / "reset.movix")
+    window = WorkspaceWindow()
+    try:
+        _, workspace, timeline, session, preview = _select(
+            window, qt_application, path
+        )
+        for field, value in (
+            (_TRANSFORM_X, "120"), (_TRANSFORM_Y, "-35"),
+            (_TRANSFORM_SCALE, "3/2"), (_TRANSFORM_ROTATION, "45"),
+            (_OPACITY, "1/4"),
+        ):
+            preview.set_compositing_field(field, value)
+        original = _compositing(session)
+        baseline = session.observe()
+        preview.reset_compositing(opacity=opacity)
+        reset = _compositing(session)
+        assert reset.transform == (
+            original.transform if opacity else ClipTransform()
+        )
+        assert reset.opacity == (Fraction(1) if opacity else original.opacity)
+        after = session.observe()
+        assert after.state.project_revision == baseline.state.project_revision + 1
+        assert after.editing.history.entry_count == (
+            baseline.editing.history.entry_count + 1
+        )
+
+        # Already-default reset and discarded numeric drafts are no-ops.
+        field = _OPACITY if opacity else _TRANSFORM_X
+        preview.set_compositing_field(field, "0.5", commit=False)
+        preview.reset_compositing(opacity=opacity)
+        assert session.observe().state == after.state
+        assert session.observe().editing == after.editing
+        assert preview.compositing_field_text(field) == ("1" if opacity else "0")
+
+        timeline.click_undo()
+        assert _compositing(session) == original
+        timeline.click_redo()
+        assert _compositing(session) == reset
+        timeline.toggle_track_lock(0)
+        locked = session.observe()
+        # The other family is still non-default and must be protected by lock.
+        preview.reset_compositing(opacity=not opacity)
+        assert session.observe().state == locked.state
+        assert session.observe().editing == locked.editing
+        assert _compositing(session) == reset
+    finally:
+        window.hide()
+        window.deleteLater()
+        qt_application.processEvents()
+
+
+def test_revision_change_during_input_commit_discards_reset(
+    qt_application: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.ui.qt import WorkspaceWindow
+
+    path = _project(tmp_path / "stale_reset.movix")
+    window = WorkspaceWindow()
+    try:
+        _, workspace, timeline, session, preview = _select(
+            window, qt_application, path
+        )
+        preview.set_compositing_field(_TRANSFORM_X, "120")
+        preview.set_compositing_field(_TRANSFORM_Y, "35")
+        before_reset = _compositing(session)
+        input_method = qt_application.inputMethod()
+        commit = input_method.commit
+        intervened = False
+
+        def commit_with_undo() -> None:
+            nonlocal intervened
+            commit()
+            if not intervened:
+                intervened = True
+                timeline.click_undo()
+
+        # Model a pending IME/event-loop completion using the existing Qt port;
+        # both the intervening Undo and Reset still originate at real controls.
+        monkeypatch.setattr(input_method, "commit", commit_with_undo)
+        preview.reset_compositing()
+        assert intervened
+        assert _compositing(session).transform.position_x == Fraction(120)
+        assert _compositing(session).transform.position_y == Fraction(0)
+        assert session.observe().editing.history.entry_count == 2
+        timeline.click_redo()
+        assert _compositing(session) == before_reset
     finally:
         window.hide()
         window.deleteLater()

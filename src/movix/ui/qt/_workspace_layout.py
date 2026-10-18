@@ -110,6 +110,7 @@ class _WorkspaceLayout(QObject):
     """Own the current product tab's private nested splitter composition."""
 
     audio_mix_requested = Signal()
+    transition_inspection_requested = Signal()
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -870,6 +871,7 @@ class _WorkspaceLayout(QObject):
                 _WorkspaceIcon.MONITOR_PROGRAM,
             ),
             ("audio", self.tr("Audio mix"), _WorkspaceIcon.MEDIA_AUDIO),
+            ("transitions", self.tr("Handles"), _WorkspaceIcon.INFO),
         ):
             button = self._make_rail_entry(rail, section, label, icon_kind)
             self._rail_buttons[section] = button
@@ -877,6 +879,15 @@ class _WorkspaceLayout(QObject):
         layout.addStretch(1)
         self._set_active_rail_section("media")
         self._rail_buttons["audio"].setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._rail_buttons["transitions"].setFocusPolicy(
+            Qt.FocusPolicy.StrongFocus
+        )
+        self._rail_buttons["transitions"].setToolTip(
+            self.tr("Inspect transition handles")
+        )
+        self._rail_buttons["transitions"].setAccessibleName(
+            self.tr("Inspect transition handles")
+        )
         return rail
 
     def _make_rail_entry(
@@ -919,6 +930,9 @@ class _WorkspaceLayout(QObject):
         return button
 
     def _on_rail_entry_clicked(self, section: str) -> None:
+        if section == "transitions":
+            self.transition_inspection_requested.emit()
+            return
         if section == "audio":
             self.audio_mix_requested.emit()
             return

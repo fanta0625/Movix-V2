@@ -3,7 +3,7 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted（设计已记录并经复审；实现已接入生产 consumer 并提交，待最终复审与正式 GUI 人工验收）**。首批 Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成的精确参数、v0.6 closed 编码、Program/Preview/Export 行为、唯一像素阶段顺序与验收矩阵已收口。`Accepted` 表示设计边界已被接受，**不表示代码、schema、GUI、Export 或产品验收已完成**；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；实际接线与复审证据见配套架构 §12，正式 GUI 待验收。
+- 状态：**Accepted；首批 Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成已接线，按用户授权采用自动化产品验收**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.7（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
 - 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
@@ -104,13 +104,13 @@ compositing 是 Clip-owned 固定内容，不因时间编辑改变；以下为�
 
 实现必须在所有重建路径（`_clip_edit._rebuild`、`slip_clip`、`_detach._single_element_clip`、`_placement`、`_timeline_editor`、`app.timeline_editing`、compiler）显式传递或按上表清除该字段；不得依赖 dataclass 默认值静默丢失。
 
-## 4. Project JSON v0.6 边界
+## 4. Project JSON 编码边界
 
-- 基准格式：[Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md) 的顶层 closed 字段集合、`assets`、expected baseline、locator/context、Track/Element 结构继续有效（除本节新增 compositing 外；v0.6 自身继承 v0.5 未改写条款）。
-- 首批采用**单一新 schema** `movix.project.v0.6`（用户已确认方向）。按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：
-  - 同批唯一 reader/writer；v0.5 与更早 `.movix` 结构化拒绝（`project_format_unsupported_schema`）。
-  - **不提供**兼容 reader、migration、fallback、双 writer 或 v0.5 并存字段。
-  - 正式 fixture、example、smoke 输入同批重建；**不得覆盖或迁移用户工程** `test/测试用/test02.movix`，它在 v0.6 下被结构化拒绝属预期。
+- 首批 compositing 编码引入于 [Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)，当前由唯一格式 [Project JSON v0.7](../formats/PROJECT_JSON_V0_7.md) 继承；完整顶层、Track/Element 与音频字段由该格式 owner 拥有。
+- 当前唯一 schema 为 `movix.project.v0.7`。按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：
+  - 唯一 reader/writer；v0.6 与更早 `.movix` 结构化拒绝（`project_format_unsupported_schema`）。
+  - **不提供**兼容 reader、migration、fallback、双 writer 或旧 schema 并存字段。
+  - fixture、example、smoke 输入使用当前格式；**不得覆盖或迁移用户工程** `test/测试用/test02.movix`。
 - `items[]` 的 Clip closed 字段集合为 `{type, id, name, primary_element_id, timeline_range, compositing, elements, metadata}`。
   - 含视频 Element 的 Clip 必填 `compositing`；无视频 Element 的 Clip 出现 `compositing` 即拒绝。
 - `compositing` 是 closed mapping：
@@ -377,8 +377,41 @@ PreviewLayerRequest {
   - 拖动过程只更新 UI 草稿并即时预览；**释放时**才发出一次 command；Escape/Cancel/stale 丢弃草稿且零副作用（`FXK-REQ-053B`）。
   - 画布外编辑空间、构图框、手柄、素材越界部分**不进入** Program 像素或 Export；monitor zoom 不改变持久 Transform。
 - **设置面板**：选中 Clip 的 Transform 数值字段（position x/y、scale、rotation）与 opacity 字段，绑定当前 Project revision；提交走同一 command 与同一持久参数。
+- **静态重置**（`FXK-REQ-043`、`046`）：Reset Transform 将 position x/y、scale、rotation 一次恢复为 `(0, 0, 1, 0)`，保留 Clip Opacity；Reset Clip Opacity 只恢复为 `1`，保留全部 Transform。两者复用已有 edit/command，各至多一个 history 事务；默认值 no-op、locked/stale 拒绝均零副作用。不改变其他 Clip、音频或 monitor zoom。当前没有动画字段，不增加删除 keyframe 或动画确认的假入口。
 - 控件发现 stale（标签/Sequence/Clip/revision 变化）时丢弃草稿并按既有规则刷新，不提交。
+- 相同身份、revision 与值的重复投影不清除未提交草稿；实际 revision/目标变化、隐藏监看区域或越界拖动取消手势，后续 release 不得提交旧值或部分有效草稿。
 - 具体控件类型与布局由 Desktop UI owner 定义；本契约只要求入口真实、可提交、可撤销、绑定当前 revision，且不是 Effect stack 的假按钮。
+
+### 9.1 转场声明余量的只读检查
+
+正式 Workspace 左侧“转场余量”（English: Handles）入口展开节目设置中的
+Cross Dissolve 估算面板。它对应 `FXK-REQ-019`–`024` 的结构/声明范围检查子集，
+不是添加转场，也不是 `FXK-REQ-025`–`033` 的 fresh handles admission：
+
+- 选中一个 Clip 检查其出点；选中两个 Clip 时只接受同轨、顺序相邻且容器精确相接的
+  一对。两个视频 Element 必须分别延伸到切点/从切点开始；不跨轨、跨 gap 或越过
+  内部视频空白推测配对。
+- 时长输入单位为 Sequence edit frames，必须是正整数。居中时，切点前分配
+  `floor(N / 2)` 帧，切点后分配 `ceil(N / 2)` 帧；切点前/后对齐分别为 `(N, 0)` / `(0, N)`。
+  左素材所需额外余量是切点后帧数，右素材所需额外余量是切点前帧数。
+- 声明余量只从同一个已确认 Stream 的 stream-local `source_range` 与已知 `duration`
+  推导；`presentation_offset` 不增加余量。换算到 Sequence 帧向下取整，不向上补足。
+  任一侧 duration 未知、Stream 未确认或边界不成立时，不给出成功/零余量的替代结论。
+- 设 `P = min(左侧可见视频帧数, 右侧入点前声明余量帧数)`，
+  `Q = min(右侧可见视频帧数, 左侧出点后声明余量帧数)`，则声明时长上限分别为
+  居中 `min(2P + 1, 2Q)`、切点前 `P`、切点后 `Q`。上限允许为零；超过时显示
+  缩短时长/重新修剪提示，不自动钳制输入、冻结/重复画面或修改 Clip。
+- 面板持续说明“工程声明估算，尚未验证实际媒体，不会添加转场”。offline/changed/
+  decode failure 不会被该估算宣布为可执行；结果不能作为 Preview/Export 或持久修改的
+  admission evidence。实际媒体 observation、转场对象、进度与共享 compositor 接线仍未实现。
+- 计算与控件草稿为 per-tab session-only；selection/revision 改变时重算并清除旧目标结果，
+  不写 Project、JSON、history、dirty 或 revision。无新增公共导出或持久字段。
+
+生产 consumer 为 `movix.ui.qt._transition_inspection_panel`，私有纯计算由
+`movix.app._transition_inspection` 拥有；不存在 Core/Program/native 的候选 DTO 或第二执行路线。
+验证入口为 `tests/app/test_transition_inspection.py` 与
+`tests/ui/test_transition_inspection_semantic.py`，中英文窄面板渲染复用
+`tests/ui/test_preview_composition_gestures.py` 的隔离 Qt 字体进程。
 
 ## 10. 用户可见结果矩阵
 
@@ -401,7 +434,7 @@ PreviewLayerRequest {
 ## 11. 关键验收
 
 1. **Core 合法性**：`ClipTransform`/`ClipCompositing` 范围、rotation 规范化、最简表示、blend closed token、compositing 与视频 Element 双向存在规则；缺失/越界/类型错误 typed 拒绝；no-op 无变化；传播规则逐项。
-2. **JSON round-trip**：v0.6 参数编码/解码逐值不变（含负 position、非整 scale、非零 rotation、`None`）；writer 不含重复参数；v0.5 与更早 schema 结构化拒绝；compositing 与视频 Element 不匹配拒绝。
+2. **JSON round-trip**：当前 v0.7 参数编码/解码逐值不变（含负 position、非整 scale、非零 rotation、`None`）；writer 不含重复参数；v0.6 与更早 schema 结构化拒绝；compositing 与视频 Element 不匹配拒绝。
 3. **editing/history**：单 entry、revision、Undo/Redo、no-op unchanged、stale、locked、失败不入历史；dirty 与 saved baseline 一致。
 4. **Save/Reopen**：参数完整恢复；selection/frame/cache 不伪装恢复。
 5. **真实编辑入口**：构图框拖动/缩放、设置面板数值均经真实 intent→command→transaction 路径提交；释放才提交；草稿不写 Project；stale 丢弃；monitor zoom 不改 Project。

@@ -307,6 +307,66 @@ class WorkspaceDriver(QtSemanticDriver):
             semantic="project tab bar",
         )
 
+    def save_current_project(self) -> None:
+        """Save an existing document through the Workspace keyboard command."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        QTest.keyClick(
+            self.root, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier
+        )
+        self.process_events()
+
+    def open_transition_inspection(self) -> None:
+        """Reveal the read-only inspector through its real navigation entry."""
+        from PySide6.QtWidgets import QComboBox, QToolButton
+
+        page = self._tabs.currentWidget()
+        button = page.findChild(QToolButton, "movix-rail-entry-transitions")
+        if button is None:
+            raise AssertionError("missing transition handles navigation entry")
+        self._click_widget(button, description="Transition handles navigation")
+        editor = page.findChild(QComboBox, "transitionInspectionAlignment")
+        self.wait_for(
+            lambda: editor is not None and editor.hasFocus(),
+            description="transition inspector to become visible and focused",
+        )
+
+    def set_transition_inspection(
+        self, *, alignment_index: int, duration_frames: int,
+    ) -> None:
+        """Change the session-only estimate through real keyboard intents."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox, QSpinBox
+
+        page = self._tabs.currentWidget()
+        alignment = page.findChild(QComboBox, "transitionInspectionAlignment")
+        duration = page.findChild(QSpinBox, "transitionInspectionDuration")
+        if alignment is None or duration is None:
+            raise AssertionError("missing transition inspector controls")
+        self._click_widget(alignment, description="transition alignment")
+        QTest.keyClick(alignment, Qt.Key.Key_Home)
+        for _ in range(alignment_index):
+            QTest.keyClick(alignment, Qt.Key.Key_Down)
+        QTest.keyClick(alignment, Qt.Key.Key_Return)
+        self._click_widget(duration, description="transition duration")
+        QTest.keyClick(duration, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(duration, str(duration_frames))
+        QTest.keyClick(duration, Qt.Key.Key_Tab)
+        self.process_events()
+
+    def transition_inspection_text(self) -> tuple[str, str, str]:
+        """Observe the rendered target, estimate and result text."""
+        from PySide6.QtWidgets import QLabel
+
+        page = self._tabs.currentWidget()
+        labels = tuple(page.findChild(QLabel, f"transitionInspection{name}")
+                       for name in ("Target", "Details", "Status"))
+        if any(label is None for label in labels):
+            raise AssertionError("missing transition inspection result")
+        return tuple(label.text() for label in labels)
+
     def open_audio_mix(self) -> None:
         """Reveal audio controls through the visible Workspace rail entry."""
         from PySide6.QtWidgets import QComboBox, QToolButton
@@ -4214,7 +4274,20 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(label, Qt.Key.Key_Escape)
         self.process_events()
 
-    def set_compositing_field(self, object_name: str, text: str) -> None:
+    def reset_compositing(self, *, opacity: bool = False) -> None:
+        """Reset one static compositing family through its visible button."""
+        from PySide6.QtWidgets import QPushButton
+
+        name = ("movix-preview-reset-opacity" if opacity
+                else "movix-preview-reset-transform")
+        button = self.root.findChild(QPushButton, name)
+        if button is None:
+            raise AssertionError(f"missing composition reset button: {name}")
+        self._click_widget(button, description=name)
+
+    def set_compositing_field(
+        self, object_name: str, text: str, *, commit: bool = True
+    ) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QLineEdit
@@ -4229,7 +4302,8 @@ class PreviewDriver(QtSemanticDriver):
         editor.setFocus()
         QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
         QTest.keyClicks(editor, text)
-        QTest.keyClick(editor, Qt.Key.Key_Return)
+        if commit:
+            QTest.keyClick(editor, Qt.Key.Key_Return)
         self.process_events()
 
     def compositing_field_text(self, object_name: str) -> str:

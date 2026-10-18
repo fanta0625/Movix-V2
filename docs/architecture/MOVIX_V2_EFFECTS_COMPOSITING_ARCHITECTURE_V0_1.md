@@ -3,12 +3,12 @@
 ## 1. 状态、范围与真实来源
 
 - 架构版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted（设计已记录并经复审；实现已接入生产 consumer 并提交，待最终复审与正式 GUI 人工验收）**。owner/依赖、首批范围、静态 Transform 表示、v0.6 破坏性切换方向、共享 compositor 与原子接线边界已收口为依据。`Accepted` 不表示实现、GUI、Export 或产品验收完成；按 §10.4 的原子批次实施并通过最终门后，才可声明对应能力完成。颜色归一化统一不在本批范围。
+- 状态：**Accepted；首批静态 Transform / Opacity / Normal 多层合成已接线，按用户授权采用自动化产品验收，证据与边界见 §12**。owner/依赖、首批范围、静态 Transform 表示、共享 compositor 与原子接线边界已收口。首次 compositing 切换引入于 v0.6，当前唯一格式为 v0.7；历史切换步骤不重新建立旧 reader。`Accepted` 不表示完整 Effects 产品或发布完成；颜色归一化统一不在本批范围。
 - 直接产品来源：[Effects / Compositing / Keyframes R1h](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)（`FXK-REQ-001`–`FXK-REQ-143`、`FXK-SC-001`–`FXK-SC-041`），尤其 `FXK-REQ-053A`–`FXK-REQ-053D`、`FXK-SC-011A`。
 - 上位长期决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)（Sequence 聚合、统一 Program 语义、graph-owned 节目对象、consumer preflight 与 realtime/offline 执行分离）、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)（Clip 聚合根、每 Clip 至多一个视频 Element、层序 = Track 顺序 + Element 顺序）、[ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md)（本地 Rust 共享引擎长期方向）、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)（执行窗口、`movix.program` 唯一语义、compositor 长期归共享本地执行器）、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)（首次发布前破坏性兼容政策）。
 - 相关 Accepted Architecture：[Sequence / Program 长期架构](MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)。
-- 当前模型、语义与执行来源：[Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Program §8/§11/§26/§27/§28](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan §13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md)。
-- 配套契约：[Effects / Compositing Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有首批持久模型、JSON 边界、editing/history、Program/Preview/Export 行为、像素阶段与结果矩阵。两文档共同约束当前实现；代码复审与正式 GUI 人工证据分开，见 §12。
+- 当前模型、语义与执行来源：[Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Program §8/§11/§26/§27/§28](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Project JSON v0.7](../formats/PROJECT_JSON_V0_7.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan §13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md)。
+- 配套契约：[Effects / Compositing Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有首批持久模型、JSON 边界、editing/history、Program/Preview/Export 行为、像素阶段与结果矩阵。两文档共同约束当前实现；验收采用方式与未覆盖项见 §12。
 
 真实来源优先级：
 
@@ -233,6 +233,8 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 
 ## 10. 首批交付范围、真实 consumer、原子切换与删除条件
 
+本节 v0.6/schema 重建步骤记录首次 compositing cutover；该切换已完成，当前唯一格式由 v0.7 Contract 拥有。后续静态控件与 bugfix 不重复该历史切换或迁移用户工程。
+
 ### 10.1 首批范围（B：完整用户闭环）
 
 **首批目标：Clip-owned 静态 Transform（position/scale/rotation）+ 静态 Opacity + Normal 多层视频合成**，须具备用户可提交、可保存重开、可撤销且 Preview/Export 一致的完整闭环：
@@ -305,6 +307,12 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 ### 10.8 验证范围
 
+转场接线前的只读声明余量检查已由正式 Workspace 消费，行为与证据边界见
+[Effects Contract §9.1](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#91-转场声明余量的只读检查)。
+它不改变持久模型或 Program owner，不完成 transition 家族；实际添加/调整/删除前，
+仍须同批确定并接入 Timeline-owned 转场、fresh media handles 验证、编辑破坏保护、
+Program 进度、Preview/Export 共享 compositor 与唯一新 schema，不能把估算当作 admission。
+
 - **聚焦（复审后）**：Core 值校验/规范化/no-op；v0.6 完整 codec round-trip 和旧 schema 拒绝；editing/真实 UI 两入口同一事务、Undo/Redo/stale/dirty/locked；Clip 传播（split/detach/trim/placement）；Program 原尺寸/裁切/层外透明/多层序向量；Preview offscreen semantic Driver 与 Export frozen/preflight；跨端按 Contract §6.6 在同一 Canvas RGB24 阶段逐字节比较，编码/显示阶段单独容差验证。
 - **全量**：`python -m pytest`（含 offscreen UI）。
 - **人工（DEFERRED）**：正式 Windows `movix` 入口 GUI smoke（构图框拖动/缩放、设置面板、Undo/Redo/Save-Reopen、多层透出）；Preview 严格 present / surface interval 门（ADR-0011）仍 `Deferred`，不因本设计或 offscreen 通过而视为通过。
@@ -320,10 +328,10 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 ## 12. 复审结论
 
-- Core `ClipCompositing`、v0.6 closed codec、统一 editing/history、Program 有序层、Preview/native 与 Export 共享 compositor 以及正式 UI 两个编辑入口已接线；旧自动 fit、top-visible-only 与 per-backend compositor 不再是当前节目路线。
+- Core `ClipCompositing`、当前 v0.7 closed codec、统一 editing/history、Program 有序层、Preview/native 与 Export 共享 compositor 以及正式 UI 两个编辑入口已接线；旧自动 fit、top-visible-only 与 per-backend compositor 不再是当前节目路线。
 - 自动证据入口：Core 的 `test_composite_clip_compositing*`、editing 的 `test_clip_compositing_edit.py`、Program 的 `test_composite_program_evaluation.py`、media 的 `test_program_canvas_compositor.py`、Export 的 `test_shared_compositor_consumption.py` 与 Qt 的 `test_clip_compositing_editor_semantic.py`。覆盖精确值/codec、原子拒绝、Undo/Redo/Save-Reopen、原尺寸裁切/透明/层序及真实入口接线。
 - 本轮还修复 scrub 回归测试的 decoder port 接线：`seek(..., scrub=...)` 及 `request_prepared` 是当前生产路径，迟到/失败/关闭回归必须驱动该路径。
-- 正式 GUI 与严格物理 present 仍 **DEFERRED**；针对性步骤见[累计正式入口验收](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。不得把代码复审、offscreen 或共享像素内核扩大成跨端颜色一致、设备性能或完整 Effects 产品通过。
+- 用户已授权以自动测试替代其窗口观察；首批静态范围以真实 Workspace 语义控件、Qt 组件/渲染与共享 compositor/实际 Export backend 的自动结果验收，详见[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。未执行的物理设备/DPI、跨端颜色、严格 present 与性能仍 **DEFERRED**；不关闭完整 Effects 产品或发布门。
 
 ## 13. 已核实的替代边界
 

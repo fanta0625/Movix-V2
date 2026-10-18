@@ -18,6 +18,7 @@ try:
     from PySide6.QtGui import (
         QColor,
         QFont,
+        QHideEvent,
         QPainter,
         QPalette,
         QPixmap,
@@ -306,6 +307,8 @@ class _PreviewCanvasLabel(QLabel):
             raise TypeError(
                 "projection must be a ClipCompositingEditorProjection or None"
             )
+        if projection == self._compositing_projection:
+            return
         if self._drag_mode is not None:
             # A projection/identity/revision refresh discards any in-flight draft
             # without side effects (Contract §9 stale rule).
@@ -411,27 +414,35 @@ class _PreviewCanvasLabel(QLabel):
         display_x, display_y = self._widget_to_display(pos.x(), pos.y())
         origin = self._drag_origin_transform
         assert origin is not None
-        if self._drag_mode == "body":
-            origin_pointer = self._drag_pointer_display
-            assert origin_pointer is not None
-            delta_x = display_x - origin_pointer[0]
-            delta_y = display_y - origin_pointer[1]
-            self._draft_transform = replace(
-                origin,
-                position_x=origin.position_x + display_delta_to_fraction(delta_x),
-                position_y=origin.position_y + display_delta_to_fraction(delta_y),
-            )
-        else:
-            assert self._drag_corner is not None
-            scale = rectangle_scale_from_corner(
-                projection,
-                corner_index=self._drag_corner,
-                display_x=display_x,
-                display_y=display_y,
-            )
-            if scale <= 0:
-                scale = origin.scale
-            self._draft_transform = replace(origin, scale=scale)
+        try:
+            if self._drag_mode == "body":
+                origin_pointer = self._drag_pointer_display
+                assert origin_pointer is not None
+                delta_x = display_x - origin_pointer[0]
+                delta_y = display_y - origin_pointer[1]
+                self._draft_transform = replace(
+                    origin,
+                    position_x=(
+                        origin.position_x + display_delta_to_fraction(delta_x)
+                    ),
+                    position_y=(
+                        origin.position_y + display_delta_to_fraction(delta_y)
+                    ),
+                )
+            else:
+                assert self._drag_corner is not None
+                scale = rectangle_scale_from_corner(
+                    projection,
+                    corner_index=self._drag_corner,
+                    display_x=display_x,
+                    display_y=display_y,
+                )
+                self._draft_transform = replace(origin, scale=scale)
+        except CoreError:
+            # Invalid drafts cancel the whole gesture, including any earlier
+            # valid movement. A later release must not commit a partial draft.
+            self._cancel_composition_drag()
+            return
         self.update()
 
     def mouseReleaseEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt override
@@ -470,6 +481,10 @@ class _PreviewCanvasLabel(QLabel):
             self._cancel_composition_drag()
             return
         super().keyPressEvent(event)
+
+    def hideEvent(self, event: QHideEvent) -> None:  # noqa: N802
+        self._cancel_composition_drag()
+        super().hideEvent(event)
 
     def _cancel_composition_drag(self) -> None:
         was_dragging = self._drag_mode is not None
@@ -611,8 +626,8 @@ class _ClipCompositingPanel(QWidget):
             (
                 ("position_x", "X"),
                 ("position_y", "Y"),
-                ("scale", "Scale"),
-                ("rotation_degrees_cw", "Rotation"),
+                ("scale", self.tr("Scale")),
+                ("rotation_degrees_cw", self.tr("Rotation")),
             )
         ):
             caption = QLabel(label, self)
@@ -632,12 +647,12 @@ class _ClipCompositingPanel(QWidget):
             )
             layout.addWidget(editor, 0, column * 2 + 1)
             self._fields[field_name] = editor
-        opacity_caption = QLabel("Opacity", self)
+        opacity_caption = QLabel(self.tr("Opacity"), self)
         opacity_caption.setMinimumWidth(0)
         layout.addWidget(opacity_caption, 0, 8)
         self._opacity_field = QLineEdit(self)
         self._opacity_field.setObjectName("movix-preview-opacity")
-        self._opacity_field.setAccessibleName("Opacity")
+        self._opacity_field.setAccessibleName(self.tr("Opacity"))
         self._opacity_field.setAlignment(Qt.AlignmentFlag.AlignRight)
         self._opacity_field.setMinimumWidth(0)
         self._opacity_field.setMaximumWidth(64)
@@ -646,12 +661,12 @@ class _ClipCompositingPanel(QWidget):
         )
         self._opacity_field.editingFinished.connect(self._commit_opacity_field)
         layout.addWidget(self._opacity_field, 0, 9)
-        zoom_caption = QLabel("Zoom", self)
+        zoom_caption = QLabel(self.tr("Zoom"), self)
         zoom_caption.setMinimumWidth(0)
         layout.addWidget(zoom_caption, 0, 10)
         self._zoom_spin = QDoubleSpinBox(self)
         self._zoom_spin.setObjectName("movix-preview-monitor-zoom")
-        self._zoom_spin.setAccessibleName("Monitor zoom")
+        self._zoom_spin.setAccessibleName(self.tr("Monitor zoom"))
         self._zoom_spin.setRange(0.1, 10.0)
         self._zoom_spin.setSingleStep(0.1)
         self._zoom_spin.setDecimals(2)
@@ -663,6 +678,35 @@ class _ClipCompositingPanel(QWidget):
         )
         self._zoom_spin.valueChanged.connect(self.monitor_zoom_changed.emit)
         layout.addWidget(self._zoom_spin, 0, 11)
+        self._reset_transform_button = QPushButton(
+            self.tr("Reset Transform"), self
+        )
+        self._reset_transform_button.setObjectName(
+            "movix-preview-reset-transform"
+        )
+        self._reset_transform_button.setToolTip(self.tr(
+            "Restore position, scale and rotation; keep opacity."
+        ))
+        self._reset_transform_button.clicked.connect(self._reset_transform)
+        reset_layout = QHBoxLayout()
+        reset_layout.addWidget(self._reset_transform_button, 1)
+        self._reset_opacity_button = QPushButton(
+            self.tr("Reset Clip Opacity"), self
+        )
+        self._reset_opacity_button.setObjectName("movix-preview-reset-opacity")
+        self._reset_opacity_button.setToolTip(self.tr(
+            "Restore opacity to 100%; keep the transform."
+        ))
+        self._reset_opacity_button.clicked.connect(self._reset_opacity)
+        reset_layout.addWidget(self._reset_opacity_button, 1)
+        layout.addLayout(reset_layout, 1, 0, 1, 12)
+        for button in (
+            self._reset_transform_button, self._reset_opacity_button
+        ):
+            button.setMinimumWidth(0)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            )
         self._set_fields_enabled(False)
         self.setVisible(False)
 
@@ -701,8 +745,30 @@ class _ClipCompositingPanel(QWidget):
         for field in self._fields.values():
             field.setEnabled(enabled)
         self._opacity_field.setEnabled(enabled)
+        self._reset_transform_button.setEnabled(enabled)
+        self._reset_opacity_button.setEnabled(enabled)
+
+    def _reset_transform(self) -> None:
+        projection = self._projection
+        if projection is None:
+            return
+        self.set_projection(projection)
+        transform = ClipTransform()
+        if transform != projection.transform:
+            self.transform_committed.emit(projection.clip_id, transform)
+
+    def _reset_opacity(self) -> None:
+        projection = self._projection
+        if projection is None:
+            return
+        self.set_projection(projection)
+        if projection.opacity != Fraction(1):
+            self.opacity_committed.emit(projection.clip_id, Fraction(1))
 
     def _commit_transform_field(self, field_name: str) -> None:
+        if (self._reset_transform_button.hasFocus()
+                or self._reset_opacity_button.hasFocus()):
+            return
         projection = self._projection
         if projection is None:
             return
@@ -728,6 +794,9 @@ class _ClipCompositingPanel(QWidget):
         self.transform_committed.emit(projection.clip_id, transform)
 
     def _commit_opacity_field(self) -> None:
+        if (self._reset_transform_button.hasFocus()
+                or self._reset_opacity_button.hasFocus()):
+            return
         projection = self._projection
         if projection is None:
             return
@@ -1071,6 +1140,8 @@ class ReferencePreviewPanel(QWidget):
         disables the numeric fields without touching Project state.
         """
 
+        if projection == self._preview_label.compositing_projection():
+            return
         self._preview_label.set_compositing_projection(projection)
         self._compositing_panel.set_projection(projection)
 

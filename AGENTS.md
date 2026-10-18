@@ -167,7 +167,11 @@ owner/schema/公共API cutover：完整pytest、migration/round-trip和公共导
 
 决策顺序必须是用户场景与验收结果、owner与模块边界、Contract/API、实现。正式产品入口存在时，人工产品证据只能来自正式入口；tests、examples、tools和benchmarks仅用于回归、artifact、性能或诊断，不能替代产品验收。
 
-涉及UI、Qt、QGraphicsView、鼠标、视觉反馈、布局、选中、拖拽、窗口、menu、toolbar、shortcut、native dialog、主题、composition、continuation响应或`closeEvent`时，自动测试后必须提醒用户用正式GUI script执行针对性smoke。offscreen通过不等于UI完成。推荐命令：
+涉及UI、Qt、QGraphicsView、鼠标、视觉反馈、布局、选中、拖拽、窗口、menu、toolbar、shortcut、native dialog、主题、composition、continuation响应或`closeEvent`时，默认在自动测试后提醒用户用正式GUI script执行针对性smoke。offscreen通过不等于物理窗口体验已验证。
+
+用户已明确授权：后续真实窗口体验验收可以用自动测试代替其观察。对可自动断言的产品场景，优先通过真实 Workspace 控件、语义 Driver、Qt 渲染及实际 backend 结果完成验收，不再重复等待人工确认；交付与证据标明采用自动验收及其覆盖范围。该授权优先于本文及历史文档中的强制人工观察要求，但不得将 offscreen、fake port 或像素内核结果虚报为物理声音、真实设备/DPI、native dialog 或严格性能证据；未覆盖项继续明确保留。
+
+需要人工复验或用户希望查看时，推荐命令：
 
 ```powershell
 movix

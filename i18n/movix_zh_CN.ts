@@ -1242,6 +1242,8 @@ This project has an active task. Closing it has these available effects:
 </context>
 <context>
     <name>_WorkspaceLayout</name>
+    <message><source>Handles</source><translation>转场余量</translation></message>
+    <message><source>Inspect transition handles</source><translation>检查转场素材余量</translation></message>
     <message><source>Audio mix</source><translation>音频混音</translation></message>
     <message>
         <location filename="../src/movix/ui/qt/_workspace_layout.py" line="275"/>
@@ -2145,5 +2147,41 @@ This project has an active task. Closing it has these available effects:
     <message><source>Track</source><translation>轨道</translation></message>
     <message><source>Track level</source><translation>轨道总电平</translation></message>
     <message><source>{clip} / {element}</source><translation>{clip} / {element}</translation></message>
+  </context>
+  <context>
+    <name>_ClipCompositingPanel</name>
+    <message><source>Scale</source><translation>缩放</translation></message>
+    <message><source>Rotation</source><translation>旋转</translation></message>
+    <message><source>Opacity</source><translation>不透明度</translation></message>
+    <message><source>Zoom</source><translation>监看缩放</translation></message>
+    <message><source>Monitor zoom</source><translation>监看视图缩放</translation></message>
+    <message><source>Reset Transform</source><translation>重置变换</translation></message>
+    <message><source>Reset Clip Opacity</source><translation>重置片段不透明度</translation></message>
+    <message><source>Restore position, scale and rotation; keep opacity.</source><translation>恢复默认位置、缩放和旋转，保留不透明度。</translation></message>
+    <message><source>Restore opacity to 100%; keep the transform.</source><translation>恢复为完全不透明，保留变换。</translation></message>
+  </context>
+  <context>
+    <name>_TransitionInspectionPanel</name>
+    <message><source>Transition handles</source><translation>转场素材余量</translation></message>
+    <message><source>Cross Dissolve estimate only. Uses declared source ranges, not verified media. No transition is added.</source><translation>仅估算交叉溶解的余量。依据工程中的源范围声明，尚未验证实际媒体，不会添加转场。</translation></message>
+    <message><source>Alignment</source><translation>对齐方式</translation></message>
+    <message><source>Center at cut</source><translation>切点居中</translation></message>
+    <message><source>Before cut</source><translation>切点之前</translation></message>
+    <message><source>After cut</source><translation>切点之后</translation></message>
+    <message><source>Duration (frames)</source><translation>时长（帧）</translation></message>
+    <message><source>Select a video clip or two adjacent clips.</source><translation>请选择一个视频片段或两个相邻片段。</translation></message>
+    <message><source>Declared handles (frames): left %1, right %2
+Required handles (frames): left %3, right %4
+Declared duration limit: %5 frames</source><translation>工程声明的余量（帧）：左 %1，右 %2
+所需余量（帧）：左 %3，右 %4
+声明范围内的时长上限：%5 帧</translation></message>
+    <message><source>Fits declared bounds; media verification is still required.</source><translation>符合声明范围；仍需验证实际媒体。</translation></message>
+    <message><source>Select a clip with a touching next clip, or two adjacent clips on the same track.</source><translation>请选择与下一片段相接的片段，或同轨道上两个紧邻的片段。</translation></message>
+    <message><source>Both clips must contain video at the cut.</source><translation>切点两侧的片段都必须有视频画面。</translation></message>
+    <message><source>The cut and video boundaries must align to Sequence frames.</source><translation>切点及视频边界必须对齐序列帧。</translation></message>
+    <message><source>Confirm both source streams before estimating handles.</source><translation>请先确认两侧的源流，再估算余量。</translation></message>
+    <message><source>Source duration is unknown; a duration limit cannot be proved.</source><translation>源时长未知，无法确定时长上限。</translation></message>
+    <message><source>A declared source range exceeds the stream duration.</source><translation>工程声明的源范围超出了流时长。</translation></message>
+    <message><source>Exceeds declared handles or visible video. Shorten the duration or trim the clips; no frames will be repeated.</source><translation>超出声明余量或可见视频范围。请缩短时长或重新修剪片段；不会重复画面补帧。</translation></message>
   </context>
 </TS>

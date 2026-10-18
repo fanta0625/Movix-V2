@@ -1,8 +1,9 @@
 # 2026-10-18 产品后续工作：累计正式入口验收
 
-状态：**基础音频正式入口、编辑、保存重开、导出试听与关键 meter/保护场景 VERIFIED；其余未逐项确认的场景 DEFERRED。**
-PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路径，不能替代本清单。
-逐项执行并记录 PASS/FAIL、工程与输出路径、运行环境和控制台结果后，才能关闭对应范围。
+状态：**基础音频已有用户正式入口确认；静态合成、媒体组合筛选与常规导出覆盖采用用户授权的自动验收，具体执行结果见末节。**
+用户于 2026-10-18 明确授权“涉及真实窗口体验的验收，可以直接用自动测试代替我的观察”。
+因此，可自动断言的场景不再等待逐项人工确认；保留下方人工步骤供自选复验和历史证据定位。
+自动结果仍只证明实际覆盖的逻辑、控件和渲染路径，不能冒充物理声音、真实设备/DPI或严格性能证据。
 
 ## 前置与正式入口
 
@@ -224,3 +225,111 @@ pytest 产物与 bytecode cache，供新入口人工复验期间排查；不是�
 `E:\projects\Movix-V2\tests\.tmp\audio-final-integration-20261018\`，含完整测试日志、
 pytest 产物与 bytecode cache，不是正式 fixture 或人工证据。后续由操作者确认无进程
 使用、解析核实该精确路径仍位于本仓库 `tests/.tmp/` 下后，仅清理此任务目录。
+
+## PRD 持续推进：静态合成与自动验收（2026-10-18）
+
+本节按用户明确授权，以自动测试代替其窗口观察；历史批次的人工待确认说明不再阻塞
+本节实际覆盖的场景。没有声称新增物理设备、声音、DPI或严格 present/性能证据。
+
+### 已交付结果
+
+- `FXK-REQ-043`、`046` 的静态 Reset Transform 与 Reset Clip Opacity 已接入真实
+  Program Monitor 控件、既有 command/edit 与统一 history。两者独立恢复默认，保留
+  另一参数族；默认 no-op、锁轨拒绝、丢弃未提交数值草稿、Undo/Redo 均由真实控件验证。
+- 修复重复相同投影中断拖动/覆盖数值草稿、越界手势抛出 CoreError、监看区域隐藏后
+  残留拖动，以及输入法提交/事件处理期间 revision 变化后旧意图仍可能写入的问题。
+  重复投影、越界缩放、隐藏、输入法期间 Undo 均先复现旧行为失败，再验证修复通过。
+- 数值旋转规范化、真实 Ctrl+S、保存重开、跨标签隔离与切标签取消草稿已有语义回归。
+  缩放、旋转、不透明度、重置与说明文案走唯一 translator，中文 catalogue 已重建。
+- 真实离线 backend 在非默认 position/scale/rotation/opacity 下导出 MP4；捕获共享
+  compositor 的实际参数和输出，验证冻结请求不随之后的 Reset 改变，像素结果区别于
+  identity/unity。该检查不承诺 native 与 PyAV 解码后的颜色归一化逐字节相等。
+
+### 自动证据与复审结论
+
+- Core/codec、editing、Program、共享 compositor、完整 Export domain、Preview、
+  Workspace、媒体筛选与覆盖路径的首轮跨域回归：603 passed、1 条既有 Qt warning。
+- 最终生产源码下扩展运行 612 项：611 passed、1 failed、1 条既有 Qt warning。
+  唯一失败是新渲染测试加载/卸载字体后 Qt 全局字体缓存影响后续分隔条几何；相同几何
+  用例单独通过。现已把字体渲染检查放在独立 pytest 子进程，各进程继续使用
+  `tests/ui/conftest.py` 的唯一 QApplication owner，不新增 GUI harness 或生产入口。
+- 隔离后最终受影响 Qt/Workspace 回归：274 passed，无跳过或警告；覆盖上述失败、
+  构图与重置、保存重开、标签、翻译、布局、Preview 及共享命令的音频控件路径。
+  未受字体测试隔离影响的领域结果直接复用，没有把先前 612 项运行写成单次全绿。
+- 真实 Export 共享合成/冻结专项：5 passed；已有切点帧提升与无虚假 loading 的真实
+  Qt 语义专项：3 passed。PySide6、native compositor 与实际 PyAV backend 均可用。
+- 中英文 × 480/1280 像素宽度共四组渲染用例通过并生成截图，已复核窄面板文字与
+  按钮可读、未裁切。offscreen 默认没有字体时，只在隔离进程读取本机 Windows
+  Segoe UI / 微软雅黑字体；不修改系统字体、产品配置或正式窗口环境。缺少可读字体时
+  明确 skip，不把方框截图当作视觉通过。
+- 媒体搜索/排序/类型/可用性/引用组合筛选由
+  `test_qt_media_panel_search_sort.py` 的真实语义控件验证；常规导出覆盖由
+  Workspace 真实 action、Export runtime 与实际 backend 的分层自动测试验证。
+  取消、fresh/stale、Retry、输入保护、原子替换失败、清理报告与已接受竞争窗口覆盖
+  沿用对应测试，不新增 CAS 保证；native 文件选择器和平台矩阵未自动冒充完成。
+- 最终复审未发现本节范围的阻塞：保持唯一 v0.7、唯一 history、Program 层序与共享
+  compositor，无新增公共导出、持久字段、依赖或第二产品路线。静态合成及已实现的
+  媒体筛选/常规覆盖范围通过用户授权的自动验收；transition、effect stack/mask、
+  keyframe、高级 blend、颜色统一、平台/性能与发布继续由各自 owner 推进。
+
+正式入口自选复验仍可用 `movix tests/fixtures/media/preview_project.movix.json`，
+或在 `movix` 中导入两个视频后按本记录前文步骤操作；不再要求用户重复确认本节自动
+覆盖项。测试替代观察的偏好已写入根 `AGENTS.md`。
+
+实施参考：[Qt QWidget hideEvent](https://doc.qt.io/qt-6/qwidget.html#hideEvent)、
+[Qt QTest 鼠标事件](https://doc.qt.io/qt-6/qtest.html#mouseMove)。事件取消与测试仍由
+既有控件/Driver 拥有，不建立第二输入路线。
+
+本轮验证进程已结束，临时目录已解析核实位于仓库 `tests/.tmp/` 下；自动审批审查
+拒绝递归清理并返回 `blocked by policy`，未绕过限制。保留目录为
+`E:\projects\Movix-V2\tests\.tmp\prd-product-followthrough-20261018\`，包含日志、
+pytest 输入/输出、隔离渲染截图与 bytecode cache。它不是正式 fixture 或长期 snapshot；
+后续由操作者确认无进程使用、核实该精确路径仍位于本仓库 `tests/.tmp/` 下后，仅删除
+此任务目录。本轮 Git 保持未暂存、未提交，未修改用户工程或其他既有验收目录。
+
+## 视频转场前置：声明余量检查（2026-10-18）
+
+已接入正式 Workspace 左侧“转场余量”入口，可直接展开节目设置中的检查面板，
+无需再寻找隐藏设置。选中一个视频 Clip 检查其出点，或用实际多选选择同轨紧邻的
+两个 Clip；Cross Dissolve 的居中/切点前/切点后三种对齐均按 Sequence 帧计算。
+界面显示两侧声明余量、各侧所需帧数及声明时长上限；未知 duration、未确认 Stream、
+gap、跨轨或视频 Element 未延伸到切点时给出明确原因。奇数居中多出的一帧放在
+切点后；额外 handle 的左右需求与转场区间相反，不能交换。
+
+这是**只读估算功能**，不表示真实转场完成。持续显示“依据工程声明、尚未验证媒体、
+不会添加转场”；不生成 transition 对象、不改 schema，也不把离线素材或旧缓存
+宣布为可用 handles。产品范围与公式见 [Effects Contract §9.1](../../docs/effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#91-转场声明余量的只读检查)。
+下一实施目标仍为真实 Timeline-owned transition 的持久编辑、fresh observation 验证、
+破坏性剪辑保护、Program 进度及 Preview/Export 共享合成；本节不关闭这些门。
+
+自动验证：
+
+- `python -m pytest tests/app/test_transition_inspection.py tests/ui/test_transition_inspection_semantic.py tests/ui/test_preview_composition_gestures.py tests/ui/test_qt_translation.py tests/ui/test_qt_workspace_window.py tests/ui/test_qt_workspace_layout_geometry.py tests/ui/test_audio_mix_controls_semantic.py tests/ui/test_clip_compositing_editor_semantic.py -q`
+  **273 passed，0 skipped**。实际命令按根规则设置任务内 TMP/TEMP/TMPDIR、bytecode
+  路径及 `--basetemp=tests/.tmp/transition-inspection-20261018/final-pytest`。
+- 纯计算覆盖三对齐、奇偶/极限/零余量、两侧可见范围限制、NTSC 与非零
+  `presentation_offset`、非法选择/跨轨/gap、视频内部空白、未知 duration 与未确认流。
+- 正式 Workspace 语义 Driver 经真实导航、Timeline 选择/多选、下拉框和数值输入验证
+  上限反馈、目标失效后的清空及多标签隔离，并断言 Project semantic snapshot、session
+  state、dirty、revision 与 editing history 不变。测试先通过真实 Zoom 控件建立可点击
+  的卡片正文，避免短卡片边缘被解释为 Trim。
+- 中英文各在 280/480 逻辑像素宽面板渲染通过，截图已复核：字形可读、文本换行、
+  控件未越界；复用已有隔离字体进程，不污染全仓 Qt geometry。PySide6 可用，没有跳过。
+- 已修复首次验证发现的 Qt QVariant 将字符串 Enum 还原为 `str` 导致初始化异常的问题；
+  Qt 边界显式编码 token、消费时恢复 enum。中断验证后遗留的两个本任务 pytest 子进程
+  已核对完整 command line 并关闭，未操作产品窗口。
+
+实现参考：[Adobe 官方转场对齐说明](https://helpx.adobe.com/premiere/desktop/add-video-effects/apply-video-transitions/align-transitions.html)
+用于比较三种常见对齐的用户模型；具体帧分配、拒绝政策与只读证据边界仍由本项目
+Product/Contract 拥有，不采用自动补帧或自动缩短行为。未增加运行时依赖或公共导出。
+
+按用户授权，本节采用自动验收，不要求重复人工观察；物理设备/DPI、声音与性能不在
+此只读检查范围。可选复验：`movix` 中导入并 trim 两个相邻视频、选中前一个，点击
+左侧“转场余量”，修改三种对齐及帧数；预期只改变估算，Save/Undo 状态不改变。
+
+验证进程均已结束。已解析核验本任务临时路径在仓库 `tests/.tmp/` 下，随后针对该
+精确目录的 `Remove-Item -LiteralPath ... -Recurse -Force` 被自动审批审查拒绝
+（`blocked by policy`），未绕过。保留目录为
+`E:\projects\Movix-V2\tests\.tmp\transition-inspection-20261018\`，含测试日志、
+中英文截图、输入与 bytecode cache；待操作者确认无进程使用并复核路径归属后，
+仅清除此任务目录。它不是可提交 fixture 或长期证据 owner；行为回归保存在上述测试中。

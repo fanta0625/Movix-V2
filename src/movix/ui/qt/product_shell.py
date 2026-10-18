@@ -182,6 +182,7 @@ from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._audio_mix_panel import _AudioMixPanel
+from ._transition_inspection_panel import _TransitionInspectionPanel
 from ._workspace_program_settings import (
     _ProgramSettingsDialog,
     _ProgramSettingsPanel,
@@ -535,6 +536,7 @@ class _TabRuntime:
     sequential_append_main_track_id: str | None = None
     last_content_end: Time | None = None
     audio_mix_panel: _AudioMixPanel | None = None
+    transition_inspection_panel: _TransitionInspectionPanel | None = None
 
 
 @dataclass(slots=True)
@@ -2239,6 +2241,9 @@ class WorkspaceWindow(QMainWindow):
         audio_panel.project(project, session.editing.version)
         content_layout = panel._scroll_content.layout()
         content_layout.insertWidget(content_layout.count() - 1, audio_panel)
+        transition_panel = _TransitionInspectionPanel(panel._scroll_content)
+        transition_panel.project(project, tab.project_revision, ())
+        content_layout.insertWidget(content_layout.count() - 1, transition_panel)
         export_panel = ExportPanel(page)
         export_panel.hide()
         media_panel_runtime = _WorkspaceMediaPanelRuntime(
@@ -2306,6 +2311,7 @@ class WorkspaceWindow(QMainWindow):
             playback_arbiter=playback_arbiter,
             last_content_end=project.timeline.duration,
             audio_mix_panel=audio_panel,
+            transition_inspection_panel=transition_panel,
         )
         audio_panel.apply_requested.connect(
             lambda payload: self._dispatch_clip_compositing(
@@ -2314,6 +2320,9 @@ class WorkspaceWindow(QMainWindow):
         )
         workspace_layout.audio_mix_requested.connect(
             lambda: self._show_audio_mix(runtime)
+        )
+        workspace_layout.transition_inspection_requested.connect(
+            lambda: self._show_transition_inspection(runtime)
         )
         media_panel_runtime.panel.asset_activated.connect(
             lambda asset_id, owned_runtime=runtime: self._open_source_monitor(
@@ -2706,6 +2715,29 @@ class WorkspaceWindow(QMainWindow):
 
         QTimer.singleShot(0, focus_audio_controls)
 
+    def _show_transition_inspection(self, runtime: _TabRuntime) -> None:
+        """Reveal read-only cut estimates through the Workspace rail."""
+        panel = runtime.transition_inspection_panel
+        if runtime is not self._current_runtime() or panel is None:
+            return
+        layout = runtime.workspace_layout
+        if layout.panel_stack.currentWidget() is runtime.export_panel:
+            self._actions["export"].trigger()
+            if layout.panel_stack.currentWidget() is runtime.export_panel:
+                return
+        layout.expand_dock()
+        layout._set_active_rail_section("transitions")
+
+        def focus_inspection() -> None:
+            if runtime is not self._current_runtime():
+                return
+            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
+                panel.alignment, 0, 48,
+            )
+            panel.alignment.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        QTimer.singleShot(0, focus_inspection)
+
     def _apply_program_settings(
         self,
         runtime: _TabRuntime,
@@ -2902,6 +2934,10 @@ class WorkspaceWindow(QMainWindow):
             None if tab_projection is None else tab_projection.interaction.selection
         )
         selected = () if selection is None else selection.selected_clip_ids
+        if runtime.transition_inspection_panel is not None:
+            runtime.transition_inspection_panel.project(
+                self._project_for_tab(tab), tab.project_revision, selected,
+            )
         if runtime.audio_mix_panel is not None:
             session = self._workspace.get_project_session(
                 tab_id=tab.tab_id, session_id=tab.session_id,
@@ -2958,6 +2994,7 @@ class WorkspaceWindow(QMainWindow):
     ) -> WorkspaceCommandResult | None:
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return None
+        expected_project_revision = runtime.project_revision
         input_method = QApplication.inputMethod()
         if input_method is not None:
             input_method.commit()
@@ -2977,7 +3014,7 @@ class WorkspaceWindow(QMainWindow):
         )
         if tab is None or state.current_tab_id != runtime.tab_id:
             return None
-        if tab.project_revision != runtime.project_revision:
+        if tab.project_revision != expected_project_revision:
             # The editor's bound revision is stale; refresh and drop the draft.
             self._refresh_clip_compositing_editor(runtime, tab)
             return None

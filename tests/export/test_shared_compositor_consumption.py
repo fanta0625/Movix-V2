@@ -8,14 +8,25 @@ survives in the required filter set.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
 import movix.export._pyav_backend as backend
-from movix.core import ClipTransform, Time, TimeRange, TrackKind
+from movix.core import ClipTransform, ProgramCanvas, Time, TimeRange, TrackKind
+from movix.editing import (
+    ProjectEditRequest,
+    ProjectEditStatus,
+    SetClipOpacityEdit,
+    SetClipTransformEdit,
+)
 from movix.export import ExportBackendRequest
+from movix.media import CanvasCompositorLayer
 
+from tests.app.test_track_add_remove import stage_session
 from tests.core.support import insert_media_clip
 
 from .backend_support import MEDIA_ROOT, make_backend_project, make_backend_request
@@ -108,3 +119,59 @@ def test_multi_layer_export_composes_every_ordered_layer(
 def test_backend_request_is_a_real_export_request() -> None:
     # A guard so this file cannot silently stop exercising the real backend.
     assert ExportBackendRequest is not None
+
+
+def test_backend_freezes_nondefault_transform_and_opacity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, timeline_id = make_backend_project(duration=Time(1, 5))
+    _, session = stage_session(project=project)
+    transform = ClipTransform(
+        position_x=Fraction(17),
+        position_y=Fraction(-11),
+        scale=Fraction(3, 2),
+        rotation_degrees_cw=Fraction(45, 2),
+    )
+    result = session.editing.execute(ProjectEditRequest(
+        expected=session.observe().editing.version,
+        operations=(
+            SetClipTransformEdit("video-left", transform),
+            SetClipOpacityEdit("video-left", Fraction(1, 3)),
+        ),
+        name="Set compositing before export",
+    ))
+    assert result.status is ProjectEditStatus.COMMITTED
+    request = make_backend_request(
+        session.observe().project, timeline_id, tmp_path / "frozen-mix.mp4"
+    )
+    result = session.editing.execute(ProjectEditRequest(
+        expected=session.observe().editing.version,
+        operations=(
+            SetClipTransformEdit("video-left", ClipTransform()),
+            SetClipOpacityEdit("video-left", Fraction(1)),
+        ),
+        name="Reset after export starts",
+    ))
+    assert result.status is ProjectEditStatus.COMMITTED
+    captured: list[tuple[bytes, bytes]] = []
+    real = backend.compose_program_canvas_layers
+
+    def capture(
+        canvas: ProgramCanvas, layers: Sequence[CanvasCompositorLayer]
+    ) -> bytes:
+        assert len(layers) == 1
+        assert layers[0].transform == transform
+        assert layers[0].opacity == Fraction(1, 3)
+        output = real(canvas, layers)
+        identity = real(canvas, (replace(
+            layers[0], transform=ClipTransform(), opacity=Fraction(1)
+        ),))
+        captured.append((output, identity))
+        return output
+
+    monkeypatch.setattr(backend, "compose_program_canvas_layers", capture)
+    backend.export_with_pyav(request)
+    assert captured
+    assert any(output != identity for output, identity in captured)
+    assert Path(request.target_path).is_file()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import os
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,6 +15,41 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 _DELETE_LATER_PATCHED = False
+
+
+@pytest.fixture
+def qt_render_font(qt_application: Any | None) -> Iterator[Any]:
+    """Supply real glyphs when Windows offscreen has no system font backend."""
+    if qt_application is None:
+        pytest.skip("PySide6 is not installed")
+
+    from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
+
+    registered: list[int] = []
+    original_font = QFont(qt_application.font())
+    font = QFont(original_font)
+    try:
+        if not QFontDatabase.families() and os.name == "nt":
+            font_root = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+            for name in ("segoeui.ttf", "msyh.ttc"):
+                font_path = font_root / name
+                if not font_path.is_file():
+                    continue
+                font_id = QFontDatabase.addApplicationFont(str(font_path))
+                if font_id >= 0:
+                    registered.append(font_id)
+                    families = QFontDatabase.applicationFontFamilies(font_id)
+                    if families:
+                        font = QFont(families[0], 9)
+        metrics = QFontMetrics(font)
+        if not all(metrics.inFontUcs4(ord(char)) for char in "Reset重置"):
+            pytest.skip("Readable Latin/CJK render font is unavailable")
+        yield font
+    finally:
+        for font_id in reversed(registered):
+            QFontDatabase.removeApplicationFont(font_id)
+        qt_application.setFont(original_font)
+        _drain_qt_events(qt_application)
 
 
 @pytest.fixture(scope="session", autouse=True)
