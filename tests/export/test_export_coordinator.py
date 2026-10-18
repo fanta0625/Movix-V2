@@ -91,6 +91,33 @@ def test_fake_backend_start_progress_completed_and_close() -> None:
     assert backend.retained_job_count == 0
 
 
+def test_source_target_rejected_before_worker_submission(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"source must remain unchanged")
+    project, timeline_id = make_backend_project(media_name=str(source))
+    backend = FakeExportBackend()
+    coordinator = ExportCoordinator(
+        backend=backend,
+        profile_family=STANDARD_H264_SDR_V1,
+        provider_variant=LIBX264_REFERENCE_V1,
+    )
+    try:
+        state = coordinator.start(
+            program=make_export_program(project, timeline_id),
+            target_path=str(source),
+            target_observation=observe_local_file(source),
+        )
+        assert state.status is ExportStatus.ERROR
+        assert state.error is not None
+        assert state.error.code == "export_target_invalid"
+        assert backend.requests == ()
+        assert source.read_bytes() == b"source must remain unchanged"
+    finally:
+        coordinator.close()
+
+
 def test_only_one_active_job_is_allowed() -> None:
     coordinator, backend, program = _coordinator()
     coordinator.start(
@@ -481,7 +508,7 @@ def test_long_timeline_keeps_one_segment_one_progress_and_one_worker() -> None:
     coordinator.close()
 
 
-def test_existing_target_observation_is_fail_closed(tmp_path: Path) -> None:
+def test_confirmed_existing_target_reaches_backend(tmp_path: Path) -> None:
     coordinator, backend, program = _coordinator()
     target = tmp_path / "existing.mp4"
     target.write_bytes(b"confirmed")
@@ -490,13 +517,13 @@ def test_existing_target_observation_is_fail_closed(tmp_path: Path) -> None:
         target_path=str(target),
         target_observation=observe_local_file(target),
     )
-    assert state.status is ExportStatus.ERROR
-    assert state.error is not None
-    assert state.error.code == "export_atomic_publish_unsupported"
-    assert coordinator.last_request is None
-    assert not coordinator.has_active_job
-    assert not backend.requests
+    job_id = backend.wait_until_running()
+    assert state.job_id == job_id
+    assert coordinator.last_request is not None
+    assert backend.requests[0].target_observation.existed
     assert target.read_bytes() == b"confirmed"
+    backend.complete(job_id)
+    assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
     coordinator.close()
 
 
@@ -689,16 +716,18 @@ def test_retry_validates_frozen_target_before_worker_submit(
     frozen = coordinator.last_request
     assert frozen is not None
 
-    target.write_bytes(b"external-existing")
+    target.mkdir()
     existing_state = coordinator.retry(observe_local_file(target))
     assert existing_state.status is ExportStatus.ERROR
     assert existing_state.error is not None
-    assert existing_state.error.code == "export_atomic_publish_unsupported"
+    assert existing_state.error.code == "export_target_invalid"
     assert len(backend.requests) == requests_before
     assert coordinator.last_request is frozen
     assert not coordinator.has_active_job
-    assert target.read_bytes() == b"external-existing"
+    assert target.is_dir()
 
+    target.rmdir()
+    target.write_bytes(b"confirmed-existing")
     confirmed = observe_local_file(target)
     target.write_bytes(b"changed-after-confirmation-with-different-length")
     stale_state = coordinator.retry(confirmed)
@@ -717,7 +746,10 @@ def test_retry_validates_frozen_target_before_worker_submit(
     assert len(backend.requests) == requests_before + 1
     assert coordinator.last_request is not frozen
     backend.complete(retried_job)
-    assert coordinator.wait_for_terminal(timeout=2).status is ExportStatus.COMPLETED
+    assert (
+        coordinator.wait_for_terminal(timeout=2).status
+        is ExportStatus.COMPLETED
+    )
     coordinator.close()
 
 

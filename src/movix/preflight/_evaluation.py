@@ -622,6 +622,14 @@ def _media_issues(
                 stream_evidence,
                 actual_streams,
                 blocked,
+                tuple(
+                    contribution.channels
+                    for segment in getattr(
+                        program.semantics, "segments", (program.semantics,),
+                    )
+                    for contribution in segment.audio_contributions
+                    if contribution.source == dependency.source
+                ),
             )
     return invalid, blocked
 
@@ -756,6 +764,7 @@ def _validate_dependency(
     evidence: ProgramStreamEvidence,
     actual_streams: dict[int, PhysicalStreamSignature],
     blocked: list[ProgramPreflightBlockedIssue],
+    channel_selections: tuple[tuple[int, int] | None, ...] = (),
 ) -> None:
     binding = dependency.binding
     if binding is None:
@@ -802,7 +811,7 @@ def _validate_dependency(
         )
     if actual.kind is not binding.kind:
         return
-    _validate_audio_layout(dependency, actual, blocked)
+    _validate_audio_layout(dependency, actual, blocked, channel_selections)
     _validate_source_facts(dependency, actual, blocked)
     if evidence.decode_status is MediaDecodeStatus.FAILED:
         _append(
@@ -830,6 +839,7 @@ def _validate_audio_layout(
     dependency: ProgramSourceDependency,
     actual: PhysicalStreamSignature,
     blocked: list[ProgramPreflightBlockedIssue],
+    channel_selections: tuple[tuple[int, int] | None, ...] = (),
 ) -> None:
     if dependency.source.kind is not StreamKind.AUDIO:
         return
@@ -845,7 +855,12 @@ def _validate_audio_layout(
             blocked,
         )
         return
-    if channel_count in SUPPORTED_AUDIO_CHANNEL_COUNTS:
+    selections = channel_selections or (None,)
+    if 0 < channel_count <= 64 and all(
+        (channel_count in SUPPORTED_AUDIO_CHANNEL_COUNTS if selection is None
+         else all(0 <= channel < channel_count for channel in selection))
+        for selection in selections
+    ):
         return
     _append(
         ProgramPreflightSourceFactIssue(

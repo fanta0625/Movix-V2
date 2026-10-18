@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from fractions import Fraction
 from dataclasses import dataclass
 from enum import Enum
 from time import monotonic_ns
@@ -162,6 +163,9 @@ class AudioDecodeContribution:
     physical_first_presentation_time: Time
     source_sample_rate: int
     binding: ContainerStreamBinding
+    track_id: EntityId = ""
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.source_range, TimeRange):
@@ -225,6 +229,7 @@ class PCMBlock:
     output_start_frame: int
     output_end_frame: int
     payload: bytes
+    meter_peaks: tuple[tuple[str, tuple[float, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         _validate_counter(self.generation, field="generation")
@@ -328,6 +333,7 @@ class AVPreviewState:
     all_output_submitted: bool
     dropped_video_frames: int = 0
     diagnostics: tuple[str, ...] = ()
+    audio_meter_peaks: tuple[tuple[str, tuple[float, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         _validate_counter(self.generation, field="generation")

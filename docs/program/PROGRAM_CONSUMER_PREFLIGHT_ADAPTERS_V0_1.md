@@ -1,5 +1,12 @@
 # Movix Program Consumer Preflight / Adapters v0.1 Contract
 
+> 2026-10-18 音频声道增量：fresh physical `channel_count` 仍必须已知，
+> 自动解释只支持 mono/stereo；显式源声道选择须逐个验证所有参与贡献的索引，
+> 允许已知 1..64 声道中的显式二选通道，混有 automatic 的多声道贡献仍阻塞。
+> 缺失/越界分别复用 typed layout unknown/unsupported，Preview/Export 共用此门。
+> 语义与回归由 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 拥有。
+
+
 ## 1. 文档状态、授权与真实来源
 
 - 契约标识：`movix.program_consumer_preflight.v0.1`。

@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.6",
+  "schema": "movix.project.v0.7",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -80,6 +80,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {
@@ -305,6 +309,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {

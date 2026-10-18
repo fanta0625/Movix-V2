@@ -181,6 +181,7 @@ from ._workspace_preview import _WorkspacePreviewRuntime
 from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
+from ._audio_mix_panel import _AudioMixPanel
 from ._workspace_program_settings import (
     _ProgramSettingsDialog,
     _ProgramSettingsPanel,
@@ -533,6 +534,7 @@ class _TabRuntime:
     # history, dirty or revision change.
     sequential_append_main_track_id: str | None = None
     last_content_end: Time | None = None
+    audio_mix_panel: _AudioMixPanel | None = None
 
 
 @dataclass(slots=True)
@@ -2233,6 +2235,10 @@ class WorkspaceWindow(QMainWindow):
             ),
             parent=page,
         )
+        audio_panel = _AudioMixPanel(panel._scroll_content)
+        audio_panel.project(project, session.editing.version)
+        content_layout = panel._scroll_content.layout()
+        content_layout.insertWidget(content_layout.count() - 1, audio_panel)
         export_panel = ExportPanel(page)
         export_panel.hide()
         media_panel_runtime = _WorkspaceMediaPanelRuntime(
@@ -2299,6 +2305,12 @@ class WorkspaceWindow(QMainWindow):
             source_runtime=source_runtime,
             playback_arbiter=playback_arbiter,
             last_content_end=project.timeline.duration,
+            audio_mix_panel=audio_panel,
+        )
+        audio_panel.apply_requested.connect(
+            lambda payload: self._dispatch_clip_compositing(
+                runtime, CommandId.EDIT_SET_AUDIO_MIX, payload,
+            )
         )
         media_panel_runtime.panel.asset_activated.connect(
             lambda asset_id, owned_runtime=runtime: self._open_source_monitor(
@@ -2864,6 +2876,14 @@ class WorkspaceWindow(QMainWindow):
             None if tab_projection is None else tab_projection.interaction.selection
         )
         selected = () if selection is None else selection.selected_clip_ids
+        if runtime.audio_mix_panel is not None:
+            session = self._workspace.get_project_session(
+                tab_id=tab.tab_id, session_id=tab.session_id,
+            ).observe()
+            if session.project is not None:
+                runtime.audio_mix_panel.project(
+                    session.project, session.editing.version, selected,
+                )
         if len(selected) != 1:
             runtime.preview_panel.set_clip_compositing_projection(None)
             return
@@ -2949,6 +2969,15 @@ class WorkspaceWindow(QMainWindow):
             self._sync_from_workspace()
         elif result.status is CommandResultStatus.COMMAND_STATE_STALE:
             self._sync_from_workspace()
+        if (command_id is CommandId.EDIT_SET_AUDIO_MIX
+                and runtime.audio_mix_panel is not None
+                and result.status is not CommandResultStatus.EXECUTED):
+            runtime.audio_mix_panel.feedback.setText(
+                runtime.audio_mix_panel.tr(
+                    "Audio mix could not be applied. Check the track lock, "
+                    "source channels and project revision."
+                )
+            )
         return result
 
     def _dispatch_preview_command(
@@ -3296,6 +3325,7 @@ class WorkspaceWindow(QMainWindow):
         if runtime is None or not isValid(self):
             return
         self._command_router.publish_preview_observation(observation)
+        self._refresh_audio_meters(runtime)
         status_key = (
             observation.playback_status,
             observation.requested_playing,
@@ -3319,10 +3349,16 @@ class WorkspaceWindow(QMainWindow):
             return
         self._command_router.publish_preview_observation(observation)
         self._route_preview_playhead(runtime, observation, follow=True)
+        self._refresh_audio_meters(runtime)
         if observation.playback_status is not PlaybackStatus.PLAYING:
             # A discrete seek/scrub settle refreshes command enablement once;
             # an advancing playback frame must not rebuild every command state.
             self._project_actions(self._command_router.snapshot())
+
+    def _refresh_audio_meters(self, runtime: _TabRuntime) -> None:
+        if (runtime.audio_mix_panel is not None
+                and runtime.preview_runtime is not None):
+            runtime.audio_mix_panel.observe(runtime.preview_runtime._state)
 
     def _validated_preview_runtime(self, observation) -> _TabRuntime | None:
         """Return the live runtime matching one observation, or ``None``."""
@@ -8120,6 +8156,10 @@ class WorkspaceWindow(QMainWindow):
             )
         else:
             source = self.tr("Replace this exact file?\n%1")
+        source += "\n\n" + self.tr(
+            "The file is checked again before replacement. A change made "
+            "by another app just as replacement occurs may be overwritten."
+        )
         answer = _MessageDialog.choose(
             self,
             title=title,

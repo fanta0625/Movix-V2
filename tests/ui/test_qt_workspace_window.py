@@ -8206,11 +8206,12 @@ def test_export_confirm_race_rejects_stale_target_from_real_action_path(
         _dispose_window(window, app)
 
 
-def test_export_confirmed_existing_target_is_fail_closed_from_real_action_path(
+def test_export_confirmed_existing_target_starts_from_real_action_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from movix.app import CommandResultStatus
+    from movix.export import ExportStatus
 
     app, window, tab, runtime, backends = _single_ready_export_window(
         tmp_path,
@@ -8241,13 +8242,22 @@ def test_export_confirmed_existing_target_is_fail_closed_from_real_action_path(
     try:
         runtime.export_panel._start.click()
         app.processEvents()
-        assert backends[tab.tab_id].requests == ()
-        assert window.workspace.observe().export_slot.tab_id is None
+        backend = backends[tab.tab_id]
+        job_id = backend.wait_until_running()
+        assert len(backend.requests) == 1
+        assert backend.requests[0].target_observation.existed
+        assert window.workspace.observe().export_slot.tab_id == tab.tab_id
         assert target.read_bytes() == b"object-a"
         assert results
-        assert results[-1].status is CommandResultStatus.OWNER_ERROR
-        assert results[-1].owner_error.code == (
-            "export_atomic_publish_unsupported"
+        assert results[-1].status is not CommandResultStatus.OWNER_ERROR
+        assert results[-1].owner_error is None
+        backend.complete(job_id)
+        _wait_until(
+            lambda: runtime.export_runtime.coordinator.state.status
+            is ExportStatus.COMPLETED
+        )
+        _wait_until(
+            lambda: window.workspace.observe().export_slot.tab_id is None
         )
     finally:
         _dispose_window(window, app)
@@ -8359,7 +8369,7 @@ def test_export_retry_rejects_stale_authorization_from_real_action_path(
         _dispose_window(window, app)
 
 
-def test_export_retry_unchanged_existing_target_is_fail_closed(
+def test_export_retry_unchanged_existing_target_starts_new_job(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -8417,13 +8427,22 @@ def test_export_retry_unchanged_existing_target_is_fail_closed(
 
         runtime.export_panel._retry.click()
         app.processEvents()
-        assert len(backend.requests) == 1
+        retried_job = backend.wait_until_running()
+        assert len(backend.requests) == 2
+        assert retried_job != job_id
+        assert backend.requests[-1].target_observation.existed
         assert target.read_bytes() == b"object-b"
-        assert window.workspace.observe().export_slot.tab_id is None
+        assert window.workspace.observe().export_slot.tab_id == tab.tab_id
         assert results
-        assert results[-1].status.value == "owner_error"
-        assert results[-1].owner_error.code == (
-            "export_atomic_publish_unsupported"
+        assert results[-1].status.value != "owner_error"
+        assert results[-1].owner_error is None
+        backend.complete(retried_job)
+        _wait_until(
+            lambda: export_runtime.coordinator.state.status
+            is ExportStatus.COMPLETED
+        )
+        _wait_until(
+            lambda: window.workspace.observe().export_slot.tab_id is None
         )
     finally:
         _dispose_window(window, app)

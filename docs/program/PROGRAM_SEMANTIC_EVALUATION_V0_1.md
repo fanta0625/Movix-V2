@@ -1,5 +1,7 @@
 # Movix Program Semantic Evaluation v0.1 Contract
 
+> 2026-10-18 当前音频增量：音频贡献新增 exact `level_db`（Element + Track 电平之和）与 `channels`；full/instant/window 保留同一参数，合并连续贡献时参数也必须相同。选择顺序与 mute/solo 不变。详见 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md)；旧 unity-only 描述由该增量取代。
+
 ## 1. 文档状态、真实来源与授权边界
 
 - 契约标识：`movix.program_semantic_evaluation.v0.1`。

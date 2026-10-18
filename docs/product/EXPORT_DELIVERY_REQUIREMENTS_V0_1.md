@@ -13,6 +13,7 @@
 ## 2. 文档状态、目标与边界
 
 - 状态：**R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核，OPEN-010、OPEN-040与OPEN-070～OPEN-074保持锁定。**
+- 2026-10-18 用户明确接受常规覆盖；本版 EDL-REQ-028/056/130 与相应场景 supersede 原先要求条件替换/CAS 的覆盖保证。确认后冻结 observation，提交及发布前复查，最后复查与原子替换之间的外部竞争窗口明确保留；新目标继续 no-clobber。
 - Media Admission reset状态：`EDL-REQ-024`–`EDL-REQ-033`及相关媒体状态修订已由`REVIEW-DESIGN-V04-ONLY-MEDIA-ADMISSION-RESET-001 = Accepted`锁定；001C3已完成Export唯一owner batch-only admission接线并删除Qt旧调用方，但完整Export / Delivery Product场景仍未完成。
 - 上位产品基线：[`MOVIX_V2_PRODUCT.md`](MOVIX_V2_PRODUCT.md) 与 [`DESKTOP_EDITOR_REQUIREMENTS_V0_1.md`](DESKTOP_EDITOR_REQUIREMENTS_V0_1.md)。
 - 已审核交接来源：[`WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md`](WORKSPACE_PROJECT_REQUIREMENTS_V0_1.md)、[`TIMELINE_EDITING_REQUIREMENTS_V0_1.md`](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)、[`AUDIO_MIXING_REQUIREMENTS_V0_1.md`](AUDIO_MIXING_REQUIREMENTS_V0_1.md)、[`COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md`](COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md)、[`EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md`](EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) 与 [`TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md`](TITLES_GRAPHICS_CAPTIONS_REQUIREMENTS_V0_1.md)。
@@ -144,7 +145,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-REQ-025` | 用户在提交前能看见并确认工程标签、Sequence、已保存节目画布与输出方向、全 Sequence/显式范围、节目时长、交付用途/设置、字幕选择和全部目标摘要；这里的确认不创建或修改画布。 |
 | `EDL-REQ-026` | 目标选择与覆盖授权是两个独立决定；浏览或输入一个路径不等于允许覆盖。 |
 | `EDL-REQ-027` | 单文件目标存在时必须显示准确路径和文件，再请求明确覆盖；拒绝或取消不创建任务、不修改目标或 Project。 |
-| `EDL-REQ-028` | 覆盖确认只授权当时显示的准确目标与观察状态；目标在确认后被外部创建、替换或修改时，旧确认 stale，发布不得继续覆盖。 |
+| `EDL-REQ-028` | 覆盖确认只授权当时显示的准确目标与观察状态；提交及发布前复查发现目标已被外部创建、替换或修改时，旧确认 stale，发布不得继续覆盖。用户明确接受常规原子覆盖：最后复查与替换不是条件原子操作，该间隙内的外部变化可能被覆盖，确认界面必须说明；不承诺 CAS。原先从确认到发布全程零竞争窗口的要求被本条替代。 |
 | `EDL-REQ-029` | preflight 在渲染前检查当前可证明的 Project/Sequence合法性、媒体、binding、节目意图、交付组合、provider capability、目标冲突、目录、权限和可用空间。 |
 | `EDL-REQ-030` | preflight 通过只表示当时具备开始条件，不保证外部媒体、磁盘或权限之后不变化；运行期变化必须按稳定错误和原子政策处理。 |
 | `EDL-REQ-031` | 不支持的 container/video/audio/size/frame-rate/color/quality/caption 组合必须在渲染启动前列出具体冲突并拒绝；不得静默改值或 fallback。 |
@@ -187,7 +188,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-REQ-053` | error/cancelled 只有在完整冻结请求仍可取得时才提供原请求重试；completed、active、draft 或缺失必要冻结事实时不显示可执行的旧请求 Retry。 |
 | `EDL-REQ-054` | 原媒体恢复到旧请求所需的同一可证明revision后可以重试；媒体已changed、Replace、Relink到不同revision或Stream重选时，旧请求不得跟随变化。 |
 | `EDL-REQ-055` | changed/offline/binding/decode问题通过Project中的Relink、Replace或重选Stream解决后，只影响当前Project与新的重新开始任务，不回写旧冻结请求；unverified在fresh完整observation、严格binding与全部Export能力满足时可建立新请求。 |
-| `EDL-REQ-056` | 目标路径不变但目标在外部发生变化时，旧覆盖确认失效；原请求重试必须重新显示该准确路径的冲突并获得新确认，或保持阻止。 |
+| `EDL-REQ-056` | 复查发现目标路径不变但外部对象或内容已变化时，旧覆盖确认失效；原请求重试必须重新显示准确路径并获得新确认，或保持阻止。新确认仍服从 EDL-REQ-028 的常规原子覆盖及明确竞争窗口。 |
 | `EDL-REQ-057` | 原请求Retry只使用原目标；失败任务的旧冻结请求仍完整有效时，提供“以此版本导出到新目标”，完整preflight并确认准确新目标及覆盖状态后建立新请求和新任务，不读取当前工程新编辑或设置。旧冻结事实不完整、媒体revision无法证明或能力不再支持时阻止该入口。 |
 | `EDL-REQ-058` | provider/capability 在重试时不再支持原设置，任务应以 capability 错误阻止；不得换 provider 后仍称为同一原请求重试。 |
 | `EDL-REQ-059` | 旧请求因应用重启、保留期限、缺失输入或政策升级而 invalid 时，用户能看见原因、仍可查看的旧摘要，以及按当前工程新建导出的入口。 |
@@ -314,7 +315,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-REQ-127` | target、覆盖、磁盘、权限和publication错误必须说明旧目标是否保持、临时文件是否清理以及哪些输出未发布。 |
 | `EDL-REQ-128` | 未知错误仍须保留任务、阶段、影响范围和诊断入口；不得清除冻结摘要或建议无差别接受媒体。 |
 | `EDL-REQ-129` | Retry、Recheck、Relink、Replace、重选Stream、替换字体、修改Project、修改交付设置和按当前工程重新开始均保持独立名称与结果；不存在Accept Current Media动作。 |
-| `EDL-REQ-130` | 单文件失败/取消/stale时Project、history、dirty、原媒体和既有目标保持不变；多文件逐项原子结果只改变各自准确目标，不回滚其他成功项，也不反写Project。 |
+| `EDL-REQ-130` | 单文件失败/取消/stale不改变Project、history、dirty和原媒体；发布前的失败/取消/stale保持既有目标，不发布半成品。成功提交后不再报告取消或回滚；确认覆盖的竞争边界按EDL-REQ-028。多文件逐项原子结果只改变各自准确目标，不回滚其他成功项，也不反写Project。 |
 | `EDL-REQ-131` | 发布前失败不得留下可被普通 Open Output 当作成功的最终文件；发布后的外部文件被用户修改不反向改变任务当时的成功事实。 |
 | `EDL-REQ-132` | 恢复操作若会修改 Project，必须由所属领域形成自己的显式、原子、可撤销事务；Delivery 不代为提交。 |
 
@@ -394,7 +395,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-SC-002` | 在节目EOS后放marker/playhead并扩展导航 -> 导出 | 输出不含尾部空白；marker与导航范围仍在Project/会话中，不被Delivery改写 | `EDL-REQ-017`–`EDL-REQ-020` |
 | `EDL-SC-003` | 空Sequence、全gap、无受支持节目内容或当前Sequence未配置节目画布时分别提交 | preflight明确阻止，不生成成功空文件、不复用上一输出；缺少画布时引导进入Sequence设置，不在Export中创建临时画布 | `EDL-REQ-019`、`EDL-REQ-024`–`EDL-REQ-025` |
 | `EDL-SC-004` | 选择新目标 -> 取消；再选既有目标 -> 拒绝覆盖；最后确认覆盖 | 路径选择与覆盖分离；前两次无任务/文件变化，最后一次只授权准确目标 | `EDL-REQ-025`–`EDL-REQ-028` |
-| `EDL-SC-005` | 覆盖确认后由外部修改目标，再运行到发布 | 旧确认stale，任务不覆盖外部变化；旧目标保持并提供重新确认/新请求路径 | `EDL-REQ-028`、`EDL-REQ-056` |
+| `EDL-SC-005` | 覆盖确认后由外部修改目标，再运行到发布 | 发布前复查发现变化则旧确认stale，任务保留外部对象并提供重新确认/新请求路径；最后复查后的变化按EDL-REQ-028明确接受的竞争窗口处理 | `EDL-REQ-028`、`EDL-REQ-056` |
 | `EDL-SC-006` | 制造不支持的尺寸/帧率/color/audio/caption组合 | 渲染启动前列出冲突并拒绝；不换provider、codec、布局或字幕政策 | `EDL-REQ-029`–`EDL-REQ-033` |
 | `EDL-SC-007` | 运行导出并反复隐藏/打开Panel、切换工作区和标签 | 任务继续且状态归属原标签；重开Panel显示fresh阶段/进度，其他标签不接管 | `EDL-REQ-013`–`EDL-REQ-015`、`EDL-REQ-042` |
 | `EDL-SC-008` | running时Cancel并立即再次Cancel | 进入cancelling直到真实terminal；重复动作幂等；无成功假象或冲突任务 | `EDL-REQ-010`、`EDL-REQ-037`、`EDL-REQ-039` |
@@ -426,7 +427,7 @@ R1j Export / Delivery详细产品需求基线已于2026-07-25通过战略审核�
 | `EDL-SC-034` | 原媒体offline但proxy/cache仍可播放 | Export明确阻止，不用proxy/cache冒充最终源；Preview缓存不变成成功证据 | `EDL-REQ-112`–`EDL-REQ-113` |
 | `EDL-SC-035` | 查看success、failed、cancelled、stale四类报告 | 每份都能解释冻结输入、设置、能力、假设、目标、结果和恢复；只有success声称有效输出 | `EDL-REQ-116`–`EDL-REQ-121` |
 | `EDL-SC-036` | 分别制造media/binding/decode/effect/font/color/audio/capability/disk/permission/publication错误 | 错误分类、影响范围与恢复动作不同，不解析英文message或统一建议Retry | `EDL-REQ-122`–`EDL-REQ-129` |
-| `EDL-SC-037` | 失败/取消/stale后检查Project、Undo/Redo、dirty和旧目标 | 四者全部保持任务前可解释状态；Delivery没有反向Project事务 | `EDL-REQ-130`–`EDL-REQ-132` |
+| `EDL-SC-037` | 失败/取消/stale后检查Project、Undo/Redo、dirty和旧目标 | Project、history、dirty均保持；发布前失败/取消/stale保留目标，成功发布与竞争边界按EDL-REQ-028/130；Delivery没有反向Project事务 | `EDL-REQ-130`–`EDL-REQ-132` |
 | `EDL-SC-038` | 调整Project mix与监听volume/meter后导出 | 输出使用冻结Project mix；监听volume/mute、meter和device状态完全不影响成片 | `EDL-REQ-133`–`EDL-REQ-136` |
 | `EDL-SC-039` | 打开scope/safe area/bypass，分别使用已确认和未确认missing color素材导出 | monitor辅助不进输出；已确认按冻结意图工作，未确认项阻止且不被backend假设绕过 | `EDL-REQ-137`–`EDL-REQ-139` |
 | `EDL-SC-040` | Sequence含Effects、Titles与主要Caption Track，分别请求无字幕/Burn-in/SRT | 已支持节目语义全部冻结且一致；effect/font/caption错误各自定位；embedded caption无入口 | `EDL-REQ-140`–`EDL-REQ-145` |

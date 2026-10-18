@@ -410,6 +410,8 @@ class ProgramAudioSpan:
     source: ProgramSourceKey
     timeline_range: TimeRange
     source_range: TimeRange
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -558,6 +560,8 @@ class ProgramInstantAudio:
     source: ProgramSourceKey
     program_time: Time
     source_time: Time
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")

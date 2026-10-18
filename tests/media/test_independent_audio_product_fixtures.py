@@ -77,19 +77,20 @@ PROJECT_NAMES = (
     "independent_audio_project.movix.json",
     "av_sync_unlinked_project.movix.json",
     "multi_audio_project.movix.json",
+    "audio_mix_controls_project.movix.json",
 )
 EXISTING_PROJECT_HASHES = {
     "preview_project.movix.json": (
-        "52ebdfc9ad4715f4f0df5cd785229f1123ef2ae549b01a7074a2ab927d9c476d"
+        "037b70927cec50bb07bf7360363563af6e542238bb7c59eef461c6a2a601ebc5"
     ),
     "linked_av_project.movix.json": (
-        "ea3098655477b6d4b25ac24ca86f07deed5a894822620a738226b02a75973359"
+        "83a6333995775bec8d5c4ba5420dd7af2c34d51e107c129d1be6f49c0ee19e07"
     ),
     "linked_av_unbound_project.movix.json": (
-        "e27d4617a18fd948056d36cc7af1fa2dc439fc2f1d4dbfec73a006cb12292a5f"
+        "a62f3af733bd9db6b741d86d7f8af26f180c5299a2067acdfe6ecd890b4c8eff"
     ),
     "av_sync_preview_project.movix.json": (
-        "533d81d331c00d02b21ed05499197860da89b9f9d17566fab47a30dfe81ffaf7"
+        "8efe08637809b6dc495d5d1268b9620fb8e4c56bd743b1ffc20f71f55cfd9700"
     ),
 }
 
@@ -129,7 +130,7 @@ def test_project_fixture_generation_is_stable_and_round_trips(
 def test_project_fixtures_are_v06_relative_and_baseline_free() -> None:
     for name in PROJECT_NAMES:
         document = json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
-        assert document["schema"] == "movix.project.v0.6"
+        assert document["schema"] == "movix.project.v0.7"
         Project.load_json(FIXTURE_ROOT / name).validate()
         if name in PROJECTS_WITH_ADDITIVE_CONTENT:
             # The additive user Asset is an absolute local path and may carry

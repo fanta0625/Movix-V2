@@ -61,7 +61,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | Historical / Superseded：旧Timeline API；§12保留独立音频/unlink语义，当前导出以代码为准 |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
 | [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_6.md](formats/PROJECT_JSON_V0_6.md) | 当前 Project JSON：v0.5 之上新增 Clip-owned `compositing`（transform/opacity/blend_mode）；唯一生产 reader/writer |
+| [PROJECT_JSON_V0_7.md](formats/PROJECT_JSON_V0_7.md) | 当前唯一 Project JSON：Element mix、Track level 与已有 compositing；无历史 reader |
+| [PROJECT_JSON_V0_6.md](formats/PROJECT_JSON_V0_6.md) | Historical / Superseded：Clip-owned compositing 增量，由 v0.7 引用未变化结构 |
 | [PROJECT_JSON_V0_5.md](formats/PROJECT_JSON_V0_5.md) | Historical / Superseded：复合 Clip/Element、Media/Subtitle Track、`main_media_track_id`；已被 v0.6 取代 |
 | [SIMPLE_PLAN_JSON_V0_1.md](formats/SIMPLE_PLAN_JSON_V0_1.md) | Simple Plan输入、编译与locator边界 |
 | [PROJECT_JSON_V0_3.md](formats/PROJECT_JSON_V0_3.md) | Historical / Superseded：v0.3格式与单graph设计来源 |
@@ -82,6 +83,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_WAVEFORM_SAMPLING_V0_1.md](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md) | Timeline 音频波形峰值取样、声道/振幅政策、artifact identity/缓存、有界调度、单边/双边 leaf 投影与失效语义 |
 | [MEDIA_PROBE_IMPORT_V0_1.md](media/MEDIA_PROBE_IMPORT_V0_1.md) | probe/import、cadence、display、binding与Asset原子导入 |
 | [AUDIO_PLAYBACK_RESOLUTION_V0_1.md](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md) | sample grid、PTS、resampler phase与§13 source-independent decoder |
+| [AUDIO_MIX_CONTROLS_V0_1.md](media/AUDIO_MIX_CONTROLS_V0_1.md) | Audio Element 电平/声道、Track 总电平、共享 DSP、消费进度 meter 与正式编辑入口 |
 | [PROGRAM_CANVAS_COMPOSITOR_V0_1.md](media/PROGRAM_CANVAS_COMPOSITOR_V0_1.md) | `movix.media` 唯一共享 Program Canvas compositor 公共纯值边界；像素语义由 Effects Contract §6 拥有 |
 | [EXPORT_PLAN_V0_1.md](export/EXPORT_PLAN_V0_1.md) | ExportPlan、preset、segment、CFR/audio grid与source revision |
 | [EXPORT_BACKEND_V0_1.md](export/EXPORT_BACKEND_V0_1.md) | profile/spec/capability、颜色、PyAV backend、MP4验证与原子发布 |
@@ -155,6 +157,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 
 | 文档 | 用途 |
 | --- | --- |
+| [2026-10-18 产品后续工作人工 smoke](../tests/manual_smoke/2026-10-18-product-followthrough.md) | Transform/Opacity/Preview 复审、媒体组合筛选、导出常规覆盖与 Element/Track 音频控制及 meter 的累计正式入口验收 |
 | [2026-09-07 人工 smoke](../test/人工smoke/2026-09-07.md) | SSH 工作后的本地 Windows 操作步骤、结果填写与累计延期项 |
 | [2026-09-13 Program 多音频混音](../test/人工smoke/2026-09-13-program-audio-mixer.md) | Program Preview / Export 多贡献混音、mute/solo、seek/EOS 与 Export 核对的本地 Windows 物理声音验收 |
 | [2026-09-13 Media Panel 拖放放置](../test/人工smoke/2026-09-13-media-panel-drop.md) | Media Panel → Timeline 直接拖放放置的正式 Windows 物理 console 验收 |

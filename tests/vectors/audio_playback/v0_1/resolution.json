@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.6",
+    "schema": "movix.project.v0.7",
     "id": "project-audio-resolution",
     "name": "Audio resolution vectors",
     "metadata": {},
@@ -468,7 +468,11 @@
                 "blend_mode": "normal"
               }
             }
-          ]
+          ],
+          "audio_level_db": {
+            "numerator": 0,
+            "denominator": 1
+          }
         },
         {
           "id": "track-v2",
@@ -551,7 +555,11 @@
                 "blend_mode": "normal"
               }
             }
-          ]
+          ],
+          "audio_level_db": {
+            "numerator": 0,
+            "denominator": 1
+          }
         },
         {
           "id": "track-a1",
@@ -605,7 +613,14 @@
                     }
                   },
                   "conform": "none",
-                  "muted": false
+                  "muted": false,
+                  "mix": {
+                    "level_db": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "channels": null
+                  }
                 }
               ],
               "metadata": {}
@@ -652,12 +667,23 @@
                     }
                   },
                   "conform": "none",
-                  "muted": false
+                  "muted": false,
+                  "mix": {
+                    "level_db": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "channels": null
+                  }
                 }
               ],
               "metadata": {}
             }
-          ]
+          ],
+          "audio_level_db": {
+            "numerator": 0,
+            "denominator": 1
+          }
         }
       ]
     }

@@ -1,0 +1,247 @@
+{
+  "schema": "movix.project.v0.7",
+  "id": "multi-audio-project",
+  "name": "Movix Multi-audio Acceptance",
+  "metadata": {},
+  "assets": [
+    {
+      "id": "multi-audio-asset",
+      "name": "A/V fixture mix source",
+      "uri_kind": "project_relative",
+      "uri": "av_sync_preview.mp4",
+      "expected_media_baseline": null,
+      "confirmed_stream_ids": [
+        "multi-audio-stream"
+      ],
+      "metadata": {},
+      "streams": [
+        {
+          "kind": "audio",
+          "id": "multi-audio-stream",
+          "duration": {
+            "value": 32,
+            "timescale": 1
+          },
+          "presentation_offset": {
+            "value": 0,
+            "timescale": 1
+          },
+          "sample_rate": 48000,
+          "binding": {
+            "type": "container_stream",
+            "container_stream_index": 1,
+            "kind": "audio",
+            "format_stream_id": 2
+          },
+          "metadata": {}
+        }
+      ]
+    }
+  ],
+  "sequence": {
+    "id": "multi-audio-sequence",
+    "name": "Program",
+    "timeline_id": "multi-audio-timeline",
+    "program_settings": {
+      "edit_rate": {
+        "numerator": 25,
+        "denominator": 1
+      },
+      "canvas": {
+        "width_pixels": 1920,
+        "height_pixels": 1080,
+        "pixel_aspect_ratio": {
+          "numerator": 1,
+          "denominator": 1
+        }
+      }
+    },
+    "markers": [],
+    "main_media_track_id": null
+  },
+  "timeline": {
+    "id": "multi-audio-timeline",
+    "name": "Multi-audio Program",
+    "metadata": {},
+    "tracks": [
+      {
+        "id": "multi-audio-a1",
+        "name": "A1",
+        "kind": "media",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
+        "metadata": {},
+        "items": [
+          {
+            "type": "clip",
+            "id": "multi-audio-clip-a1",
+            "name": "First audio contribution",
+            "primary_element_id": "multi-audio-clip-a1-element",
+            "timeline_range": {
+              "start": {
+                "value": 0,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 4,
+                "timescale": 1
+              }
+            },
+            "elements": [
+              {
+                "kind": "audio",
+                "id": "multi-audio-clip-a1-element",
+                "asset_id": "multi-audio-asset",
+                "stream_id": "multi-audio-stream",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 4,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 4,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none",
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
+              },
+              {
+                "kind": "audio",
+                "id": "audio-mix-second-element",
+                "asset_id": "multi-audio-asset",
+                "stream_id": "multi-audio-stream",
+                "source_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 4,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 4,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none",
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": -6,
+                    "denominator": 1
+                  },
+                  "channels": [
+                    0,
+                    0
+                  ]
+                }
+              }
+            ],
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "multi-audio-a2",
+        "name": "A2",
+        "kind": "media",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
+        "metadata": {},
+        "items": [
+          {
+            "type": "clip",
+            "id": "multi-audio-clip-a2",
+            "name": "Second audio contribution",
+            "primary_element_id": "multi-audio-clip-a2-element",
+            "timeline_range": {
+              "start": {
+                "value": 2,
+                "timescale": 1
+              },
+              "duration": {
+                "value": 3,
+                "timescale": 1
+              }
+            },
+            "elements": [
+              {
+                "kind": "audio",
+                "id": "multi-audio-clip-a2-element",
+                "asset_id": "multi-audio-asset",
+                "stream_id": "multi-audio-stream",
+                "source_range": {
+                  "start": {
+                    "value": 9,
+                    "timescale": 2
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 1
+                  }
+                },
+                "clip_range": {
+                  "start": {
+                    "value": 0,
+                    "timescale": 1
+                  },
+                  "duration": {
+                    "value": 3,
+                    "timescale": 1
+                  }
+                },
+                "conform": "none",
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
+              }
+            ],
+            "metadata": {}
+          }
+        ]
+      }
+    ]
+  }
+}

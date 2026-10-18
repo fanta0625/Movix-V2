@@ -1,4 +1,4 @@
-"""Frozen target observation and fail-closed publication protection."""
+"""Frozen target checks, confirmed replacement and no-clobber publication."""
 
 from __future__ import annotations
 
@@ -38,6 +38,28 @@ def _missing_request(tmp_path: Path):
     return request, target
 
 
+def test_confirmed_target_cannot_replace_source_media(tmp_path: Path) -> None:
+    from shutil import copyfile
+
+    from tests.export.backend_support import MEDIA_ROOT
+
+    source = tmp_path / "source.mp4"
+    copyfile(MEDIA_ROOT / "export_bt709_multistream.mp4", source)
+    original = source.read_bytes()
+    project, timeline_id = make_backend_project(
+        media_name=str(source), duration=Time(1, 5),
+    )
+    request = make_backend_request(project, timeline_id, source)
+
+    with pytest.raises(ExportBackendError) as captured:
+        export_with_pyav(request)
+
+    assert captured.value.code is ExportBackendErrorCode.TARGET_INVALID
+    assert dict(captured.value.details)["reason"] == "target_is_source_media"
+    assert source.read_bytes() == original
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+
+
 def test_observation_matches_unchanged_existing_target(tmp_path: Path) -> None:
     target = tmp_path / "unchanged.mp4"
     target.write_bytes(b"payload")
@@ -49,7 +71,7 @@ def test_observation_matches_unchanged_existing_target(tmp_path: Path) -> None:
     assert observation.identity_key is not None
     assert observation.file_type is LocalFileType.REGULAR_FILE
     assert local_file_stale_reason(observation) is None
-    assert local_file_publication_issue(observation) is not None
+    assert local_file_publication_issue(observation) is None
 
 
 def test_observation_reports_missing_and_appeared_targets(tmp_path: Path) -> None:
@@ -141,24 +163,74 @@ def test_missing_observation_carries_no_identity_facts() -> None:
         )
 
 
-def test_confirmed_existing_target_is_fail_closed_and_untouched(
+def test_confirmed_existing_target_is_atomically_replaced(
     tmp_path: Path,
 ) -> None:
     request, target = _existing_request(tmp_path)
-    before = target.read_bytes()
     before_stat = target.stat()
-
-    with pytest.raises(ExportBackendError) as captured:
-        export_with_pyav(request)
-
-    assert captured.value.code is ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED
-    assert captured.value.phase is ExportPhase.PREFLIGHT
-    assert target.read_bytes() == before
+    receipt = export_with_pyav(request)
+    assert target.stat().st_size == receipt.output_size_bytes
+    assert target.read_bytes() != b"confirmed-old-output"
+    assert receipt.publication is not None
+    assert not receipt.publication.target_preserved
+    assert receipt.publication.temporary_cleaned
     after_stat = target.stat()
-    assert after_stat.st_ino == before_stat.st_ino
-    assert after_stat.st_mtime_ns == before_stat.st_mtime_ns
+    assert after_stat.st_ino != before_stat.st_ino
     assert not tuple(tmp_path.glob(".*.tmp.mp4"))
     assert not tuple(tmp_path.glob(".*.movix-displaced-*.tmp"))
+
+
+@pytest.mark.parametrize("phase", (ExportPhase.VERIFY, ExportPhase.PUBLISH))
+def test_existing_target_cancellation_before_commit_preserves_original(
+    tmp_path: Path,
+    phase: ExportPhase,
+) -> None:
+    request, target = _existing_request(tmp_path)
+    current_phase = ExportPhase.RESOLVE
+
+    def observe_phase(value: ExportPhase) -> None:
+        nonlocal current_phase
+        current_phase = value
+
+    with pytest.raises(ExportBackendError) as captured:
+        export_with_pyav(
+            request,
+            phase_changed=observe_phase,
+            cancelled=lambda: current_phase is phase,
+        )
+
+    assert captured.value.code is ExportBackendErrorCode.CANCELLED
+    assert target.read_bytes() == b"confirmed-old-output"
+    assert captured.value.publication is not None
+    assert captured.value.publication.target_preserved
+    assert captured.value.publication.temporary_cleaned
+    assert not tuple(tmp_path.glob(".*.tmp.mp4"))
+
+
+def test_cancellation_arriving_after_replace_does_not_undo_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import movix.export._publication as publication
+
+    request, target = _existing_request(tmp_path)
+    replace_file = os.replace
+    cancelled = False
+
+    def replace_then_cancel(source, destination) -> None:
+        nonlocal cancelled
+        replace_file(source, destination)
+        cancelled = True
+
+    monkeypatch.setattr(publication.os, "replace", replace_then_cancel)
+    receipt = export_with_pyav(request, cancelled=lambda: cancelled)
+
+    assert cancelled
+    assert target.stat().st_size == receipt.output_size_bytes
+    assert target.read_bytes() != b"confirmed-old-output"
+    assert receipt.publication is not None
+    assert not receipt.publication.target_preserved
+    assert receipt.publication.temporary_cleaned
 
 
 def test_existing_target_replaced_after_confirmation_is_stale(
@@ -249,6 +321,86 @@ def test_new_target_publishes_without_clobber(tmp_path: Path) -> None:
     assert receipt.publication.target_preserved
     assert receipt.publication.temporary_cleaned
     assert receipt.publication.cleanup_failures == ()
+
+
+def test_existing_target_changed_during_render_is_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import movix.export._pyav_backend as implementation
+
+    request, target = _existing_request(tmp_path)
+    original = implementation._revalidate_all
+
+    def change_before_publish(request, observer, baselines, *, phase):
+        original(request, observer, baselines, phase=phase)
+        if phase is ExportPhase.PUBLISH:
+            target.write_bytes(b"external-change-during-render")
+
+    monkeypatch.setattr(
+        implementation, "_revalidate_all", change_before_publish
+    )
+    with pytest.raises(ExportBackendError) as captured:
+        export_with_pyav(request)
+    assert captured.value.code is ExportBackendErrorCode.TARGET_STALE
+    assert target.read_bytes() == b"external-change-during-render"
+    assert captured.value.publication.target_preserved
+    assert captured.value.publication.temporary_cleaned
+
+
+def test_confirmed_replace_has_an_explicit_check_to_replace_race_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from movix.export import _publication
+
+    target = tmp_path / "confirmed.mp4"
+    temp = tmp_path / "staged.mp4"
+    target.write_bytes(b"confirmed")
+    temp.write_bytes(b"new-output")
+    observation = observe_local_file(target)
+    real_replace = os.replace
+
+    def external_change_then_replace(source, destination):
+        target.write_bytes(b"external-change-after-final-check")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(
+        _publication.os, "replace", external_change_then_replace
+    )
+    report = _publication.publish_target(temp, target, observation=observation)
+    assert target.read_bytes() == b"new-output"
+    assert not temp.exists()
+    assert not report.target_preserved
+    assert report.temporary_cleaned
+
+
+@pytest.mark.parametrize("failure", (PermissionError, OSError))
+def test_failed_atomic_replace_keeps_old_target_and_staged_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: type[OSError],
+) -> None:
+    from movix.export import _publication
+
+    target = tmp_path / "confirmed.mp4"
+    temp = tmp_path / "staged.mp4"
+    target.write_bytes(b"confirmed")
+    temp.write_bytes(b"new-output")
+    observation = observe_local_file(target)
+
+    def refuse(source, destination):
+        raise failure("forced replacement failure")
+
+    monkeypatch.setattr(_publication.os, "replace", refuse)
+    with pytest.raises(ExportBackendError) as captured:
+        _publication.publish_target(temp, target, observation=observation)
+    expected = (
+        ExportBackendErrorCode.PERMISSION_DENIED
+        if failure is PermissionError
+        else ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED
+    )
+    assert captured.value.code is expected
+    assert target.read_bytes() == b"confirmed"
+    assert temp.read_bytes() == b"new-output"
 
 
 def test_unobservable_target_raises_structured_error_not_missing(

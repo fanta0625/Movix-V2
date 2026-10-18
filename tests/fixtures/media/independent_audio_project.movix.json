@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.6",
+  "schema": "movix.project.v0.7",
   "id": "independent-audio-project",
   "name": "Movix Independent Audio Acceptance",
   "metadata": {},
@@ -101,6 +101,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {
@@ -184,6 +188,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {
@@ -228,7 +236,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {}

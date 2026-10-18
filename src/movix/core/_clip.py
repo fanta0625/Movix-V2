@@ -12,7 +12,7 @@ exists.
 
 Production consumers:
 
-* the v0.6 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
+* the v0.7 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
   ``movix.program`` evaluation, the semantic snapshot and the Qt projection;
 * ``Clip`` is ``Track.items`` membership; the v0.4 linked-A/V types no
   longer exist.
@@ -21,7 +21,7 @@ Scope of this foundation: value objects, single ownership, ``primary``,
 precise local (``clip_range``) and source mapping, the settled element level
 alignment rules, and the P1 capacity rule (at most one video element per Clip).
 The production consumers listed above build on exactly these invariants, so a
-Clip built by the v0.6 reader, by an editing primitive or by a placement plan
+Clip built by the v0.7 reader, by an editing primitive or by a placement plan
 is validated once, here.
 """
 
@@ -33,6 +33,7 @@ from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING, TypeAlias
 
+from ._audio_mix import AudioElementMix
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import (
     metadata_snapshot,
@@ -40,7 +41,9 @@ from ._validation import (
     validate_entity_time_range,
     validate_metadata,
 )
-from .enums import ClipBlendMode, ConformPolicy, ElementKind, TrackKind
+from .enums import (
+    ClipBlendMode, ConformPolicy, ElementKind, StreamKind, TrackKind,
+)
 from .errors import CoreError, ErrorCode
 from .time import FrameRate, TimeRange
 
@@ -314,6 +317,7 @@ class AudioElement:
     clip_range: TimeRange
     conform: ConformPolicy
     muted: bool
+    mix: AudioElementMix
 
     def __init__(
         self,
@@ -325,8 +329,14 @@ class AudioElement:
         conform: ConformPolicy = ConformPolicy.NONE,
         *,
         muted: bool = False,
+        mix: AudioElementMix = AudioElementMix(),
     ) -> None:
         element_id = validate_entity_id(id)
+        if not isinstance(mix, AudioElementMix):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP, "mix must be an AudioElementMix"
+            )
+        object.__setattr__(self, "mix", mix)
         resolved_asset_id = validate_entity_id(asset_id)
         resolved_stream_id = validate_entity_id(stream_id)
         source = validate_entity_time_range(
@@ -764,6 +774,25 @@ def validate_clip_media_bindings(
                 details={"entity_type": "asset"},
             )
         stream = asset.get_stream(element.stream_id)
+        if (isinstance(element, AudioElement)
+                and element.mix.channels is not None
+                and asset.expected_media_baseline is not None
+                and stream.binding is not None):
+            baseline = asset.expected_media_baseline
+            index = stream.binding.container_stream_index
+            physical = next((
+                value for value in baseline.physical_streams
+                if value.container_stream_index == index
+                and value.kind is StreamKind.AUDIO
+            ), None)
+            if (physical is not None and physical.channel_count is not None
+                    and max(element.mix.channels) >= physical.channel_count):
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Selected audio source channel is absent from the baseline",
+                    entity_id=element.id,
+                    path=f"{path_prefix}.elements.{element.id}.mix.channels",
+                )
         if isinstance(element, VideoElement):
             _validate_video_element(
                 element,

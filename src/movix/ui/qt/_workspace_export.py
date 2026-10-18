@@ -50,7 +50,6 @@ from movix.export import (
     ExportStatus,
     ExportTargetObservationError,
     LIBX264_REFERENCE_V1,
-    LocalFilePublicationIssue,
     PyAVExportBackend,
     STANDARD_H264_SDR_V2,
     evaluate_export_program_preflight,
@@ -1432,21 +1431,14 @@ def _target_authorization_error(
     """Fail closed when the confirmation cannot authorize publication."""
     issue = local_file_publication_issue(observation)
     if issue is None:
-        return None
-    if issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
-        if not observation.is_regular_file:
+        if observation.existed and not observation.is_regular_file:
             return CommandOwnerError(
                 "export",
                 "export_target_invalid",
                 "The Export target is not a regular file",
                 phase=phase,
             )
-        return CommandOwnerError(
-            "export",
-            "export_atomic_publish_unsupported",
-            "This Export target already exists and cannot be replaced safely",
-            phase=phase,
-        )
+        return None
     return CommandOwnerError(
         "export",
         "export_target_stale",

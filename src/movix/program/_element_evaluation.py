@@ -109,6 +109,8 @@ class ElementAudioContribution:
     key: ElementContributionKey
     timeline_range: TimeRange
     source_range: TimeRange
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,6 +340,8 @@ def select_audio_contributions(
                 contributions.append(
                     ElementAudioContribution(
                         key=_key(track, item, element),
+                        level_db=element.mix.level_db + track.audio_level_db,
+                        channels=element.mix.channels,
                         timeline_range=timeline_range,
                         source_range=TimeRange(
                             start=(
@@ -416,10 +420,14 @@ def _merge(
             blend_mode=left.blend_mode,
         )
     assert isinstance(right, ElementAudioContribution)
+    if left.level_db != right.level_db or left.channels != right.channels:
+        return None
     return ElementAudioContribution(
         key=left.key,
         timeline_range=merged_range,
         source_range=merged_source,
+        level_db=left.level_db,
+        channels=left.channels,
     )
 
 

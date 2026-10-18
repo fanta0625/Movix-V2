@@ -42,6 +42,7 @@ class PyAVAudioDecodeRequest:
     source_sample_rate: int
     output_spec: AudioOutputSpec
     block_target: Time = Time(1, 50)
+    channels: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -87,6 +88,7 @@ class DecodedPCMBlock:
     output_start_frame: int
     output_end_frame: int
     payload: bytes
+    meter_peaks: tuple[tuple[str, tuple[float, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -218,6 +220,7 @@ def _native_decode_demand(module: object, request: PyAVAudioDecodeRequest) -> ob
     block = request.block_target.to_fraction()
     binding = request.binding
     contribution = module.NativeAudioContribution(
+        channels=request.channels,
         clip_id="",
         asset_id="",
         stream_id="",

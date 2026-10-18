@@ -111,8 +111,8 @@ def _wrap_seek(coordinator) -> list[int]:
     original = coordinator.seek
     generations: list[int] = []
 
-    def counting_seek(at: Time):
-        state = original(at)
+    def counting_seek(at: Time, *, scrub: bool = False):
+        state = original(at, scrub=scrub)
         generations.append(state.generation)
         return state
 
@@ -123,7 +123,7 @@ def _wrap_seek(coordinator) -> list[int]:
 def _defer_first_video_request(adapter, delay_ms: int):
     """Defer the first authoritative decode so a pending target can form."""
 
-    original = adapter.request
+    original = adapter.request_prepared
     state = {"deferred": False}
 
     def deferred(request):
@@ -136,7 +136,7 @@ def _defer_first_video_request(adapter, delay_ms: int):
             lambda: original(request),
         )
 
-    adapter.request = deferred
+    adapter.request_prepared = deferred
     return original
 
 
@@ -338,7 +338,7 @@ def test_scrub_seek_failure_preserves_failed_target_not_coalesced_target(
         assert stable_frame.presentation_time == stable_target
 
         seeks = _wrap_seek(coordinator)
-        original_request = adapter.request
+        original_request = adapter.request_prepared
         armed = {"fail": False}
 
         def failing_request(request):
@@ -360,7 +360,7 @@ def test_scrub_seek_failure_preserves_failed_target_not_coalesced_target(
                 ),
             )
 
-        adapter.request = failing_request
+        adapter.request_prepared = failing_request
         armed["fail"] = True
         try:
             timeline.press_ruler(stable_target)
@@ -394,7 +394,7 @@ def test_scrub_seek_failure_preserves_failed_target_not_coalesced_target(
             assert len(seeks) == 1
         finally:
             armed["fail"] = False
-            adapter.request = original_request
+            adapter.request_prepared = original_request
 
         state = coordinator.state
         assert state.playback_status is PlaybackStatus.ERROR
@@ -469,13 +469,13 @@ def test_late_result_during_coalesced_scrub_is_ignored_and_pending_kept(
             observe=lambda: panel.has_preview_image,
         )
 
-        original_request = adapter.request
+        original_request = adapter.request_prepared
         held: list[object] = []
 
         def hold_request(request):
             held.append(request)
 
-        adapter.request = hold_request
+        adapter.request_prepared = hold_request
         try:
             # Start the gesture on the displayed frame and drag to a different
             # frame: the first move issues the in-flight seek, the second is
@@ -529,7 +529,7 @@ def test_late_result_during_coalesced_scrub_is_ignored_and_pending_kept(
             assert preview_runtime._scrub_seek_in_flight is True
             assert preview_runtime._scrub_pending_target == pending_before
         finally:
-            adapter.request = original_request
+            adapter.request_prepared = original_request
 
         final = preview_runtime._scrub_target
         assert final is not None
@@ -595,7 +595,7 @@ def test_tab_switch_drops_pending_scrub_target(
             driver.process_events()
             assert len(seeks) == after_switch
         finally:
-            adapter.request = original_request
+            adapter.request_prepared = original_request
     finally:
         _dispose(window, qt_application)
 
@@ -643,7 +643,7 @@ def test_close_drops_pending_scrub_target(
             driver.process_events()
             assert len(seeks) == after_close
         finally:
-            adapter.request = original_request
+            adapter.request_prepared = original_request
     finally:
         window.close()
         qt_application.processEvents()

@@ -1,5 +1,13 @@
 # Movix v2 Audio / Mixing 详细产品需求 v0.1
 
+> 2026-10-18 用户决定：复合 Clip 内**每个 Audio Element 独立控制电平与源声道**，
+> Media Track 另有总电平。本文旧 Audio Clip / linked-member 控制粒度由此映射取代；
+> 不新增 Clip 聚合共享音频字段。P0 基础控制使用 exact dB、默认 mono/stereo 或显式源索引，
+> Track/master sample-peak meters 跟随实际播放消费进度。字段与范围的唯一来源为
+> [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md)。pan、fade、bus、automation、
+> effects、loudness 和完整高级声道布局仍属于后续范围。
+
+
 ## 1. 文档状态与职责
 
 - 状态：**R1f Audio / Mixing 详细产品需求基线已于 2026-07-25 通过战略审核，`OPEN-036`、`OPEN-068` 与 `OPEN-069` 三项 Audio 产品决定保持锁定。2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001`已接受独立节目音频边界：audio-only与独立Audio Clip是合法节目内容，linked A/V的编辑关系不决定声音是否进入节目，Preview与Export消费同一有序audio contributions；零项是规范静音，一项可执行，两项及以上在mixer能力未交付时必须分别在最终preflight明确阻塞。该登记不宣称mixer、consumer、decoder或GUI已经实现。**

@@ -5,7 +5,7 @@
 contributions 与 frame target 可观察结果。零贡献写空数组，一项逐值保留；
 向量不重新选择音频，而是消费 Clip 的 Element。
 
-向量内嵌由当前writer生成的规范`movix.project.v0.6`输入，并由唯一v0.6 reader
+向量内嵌由当前writer生成的规范`movix.project.v0.7`输入，并由唯一v0.7 reader
 直接读取；ExportPlan本身不进入Project JSON。Python适配器位于
 `tests/export/test_export_plan_vectors.py`，Project重建入口位于
 `tests/vectors/export_plan/generate_basic_program_project.py`。其他语言实现应读取同一

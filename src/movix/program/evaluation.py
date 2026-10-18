@@ -481,6 +481,8 @@ def _select_audio_contributions_for_interval(
                 ),
                 timeline_range=timeline_range,
                 source_range=contribution.source_range,
+                level_db=contribution.level_db,
+                channels=contribution.channels,
             )
         )
     return tuple(contributions)
@@ -525,6 +527,8 @@ def _select_instant_audio(
                             stream_id=element.stream_id,
                             kind=StreamKind.AUDIO,
                         ),
+                        level_db=element.mix.level_db + track.audio_level_db,
+                        channels=element.mix.channels,
                         program_time=at,
                         source_time=(
                             element.source_range.start + (at - absolute.start)
@@ -612,6 +616,8 @@ def _program_audio_contributions_can_merge(
         left_item.track_id == right_item.track_id
         and left_item.clip_id == right_item.clip_id
         and left_item.element_id == right_item.element_id
+        and left_item.level_db == right_item.level_db
+        and left_item.channels == right_item.channels
         and left_item.source == right_item.source
         and left_item.source_range.end == right_item.source_range.start
         for left_item, right_item in zip(left, right)
@@ -653,6 +659,8 @@ def _merge_program_segments(
 
     audio_contributions = tuple(
         ProgramAudioSpan(
+            level_db=left_item.level_db,
+            channels=left_item.channels,
             track_id=left_item.track_id,
             clip_id=left_item.clip_id,
             element_id=left_item.element_id,

@@ -1,4 +1,4 @@
-"""Rebuild the embedded basic ExportPlan Project with the v0.6 writer."""
+"""Rebuild the embedded basic ExportPlan Project with the v0.7 writer."""
 
 from __future__ import annotations
 

@@ -8,7 +8,7 @@ elements.
 
 Status: **production graph.** ``movix.core`` exposes these names as the sole
 product graph; ``TrackKind.VIDEO``/``AUDIO`` and ``av_clip_links`` are deleted
-and the v0.6 reader/writer is the sole product format path.
+and the v0.7 reader/writer is the sole product format path.
 
 Wiring chain (each step is a production consumer of the previous one):
 
@@ -31,7 +31,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 
+from ._audio_mix import validate_audio_level
 from ._clip import (
     Clip,
     ClipElement,
@@ -76,6 +78,7 @@ class Track:
     sync_locked: bool
     muted: bool
     soloed: bool
+    audio_level_db: Fraction
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -90,8 +93,17 @@ class Track:
         sync_locked: bool = True,
         muted: bool = False,
         soloed: bool = False,
+        audio_level_db: Fraction = Fraction(0),
     ) -> None:
         track_id = validate_entity_id(id)
+        validate_audio_level(audio_level_db)
+        if kind is TrackKind.SUBTITLE and audio_level_db != 0:
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Subtitle Tracks cannot have an audio level",
+                entity_id=track_id,
+            )
+        object.__setattr__(self, "audio_level_db", audio_level_db)
         if not isinstance(name, str):
             raise CoreError(
                 ErrorCode.INVALID_TRACK,

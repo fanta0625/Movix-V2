@@ -1,4 +1,4 @@
-"""Shared pure field codecs for the sole Project JSON v0.6 format."""
+"""Shared pure field codecs for the sole Project JSON v0.7 format."""
 
 from __future__ import annotations
 
@@ -145,7 +145,7 @@ def _rate_document(value: FrameRate) -> dict[str, JSONValue]:
 
 
 def _signed_rational_document(value: Fraction) -> dict[str, JSONValue]:
-    """Encode an exact ``Fraction`` as the v0.6 signed-rational mapping."""
+    """Encode an exact ``Fraction`` as the v0.7 signed-rational mapping."""
 
     return {"numerator": value.numerator, "denominator": value.denominator}
 

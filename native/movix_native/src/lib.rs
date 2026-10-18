@@ -1007,6 +1007,10 @@ impl NativeAudioContribution {
         binding_kind,
         container_stream_index,
         format_stream_id=None,
+        track_id=String::new(),
+        level_db_num=0,
+        level_db_den=1,
+        channels=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1024,8 +1028,12 @@ impl NativeAudioContribution {
         binding_kind: String,
         container_stream_index: i64,
         format_stream_id: Option<i64>,
+        track_id: String,
+        level_db_num: i64,
+        level_db_den: i64,
+        channels: Option<(i64, i64)>,
     ) -> PyResult<Self> {
-        if source_start_den == 0
+        if level_db_den == 0 || source_start_den == 0
             || source_duration_den == 0
             || physical_first_presentation_time_den == 0
         {
@@ -1035,6 +1043,9 @@ impl NativeAudioContribution {
         }
         Ok(NativeAudioContribution {
             inner: WindowAudioContribution {
+                track_id,
+                level_db: Rational::new(level_db_num, level_db_den),
+                channels,
                 clip_id,
                 asset_id,
                 stream_id,
@@ -1052,6 +1063,15 @@ impl NativeAudioContribution {
             },
         })
     }
+
+    #[getter]
+    fn track_id(&self) -> &str { &self.inner.track_id }
+    #[getter]
+    fn level_db_num(&self) -> i64 { self.inner.level_db.num }
+    #[getter]
+    fn level_db_den(&self) -> i64 { self.inner.level_db.den }
+    #[getter]
+    fn channels(&self) -> Option<(i64, i64)> { self.inner.channels }
 
     #[getter]
     fn clip_id(&self) -> &str {
@@ -1554,6 +1574,7 @@ fn decode_request(
 ) -> audio::DecodeRequest {
     audio::DecodeRequest {
         media_path: contribution.media_path.clone(),
+        channels: contribution.channels,
         timeline_start: demand.timeline_start,
         timeline_duration: demand.timeline_duration,
         source_start: contribution.source_start,
@@ -1639,6 +1660,18 @@ impl NativeAudioMixer {
         let mixed = audio::mix_pcm_payloads(&payloads, frame_count, &output)
             .map_err(to_audio_pyerr)?;
         Ok(PyBytes::new(py, &mixed).unbind())
+    }
+
+    fn mix_controlled_pcm(
+        &self, py: Python<'_>, payloads: Vec<Vec<u8>>, controls: Vec<(String, f64)>,
+        frame_count: i64, output_sample_rate: i64, output_channel_count: i64,
+        output_sample_format: String, block_frames: usize,
+    ) -> PyResult<(Py<PyBytes>, Vec<audio::MeterPeaks>)> {
+        let output = audio_spec(output_sample_rate, output_channel_count, &output_sample_format)?;
+        let (pcm, meters) = py.detach(|| audio::mix_controlled_pcm(
+            &payloads, &controls, frame_count, &output, block_frames,
+        )).map_err(to_audio_pyerr)?;
+        Ok((PyBytes::new(py, &pcm).unbind(), meters))
     }
 
     /// Release every cached open session (tab switch and close boundary).

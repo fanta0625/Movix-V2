@@ -42,12 +42,14 @@ except ModuleNotFoundError as error:
 
 from movix.core import (
     Asset,
+    AudioElement,
     AudioStream,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
     PhysicalStreamSignature,
     Project,
     VideoStream,
+    VideoElement,
 )
 from movix.core._project import Project
 from movix.media import (
@@ -233,6 +235,7 @@ class _WorkspaceMediaPanel(QWidget):
     remove_requested = Signal(str)
     search_changed = Signal(str)
     sort_changed = Signal(str, str)
+    filters_changed = Signal(str, str, str)
 
     def __init__(self, import_action: QAction, parent: QWidget) -> None:
         super().__init__(parent)
@@ -428,6 +431,41 @@ class _WorkspaceMediaPanel(QWidget):
         toolbar_layout.setSpacing(4)
         toolbar_layout.addLayout(primary_row)
         toolbar_layout.addLayout(self._filter_layout)
+        self._filter_combos: list[QComboBox] = []
+        filter_row = QHBoxLayout()
+        for suffix, title, options in (
+            ("type", self.tr("Media type"), (
+                (self.tr("All types"), "all"),
+                (self.tr("Video"), "video"),
+                (self.tr("Audio only"), "audio"),
+            )),
+            ("availability", self.tr("Media availability"), (
+                (self.tr("All states"), "all"),
+                (self.tr("Online"), "online"),
+                (self.tr("Offline or missing"), "offline"),
+                (self.tr("Changed"), "changed"),
+                (self.tr("Needs attention"), "attention"),
+            )),
+            ("usage", self.tr("Media usage"), (
+                (self.tr("All assets"), "all"),
+                (self.tr("Used in Timeline"), "used"),
+                (self.tr("Unused assets"), "unused"),
+            )),
+        ):
+            combo = QComboBox(self._toolbar)
+            combo.setObjectName(f"movix-media-panel-filter-{suffix}")
+            combo.setAccessibleName(title)
+            combo.setToolTip(title)
+            combo.setMinimumContentsLength(1)
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            for label, value in options:
+                combo.addItem(label, value)
+            combo.currentIndexChanged.connect(self._emit_filters_changed)
+            self._filter_combos.append(combo)
+            filter_row.addWidget(combo)
+        toolbar_layout.addLayout(filter_row)
         toolbar_layout.addLayout(action_row)
         self._apply_toolbar_density()
 
@@ -683,6 +721,11 @@ class _WorkspaceMediaPanel(QWidget):
     def _emit_search_changed(self, text: str) -> None:
         self.search_changed.emit(text)
 
+    def _emit_filters_changed(self, _index: int) -> None:
+        self.filters_changed.emit(
+            *(combo.currentData() for combo in self._filter_combos)
+        )
+
     def _emit_sort_changed(self, _index: int) -> None:
         field = self._sort_field_combo.currentData()
         direction = self._sort_direction_combo.currentData()
@@ -769,12 +812,16 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._selected_asset_id: str | None = None
         self._rows: dict[str, _MediaPanelAssetProjection] = {}
         self._search_text = ""
+        self._type_filter = "all"
+        self._availability_filter = "all"
+        self._usage_filter = "all"
         self._sort_field = _MediaPanelSortField.IMPORT_ORDER
         self._sort_direction = _MediaPanelSortDirection.ASCENDING
         self.panel.selection_intended.connect(self.select_asset)
         self.panel.recheck_requested.connect(self.recheck_selected)
         self.panel.search_changed.connect(self.set_search_text)
         self.panel.sort_changed.connect(self.set_sort)
+        self.panel.filters_changed.connect(self.set_filters)
         self._start(project, self._project_revision)
 
     @property
@@ -906,6 +953,26 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             return
         self._sort_field = resolved_field
         self._sort_direction = resolved_direction
+        self._publish_rows()
+
+    @Slot(str, str, str)
+    def set_filters(
+        self, media_type: str, availability: str, usage: str
+    ) -> None:
+        """Apply per-tab filters without changing media or Project state."""
+        if self._closed:
+            return
+        if (
+            media_type not in {"all", "video", "audio"}
+            or availability not in {
+                "all", "online", "offline", "changed", "attention"
+            }
+            or usage not in {"all", "used", "unused"}
+        ):
+            return
+        self._type_filter = media_type
+        self._availability_filter = availability
+        self._usage_filter = usage
         self._publish_rows()
 
     @Slot(str)
@@ -1397,6 +1464,13 @@ class _WorkspaceMediaPanelRuntime(QWidget):
         self._publish_rows()
 
     def _publish_rows(self) -> None:
+        used_asset_ids = {
+            element.asset_id
+            for track in self._project.timeline.tracks
+            for clip in track.items
+            for element in clip.elements
+            if isinstance(element, (VideoElement, AudioElement))
+        }
         visible = _visible_ordered_assets(
             self._project.assets,
             search_text=self._search_text,
@@ -1407,12 +1481,41 @@ class _WorkspaceMediaPanelRuntime(QWidget):
             self._rows[asset.id]
             for asset in visible
             if asset.id in self._rows
+            and self._matches_filters(asset, used_asset_ids)
         )
         self.panel.set_projections(
             rows,
             selected_asset_id=self._selected_asset_id,
             total_asset_count=len(self._project.assets),
         )
+
+    def _matches_filters(
+        self, asset: Asset, used_asset_ids: set[str]
+    ) -> bool:
+        has_video = any(isinstance(s, VideoStream) for s in asset.streams)
+        has_audio = any(isinstance(s, AudioStream) for s in asset.streams)
+        if self._type_filter == "video" and not has_video:
+            return False
+        if self._type_filter == "audio" and (has_video or not has_audio):
+            return False
+        used = asset.id in used_asset_ids
+        if self._usage_filter == "used" and not used:
+            return False
+        if self._usage_filter == "unused" and used:
+            return False
+        status = self._rows[asset.id].status_token
+        # Online means a complete fresh observation. Changed, unbound and
+        # pending media never become online just because the path exists.
+        groups = {
+            "online": {"match", "unverified"},
+            "offline": {"missing", "offline"},
+            "changed": {"changed"},
+        }
+        if self._availability_filter == "all":
+            return True
+        if self._availability_filter == "attention":
+            return status not in {"match", "unverified", "checking"}
+        return status in groups[self._availability_filter]
 
 
 def _build_media_panel_plan(

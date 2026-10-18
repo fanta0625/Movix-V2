@@ -1,4 +1,4 @@
-"""Project JSON v0.6 ``Track`` / ``Timeline`` document codec.
+"""Project JSON v0.7 ``Track`` / ``Timeline`` document codec.
 
 Owner: ``movix.core``. This module is the production consumer of
 :mod:`._clip_codec`: it encodes and decodes the
@@ -6,8 +6,8 @@ Owner: ``movix.core``. This module is the production consumer of
 entry to ``parse_clip`` / ``clip_document`` so the Clip document shape has
 exactly one owner.
 
-Status: **production reader/writer.** ``movix.project.v0.6`` is the only writer
-format; the reader accepts only v0.6. v0.4 and v0.5 documents are
+Status: **production reader/writer.** ``movix.project.v0.7`` is the only writer
+format; the reader accepts only v0.7. v0.4 and v0.5 documents are
 rejected structurally.
 
 Wiring chain:
@@ -45,6 +45,8 @@ from ._project_document_fields import (
     _join_path,
     _metadata_document,
     _parse_metadata,
+    _parse_signed_rational,
+    _signed_rational_document,
     _required,
     _require_closed_fields,
     _string,
@@ -70,6 +72,7 @@ TRACK_DOCUMENT_FIELDS = frozenset(
         "sync_locked",
         "muted",
         "soloed",
+        "audio_level_db",
         "metadata",
         "items",
     }
@@ -78,7 +81,7 @@ TIMELINE_DOCUMENT_FIELDS = frozenset({"id", "name", "metadata", "tracks"})
 
 
 def track_document(track: Track) -> dict[str, JSONValue]:
-    """Encode one ``Track`` as a closed v0.6 ``tracks[]`` document."""
+    """Encode one ``Track`` as a closed v0.7 ``tracks[]`` document."""
 
     if not isinstance(track, Track):
         raise TypeError("track_document requires a Track")
@@ -90,6 +93,7 @@ def track_document(track: Track) -> dict[str, JSONValue]:
         "sync_locked": track.sync_locked,
         "muted": track.muted,
         "soloed": track.soloed,
+        "audio_level_db": _signed_rational_document(track.audio_level_db),
         "metadata": _metadata_document(track.metadata),
         "items": [clip_document(item) for item in track.items],
     }
@@ -133,6 +137,10 @@ def parse_track(
                 f"{path}.name",
             ),
             kind=kind,
+            audio_level_db=_parse_signed_rational(
+                _required(data, "audio_level_db", f"{path}.audio_level_db"),
+                f"{path}.audio_level_db",
+            ),
             items=items,
             metadata=_parse_metadata(
                 _required(data, "metadata", f"{path}.metadata"),
@@ -160,7 +168,7 @@ def parse_track(
 
 
 def timeline_document(timeline: Timeline) -> dict[str, JSONValue]:
-    """Encode one ``Timeline`` as a closed v0.6 ``timeline`` document."""
+    """Encode one ``Timeline`` as a closed v0.7 ``timeline`` document."""
 
     if not isinstance(timeline, Timeline):
         raise TypeError("timeline_document requires a Timeline")

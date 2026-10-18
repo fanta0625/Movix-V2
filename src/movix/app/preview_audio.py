@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from fractions import Fraction
 from dataclasses import dataclass
 from enum import Enum
 from typing import TypeAlias
@@ -32,6 +33,8 @@ class ResolvedPreviewAudioContent:
     source_sample_rate: int | None
     binding: ContainerStreamBinding | None
     physical_first_presentation_time: Time
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

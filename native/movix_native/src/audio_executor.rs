@@ -27,6 +27,9 @@ use crate::rational::Rational;
 /// One resolved audio contribution from the Program execution window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowAudioContribution {
+    pub track_id: String,
+    pub level_db: Rational,
+    pub channels: Option<(i64, i64)>,
     pub clip_id: String,
     pub asset_id: String,
     pub stream_id: String,

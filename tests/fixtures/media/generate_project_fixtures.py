@@ -1,15 +1,17 @@
-"""Generate the current v0.6 media Project fixtures without encoding media."""
+"""Generate the current v0.7 media Project fixtures without encoding media."""
 
 from __future__ import annotations
 from tests.core.support import insert_av_clip, insert_media_clip
 
 import argparse
+from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
 from os import name as os_name
 from pathlib import Path
 
 from movix.core import (
+    AudioElementMix,
     AudioStream,
     ContainerStreamBinding,
     FrameRate,
@@ -566,6 +568,24 @@ def build_smoke_b_project(media_path: Path) -> Project:
     return project
 
 
+def build_audio_mix_controls_project(media_path: Path) -> Project:
+    """Two Elements in one Clip, plus a second Track, for formal audio smoke."""
+    project = build_multi_audio_project(media_path)
+    editor = project.edit_timeline(project.timeline.id)
+    clip = project.timeline.get_clip("multi-audio-clip-a1")
+    first = clip.elements[0]
+    extra = replace(
+        first, id="audio-mix-second-element",
+        mix=AudioElementMix(Fraction(-6), (0, 0)),
+    )
+    editor.remove_clip(clip.id)
+    editor.insert_clip("multi-audio-a1", Clip(
+        clip.id, clip.name, clip.timeline_range, (first, extra),
+        primary_element_id=first.id,
+    ))
+    return project
+
+
 def generate_projects(output_directory: Path) -> tuple[Path, ...]:
     output_directory.mkdir(parents=True, exist_ok=True)
     fixtures = (
@@ -605,6 +625,12 @@ def generate_projects(output_directory: Path) -> tuple[Path, ...]:
         (
             "multi_audio_project.movix.json",
             build_multi_audio_project(output_directory / "av_sync_preview.mp4"),
+        ),
+        (
+            "audio_mix_controls_project.movix.json",
+            build_audio_mix_controls_project(
+                output_directory / "av_sync_preview.mp4",
+            ),
         ),
     )
     paths = []

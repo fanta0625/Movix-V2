@@ -983,6 +983,9 @@ def _mix_audio_chunk(
         )
         contributions.append(
             AudioMixContribution(
+                track_id=source.track_id,
+                level_db=source.level_db,
+                channels=source.channels,
                 media_path=_local_media_path(source.media_target),
                 source_range=TimeRange(source_start, timeline_range.duration),
                 binding=source.binding,
@@ -1624,6 +1627,7 @@ def _validate_target(request: ExportBackendRequest) -> Path:
     return _validate_export_target(
         request.target_path,
         observation=request.target_observation,
+        plan=request.plan,
     )
 
 

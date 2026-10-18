@@ -315,6 +315,7 @@ class ExportCoordinator:
                 _validate_export_target(
                     request.target_path,
                     observation=request.target_observation,
+                    plan=request.plan,
                 )
             except ExportPlanError as error:
                 self._last_request = None
@@ -363,6 +364,7 @@ class ExportCoordinator:
                 _validate_export_target(
                     self._last_request.target_path,
                     observation=target_observation,
+                    plan=self._last_request.plan,
                 )
             except ExportBackendError as error:
                 self._receipt = None

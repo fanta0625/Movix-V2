@@ -1,5 +1,7 @@
 # Movix App A/V Preview Coordination v0.1 契约
 
+> 2026-10-18 当前音频增量：音频 decode contribution 携带冻结 `track_id`、exact `level_db`、`channels`；`PCMBlock.meter_peaks` 与精确输出帧区间同行，`AVPreviewState.audio_meter_peaks` 只按当前 device 消费位置投影。generation/epoch/stale 门与有界缓存不得绕过。详见 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md)。
+
 ## 1. 文档状态与范围
 
 - 状态：v0.10.2 A/V transport契约已实现；当前累计NPE-CUT工作树已把该transport接入真实多标签Workspace产品路径，但完整Preview / Monitoring Product仍未完成。v0.4-only Media Admission reset已经**Accepted**，001C3已完成正式Qt Preview/Export的唯一owner batch-only consumer接线并删除Qt旧调用方；001D4正式`movix`入口人工复验属于历史v0.4-only Media cutover范围，已通过；本次Strict Relink正式GUI仍为`DEFERRED`，不能由该历史证据替代。v0.4-only Media cutover = `Accepted`，已提交为`21c54e4`；完整Product场景仍未完成。**2026-08-20的`PROGRAM-INDEPENDENT-AUDIO-ACCEPT-001 = Accepted`及本任务已完成§24定义的Program/Preview/source-independent Audio consumer cutover。** 旧linked-only resolver、link字段和“unlinked即静音”只保留为历史证据；共享多贡献mixer的DSP执行已由Rust `movix._native.NativeAudioMixer`拥有并接入Preview/Export（`movix.media`保留纯值DTO与编排入口）；正式独立音频产品验收与物理声音GUI smoke仍未完成。

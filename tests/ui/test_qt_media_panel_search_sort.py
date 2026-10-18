@@ -355,6 +355,145 @@ def test_search_without_match_shows_result_state_not_import_empty(
         _dispose(window)
 
 
+@pytest.mark.parametrize(
+    ("availability", "expected"),
+    (
+        ("online", (
+            "asset-bravo", "asset-alpha", "asset-charlie", "asset-delta"
+        )),
+        ("offline", ("asset-echo",)),
+        ("changed", ("asset-foxtrot",)),
+        ("attention", ("asset-echo", "asset-foxtrot")),
+    ),
+)
+def test_availability_filters_use_observations_and_compose_with_search(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    availability: str,
+    expected: tuple[str, ...],
+) -> None:
+    from tests.ui.support.semantic import WorkspaceDriver
+
+    window, _ = _open_workspace(tmp_path, monkeypatch)
+    try:
+        panel = _runtime_panel(window).panel
+        _wait_until(lambda: all(
+            row.status_token != "checking" for row in panel.projections
+        ))
+        media = WorkspaceDriver(window).media_panel()
+        media.filter_assets(availability=availability)
+        assert media.visible_asset_ids() == expected
+        media.search_assets("CLIP")
+        assert media.visible_asset_ids() == tuple(
+            asset_id for asset_id in expected
+            if asset_id in {"asset-bravo", "asset-alpha", "asset-charlie"}
+        )
+        media.clear_search()
+        media.filter_assets(availability="all", media_type="audio")
+        assert media.visible_asset_ids() == ()
+        assert media.no_results_visible()
+        media.filter_assets(media_type="video", usage="used")
+        assert media.visible_asset_ids() == ()
+        media.filter_assets(usage="unused")
+        assert len(media.visible_asset_ids()) == 6
+    finally:
+        _dispose(window)
+
+
+def test_active_availability_filter_updates_after_recheck(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.preflight.expected_media_support import expected_media_baseline
+    from tests.ui.support.semantic import WorkspaceDriver
+
+    window, _ = _open_workspace(tmp_path, monkeypatch)
+    try:
+        runtime = _runtime_panel(window)
+        media = WorkspaceDriver(window).media_panel()
+        _wait_until(lambda: runtime.subscription is None)
+        media.filter_assets(availability="offline")
+        assert media.visible_asset_ids() == ("asset-echo",)
+        media.select_asset("asset-echo")
+        _install_observation(monkeypatch, expected_media_baseline())
+        media.click_recheck()
+        _wait_until(lambda: runtime.subscription is None)
+        assert media.visible_asset_ids() == ()
+        assert media.no_results_visible()
+        media.filter_assets(availability="online")
+        assert "asset-echo" in media.visible_asset_ids()
+        assert runtime.panel.asset_view.selected_asset_id == "asset-echo"
+    finally:
+        _dispose(window)
+
+
+def test_type_and_usage_filters_follow_audio_and_video_element_references(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from movix.core import (
+        Asset,
+        AudioStream,
+        ContainerStreamBinding,
+        Project,
+        StreamKind,
+        Time,
+        TimeRange,
+        TrackKind,
+    )
+    from movix.ui.qt import WorkspaceWindow
+    from tests.core.support import insert_media_clip
+    from tests.ui.support.semantic import WorkspaceDriver
+
+    assets, baseline = _fixture_assets(tmp_path)
+    audio = Asset(
+        id="asset-audio",
+        name="Audio only",
+        semantic_media_target=assets[0].semantic_media_target,
+        expected_media_baseline=baseline,
+        streams=(AudioStream(
+            "stream-audio", duration=Time.seconds(3), sample_rate=48_000,
+            binding=ContainerStreamBinding(0, StreamKind.AUDIO, 12),
+        ),),
+    )
+    source = _project_file(tmp_path / "mixed.movix", (*assets, audio))
+    project = Project.load_json(source)
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(
+        track_id="media", name="Media", kind=TrackKind.MEDIA,
+    )
+    for index, asset in enumerate((assets[0], audio)):
+        insert_media_clip(
+            editor, project,
+            track_id="media", clip_id=f"clip-{index}",
+            asset_id=asset.id, stream_id=asset.streams[0].id,
+            at=Time.seconds(index),
+            source_range=TimeRange(Time.zero(), Time.seconds(1)),
+        )
+    project.save_json(source)
+    _install_observation(monkeypatch, baseline)
+    window = WorkspaceWindow()
+    window.resize(1_200, 800)
+    window.show()
+    try:
+        assert window.open_project(source) is not None
+        media = WorkspaceDriver(window).media_panel()
+        media.filter_assets(usage="used")
+        assert media.visible_asset_ids() == ("asset-bravo", "asset-audio")
+        media.filter_assets(media_type="audio")
+        assert media.visible_asset_ids() == ("asset-audio",)
+        media.filter_assets(media_type="video")
+        assert media.visible_asset_ids() == ("asset-bravo",)
+        media.filter_assets(usage="unused")
+        assert media.visible_asset_ids() == tuple(
+            asset.id for asset in assets[1:]
+        )
+        media.filter_assets(media_type="audio")
+        assert media.visible_asset_ids() == ()
+    finally:
+        _dispose(window)
+
+
 def test_sort_fields_and_directions_are_stable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -522,6 +661,9 @@ def test_search_and_sort_do_not_touch_project_or_observation_state(
         media.select_sort_direction(media.sort_direction_names()[1])
         media.search_assets("missing")
         media.clear_search()
+        media.filter_assets(availability="offline", usage="unused")
+        assert media.visible_asset_ids() == ("asset-echo",)
+        media.filter_assets(availability="all", usage="all")
 
         after = session.observe()
         assert (
@@ -586,6 +728,7 @@ def test_tab_search_and_sort_state_is_isolated(
         media_a = driver.media_panel()
         assert media_a.visible_asset_ids() == ("asset-a1", "asset-a2")
         media_a.search_assets("alpha")
+        media_a.filter_assets(usage="unused")
         media_a.select_sort_direction(media_a.sort_direction_names()[1])
         assert media_a.visible_asset_ids() == ("asset-a1",)
 
@@ -593,6 +736,9 @@ def test_tab_search_and_sort_state_is_isolated(
         media_b = driver.media_panel()
         # Tab B keeps its own default, unfiltered state.
         assert media_b.search_text() == ""
+        media_b.filter_assets(usage="used")
+        assert media_b.visible_asset_ids() == ()
+        media_b.filter_assets(usage="all")
         assert media_b.sort_direction_text() == (
             media_b.sort_direction_names()[0]
         )

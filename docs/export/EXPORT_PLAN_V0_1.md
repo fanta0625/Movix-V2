@@ -1,5 +1,7 @@
 # Movix ExportPlan v0.1 契约
 
+> 2026-10-18 当前音频增量：冻结 `AudioRenderSource` 新增 exact 合并电平与源声道意图；backend 只消费 plan，通过 Preview 共用的 Rust DSP 执行，不查询实时 Project 或监听音量。详见 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md)。
+
 ## 1. 状态与范围
 
 - 契约版本：`movix.export_plan.v0.1`

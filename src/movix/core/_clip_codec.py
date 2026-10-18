@@ -1,14 +1,14 @@
-"""Project JSON v0.6 ``Clip`` / ``Element`` codec (``OPEN-087``).
+"""Project JSON v0.7 ``Clip`` / ``Element`` codec (``OPEN-087``).
 
 Owner: ``movix.core``. This module is the single place that encodes and decodes
-the ``clip`` / ``element`` document fragments described by Project JSON v0.6. It
+the ``clip`` / ``element`` document fragments described by Project JSON v0.7. It
 reuses the existing exact ``Time`` / ``TimeRange`` / metadata field codecs from
 :mod:`._project_document_fields` instead of introducing a second numeric
 encoding, and adds the Clip-owned ``compositing`` closed mapping.
 
 Status: **production reader/writer.** This module is the codec behind
 ``Project.to_dict`` / ``Project.from_dict`` for the ``clip`` / ``element``
-document fragments. The single reader/writer is v0.6 only; there is no legacy
+document fragments. The single reader/writer is v0.7 only; there is no legacy
 ``compositing`` default and no v0.5 read path. The v0.4
 ``MediaClip``/``TextClip``/``AVClipLink`` shape and its codec are deleted.
 
@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from fractions import Fraction
 
+from ._audio_mix import AudioElementMix
 from ._clip import (
     CLIP_TRANSFORM_POSITION_LIMIT,
     CLIP_TRANSFORM_SCALE_MAX,
@@ -98,7 +99,7 @@ _MEDIA_ELEMENT_FIELDS = _ELEMENT_IDENTITY_FIELDS | {
     "source_range",
     "conform",
 }
-_AUDIO_ELEMENT_FIELDS = _MEDIA_ELEMENT_FIELDS | {"muted"}
+_AUDIO_ELEMENT_FIELDS = _MEDIA_ELEMENT_FIELDS | {"muted", "mix"}
 _SUBTITLE_ELEMENT_FIELDS = {"kind", "id", "text", "clip_range"}
 
 
@@ -133,7 +134,7 @@ def parse_track_kind(value: object, path: str) -> TrackKind:
 
 
 def clip_document(clip: Clip) -> dict[str, JSONValue]:
-    """Encode one ``Clip`` as a closed v0.6 ``type="clip"`` document.
+    """Encode one ``Clip`` as a closed v0.7 ``type="clip"`` document.
 
     A Clip with a video element always writes its ``compositing`` mapping; a
     Clip with no video element never writes the field (Contract §4).
@@ -159,7 +160,7 @@ def parse_clip(
     value: object,
     path: str,
 ) -> Clip:
-    """Decode a closed v0.6 ``type="clip"`` document into a ``Clip``.
+    """Decode a closed v0.7 ``type="clip"`` document into a ``Clip``.
 
     Rejections are typed ``ProjectFormatError``: unknown or missing fields,
     wrong value types, an unsupported element ``kind``, an unknown blend token,
@@ -388,6 +389,11 @@ def _element_document(element: ClipElement) -> dict[str, JSONValue]:
     }
     if isinstance(element, AudioElement):
         document["muted"] = element.muted
+        document["mix"] = {
+            "level_db": _signed_rational_document(element.mix.level_db),
+            "channels": (None if element.mix.channels is None
+                         else list(element.mix.channels)),
+        }
     return document
 
 
@@ -445,9 +451,30 @@ def _parse_audio_element(
             clip_range=fields["clip_range"],
             conform=fields["conform"],
             muted=muted,
+            mix=_parse_audio_mix(
+                _required(data, "mix", f"{path}.mix"), f"{path}.mix",
+            ),
         )
     except CoreError as error:
         raise _format_from_core(error) from error
+
+
+def _parse_audio_mix(value: object, path: str) -> AudioElementMix:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, {"level_db", "channels"})
+    level = _parse_signed_rational(
+        _required(data, "level_db", f"{path}.level_db"),
+        f"{path}.level_db",
+    )
+    channels = _required(data, "channels", f"{path}.channels")
+    if channels is not None:
+        channels = tuple(_array(channels, f"{path}.channels"))
+    try:
+        return AudioElementMix(level, channels)
+    except CoreError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD, error.message, path=path,
+        ) from error
 
 
 def _parse_subtitle_element(

@@ -153,6 +153,7 @@ impl AudioError {
 /// One resolved contribution to decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeRequest {
+    pub channels: Option<(i64, i64)>,
     pub media_path: String,
     pub timeline_start: Rational,
     pub timeline_duration: Rational,
@@ -421,11 +422,19 @@ impl SegmentDecoder {
             ));
         }
         let channels = frame.channel_layout().channels();
-        if channels != 1 && channels != 2 {
+        if channels < 1 || channels > 64
+            || (channels > 2 && request.channels.is_none()) {
             return Err(AudioError::new(
                 "media_audio_layout_unsupported",
-                "Shared audio DSP supports only mono/stereo source layouts",
+                "Audio layout requires an explicit supported channel selection",
             ));
+        }
+        if let Some((left, right)) = request.channels {
+            if left < 0 || right < 0 || left >= channels as i64 || right >= channels as i64 {
+                return Err(AudioError::new(
+                    "media_audio_layout_unsupported", "Selected source channel is absent",
+                ));
+            }
         }
         let frame_end = rat_add(
             physical,
@@ -486,7 +495,7 @@ impl SegmentDecoder {
         let dst_format = Self::dst_format(&request.output);
         let dst_layout = Self::dst_layout(&request.output);
         if self.resampler.is_none() {
-            let resampler = ffmpeg::software::resampling::Context::get(
+            let mut resampler = ffmpeg::software::resampling::Context::get(
                 frame.format(),
                 frame.channel_layout(),
                 request.source_sample_rate as u32,
@@ -500,6 +509,29 @@ impl SegmentDecoder {
                     format!("Unable to create audio resampler: {error}"),
                 )
             })?;
+            if let Some((left, right)) = request.channels {
+                let inputs = frame.channel_layout().channels() as usize;
+                let outputs = request.output.channel_count as usize;
+                let mut matrix = vec![0.0f64; inputs * outputs];
+                if outputs == 2 {
+                    matrix[left as usize] = 1.0;
+                    matrix[inputs + right as usize] = 1.0;
+                } else {
+                    matrix[left as usize] += 0.5;
+                    matrix[right as usize] += 0.5;
+                }
+                let status = unsafe {
+                    let ptr = resampler.as_mut_ptr();
+                    ffi::swr_close(ptr);
+                    let set = ffi::swr_set_matrix(ptr, matrix.as_ptr(), inputs as c_int);
+                    if set < 0 { set } else { ffi::swr_init(ptr) }
+                };
+                if status < 0 {
+                    return Err(AudioError::new(
+                        "media_resample_failed", "Unable to configure source channel selection",
+                    ));
+                }
+            }
             self.resampler = Some(resampler);
         }
         let rebased_pts = exact_ratio(rebased, phase).ok_or_else(|| {
@@ -1266,6 +1298,55 @@ pub fn mix_pcm_payloads(
     Ok(quantize(&totals, output))
 }
 
+pub type MeterPeaks = Vec<(String, Vec<f64>)>;
+
+pub fn mix_controlled_pcm(
+    payloads: &[Vec<u8>], controls: &[(String, f64)], frame_count: i64,
+    output: &AudioSpec, block_frames: usize,
+) -> Result<(Vec<u8>, Vec<MeterPeaks>), AudioError> {
+    if frame_count < 0 || block_frames == 0 || payloads.len() != controls.len() {
+        return Err(AudioError::new("media_audio_mix_invalid", "Invalid controlled mix dimensions"));
+    }
+    let channels = output.channel_count as usize;
+    let items = frame_count as usize * channels;
+    let mut totals = vec![0.0f64; items];
+    let mut tracks: Vec<(String, Vec<f64>)> = Vec::new();
+    for (payload, (track, db)) in payloads.iter().zip(controls) {
+        if payload.len() != items * 4 || !db.is_finite() || *db < -120.0 || *db > 48.0 {
+            return Err(AudioError::new("media_audio_mix_invalid", "Invalid controlled contribution"));
+        }
+        let index = tracks.iter().position(|(id, _)| id == track).unwrap_or_else(|| {
+            tracks.push((track.clone(), vec![0.0; items])); tracks.len() - 1
+        });
+        let gain = 10.0f64.powf(db / 20.0);
+        for (i, bytes) in payload.chunks_exact(4).enumerate() {
+            let value = f32::from_le_bytes(bytes.try_into().unwrap()) as f64 * gain;
+            if !value.is_finite() {
+                return Err(AudioError::new("media_audio_mix_invalid", "Non-finite PCM sample"));
+            }
+            totals[i] += value;
+            tracks[index].1[i] += value;
+        }
+    }
+    let mut meters = Vec::new();
+    for start in (0..frame_count as usize).step_by(block_frames) {
+        let end = (start + block_frames).min(frame_count as usize);
+        let peak = |samples: &[f64]| {
+            let mut values = vec![0.0f64; channels];
+            for frame in start..end {
+                for channel in 0..channels {
+                    values[channel] = values[channel].max(samples[frame * channels + channel].abs());
+                }
+            }
+            values
+        };
+        let mut block: MeterPeaks = tracks.iter().map(|(id, pcm)| (id.clone(), peak(pcm))).collect();
+        block.push((String::new(), peak(&totals)));
+        meters.push(block);
+    }
+    Ok((quantize(&totals, output), meters))
+}
+
 fn quantize(totals: &[f64], output: &AudioSpec) -> Vec<u8> {
     match output.sample_format {
         SampleFormat::Float32 => {
@@ -1565,6 +1646,7 @@ mod tests {
         output: AudioSpec,
     ) -> DecodeRequest {
         DecodeRequest {
+            channels: None,
             media_path: fixture(media),
             timeline_start,
             timeline_duration: duration,

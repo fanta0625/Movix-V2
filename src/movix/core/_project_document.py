@@ -1,4 +1,4 @@
-"""Shared Project document JSON helpers for the sole v0.6 codec.
+"""Shared Project document JSON helpers for the sole v0.7 codec.
 
 Owner: ``movix.core``. This module owns the Asset fragment codec, the JSON
 loading guards (duplicate keys, non-finite constants) and the small dispatch

@@ -27,7 +27,6 @@ class LocalFilePublicationIssue(str, Enum):
     MTIME_CHANGED = "mtime_changed"
     CTIME_CHANGED = "ctime_changed"
     UNREADABLE = "unreadable"
-    OVERWRITE_UNSUPPORTED = "overwrite_unsupported"
 
 
 class ExportTargetObservationErrorCode(str, Enum):
@@ -144,8 +143,8 @@ def local_file_publication_issue(
     """Return the stable blocking issue, or None when publication may proceed.
 
     Stale issues mean the path no longer matches the frozen observation.
-    ``OVERWRITE_UNSUPPORTED`` means the observation still matches an existing
-    object, which this contract never overwrites.
+    An unchanged existing regular file may be replaced after explicit user
+    confirmation. Comparison is a pre-publication check, not a filesystem CAS.
     """
     if not isinstance(observation, LocalFileObservation):
         raise TypeError(
@@ -175,8 +174,6 @@ def local_file_publication_issue(
             return LocalFilePublicationIssue.MTIME_CHANGED
         if observation.ctime_ns != status.st_ctime_ns:
             return LocalFilePublicationIssue.CTIME_CHANGED
-    if observation.existed:
-        return LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED
     return None
 
 
@@ -185,7 +182,7 @@ def local_file_stale_reason(
 ) -> str | None:
     """Return the stable stale reason, or None when the target still matches."""
     issue = local_file_publication_issue(observation)
-    if issue is None or issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
+    if issue is None:
         return None
     return issue.value
 
@@ -194,15 +191,10 @@ def local_file_matches_current(observation: LocalFileObservation) -> bool:
     return local_file_stale_reason(observation) is None
 
 
-def is_overwrite_unsupported(issue: LocalFilePublicationIssue | None) -> bool:
-    return issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED
-
-
 __all__ = [
     "ExportTargetObservationError",
     "ExportTargetObservationErrorCode",
     "LocalFilePublicationIssue",
-    "is_overwrite_unsupported",
     "local_file_matches_current",
     "local_file_publication_issue",
     "local_file_stale_reason",

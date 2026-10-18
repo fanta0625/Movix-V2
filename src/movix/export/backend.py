@@ -20,10 +20,7 @@ from .resolving import (
     ExecutionPolicy,
     ResolvedEncodingSpec,
 )
-from .target_observation import (
-    LocalFilePublicationIssue,
-    local_file_publication_issue,
-)
+from .target_observation import local_file_publication_issue
 from .validation import SourceColorAssumption
 
 
@@ -67,6 +64,7 @@ def _validate_export_target(
     target_path: str,
     *,
     observation: LocalFileObservation,
+    plan: ExportPlan,
 ) -> Path:
     """Validate one frozen target without creating or replacing filesystem data."""
     target = Path(target_path).resolve()
@@ -86,21 +84,6 @@ def _validate_export_target(
             details={"reason": "observation_path_mismatch"},
         )
     issue = local_file_publication_issue(observation)
-    if issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
-        if not observation.is_regular_file:
-            raise _export_backend_error(
-                ExportBackendErrorCode.TARGET_INVALID,
-                "Export target exists but is not a regular file",
-                ExportPhase.PREFLIGHT,
-                path=str(target),
-            )
-        raise _export_backend_error(
-            ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
-            "This platform cannot conditionally replace an existing "
-            "Export target",
-            ExportPhase.PREFLIGHT,
-            path=str(target),
-        )
     if issue is not None:
         raise _export_backend_error(
             ExportBackendErrorCode.TARGET_STALE,
@@ -112,6 +95,34 @@ def _validate_export_target(
                 "confirmed_existed": observation.existed,
             },
         )
+    if observation.existed and not observation.is_regular_file:
+        raise _export_backend_error(
+            ExportBackendErrorCode.TARGET_INVALID,
+            "Export target exists but is not a regular file",
+            ExportPhase.PREFLIGHT,
+            path=str(target),
+        )
+    for source in plan.source_revision_requests:
+        source_path = Path(source.media_target.normalized_absolute_path)
+        try:
+            is_source = source_path.resolve() == target
+        except (OSError, RuntimeError) as error:
+            raise _export_backend_error(
+                ExportBackendErrorCode.TARGET_INVALID,
+                "Export cannot verify target separation from source media",
+                ExportPhase.PREFLIGHT,
+                path=str(target),
+                details={"reason": "source_path_unresolvable"},
+                diagnostics=(str(error),),
+            ) from error
+        if is_source:
+            raise _export_backend_error(
+                ExportBackendErrorCode.TARGET_INVALID,
+                "Export target must not replace its source media",
+                ExportPhase.PREFLIGHT,
+                path=str(target),
+                details={"reason": "target_is_source_media"},
+            )
     return target
 
 

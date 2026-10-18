@@ -1,5 +1,7 @@
 # Movix Audio Playback Resolution v0.1 契约
 
+> 2026-10-18 当前音频增量：共享 Rust DSP 已消费 Element/Track 合并电平和显式源声道意图，并在最终饱和前生成随 PCM block 的 Track/master sample peaks。自动 mono/stereo 与显式物理索引选择的边界、增益、meter 和失败规则由 [Audio Mix Controls](AUDIO_MIX_CONTROLS_V0_1.md) 拥有；旧 unity-only 与全部多声道拒绝描述由本增量取代，waveform 多声道支持不在本次范围。
+
 ## 1. 文档状态与范围
 
 - 状态：§§2–12保留为Movix v0.10.1-v0.10.4 linked-only历史路径；**§13及本任务已完成source-independent Audio Stream原子cutover；§14已实现共享多贡献mixer，Preview与Export在同一算法上执行完整有序audio contributions；§15固定共享decode/resample/mix的语言无关执行向量与证据分类；§16记录decode/resample/mix执行owner原子迁移到唯一Rust `movix._native.NativeAudioMixer`。** 当前decoder只消费Program/Media preflight批准的exact Audio Stream，不打开关联video，也不执行跨视频offset验证；完整Audio Product、meter、level/pan与正式GUI/声音验收不属于本批。

@@ -167,6 +167,11 @@ def _wait_for_filmstrip(
         description="resident filmstrip samples",
         timeout_ms=30_000,
     )
+    driver.wait_for(
+        lambda: len(_ready_tokens(resource)) >= minimum,
+        description="ready samples in the current filmstrip plan",
+        timeout_ms=30_000,
+    )
     timeline = driver.timeline()
     driver.wait_for(
         lambda: bool(_sample_delegate_serials(timeline)),

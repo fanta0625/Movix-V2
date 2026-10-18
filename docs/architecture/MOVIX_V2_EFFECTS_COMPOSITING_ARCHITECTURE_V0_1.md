@@ -3,12 +3,12 @@
 ## 1. 状态、范围与真实来源
 
 - 架构版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted（设计已记录并经复审；实现已落地于工作树，待最终复审与正式 GUI 人工验收）**。owner/依赖、首批范围、静态 Transform 表示、v0.6 破坏性切换方向、共享 compositor 与原子接线边界已收口为依据。`Accepted` 不表示实现、GUI、Export 或产品验收完成；按 §10.4 的原子批次实施并通过最终门后，才可声明对应能力完成。颜色归一化统一不在本批范围。
+- 状态：**Accepted（设计已记录并经复审；实现已接入生产 consumer 并提交，待最终复审与正式 GUI 人工验收）**。owner/依赖、首批范围、静态 Transform 表示、v0.6 破坏性切换方向、共享 compositor 与原子接线边界已收口为依据。`Accepted` 不表示实现、GUI、Export 或产品验收完成；按 §10.4 的原子批次实施并通过最终门后，才可声明对应能力完成。颜色归一化统一不在本批范围。
 - 直接产品来源：[Effects / Compositing / Keyframes R1h](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)（`FXK-REQ-001`–`FXK-REQ-143`、`FXK-SC-001`–`FXK-SC-041`），尤其 `FXK-REQ-053A`–`FXK-REQ-053D`、`FXK-SC-011A`。
 - 上位长期决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)（Sequence 聚合、统一 Program 语义、graph-owned 节目对象、consumer preflight 与 realtime/offline 执行分离）、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)（Clip 聚合根、每 Clip 至多一个视频 Element、层序 = Track 顺序 + Element 顺序）、[ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md)（本地 Rust 共享引擎长期方向）、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)（执行窗口、`movix.program` 唯一语义、compositor 长期归共享本地执行器）、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)（首次发布前破坏性兼容政策）。
 - 相关 Accepted Architecture：[Sequence / Program 长期架构](MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)。
 - 当前模型、语义与执行来源：[Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Program §8/§11/§26/§27/§28](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan §13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md)。
-- 配套契约：[Effects / Compositing Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有首批持久模型、JSON 边界、editing/history、Program/Preview/Export 行为、像素阶段与结果矩阵。本版把原先散落的“待收口”收敛为具体建议规范；两文档仍为待总控复审。
+- 配套契约：[Effects / Compositing Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有首批持久模型、JSON 边界、editing/history、Program/Preview/Export 行为、像素阶段与结果矩阵。两文档共同约束当前实现；代码复审与正式 GUI 人工证据分开，见 §12。
 
 真实来源优先级：
 
@@ -168,14 +168,14 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 
 - **语义 owner 唯一**：`movix.program` 决定层集合、层顺序、源时间与合成参数；任何执行端都不得重新选层或重算参数。
 - **单一共享物理 compositor**：`movix.media` 本地边界提供一个纯值入口“规范化有序层栅格 + 参数 + canvas 几何 -> 最终 Canvas RGB24”，并只保留一份编译实现。Preview（`NativeVideoExecutor` 内部）与 Export（PyAV decode 后经 `movix.media` 公共 API）**同批消费同一实现**；Export 只保留自身 decode/encode/mux owner。
-- **旧 §7 选择被替换的依据（待实施核实）**：旧草案选择“Preview native + Export per-backend PyAV filtergraph 两个 compositor，并以 §7.4 作为限时退出条件”。本版设计拟采用如下依据：native decode 输出已是 RGB24，既有 native 已有 RGB24/PAR/canvas 取样与预算/取消框架，可抽出纯值共享 compositor；Export 拟在 PyAV decode 后调用它，不需迁移 Export 解码/编码/任务 owner。因此 §7.4“共享离线合成边界先行便利”的条件按本设计**拟成立**，实际可行性必须在实施批次核实；核实前不得视为已成立。
+- **旧双实现选择已替换**：Preview 的 `native/movix_native/src/executor.rs` 与 Export 经 `movix.media.compose_program_canvas_layers` 共用 `compositor.rs`；Export 只保留 PyAV decode/颜色归一化/encode/mux。共享离线纯值入口已有真实生产 consumer；没有 per-backend 第二 compositor。
 - **代价与退出条件**：Export 从自持 FFmpeg filtergraph 合成改为调用共享 compositor，离线每帧多一次 Python↔native 纯值边界与 RGB24 缓冲拷贝；成本由离线预算与 `movix.media` 公共入口承担并可测。首个需要组合多个合成语义（transition/effect stack/mask/keyframe）的批次前，共享 compositor 必须已承载该批次语义；若不能，按 §7.4 升级 ADR-0011，而不是恢复第二 compositor。
 
 ### 7.2 与 ADR-0011 / ADR-0004 的相容性论证
 
 - ADR-0004 §10 允许实时/离线因能力不同得到不同显式结果，但要求共同消费同一节目语义与能力需求。共享 compositor 同时满足“同一语义 + 同一物理合成实现”，比 ADR-0004 的下限更严格。
 - ADR-0011 §6 要求 Preview 与 Export 消费同一 Program execution semantics 且不得各自选择层/源时间/顺序/参数；共享 compositor 由 Program 纯值驱动，执行端不重选。
-- ADR-0011 §3 的“eventual shared executor owns video composition”拟在本批对**合成**一项兑现（**待实施**）：decode 仍是 realtime native vs offline PyAV 的合理分工，实施完成后合成不再有第二实现。
+- ADR-0011 §3 的共享合成目标已对**合成**一项接线：decode 仍是 realtime native vs offline PyAV 的分工，合成使用同一编译实现。
 
 ### 7.3 真实过渡范围
 
@@ -188,11 +188,11 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 | 物理 decode | 各自 | Preview 本地引擎；Export PyAV |
 | 输出封装 | 各自 | Preview→QImage（RGB24）；Export→PyAV encode/mux（BT.709 limited） |
 
-### 7.4 退出条件（本批拟触发，待实施核实）
+### 7.4 退出条件与当前接线
 
-旧条件是“共享本地执行器提供可用的离线合成边界后，Export 合成必须原子切换并删除 PyAV 合成实现”。本版设计拟以本批新增的共享 compositor 纯值入口作为该边界（**待实施核实**）：它消费纯值有序层栅格与精确样本，返回确定性的最终 Canvas RGB24。因此：
+旧条件是“共享本地执行器提供可用的离线合成边界后，Export 合成必须原子切换并删除 PyAV 合成实现”。当前已实现的共享 compositor 纯值入口就是该边界：它消费纯值有序层栅格与精确样本，返回确定性的最终 Canvas RGB24。因此：
 
-1. **本批拟满足退出条件（待实施）**：Preview 与 Export 同批切换到共享 compositor，删除 Export filtergraph 合成与旧 native 自动 fit 构图；不保留第二 compositor。实施完成并通过最终门之前，退出条件不算已满足。
+1. **接线与删除已完成**：Preview 与 Export 均消费共享 compositor，Export filtergraph 合成与旧 native 自动 fit 构图已删除；真实消费及删除回归见 `tests/export/test_shared_compositor_consumption.py`，像素行为见 `tests/media/test_program_canvas_compositor.py`。该代码结论不关闭正式 GUI 与严格物理 present 门。
 2. 首个需要组合多个合成语义（transition / effect stack / mask / keyframe）的批次开始前，共享 compositor 必须扩展承载该批次语义；若不能，按 ADR-0011 显式增量处理，而不是恢复 per-backend 合成。
 
 若实现阶段发现共享 compositor 无法在两端交付（例如 Export 无法在 decode 后构造归一化输入），必须停止该切换并升级 ADR-0011，不得静默保留两套合成。
@@ -229,7 +229,7 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 - 离线 backend 保留 PyAV decode/encode/mux owner：decode 后按归一同颜色政策转为 RGB24，调用 `movix.media` 公共共享 compositor（§7.1）得到 Canvas RGB24，再 `format`/`colorspace` 转 yuv420p BT.709 limited 编码。缺共享 compositor 或 `format`/`colorspace` evidence 时 preflight `BLOCKED`，不生成语义错误文件。
 - 非方形 Canvas PAR 仍按现有 Export 契约在 plan 层以 `export_preset_unsupported` 拒绝；Preview 继续支持非方形 Canvas PAR。
 - frozen job 只消费启动时冻结的 Project / 媒体 revision / 节目设置 / 合成意图；后续编辑、Undo/Redo、Save、切标签不改 active job（`FXK-REQ-135`、`FXK-REQ-136`）。
-- Export 合成拟不再是 per-backend 限时实现：本批拟切换到共享 compositor（§7.4，**待实施**）。
+- Export 合成已使用共享 compositor（§7.4），不再是 per-backend 限时实现。
 
 ## 10. 首批交付范围、真实 consumer、原子切换与删除条件
 
@@ -279,7 +279,7 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 - v0.6 成为唯一 reader/writer 且全部 fixture/example/smoke 重建后，删除 v0.5 reader/writer 与 v0.5 fixture。
 - Program 多层与全部 consumer 切换后，删除单 `video` `ProgramSegment`、top-visible-only 选择路径、自动 fit 作为节目默认构图的路径、`VIDEO_CANVAS_FIT`、ExportPlan §6 的 lower-layer 忽略语义与相关旧向量。
-- 共享 compositor 切换同批删除 Export PyAV filtergraph 合成实现与 native 旧自动 fit 构图；§7.4 条件按本设计**拟触发**（待实施核实）。
+- 共享 compositor 切换同批删除 Export PyAV filtergraph 合成实现与 native 旧自动 fit 构图；§7.4 的共享离线边界已有生产 consumer；人工证据仍独立验收。
 - 全程不得保留兼容 reader、migration、fallback、双 writer 或双产品路线（ADR-0006）。
 
 ### 10.6 需重建的正式 fixture / example / smoke 输入（实施盘点）
@@ -311,19 +311,19 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 ## 11. 风险与缓解
 
-- **合成实现**：本批拟收敛为单一共享 compositor（**待实施**）；跨端在 Canvas RGB24 阶段逐字节比较，编码/显示阶段单独容差验证；backend 重选扫描。
+- **合成实现**：当前为单一共享 compositor；跨端在 Canvas RGB24 阶段逐字节比较，编码/显示阶段单独容差验证；backend 重选扫描。
 - **Program/执行窗口破坏性切换**：按 ADR-0006 同批替换全部 consumer 与语言向量，删除旧路线，不保留兼容字段。
-- **Export 迁移量**：本批拟同批切换到共享 compositor，不保留 filtergraph 合成（**待实施**）；离线每帧多一次 Python↔native 纯值边界与 RGB24 拷贝成本，由离线预算与 `movix.media` 公共入口承担。若无法交付共享入口，升级 ADR-0011 而不是默认长期化；`format`/`colorspace` 为 Export 仍需的证据，缺一即 `BLOCKED`。
+- **Export 迁移量**：当前已切换到共享 compositor，不保留 filtergraph 合成；离线每帧多一次 Python↔native 纯值边界与 RGB24 拷贝成本，由离线预算与 `movix.media` 公共入口承担。若无法交付共享入口，升级 ADR-0011 而不是默认长期化；`format`/`colorspace` 为 Export 仍需的证据，缺一即 `BLOCKED`。
 - **多层 Preview 预算**：权威帧需求携带全部层，会话/缓存预算按物理 source 去重；consumer evidence 声明确定性资源预算而非固定层数上限，超过即 typed `BLOCKED`，不静默丢层。
 - **Transform 精确值及像素边界**：契约已固定单位、锚点、范围、规范化、v0.6 编码、边缘 alpha、双精度累积与单次舍入，以及 Preview/Export 在同一共享 compositor 的 Canvas RGB24 阶段逐字节比较；不得引用旧自动 fit/单层逐像素等价作为 oracle。
 - **Color 未实现**：本批不新增颜色参数、不改变任何颜色政策、不迁移颜色词汇；沿用既有 BT.709 输出契约与既有 missing/conflicting 颜色阻塞政策（`FXK-REQ-059`、`FXK-REQ-139`）。跨端颜色归一化统一与 Preview 颜色政策留待 Color 工作按其产品要求收口，本批不声明跨端颜色一致（见 Contract §6.6）。
 
 ## 12. 复审结论
 
-- **待复审的边界**：ADR-0008 的多层经多 Track 表达、Program §8.3 已预期扩展、ADR-0004 §10 / ADR-0011 §6 支持 realtime/offline executor 分离、ADR-0006 支持 v0.6 破坏性切换；Program §11 的当前自动 fit/无裁切与新构图目标不一致，须在同一实施批替换，并同步 Program Contract §11/§15/§28。
-- 首批已确认 Clip 归属与 schema 切换方向；compositor 路径（§7）由旧“限时双实现”更新为“本批单一共享 compositor”，原 Opacity-only 首批范围由静态 Transform 增量替换。
-- **收口内容**：静态 Transform 表示、v0.6 closed 编码、多层 Program/window、唯一像素阶段顺序、capability 触发谓词、Preview 多层 demand/failure、Export 消费、UI 入口与原子批次文件地图均由配套 Contract §3–§12 与本架构 §6–§10 固定；本任务不实施、不验收。
-- **当前复审结论**：待总控复审本收口；复审通过后按 §10.4 在一个授权批次内实施，完成后才可重新审核接受首批范围与验收。
+- Core `ClipCompositing`、v0.6 closed codec、统一 editing/history、Program 有序层、Preview/native 与 Export 共享 compositor 以及正式 UI 两个编辑入口已接线；旧自动 fit、top-visible-only 与 per-backend compositor 不再是当前节目路线。
+- 自动证据入口：Core 的 `test_composite_clip_compositing*`、editing 的 `test_clip_compositing_edit.py`、Program 的 `test_composite_program_evaluation.py`、media 的 `test_program_canvas_compositor.py`、Export 的 `test_shared_compositor_consumption.py` 与 Qt 的 `test_clip_compositing_editor_semantic.py`。覆盖精确值/codec、原子拒绝、Undo/Redo/Save-Reopen、原尺寸裁切/透明/层序及真实入口接线。
+- 本轮还修复 scrub 回归测试的 decoder port 接线：`seek(..., scrub=...)` 及 `request_prepared` 是当前生产路径，迟到/失败/关闭回归必须驱动该路径。
+- 正式 GUI 与严格物理 present 仍 **DEFERRED**；针对性步骤见[累计正式入口验收](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。不得把代码复审、offscreen 或共享像素内核扩大成跨端颜色一致、设备性能或完整 Effects 产品通过。
 
 ## 13. 已核实的替代边界
 

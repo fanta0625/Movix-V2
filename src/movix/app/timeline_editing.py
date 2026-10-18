@@ -1594,6 +1594,7 @@ def _composite_move_blocker(
                 sync_locked=track.sync_locked,
                 muted=track.muted,
                 soloed=track.soloed,
+                audio_level_db=track.audio_level_db,
             )
         except CoreError as error:
             return error.code.value

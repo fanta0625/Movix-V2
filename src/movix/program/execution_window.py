@@ -257,6 +257,8 @@ class ProgramExecutionWindowAudio:
     media_revision: int | None
     presentation_offset: Time
     sample_rate: int | None
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -566,6 +568,8 @@ def _video_contribution(
 def _audio_contribution(
     source: ProgramSourceKey,
     *,
+    level_db: Fraction,
+    channels: tuple[int, int] | None,
     track_id: EntityId,
     clip_id: EntityId,
     element_id: EntityId,
@@ -575,6 +579,8 @@ def _audio_contribution(
 ) -> ProgramExecutionWindowAudio:
     dependency = _dependency(dependencies, source)
     return ProgramExecutionWindowAudio(
+        level_db=level_db,
+        channels=channels,
         track_id=track_id,
         clip_id=clip_id,
         element_id=element_id,
@@ -667,6 +673,8 @@ def compile_program_execution_window(
         contributions = tuple(
             _audio_contribution(
                 contribution.source,
+                level_db=contribution.level_db,
+                channels=contribution.channels,
                 track_id=contribution.track_id,
                 clip_id=contribution.clip_id,
                 element_id=contribution.element_id,

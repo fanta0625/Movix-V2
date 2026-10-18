@@ -326,6 +326,8 @@ class _ProgramPreviewProjection:
                 entity_id=contribution.source.asset_id,
             )
         return ResolvedPreviewAudioContent(
+            level_db=contribution.level_db,
+            channels=contribution.channels,
             timeline_id=self.timeline_id,
             timeline_range=remaining,
             track_id=contribution.track_id,

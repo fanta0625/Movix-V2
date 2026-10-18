@@ -110,6 +110,7 @@ def _empty_media_track(
         "sync_locked": True,
         "muted": False,
         "soloed": False,
+        "audio_level_db": {"numerator": 0, "denominator": 1},
         "metadata": {},
         "items": [],
     }

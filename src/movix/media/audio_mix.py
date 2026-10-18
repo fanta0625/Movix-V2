@@ -17,7 +17,8 @@ Mixing policy:
   absolute output grid; the final output format conversion happens only after
   every contribution has been summed, so no contribution is quantized or clipped
   before mixing;
-* contributions are summed at unity gain in an IEEE ``float64`` accumulator (no
+* contributions apply the Program-decided dB gain and sum in an IEEE
+  ``float64`` accumulator (no
   limiter, no normalization and no content-dependent gain);
 * the final conversion to the requested ``AudioOutputSpec`` rounds to nearest
   (ties away from zero) and saturates integer formats to their representable
@@ -28,6 +29,7 @@ Mixing policy:
 from __future__ import annotations
 
 from collections.abc import Callable
+from fractions import Fraction
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +62,9 @@ class AudioMixContribution:
     binding: ContainerStreamBinding
     physical_first_presentation_time: Time
     source_sample_rate: int
+    track_id: str = ""
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -268,10 +273,21 @@ def decode_and_mix_audio(
             mixer=mixer,
         )
         payloads.append(_segment_payload(segment, frame_count))
-    mixed = mix_pcm_payloads(
-        tuple(payloads),
-        frame_count=frame_count,
-        output_spec=request.output_spec,
+    block_frames = max(
+        1, audio_sample_index_at_or_after(
+            request.block_target, request.output_spec.sample_rate,
+        ),
+    )
+    native_mixer = mixer or load_native_module().NativeAudioMixer()
+    mixed, peaks = native_mixer.mix_controlled_pcm(
+        payloads,
+        [(value.track_id, float(value.level_db))
+         for value in request.contributions],
+        frame_count,
+        request.output_spec.sample_rate,
+        request.output_spec.channel_count,
+        request.output_spec.sample_format.value,
+        block_frames,
     )
     if is_cancelled():
         raise AudioDecodeCancelled()
@@ -284,6 +300,7 @@ def decode_and_mix_audio(
             end_frame=end_frame,
             output_spec=request.output_spec,
             block_target=request.block_target,
+            peaks=peaks,
         ),
     )
 
@@ -312,6 +329,7 @@ def _contribution_request(
         source_sample_rate=contribution.source_sample_rate,
         output_spec=output_spec,
         block_target=request.block_target,
+        channels=contribution.channels,
     )
 
 
@@ -335,6 +353,7 @@ def _split_payload(
     end_frame: int,
     output_spec: AudioOutputSpec,
     block_target: Time,
+    peaks: list,
 ) -> tuple[DecodedPCMBlock, ...]:
     frame_bytes = bytes_per_output_frame(output_spec)
     expected = (end_frame - start_frame) * frame_bytes
@@ -354,7 +373,11 @@ def _split_payload(
         byte_start = (frame - start_frame) * frame_bytes
         byte_end = (block_end - start_frame) * frame_bytes
         blocks.append(
-            DecodedPCMBlock(frame, block_end, payload[byte_start:byte_end])
+            DecodedPCMBlock(
+                frame, block_end, payload[byte_start:byte_end],
+                tuple((track, tuple(values))
+                      for track, values in peaks[len(blocks)]),
+            )
         )
         frame = block_end
     return tuple(blocks)

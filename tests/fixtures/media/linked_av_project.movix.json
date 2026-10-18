@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.6",
+  "schema": "movix.project.v0.7",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -422,6 +422,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {
@@ -493,7 +497,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {},
@@ -592,7 +603,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {},
@@ -691,7 +709,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {},
@@ -790,7 +815,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {},
@@ -830,6 +862,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {
@@ -901,7 +937,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {},

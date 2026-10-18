@@ -510,8 +510,8 @@ def test_existing_target_cancel_and_media_change_never_publish_partial_output(
     target.write_bytes(b"successful-old-output")
     request = make_backend_request(project, timeline_id, target)
     with pytest.raises(ExportBackendError) as exists:
-        export_with_pyav(request)
-    assert exists.value.code is ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED
+        export_with_pyav(request, cancelled=lambda: True)
+    assert exists.value.code is ExportBackendErrorCode.CANCELLED
     assert target.read_bytes() == b"successful-old-output"
 
     cancelled_target = tmp_path / "cancelled.mp4"

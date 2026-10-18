@@ -189,6 +189,7 @@ class AVPreviewCoordinator:
         self._last_processed_duration = Time.zero()
         self._buffer_cursor = Time.zero()
         self._pending_audio_request: AudioDecodeRequest | None = None
+        self._meter_blocks: list[PCMBlock] = []
         self._video_frames: list[AVPreviewFrame] = []
         self._video_request_pending = None
         self._video_request_merged = False
@@ -488,6 +489,7 @@ class AVPreviewCoordinator:
                     port_exception = error
 
         self._pending_audio_request = None
+        self._meter_blocks.clear()
         self._video_frames.clear()
         self._video_request_pending = None
         self._video_request_merged = False
@@ -731,6 +733,9 @@ class AVPreviewCoordinator:
         if not self._write_pcm_blocks(blocks):
             return self._state
 
+        self._meter_blocks.extend(blocks)
+        # At most one second of 20ms blocks plus a bounded refill horizon.
+        self._meter_blocks = self._meter_blocks[-256:]
         self._buffer_cursor = pending.timeline_range.end
         self._pending_audio_request = None
         self._state = replace(
@@ -789,6 +794,7 @@ class AVPreviewCoordinator:
         self._state = replace(
             self._state,
             position=position,
+            audio_meter_peaks=self._meter_peaks_at(position),
             device_state=observation.state,
         )
         self._sync_segment()
@@ -811,6 +817,24 @@ class AVPreviewCoordinator:
             elif self._state.playback_status is PlaybackStatus.PLAYING:
                 self._check_hard_video_lag()
         return self._state
+
+    def _meter_peaks_at(
+        self, position: Time,
+    ) -> tuple[tuple[str, tuple[float, ...]], ...]:
+        if self._audio_device is None:
+            return ()
+        frame = audio_sample_index_at_or_after(
+            position, self._audio_device.output_spec.sample_rate,
+        )
+        self._meter_blocks = [
+            block for block in self._meter_blocks
+            if block.generation == self._generation
+            and block.device_epoch == self._device_epoch
+            and block.output_end_frame > frame
+        ]
+        return next((block.meter_peaks for block in self._meter_blocks
+                     if block.output_start_frame <= frame
+                     < block.output_end_frame), ())
 
     def accept_error(self, error: PlaybackError) -> AVPreviewState:
         return self._accept_error_from_source(error, "coordinator")
@@ -1010,6 +1034,7 @@ class AVPreviewCoordinator:
 
     def _complete_close(self) -> AVPreviewState:
         self._pending_audio_request = None
+        self._meter_blocks.clear()
         self._video_frames.clear()
         self._video_request_pending = None
         self._epoch_prepared = False
@@ -1095,6 +1120,7 @@ class AVPreviewCoordinator:
         if bump_generation:
             self._generation += 1
         self._pending_audio_request = None
+        self._meter_blocks.clear()
         self._video_frames.clear()
         self._video_request_pending = None
         self._video_request_merged = False
@@ -1414,6 +1440,9 @@ class AVPreviewCoordinator:
                     return
                 decode_contributions.append(
                     AudioDecodeContribution(
+                        track_id=content.track_id,
+                        level_db=content.level_db,
+                        channels=content.channels,
                         clip_id=content.clip_id,
                         asset_id=content.asset_id,
                         stream_id=content.stream_id,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from threading import Condition
 from typing import Callable
@@ -334,6 +335,7 @@ class _PreviewAudioDecodeThread(QThread):
                 output_start_frame=block.output_start_frame,
                 output_end_frame=block.output_end_frame,
                 payload=block.payload,
+                meter_peaks=block.meter_peaks,
             )
             for block in mixed.blocks
         )
@@ -879,6 +881,10 @@ def _encode_native_audio_demand(
         first_pts = contribution.physical_first_presentation_time.to_fraction()
         contributions.append(
             module.NativeAudioContribution(
+                track_id=contribution.track_id,
+                level_db_num=contribution.level_db.numerator,
+                level_db_den=contribution.level_db.denominator,
+                channels=contribution.channels,
                 clip_id=contribution.clip_id,
                 asset_id=contribution.asset_id,
                 stream_id=contribution.stream_id,
@@ -937,6 +943,11 @@ def _mix_request_from_demand(demand: object) -> AudioMixRequest:
         ),
         contributions=tuple(
             AudioMixContribution(
+                track_id=contribution.track_id,
+                level_db=Fraction(
+                    contribution.level_db_num, contribution.level_db_den,
+                ),
+                channels=contribution.channels,
                 media_path=Path(contribution.media_path),
                 source_range=TimeRange(
                     _time_from_rational(

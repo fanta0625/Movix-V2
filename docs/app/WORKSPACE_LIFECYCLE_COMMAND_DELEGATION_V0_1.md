@@ -1,5 +1,7 @@
 # Movix Workspace Lifecycle / Command Delegation v0.1 目标契约
 
+> 2026-10-18 当前音频增量：`EDIT_SET_AUDIO_MIX` / `SetAudioMixCommandPayload` 是 current-tab、local、无 continuation 的正式 project-edit 命令；payload 冻结 `ProjectEditVersion`、明确 Track 身份/电平与可选 Element 身份/mix；Router 将值转换为 Element mix/Track level operations，复用统一事务和 stale 零副作用。正式入口为 Settings 的 Audio mix 面板，详见 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md)。
+
 ## 1. 文档状态、范围与真实来源
 
 - 契约版本：`movix.workspace_lifecycle_command_delegation.v0.1`。

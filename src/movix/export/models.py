@@ -198,6 +198,8 @@ class AudioRenderSource:
     source_range: TimeRange
     declared_sample_rate: int | None
     source_sample_window: AudioSampleWindow | None
+    level_db: Fraction = Fraction(0)
+    channels: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

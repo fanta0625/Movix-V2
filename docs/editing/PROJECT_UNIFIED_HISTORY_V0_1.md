@@ -1,5 +1,7 @@
 # Movix Project-level Unified History v0.1 Contract
 
+> 2026-10-18 当前音频增量：音频增量由 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 拥有：`SetAudioElementMixEdit` 与 `SetTrackAudioLevelEdit` 属于同一 operation family，可在一个 `ProjectEditRequest` 原子提交，复用 locked/stale/no-op/Undo/Redo；不建立独立音频历史。
+
 **目标模型修订（2026-09-19）**：[Timeline Requirements §26](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087) 已确定复合 Clip 与 Detach 产品语义。旧 OPEN-086 配对 Edit/清理豁免撤销；以下现行 linked editing 说明对应切换前代码。实施须在本 owner 收口 Detach、时间编辑、回放及 selection 契约，与 Core/consumer 原子切换，不新增第二 history。
 
 ## 1. 状态、owner 与授权边界

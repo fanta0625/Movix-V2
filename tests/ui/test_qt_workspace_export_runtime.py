@@ -1002,11 +1002,12 @@ def test_final_ready_admission_precedes_target_validation_and_backend_submit(
         _payload(target)
     )
 
-    assert job_id is None
-    assert error is not None
-    assert error.code == "export_atomic_publish_unsupported"
-    assert backend.requests == ()
+    assert error is None
+    assert job_id is not None
+    assert len(backend.requests) == 1
     assert target.read_bytes() == b"existing"
+    backend.complete(job_id)
+    _wait_until(lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED)
     runtime.close()
     owner.close()
     parent.deleteLater()
@@ -1404,7 +1405,7 @@ def test_start_refuses_confirmed_target_that_disappeared(
         parent.deleteLater()
 
 
-def test_start_refuses_unchanged_confirmed_existing_target(
+def test_start_accepts_unchanged_confirmed_existing_target(
     tmp_path,
     monkeypatch,
 ) -> None:
@@ -1419,12 +1420,15 @@ def test_start_refuses_unchanged_confirmed_existing_target(
             ExportStartCommandPayload(observation)
         )
 
-        assert job_id is None
-        assert error is not None
-        assert error.code == "export_atomic_publish_unsupported"
-        assert backend.requests == ()
-        assert runtime.coordinator.state.status is ExportStatus.IDLE
+        assert job_id is not None
+        assert error is None
+        assert len(backend.requests) == 1
+        assert runtime.coordinator.state.status is ExportStatus.RUNNING
         assert target.read_bytes() == b"confirmed-output"
+        backend.complete(job_id)
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED
+        )
     finally:
         if not runtime.is_closed:
             runtime.close()
@@ -1517,7 +1521,7 @@ def test_retry_reuses_neither_stale_authorization_nor_observation(
         parent.deleteLater()
 
 
-def test_retry_unchanged_existing_target_is_fail_closed(
+def test_retry_unchanged_existing_target_creates_new_confirmed_job(
     tmp_path,
     monkeypatch,
 ) -> None:
@@ -1533,14 +1537,18 @@ def test_retry_unchanged_existing_target_is_fail_closed(
         )
         target.write_bytes(b"object-b")
 
-        _o, refused_job, refused_error = runtime.retry_export(_payload(target))
+        _o, retried_job, error = runtime.retry_export(_payload(target))
 
-        assert refused_job is None
-        assert refused_error is not None
-        assert refused_error.code == "export_atomic_publish_unsupported"
-        assert runtime.coordinator.last_request.job_id == first_job
+        assert retried_job is not None
+        assert retried_job != first_job
+        assert error is None
+        assert runtime.coordinator.last_request.job_id == retried_job
         assert target.read_bytes() == b"object-b"
-        assert len(backend.requests) == 1
+        assert len(backend.requests) == 2
+        backend.complete(retried_job)
+        _wait_until(
+            lambda: runtime.coordinator.state.status is ExportStatus.COMPLETED
+        )
     finally:
         if not runtime.is_closed:
             runtime.close()

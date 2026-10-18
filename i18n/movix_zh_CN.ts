@@ -845,6 +845,10 @@ This project has an active task. Closing it has these available effects:
         <source>The selected Stream bindings are already in use.</source>
         <translation>所选流绑定已在使用中。</translation>
     </message>
+    <message>
+        <source>The file is checked again before replacement. A change made by another app just as replacement occurs may be overwritten.</source>
+        <translation>替换前会再次检查文件。如果其他应用恰好在替换时更改此文件，该更改可能被覆盖。</translation>
+    </message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -1766,6 +1770,54 @@ This project has an active task. Closing it has these available effects:
     <message><source>Ascending</source><translation>升序</translation></message>
     <message><source>Descending</source><translation>降序</translation></message>
     <message><source>No matching assets.</source><translation>没有匹配的素材。</translation></message>
+    <message>
+        <source>Media type</source>
+        <translation>素材类型</translation>
+    </message>
+    <message>
+        <source>All types</source>
+        <translation>全部类型</translation>
+    </message>
+    <message>
+        <source>Audio only</source>
+        <translation>仅音频</translation>
+    </message>
+    <message>
+        <source>Media availability</source>
+        <translation>素材可用状态</translation>
+    </message>
+    <message>
+        <source>All states</source>
+        <translation>全部状态</translation>
+    </message>
+    <message>
+        <source>Online</source>
+        <translation>在线</translation>
+    </message>
+    <message>
+        <source>Offline or missing</source>
+        <translation>离线或缺失</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>需要处理</translation>
+    </message>
+    <message>
+        <source>Media usage</source>
+        <translation>素材引用状态</translation>
+    </message>
+    <message>
+        <source>All assets</source>
+        <translation>全部素材</translation>
+    </message>
+    <message>
+        <source>Used in Timeline</source>
+        <translation>时间线已引用</translation>
+    </message>
+    <message>
+        <source>Unused assets</source>
+        <translation>未引用素材</translation>
+    </message>
 </context>
 <context>
     <name>MediaStreamReselectReviewDialog</name>
@@ -2062,4 +2114,35 @@ This project has an active task. Closing it has these available effects:
     <message><source>A temporary artifact remains.</source><translation>仍有临时文件残留。</translation></message>
     <message><source>Residual artifact: %1</source><translation>残留文件：%1</translation></message>
  </context>
+  <context>
+    <name>_AudioMixPanel</name>
+    <message><source>Apply audio mix</source><translation>应用音频混音</translation></message>
+    <message><source>Audio element</source><translation>音频元素</translation></message>
+    <message><source>Audio mix</source><translation>音频混音</translation></message>
+    <message><source>Audio mix could not be applied. Check the track lock, source channels and project revision.</source><translation>无法应用音频混音。请检查轨道锁定、源声道及工程修订状态。</translation></message>
+    <message><source>Automatic mono / stereo</source><translation>自动单声道 / 立体声</translation></message>
+    <message><source>Clear overload indicators</source><translation>清除过载指示</translation></message>
+    <message><source>Custom source channels</source><translation>自定义源声道</translation></message>
+    <message><source>Element level</source><translation>元素电平</translation></message>
+    <message><source>Excluded by solo</source><translation>未参与独奏</translation></message>
+    <message><source>Left channel meter</source><translation>左声道电平表</translation></message>
+    <message><source>Left channel to both</source><translation>左源声道送至两侧</translation></message>
+    <message><source>Left source channel</source><translation>左侧源声道编号</translation></message>
+    <message><source>Master</source><translation>总输出</translation></message>
+    <message><source>Meter unavailable</source><translation>电平表不可用</translation></message>
+    <message><source>Muted</source><translation>已静音</translation></message>
+    <message><source>No signal</source><translation>无信号</translation></message>
+    <message><source>Overload</source><translation>过载</translation></message>
+    <message><source>Paused</source><translation>已暂停</translation></message>
+    <message><source>Playing</source><translation>播放中</translation></message>
+    <message><source>Right channel meter</source><translation>右声道电平表</translation></message>
+    <message><source>Right channel to both</source><translation>右源声道送至两侧</translation></message>
+    <message><source>Right source channel</source><translation>右侧源声道编号</translation></message>
+    <message><source>Source channels</source><translation>源声道</translation></message>
+    <message><source>Stereo: left / right</source><translation>立体声：左 / 右</translation></message>
+    <message><source>Swap left / right</source><translation>交换左右声道</translation></message>
+    <message><source>Track</source><translation>轨道</translation></message>
+    <message><source>Track level</source><translation>轨道总电平</translation></message>
+    <message><source>{clip} / {element}</source><translation>{clip} / {element}</translation></message>
+  </context>
 </TS>

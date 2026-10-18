@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.6",
+  "schema": "movix.project.v0.7",
   "id": "sync-project",
   "name": "v0.10 A/V sync preview",
   "metadata": {},
@@ -101,6 +101,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {
@@ -326,6 +330,10 @@
         "sync_locked": true,
         "muted": false,
         "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
         "metadata": {},
         "items": [
           {
@@ -370,7 +378,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {}
@@ -417,7 +432,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {}
@@ -464,7 +486,14 @@
                   }
                 },
                 "conform": "none",
-                "muted": false
+                "muted": false,
+                "mix": {
+                  "level_db": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "channels": null
+                }
               }
             ],
             "metadata": {}

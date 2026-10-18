@@ -1,5 +1,7 @@
 # Movix Sequence / Program Model v0.1 Contract
 
+> 2026-10-18 当前音频增量：Audio Element `mix`、Media Track `audio_level_db` 与相关编辑/继承由 [Audio Mix Controls](../media/AUDIO_MIX_CONTROLS_V0_1.md) 拥有；当前唯一格式为 [Project JSON v0.7](../formats/PROJECT_JSON_V0_7.md)，本页旧格式状态由它取代。
+
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.sequence_program_model.v0.1`。

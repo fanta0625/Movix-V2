@@ -6,6 +6,11 @@ The sole production model is the composite
 public graph types; there is no second v0.4 model, reader, writer or alias.
 """
 
+from ._audio_mix import (
+    AUDIO_LEVEL_MAX_DB,
+    AUDIO_LEVEL_MIN_DB,
+    AudioElementMix,
+)
 from ._clip import (
     CLIP_TRANSFORM_POSITION_LIMIT,
     CLIP_TRANSFORM_SCALE_MAX,
@@ -43,7 +48,7 @@ from ._media_target import (
 from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
-from ._project_codec import PROJECT_JSON_V06_SCHEMA as PROJECT_JSON_SCHEMA
+from ._project_codec import PROJECT_JSON_V07_SCHEMA as PROJECT_JSON_SCHEMA
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
     ProjectSemanticSnapshot,
@@ -85,6 +90,9 @@ from .models import (
 from .time import FrameRate, Time, TimeRange
 
 __all__ = [
+    "AUDIO_LEVEL_MIN_DB",
+    "AUDIO_LEVEL_MAX_DB",
+    "AudioElementMix",
     "CLIP_TRANSFORM_POSITION_LIMIT",
     "CLIP_TRANSFORM_SCALE_MAX",
     "CLIP_TRANSFORM_SCALE_MIN",

@@ -180,7 +180,7 @@ def test_element_documents_are_kind_exact() -> None:
     }
     assert audio["kind"] == "audio"
     assert audio["muted"] is False
-    assert set(audio) == set(video) | {"muted"}
+    assert set(audio) == set(video) | {"muted", "mix"}
     assert subtitle["kind"] == "subtitle"
     assert set(subtitle) == {"kind", "id", "text", "clip_range"}
 

@@ -334,6 +334,7 @@ def _subtitle_only_project(
             "sync_locked": True,
             "muted": False,
             "soloed": False,
+            "audio_level_db": {"numerator": 0, "denominator": 1},
             "metadata": {},
             "items": [],
         }
@@ -3338,6 +3339,7 @@ def _multi_track_project(
             "sync_locked": True,
             "muted": False,
             "soloed": False,
+            "audio_level_db": {"numerator": 0, "denominator": 1},
             "metadata": {},
             "items": [],
         }
@@ -3862,6 +3864,7 @@ def _main_track_project(
                 "sync_locked": True,
                 "muted": False,
                 "soloed": False,
+                "audio_level_db": {"numerator": 0, "denominator": 1},
                 "metadata": {},
                 "items": [],
             },

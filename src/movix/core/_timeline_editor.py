@@ -39,9 +39,11 @@ Detach Track plan (product rules owned by Timeline Requirements
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from ._audio_mix import AudioElementMix
 from ._clip import AudioElement, Clip
 from .enums import TrackKind
 from ._clip_edit import (
@@ -386,6 +388,53 @@ class TimelineEditor:
                 details={"reason": "track_locked", "operation": operation},
             )
 
+    def set_audio_element_mix(
+        self, clip_id: EntityId, element_id: EntityId, mix: AudioElementMix
+    ) -> Clip:
+        """Replace an explicit Audio Element mix on an unlocked Track."""
+        track, clip = self._locked_owner(clip_id)
+        element = clip.element(element_id)
+        if not isinstance(element, AudioElement):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP, "Audio mix requires an Audio Element",
+                entity_id=element_id,
+            )
+        updated = Clip(
+            clip.id, clip.name, clip.timeline_range,
+            tuple(
+                replace(item, mix=mix) if item.id == element_id else item
+                for item in clip.elements
+            ),
+            primary_element_id=clip.primary_element_id,
+            metadata=clip.metadata, compositing=clip.compositing,
+        )
+        self._replace_item(track, updated)
+        return updated
+
+    def set_track_audio_level(
+        self, track_id: EntityId, level_db: Fraction
+    ) -> Track:
+        """Set the Track-owned level independently of Element mix values."""
+        track = self.timeline.get_track(track_id)
+        self._require_track_unlocked_for_mix(
+            track, operation="set_track_audio_level"
+        )
+        if track.kind is not TrackKind.MEDIA:
+            raise CoreError(
+                ErrorCode.INVALID_TRACK, "Audio level requires a Media Track",
+                entity_id=track_id,
+            )
+        updated = Track(
+            track.id, track.name, track.kind, track.items, track.metadata,
+            locked=track.locked, sync_locked=track.sync_locked,
+            muted=track.muted, soloed=track.soloed, audio_level_db=level_db,
+        )
+        self._commit_tracks(tuple(
+            updated if item.id == track_id else item
+            for item in self.timeline.tracks
+        ))
+        return updated
+
     def set_element_muted(
         self, clip_id: EntityId, element_id: EntityId, muted: bool
     ) -> Clip:
@@ -409,6 +458,7 @@ class TimelineEditor:
             element.clip_range,
             element.conform,
             muted=bool(muted),
+            mix=element.mix,
         )
         updated = Clip(
             clip.id,
@@ -447,6 +497,7 @@ class TimelineEditor:
             ),
             muted=track.muted if muted is None else muted,
             soloed=track.soloed if soloed is None else soloed,
+            audio_level_db=track.audio_level_db,
         )
 
     # -- clips ----------------------------------------------------------
@@ -1305,6 +1356,7 @@ def _copy_track(
         sync_locked=track.sync_locked,
         muted=track.muted,
         soloed=track.soloed,
+        audio_level_db=track.audio_level_db,
     )
 
 
@@ -1337,6 +1389,7 @@ def _inherit_track(
         sync_locked=source_track.sync_locked,
         muted=source_track.muted,
         soloed=source_track.soloed,
+        audio_level_db=source_track.audio_level_db,
     )
 
 

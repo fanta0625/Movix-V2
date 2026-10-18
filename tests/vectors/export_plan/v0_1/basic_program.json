@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.export_plan.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.6",
+    "schema": "movix.project.v0.7",
     "id": "export-vector-project",
     "name": "Export vector",
     "metadata": {},
@@ -171,7 +171,14 @@
                     }
                   },
                   "conform": "none",
-                  "muted": false
+                  "muted": false,
+                  "mix": {
+                    "level_db": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "channels": null
+                  }
                 }
               ],
               "metadata": {},
@@ -201,7 +208,11 @@
                 "blend_mode": "normal"
               }
             }
-          ]
+          ],
+          "audio_level_db": {
+            "numerator": 0,
+            "denominator": 1
+          }
         }
       ]
     }

@@ -307,6 +307,62 @@ class WorkspaceDriver(QtSemanticDriver):
             semantic="project tab bar",
         )
 
+    def set_audio_mix_level(self, *, track: bool, text: str) -> None:
+        """Edit a persistent audio level using the real spinbox editor."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QDoubleSpinBox
+
+        name = "audioMixTrackLevel" if track else "audioMixElementLevel"
+        editor = self._tabs.currentWidget().findChild(QDoubleSpinBox, name)
+        if editor is None:
+            raise AssertionError(f"missing audio level editor: {name}")
+        self._click_widget(editor, description=name)
+        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(editor, text)
+        QTest.keyClick(editor, Qt.Key.Key_Tab)
+        self.process_events()
+
+    def select_audio_mix_channels(self, channels: tuple[int, int] | None) -> None:
+        """Select an explicit channel intent through combo keyboard input."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._tabs.currentWidget().findChild(QComboBox, "audioMixChannels")
+        index = next((i for i in range(combo.count())
+                      if combo.itemData(i) == channels
+                      or combo.itemData(i) == list(channels or ())), -1)
+        if index < 0:
+            raise AssertionError(f"unavailable source channel preset: {channels}")
+        self._click_widget(combo, description="source channel selection")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def select_audio_mix_element(self, element_id: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._tabs.currentWidget().findChild(QComboBox, "audioMixElement")
+        index = next(i for i in range(combo.count())
+                     if combo.itemData(i)[1] == element_id)
+        self._click_widget(combo, description="audio element selection")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def apply_audio_mix(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._tabs.currentWidget().findChild(QPushButton, "audioMixApply")
+        self._click_widget(button, description="apply audio mix")
+
     def select_tab(self, index: int) -> None:
         if index < 0 or index >= self._tabs.count():
             raise IndexError(f"project tab index out of range: {index}")
@@ -4452,6 +4508,30 @@ class MediaPanelDriver(QtSemanticDriver):
             ),
             label,
         )
+
+    def filter_assets(
+        self,
+        *,
+        media_type: str | None = None,
+        availability: str | None = None,
+        usage: str | None = None,
+    ) -> None:
+        """Choose media filters through the real combo keyboard path."""
+        for suffix, value in (
+            ("type", media_type),
+            ("availability", availability),
+            ("usage", usage),
+        ):
+            if value is None:
+                continue
+            combo = self._sort_combo(
+                f"movix-media-panel-filter-{suffix}",
+                f"Media Panel {suffix} filter",
+            )
+            index = combo.findData(value)
+            if index < 0:
+                raise AssertionError(f"Unknown {suffix} filter: {value}")
+            self._select_combo_label(combo, combo.itemText(index))
 
     def visible_asset_ids(self) -> tuple[str, ...]:
         return tuple(

@@ -28,6 +28,7 @@ from uuid import uuid4
 
 from movix.core import (
     Asset,
+    AudioElementMix,
     Clip,
     ClipBlendMode,
     ClipCompositing,
@@ -82,6 +83,8 @@ __all__ = (
     "ReorderTrackEdit",
     "ReplaceProgramSettingsEdit",
     "SetClipOpacityEdit",
+    "SetAudioElementMixEdit",
+    "SetTrackAudioLevelEdit",
     "SetClipTransformEdit",
     "SetElementMuteEdit",
     "SetMainMediaTrackEdit",
@@ -623,6 +626,33 @@ class SetElementMuteEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SetAudioElementMixEdit:
+    """Set one explicit Element; a request can batch several atomically."""
+
+    clip_id: EntityId
+    element_id: EntityId
+    mix: AudioElementMix
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.element_id, field_name="element_id")
+        if not isinstance(self.mix, AudioElementMix):
+            raise TypeError("mix must be an AudioElementMix")
+
+
+@dataclass(frozen=True, slots=True)
+class SetTrackAudioLevelEdit:
+    """Set one Media Track level on the unified Project history."""
+
+    track_id: EntityId
+    level_db: Fraction
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.track_id, field_name="track_id")
+        AudioElementMix(self.level_db)
+
+
+@dataclass(frozen=True, slots=True)
 class SetClipTransformEdit:
     """Replace one video Clip's whole persistent :class:`ClipTransform`.
 
@@ -819,6 +849,8 @@ GraphEditOperation = (
     | SetElementMuteEdit
     | SetClipTransformEdit
     | SetClipOpacityEdit
+    | SetAudioElementMixEdit
+    | SetTrackAudioLevelEdit
     | SetMainMediaTrackEdit
     | AddTrackEdit
     | RemoveTrackEdit
@@ -856,6 +888,8 @@ _DEFAULT_NAMES = {
     SetElementMuteEdit: "Set Element Mute",
     SetClipTransformEdit: "Set Clip Transform",
     SetClipOpacityEdit: "Set Clip Opacity",
+    SetAudioElementMixEdit: "Set Audio Element Mix",
+    SetTrackAudioLevelEdit: "Set Track Audio Level",
     SetMainMediaTrackEdit: "Set Main Media Track",
     AddTrackEdit: "Add Track",
     RemoveTrackEdit: "Remove Track",
@@ -1303,6 +1337,17 @@ def _apply_operation(
                         moves.append((clip.id, track.id, at))
                     at += clip.timeline_range.duration
                 editor.move_clips(moves)
+        candidate.validate()
+        return candidate
+    if isinstance(operation, (SetAudioElementMixEdit, SetTrackAudioLevelEdit)):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        if isinstance(operation, SetAudioElementMixEdit):
+            editor.set_audio_element_mix(
+                operation.clip_id, operation.element_id, operation.mix
+            )
+        else:
+            editor.set_track_audio_level(operation.track_id, operation.level_db)
         candidate.validate()
         return candidate
     if isinstance(operation, (SetClipTransformEdit, SetClipOpacityEdit)):

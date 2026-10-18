@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from movix.core import (
     Asset,
+    AudioElementMix,
     ClipBlendMode,
     ClipTransform,
     CoreError,
@@ -42,6 +43,8 @@ from movix.editing import (
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
+    SetAudioElementMixEdit,
+    SetTrackAudioLevelEdit,
     SetClipOpacityEdit,
     SetClipTransformEdit,
     SplitClipEdit,
@@ -221,6 +224,7 @@ class CommandId(str, Enum):
     EDIT_SET_TRACK_MUTE = "edit.set_track_mute"
     EDIT_SET_TRACK_SOLO = "edit.set_track_solo"
     EDIT_SET_CLIP_MUTE = "edit.set_clip_mute"
+    EDIT_SET_AUDIO_MIX = "edit.set_audio_mix"
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
     EDIT_SET_MAIN_TRACK = "edit.set_main_track"
@@ -799,6 +803,29 @@ class SetClipMuteCommandPayload:
 
     def __post_init__(self) -> None:
         _strict_bool(self.muted, "muted")
+
+
+@dataclass(frozen=True, slots=True)
+class SetAudioMixCommandPayload:
+    """One revision-bound, atomic Element/Track audio control submission."""
+
+    expected: ProjectEditVersion
+    track_id: EntityId
+    track_level_db: Fraction
+    clip_id: EntityId | None = None
+    element_id: EntityId | None = None
+    mix: AudioElementMix | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
+        _identity(self.track_id, "track_id")
+        SetTrackAudioLevelEdit(self.track_id, self.track_level_db)
+        if self.clip_id is None:
+            if self.element_id is not None or self.mix is not None:
+                raise ValueError("element identity and mix require a Clip")
+        else:
+            SetAudioElementMixEdit(self.clip_id, self.element_id, self.mix)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1831,6 +1858,11 @@ _COMMAND_DEFINITIONS = (
         "project_edit",
     ),
     _definition(
+        CommandId.EDIT_SET_AUDIO_MIX, _C, None, _LOCAL,
+        (SetAudioMixCommandPayload,), _NO_RESUME, "editing.set_audio_mix",
+        (_T, _P), _PRODUCT, "audio_mix", "edit", "project_edit",
+    ),
+    _definition(
         CommandId.EDIT_SET_CLIP_TRANSFORM,
         _C,
         None,
@@ -2077,7 +2109,7 @@ _COMMAND_REGISTRY = MappingProxyType(
 )
 if (
     tuple(_COMMAND_REGISTRY) != tuple(CommandId)
-    or len(_COMMAND_REGISTRY) != 58
+    or len(_COMMAND_REGISTRY) != len(CommandId)
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
@@ -3928,6 +3960,28 @@ class WorkspaceCommandRouter:
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
             return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_SET_AUDIO_MIX:
+            payload = invocation.payload
+            if not isinstance(payload, SetAudioMixCommandPayload):
+                raise AssertionError(
+                    "Audio mix payload gate accepted invalid data"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            operations = [SetTrackAudioLevelEdit(
+                payload.track_id, payload.track_level_db,
+            )]
+            if payload.clip_id is not None:
+                operations.append(SetAudioElementMixEdit(
+                    payload.clip_id, payload.element_id, payload.mix,
+                ))
+            return self._project_edit_result(origin, session.editing.execute(
+                ProjectEditRequest(
+                    payload.expected, tuple(operations), "Set audio mix",
+                ),
+            ))
         if invocation.command_id in {
             CommandId.EDIT_SET_CLIP_TRANSFORM,
             CommandId.EDIT_SET_CLIP_OPACITY,
@@ -6607,6 +6661,7 @@ __all__ = [
     "DetachClipCommandPayload",
     "SetClipMuteCommandPayload",
     "SetClipOpacityCommandPayload",
+    "SetAudioMixCommandPayload",
     "SetClipTransformCommandPayload",
     "SetMainMediaTrackCommandPayload",
     "SetTrackLockCommandPayload",

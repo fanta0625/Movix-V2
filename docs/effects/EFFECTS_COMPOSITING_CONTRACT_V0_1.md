@@ -3,7 +3,7 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted（设计已记录并经复审；实现已落地于工作树，待最终复审与正式 GUI 人工验收）**。首批 Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成的精确参数、v0.6 closed 编码、Program/Preview/Export 行为、唯一像素阶段顺序与验收矩阵已收口。`Accepted` 表示设计边界已被接受，**不表示代码、schema、GUI、Export 或产品验收已完成**；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为实施依据，不是当前运行行为。
+- 状态：**Accepted（设计已记录并经复审；实现已接入生产 consumer 并提交，待最终复审与正式 GUI 人工验收）**。首批 Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成的精确参数、v0.6 closed 编码、Program/Preview/Export 行为、唯一像素阶段顺序与验收矩阵已收口。`Accepted` 表示设计边界已被接受，**不表示代码、schema、GUI、Export 或产品验收已完成**；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；实际接线与复审证据见配套架构 §12，正式 GUI 待验收。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
 - 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。

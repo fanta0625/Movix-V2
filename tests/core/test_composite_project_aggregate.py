@@ -576,12 +576,14 @@ def test_reader_rejects_a_subtitle_track_as_the_main_track() -> None:
     document["timeline"]["tracks"].append(
         {
             "id": "track-s",
+            "audio_level_db": {"numerator": 0, "denominator": 1},
             "name": "S1",
             "kind": "subtitle",
             "locked": False,
             "sync_locked": True,
             "muted": False,
             "soloed": False,
+            "audio_level_db": {"numerator": 0, "denominator": 1},
             "metadata": {},
             "items": [],
         }

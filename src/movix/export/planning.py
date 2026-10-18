@@ -265,6 +265,8 @@ def _program_render_segment(
         )
         audio_contributions.append(
             AudioRenderSource(
+                level_db=audio_span.level_db,
+                channels=audio_span.channels,
                 track_id=audio_span.track_id,
                 clip_id=audio_span.clip_id,
                 asset_id=audio_span.source.asset_id,

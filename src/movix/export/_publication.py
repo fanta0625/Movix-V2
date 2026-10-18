@@ -1,11 +1,10 @@
 """Private publication for one frozen Export target.
 
 Core owns the pure local-file observation value. This module turns that frozen
-observation into the only two publication outcomes this contract supports:
+observation into the two publication routes this contract supports:
 
-- an observation that still matches an existing object is never overwritten;
-  it fails closed with ``export_atomic_publish_unsupported`` and leaves the
-  object untouched;
+- an unchanged, confirmed existing regular file is atomically replaced after
+  a final observation check; the check and replacement are not a CAS;
 - an observation that still matches a missing path is published with a
   provable no-clobber primitive, so an object that appears afterwards keeps its
   bytes and path.
@@ -32,10 +31,7 @@ from .report import (
     ExportCleanupCode,
     ExportPublicationReport,
 )
-from .target_observation import (
-    LocalFilePublicationIssue,
-    local_file_publication_issue,
-)
+from .target_observation import local_file_publication_issue
 
 _IS_WINDOWS = os.name == "nt"
 
@@ -83,15 +79,6 @@ def _stale_error(
     )
 
 
-def _overwrite_unsupported_error(target: Path) -> Exception:
-    return _export_backend_error(
-        ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
-        "This platform cannot conditionally replace an existing Export target",
-        ExportPhase.PUBLISH,
-        path=str(target),
-    )
-
-
 def verify_target_observation(
     target: Path,
     observation: LocalFileObservation,
@@ -100,7 +87,7 @@ def verify_target_observation(
     if observation.canonical_path != str(target):
         raise _stale_error(target, observation, "observation_path_mismatch")
     issue = local_file_publication_issue(observation)
-    if issue is None or issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
+    if issue is None:
         return
     raise _stale_error(target, observation, issue.value)
 
@@ -131,10 +118,11 @@ def build_success_report(
     *,
     temporary_cleaned: bool,
     artifacts: tuple[ExportArtifact, ...] = (),
+    target_preserved: bool = True,
 ) -> ExportPublicationReport:
     return ExportPublicationReport(
         target_path=str(target),
-        target_preserved=True,
+        target_preserved=target_preserved,
         temporary_cleaned=temporary_cleaned,
         artifacts=artifacts,
     )
@@ -148,12 +136,45 @@ def publish_target(
 ) -> ExportPublicationReport:
     """Publish the verified temporary output at the frozen target."""
     verify_target_observation(target, observation)
-    issue = local_file_publication_issue(observation)
-    if issue is LocalFilePublicationIssue.OVERWRITE_UNSUPPORTED:
-        raise _overwrite_unsupported_error(target)
-    if issue is not None:
-        raise _stale_error(target, observation, issue.value)
+    if observation.existed:
+        if not observation.is_regular_file:
+            raise _export_backend_error(
+                ExportBackendErrorCode.TARGET_INVALID,
+                "Export target exists but is not a regular file",
+                ExportPhase.PUBLISH,
+                path=str(target),
+            )
+        return _publish_replace(temp, target)
     return _publish_no_clobber(temp, target)
+
+
+def _publish_replace(temp: Path, target: Path) -> ExportPublicationReport:
+    """Replace a confirmed target after its final check.
+
+    The accepted policy permits an external change in the interval between
+    that check and this atomic replacement. No backup/rollback sequence runs.
+    """
+    try:
+        os.replace(temp, target)
+    except PermissionError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.PERMISSION_DENIED,
+            "Atomic export replacement was denied",
+            ExportPhase.PUBLISH,
+            path=str(target),
+        ) from error
+    except OSError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.ATOMIC_PUBLISH_UNSUPPORTED,
+            "Filesystem cannot provide the requested atomic replacement",
+            ExportPhase.PUBLISH,
+            path=str(target),
+            diagnostics=(str(error),),
+        ) from error
+    # The rename consumes temp. Do not add filesystem operations after commit.
+    return build_success_report(
+        target, temporary_cleaned=True, target_preserved=False
+    )
 
 
 def _publish_no_clobber(
