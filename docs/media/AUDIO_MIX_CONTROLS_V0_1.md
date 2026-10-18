@@ -10,9 +10,11 @@ Core 拥有持久值，editing/ProjectSession 拥有唯一事务/history，Progr
 Media 的既有 Rust/FFmpeg 路径执行 DSP，app 拥有 transport/generation，Qt 拥有设备和控件。
 不新增依赖、第二 mixer、监听音量 owner、自动 downmix 或兼容 reader。
 
-本批最终消费者为正式 Workspace 的音频设置/Track 与 master meter、Program Preview 和 Export。
-在 consumer 全部就绪后才切换唯一格式到 v0.7；切换前不得宣称保存或产品闭环完成。
-当前 integration 分支在最终接线和验证完成前：**集成未完成，不得合并或发布**。
+正式 Workspace 的音频设置/Track 与 master meter、Program Preview 和 Export
+已接入上述唯一边界，持久格式已原子切换为 v0.7。
+基础音频集成已通过最终复审、全量自动回归与用户正式入口验收，可合入开发主线；
+具体证据和仍延期的扩展矩阵见[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
+该结论不关闭完整 Audio 产品、平台矩阵或发布门。
 
 ## 持久模型与格式
 

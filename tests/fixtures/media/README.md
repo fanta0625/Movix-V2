@@ -154,9 +154,10 @@ movix tests\fixtures\media\linked_av_project.movix.json
 - `audio_only_project.movix.json` 只有一项 Audio contribution，没有 Video Clip。
 - `independent_audio_project.movix.json` 以未关联的独立 Audio Clip 覆盖一个视频节目。
 - `av_sync_unlinked_project.movix.json` 与 `av_sync_preview_project.movix.json` 使用相同的
-  Clip 时间、source mapping 与 Stream，只移除 `AVClipLink`。
+  Clip 时间、source mapping 与 Stream，以独立 Media Track/Clip 表达音频。
 - `multi_audio_project.movix.json` 的两条 Audio Track 在 `2..4s` 重叠，形成
-  `AUDIO_CONTRIBUTION_MIX`；当前 Preview 与 Export 会在 final preflight 阻塞。
+  多贡献节目音频；当前 Preview 与 Export 经同一共享 DSP 混合，通过 fresh preflight
+  后可执行，未知或不兼容声道仍明确阻塞。
 
 这四个 Project JSON 不进入 `SHA256SUMS`；媒体二进制仍由 `SHA256SUMS` 拥有。
 生成 Project JSON 的命令仍为：
@@ -165,4 +166,9 @@ movix tests\fixtures\media\linked_av_project.movix.json
 python tests\fixtures\media\generate_project_fixtures.py
 ```
 
-`audio_mix_controls_project.movix.json` 在 A1 首张 Clip 内加入第二个 Audio Element（-6 dB、源声道 0 送两侧），并保留 A2；用于 Element 独立控制、Track 总电平和 meter 的正式入口验收。
+`audio_mix_controls_project.movix.json` 保留正式验收保存态：两条同名 A1 轨各有一个
+Audio Element，额外 Element 为 -6 dB、源声道 0 送两侧，并已分离移动到 104/25 秒；
+A2 为另一贡献。用于 Element 独立控制、Track 总电平和 meter 的正式入口验收。
+同一 Clip 内多个 Element 的初始组合由音频控件自动回归单独构建；当前保存态不替代
+该初始组合的人工验收。详细交互与实际确认范围见
+[累计验收清单](../../manual_smoke/2026-10-18-product-followthrough.md)。

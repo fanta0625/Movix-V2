@@ -1,6 +1,6 @@
 # 2026-10-18 产品后续工作：累计正式入口验收
 
-状态：**音频正式入口与用户已确认的编辑、保存重开、导出试听 VERIFIED；其余未逐项确认的场景 DEFERRED。**
+状态：**基础音频正式入口、编辑、保存重开、导出试听与关键 meter/保护场景 VERIFIED；其余未逐项确认的场景 DEFERRED。**
 PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路径，不能替代本清单。
 逐项执行并记录 PASS/FAIL、工程与输出路径、运行环境和控制台结果后，才能关闭对应范围。
 
@@ -59,7 +59,7 @@ PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路�
 
 ## 保留的独立待验收范围
 
-- 基础音频 level/meter/channel：正式入口、电平/声道编辑、撤销、保存重开与导出试听已由用户确认；剩余 meter/失败/设备等细项见下节。
+- 基础音频 level/meter/channel：正式入口、编辑、撤销、保存重开、导出试听与关键 meter/锁轨保护已由用户确认；未执行的扩展试听与设备矩阵见下节。
 - AI 真实 provider 接入：用户明确跳过。
 - Filmstrip、Waveform、双源切点和既有 Timeline 交互的未关闭项目仍由原 smoke 清单拥有；
   本轮通过不能扩大到未实际执行的项目。
@@ -74,7 +74,7 @@ PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路�
 后续清理条件：确认本轮验证进程已停止，操作者核实绝对路径为
 `E:\projects\Movix-V2\tests\.tmp\review-followthrough-20261018\` 后仅删除该任务目录。
 
-## 音频 Element / Track 控制与 meter（部分人工确认，其余 DEFERRED）
+## 音频 Element / Track 控制与 meter（基础验收 VERIFIED，扩展矩阵 DEFERRED）
 
 前置：本地物理 Windows console、可用音频输出设备、当前 native 扩展已构建，
 依赖安装与自动回归通过。使用正式 `movix`，不以临时窗口或 offscreen 代替。
@@ -88,10 +88,12 @@ movix tests/fixtures/media/audio_mix_controls_project.movix.json
 
 2026-10-18 正式入口复验：已在 Windows Console 会话启动上述命令，窗口标题为
 `Movix - Movix Multi-audio Acceptance`。用户直接确认“窗口正常，能播放并看到电平”。
-随后用户明确确认「电平/声道编辑、撤销、保存重开和导出试听」测试通过；这些实际
-执行的工作流记为 VERIFIED。未逐项确认的 mute/solo、过载保持/清除、seek/切标签的
-meter 状态、轨道锁定/无效声道失败、监听音量与运行中导出冻结、DPI 等细项仍为
-DEFERRED；完整集成、合并和发布门保持未关闭。
+随后用户明确确认「电平/声道编辑、撤销、保存重开和导出试听」测试通过，并在最终
+集中验收中确认以下四组均通过：mute/solo 后声音与 meter 一致；过载提示在降低电平后
+保持、点击清除后恢复；暂停、seek、切标签后不残留旧电平；锁轨后不能应用修改。
+上述实际执行的工作流记为 VERIFIED，基础音频人工门已通过。
+未单独执行的无效声道物理试听、监听音量与运行中导出冻结、设备/DPI 等扩展细项
+仍为 DEFERRED；对应确定性逻辑由自动回归覆盖，不据此扩大人工证据或关闭发布门。
 
 1. 点击左侧导航栏「音频混音」（Audio mix），应自动展开「节目设置」并定位到音频
    控件，轨道选择框获得焦点；面板原先折叠或正显示导出时也应可直接到达。
@@ -198,3 +200,27 @@ pytest 产物与 bytecode cache，供新入口人工复验期间排查；不是�
 `E:\projects\Movix-V2\tests\.tmp\audio-fixture-commit-20261018\`，含 pytest
 产物与 bytecode cache，不是正式 fixture 或人工证据。后续由操作者确认无进程使用、
 核实上述精确路径后，仅清理该任务目录。
+
+## 基础音频最终集成结论（2026-10-18）
+
+- 固定源码后完整 `python -m pytest -q -rs`：4686 passed、6 skipped、
+  5 warnings，耗时 674.30 秒，无失败。PySide6 可用，QTest/offscreen 实际执行。
+  5 项跳过为不同 provider/build 音频环境的 reference vectors，1 项为无符号链接
+  创建权限；5 条 warning 为既有 Preview signal disconnect 警告。
+- Rust 源码与 native 构建未再变化，复用此前 125 项 Rust 单测通过的证据。
+  Core/editing/Program/Media/preflight/Export/app 的公共导出存在性、唯一性及新增
+  音频入口检查通过；生产源码中旧 v0.6 reader/格式常量删除扫描通过。
+- 复审覆盖持久值与唯一 v0.7 codec、编辑/history/锁轨、Program 参数与冻结、
+  fresh preflight、共享 DSP/声道/峰值、消费进度 meter、正式 Qt 入口及 Preview/Export
+  接线；未发现阻塞基础音频合入的问题。夹具说明已同步当前用户保存态与真实混合能力。
+- 用户经正式窗口确认本节上方列明的四组最终场景均通过；复用此前入口、电平/声道、
+  撤销、保存重开与导出试听确认。该范围的基础音频自动门、人工门与集成复审门关闭，
+  可合入开发主线；本节取代上方历史批次“集成未完成”的当前状态。
+- 未实际执行的扩展试听、同 Clip 双 Element 人工组合、设备/DPI 矩阵继续 DEFERRED；
+  高级 pan/fade/bus、完整 Audio 产品、严格性能及发布门不在本次完成范围。
+
+本轮验证进程已结束；递归清理命令包含仓库内路径核验，但自动审批审查拒绝执行，
+返回 `blocked by policy`，未绕过限制。保留目录为
+`E:\projects\Movix-V2\tests\.tmp\audio-final-integration-20261018\`，含完整测试日志、
+pytest 产物与 bytecode cache，不是正式 fixture 或人工证据。后续由操作者确认无进程
+使用、解析核实该精确路径仍位于本仓库 `tests/.tmp/` 下后，仅清理此任务目录。
