@@ -734,8 +734,9 @@ class AVPreviewCoordinator:
             return self._state
 
         self._meter_blocks.extend(blocks)
-        # At most one second of 20ms blocks plus a bounded refill horizon.
-        self._meter_blocks = self._meter_blocks[-256:]
+        # The PCM queue cap bounds these blocks by frames, not block count.
+        # Keep every unconsumed block, including short decoder output blocks;
+        # device observations discard consumed meter data.
         self._buffer_cursor = pending.timeline_range.end
         self._pending_audio_request = None
         self._state = replace(

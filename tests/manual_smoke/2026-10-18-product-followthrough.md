@@ -1,6 +1,6 @@
 # 2026-10-18 产品后续工作：累计正式入口验收
 
-状态：**DEFERRED，尚未取得本轮本地物理 Windows console 人工证据。**
+状态：**音频正式入口与用户已确认的编辑、保存重开、导出试听 VERIFIED；其余未逐项确认的场景 DEFERRED。**
 PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路径，不能替代本清单。
 逐项执行并记录 PASS/FAIL、工程与输出路径、运行环境和控制台结果后，才能关闭对应范围。
 
@@ -59,7 +59,7 @@ PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路�
 
 ## 保留的独立待验收范围
 
-- 基础音频 level/meter/channel：代码已接线，正式 GUI/物理声音验收见下节，仍为 `DEFERRED`。
+- 基础音频 level/meter/channel：正式入口、电平/声道编辑、撤销、保存重开与导出试听已由用户确认；剩余 meter/失败/设备等细项见下节。
 - AI 真实 provider 接入：用户明确跳过。
 - Filmstrip、Waveform、双源切点和既有 Timeline 交互的未关闭项目仍由原 smoke 清单拥有；
   本轮通过不能扩大到未实际执行的项目。
@@ -74,7 +74,7 @@ PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路�
 后续清理条件：确认本轮验证进程已停止，操作者核实绝对路径为
 `E:\projects\Movix-V2\tests\.tmp\review-followthrough-20261018\` 后仅删除该任务目录。
 
-## 音频 Element / Track 控制与 meter（DEFERRED）
+## 音频 Element / Track 控制与 meter（部分人工确认，其余 DEFERRED）
 
 前置：本地物理 Windows console、可用音频输出设备、当前 native 扩展已构建，
 依赖安装与自动回归通过。使用正式 `movix`，不以临时窗口或 offscreen 代替。
@@ -85,7 +85,16 @@ PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路�
 movix tests/fixtures/media/audio_mix_controls_project.movix.json
 ```
 
-1. 打开 Settings 的 Audio mix 面板，检查中文/英文静态文本、轨道与元素选择、字段、
+2026-10-18 正式入口复验：已在 Windows Console 会话启动上述命令，窗口标题为
+`Movix - Movix Multi-audio Acceptance`。用户直接确认“窗口正常，能播放并看到电平”。
+随后用户明确确认「电平/声道编辑、撤销、保存重开和导出试听」测试通过；这些实际
+执行的工作流记为 VERIFIED。未逐项确认的 mute/solo、过载保持/清除、seek/切标签的
+meter 状态、轨道锁定/无效声道失败、监听音量与运行中导出冻结、DPI 等细项仍为
+DEFERRED；完整集成、合并和发布门保持未关闭。
+
+1. 点击左侧导航栏「音频混音」（Audio mix），应自动展开「节目设置」并定位到音频
+   控件，轨道选择框获得焦点；面板原先折叠或正显示导出时也应可直接到达。
+   检查中文/英文静态文本、轨道与元素选择、字段、
    两侧电平条、数值与清除过载按钮；缩窄窗口、滚动设置区并检查文字/边界/布局与焦点。
 2. 在 A1 的两个 Element 间切换：额外 Element 初始 -6 dB、首个源声道送两侧。
    将其中一个调低 12 dB，另一个保持原值；点击 Apply 前声音、dirty/history 不变，
@@ -129,3 +138,48 @@ movix tests/fixtures/media/audio_mix_controls_project.movix.json
 native 测试所需的临时 Python DLL 副本，不是正式 fixture 或人工证据。
 后续清理条件：操作者确认无验证进程使用，核实精确目标为
 `E:\projects\Movix-V2\tests\.tmp\audio-controls-20261018\`，仅删除此任务目录。
+
+## 音频集成复审补充（2026-10-18）
+
+- 修复 Preview meter 以 256 个块截断缓存、提前丢弃尚未播放的短 PCM 块的问题。
+  缓存继续由 PCM 队列的帧范围上限约束，设备进度观察清理已消费块；未改变公开契约。
+- 新增每块 1 帧、24 帧且总数超过 256 的回归，确认旧代码两项均失败，修复后通过。
+  meter 与 AV coordinator 聚焦回归：81 passed。
+- 源码固定后单次完整 `python -m pytest -q -rs`：4684 passed、6 skipped、
+  5 warnings，耗时 708.05 秒，无失败。PySide6/offscreen 回归实际执行。
+  跳过项为 5 项不同音频构建环境的 reference vectors、1 项无符号链接创建权限；
+  warnings 为既有 Preview signal disconnect 警告。
+- 当前待验收项、正式命令、夹具、交互步骤与证据边界沿用上方
+  “音频 Element / Track 控制与 meter”清单；GUI/物理声音仍为 DEFERRED。
+  本轮不关闭集成、合并或发布门，不自动提交。
+
+本轮验证进程已结束。临时目录已解析核实位于仓库 `tests/.tmp/` 下，但自动审批
+审查拒绝递归清理，返回 `blocked by policy`；未绕过限制。保留目录：
+`E:\projects\Movix-V2\tests\.tmp\audio-integration-review-20261018\`，
+含测试日志、pytest 产物和 bytecode cache，不是正式 fixture 或人工证据。
+后续清理条件：操作者确认无验证进程使用，核实上述精确路径后仅删除此任务目录。
+
+## 正式入口发现的音频导航问题（2026-10-18）
+
+用户提供正式窗口截图，确认节目设置已折叠且找不到音频设置入口；不将该发现视为
+之前未执行的电平、声道、Save/Reopen 或导出步骤通过。已增加左侧「音频混音」
+导航入口，复用现有设置与导出面板 owner，展开后滚动定位到音频控件并提供键盘焦点，
+不改 Project、history、dirty 或当前格式；导出返回继续走既有 command。
+
+- 真实 Qt 回归覆盖 1280/1920 宽度、真实分隔线折叠后的恢复、焦点与控件位于可见
+  viewport、从导出返回、工程语义与 session 状态不变，以及真实控件音频编辑。
+- Workspace/window、layout geometry、translation 与音频控件回归：229 passed，
+  无跳过或警告；中文 catalogue 已重新构建。`git diff --check` 通过。
+- 已重新启动正式 `movix tests/fixtures/media/audio_mix_controls_project.movix.json`；
+  用户确认新增「音频混音」入口验证通过，入口发现与打开控制区记为 VERIFIED，
+  用户随后确认电平/声道编辑、撤销、保存重开与导出试听通过；其余未逐项执行的
+  细项沿用上方边界，旧窗口保留。此前完整回归属于添加入口前
+  的代码态，本次新增 UI 的证据为上述聚焦回归，不宣称重新跑过完整 pytest。
+- 用户明确确认：验收过程中分离音频并保存了该 fixture，新增 A1 轨属于用户改动。
+  未还原、覆盖或纳入本次修复；若要验证同一 Clip 内两个 Audio Element 的初始用例，
+  需使用原始 fixture 的独立副本，不以当前已分离状态冒充该用例。
+
+`E:\projects\Movix-V2\tests\.tmp\audio-entry-20261018\` 保留本轮验证日志、
+pytest 产物与 bytecode cache，供新入口人工复验期间排查；不是正式 fixture 或产品证据。
+后续清理条件：人工复验结束、无相关验证进程使用，解析核实该精确目录位于仓库
+`tests/.tmp/` 下后，仅清理此任务目录。

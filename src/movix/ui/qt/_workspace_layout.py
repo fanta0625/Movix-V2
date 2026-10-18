@@ -13,6 +13,7 @@ try:
         QObject,
         QPropertyAnimation,
         QSize,
+        Signal,
         QTimer,
         Qt,
         QVariantAnimation,
@@ -107,6 +108,8 @@ class _UpperSplitter(QSplitter):
 
 class _WorkspaceLayout(QObject):
     """Own the current product tab's private nested splitter composition."""
+
+    audio_mix_requested = Signal()
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -866,12 +869,14 @@ class _WorkspaceLayout(QObject):
                 self.tr("Program Monitor"),
                 _WorkspaceIcon.MONITOR_PROGRAM,
             ),
+            ("audio", self.tr("Audio mix"), _WorkspaceIcon.MEDIA_AUDIO),
         ):
             button = self._make_rail_entry(rail, section, label, icon_kind)
             self._rail_buttons[section] = button
             layout.addWidget(button)
         layout.addStretch(1)
         self._set_active_rail_section("media")
+        self._rail_buttons["audio"].setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         return rail
 
     def _make_rail_entry(
@@ -914,6 +919,9 @@ class _WorkspaceLayout(QObject):
         return button
 
     def _on_rail_entry_clicked(self, section: str) -> None:
+        if section == "audio":
+            self.audio_mix_requested.emit()
+            return
         if section == "source":
             self.show_source_monitor()
             return

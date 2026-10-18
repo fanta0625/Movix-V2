@@ -2312,6 +2312,9 @@ class WorkspaceWindow(QMainWindow):
                 runtime, CommandId.EDIT_SET_AUDIO_MIX, payload,
             )
         )
+        workspace_layout.audio_mix_requested.connect(
+            lambda: self._show_audio_mix(runtime)
+        )
         media_panel_runtime.panel.asset_activated.connect(
             lambda asset_id, owned_runtime=runtime: self._open_source_monitor(
                 owned_runtime,
@@ -2679,6 +2682,29 @@ class WorkspaceWindow(QMainWindow):
             parent=page,
         )
         return runtime
+
+    def _show_audio_mix(self, runtime: _TabRuntime) -> None:
+        """Reveal the existing controls without changing project state."""
+        panel = runtime.audio_mix_panel
+        if runtime is not self._current_runtime() or panel is None:
+            return
+        layout = runtime.workspace_layout
+        if layout.panel_stack.currentWidget() is runtime.export_panel:
+            self._actions["export"].trigger()
+            if layout.panel_stack.currentWidget() is runtime.export_panel:
+                return
+        layout.expand_dock()
+        layout._set_active_rail_section("audio")
+
+        def focus_audio_controls() -> None:
+            if runtime is not self._current_runtime():
+                return
+            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
+                panel.track, 0, 48,
+            )
+            panel.track.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        QTimer.singleShot(0, focus_audio_controls)
 
     def _apply_program_settings(
         self,

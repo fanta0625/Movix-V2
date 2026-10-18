@@ -1242,6 +1242,7 @@ This project has an active task. Closing it has these available effects:
 </context>
 <context>
     <name>_WorkspaceLayout</name>
+    <message><source>Audio mix</source><translation>音频混音</translation></message>
     <message>
         <location filename="../src/movix/ui/qt/_workspace_layout.py" line="275"/>
         <source>Media</source>

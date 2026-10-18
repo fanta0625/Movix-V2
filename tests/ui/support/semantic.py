@@ -307,6 +307,21 @@ class WorkspaceDriver(QtSemanticDriver):
             semantic="project tab bar",
         )
 
+    def open_audio_mix(self) -> None:
+        """Reveal audio controls through the visible Workspace rail entry."""
+        from PySide6.QtWidgets import QComboBox, QToolButton
+
+        page = self._tabs.currentWidget()
+        button = page.findChild(QToolButton, "movix-rail-entry-audio")
+        if button is None:
+            raise AssertionError("missing Audio mix navigation entry")
+        self._click_widget(button, description="Audio mix navigation")
+        editor = page.findChild(QComboBox, "audioMixTrack")
+        self.wait_for(
+            lambda: editor is not None and editor.hasFocus(),
+            description="Audio mix controls to become visible and focused",
+        )
+
     def set_audio_mix_level(self, *, track: bool, text: str) -> None:
         """Edit a persistent audio level using the real spinbox editor."""
         from PySide6.QtCore import Qt

@@ -256,6 +256,60 @@ def _run_ai_drag_with_geometry(
     return live_geometry, _upper_ai_geometry_snapshot(layout)
 
 
+@pytest.mark.parametrize("width", [1280, 1920])
+def test_audio_mix_entry_reveals_collapsed_controls_without_project_changes(
+    tmp_path: Path,
+    width: int,
+) -> None:
+    from PySide6.QtWidgets import QComboBox, QToolButton
+
+    from movix.ui.qt import WorkspaceWindow
+    from tests.ui.support import WorkspaceDriver
+
+    app = _app()
+    window = WorkspaceWindow()
+    try:
+        window.resize(width, 1080)
+        _new_named_project(window, tmp_path / "audio-entry.movix", "Audio")
+        window.show()
+        app.processEvents()
+        runtime = window._current_runtime()
+        layout = runtime.workspace_layout
+        session = window.workspace.get_project_session(
+            tab_id=runtime.tab_id, session_id=runtime.session_id,
+        )
+        before = session.observe()
+        before_snapshot = create_project_semantic_snapshot(before.project)
+        _drag_dock_to_width(layout, 0)
+        assert layout.is_dock_collapsed
+        driver = WorkspaceDriver(window, application=app)
+        driver.open_audio_mix()
+        assert not layout.is_dock_collapsed
+        assert layout.active_rail_section() == "audio"
+        editor = runtime.page.findChild(QComboBox, "audioMixTrack")
+        viewport = runtime.program_settings_panel._scroll_area.viewport()
+        assert viewport.rect().contains(
+            editor.mapTo(viewport, editor.rect().center()),
+        )
+        after = session.observe()
+        assert create_project_semantic_snapshot(after.project) == before_snapshot
+        assert replace(after, project=before.project) == before
+
+        export = window.findChild(QToolButton, "movix-window-export-button")
+        driver._click_widget(export, description="Export navigation")
+        assert layout.panel_stack.currentWidget() is runtime.export_panel
+        driver.open_audio_mix()
+        assert layout.panel_stack.currentWidget() is (
+            runtime.program_settings_panel
+        )
+        assert not layout.is_dock_collapsed
+        after = session.observe()
+        assert create_project_semantic_snapshot(after.project) == before_snapshot
+        assert replace(after, project=before.project) == before
+    finally:
+        _dispose_window(window, app)
+
+
 def _workspace_splitter_case(
     layout: _WorkspaceLayout,
     splitter_kind: str,

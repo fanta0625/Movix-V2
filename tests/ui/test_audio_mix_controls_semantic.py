@@ -68,6 +68,7 @@ def test_audio_controls_apply_independent_elements_and_track_in_one_entry(
             tab_id=tab.tab_id, session_id=tab.session_id,
         )
         before = session.observe()
+        driver.open_audio_mix()
         driver.select_audio_mix_element("second-audio")
         driver.set_audio_mix_level(track=True, text="-3.5")
         driver.set_audio_mix_level(track=False, text="6.25")
