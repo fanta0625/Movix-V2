@@ -407,6 +407,7 @@ class TimelineEditor:
             ),
             primary_element_id=clip.primary_element_id,
             metadata=clip.metadata, compositing=clip.compositing,
+            effects=clip.effects,
         )
         self._replace_item(track, updated)
         return updated
@@ -471,6 +472,7 @@ class TimelineEditor:
             primary_element_id=clip.primary_element_id,
             metadata=clip.metadata,
             compositing=clip.compositing,
+            effects=clip.effects,
         )
         self._replace_item(track, updated)
         return updated
@@ -593,6 +595,7 @@ class TimelineEditor:
             primary_element_id=clip.primary_element_id,
             metadata=clip.metadata,
             compositing=clip.compositing,
+            effects=clip.effects,
         )
         if source_track.id == target_track.id:
             remaining = tuple(
@@ -680,6 +683,7 @@ class TimelineEditor:
                 primary_element_id=clip.primary_element_id,
                 metadata=clip.metadata,
                 compositing=clip.compositing,
+                effects=clip.effects,
             )
             relocated[clip_id] = moved
             moved_by_target.setdefault(target_track_id, []).append(moved)
@@ -1326,6 +1330,7 @@ def _shift_clip(clip: Clip, delta: Time) -> Clip:
         primary_element_id=clip.primary_element_id,
         metadata=clip.metadata,
         compositing=clip.compositing,
+        effects=clip.effects,
     )
 
 

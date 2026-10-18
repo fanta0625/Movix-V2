@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.8",
+  "schema": "movix.project.v0.9",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -532,7 +532,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           },
           {
             "type": "clip",
@@ -638,7 +639,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           },
           {
             "type": "clip",
@@ -744,7 +746,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           },
           {
             "type": "clip",
@@ -850,7 +853,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           }
         ]
       },
@@ -972,7 +976,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           }
         ]
       }

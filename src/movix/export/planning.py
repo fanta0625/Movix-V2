@@ -239,6 +239,7 @@ def _program_render_segment(
                 transform=video_span.transform,
                 opacity=video_span.opacity,
                 blend_mode=video_span.blend_mode,
+                effects=video_span.effects,
                 transition_group=(
                     None
                     if video_span.transition_id is None

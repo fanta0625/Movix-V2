@@ -58,6 +58,7 @@ class _ProgramPreviewProjection:
         *,
         source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
         | None = None,
+        monitor_bypass: frozenset[tuple[str, str]] = frozenset(),
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -68,6 +69,7 @@ class _ProgramPreviewProjection:
         self._source_pixel_aspect_ratios = dict(
             source_pixel_aspect_ratios or {}
         )
+        self._monitor_bypass = frozenset(monitor_bypass)
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -156,6 +158,11 @@ class _ProgramPreviewProjection:
             transition_group=video.transition_group,
             mix_weight=video.mix_weight,
             fade_color=video.fade_color,
+            effects=tuple(
+                effect
+                for effect in video.effects
+                if (video.clip_id, effect.id) not in self._monitor_bypass
+            ),
         )
 
     def resolve_video_lookahead(

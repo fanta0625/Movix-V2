@@ -492,6 +492,7 @@ def _insert_media_item(
             if isinstance(element, VideoElement)
             else None
         ),
+        effects=(),
     )
     editor.insert_clip(track_id, clip)  # type: ignore[attr-defined]
 

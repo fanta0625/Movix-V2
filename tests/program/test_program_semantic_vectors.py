@@ -278,6 +278,7 @@ def _apply_post_correlation_variant(
                         "elements",
                         "primary_element_id",
                         "compositing",
+                        "effects",
                         "_metadata",
                     ):
                         object.__setattr__(

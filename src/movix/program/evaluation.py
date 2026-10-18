@@ -433,6 +433,7 @@ def _program_video_layer(
         transform=layer.transform,
         opacity=layer.opacity,
         blend_mode=layer.blend_mode,
+        effects=layer.effects,
     )
 
 
@@ -474,6 +475,9 @@ def _transition_video_layer(
         transform=compositing.transform,
         opacity=compositing.opacity,
         blend_mode=compositing.blend_mode,
+        effects=tuple(
+            effect for effect in clip.effects if effect.enabled
+        ),
         transition_id=transition_id,
         mix_weight=mix_weight,
         fade_color=fade_color,
@@ -781,6 +785,7 @@ def _program_video_layers_can_merge(
         and left_item.transform == right_item.transform
         and left_item.opacity == right_item.opacity
         and left_item.blend_mode == right_item.blend_mode
+        and left_item.effects == right_item.effects
         and left_item.transition_id == right_item.transition_id
         and left_item.mix_weight == right_item.mix_weight
         and left_item.fade_color == right_item.fade_color
@@ -831,6 +836,7 @@ def _merge_program_segments(
             transform=left_item.transform,
             opacity=left_item.opacity,
             blend_mode=left_item.blend_mode,
+            effects=left_item.effects,
             transition_id=left_item.transition_id,
             mix_weight=left_item.mix_weight,
             fade_color=left_item.fade_color,
@@ -1058,6 +1064,7 @@ def _select_instant_video_layers(
                 transform=layer.transform,
                 opacity=layer.opacity,
                 blend_mode=layer.blend_mode,
+                effects=layer.effects,
                 transition_id=layer.transition_id,
                 mix_weight=layer.mix_weight,
                 fade_color=layer.fade_color,
@@ -1093,6 +1100,20 @@ def _semantics_contains_layer_composite(
         len(segment.video_layers) >= 2
         or any(layer.opacity < 1 for layer in segment.video_layers)
         for segment in semantics.segments
+    )
+
+
+def _semantics_contains_effect_stack(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> bool:
+    if isinstance(semantics, ProgramInstantSemantics):
+        return any(layer.effects for layer in semantics.video_layers)
+    return any(
+        layer.effects
+        for segment in semantics.segments
+        for layer in segment.video_layers
     )
 
 
@@ -1310,6 +1331,12 @@ def _collect_capability_requirements(
         requirements.append(
             ProgramCapabilityRequirement(
                 kind=ProgramCapabilityKind.VIDEO_TRANSITION,
+            )
+        )
+    if _semantics_contains_effect_stack(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.VIDEO_EFFECT_STACK,
             )
         )
 

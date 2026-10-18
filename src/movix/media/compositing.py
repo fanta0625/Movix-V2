@@ -21,9 +21,16 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from movix.core import (
+    BlurEffectParams,
     ClipBlendMode,
+    ClipEffect,
+    ClipEffectKind,
     ClipTransform,
+    CropEffectParams,
+    EffectMask,
+    EffectMaskShape,
     ProgramCanvas,
+    SharpenEffectParams,
     VideoDisplayTransform,
 )
 
@@ -53,6 +60,7 @@ class CanvasCompositorLayer:
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: tuple[int, int, int] | None = None
+    effects: tuple[ClipEffect, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.raster, bytes):
@@ -126,6 +134,14 @@ class CanvasCompositorLayer:
                 raise ValueError(
                     "CanvasCompositorLayer fade_color must be an RGB triple"
                 )
+        if not isinstance(self.effects, tuple) or any(
+            not isinstance(effect, ClipEffect) or not effect.enabled
+            for effect in self.effects
+        ):
+            raise TypeError(
+                "CanvasCompositorLayer effects must be a tuple of enabled "
+                "ClipEffect values"
+            )
 
 
 def compose_program_canvas_layers(
@@ -190,6 +206,92 @@ def _to_native_layer(module: object, layer: CanvasCompositorLayer) -> object:
         None if layer.fade_color is None else layer.fade_color[0],
         None if layer.fade_color is None else layer.fade_color[1],
         None if layer.fade_color is None else layer.fade_color[2],
+        effects=[_to_native_effect(module, effect) for effect in layer.effects],
+    )
+
+
+_EFFECT_KIND_TOKENS = {
+    ClipEffectKind.CROP: 0,
+    ClipEffectKind.BLUR: 1,
+    ClipEffectKind.SHARPEN: 2,
+}
+_MASK_SHAPE_TOKENS = {
+    EffectMaskShape.RECTANGLE: 0,
+    EffectMaskShape.ELLIPSE: 1,
+}
+
+
+def _to_native_effect(module: object, effect: ClipEffect) -> object:
+    """Encode one exact effect entry as a native pure value.
+
+    Only the branch that matches the closed kind is filled; the other exact
+    fields keep their neutral default so an unused field can never leak into
+    the pixel stage. A crop entry can never carry a mask (Core already rejects
+    that), so the native mask is attached only for blur/sharpen.
+    """
+
+    crop_left = crop_top = crop_right = crop_bottom = Fraction(0)
+    blur_radius = Fraction(0)
+    sharpen_amount = Fraction(0)
+    params = effect.params
+    if isinstance(params, CropEffectParams):
+        crop_left = params.left
+        crop_top = params.top
+        crop_right = params.right
+        crop_bottom = params.bottom
+    elif isinstance(params, BlurEffectParams):
+        blur_radius = params.radius
+    elif isinstance(params, SharpenEffectParams):
+        sharpen_amount = params.amount
+    else:  # pragma: no cover - Core already rejects unknown params
+        raise TypeError("effect carries unsupported params")
+    mask = None
+    if effect.mask is not None:
+        mask = _to_native_mask(module, effect.mask)
+    return module.NativeEffect(
+        _EFFECT_KIND_TOKENS[effect.kind],
+        crop_left.numerator,
+        crop_left.denominator,
+        crop_top.numerator,
+        crop_top.denominator,
+        crop_right.numerator,
+        crop_right.denominator,
+        crop_bottom.numerator,
+        crop_bottom.denominator,
+        blur_radius.numerator,
+        blur_radius.denominator,
+        sharpen_amount.numerator,
+        sharpen_amount.denominator,
+        mask=mask,
+    )
+
+
+def encode_native_effect(module: object, effect: ClipEffect) -> object:
+    """Encode one Core effect entry as the native pure-value effect.
+
+    Preview and the offline offline compositor transport the exact same Core
+    values; this is the single encoder so both paths cannot drift.
+    """
+
+    if not isinstance(effect, ClipEffect):
+        raise TypeError("effect must be a ClipEffect")
+    return _to_native_effect(module, effect)
+
+
+def _to_native_mask(module: object, mask: EffectMask) -> object:
+    return module.NativeEffectMask(
+        _MASK_SHAPE_TOKENS[mask.shape],
+        mask.center_x.numerator,
+        mask.center_x.denominator,
+        mask.center_y.numerator,
+        mask.center_y.denominator,
+        mask.width.numerator,
+        mask.width.denominator,
+        mask.height.numerator,
+        mask.height.denominator,
+        mask.feather.numerator,
+        mask.feather.denominator,
+        mask.invert,
     )
 
 
@@ -206,4 +308,5 @@ def _native_error_parts(error: BaseException) -> tuple[str, str, int | None]:
 __all__ = [
     "CanvasCompositorLayer",
     "compose_program_canvas_layers",
+    "encode_native_effect",
 ]

@@ -609,6 +609,7 @@ def _iter_video_frames(
                             source.opacity,
                             source.blend_mode,
                             transition_group=source.transition_group,
+                            effects=source.effects,
                             mix_weight=source.mix_weight,
                             fade_color=(
                                 None

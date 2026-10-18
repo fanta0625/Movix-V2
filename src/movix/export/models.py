@@ -7,6 +7,7 @@ from typing import TypeAlias
 
 from movix.core import (
     ClipBlendMode,
+    ClipEffect,
     ClipTransform,
     ConformPolicy,
     ContainerStreamBinding,
@@ -175,11 +176,20 @@ class VideoRenderSource:
     transform: ClipTransform = ClipTransform()
     opacity: Fraction = Fraction(1)
     blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+    effects: tuple[ClipEffect, ...] = ()
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.effects, tuple) or any(
+            not isinstance(effect, ClipEffect) or not effect.enabled
+            for effect in self.effects
+        ):
+            raise TypeError(
+                "VideoRenderSource effects must be a tuple of enabled "
+                "ClipEffect values"
+            )
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("VideoRenderSource transform must be a ClipTransform")
         if not isinstance(self.opacity, Fraction) or not 0 <= self.opacity <= 1:

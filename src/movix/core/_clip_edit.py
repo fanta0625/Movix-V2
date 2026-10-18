@@ -32,10 +32,12 @@ from dataclasses import replace
 from ._clip import (
     Clip,
     ClipCompositing,
+    ClipEffect,
     ClipElement,
     SubtitleElement,
     VideoElement,
 )
+from ._effects import _copy_effects_for_new_clip
 from ._types import EntityId
 from ._validation import validate_entity_id
 from .errors import CoreError, ErrorCode
@@ -106,6 +108,21 @@ def _reselect_primary(
     return elements[0].id
 
 
+def _retained_effects(
+    clip: Clip, elements: Sequence[ClipElement]
+) -> tuple[ClipEffect, ...]:
+    """Return the effects a rebuilt result must carry (Contract section 3.4).
+
+    A result that keeps at least one video element copies the source Clip's
+    ordered stack value for value; a result with no video element must carry an
+    empty stack so no orphan entry survives a detach-derived removal.
+    """
+
+    if any(isinstance(element, VideoElement) for element in elements):
+        return clip.effects
+    return ()
+
+
 def _retained_compositing(
     clip: Clip, elements: Sequence[ClipElement]
 ) -> ClipCompositing | None:
@@ -127,6 +144,7 @@ def _rebuild(
     timeline_range: TimeRange,
     elements,
     clip_id: EntityId | None = None,
+    effects: Sequence[ClipEffect] | None = None,
 ) -> Clip:
     element_values = tuple(elements)
     if not element_values:  # pragma: no cover - guarded by callers
@@ -136,8 +154,13 @@ def _rebuild(
             entity_id=clip.id,
             path="elements",
         )
+    resolved_clip_id = clip.id if clip_id is None else clip_id
+    if effects is None:
+        effects = _retained_effects(clip, element_values)
+        if resolved_clip_id != clip.id:
+            effects = _copy_effects_for_new_clip(effects, resolved_clip_id)
     return Clip(
-        id=clip.id if clip_id is None else clip_id,
+        id=resolved_clip_id,
         name=clip.name,
         timeline_range=timeline_range,
         elements=element_values,
@@ -146,6 +169,7 @@ def _rebuild(
         ),
         metadata=clip.metadata,
         compositing=_retained_compositing(clip, element_values),
+        effects=effects,
     )
 
 
@@ -403,6 +427,7 @@ def slip_clip(clip: Clip, delta: Time) -> Clip:
         primary_element_id=clip.primary_element_id,
         metadata=clip.metadata,
         compositing=clip.compositing,
+        effects=clip.effects,
     )
 
 
@@ -534,6 +559,14 @@ def split_clip(
         timeline_range=TimeRange(at, right_duration),
         elements=right_elements,
         clip_id=resolved_clip_id,
+        effects=(
+            _copy_effects_for_new_clip(clip.effects, resolved_clip_id)
+            if any(
+                isinstance(element, VideoElement)
+                for element in right_elements
+            )
+            else ()
+        ),
     )
     return left, right
 

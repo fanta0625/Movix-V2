@@ -57,3 +57,24 @@ class ClipBlendMode(str, Enum):
     """
 
     NORMAL = "normal"
+
+
+class ClipEffectKind(str, Enum):
+    """Closed effect-stack entry kind of a Clip.
+
+    The first release has exactly three legal values: crop, blur and sharpen.
+    Transform, Opacity and blend mode are fixed Clip properties and are
+    deliberately absent; an unknown or future kind is a typed construction and
+    codec rejection, never a guess at the nearest built-in kind.
+    """
+
+    CROP = "crop"
+    BLUR = "blur"
+    SHARPEN = "sharpen"
+
+
+class EffectMaskShape(str, Enum):
+    """Closed static mask shape of a blur/sharpen effect entry."""
+
+    RECTANGLE = "rectangle"
+    ELLIPSE = "ellipse"

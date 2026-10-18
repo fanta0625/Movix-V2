@@ -61,7 +61,7 @@ range；它是低分辨率自有技术 fixture，不依赖 V2 的 HD 未声明�
 - `20.48s` 相邻 hard cut，第三段跳到 source `22s`；
 - Timeline 在 `30s` 结束。
 
-重新生成媒体与当前v0.8 Project：
+重新生成媒体与当前v0.9 Project：
 
 ```powershell
 python -m pip install -e ".[media]"
@@ -126,8 +126,8 @@ ff877d22dbadc11262dae5afffc4ec10228767a63cb9e23c961af006879042b2  video_rotated.
 706f16ae50856d31167e162cf7248d98aaf97c0cc019bef4d003cfee19bcd5a4  video_vfr.mp4
 ```
 
-当前Project JSON都由v0.8 writer生成，使用`project_relative` locator，
-`expected_media_baseline`保持`null`，并由唯一v0.8 reader直接读取。只重建这些Project而
+当前Project JSON都由v0.9 writer生成，使用`project_relative` locator，
+`expected_media_baseline`保持`null`，并由唯一v0.9 reader直接读取。只重建这些Project而
 不重新编码媒体：
 
 ```powershell
@@ -139,8 +139,8 @@ python tests\fixtures\media\generate_project_fixtures.py
 
 ## v0.9.4 桌面 sample Projects
 
-- `linked_av_project.movix.json`是bound v0.8 sample：保留`av_multistream.mp4`的四条物理流，Timeline pair明确选择全局video index 2 / audio index 3，证明Core Stream ID与物理index分离。该文件还带有本地附加用户内容（额外Asset与其Media Track），批量生成脚本只产出其base，不要用脚本覆盖它。
-- `linked_av_unbound_project.movix.json`是领域合法的unbound v0.8 sample：link/edit/history可正常工作，真实预览必须返回`media_binding_missing`，不能因容器中存在视频流而回退。
+- `linked_av_project.movix.json`是bound v0.9 sample：保留`av_multistream.mp4`的四条物理流，Timeline pair明确选择全局video index 2 / audio index 3，证明Core Stream ID与物理index分离。该文件还带有本地附加用户内容（额外Asset与其Media Track），批量生成脚本只产出其base，不要用脚本覆盖它。
+- `linked_av_unbound_project.movix.json`是领域合法的unbound v0.9 sample：link/edit/history可正常工作，真实预览必须返回`media_binding_missing`，不能因容器中存在视频流而回退。
 - 两个 JSON 都使用相对 URI；它们不是媒体二进制，不进入 `SHA256SUMS`。正式 bound smoke 命令为：
 
 ```powershell

@@ -61,7 +61,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | Historical / Superseded：旧Timeline API；§12保留独立音频/unlink语义，当前导出以代码为准 |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
 | [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_8.md](formats/PROJECT_JSON_V0_8.md) | 当前唯一 Project JSON：Element mix、Track level、compositing 与 Timeline-owned transitions；无历史 reader |
+| [PROJECT_JSON_V0_9.md](formats/PROJECT_JSON_V0_9.md) | 当前唯一 Project JSON：v0.8 结构 + Clip-owned effect stack/static mask；无历史 reader |
+| [PROJECT_JSON_V0_8.md](formats/PROJECT_JSON_V0_8.md) | Historical / Superseded：v0.8 compositing/transition schema，由 v0.9 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_7.md](formats/PROJECT_JSON_V0_7.md) | Historical / Superseded：v0.7 结构，由 v0.8 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_6.md](formats/PROJECT_JSON_V0_6.md) | Historical / Superseded：Clip-owned compositing 增量，历史结构由 v0.8 引用 |
 | [PROJECT_JSON_V0_5.md](formats/PROJECT_JSON_V0_5.md) | Historical / Superseded：复合 Clip/Element、Media/Subtitle Track、`main_media_track_id`；已被 v0.6 取代 |

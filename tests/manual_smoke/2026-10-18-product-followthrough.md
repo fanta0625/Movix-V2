@@ -406,3 +406,37 @@ binding mismatch、无法扫描/解码的素材；无保存基线的完整 fresh
 `E:\projects\Movix-V2\tests\.tmp\video-transitions-20261018\`，包括失败调查及最终通过
 日志、隔离渲染截图、输入和 bytecode。操作者复核没有进程使用且路径仍属本任务后，
 仅清除此目录；它不是可提交 fixture 或长期 snapshot owner。
+
+## 2026-10-18 Clip 效果栈与静态遮罩（自动验收）
+
+按用户授权，以真实 Workspace 控件、共享像素内核与实际 Export backend 的自动结果
+验收本批，不要求用户重复观察 offscreen 画面：
+
+- Core/codec：`tests/core/test_clip_effects.py` 覆盖 effect 默认值/范围/身份、
+  crop/blur/sharpen 参数与 mask 规则、Clip 所有权、v0.9 round-trip、未知 kind/
+  越界参数/无视频 Clip 拒绝、split/overwrite residue/detach/trim/slip 传播与
+  semantic snapshot 变化。
+- editing/history：`tests/editing/test_clip_effect_edit.py` 覆盖 Add/参数/Enabled/
+  Move/Mask Set-Reset-Remove/Delete Effect 的单事务、no-op、Undo/Redo、locked 与
+  audio-only 零副作用；Delete Effect 与 mask 同事务恢复。
+- Program/compositor：`tests/program/test_program_effects.py` 覆盖 enabled stack
+  顺序、disabled 排除、execution window 与 `VIDEO_EFFECT_STACK` capability；
+  `tests/media/test_effect_compositor.py` 以真实共享 compositor 断言 crop 透明区、
+  blur 边缘、sharpen 局部对比、顺序改变结果、rectangle/ellipse/feather/invert 与
+  mask 范围。
+- Preview/Export：`tests/ui/test_qt_preview_effect_semantic.py` 以真实 native
+  Preview adapter 解码物理 fixture 并断言 crop 后的左右像素；`tests/export/
+  test_effect_export_backend.py` 以真实 PyAV Export backend 断言同一 crop 语义。
+- 正式 Workspace：`tests/ui/test_clip_effect_stack_semantic.py` 通过语义 Driver
+  操作真实控件完成 Add Blur/Crop、参数编辑、排序、持久 disable、mask set/reset/
+  delete、monitor-only bypass（Project/history/dirty 不变）、Undo/Redo 与 Save
+  后重新读取工程。
+- 中文 TS/QM：新增 effect/mask 文案已加入 `i18n/movix_zh_CN.ts` 并由 lrelease
+  重新生成 `movix_zh_CN.qm`；`tests/ui/test_qt_translation.py` 通过。
+
+证据边界：offscreen Qt、共享 compositor 像素与真实 Export 文件像素不等同于物理
+Windows 窗口、DPI、真实声音、native dialog、严格 present 或性能采样；上述项目继续
+`DEFERRED`，不以本批自动结果关闭完整 Effects 产品或发布门。
+
+临时运行数据保留在 `tests/.tmp/effects-stack/`（pytest basetemp、日志与调试脚本），
+不属于可提交 fixture 或正式证据；清理前须复核路径仍属本仓库 `tests/.tmp/`。

@@ -1,5 +1,7 @@
 # Project JSON v0.8 Contract
 
+> **Historical / Superseded（2026-10-18）**：当前唯一格式为 [v0.9](PROJECT_JSON_V0_9.md)。本页保留 v0.8 结构、编码与历史理由；当前 reader 结构化拒绝 v0.8 document。不要据此实现新 reader、migration 或兼容字段。
+
 ## 状态与来源
 
 唯一 schema 为 `movix.project.v0.8`，由 `movix.core` 唯一 reader/writer 拥有。

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Callable
@@ -86,6 +86,15 @@ from movix.app import (
     SetClipMuteCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipTransformCommandPayload,
+    AddClipEffectCommandPayload,
+    MoveClipEffectCommandPayload,
+    RemoveClipEffectCommandPayload,
+    RemoveClipEffectMaskCommandPayload,
+    ResetClipEffectCommandPayload,
+    ResetClipEffectMaskCommandPayload,
+    SetClipEffectEnabledCommandPayload,
+    SetClipEffectMaskCommandPayload,
+    SetClipEffectParamsCommandPayload,
     DetachClipCommandPayload,
     SetMainMediaTrackCommandPayload,
     SetTrackLockCommandPayload,
@@ -127,6 +136,7 @@ from movix.app.magnetic import (
     plan_magnetic_insert,
 )
 from movix.core import (
+    ClipEffectKind,
     AudioStream,
     CoreError,
     FrameRate,
@@ -593,6 +603,9 @@ class WorkspaceWindow(QMainWindow):
             self._command_router,
         )
         self._tabs_by_id: dict[str, _TabRuntime] = {}
+        # Session-only monitor comparison state: at most one (clip, effect)
+        # bypass per tab. It never enters Project/history/dirty or Export.
+        self._monitor_bypass_by_tab: dict[str, tuple[str, str]] = {}
         # True while a Track-header dispatch may hold a modal rename dialog; a
         # pending frozen intent must not be staled by playback progress.
         self._timeline_header_intent_pending = False
@@ -1943,6 +1956,7 @@ class WorkspaceWindow(QMainWindow):
                             runtime.preview_runtime
                         )
                     self._tabs_by_id.pop(tab_id, None)
+                    self._monitor_bypass_by_tab.pop(tab_id, None)
                     self._pending_append_tokens.pop(tab_id, None)
                     self._pending_insert_tokens.pop(tab_id, None)
                     self._pending_overwrite_tokens.pop(tab_id, None)
@@ -2114,6 +2128,13 @@ class WorkspaceWindow(QMainWindow):
                 and previous_runtime is not current_runtime
             ):
                 previous_runtime.workspace_layout._stop_and_reset_handle_motion()
+                self._monitor_bypass_by_tab.pop(previous_runtime.tab_id, None)
+                previous_preview = previous_runtime.preview_runtime
+                if (
+                    previous_preview is not None
+                    and not previous_preview.is_closed
+                ):
+                    previous_preview.set_monitor_effect_bypass(frozenset())
                 self._cancel_runtime_drag(previous_runtime)
                 if previous_runtime.source_runtime is not None:
                     previous_runtime.source_runtime.handle_tab_switch_away()
@@ -2528,6 +2549,102 @@ class WorkspaceWindow(QMainWindow):
         preview_panel.clip_opacity_committed.connect(
             lambda clip_id, opacity, owned=runtime: (
                 self._dispatch_clip_opacity(owned, clip_id, opacity)
+            )
+        )
+        preview_panel.effect_add_requested.connect(
+            lambda kind, owned=runtime: self._dispatch_effect_add(
+                owned, kind
+            )
+        )
+        preview_panel.effect_remove_requested.connect(
+            lambda clip_id, effect_id, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_REMOVE_CLIP_EFFECT,
+                    RemoveClipEffectCommandPayload(str(clip_id), str(effect_id)),
+                )
+            )
+        )
+        preview_panel.effect_enabled_requested.connect(
+            lambda clip_id, effect_id, enabled, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_SET_CLIP_EFFECT_ENABLED,
+                    SetClipEffectEnabledCommandPayload(
+                        str(clip_id), str(effect_id), bool(enabled)
+                    ),
+                )
+            )
+        )
+        preview_panel.effect_move_requested.connect(
+            lambda clip_id, effect_id, to_index, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_MOVE_CLIP_EFFECT,
+                    MoveClipEffectCommandPayload(
+                        str(clip_id), str(effect_id), int(to_index)
+                    ),
+                )
+            )
+        )
+        preview_panel.effect_reset_requested.connect(
+            lambda clip_id, effect_id, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_RESET_CLIP_EFFECT,
+                    ResetClipEffectCommandPayload(str(clip_id), str(effect_id)),
+                )
+            )
+        )
+        preview_panel.effect_params_committed.connect(
+            lambda clip_id, effect_id, params, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_SET_CLIP_EFFECT_PARAMS,
+                    SetClipEffectParamsCommandPayload(
+                        str(clip_id), str(effect_id), params
+                    ),
+                )
+            )
+        )
+        preview_panel.effect_mask_committed.connect(
+            lambda clip_id, effect_id, mask, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_SET_CLIP_EFFECT_MASK,
+                    SetClipEffectMaskCommandPayload(
+                        str(clip_id), str(effect_id), mask
+                    ),
+                )
+            )
+        )
+        preview_panel.effect_mask_reset_requested.connect(
+            lambda clip_id, effect_id, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_RESET_CLIP_EFFECT_MASK,
+                    ResetClipEffectMaskCommandPayload(
+                        str(clip_id), str(effect_id)
+                    ),
+                )
+            )
+        )
+        preview_panel.effect_mask_remove_requested.connect(
+            lambda clip_id, effect_id, owned=runtime: (
+                self._dispatch_effect_command(
+                    owned,
+                    CommandId.EDIT_REMOVE_CLIP_EFFECT_MASK,
+                    RemoveClipEffectMaskCommandPayload(
+                        str(clip_id), str(effect_id)
+                    ),
+                )
+            )
+        )
+        preview_panel.effect_bypass_toggled.connect(
+            lambda clip_id, effect_id, bypassed, owned=runtime: (
+                self._toggle_effect_bypass(
+                    owned, clip_id, effect_id, bypassed
+                )
             )
         )
         preview_panel.composition_drag_state_changed.connect(
@@ -2972,13 +3089,25 @@ class WorkspaceWindow(QMainWindow):
         except RuntimeError:
             runtime.preview_panel.set_clip_compositing_projection(None)
             return
-        runtime.preview_panel.set_clip_compositing_projection(
-            build_clip_compositing_projection(
-                project,
-                selected[0],
-                tab.project_revision,
-            )
+        projection = build_clip_compositing_projection(
+            project,
+            selected[0],
+            tab.project_revision,
         )
+        bypass = self._monitor_bypass_by_tab.get(runtime.tab_id)
+        bypassed_id = None
+        if bypass is not None:
+            if bypass[0] != selected[0] or projection is None:
+                self._monitor_bypass_by_tab.pop(runtime.tab_id, None)
+            elif projection.effect(bypass[1]) is None:
+                self._monitor_bypass_by_tab.pop(runtime.tab_id, None)
+            else:
+                bypassed_id = bypass[1]
+        if projection is not None and bypassed_id is not None:
+            projection = replace(
+                projection, bypassed_effect_id=bypassed_id
+            )
+        runtime.preview_panel.set_clip_compositing_projection(projection)
 
     def _dispatch_clip_transform(
         self,
@@ -3003,6 +3132,90 @@ class WorkspaceWindow(QMainWindow):
             CommandId.EDIT_SET_CLIP_OPACITY,
             SetClipOpacityCommandPayload(str(clip_id), opacity),
         )
+
+    def _dispatch_effect_add(
+        self,
+        runtime: _TabRuntime,
+        kind: object,
+    ) -> WorkspaceCommandResult | None:
+        if not isinstance(kind, ClipEffectKind):
+            return None
+        target = self._current_single_clip_id(runtime)
+        if target is None:
+            return None
+        return self._dispatch_effect_command(
+            runtime,
+            CommandId.EDIT_ADD_CLIP_EFFECT,
+            AddClipEffectCommandPayload(target, kind),
+        )
+
+    def _dispatch_effect_command(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        return self._dispatch_clip_compositing(runtime, command_id, payload)
+
+    def _current_single_clip_id(self, runtime: _TabRuntime) -> str | None:
+        """Resolve the current single selected Clip for a new effect entry."""
+
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime:
+            return None
+        try:
+            target = self._target_for_tab(
+                next(
+                    item
+                    for item in self._workspace.observe().tabs
+                    if item.tab_id == runtime.tab_id
+                )
+            )
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError, StopIteration):
+            return None
+        selection = None if projection is None else projection.interaction.selection
+        if selection is None or len(selection.selected_clip_ids) != 1:
+            return None
+        return selection.selected_clip_ids[0]
+
+    def _toggle_effect_bypass(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        effect_id: object,
+        bypassed: object,
+    ) -> None:
+        """Toggle the session-only monitor comparison bypass for one entry.
+
+        This never dispatches a command: Project, history, dirty, revision,
+        selection and the frozen Export plan are untouched. The preview runtime
+        re-prepares the current Program frame with the entry skipped, and the
+        editor projection shows the explicit bypass scope. Deleting the entry,
+        switching Clip or closing the tab clears the stale bypass.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        if not isinstance(clip_id, str) or not isinstance(effect_id, str):
+            return
+        if bypassed:
+            self._monitor_bypass_by_tab[runtime.tab_id] = (clip_id, effect_id)
+        else:
+            self._monitor_bypass_by_tab.pop(runtime.tab_id, None)
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is not None and not preview_runtime.is_closed:
+            preview_runtime.set_monitor_effect_bypass(
+                frozenset({(clip_id, effect_id)})
+                if bypassed
+                else frozenset()
+            )
+        tabs = self._workspace.observe().tabs
+        tab = next(
+            (item for item in tabs if item.tab_id == runtime.tab_id), None
+        )
+        if tab is not None:
+            self._refresh_clip_compositing_editor(runtime, tab)
 
     def _dispatch_clip_compositing(
         self,

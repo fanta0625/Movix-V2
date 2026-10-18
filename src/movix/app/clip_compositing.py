@@ -91,6 +91,7 @@ def build_clip_compositing_projection(
             source_display_width=source_width,
             source_display_height=source_height,
             canvas=project.sequence.program_settings.canvas,
+            effects=clip.effects,
         )
     except (AttributeError, TypeError, ValueError):
         return None

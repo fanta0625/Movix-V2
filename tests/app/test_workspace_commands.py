@@ -143,6 +143,15 @@ COMMAND_PUBLIC_API = (
     "ReorderTrackCommandPayload",
     "DetachClipCommandPayload",
     "SetClipMuteCommandPayload",
+    "AddClipEffectCommandPayload",
+    "SetClipEffectParamsCommandPayload",
+    "SetClipEffectEnabledCommandPayload",
+    "MoveClipEffectCommandPayload",
+    "SetClipEffectMaskCommandPayload",
+    "RemoveClipEffectMaskCommandPayload",
+    "ResetClipEffectMaskCommandPayload",
+    "ResetClipEffectCommandPayload",
+    "RemoveClipEffectCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetAudioMixCommandPayload",
     "SetClipTransformCommandPayload",
@@ -1478,7 +1487,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert app.plan_magnetic_insert is magnetic_module.plan_magnetic_insert
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 206
+    assert len(app.__all__) == len(set(app.__all__)) == 215
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1659,13 +1668,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 62
+    assert len(definitions) == len(registry) == len(CommandId) == 71
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 62
+    assert len({item.command_id for item in definitions}) == 71
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 58
+        == 67
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -1948,13 +1957,22 @@ def test_preview_retry_projects_typed_owner_error_without_message_parsing(
 def test_program_settings_command_definition_and_order_are_exact() -> None:
     command_ids = tuple(CommandId)
     index = command_ids.index(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
-    assert command_ids[index - 16] is CommandId.EDIT_SET_TRACK_SYNC_LOCK
-    assert command_ids[index - 15] is CommandId.EDIT_SET_TRACK_MUTE
-    assert command_ids[index - 14] is CommandId.EDIT_SET_TRACK_SOLO
-    assert command_ids[index - 13] is CommandId.EDIT_SET_CLIP_MUTE
-    assert command_ids[index - 12] is CommandId.EDIT_SET_AUDIO_MIX
-    assert command_ids[index - 11] is CommandId.EDIT_SET_CLIP_TRANSFORM
-    assert command_ids[index - 10] is CommandId.EDIT_SET_CLIP_OPACITY
+    assert command_ids[index - 25] is CommandId.EDIT_SET_TRACK_SYNC_LOCK
+    assert command_ids[index - 24] is CommandId.EDIT_SET_TRACK_MUTE
+    assert command_ids[index - 23] is CommandId.EDIT_SET_TRACK_SOLO
+    assert command_ids[index - 22] is CommandId.EDIT_SET_CLIP_MUTE
+    assert command_ids[index - 21] is CommandId.EDIT_SET_AUDIO_MIX
+    assert command_ids[index - 20] is CommandId.EDIT_SET_CLIP_TRANSFORM
+    assert command_ids[index - 19] is CommandId.EDIT_SET_CLIP_OPACITY
+    assert command_ids[index - 18] is CommandId.EDIT_ADD_CLIP_EFFECT
+    assert command_ids[index - 17] is CommandId.EDIT_SET_CLIP_EFFECT_PARAMS
+    assert command_ids[index - 16] is CommandId.EDIT_SET_CLIP_EFFECT_ENABLED
+    assert command_ids[index - 15] is CommandId.EDIT_MOVE_CLIP_EFFECT
+    assert command_ids[index - 14] is CommandId.EDIT_SET_CLIP_EFFECT_MASK
+    assert command_ids[index - 13] is CommandId.EDIT_REMOVE_CLIP_EFFECT_MASK
+    assert command_ids[index - 12] is CommandId.EDIT_RESET_CLIP_EFFECT_MASK
+    assert command_ids[index - 11] is CommandId.EDIT_RESET_CLIP_EFFECT
+    assert command_ids[index - 10] is CommandId.EDIT_REMOVE_CLIP_EFFECT
     assert command_ids[index - 9] is CommandId.EDIT_ADD_TRANSITION
     assert command_ids[index - 8] is CommandId.EDIT_UPDATE_TRANSITION
     assert command_ids[index - 7] is CommandId.EDIT_DELETE_TRANSITION
@@ -3297,7 +3315,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 62
+    assert len(empty.states) == 71
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -3313,7 +3331,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 54
+    assert len(tab.states) == 63
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)

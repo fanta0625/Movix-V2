@@ -16,6 +16,7 @@
 
 use crate::executor::{
     finalize_frame, FrameData, MAX_CANVAS_DIMENSION, MAX_CANVAS_FRAME_BYTES,
+    MAX_CANVAS_WORKING_BYTES,
 };
 use crate::rational::Rational;
 use crate::session::DecodeError;
@@ -60,11 +61,55 @@ pub struct CompositorLayer {
     /// layer contributes the solid color with 1 - mix_weight and the Clip
     /// with mix_weight.
     pub fade_color: Option<[u8; 3]>,
+    /// Enabled effect entries, in stack order (index 0 applied first). Each
+    /// entry runs on the display-oriented raster before the Clip Transform.
+    pub effects: Vec<EffectSpec>,
+}
+
+/// Closed static mask shape of one effect entry (Contract section 3.6).
+pub const MASK_RECTANGLE: u8 = 0;
+pub const MASK_ELLIPSE: u8 = 1;
+
+/// Closed effect kind of one ordered Clip effect entry.
+pub const EFFECT_CROP: u8 = 0;
+pub const EFFECT_BLUR: u8 = 1;
+pub const EFFECT_SHARPEN: u8 = 2;
+
+/// One static rectangle/ellipse mask, normalized to the source display raster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaskSpec {
+    pub shape: u8,
+    pub center_x: Rational,
+    pub center_y: Rational,
+    pub width: Rational,
+    pub height: Rational,
+    pub feather: Rational,
+    pub invert: bool,
+}
+
+/// One enabled Clip effect entry applied to the layer display raster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectSpec {
+    pub kind: u8,
+    pub crop_left: Rational,
+    pub crop_top: Rational,
+    pub crop_right: Rational,
+    pub crop_bottom: Rational,
+    pub blur_radius: Rational,
+    pub sharpen_amount: Rational,
+    pub mask: Option<MaskSpec>,
+}
+
+impl EffectSpec {
+    fn kind_is_valid(&self) -> bool {
+        matches!(self.kind, EFFECT_CROP | EFFECT_BLUR | EFFECT_SHARPEN)
+    }
 }
 
 /// One display-transformed layer plus its exact sampling geometry.
 struct PreparedLayer {
     payload: Vec<u8>,
+    rgba: Option<Vec<u8>>,
     width: usize,
     height: usize,
     par_x: f64,
@@ -77,6 +122,8 @@ struct PreparedLayer {
     cos: f64,
     sin: f64,
     opacity: f64,
+    display_extent_w: f64,
+    display_extent_h: f64,
 }
 
 fn prepare_layer(
@@ -100,6 +147,9 @@ fn prepare_layer(
     }
     if layer.opacity.num < 0 || layer.opacity.num > layer.opacity.den || layer.opacity.den <= 0 {
         return Err(compositor_error("Clip opacity must be in [0, 1]"));
+    }
+    if layer.effects.len() > 0 && !layer.effects.iter().all(EffectSpec::kind_is_valid) {
+        return Err(compositor_error("Effect kind must be crop, blur or sharpen"));
     }
     let opacity = rational_to_f64(layer.opacity);
     let transformed;
@@ -161,8 +211,20 @@ fn prepare_layer(
         return Err(compositor_error("Clip rotation must be finite"));
     }
     let (cos, sin) = clip_rotation(rotation);
+    let rgba = if layer.effects.is_empty() {
+        None
+    } else {
+        Some(apply_effects(
+            &payload,
+            display_width,
+            display_height,
+            &layer.effects,
+            cancel,
+        )?)
+    };
     Ok(PreparedLayer {
         payload,
+        rgba,
         width: display_width,
         height: display_height,
         par_x,
@@ -175,6 +237,8 @@ fn prepare_layer(
         cos,
         sin,
         opacity,
+        display_extent_w,
+        display_extent_h,
     })
 }
 
@@ -224,11 +288,12 @@ fn sample_prepared(
         if x < 0 || y < 0 || x >= prepared.width as i64 || y >= prepared.height as i64 {
             continue;
         }
-        coverage += weight;
-        let offset = y as usize * prepared.width * 3 + x as usize * 3;
-        color[0] += weight * prepared.payload[offset] as f64;
-        color[1] += weight * prepared.payload[offset + 1] as f64;
-        color[2] += weight * prepared.payload[offset + 2] as f64;
+        let (rgb, alpha) = prepared.pixel(x as usize, y as usize);
+        let weighted_alpha = weight * alpha;
+        coverage += weighted_alpha;
+        color[0] += weighted_alpha * rgb[0];
+        color[1] += weighted_alpha * rgb[1];
+        color[2] += weighted_alpha * rgb[2];
     }
     if coverage == 0.0 {
         return None;
@@ -241,6 +306,41 @@ fn sample_prepared(
             color[2] / coverage,
         ],
     ))
+}
+
+impl PreparedLayer {
+    /// Return one display raster pixel as (RGB, alpha in [0, 1]).
+    ///
+    /// The un-effected path keeps the RGB24 raster and reports full alpha, so
+    /// the pre-existing byte-exact sampling is unchanged. An effected layer is
+    /// stored as straight-alpha RGBA24 produced by the effect pipeline.
+    #[inline]
+    fn pixel(&self, x: usize, y: usize) -> ([f64; 3], f64) {
+        match &self.rgba {
+            None => {
+                let offset = y * self.width * 3 + x * 3;
+                (
+                    [
+                        self.payload[offset] as f64,
+                        self.payload[offset + 1] as f64,
+                        self.payload[offset + 2] as f64,
+                    ],
+                    1.0,
+                )
+            }
+            Some(rgba) => {
+                let offset = y * self.width * 4 + x * 4;
+                (
+                    [
+                        rgba[offset] as f64,
+                        rgba[offset + 1] as f64,
+                        rgba[offset + 2] as f64,
+                    ],
+                    rgba[offset + 3] as f64 / 255.0,
+                )
+            }
+        }
+    }
 }
 
 fn compose_group(
@@ -533,6 +633,388 @@ pub(crate) fn compose_canvas_layers_with_scratch(
     Ok(output)
 }
 
+/// Apply the ordered enabled effect stack to one display-oriented RGB24 raster.
+///
+/// Contract section 6.4 inserts the effect stack before the Clip Transform.
+/// The raster is the Core display transform output (W' x H'); every effect is
+/// applied in tuple order on that raster, so reordering the stack changes the
+/// physical result. Crop turns outside pixels transparent, blur and sharpen
+/// operate on premultiplied RGBA (a deterministic integer box filter), and a
+/// static mask blends the effect result with the pre-effect raster. The return
+/// value is straight-alpha RGBA24 consumed by the shared sampling stage.
+fn apply_effects(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    effects: &[EffectSpec],
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, DecodeError> {
+    let pixels = width
+        .checked_mul(height)
+        .ok_or_else(|| compositor_error("Effect raster size is not representable"))?;
+    let working = pixels
+        .checked_mul(8)
+        .ok_or_else(|| compositor_error("Effect working set is not representable"))?;
+    if working > MAX_CANVAS_WORKING_BYTES {
+        return Err(compositor_error(
+            "Effect working set exceeds the shared compositor budget",
+        ));
+    }
+    if rgb.len() != pixels * 3 {
+        return Err(compositor_error("Effect input is not tightly packed RGB24"));
+    }
+    let mut rgba = vec![0u8; pixels * 4];
+    for index in 0..pixels {
+        rgba[index * 4] = rgb[index * 3];
+        rgba[index * 4 + 1] = rgb[index * 3 + 1];
+        rgba[index * 4 + 2] = rgb[index * 3 + 2];
+        rgba[index * 4 + 3] = 255;
+    }
+    for effect in effects {
+        if effect.mask.is_some() {
+            let before = rgba.clone();
+            apply_one_effect(&mut rgba, width, height, effect, cancel)?;
+            blend_masked(
+                &mut rgba,
+                &before,
+                width,
+                height,
+                effect.mask.as_ref(),
+                cancel,
+            )?;
+        } else {
+            apply_one_effect(&mut rgba, width, height, effect, cancel)?;
+        }
+    }
+    Ok(rgba)
+}
+
+fn apply_one_effect(
+    rgba: &mut Vec<u8>,
+    width: usize,
+    height: usize,
+    effect: &EffectSpec,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), DecodeError> {
+    match effect.kind {
+        EFFECT_CROP => {
+            let left = rational_to_f64(effect.crop_left);
+            let top = rational_to_f64(effect.crop_top);
+            let right = 1.0 - rational_to_f64(effect.crop_right);
+            let bottom = 1.0 - rational_to_f64(effect.crop_bottom);
+            for y in 0..height {
+                if y as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                let ny = (y as f64 + 0.5) / height as f64;
+                for x in 0..width {
+                    let nx = (x as f64 + 0.5) / width as f64;
+                    if nx < left || nx > right || ny < top || ny > bottom {
+                        rgba[(y * width + x) * 4 + 3] = 0;
+                    }
+                }
+            }
+            Ok(())
+        }
+        EFFECT_BLUR => {
+            let radius = rational_to_f64(effect.blur_radius);
+            if !radius.is_finite() || radius <= 0.0 {
+                return Ok(());
+            }
+            let radius = radius.round() as usize;
+            let blurred = blur_rgba(rgba, width, height, radius, cancel)?;
+            *rgba = blurred;
+            Ok(())
+        }
+        EFFECT_SHARPEN => {
+            let amount = rational_to_f64(effect.sharpen_amount);
+            if !amount.is_finite() || amount <= 0.0 {
+                return Ok(());
+            }
+            let sharpened = sharpen_rgba(rgba, width, height, amount, cancel)?;
+            *rgba = sharpened;
+            Ok(())
+        }
+        _ => Err(compositor_error("Unsupported effect kind")),
+    }
+}
+
+/// Separable deterministic integer box blur over premultiplied RGBA24.
+fn blur_rgba(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, DecodeError> {
+    if radius == 0 || width == 0 || height == 0 {
+        return Ok(src.to_vec());
+    }
+    let mut horizontal = vec![0u32; width * height * 4];
+    for y in 0..height {
+        if y as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let mut sums = [0u64; 4];
+        let mut count = 0u64;
+        let hi = radius.min(width - 1);
+        for x in 0..=hi {
+            add_premultiplied(src, width, x, y, &mut sums);
+            count += 1;
+        }
+        for x in 0..width {
+            let out = (y * width + x) * 4;
+            for channel in 0..4 {
+                horizontal[out + channel] =
+                    ((sums[channel] + count / 2) / count) as u32;
+            }
+            if x >= radius {
+                remove_premultiplied(
+                    src,
+                    width,
+                    x - radius,
+                    y,
+                    &mut sums,
+                );
+                count -= 1;
+            }
+            let add = x + radius + 1;
+            if add < width {
+                add_premultiplied(src, width, add, y, &mut sums);
+                count += 1;
+            }
+        }
+    }
+    let mut output = vec![0u8; width * height * 4];
+    for x in 0..width {
+        if x as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let mut sums = [0u64; 4];
+        let mut count = 0u64;
+        let hi = radius.min(height - 1);
+        for y in 0..=hi {
+            add_horizontal(&horizontal, width, x, y, &mut sums);
+            count += 1;
+        }
+        for y in 0..height {
+            let out = (y * width + x) * 4;
+            for channel in 0..4 {
+                let average = ((sums[channel] + count / 2) / count) as u32;
+                output[out + channel] = average as u8;
+            }
+            let alpha = output[out + 3] as u32;
+            for channel in 0..3 {
+                let premultiplied = output[out + channel] as u32;
+                output[out + channel] = if alpha == 0 {
+                    0
+                } else {
+                    let straight = (premultiplied * 255 + alpha / 2) / alpha;
+                    straight.min(255) as u8
+                };
+            }
+            if y >= radius {
+                remove_horizontal(
+                    &horizontal,
+                    width,
+                    x,
+                    y - radius,
+                    &mut sums,
+                );
+                count -= 1;
+            }
+            let add = y + radius + 1;
+            if add < height {
+                add_horizontal(&horizontal, width, x, add, &mut sums);
+                count += 1;
+            }
+        }
+    }
+    Ok(output)
+}
+
+#[inline]
+fn premultiplied_components(src: &[u8], width: usize, x: usize, y: usize) -> [u64; 4] {
+    let offset = (y * width + x) * 4;
+    let alpha = src[offset + 3] as u64;
+    [
+        ((src[offset] as u64 * alpha + 127) / 255),
+        ((src[offset + 1] as u64 * alpha + 127) / 255),
+        ((src[offset + 2] as u64 * alpha + 127) / 255),
+        alpha,
+    ]
+}
+
+fn add_premultiplied(
+    src: &[u8],
+    width: usize,
+    x: usize,
+    y: usize,
+    sums: &mut [u64; 4],
+) {
+    let values = premultiplied_components(src, width, x, y);
+    for channel in 0..4 {
+        sums[channel] += values[channel];
+    }
+}
+
+fn remove_premultiplied(
+    src: &[u8],
+    width: usize,
+    x: usize,
+    y: usize,
+    sums: &mut [u64; 4],
+) {
+    let values = premultiplied_components(src, width, x, y);
+    for channel in 0..4 {
+        sums[channel] -= values[channel];
+    }
+}
+
+fn add_horizontal(
+    buffer: &[u32],
+    width: usize,
+    x: usize,
+    y: usize,
+    sums: &mut [u64; 4],
+) {
+    let offset = (y * width + x) * 4;
+    for channel in 0..4 {
+        sums[channel] += buffer[offset + channel] as u64;
+    }
+}
+
+fn remove_horizontal(
+    buffer: &[u32],
+    width: usize,
+    x: usize,
+    y: usize,
+    sums: &mut [u64; 4],
+) {
+    let offset = (y * width + x) * 4;
+    for channel in 0..4 {
+        sums[channel] -= buffer[offset + channel] as u64;
+    }
+}
+
+/// Deterministic 3x3 unsharp mask on premultiplied color.
+fn sharpen_rgba(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    amount: f64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, DecodeError> {
+    let mut output = vec![0u8; width * height * 4];
+    for y in 0..height {
+        if y as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        for x in 0..width {
+            let mut sums = [0u64; 4];
+            let mut count = 0u64;
+            for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                    let offset = (ny * width + nx) * 4;
+                    let alpha = src[offset + 3] as u64;
+                    sums[0] += (src[offset] as u64 * alpha + 127) / 255;
+                    sums[1] += (src[offset + 1] as u64 * alpha + 127) / 255;
+                    sums[2] += (src[offset + 2] as u64 * alpha + 127) / 255;
+                    sums[3] += alpha;
+                    count += 1;
+                }
+            }
+            let offset = (y * width + x) * 4;
+            output[offset + 3] = src[offset + 3];
+            let average_alpha = sums[3] as f64 / count as f64;
+            if average_alpha <= 0.0 {
+                continue;
+            }
+            for channel in 0..3 {
+                let average = (sums[channel] as f64 / count as f64) * 255.0
+                    / average_alpha;
+                let current = src[offset + channel] as f64;
+                let value = (current + amount * (current - average))
+                    .round()
+                    .clamp(0.0, 255.0);
+                output[offset + channel] = value as u8;
+            }
+        }
+    }
+    Ok(output)
+}
+
+/// Blend one effect result with the pre-effect raster using the static mask.
+fn blend_masked(
+    rgba: &mut [u8],
+    before: &[u8],
+    width: usize,
+    height: usize,
+    mask: Option<&MaskSpec>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), DecodeError> {
+    let Some(mask) = mask else {
+        return Ok(());
+    };
+    for y in 0..height {
+        if y as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let ny = (y as f64 + 0.5) / height as f64;
+        for x in 0..width {
+            let nx = (x as f64 + 0.5) / width as f64;
+            let alpha = mask_alpha(mask, nx, ny);
+            if alpha >= 1.0 {
+                continue;
+            }
+            let weight = (alpha * 255.0).round().clamp(0.0, 255.0) as u32;
+            if weight == 0 {
+                let offset = (y * width + x) * 4;
+                rgba[offset..offset + 4]
+                    .copy_from_slice(&before[offset..offset + 4]);
+                continue;
+            }
+            let offset = (y * width + x) * 4;
+            for channel in 0..4 {
+                let original = before[offset + channel] as u32;
+                let effected = rgba[offset + channel] as u32;
+                rgba[offset + channel] =
+                    ((original * (255 - weight) + effected * weight + 127) / 255)
+                        as u8;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Normalized static mask coverage at one display raster pixel center.
+fn mask_alpha(mask: &MaskSpec, nx: f64, ny: f64) -> f64 {
+    let center_x = rational_to_f64(mask.center_x);
+    let center_y = rational_to_f64(mask.center_y);
+    let half_w = rational_to_f64(mask.width) / 2.0;
+    let half_h = rational_to_f64(mask.height) / 2.0;
+    if half_w <= 0.0 || half_h <= 0.0 {
+        return 0.0;
+    }
+    let dx = (nx - center_x).abs() / half_w;
+    let dy = (ny - center_y).abs() / half_h;
+    let distance = match mask.shape {
+        MASK_ELLIPSE => (dx * dx + dy * dy).sqrt(),
+        _ => dx.max(dy),
+    };
+    let feather = rational_to_f64(mask.feather);
+    let coverage = if feather <= 0.0 {
+        if distance <= 1.0 { 1.0 } else { 0.0 }
+    } else {
+        ((1.0 - distance) / feather).clamp(0.0, 1.0)
+    };
+    if mask.invert {
+        1.0 - coverage
+    } else {
+        coverage
+    }
+}
+
 #[inline]
 fn clamp_round_half_up(value: f64) -> u8 {
     let rounded = (value + 0.5).floor();
@@ -554,119 +1036,40 @@ fn compose_layer(
     accumulator: &mut [f64],
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), DecodeError> {
-    if layer.width == 0 || layer.height == 0 {
-        return Err(compositor_error("Composited source raster must be non-empty"));
-    }
-    let expected = raster_bytes(layer.width, layer.height)?;
-    if layer.raster.len() != expected {
-        return Err(compositor_error(
-            "Composited source raster is not tightly packed RGB24",
-        ));
-    }
-    if !layer.scale.is_positive() {
-        return Err(compositor_error("Clip transform scale must be positive"));
-    }
-    if !layer.source_pixel_aspect.is_positive() {
-        return Err(compositor_error("Source pixel aspect ratio must be positive"));
-    }
-    if layer.opacity.num < 0 || layer.opacity.num > layer.opacity.den || layer.opacity.den <= 0 {
-        return Err(compositor_error("Clip opacity must be in [0, 1]"));
-    }
-    let opacity = rational_to_f64(layer.opacity);
-    if !(0.0..=1.0).contains(&opacity) {
-        return Err(compositor_error("Clip opacity must be in [0, 1]"));
-    }
-    if opacity == 0.0 {
+    let prepared = prepare_layer(layer, cancel)?;
+    if prepared.opacity == 0.0 {
         return Ok(());
     }
-    // Apply the Core display transform; the returned frame is the W' x H'
-    // raster used by the source display extent and sampling.
-    let transformed;
-    let (display_width, display_height, display_payload) =
-        if !layer.mirrored_horizontally && layer.display_rotation_degrees_cw == 0 {
-            (layer.width as usize, layer.height as usize, layer.raster.as_slice())
-        } else {
-            transformed = finalize_frame(
-                FrameData {
-                    presentation: Rational::from_i64(0),
-                    width: layer.width,
-                    height: layer.height,
-                    line_size: layer.width as usize * 3,
-                    payload: layer.raster.clone(),
-                },
-                layer.mirrored_horizontally,
-                layer.display_rotation_degrees_cw,
-                cancel,
-            )?;
-            (
-                transformed.width as usize,
-                transformed.height as usize,
-                transformed.payload.as_slice(),
-            )
-        };
-    let source_par = rational_to_f64(layer.source_pixel_aspect);
-    if !source_par.is_finite() || source_par <= 0.0 {
-        return Err(compositor_error(
-            "Source pixel aspect ratio must be finite and positive",
-        ));
-    }
-    // The source PAR applies exactly once to the pre-rotation horizontal axis,
-    // which becomes the display height after a quarter turn (Contract §6.4).
-    let quarter_turn = matches!(layer.display_rotation_degrees_cw, 90 | 270);
-    let (display_extent_w, display_extent_h) = if quarter_turn {
-        (display_width as f64, display_height as f64 * source_par)
-    } else {
-        (display_width as f64 * source_par, display_height as f64)
-    };
-    let (par_x, par_y) = if quarter_turn {
-        (1.0, source_par)
-    } else {
-        (source_par, 1.0)
-    };
-    let source_center_x = display_extent_w / 2.0;
-    let source_center_y = display_extent_h / 2.0;
-    let position_x = rational_to_f64(layer.position_x);
-    let position_y = rational_to_f64(layer.position_y);
-    let scale = rational_to_f64(layer.scale);
-    let rotation = rational_to_f64(layer.rotation_degrees_cw);
-    if !scale.is_finite() || scale == 0.0 {
-        return Err(compositor_error(
-            "Clip transform scale must be finite and non-zero",
-        ));
-    }
-    if !rotation.is_finite() {
-        return Err(compositor_error("Clip rotation must be finite"));
-    }
-    let (cos, sin) = clip_rotation(rotation);
-    let inverse_scale = 1.0 / scale;
-    let source_stride = display_width * 3;
-    if display_width as i64 == output_width
-        && display_height as i64 == output_height
-        && source_par == 1.0
-        && position_x == 0.0
-        && position_y == 0.0
-        && scale == 1.0
-        && rotation == 0.0
+    if prepared.rgba.is_none()
+        && prepared.width as i64 == output_width
+        && prepared.height as i64 == output_height
+        && prepared.par_x == 1.0
+        && prepared.par_y == 1.0
+        && prepared.position_x == 0.0
+        && prepared.position_y == 0.0
+        && prepared.scale == 1.0
+        && prepared.cos == 1.0
+        && prepared.sin == 0.0
     {
         compose_identity_layer(
-            display_payload,
+            &prepared.payload,
             output_width,
             output_height,
-            opacity,
+            prepared.opacity,
             accumulator,
             cancel,
         )?;
         return Ok(());
     }
-    // Bilinear filtering has half a source pixel of support beyond each
-    // edge. Visit only its transformed bounding rectangle; pixels outside
-    // have zero coverage and cannot change the accumulator.
-    let half_w = (display_extent_w + par_x) * scale / 2.0;
-    let half_h = (display_extent_h + par_y) * scale / 2.0;
-    let radius_x = cos.abs() * half_w + sin.abs() * half_h;
-    let radius_y = sin.abs() * half_w + cos.abs() * half_h;
-    let center_x = canvas_center_x + position_x;
-    let center_y = canvas_center_y + position_y;
+    // Bilinear filtering has half a source pixel of support beyond each edge.
+    // Visit only its transformed bounding rectangle; pixels outside have zero
+    // coverage and cannot change the accumulator.
+    let half_w = (prepared.display_extent_w + prepared.par_x) * prepared.scale / 2.0;
+    let half_h = (prepared.display_extent_h + prepared.par_y) * prepared.scale / 2.0;
+    let radius_x = prepared.cos.abs() * half_w + prepared.sin.abs() * half_h;
+    let radius_y = prepared.sin.abs() * half_w + prepared.cos.abs() * half_h;
+    let center_x = canvas_center_x + prepared.position_x;
+    let center_y = canvas_center_y + prepared.position_y;
     let left = ((center_x - radius_x - 0.5).floor() as i64).clamp(0, output_width);
     let right = ((center_x + radius_x + 0.5).ceil() as i64).clamp(0, output_width);
     let top = ((center_y - radius_y - 0.5).floor() as i64).clamp(0, output_height);
@@ -676,82 +1079,25 @@ fn compose_layer(
             return Err(DecodeError::Cancelled);
         }
         let pixel_y = row as f64 + 0.5;
-        let delta_y = pixel_y - canvas_center_y - position_y;
         for column in left..right {
             let pixel_x = column as f64 + 0.5;
-            let delta_x = pixel_x - canvas_center_x - position_x;
-            // Inverse Clip Transform: s = source_center + (1/scale) R(-θ) d.
-            let rotated_x = delta_x * cos + delta_y * sin;
-            let rotated_y = -delta_x * sin + delta_y * cos;
-            let source_x = source_center_x + rotated_x * inverse_scale;
-            let source_y = source_center_y + rotated_y * inverse_scale;
-            let raster_x = (source_x / par_x) - 0.5;
-            let raster_y = (source_y / par_y) - 0.5;
-            let x0 = raster_x.floor();
-            let y0 = raster_y.floor();
-            let fx = raster_x - x0;
-            let fy = raster_y - y0;
-            let x0i = x0 as i64;
-            let y0i = y0 as i64;
-            let x1i = x0i + 1;
-            let y1i = y0i + 1;
-            // Fixed tap order: (x0,y0), (x1,y0), (x0,y1), (x1,y1).
-            let w00 = (1.0 - fx) * (1.0 - fy);
-            let w10 = fx * (1.0 - fy);
-            let w01 = (1.0 - fx) * fy;
-            let w11 = fx * fy;
-            // Interior samples have full coverage. Keep the same tap and
-            // arithmetic order as the edge path, without checking every
-            // tap's bounds and weight for every pixel.
-            if x0i >= 0 && y0i >= 0
-                && x1i < display_width as i64 && y1i < display_height as i64
-            {
-                let a = y0i as usize * source_stride + x0i as usize * 3;
-                let b = a + 3;
-                let c = a + source_stride;
-                let d = c + 3;
-                let coverage = ((w00 + w10) + w01) + w11;
-                let alpha = coverage * opacity;
-                let index = (row as usize * output_width as usize + column as usize) * 3;
-                for channel in 0..3 {
-                    let color = ((w00 * display_payload[a + channel] as f64
-                        + w10 * display_payload[b + channel] as f64)
-                        + w01 * display_payload[c + channel] as f64)
-                        + w11 * display_payload[d + channel] as f64;
-                    accumulator[index + channel] = accumulator[index + channel]
-                        * (1.0 - alpha) + (color / coverage) * alpha;
-                }
+            let Some((coverage, color)) = sample_prepared(
+                &prepared,
+                canvas_center_x,
+                canvas_center_y,
+                pixel_x,
+                pixel_y,
+            ) else {
+                continue;
+            };
+            let alpha = coverage * prepared.opacity;
+            if alpha <= 0.0 {
                 continue;
             }
-            let mut coverage = 0.0f64;
-            let mut color = [0.0f64; 3];
-            for (x, y, weight) in [
-                (x0i, y0i, w00),
-                (x1i, y0i, w10),
-                (x0i, y1i, w01),
-                (x1i, y1i, w11),
-            ] {
-                if weight == 0.0 {
-                    continue;
-                }
-                if x < 0 || y < 0 || x >= display_width as i64 || y >= display_height as i64 {
-                    continue;
-                }
-                coverage += weight;
-                let offset = y as usize * source_stride + x as usize * 3;
-                color[0] += weight * display_payload[offset] as f64;
-                color[1] += weight * display_payload[offset + 1] as f64;
-                color[2] += weight * display_payload[offset + 2] as f64;
-            }
-            if coverage == 0.0 {
-                continue;
-            }
-            let alpha = coverage * opacity;
             let index = (row as usize * output_width as usize + column as usize) * 3;
             for channel in 0..3 {
-                let sampled = color[channel] / coverage;
                 accumulator[index + channel] =
-                    accumulator[index + channel] * (1.0 - alpha) + sampled * alpha;
+                    accumulator[index + channel] * (1.0 - alpha) + color[channel] * alpha;
             }
         }
     }
@@ -822,6 +1168,7 @@ mod tests {
             group: NO_GROUP,
             mix_weight: one(),
             fade_color: None,
+            effects: Vec::new(),
         }
     }
 
@@ -1049,6 +1396,7 @@ mod tests {
             group: NO_GROUP,
             mix_weight: one(),
             fade_color: None,
+            effects: Vec::new(),
         };
         let output = compose_canvas_layers(2, 1, one(), &[layer], &never_cancel())
             .expect("display rotation compose");

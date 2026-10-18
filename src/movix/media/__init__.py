@@ -31,6 +31,7 @@ from .playback_audio import (
 from .compositing import (
     CanvasCompositorLayer,
     compose_program_canvas_layers,
+    encode_native_effect,
 )
 from .preview_video import (
     DecodedVideoFrame,
@@ -221,4 +222,5 @@ __all__ = [
     "open_preview_video_session",
     "CanvasCompositorLayer",
     "compose_program_canvas_layers",
+    "encode_native_effect",
 ]

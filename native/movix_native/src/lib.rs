@@ -27,7 +27,9 @@ use pyo3::types::{PyBytes, PyList};
 
 use audio::{AudioSpec, BlockingIo, SampleFormat};
 use compositor::{
-    compose_canvas_layers as compose_layers_impl, CompositorLayer, NO_GROUP,
+    compose_canvas_layers as compose_layers_impl, CompositorLayer, EffectSpec,
+    MaskSpec, EFFECT_BLUR, EFFECT_CROP, EFFECT_SHARPEN, MASK_ELLIPSE,
+    MASK_RECTANGLE, NO_GROUP,
 };
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
 use executor::{
@@ -300,9 +302,11 @@ impl NativeExecutionWindowVideo {
         fade_red=None,
         fade_green=None,
         fade_blue=None,
+        effects=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
+        py: Python<'_>,
         clip_id: String,
         asset_id: String,
         stream_id: String,
@@ -333,6 +337,7 @@ impl NativeExecutionWindowVideo {
         fade_red: Option<u8>,
         fade_green: Option<u8>,
         fade_blue: Option<u8>,
+        effects: Option<Vec<Py<NativeEffect>>>,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -415,6 +420,7 @@ impl NativeExecutionWindowVideo {
                 transition_group,
                 mix_weight: Rational::new(mix_weight_num, mix_weight_den),
                 fade_color,
+                effects: effect_specs(py, effects),
             }),
         })
     }
@@ -1744,6 +1750,147 @@ impl NativeAudioMixer {
     }
 }
 
+/// One static rectangle/ellipse mask value of one effect entry.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeEffectMask {
+    spec: MaskSpec,
+}
+
+#[pymethods]
+impl NativeEffectMask {
+    #[new]
+    #[pyo3(signature = (
+        shape,
+        center_x_num,
+        center_x_den,
+        center_y_num,
+        center_y_den,
+        width_num,
+        width_den,
+        height_num,
+        height_den,
+        feather_num,
+        feather_den,
+        invert,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        shape: u8,
+        center_x_num: i64,
+        center_x_den: i64,
+        center_y_num: i64,
+        center_y_den: i64,
+        width_num: i64,
+        width_den: i64,
+        height_num: i64,
+        height_den: i64,
+        feather_num: i64,
+        feather_den: i64,
+        invert: bool,
+    ) -> PyResult<Self> {
+        if !matches!(shape, MASK_RECTANGLE | MASK_ELLIPSE) {
+            return Err(PyValueError::new_err(
+                "mask shape must be rectangle or ellipse",
+            ));
+        }
+        Ok(NativeEffectMask {
+            spec: MaskSpec {
+                shape,
+                center_x: exact_rational(center_x_num, center_x_den, "mask center_x")?,
+                center_y: exact_rational(center_y_num, center_y_den, "mask center_y")?,
+                width: exact_rational(width_num, width_den, "mask width")?,
+                height: exact_rational(height_num, height_den, "mask height")?,
+                feather: exact_rational(feather_num, feather_den, "mask feather")?,
+                invert,
+            },
+        })
+    }
+}
+
+/// One enabled Clip effect entry of the ordered shared-compositor stack.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeEffect {
+    spec: EffectSpec,
+}
+
+#[pymethods]
+impl NativeEffect {
+    #[new]
+    #[pyo3(signature = (
+        kind,
+        crop_left_num=0,
+        crop_left_den=1,
+        crop_top_num=0,
+        crop_top_den=1,
+        crop_right_num=0,
+        crop_right_den=1,
+        crop_bottom_num=0,
+        crop_bottom_den=1,
+        blur_radius_num=0,
+        blur_radius_den=1,
+        sharpen_amount_num=0,
+        sharpen_amount_den=1,
+        mask=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        py: Python<'_>,
+        kind: u8,
+        crop_left_num: i64,
+        crop_left_den: i64,
+        crop_top_num: i64,
+        crop_top_den: i64,
+        crop_right_num: i64,
+        crop_right_den: i64,
+        crop_bottom_num: i64,
+        crop_bottom_den: i64,
+        blur_radius_num: i64,
+        blur_radius_den: i64,
+        sharpen_amount_num: i64,
+        sharpen_amount_den: i64,
+        mask: Option<Py<NativeEffectMask>>,
+    ) -> PyResult<Self> {
+        if !matches!(kind, EFFECT_CROP | EFFECT_BLUR | EFFECT_SHARPEN) {
+            return Err(PyValueError::new_err(
+                "effect kind must be crop, blur or sharpen",
+            ));
+        }
+        let mask_spec = match mask {
+            None => None,
+            Some(value) => Some(value.borrow(py).spec.clone()),
+        };
+        Ok(NativeEffect {
+            spec: EffectSpec {
+                kind,
+                crop_left: exact_rational(crop_left_num, crop_left_den, "crop left")?,
+                crop_top: exact_rational(crop_top_num, crop_top_den, "crop top")?,
+                crop_right: exact_rational(crop_right_num, crop_right_den, "crop right")?,
+                crop_bottom: exact_rational(crop_bottom_num, crop_bottom_den, "crop bottom")?,
+                blur_radius: exact_rational(blur_radius_num, blur_radius_den, "blur radius")?,
+                sharpen_amount: exact_rational(
+                    sharpen_amount_num,
+                    sharpen_amount_den,
+                    "sharpen amount",
+                )?,
+                mask: mask_spec,
+            },
+        })
+    }
+}
+
+fn effect_specs(
+    py: Python<'_>,
+    effects: Option<Vec<Py<NativeEffect>>>,
+) -> Vec<EffectSpec> {
+    match effects {
+        None => Vec::new(),
+        Some(items) => items
+            .iter()
+            .map(|effect| effect.borrow(py).spec.clone())
+            .collect(),
+    }
+}
+
 /// One normalized RGB24 layer for the shared compositor binding.
 ///
 /// The Python `movix.media` entry constructs these from pure values; every
@@ -1774,6 +1921,7 @@ struct NativeCompositorLayer {
     fade_red: Option<u8>,
     fade_green: Option<u8>,
     fade_blue: Option<u8>,
+    effects: Vec<EffectSpec>,
 }
 
 #[pymethods]
@@ -1803,9 +1951,11 @@ impl NativeCompositorLayer {
         fade_red=None,
         fade_green=None,
         fade_blue=None,
+        effects=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
+        py: Python<'_>,
         raster: Vec<u8>,
         width: u32,
         height: u32,
@@ -1829,6 +1979,7 @@ impl NativeCompositorLayer {
         fade_red: Option<u8>,
         fade_green: Option<u8>,
         fade_blue: Option<u8>,
+        effects: Option<Vec<Py<NativeEffect>>>,
     ) -> Self {
         NativeCompositorLayer {
             raster,
@@ -1854,6 +2005,7 @@ impl NativeCompositorLayer {
             fade_red,
             fade_green,
             fade_blue,
+            effects: effect_specs(py, effects),
         }
     }
 }
@@ -1934,6 +2086,7 @@ fn compose_canvas_layers(
                     ))
                 }
             },
+            effects: layer.effects.clone(),
         });
     }
     let cancel = cancel_predicate(py, &cancelled);
@@ -1991,6 +2144,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativePcmBlock>()?;
     module.add_class::<NativeAudioSegmentResult>()?;
     module.add_class::<NativeAudioMixer>()?;
+    module.add_class::<NativeEffectMask>()?;
+    module.add_class::<NativeEffect>()?;
     module.add_class::<NativeCompositorLayer>()?;
     module.add_function(wrap_pyfunction!(compose_canvas_layers, module)?)?;
     module.add(

@@ -26,12 +26,16 @@ try:
         QResizeEvent,
     )
     from PySide6.QtWidgets import (
+        QCheckBox,
+        QComboBox,
         QDoubleSpinBox,
         QFrame,
         QGridLayout,
         QHBoxLayout,
         QLabel,
         QLineEdit,
+        QListWidget,
+        QListWidgetItem,
         QPushButton,
         QSlider,
         QSizePolicy,
@@ -47,7 +51,20 @@ except ModuleNotFoundError as error:
 
 from shiboken6 import isValid
 
-from movix.core import ClipTransform, CoreError, FrameRate, ProgramCanvas, Time
+from movix.core import (
+    BlurEffectParams,
+    ClipEffect,
+    ClipEffectKind,
+    ClipTransform,
+    CoreError,
+    CropEffectParams,
+    EffectMask,
+    EffectMaskShape,
+    FrameRate,
+    ProgramCanvas,
+    SharpenEffectParams,
+    Time,
+)
 from movix.app import (
     AVPreviewState,
     AudioDeviceRunState,
@@ -60,6 +77,7 @@ from movix.ui._compositing_editor import (
     canvas_display_extent,
     composition_corners,
     display_delta_to_fraction,
+    mask_boundary_points,
     rectangle_scale_from_corner,
     source_center_display,
 )
@@ -170,6 +188,7 @@ class _PreviewCanvasLabel(QLabel):
         self._compositing_projection: ClipCompositingEditorProjection | None = None
         self._monitor_zoom: float = 1.0
         self._draft_transform = None
+        self._mask_overlay = None
         self._drag_mode: str | None = None
         self._drag_corner: int | None = None
         self._drag_origin_transform = None
@@ -263,6 +282,7 @@ class _PreviewCanvasLabel(QLabel):
                     text,
                 )
         self._paint_composition_frame(painter, canvas_box)
+        self._paint_mask_overlay(painter, canvas_box)
         painter.end()
 
 
@@ -295,6 +315,26 @@ class _PreviewCanvasLabel(QLabel):
             )
         painter.restore()
 
+    def _paint_mask_overlay(
+        self, painter: QPainter, canvas_box: QRect
+    ) -> None:
+        if canvas_box.isEmpty():
+            return
+        points = self.mask_overlay_points()
+        if not points:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = painter.pen()
+        pen.setColor(QColor(80, 200, 255))
+        pen.setWidthF(1.5)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        polygon = QPolygonF([QPointF(x, y) for x, y in points])
+        painter.drawPolygon(polygon)
+        painter.restore()
+
     def compositing_projection(self) -> ClipCompositingEditorProjection | None:
         return self._compositing_projection
 
@@ -319,6 +359,26 @@ class _PreviewCanvasLabel(QLabel):
 
     def clear_compositing_projection(self) -> None:
         self.set_compositing_projection(None)
+
+    def set_mask_overlay(self, mask: EffectMask | None) -> None:
+        """Show the selected effect's static mask outline (presentation only)."""
+
+        if mask is not None and not isinstance(mask, EffectMask):
+            raise TypeError("mask must be an EffectMask or None")
+        if mask == self._mask_overlay:
+            return
+        self._mask_overlay = mask
+        self.update()
+
+    def mask_overlay_points(self) -> tuple[tuple[float, float], ...]:
+        projection = self._active_composition_projection()
+        mask = self._mask_overlay
+        if projection is None or mask is None:
+            return ()
+        return tuple(
+            self._display_to_widget(x, y)
+            for x, y in mask_boundary_points(projection, mask)
+        )
 
     def set_monitor_zoom(self, zoom: float) -> None:
         if not (0.05 <= float(zoom) <= 20.0):
@@ -809,6 +869,557 @@ class _ClipCompositingPanel(QWidget):
         self.opacity_committed.emit(projection.clip_id, parsed)
 
 
+class _ClipEffectsPanel(QWidget):
+    """Ordered effect-stack and static-mask editor for one selected video Clip.
+
+    The panel only emits intent; it never writes Project state. Every numeric
+    field is parsed to an exact Fraction and reverted on a parse or range
+    failure, so an illegal draft can never reach the command bus. Monitor-only
+    bypass is a session comparison state and is emitted separately from the
+    persistent enable/disable state.
+    """
+
+    effect_add_requested = Signal(object)
+    effect_remove_requested = Signal(object, object)
+    effect_enabled_requested = Signal(object, object, bool)
+    effect_move_requested = Signal(object, object, int)
+    effect_reset_requested = Signal(object, object)
+    effect_params_committed = Signal(object, object, object)
+    effect_mask_committed = Signal(object, object, object)
+    effect_mask_reset_requested = Signal(object, object)
+    effect_mask_remove_requested = Signal(object, object)
+    effect_bypass_toggled = Signal(object, object, bool)
+    mask_overlay_changed = Signal(object)
+
+    _CROP_FIELDS = (
+        ("left", "movix-effect-crop-left"),
+        ("top", "movix-effect-crop-top"),
+        ("right", "movix-effect-crop-right"),
+        ("bottom", "movix-effect-crop-bottom"),
+    )
+    _MASK_FIELDS = (
+        ("center_x", "movix-effect-mask-center-x"),
+        ("center_y", "movix-effect-mask-center-y"),
+        ("width", "movix-effect-mask-width"),
+        ("height", "movix-effect-mask-height"),
+        ("feather", "movix-effect-mask-feather"),
+    )
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-preview-effects")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._projection: ClipCompositingEditorProjection | None = None
+        self._selected_id: str | None = None
+        self._updating = False
+        self._last_effect_count = 0
+        self._effect_widgets: list[QWidget] = []
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+
+        caption = QLabel(self.tr("Effects"), self)
+        layout.addWidget(caption, 0, 0)
+        add_row = QHBoxLayout()
+        self._add_buttons: dict[ClipEffectKind, QPushButton] = {}
+        for kind, label, name in (
+            (ClipEffectKind.CROP, self.tr("Add Crop"), "movix-effect-add-crop"),
+            (ClipEffectKind.BLUR, self.tr("Add Blur"), "movix-effect-add-blur"),
+            (
+                ClipEffectKind.SHARPEN,
+                self.tr("Add Sharpen"),
+                "movix-effect-add-sharpen",
+            ),
+        ):
+            button = QPushButton(label, self)
+            button.setObjectName(name)
+            button.setMinimumWidth(0)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            )
+            button.clicked.connect(
+                lambda _checked=False, value=kind: (
+                    self.effect_add_requested.emit(value)
+                )
+            )
+            add_row.addWidget(button, 1)
+            self._add_buttons[kind] = button
+        layout.addLayout(add_row, 0, 1, 1, 3)
+
+        self._list = QListWidget(self)
+        self._list.setObjectName("movix-effects-list")
+        self._list.setAccessibleName(self.tr("Clip effect stack"))
+        self._list.setMinimumWidth(0)
+        self._list.setMaximumHeight(84)
+        self._list.currentRowChanged.connect(self._on_row_changed)
+        layout.addWidget(self._list, 1, 0, 1, 4)
+
+        controls = QGridLayout()
+        self._move_up = QPushButton(self.tr("Up"), self)
+        self._move_up.setObjectName("movix-effect-move-up")
+        self._move_down = QPushButton(self.tr("Down"), self)
+        self._move_down.setObjectName("movix-effect-move-down")
+        self._reset_button = QPushButton(self.tr("Reset Effect"), self)
+        self._reset_button.setObjectName("movix-effect-reset")
+        self._delete_button = QPushButton(self.tr("Delete Effect"), self)
+        self._delete_button.setObjectName("movix-effect-delete")
+        self._reset_button.setToolTip(self.tr(
+            "Restore this effect parameters; the associated mask is kept."
+        ))
+        self._delete_button.setToolTip(self.tr(
+            "Delete this effect together with its associated mask."
+        ))
+        self._enabled_check = QCheckBox(self.tr("Enabled"), self)
+        self._enabled_check.setObjectName("movix-effect-enabled")
+        self._bypass_check = QCheckBox(self.tr("Bypass (monitor)"), self)
+        self._bypass_check.setObjectName("movix-effect-bypass")
+        self._bypass_check.setToolTip(self.tr(
+            "Temporarily skip this effect in Program Preview. "
+            "It does not change the project, Undo or Export."
+        ))
+        self._move_up.clicked.connect(lambda: self._move(-1))
+        self._move_down.clicked.connect(lambda: self._move(1))
+        self._reset_button.clicked.connect(self._reset_effect)
+        self._delete_button.clicked.connect(self._delete_effect)
+        self._enabled_check.toggled.connect(self._commit_enabled)
+        self._bypass_check.toggled.connect(self._commit_bypass)
+        for column, widget in enumerate(
+            (
+                self._enabled_check,
+                self._move_up,
+                self._move_down,
+                self._reset_button,
+                self._delete_button,
+                self._bypass_check,
+            )
+        ):
+            widget.setMinimumWidth(0)
+            controls.addWidget(widget, 0, column)
+            self._effect_widgets.append(widget)
+        layout.addLayout(controls, 2, 0, 1, 4)
+
+        params = QGridLayout()
+        params.setContentsMargins(0, 0, 0, 0)
+        params.setSpacing(4)
+        params.addWidget(QLabel(self.tr("Crop L/T/R/B"), self), 0, 0)
+        self._crop_editors: dict[str, QLineEdit] = {}
+        for index, (field_name, object_name) in enumerate(self._CROP_FIELDS):
+            editor = QLineEdit(self)
+            editor.setObjectName(object_name)
+            editor.setAccessibleName(self.tr("Crop ") + field_name)
+            editor.setMaximumWidth(56)
+            editor.setMinimumWidth(0)
+            editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+            editor.editingFinished.connect(self._commit_params)
+            params.addWidget(editor, 0, index + 1)
+            self._crop_editors[field_name] = editor
+            self._effect_widgets.append(editor)
+        params.addWidget(QLabel(self.tr("Blur radius"), self), 0, 5)
+        self._blur_editor = QLineEdit(self)
+        self._blur_editor.setObjectName("movix-effect-blur-radius")
+        self._blur_editor.setAccessibleName(self.tr("Blur radius"))
+        self._blur_editor.setMaximumWidth(56)
+        self._blur_editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self._blur_editor.editingFinished.connect(self._commit_params)
+        params.addWidget(self._blur_editor, 0, 6)
+        self._effect_widgets.append(self._blur_editor)
+        params.addWidget(QLabel(self.tr("Sharpen amount"), self), 0, 7)
+        self._sharpen_editor = QLineEdit(self)
+        self._sharpen_editor.setObjectName("movix-effect-sharpen-amount")
+        self._sharpen_editor.setAccessibleName(self.tr("Sharpen amount"))
+        self._sharpen_editor.setMaximumWidth(56)
+        self._sharpen_editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self._sharpen_editor.editingFinished.connect(self._commit_params)
+        params.addWidget(self._sharpen_editor, 0, 8)
+        self._effect_widgets.append(self._sharpen_editor)
+        layout.addLayout(params, 3, 0, 1, 4)
+
+        mask = QGridLayout()
+        mask.setContentsMargins(0, 0, 0, 0)
+        mask.setSpacing(4)
+        mask.addWidget(QLabel(self.tr("Mask"), self), 0, 0)
+        self._mask_shape = QComboBox(self)
+        self._mask_shape.setObjectName("movix-effect-mask-shape")
+        self._mask_shape.setAccessibleName(self.tr("Mask shape"))
+        for shape, label in (
+            (EffectMaskShape.RECTANGLE, self.tr("Rectangle")),
+            (EffectMaskShape.ELLIPSE, self.tr("Ellipse")),
+        ):
+            self._mask_shape.addItem(label, shape)
+        mask.addWidget(self._mask_shape, 0, 1)
+        self._mask_editors: dict[str, QLineEdit] = {}
+        for index, (field_name, object_name) in enumerate(self._MASK_FIELDS):
+            editor = QLineEdit(self)
+            editor.setObjectName(object_name)
+            editor.setAccessibleName(self.tr("Mask ") + field_name)
+            editor.setMaximumWidth(56)
+            editor.setAlignment(Qt.AlignmentFlag.AlignRight)
+            mask.addWidget(editor, 0, index + 2)
+            self._mask_editors[field_name] = editor
+            self._effect_widgets.append(editor)
+        self._mask_invert = QCheckBox(self.tr("Invert"), self)
+        self._mask_invert.setObjectName("movix-effect-mask-invert")
+        mask.addWidget(self._mask_invert, 0, 7)
+        self._mask_set = QPushButton(self.tr("Set Mask"), self)
+        self._mask_set.setObjectName("movix-effect-mask-set")
+        self._mask_reset = QPushButton(self.tr("Reset Mask"), self)
+        self._mask_reset.setObjectName("movix-effect-mask-reset")
+        self._mask_delete = QPushButton(self.tr("Delete Mask"), self)
+        self._mask_delete.setObjectName("movix-effect-mask-delete")
+        self._mask_reset.setToolTip(self.tr(
+            "Restore this mask parameters; keep its shape and the effect."
+        ))
+        self._mask_delete.setToolTip(self.tr(
+            "Remove only this mask; keep the associated effect."
+        ))
+        self._mask_set.clicked.connect(self._commit_mask)
+        self._mask_reset.clicked.connect(self._reset_mask)
+        self._mask_delete.clicked.connect(self._delete_mask)
+        mask.addWidget(self._mask_set, 1, 0, 1, 2)
+        mask.addWidget(self._mask_reset, 1, 2, 1, 2)
+        mask.addWidget(self._mask_delete, 1, 4, 1, 2)
+        for widget in (
+            self._mask_shape,
+            self._mask_invert,
+            self._mask_set,
+            self._mask_reset,
+            self._mask_delete,
+        ):
+            self._effect_widgets.append(widget)
+        layout.addLayout(mask, 4, 0, 1, 4)
+
+        self._bypass_label = QLabel("", self)
+        self._bypass_label.setObjectName("movix-effect-bypass-range")
+        self._bypass_label.setWordWrap(True)
+        layout.addWidget(self._bypass_label, 5, 0, 1, 4)
+        self.setVisible(False)
+
+    def projection(self) -> ClipCompositingEditorProjection | None:
+        return self._projection
+
+    def selected_effect(self) -> ClipEffect | None:
+        projection = self._projection
+        if projection is None or self._selected_id is None:
+            return None
+        return projection.effect(self._selected_id)
+
+    def set_projection(
+        self, projection: ClipCompositingEditorProjection | None
+    ) -> None:
+        if projection is not None and not isinstance(
+            projection, ClipCompositingEditorProjection
+        ):
+            raise TypeError(
+                "projection must be a ClipCompositingEditorProjection or None"
+            )
+        previous_selection = self._selected_id
+        self._projection = projection
+        if projection is None:
+            self._selected_id = None
+            self._last_effect_count = 0
+            self._list.clear()
+            for editor in (
+                *self._crop_editors.values(),
+                self._blur_editor,
+                self._sharpen_editor,
+                *self._mask_editors.values(),
+            ):
+                editor.clear()
+            self._bypass_label.clear()
+            self.setVisible(False)
+            return
+        self.setVisible(True)
+        self._updating = True
+        self._list.clear()
+        for index, effect in enumerate(projection.effects):
+            mask = self.tr("mask") if effect.mask is not None else ""
+            state = self.tr("on") if effect.enabled else self.tr("off")
+            item = QListWidgetItem(
+                f"{index + 1}. {effect.kind.value} ({state}) {mask}".strip()
+            )
+            item.setData(Qt.ItemDataRole.UserRole, effect.id)
+            self._list.addItem(item)
+        selection = previous_selection
+        if (
+            len(projection.effects) > self._last_effect_count
+            and projection.effects
+        ):
+            # Add Effect selects the new entry (FXK-REQ-039).
+            selection = projection.effects[-1].id
+        if selection is not None and projection.effect(selection) is None:
+            selection = None
+        self._selected_id = selection
+        if selection is not None:
+            for row in range(self._list.count()):
+                if (
+                    self._list.item(row).data(Qt.ItemDataRole.UserRole)
+                    == selection
+                ):
+                    self._list.setCurrentRow(row)
+                    break
+        elif projection.effects:
+            self._list.setCurrentRow(0)
+            self._selected_id = projection.effects[0].id
+        self._last_effect_count = len(projection.effects)
+        self._updating = False
+        self._sync_fields()
+
+    def _on_row_changed(self, row: int) -> None:
+        if self._updating:
+            return
+        item = self._list.item(row) if row >= 0 else None
+        self._selected_id = (
+            None if item is None else item.data(Qt.ItemDataRole.UserRole)
+        )
+        self._sync_fields()
+
+    def _current_index(self) -> int | None:
+        projection = self._projection
+        if projection is None or self._selected_id is None:
+            return None
+        for index, effect in enumerate(projection.effects):
+            if effect.id == self._selected_id:
+                return index
+        return None
+
+    def _sync_fields(self) -> None:
+        projection = self._projection
+        effect = self.selected_effect()
+        index = self._current_index()
+        self._updating = True
+        try:
+            for widget in self._effect_widgets:
+                widget.setEnabled(effect is not None)
+            if projection is None or effect is None:
+                self._bypass_label.clear()
+                self._mask_set.setVisible(False)
+                self._mask_reset.setVisible(False)
+                self._mask_delete.setVisible(False)
+                for editor in (
+                    *self._crop_editors.values(),
+                    self._blur_editor,
+                    self._sharpen_editor,
+                    *self._mask_editors.values(),
+                ):
+                    editor.clear()
+                self.mask_overlay_changed.emit(None)
+                return
+            self.mask_overlay_changed.emit(
+                effect.mask if effect.supports_mask else None
+            )
+            for widget in (
+                self._mask_set,
+                self._mask_reset,
+                self._mask_delete,
+            ):
+                widget.setVisible(True)
+            for editor in (
+                *self._crop_editors.values(),
+                self._blur_editor,
+                self._sharpen_editor,
+            ):
+                editor.setVisible(False)
+            self._enabled_check.setChecked(effect.enabled)
+            self._bypass_check.setChecked(
+                projection.bypassed_effect_id == effect.id
+            )
+            if isinstance(effect.params, CropEffectParams):
+                for field_name, _object_name in self._CROP_FIELDS:
+                    editor = self._crop_editors[field_name]
+                    editor.setVisible(True)
+                    editor.setText(
+                        _fraction_text(getattr(effect.params, field_name))
+                    )
+            elif isinstance(effect.params, BlurEffectParams):
+                self._blur_editor.setVisible(True)
+                self._blur_editor.setText(
+                    _fraction_text(effect.params.radius)
+                )
+            elif isinstance(effect.params, SharpenEffectParams):
+                self._sharpen_editor.setVisible(True)
+                self._sharpen_editor.setText(
+                    _fraction_text(effect.params.amount)
+                )
+            self._move_up.setEnabled(index is not None and index > 0)
+            self._move_down.setEnabled(
+                index is not None and index < len(projection.effects) - 1
+            )
+            supports_mask = effect.supports_mask
+            for widget in (
+                self._mask_shape,
+                self._mask_invert,
+                *self._mask_editors.values(),
+            ):
+                widget.setEnabled(supports_mask)
+            self._mask_set.setEnabled(supports_mask)
+            self._mask_reset.setEnabled(
+                supports_mask and effect.mask is not None
+            )
+            self._mask_delete.setEnabled(
+                supports_mask and effect.mask is not None
+            )
+            mask = effect.mask or EffectMask()
+            shape_index = self._mask_shape.findData(mask.shape)
+            if shape_index < 0:
+                shape_index = self._mask_shape.findData(mask.shape.value)
+            if shape_index >= 0:
+                self._mask_shape.setCurrentIndex(shape_index)
+            for field_name, _object_name in self._MASK_FIELDS:
+                self._mask_editors[field_name].setText(
+                    _fraction_text(getattr(mask, field_name))
+                )
+            self._mask_invert.setChecked(mask.invert)
+            if projection.bypassed_effect_id == effect.id:
+                self._bypass_label.setText(self.tr(
+                    "Bypassed for Program comparison: {kind} ({clip}). "
+                    "Monitor only; Export uses the saved stack."
+                ).format(kind=effect.kind.value, clip=projection.clip_id))
+            else:
+                self._bypass_label.setText(self.tr(
+                    "Selected effect only. Bypass affects Program Preview "
+                    "without changing the project."
+                ))
+        finally:
+            self._updating = False
+
+    def _move(self, delta: int) -> None:
+        projection = self._projection
+        index = self._current_index()
+        effect = self.selected_effect()
+        if projection is None or index is None or effect is None:
+            return
+        target = index + delta
+        if target < 0 or target >= len(projection.effects):
+            return
+        self.effect_move_requested.emit(projection.clip_id, effect.id, target)
+
+    def _reset_effect(self) -> None:
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is not None and effect is not None:
+            self.effect_reset_requested.emit(projection.clip_id, effect.id)
+
+    def _delete_effect(self) -> None:
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is not None and effect is not None:
+            self.effect_remove_requested.emit(projection.clip_id, effect.id)
+
+    def _commit_enabled(self, enabled: bool) -> None:
+        if self._updating:
+            return
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is None or effect is None or effect.enabled == enabled:
+            return
+        self.effect_enabled_requested.emit(
+            projection.clip_id, effect.id, bool(enabled)
+        )
+
+    def _commit_bypass(self, bypassed: bool) -> None:
+        if self._updating:
+            return
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is None or effect is None:
+            return
+        self.effect_bypass_toggled.emit(
+            projection.clip_id, effect.id, bool(bypassed)
+        )
+
+    def _commit_params(self) -> None:
+        if self._updating:
+            return
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is None or effect is None:
+            return
+        try:
+            if isinstance(effect.params, CropEffectParams):
+                values = {}
+                for field_name, _object_name in self._CROP_FIELDS:
+                    parsed = _parse_fraction(
+                        self._crop_editors[field_name].text()
+                    )
+                    if parsed is None:
+                        self._sync_fields()
+                        return
+                    values[field_name] = parsed
+                params = CropEffectParams(**values)
+            elif isinstance(effect.params, BlurEffectParams):
+                parsed = _parse_fraction(self._blur_editor.text())
+                if parsed is None:
+                    self._sync_fields()
+                    return
+                params = BlurEffectParams(parsed)
+            elif isinstance(effect.params, SharpenEffectParams):
+                parsed = _parse_fraction(self._sharpen_editor.text())
+                if parsed is None:
+                    self._sync_fields()
+                    return
+                params = SharpenEffectParams(parsed)
+            else:
+                return
+        except (TypeError, ValueError, CoreError):
+            self._sync_fields()
+            return
+        if params == effect.params:
+            return
+        self.effect_params_committed.emit(
+            projection.clip_id, effect.id, params
+        )
+
+    def _commit_mask(self) -> None:
+        if self._updating:
+            return
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is None or effect is None or not effect.supports_mask:
+            return
+        values = {}
+        for field_name, _object_name in self._MASK_FIELDS:
+            parsed = _parse_fraction(self._mask_editors[field_name].text())
+            if parsed is None:
+                self._sync_fields()
+                return
+            values[field_name] = parsed
+        raw_shape = self._mask_shape.currentData()
+        try:
+            shape = (
+                raw_shape
+                if isinstance(raw_shape, EffectMaskShape)
+                else EffectMaskShape(raw_shape)
+            )
+            mask = EffectMask(
+                shape=shape,
+                center_x=values["center_x"],
+                center_y=values["center_y"],
+                width=values["width"],
+                height=values["height"],
+                feather=values["feather"],
+                invert=self._mask_invert.isChecked(),
+            )
+        except (TypeError, ValueError, CoreError):
+            self._sync_fields()
+            return
+        if mask == effect.mask:
+            return
+        self.effect_mask_committed.emit(projection.clip_id, effect.id, mask)
+
+    def _reset_mask(self) -> None:
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is not None and effect is not None and effect.mask is not None:
+            self.effect_mask_reset_requested.emit(projection.clip_id, effect.id)
+
+    def _delete_mask(self) -> None:
+        projection = self._projection
+        effect = self.selected_effect()
+        if projection is not None and effect is not None and effect.mask is not None:
+            self.effect_mask_remove_requested.emit(projection.clip_id, effect.id)
+
+
 class ReferencePreviewPanel(QWidget):
     """Display platform-independent preview state and emit transport requests."""
 
@@ -826,6 +1437,16 @@ class ReferencePreviewPanel(QWidget):
     clear_record_range_requested = Signal()
     clip_transform_committed = Signal(object, object)
     clip_opacity_committed = Signal(object, object)
+    effect_add_requested = Signal(object)
+    effect_remove_requested = Signal(object, object)
+    effect_enabled_requested = Signal(object, object, bool)
+    effect_move_requested = Signal(object, object, int)
+    effect_reset_requested = Signal(object, object)
+    effect_params_committed = Signal(object, object, object)
+    effect_mask_committed = Signal(object, object, object)
+    effect_mask_reset_requested = Signal(object, object)
+    effect_mask_remove_requested = Signal(object, object)
+    effect_bypass_toggled = Signal(object, object, bool)
     monitor_zoom_changed = Signal(float)
     composition_drag_state_changed = Signal(bool)
 
@@ -1079,6 +1700,41 @@ class ReferencePreviewPanel(QWidget):
         layout.addWidget(self._record_controls, 0)
         self._compositing_panel = _ClipCompositingPanel(self)
         layout.addWidget(self._compositing_panel, 0)
+        self._effects_panel = _ClipEffectsPanel(self)
+        layout.addWidget(self._effects_panel, 0)
+        self._effects_panel.effect_add_requested.connect(
+            self.effect_add_requested.emit
+        )
+        self._effects_panel.effect_remove_requested.connect(
+            self.effect_remove_requested.emit
+        )
+        self._effects_panel.effect_enabled_requested.connect(
+            self.effect_enabled_requested.emit
+        )
+        self._effects_panel.effect_move_requested.connect(
+            self.effect_move_requested.emit
+        )
+        self._effects_panel.effect_reset_requested.connect(
+            self.effect_reset_requested.emit
+        )
+        self._effects_panel.effect_params_committed.connect(
+            self.effect_params_committed.emit
+        )
+        self._effects_panel.effect_mask_committed.connect(
+            self.effect_mask_committed.emit
+        )
+        self._effects_panel.effect_mask_reset_requested.connect(
+            self.effect_mask_reset_requested.emit
+        )
+        self._effects_panel.effect_mask_remove_requested.connect(
+            self.effect_mask_remove_requested.emit
+        )
+        self._effects_panel.effect_bypass_toggled.connect(
+            self.effect_bypass_toggled.emit
+        )
+        self._effects_panel.mask_overlay_changed.connect(
+            self._preview_label.set_mask_overlay
+        )
 
         self._preview_label.composition_committed.connect(
             self.clip_transform_committed.emit
@@ -1144,6 +1800,7 @@ class ReferencePreviewPanel(QWidget):
             return
         self._preview_label.set_compositing_projection(projection)
         self._compositing_panel.set_projection(projection)
+        self._effects_panel.set_projection(projection)
 
     def clip_compositing_projection(
         self,
@@ -1164,6 +1821,12 @@ class ReferencePreviewPanel(QWidget):
 
     def compositing_panel(self) -> _ClipCompositingPanel:
         return self._compositing_panel
+
+    def effects_panel(self) -> _ClipEffectsPanel:
+        return self._effects_panel
+
+    def mask_overlay_points(self) -> tuple[tuple[float, float], ...]:
+        return self._preview_label.mask_overlay_points()
 
     def set_monitor_zoom(self, zoom: float) -> None:
         self._compositing_panel._zoom_spin.setValue(float(zoom))

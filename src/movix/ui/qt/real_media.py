@@ -39,7 +39,7 @@ from movix.app import (
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
 )
-from movix.media import DecodedVideoFrame, MediaError
+from movix.media import DecodedVideoFrame, MediaError, encode_native_effect
 from movix.media._native import load_native_module
 from movix.ui import PreviewFrame, PreviewLayerRequest, PreviewRequest
 
@@ -776,6 +776,14 @@ def _check_layer_sample_consistency(
             "fade_color mismatch: "
             f"layer={layer.fade_color!r}, sample={video.fade_color!r}"
         )
+    expected_effects = tuple(
+        effect for effect in video.effects if effect in layer.effects
+    )
+    if layer.effects != expected_effects:
+        return (
+            "effects mismatch: "
+            f"layer={layer.effects!r}, sample={video.effects!r}"
+        )
     return None
 
 
@@ -850,6 +858,9 @@ def encode_native_video_layer(
         fade_red=None if layer.fade_color is None else layer.fade_color.red,
         fade_green=None if layer.fade_color is None else layer.fade_color.green,
         fade_blue=None if layer.fade_color is None else layer.fade_color.blue,
+        effects=[
+            encode_native_effect(module, effect) for effect in layer.effects
+        ],
     )
 
 

@@ -990,6 +990,8 @@ M1–M3、H1–H3及后继private批次按各自时间点审核接受；它们�
 - `SetClipTransformEdit`：设置含视频 Element 的 Clip 的整组 Core `ClipTransform`（position/scale/rotation）。payload 使用 Core 单位（正方形显示像素 / 等比 / 顺时针角度），不得从视图像素、窗口 zoom、DPI 或编辑框坐标推断；目标必须显式 `(tab, sequence, clip_id)`，不能以“当前 selection”代替。
 - `SetClipOpacityEdit`：设置同一 Clip 的 `opacity`（含 blend mode family）。
 
+- `AddClipEffectEdit` / `SetClipEffectParamsEdit` / `SetClipEffectEnabledEdit` / `MoveClipEffectEdit` / `SetClipEffectMaskEdit` / `RemoveClipEffectMaskEdit` / `RemoveClipEffectEdit`：按稳定 `effect_id` 修改同一 Clip 的 Clip-owned 有序 effect stack 与静态 mask。参数、mask 与 enabled 值在 operation 构造时已由 Core 校验；目标必须显式 `clip_id`，无视频 Element、locked Track、未知 effect、crop 带 mask 或非法值结构化拒绝且零副作用。Reset 由 app 提交对应默认值，no-op 返回 unchanged；Delete Effect 与关联 mask 是同一 atom operation，Undo 逐值恢复两者。详见 [Effects / Compositing Contract §3.6/§5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
+
 两个 Clip compositing edit 复用同一 history engine 与 `ProjectChangeSet` 家族，不新建第二 history owner；目标无视频 Element、目标轨 `locked`/`sync_locked`、非法值或 stale 结构化拒绝且零副作用；提交值与当前值逐值相同时为 **unchanged**，不产生 entry、不推进 revision、不改变 dirty。详见 [Effects / Compositing Contract §5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
 
 不新增 `SetPrimaryElement`、element 重排或 element 增删 operation：首版的 primary 变化只来源于 §15.7 的隐式重选与 §15.8 的 Detach，element 顺序只由 Detach/Split 派生，没有任何产品入口显式重排或插入 Element。

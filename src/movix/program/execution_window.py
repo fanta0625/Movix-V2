@@ -21,6 +21,7 @@ from fractions import Fraction
 
 from movix.core import (
     ClipBlendMode,
+    ClipEffect,
     ClipTransform,
     ConformPolicy,
     ContainerStreamBinding,
@@ -148,6 +149,7 @@ class ProgramExecutionWindowVideo:
     media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
     media_revision: int | None
+    effects: tuple[ClipEffect, ...] = ()
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -168,6 +170,13 @@ class ProgramExecutionWindowVideo:
         if timeline_range.duration != source_range.duration:
             raise ValueError(
                 "video timeline_range and source_range durations must match"
+            )
+        if not isinstance(self.effects, tuple) or any(
+            not isinstance(effect, ClipEffect) or not effect.enabled
+            for effect in self.effects
+        ):
+            raise TypeError(
+                "effects must be a tuple of enabled ClipEffect values"
             )
         if not isinstance(self.conform, ConformPolicy) or self.conform not in (
             ConformPolicy.NONE,
@@ -562,6 +571,7 @@ def _video_contribution(
     transform: ClipTransform,
     opacity: Fraction,
     blend_mode: ClipBlendMode,
+    effects: tuple[ClipEffect, ...],
     transition_group: int | None,
     mix_weight: Fraction,
     fade_color: TransitionColor | None,
@@ -590,6 +600,7 @@ def _video_contribution(
         transform=transform,
         opacity=opacity,
         blend_mode=blend_mode,
+        effects=effects,
         media_target=dependency.semantic_media_target,
         binding=dependency.binding,
         media_revision=revisions.get(source.asset_id),
@@ -706,6 +717,7 @@ def compile_program_execution_window(
                     transform=span.transform,
                     opacity=span.opacity,
                     blend_mode=span.blend_mode,
+                    effects=span.effects,
                     transition_group=transition_group,
                     mix_weight=span.mix_weight,
                     fade_color=span.fade_color,

@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.8",
+  "schema": "movix.project.v0.9",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -155,7 +155,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           },
           {
             "type": "clip",
@@ -226,7 +227,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           },
           {
             "type": "clip",
@@ -297,7 +299,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           }
         ]
       },
@@ -384,7 +387,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           }
         ]
       }

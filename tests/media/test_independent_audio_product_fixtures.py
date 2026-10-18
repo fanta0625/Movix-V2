@@ -81,16 +81,16 @@ PROJECT_NAMES = (
 )
 EXISTING_PROJECT_HASHES = {
     "preview_project.movix.json": (
-        "d7766542f299b1787156e2dbaad180d7fc0fdd689ee3de09bf1904c76b3bb62b"
+        "6fceea68d5ae74ad2bfc61e7c28c49ce41d1a8ed196411d344b9b3ed6f1012c4"
     ),
     "linked_av_project.movix.json": (
-        "7c4b01d5d57e6618c63a7ddfb444bda3d342b4554a97f825bdd1c79f0b88d37d"
+        "83a84f862f9a79d70c7fe993d3a2baafa8262c7fd795d71112dc07d53e86c43a"
     ),
     "linked_av_unbound_project.movix.json": (
-        "afa3167e89d9b94ad30bcfef3f33d00601673dbef425c3affc468edb49dd033f"
+        "755097f6ff1da1c6a6b10dc733537b4f1964351d62e21aa96ea91905600e3349"
     ),
     "av_sync_preview_project.movix.json": (
-        "4ea46ff130d031748da26a97e0f16c01ee7d423f1cc29bf332238e5e9ea4802e"
+        "03897210388ca6079911d2c7364b6751e2be716e5a7ee4f6d80cd7af5c69dd87"
     ),
 }
 
@@ -130,7 +130,7 @@ def test_project_fixture_generation_is_stable_and_round_trips(
 def test_project_fixtures_are_v06_relative_and_baseline_free() -> None:
     for name in PROJECT_NAMES:
         document = json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
-        assert document["schema"] == "movix.project.v0.8"
+        assert document["schema"] == "movix.project.v0.9"
         Project.load_json(FIXTURE_ROOT / name).validate()
         if name in PROJECTS_WITH_ADDITIVE_CONTENT:
             # The additive user Asset is an absolute local path and may carry

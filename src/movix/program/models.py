@@ -10,6 +10,7 @@ from movix.core._project_snapshot import (
 )
 from movix.core import (
     ClipBlendMode,
+    ClipEffect,
     ClipTransform,
     ConformPolicy,
     ContainerStreamBinding,
@@ -87,6 +88,7 @@ class ProgramCapabilityKind(str, Enum):
     VIDEO_CLIP_TRANSFORM = "video_clip_transform"
     VIDEO_LAYER_COMPOSITE = "video_layer_composite"
     VIDEO_TRANSITION = "video_transition"
+    VIDEO_EFFECT_STACK = "video_effect_stack"
     BLACK_CANVAS_BACKGROUND = "black_canvas_background"
     VIDEO_HARD_CUT = "video_hard_cut"
     AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
@@ -361,6 +363,30 @@ def _require_transition_fields(
         )
 
 
+def _require_effects(value: object, *, field_name: str) -> None:
+    """Validate one layer's enabled effect stack projection.
+
+    Program carries only the *enabled* entries: a persistently disabled effect
+    is preserved by Core but contributes nothing to the Program picture. Every
+    carried entry must be a Core ClipEffect and no identity may repeat, so the
+    ordered stack is unambiguous and cannot be substituted by list position.
+    """
+
+    if not isinstance(value, tuple):
+        raise TypeError(f"{field_name} must be a tuple")
+    seen: set[str] = set()
+    for effect in value:
+        if not isinstance(effect, ClipEffect):
+            raise TypeError(f"{field_name} must contain ClipEffect values")
+        if not effect.enabled:
+            raise ValueError(
+                f"{field_name} must not carry a disabled effect entry"
+            )
+        if effect.id in seen:
+            raise ValueError(f"{field_name} effect identities must be unique")
+        seen.add(effect.id)
+
+
 def _require_blend_mode(value: object, *, field_name: str) -> ClipBlendMode:
     if not isinstance(value, ClipBlendMode) or value is not ClipBlendMode.NORMAL:
         raise TypeError(f"{field_name} must be the normal ClipBlendMode")
@@ -394,6 +420,7 @@ class ProgramVideoLayer:
     transform: ClipTransform
     opacity: Fraction
     blend_mode: ClipBlendMode
+    effects: tuple[ClipEffect, ...] = ()
     transition_id: EntityId | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -407,6 +434,7 @@ class ProgramVideoLayer:
             field_name="source",
             kind=StreamKind.VIDEO,
         )
+        _require_effects(self.effects, field_name="effects")
         timeline_range = _require_time_range(
             self.timeline_range,
             field_name="timeline_range",
@@ -420,6 +448,7 @@ class ProgramVideoLayer:
                 "video timeline_range and source_range durations must match"
             )
         _require_conform(self.conform, field_name="conform")
+        _require_effects(self.effects, field_name="effects")
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("transform must be a ClipTransform")
         _require_opacity(self.opacity, field_name="opacity")
@@ -541,6 +570,7 @@ class ProgramInstantVideo:
     transform: ClipTransform
     opacity: Fraction
     blend_mode: ClipBlendMode
+    effects: tuple[ClipEffect, ...] = ()
     transition_id: EntityId | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -1023,6 +1053,7 @@ class ProgramCapabilityRequirement:
             ProgramCapabilityKind.CANONICAL_SILENCE,
             ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
             ProgramCapabilityKind.VIDEO_TRANSITION,
+            ProgramCapabilityKind.VIDEO_EFFECT_STACK,
         ):
             self._require_absent(
                 "source",
@@ -1163,11 +1194,12 @@ _CAPABILITY_SORT_RANK = {
     ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM: 4,
     ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE: 5,
     ProgramCapabilityKind.VIDEO_TRANSITION: 6,
-    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 7,
-    ProgramCapabilityKind.VIDEO_HARD_CUT: 8,
-    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 9,
-    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 10,
-    ProgramCapabilityKind.CANONICAL_SILENCE: 11,
+    ProgramCapabilityKind.VIDEO_EFFECT_STACK: 7,
+    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 8,
+    ProgramCapabilityKind.VIDEO_HARD_CUT: 9,
+    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 10,
+    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 11,
+    ProgramCapabilityKind.CANONICAL_SILENCE: 12,
 }
 
 

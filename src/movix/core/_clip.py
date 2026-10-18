@@ -12,7 +12,7 @@ exists.
 
 Production consumers:
 
-* the v0.8 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
+* the v0.9 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
   ``movix.program`` evaluation, the semantic snapshot and the Qt projection;
 * ``Clip`` is ``Track.items`` membership; the v0.4 linked-A/V types no
   longer exist.
@@ -21,7 +21,7 @@ Scope of this foundation: value objects, single ownership, ``primary``,
 precise local (``clip_range``) and source mapping, the settled element level
 alignment rules, and the P1 capacity rule (at most one video element per Clip).
 The production consumers listed above build on exactly these invariants, so a
-Clip built by the v0.8 reader, by an editing primitive or by a placement plan
+Clip built by the v0.9 reader, by an editing primitive or by a placement plan
 is validated once, here.
 """
 
@@ -34,6 +34,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TypeAlias
 
 from ._audio_mix import AudioElementMix
+from ._effects import ClipEffect
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import (
     metadata_snapshot,
@@ -57,6 +58,7 @@ __all__ = (
     "AudioElement",
     "Clip",
     "ClipCompositing",
+    "ClipEffect",
     "ClipElement",
     "ClipTransform",
     "MediaElement",
@@ -459,6 +461,7 @@ class Clip:
     primary_element_id: EntityId
     _metadata: dict[str, JSONValue] = field(repr=False)
     compositing: ClipCompositing | None = None
+    effects: tuple[ClipEffect, ...] = ()
 
     def __init__(
         self,
@@ -470,6 +473,7 @@ class Clip:
         primary_element_id: EntityId,
         metadata: Metadata | None = None,
         compositing: ClipCompositing | None = None,
+        effects: Sequence[ClipEffect] = (),
     ) -> None:
         clip_id = validate_entity_id(id)
         resolved_name = _require_text(
@@ -589,6 +593,51 @@ class Clip:
                 },
             )
 
+        try:
+            effect_values = tuple(effects)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip effects must be a sequence",
+                entity_id=clip_id,
+            ) from error
+        effect_ids: set[EntityId] = set()
+        for index, effect in enumerate(effect_values):
+            if not isinstance(effect, ClipEffect):
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Clip effects must be ClipEffect values",
+                    entity_id=clip_id,
+                    path=f"clips.{clip_id}.effects[{index}]",
+                    details={
+                        "reason": "invalid_clip_effect",
+                        "value_type": type(effect).__name__,
+                    },
+                )
+            if effect.id in effect_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Effect IDs must be unique within a Clip",
+                    entity_id=effect.id,
+                    path=f"clips.{clip_id}.effects.{effect.id}",
+                )
+            if effect.id == clip_id or effect.id in element_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Effect ID must not collide with its Clip or Element ID",
+                    entity_id=effect.id,
+                    path=f"clips.{clip_id}.effects.{effect.id}",
+                )
+            effect_ids.add(effect.id)
+        if first_video_element_id is None and effect_values:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip without a video element must not carry effects",
+                entity_id=clip_id,
+                path=f"clips.{clip_id}.effects",
+                details={"reason": "invalid_clip_effect"},
+            )
+
         object.__setattr__(self, "id", clip_id)
         object.__setattr__(self, "name", resolved_name)
         object.__setattr__(self, "timeline_range", timeline)
@@ -596,6 +645,7 @@ class Clip:
         object.__setattr__(self, "primary_element_id", primary_id)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
         object.__setattr__(self, "compositing", compositing)
+        object.__setattr__(self, "effects", effect_values)
 
     @property
     def metadata(self) -> Metadata:
@@ -683,6 +733,23 @@ class Clip:
     def has_element(self, element_id: EntityId) -> bool:
         requested_id = validate_entity_id(element_id)
         return any(element.id == requested_id for element in self.elements)
+
+    def effect(self, effect_id: EntityId) -> ClipEffect:
+        requested_id = validate_entity_id(effect_id)
+        for effect in self.effects:
+            if effect.id == requested_id:
+                return effect
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Clip effect was not found",
+            entity_id=requested_id,
+            path=f"clips.{self.id}.effects.{requested_id}",
+            details={"entity_type": "clip_effect"},
+        )
+
+    def has_effect(self, effect_id: EntityId) -> bool:
+        requested_id = validate_entity_id(effect_id)
+        return any(effect.id == requested_id for effect in self.effects)
 
     def absolute_range_of(self, element: ClipElement) -> TimeRange:
         if not self.has_element(element.id):

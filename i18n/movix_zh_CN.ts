@@ -2325,4 +2325,44 @@ Declared duration limit: %3 frames</source>
     <message><source>Enter an opaque fade color as #RRGGBB.</source><translation>请输入不透明淡入淡出颜色，格式为 #RRGGBB。</translation></message>
     <message><source>Select two adjacent clips on the same track.</source><translation>请选择同轨道上两个相邻片段。</translation></message>
   </context>
+  <context>
+    <name>_ClipEffectsPanel</name>
+    <message><source>Effects</source><translation>效果</translation></message>
+    <message><source>Add Crop</source><translation>添加裁剪</translation></message>
+    <message><source>Add Blur</source><translation>添加模糊</translation></message>
+    <message><source>Add Sharpen</source><translation>添加锐化</translation></message>
+    <message><source>Clip effect stack</source><translation>剪辑效果栈</translation></message>
+    <message><source>Up</source><translation>上移</translation></message>
+    <message><source>Down</source><translation>下移</translation></message>
+    <message><source>Reset Effect</source><translation>重置效果</translation></message>
+    <message><source>Delete Effect</source><translation>删除效果</translation></message>
+    <message><source>Enabled</source><translation>启用</translation></message>
+    <message><source>Bypass (monitor)</source><translation>旁路（监看）</translation></message>
+    <message><source>Temporarily skip this effect in Program Preview. It does not change the project, Undo or Export.</source><translation>临时在节目预览中跳过此效果。不修改工程、撤销或导出。</translation></message>
+    <message><source>Crop L/T/R/B</source><translation>裁剪 左/上/右/下</translation></message>
+    <message><source>Crop </source><translation>裁剪 </translation></message>
+    <message><source>Blur radius</source><translation>模糊半径</translation></message>
+    <message><source>Sharpen amount</source><translation>锐化强度</translation></message>
+    <message><source>Mask</source><translation>遮罩</translation></message>
+    <message><source>Mask shape</source><translation>遮罩形状</translation></message>
+    <message><source>Rectangle</source><translation>矩形</translation></message>
+    <message><source>Ellipse</source><translation>椭圆</translation></message>
+    <message><source>Mask </source><translation>遮罩 </translation></message>
+    <message><source>Invert</source><translation>反转</translation></message>
+    <message><source>Set Mask</source><translation>设置遮罩</translation></message>
+    <message><source>Reset Mask</source><translation>重置遮罩</translation></message>
+    <message><source>Delete Mask</source><translation>删除遮罩</translation></message>
+    <message><source>mask</source><translation>遮罩</translation></message>
+    <message><source>on</source><translation>启用</translation></message>
+    <message><source>off</source><translation>停用</translation></message>
+    <message><source>Bypassed for Program comparison: {kind} ({clip}). Monitor only; Export uses the saved stack.</source><translation>节目比较已旁路：{kind}（{clip}）。仅监看；导出使用已保存的效果栈。</translation></message>
+    <message><source>Selected effect only. Bypass affects Program Preview without changing the project.</source><translation>仅作用于选中的效果。旁路只影响节目预览，不修改工程。</translation></message>
+  </context>
+  <context>
+    <name>_ClipEffectsPanelTooltips</name>
+    <message><source>Restore this effect parameters; the associated mask is kept.</source><translation>恢复此效果的参数；关联遮罩保留。</translation></message>
+    <message><source>Delete this effect together with its associated mask.</source><translation>删除此效果及其关联遮罩。</translation></message>
+    <message><source>Restore this mask parameters; keep its shape and the effect.</source><translation>恢复此遮罩参数；保留其形状和关联效果。</translation></message>
+    <message><source>Remove only this mask; keep the associated effect.</source><translation>仅移除此遮罩；保留关联效果。</translation></message>
+  </context>
 </TS>

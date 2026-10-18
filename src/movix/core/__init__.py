@@ -31,6 +31,16 @@ from ._detach import (
     OriginalIdOwner,
     detach_clip_elements,
 )
+from ._effects import (
+    CLIP_EFFECT_BLUR_RADIUS_MAX,
+    BlurEffectParams,
+    ClipEffect,
+    CropEffectParams,
+    EffectMask,
+    EffectParams,
+    SharpenEffectParams,
+    default_effect_params,
+)
 from ._expected_media_baseline import (
     ExpectedMediaBaseline,
     PhysicalStreamSignature,
@@ -48,7 +58,7 @@ from ._media_target import (
 from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
-from ._project_codec import PROJECT_JSON_V08_SCHEMA as PROJECT_JSON_SCHEMA
+from ._project_codec import PROJECT_JSON_V09_SCHEMA as PROJECT_JSON_SCHEMA
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
     ProjectSemanticSnapshot,
@@ -83,7 +93,9 @@ from ._timeline_editor import (
 from ._types import EntityId, JSONValue, Metadata, SecondsValue
 from .enums import (
     ClipBlendMode,
+    ClipEffectKind,
     ConformPolicy,
+    EffectMaskShape,
     ElementKind,
     StreamKind,
     TrackKind,
@@ -104,6 +116,7 @@ __all__ = [
     "AUDIO_LEVEL_MIN_DB",
     "AUDIO_LEVEL_MAX_DB",
     "AudioElementMix",
+    "CLIP_EFFECT_BLUR_RADIUS_MAX",
     "CLIP_TRANSFORM_POSITION_LIMIT",
     "CLIP_TRANSFORM_SCALE_MAX",
     "CLIP_TRANSFORM_SCALE_MIN",
@@ -111,9 +124,12 @@ __all__ = [
     "AssetStream",
     "AudioElement",
     "AudioStream",
+    "BlurEffectParams",
     "Clip",
     "ClipBlendMode",
     "ClipCompositing",
+    "ClipEffect",
+    "ClipEffectKind",
     "ClipElement",
     "ClipTransform",
     "ConformPolicy",
@@ -121,7 +137,11 @@ __all__ = [
     "CoreError",
     "DetachPlacement",
     "DetachResult",
+    "CropEffectParams",
     "DetachTrackResult",
+    "EffectMask",
+    "EffectMaskShape",
+    "EffectParams",
     "ElementKind",
     "EntityId",
     "ErrorCode",
@@ -150,6 +170,7 @@ __all__ = [
     "ResolvedElementSample",
     "SecondsValue",
     "SemanticMediaTarget",
+    "SharpenEffectParams",
     "Sequence",
     "SequenceMarker",
     "StreamKind",
@@ -174,6 +195,7 @@ __all__ = [
     "create_project_semantic_snapshot",
     "crossing_insert_track_ids",
     "decode_local_media_locator",
+    "default_effect_params",
     "detach_clip_elements",
     "participating_track_ids",
     "resolve_element_audio_sample",

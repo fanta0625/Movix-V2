@@ -1,4 +1,4 @@
-"""Project JSON v0.8 ``Track`` / ``Timeline`` document codec.
+"""Project JSON v0.9 ``Track`` / ``Timeline`` document codec.
 
 Owner: ``movix.core``. This module is the production consumer of
 :mod:`._clip_codec`: it encodes and decodes the
@@ -6,8 +6,8 @@ Owner: ``movix.core``. This module is the production consumer of
 entry to ``parse_clip`` / ``clip_document`` so the Clip document shape has
 exactly one owner.
 
-Status: **production reader/writer.** ``movix.project.v0.8`` is the only writer
-format; the reader accepts only v0.8. v0.4 and v0.5 documents are
+Status: **production reader/writer.** ``movix.project.v0.9`` is the only writer
+format; the reader accepts only v0.9. v0.4 and v0.5 documents are
 rejected structurally.
 
 Wiring chain:
@@ -102,7 +102,7 @@ COLOR_DOCUMENT_FIELDS = frozenset({"red", "green", "blue"})
 
 
 def track_document(track: Track) -> dict[str, JSONValue]:
-    """Encode one ``Track`` as a closed v0.8 ``tracks[]`` document."""
+    """Encode one ``Track`` as a closed v0.9 ``tracks[]`` document."""
 
     if not isinstance(track, Track):
         raise TypeError("track_document requires a Track")
@@ -298,7 +298,7 @@ def _parse_transition(value: object, path: str) -> Transition:
 
 
 def timeline_document(timeline: Timeline) -> dict[str, JSONValue]:
-    """Encode one ``Timeline`` as a closed v0.8 ``timeline`` document."""
+    """Encode one ``Timeline`` as a closed v0.9 ``timeline`` document."""
 
     if not isinstance(timeline, Timeline):
         raise TypeError("timeline_document requires a Timeline")

@@ -19,7 +19,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from movix.core import (
+    ClipEffect,
     ClipTransform,
+    EffectMask,
+    EffectMaskShape,
     EntityId,
     ProgramCanvas,
     VideoDisplayTransform,
@@ -30,6 +33,7 @@ __all__ = [
     "canvas_display_extent",
     "composition_corners",
     "display_delta_to_fraction",
+    "mask_boundary_points",
     "rectangle_scale_from_corner",
     "source_center_display",
     "source_display_extent",
@@ -55,6 +59,8 @@ class ClipCompositingEditorProjection:
     source_display_width: Fraction
     source_display_height: Fraction
     canvas: ProgramCanvas
+    effects: tuple[ClipEffect, ...] = ()
+    bypassed_effect_id: EntityId | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.clip_id, str) or not self.clip_id:
@@ -82,6 +88,28 @@ class ClipCompositingEditorProjection:
             raise ValueError("source display extent must be positive Fractions")
         if not isinstance(self.canvas, ProgramCanvas):
             raise TypeError("canvas must be a ProgramCanvas")
+        if not isinstance(self.effects, tuple) or any(
+            not isinstance(effect, ClipEffect) for effect in self.effects
+        ):
+            raise TypeError("effects must be a tuple of ClipEffect values")
+        if self.bypassed_effect_id is not None and (
+            not isinstance(self.bypassed_effect_id, str)
+            or not any(
+                effect.id == self.bypassed_effect_id
+                for effect in self.effects
+            )
+        ):
+            raise ValueError(
+                "bypassed_effect_id must identify one current stack entry"
+            )
+
+    def effect(self, effect_id: EntityId) -> ClipEffect | None:
+        """Return the selected stack entry by stable identity, or None."""
+
+        for effect in self.effects:
+            if effect.id == effect_id:
+                return effect
+        return None
 
 
 def source_display_extent(
@@ -193,6 +221,79 @@ def composition_corners(
         )
     return tuple(corners)
 
+
+
+
+def mask_boundary_points(
+    projection: ClipCompositingEditorProjection,
+    mask: EffectMask,
+    *,
+    samples: int = 48,
+) -> tuple[tuple[float, float], ...]:
+    """Return the selected mask boundary in canvas display coordinates.
+
+    The mask is defined in normalized source-display coordinates; this maps it
+    through the same Clip Transform used by the shared compositor so the
+    Program Monitor outline cannot disagree with the pixel stage. It is
+    presentation-only and never becomes Project truth.
+    """
+
+    if not isinstance(projection, ClipCompositingEditorProjection):
+        raise TypeError("projection must be a ClipCompositingEditorProjection")
+    if not isinstance(mask, EffectMask):
+        raise TypeError("mask must be an EffectMask")
+    if samples < 8:
+        raise ValueError("samples must be at least 8")
+    center_x, center_y = source_center_display(projection)
+    transform = projection.transform
+    scale = float(transform.scale)
+    cos, sin = _clip_rotation(float(transform.rotation_degrees_cw))
+    half_w = float(projection.source_display_width) / 2.0
+    half_h = float(projection.source_display_height) / 2.0
+    center = (float(mask.center_x), float(mask.center_y))
+    half = (float(mask.width) / 2.0, float(mask.height) / 2.0)
+
+    def local(nx: float, ny: float) -> tuple[float, float]:
+        return (
+            (nx - center[0]) * 2.0 * half_w,
+            (ny - center[1]) * 2.0 * half_h,
+        )
+
+    normalized: list[tuple[float, float]] = []
+    if mask.shape is EffectMaskShape.RECTANGLE:
+        left = center[0] - half[0]
+        right = center[0] + half[0]
+        top = center[1] - half[1]
+        bottom = center[1] + half[1]
+        normalized = [
+            (left, top),
+            (right, top),
+            (right, bottom),
+            (left, bottom),
+        ]
+    else:
+        import math
+
+        for index in range(samples):
+            angle = 2.0 * math.pi * index / samples
+            normalized.append(
+                (
+                    center[0] + half[0] * math.cos(angle),
+                    center[1] + half[1] * math.sin(angle),
+                )
+            )
+    points = []
+    for nx, ny in normalized:
+        local_x, local_y = local(nx, ny)
+        scaled_x = local_x * scale
+        scaled_y = local_y * scale
+        points.append(
+            (
+                center_x + scaled_x * cos - scaled_y * sin,
+                center_y + scaled_x * sin + scaled_y * cos,
+            )
+        )
+    return tuple(points)
 
 def display_delta_to_fraction(value: float) -> Fraction:
     """Convert a display-pixel delta to an exact, bounded Fraction."""

@@ -38,7 +38,7 @@ use crate::rational::Rational;
 use crate::session::{DecodeError, VideoSourceSession};
 use crate::compositor::{
     canvas_raster_size, compose_canvas_layers_with_scratch, CompositorLayer,
-    NO_GROUP,
+    EffectSpec, NO_GROUP,
 };
 
 /// Base LRU session budget, extended only for the protected active work set.
@@ -109,6 +109,9 @@ pub struct WindowVideoContribution {
     pub mix_weight: Rational,
     /// Pure Fade color of a one-sided Fade layer, if any.
     pub fade_color: Option<[u8; 3]>,
+    /// Enabled ordered effect stack of the owning Clip, applied before the
+    /// Clip Transform by the shared compositor.
+    pub effects: Vec<EffectSpec>,
 }
 
 impl WindowVideoContribution {
@@ -1935,6 +1938,7 @@ fn decode_task(
             group,
             mix_weight: contribution.mix_weight,
             fade_color: contribution.fade_color,
+            effects: contribution.effects.clone(),
         });
     }
     let canvas = task.demand.top_contribution();
@@ -1988,6 +1992,7 @@ mod tests {
             transition_group: -1,
             mix_weight: Rational::new(1, 1),
             fade_color: None,
+            effects: Vec::new(),
         })
     }
 

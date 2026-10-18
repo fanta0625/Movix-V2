@@ -51,6 +51,7 @@ from movix.core import (
     Clip,
     ClipBlendMode,
     ClipCompositing,
+    ClipEffect,
     ClipTransform,
     Project,
     SubtitleElement,
@@ -110,6 +111,7 @@ class ElementVideoContribution:
     transform: ClipTransform
     opacity: Fraction
     blend_mode: ClipBlendMode
+    effects: tuple[ClipEffect, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +141,7 @@ class VisibleVideoLayer:
     transform: ClipTransform
     opacity: Fraction
     blend_mode: ClipBlendMode
+    effects: tuple[ClipEffect, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -444,6 +447,11 @@ def select_video_layers(
                         transform=compositing.transform,
                         opacity=compositing.opacity,
                         blend_mode=compositing.blend_mode,
+                        effects=tuple(
+                            effect
+                            for effect in item.effects
+                            if effect.enabled
+                        ),
                     )
                 )
     layers.sort(key=lambda layer: layer.order)
@@ -485,6 +493,7 @@ def video_contribution(
         transform=selection.transform,
         opacity=selection.opacity,
         blend_mode=selection.blend_mode,
+        effects=selection.effects,
     )
 
 
@@ -601,6 +610,7 @@ def _merge(
             left.transform != right.transform
             or left.opacity != right.opacity
             or left.blend_mode != right.blend_mode
+            or left.effects != right.effects
         ):
             return None
         return ElementVideoContribution(
@@ -611,6 +621,7 @@ def _merge(
             transform=left.transform,
             opacity=left.opacity,
             blend_mode=left.blend_mode,
+            effects=left.effects,
         )
     assert isinstance(right, ElementAudioContribution)
     if left.level_db != right.level_db or left.channels != right.channels:

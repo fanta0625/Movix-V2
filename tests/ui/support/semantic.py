@@ -4438,6 +4438,66 @@ class PreviewDriver(QtSemanticDriver):
             QTest.keyClick(editor, Qt.Key.Key_Return)
         self.process_events()
 
+    def effect_projection(self) -> Any | None:
+        return self.root.clip_compositing_projection()
+
+    def click_effect_control(self, object_name: str) -> None:
+        from PySide6.QtWidgets import QWidget
+
+        widget = self.root.findChild(QWidget, object_name)
+        if widget is None:
+            raise AssertionError(f"effect editor has no control {object_name!r}")
+        self._click_widget(widget, description=f"effect control {object_name}")
+
+    def click_effect_add(self, kind: str) -> None:
+        names = {
+            "crop": "movix-effect-add-crop",
+            "blur": "movix-effect-add-blur",
+            "sharpen": "movix-effect-add-sharpen",
+        }
+        self.click_effect_control(names[kind])
+
+    def set_effect_field(
+        self, object_name: str, text: str, *, commit: bool = True
+    ) -> None:
+        self.set_compositing_field(object_name, text, commit=commit)
+
+    def effect_field_text(self, object_name: str) -> str:
+        return self.compositing_field_text(object_name)
+
+    def select_effect_row(self, row: int) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self.root.findChild(QListWidget, "movix-effects-list")
+        if widget is None:
+            raise AssertionError("effect editor has no stack list")
+        item = widget.item(row)
+        if item is None:
+            raise AssertionError(f"effect stack has no row {row}")
+        widget.setFocus()
+        widget.scrollToItem(item)
+        self.process_events()
+        rect = widget.visualItemRect(item)
+        QTest.mouseClick(
+            widget.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=rect.center(),
+        )
+        self.process_events()
+
+    def effect_row_count(self) -> int:
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self.root.findChild(QListWidget, "movix-effects-list")
+        if widget is None:
+            return 0
+        return widget.count()
+
+    def mask_overlay_points(self) -> tuple[tuple[float, float], ...]:
+        return self.root.mask_overlay_points()
+
     def compositing_field_text(self, object_name: str) -> str:
         from PySide6.QtWidgets import QLineEdit
 

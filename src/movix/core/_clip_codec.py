@@ -31,10 +31,18 @@ from ._clip import (
     Clip,
     ClipCompositing,
     ClipElement,
+    ClipEffect,
     ClipTransform,
     TrackKind,
     SubtitleElement,
     VideoElement,
+)
+from ._effects import (
+    CLIP_EFFECT_BLUR_RADIUS_MAX,
+    BlurEffectParams,
+    CropEffectParams,
+    EffectMask,
+    SharpenEffectParams,
 )
 from ._project_document_fields import (
     ProjectFormatError,
@@ -56,7 +64,7 @@ from ._project_document_fields import (
     _string,
 )
 from ._types import JSONValue
-from .enums import ClipBlendMode, ConformPolicy
+from .enums import ClipBlendMode, ClipEffectKind, ConformPolicy, EffectMaskShape
 from .errors import CoreError
 
 __all__ = (
@@ -82,8 +90,21 @@ _CLIP_BASE_FIELDS = {
     "elements",
     "metadata",
 }
-_CLIP_COMPOSITING_FIELDS = _CLIP_BASE_FIELDS | {"compositing"}
+_CLIP_EFFECTS_FIELDS = _CLIP_BASE_FIELDS | {"compositing", "effects"}
 _COMPOSITING_FIELDS = {"transform", "opacity", "blend_mode"}
+_EFFECT_FIELDS = {"id", "kind", "params", "enabled", "mask"}
+_MASK_FIELDS = {
+    "shape",
+    "center_x",
+    "center_y",
+    "width",
+    "height",
+    "feather",
+    "invert",
+}
+_CROP_FIELDS = {"left", "top", "right", "bottom"}
+_BLUR_FIELDS = {"radius"}
+_SHARPEN_FIELDS = {"amount"}
 _TRANSFORM_FIELDS = {
     "position_x",
     "position_y",
@@ -153,6 +174,9 @@ def clip_document(clip: Clip) -> dict[str, JSONValue]:
     }
     if clip.compositing is not None:
         document["compositing"] = _compositing_document(clip.compositing)
+        document["effects"] = [
+            _effect_document(effect) for effect in clip.effects
+        ]
     return document
 
 
@@ -175,7 +199,7 @@ def parse_clip(
     _require_closed_fields(
         data,
         path,
-        _CLIP_COMPOSITING_FIELDS,
+        _CLIP_EFFECTS_FIELDS,
     )
     document_type = _string(
         _required(data, "type", f"{path}.type"),
@@ -203,6 +227,7 @@ def parse_clip(
         path,
         elements=elements,
     )
+    effects = _resolve_clip_effects(data, path, elements=elements)
 
     try:
         return Clip(
@@ -229,6 +254,7 @@ def parse_clip(
                 f"{path}.metadata",
             ),
             compositing=compositing,
+            effects=effects,
         )
     except CoreError as error:
         raise _format_from_core(error) from error
@@ -265,6 +291,216 @@ def _resolve_clip_compositing(
             path=f"{path}.compositing",
         )
     return None
+
+
+def _resolve_clip_effects(
+    data: Mapping[str, object],
+    path: str,
+    *,
+    elements: list[ClipElement],
+) -> tuple[ClipEffect, ...]:
+    """Decode the optional Clip-owned effect stack (Contract section 3.6).
+
+    Absence means the canonical empty stack. A Clip without a video element
+    must not carry the field; a Clip with a video element may carry any number
+    of closed crop/blur/sharpen entries. Illegal entries are typed format
+    rejections so an unknown kind can never be guessed into a built-in one.
+    """
+
+    value = data.get("effects", _MISSING)
+    if value is _MISSING or not elements:
+        # The Clip itself rejects the empty element list; do not mask that
+        # invariant with an effects-presence mismatch derived from it.
+        return ()
+    if not any(isinstance(element, VideoElement) for element in elements):
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Clip without a video element must not carry effects",
+            path=f"{path}.effects",
+        )
+    items = _array(value, f"{path}.effects")
+    effects = tuple(
+        _parse_effect(item, f"{path}.effects[{index}]")
+        for index, item in enumerate(items)
+    )
+    seen: set[str] = set()
+    for effect in effects:
+        if effect.id in seen:
+            raise ProjectFormatError(
+                ProjectFormatErrorCode.INVALID_FIELD,
+                "Effect IDs must be unique within a Clip",
+                path=f"{path}.effects",
+                entity_id=effect.id,
+            )
+        seen.add(effect.id)
+    return effects
+
+
+def _effect_document(effect: ClipEffect) -> dict[str, JSONValue]:
+    document: dict[str, JSONValue] = {
+        "id": effect.id,
+        "kind": effect.kind.value,
+        "params": _effect_params_document(effect),
+        "enabled": effect.enabled,
+    }
+    if effect.mask is not None:
+        document["mask"] = _mask_document(effect.mask)
+    return document
+
+
+def _effect_params_document(effect: ClipEffect) -> dict[str, JSONValue]:
+    params = effect.params
+    if isinstance(params, CropEffectParams):
+        return {
+            "left": _signed_rational_document(params.left),
+            "top": _signed_rational_document(params.top),
+            "right": _signed_rational_document(params.right),
+            "bottom": _signed_rational_document(params.bottom),
+        }
+    if isinstance(params, BlurEffectParams):
+        return {"radius": _signed_rational_document(params.radius)}
+    if isinstance(params, SharpenEffectParams):
+        return {"amount": _signed_rational_document(params.amount)}
+    raise TypeError("ClipEffect carries an unsupported parameter value")
+
+
+def _mask_document(mask: EffectMask) -> dict[str, JSONValue]:
+    return {
+        "shape": mask.shape.value,
+        "center_x": _signed_rational_document(mask.center_x),
+        "center_y": _signed_rational_document(mask.center_y),
+        "width": _signed_rational_document(mask.width),
+        "height": _signed_rational_document(mask.height),
+        "feather": _signed_rational_document(mask.feather),
+        "invert": mask.invert,
+    }
+
+
+def _parse_effect(value: object, path: str) -> ClipEffect:
+    data = _closed_mapping(value, path, _EFFECT_FIELDS)
+    kind_text = _string(_required(data, "kind", f"{path}.kind"), f"{path}.kind")
+    try:
+        kind = ClipEffectKind(kind_text)
+    except ValueError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Effect kind is not a supported token",
+            path=f"{path}.kind",
+            details={"value": kind_text},
+        ) from error
+    try:
+        params = _parse_effect_params(
+            kind,
+            _required(data, "params", f"{path}.params"),
+            f"{path}.params",
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
+    enabled = _boolean(
+        _required(data, "enabled", f"{path}.enabled"), f"{path}.enabled"
+    )
+    mask_value = data.get("mask", _MISSING)
+    mask = (
+        None
+        if mask_value is _MISSING
+        else _parse_mask(mask_value, f"{path}.mask")
+    )
+    try:
+        return ClipEffect(
+            id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
+            kind=kind,
+            params=params,
+            enabled=enabled,
+            mask=mask,
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
+
+
+def _parse_effect_params(
+    kind: ClipEffectKind,
+    value: object,
+    path: str,
+) -> CropEffectParams | BlurEffectParams | SharpenEffectParams:
+    data = _closed_mapping(value, path, None)
+    if kind is ClipEffectKind.CROP:
+        _require_closed_fields(data, path, _CROP_FIELDS)
+        return CropEffectParams(
+            left=_parse_signed_rational(
+                _required(data, "left", f"{path}.left"), f"{path}.left"
+            ),
+            top=_parse_signed_rational(
+                _required(data, "top", f"{path}.top"), f"{path}.top"
+            ),
+            right=_parse_signed_rational(
+                _required(data, "right", f"{path}.right"), f"{path}.right"
+            ),
+            bottom=_parse_signed_rational(
+                _required(data, "bottom", f"{path}.bottom"), f"{path}.bottom"
+            ),
+        )
+    if kind is ClipEffectKind.BLUR:
+        _require_closed_fields(data, path, _BLUR_FIELDS)
+        radius = _parse_signed_rational(
+            _required(data, "radius", f"{path}.radius"), f"{path}.radius"
+        )
+        if radius < 0 or radius > CLIP_EFFECT_BLUR_RADIUS_MAX:
+            _invalid_compositing(
+                f"{path}.radius", "blur radius is outside the supported range"
+            )
+        return BlurEffectParams(radius=radius)
+    _require_closed_fields(data, path, _SHARPEN_FIELDS)
+    amount = _parse_signed_rational(
+        _required(data, "amount", f"{path}.amount"), f"{path}.amount"
+    )
+    if amount < 0 or amount > 1:
+        _invalid_compositing(
+            f"{path}.amount", "sharpen amount must be within [0, 1]"
+        )
+    return SharpenEffectParams(amount=amount)
+
+
+def _parse_mask(value: object, path: str) -> EffectMask:
+    data = _closed_mapping(value, path, _MASK_FIELDS)
+    shape_text = _string(
+        _required(data, "shape", f"{path}.shape"), f"{path}.shape"
+    )
+    try:
+        shape = EffectMaskShape(shape_text)
+    except ValueError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Mask shape is not a supported token",
+            path=f"{path}.shape",
+            details={"value": shape_text},
+        ) from error
+    try:
+        return EffectMask(
+            shape=shape,
+            center_x=_parse_signed_rational(
+                _required(data, "center_x", f"{path}.center_x"),
+                f"{path}.center_x",
+            ),
+            center_y=_parse_signed_rational(
+                _required(data, "center_y", f"{path}.center_y"),
+                f"{path}.center_y",
+            ),
+            width=_parse_signed_rational(
+                _required(data, "width", f"{path}.width"), f"{path}.width"
+            ),
+            height=_parse_signed_rational(
+                _required(data, "height", f"{path}.height"), f"{path}.height"
+            ),
+            feather=_parse_signed_rational(
+                _required(data, "feather", f"{path}.feather"),
+                f"{path}.feather",
+            ),
+            invert=_boolean(
+                _required(data, "invert", f"{path}.invert"), f"{path}.invert"
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _compositing_document(compositing: ClipCompositing) -> dict[str, JSONValue]:

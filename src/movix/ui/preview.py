@@ -6,6 +6,7 @@ from fractions import Fraction
 
 from movix.core import (
     ClipBlendMode,
+    ClipEffect,
     ClipTransform,
     ContainerStreamBinding,
     EntityId,
@@ -63,6 +64,7 @@ class PreviewLayerRequest:
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
+    effects: tuple[ClipEffect, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("track_id", "clip_id", "element_id", "asset_id", "stream_id"):
@@ -136,6 +138,13 @@ class PreviewLayerRequest:
             self.fade_color, TransitionColor
         ):
             raise TypeError("fade_color must be a TransitionColor or None")
+        if not isinstance(self.effects, tuple) or any(
+            not isinstance(effect, ClipEffect) or not effect.enabled
+            for effect in self.effects
+        ):
+            raise TypeError(
+                "effects must be a tuple of enabled ClipEffect values"
+            )
         if self.transition_group is None and (
             self.mix_weight != Fraction(1) or self.fade_color is not None
         ):

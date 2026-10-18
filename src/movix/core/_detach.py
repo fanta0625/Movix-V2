@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ._clip import Clip, ClipCompositing, ClipElement, VideoElement
+from ._effects import _copy_effects_for_new_clip
 from ._types import EntityId
 from ._validation import validate_entity_id
 from .errors import CoreError, ErrorCode
@@ -216,6 +217,14 @@ def detach_clip_elements(
         primary_element_id=remaining_primary,
         metadata=clip.metadata,
         compositing=remaining_compositing,
+        effects=(
+            clip.effects
+            if any(
+                isinstance(element, VideoElement)
+                for element in remaining_elements
+            )
+            else ()
+        ),
     )
     results = [
         _single_element_clip(clip, element, new_id)
@@ -247,6 +256,11 @@ def _single_element_clip(
         primary_element_id=element.id,
         metadata=clip.metadata,
         compositing=compositing,
+        effects=(
+            _copy_effects_for_new_clip(clip.effects, clip_id)
+            if isinstance(element, VideoElement)
+            else ()
+        ),
     )
 
 

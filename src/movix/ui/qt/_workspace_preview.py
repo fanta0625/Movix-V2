@@ -495,6 +495,29 @@ class _WorkspacePreviewRuntime(QObject):
         error = state.error if state.playback_status is PlaybackStatus.ERROR else None
         return self.observe_preview(), error
 
+    def set_monitor_effect_bypass(
+        self, bypass: frozenset[tuple[str, str]]
+    ) -> AVPreviewState | None:
+        """Apply session-only monitor bypass without writing Project state.
+
+        The preview runtime owns the forwarding so Qt product code never holds
+        or reaches through a coordinator object directly. A closed runtime or a
+        closing coordinator returns None and publishes nothing.
+        """
+
+        if self._closed:
+            return None
+        coordinator = self._coordinator
+        if coordinator is None:
+            return None
+        try:
+            state = coordinator.set_monitor_effect_bypass(frozenset(bypass))
+        except RuntimeError:
+            return None
+        if self._controller is not None:
+            self._controller.display_state(state)
+        return state
+
     def refresh_project(
         self,
         project: Project,

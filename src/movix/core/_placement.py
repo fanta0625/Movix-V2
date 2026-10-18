@@ -307,4 +307,5 @@ def assemble_clip(
         primary_element_id=primary,
         metadata=metadata,
         compositing=compositing,
+        effects=(),
     )

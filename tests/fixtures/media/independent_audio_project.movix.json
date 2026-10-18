@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.8",
+  "schema": "movix.project.v0.9",
   "id": "independent-audio-project",
   "name": "Movix Independent Audio Acceptance",
   "metadata": {},
@@ -176,7 +176,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           }
         ]
       },

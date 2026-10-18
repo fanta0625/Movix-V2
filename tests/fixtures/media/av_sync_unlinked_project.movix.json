@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.8",
+  "schema": "movix.project.v0.9",
   "id": "sync-project",
   "name": "v0.10 A/V sync preview",
   "metadata": {},
@@ -176,7 +176,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           },
           {
             "type": "clip",
@@ -247,7 +248,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           },
           {
             "type": "clip",
@@ -318,7 +320,8 @@
                 "denominator": 1
               },
               "blend_mode": "normal"
-            }
+            },
+            "effects": []
           }
         ]
       },

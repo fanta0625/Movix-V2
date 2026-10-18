@@ -13,18 +13,25 @@ from uuid import uuid4
 from movix.core import (
     Asset,
     AudioElementMix,
+    BlurEffectParams,
     ClipBlendMode,
+    ClipEffect,
+    ClipEffectKind,
     ClipTransform,
     CoreError,
+    CropEffectParams,
+    EffectMask,
     EntityId,
     LocalFileObservation,
     MarkerColor,
     ProgramSettings,
     ProjectFormatError,
+    SharpenEffectParams,
     Time,
     TimeRange,
     TrackKind,
     Transition,
+    default_effect_params,
 )
 from movix.core._clip import (
     AudioElement,
@@ -32,8 +39,15 @@ from movix.core._clip import (
 )
 from movix.core._project import Project
 from movix.editing import (
+    AddClipEffectEdit,
     AddTimelineTransitionEdit,
     DeleteClipEdit,
+    MoveClipEffectEdit,
+    RemoveClipEffectEdit,
+    RemoveClipEffectMaskEdit,
+    SetClipEffectEnabledEdit,
+    SetClipEffectMaskEdit,
+    SetClipEffectParamsEdit,
     ImportMediaAssetsEdit,
     ProjectEditRequest,
     ProjectEditResult,
@@ -235,6 +249,15 @@ class CommandId(str, Enum):
     EDIT_SET_AUDIO_MIX = "edit.set_audio_mix"
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
+    EDIT_ADD_CLIP_EFFECT = "edit.add_clip_effect"
+    EDIT_SET_CLIP_EFFECT_PARAMS = "edit.set_clip_effect_params"
+    EDIT_SET_CLIP_EFFECT_ENABLED = "edit.set_clip_effect_enabled"
+    EDIT_MOVE_CLIP_EFFECT = "edit.move_clip_effect"
+    EDIT_SET_CLIP_EFFECT_MASK = "edit.set_clip_effect_mask"
+    EDIT_REMOVE_CLIP_EFFECT_MASK = "edit.remove_clip_effect_mask"
+    EDIT_RESET_CLIP_EFFECT_MASK = "edit.reset_clip_effect_mask"
+    EDIT_RESET_CLIP_EFFECT = "edit.reset_clip_effect"
+    EDIT_REMOVE_CLIP_EFFECT = "edit.remove_clip_effect"
     EDIT_ADD_TRANSITION = "edit.add_transition"
     EDIT_UPDATE_TRANSITION = "edit.update_transition"
     EDIT_DELETE_TRANSITION = "edit.delete_transition"
@@ -877,6 +900,132 @@ class SetClipOpacityCommandPayload:
             raise TypeError("blend_mode must be a ClipBlendMode")
         if self.blend_mode is not ClipBlendMode.NORMAL:
             raise ValueError("blend_mode must be the normal token")
+
+
+@dataclass(frozen=True, slots=True)
+class AddClipEffectCommandPayload:
+    """Add one default crop/blur/sharpen entry to one explicit video Clip."""
+
+    clip_id: EntityId
+    kind: ClipEffectKind
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.kind, ClipEffectKind):
+            raise TypeError("kind must be a ClipEffectKind")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectParamsCommandPayload:
+    """Replace one effect entry parameters (Reset submits its defaults)."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    params: EffectParams
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+        if not isinstance(
+            self.params,
+            (CropEffectParams, BlurEffectParams, SharpenEffectParams),
+        ):
+            raise TypeError("params must be an effect parameter value")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectEnabledCommandPayload:
+    """Persistently enable/disable one effect entry (mask preserved)."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    enabled: bool
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+        if not isinstance(self.enabled, bool):
+            raise TypeError("enabled must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveClipEffectCommandPayload:
+    """Move one effect entry to a new zero-based stack index."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    to_index: int
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+        if isinstance(self.to_index, bool) or not isinstance(self.to_index, int):
+            raise TypeError("to_index must be an integer")
+        if self.to_index < 0:
+            raise ValueError("to_index must not be negative")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectMaskCommandPayload:
+    """Add or replace the single static mask of one blur/sharpen entry."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    mask: EffectMask
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+        if not isinstance(self.mask, EffectMask):
+            raise TypeError("mask must be an EffectMask")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveClipEffectMaskCommandPayload:
+    """Remove only the static mask of one blur/sharpen entry."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+
+
+@dataclass(frozen=True, slots=True)
+class ResetClipEffectMaskCommandPayload:
+    """Reset the current mask parameters, keeping its shape and identity."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+
+
+@dataclass(frozen=True, slots=True)
+class ResetClipEffectCommandPayload:
+    """Reset one effect entry parameters; its associated mask is preserved."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveClipEffectCommandPayload:
+    """Delete one effect entry and its associated mask in one transaction."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.effect_id, "effect_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1970,6 +2119,132 @@ _COMMAND_DEFINITIONS = (
         (SetClipOpacityCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_opacity",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_ADD_CLIP_EFFECT,
+        _C,
+        None,
+        _LOCAL,
+        (AddClipEffectCommandPayload,),
+        _NO_RESUME,
+        "editing.add_clip_effect",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_EFFECT_PARAMS,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipEffectParamsCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_effect_params",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_EFFECT_ENABLED,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipEffectEnabledCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_effect_enabled",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_MOVE_CLIP_EFFECT,
+        _C,
+        None,
+        _LOCAL,
+        (MoveClipEffectCommandPayload,),
+        _NO_RESUME,
+        "editing.move_clip_effect",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_EFFECT_MASK,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipEffectMaskCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_effect_mask",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REMOVE_CLIP_EFFECT_MASK,
+        _C,
+        None,
+        _LOCAL,
+        (RemoveClipEffectMaskCommandPayload,),
+        _NO_RESUME,
+        "editing.remove_clip_effect_mask",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_RESET_CLIP_EFFECT_MASK,
+        _C,
+        None,
+        _LOCAL,
+        (ResetClipEffectMaskCommandPayload,),
+        _NO_RESUME,
+        "editing.reset_clip_effect_mask",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_RESET_CLIP_EFFECT,
+        _C,
+        None,
+        _LOCAL,
+        (ResetClipEffectCommandPayload,),
+        _NO_RESUME,
+        "editing.reset_clip_effect",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REMOVE_CLIP_EFFECT,
+        _C,
+        None,
+        _LOCAL,
+        (RemoveClipEffectCommandPayload,),
+        _NO_RESUME,
+        "editing.remove_clip_effect",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -4119,6 +4394,37 @@ class WorkspaceCommandRouter:
                     "Clip compositing command requires a target projection"
                 )
             request_or_reason = _clip_compositing_edit_request(
+                b_projection, invocation.payload
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_ADD_CLIP_EFFECT,
+            CommandId.EDIT_SET_CLIP_EFFECT_PARAMS,
+            CommandId.EDIT_SET_CLIP_EFFECT_ENABLED,
+            CommandId.EDIT_MOVE_CLIP_EFFECT,
+            CommandId.EDIT_SET_CLIP_EFFECT_MASK,
+            CommandId.EDIT_REMOVE_CLIP_EFFECT_MASK,
+            CommandId.EDIT_RESET_CLIP_EFFECT_MASK,
+            CommandId.EDIT_RESET_CLIP_EFFECT,
+            CommandId.EDIT_REMOVE_CLIP_EFFECT,
+        }:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip effect command requires a target projection"
+                )
+            request_or_reason = _clip_effect_edit_request(
                 b_projection, invocation.payload
             )
             if isinstance(request_or_reason, str):
@@ -6632,6 +6938,99 @@ def _clip_compositing_edit_request(
     )
 
 
+def _clip_effect_edit_request(
+    projection: _TabProjection,
+    payload: object,
+) -> ProjectEditRequest | str:
+    """Resolve one explicit Clip effect-stack submission (Contract section 5).
+
+    The target Clip is the payload identity; selection is never substituted.
+    The stack entry is addressed by its stable effect_id (never its list
+    position), and a missing Clip, a locked Track, a Clip without a video
+    element or an unknown effect is rejected with a stable reason and zero side
+    effects. Reset submits the documented defaults, so an already-default effect
+    is an engine NO_OP: no history entry, no revision advance, no dirty.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    clip_id = getattr(payload, "clip_id", None)
+    if not isinstance(clip_id, str) or not clip_id:
+        return "clip_target_invalid"
+    try:
+        clip = project.timeline.get_clip(clip_id)
+    except CoreError:
+        return "clip_target_invalid"
+    if clip.compositing is None:
+        return "clip_compositing_target_invalid"
+    revision = projection.session.editing.version
+    if isinstance(payload, AddClipEffectCommandPayload):
+        effect = ClipEffect.default(
+            f"effect-{uuid4().hex}",
+            payload.kind,
+        )
+        return ProjectEditRequest(
+            revision,
+            (AddClipEffectEdit(clip.id, effect),),
+            f"Add {payload.kind.value} effect",
+            impact_summary=(clip.id,),
+        )
+    effect_id = getattr(payload, "effect_id", None)
+    if not isinstance(effect_id, str) or not effect_id:
+        return "clip_effect_target_invalid"
+    if not clip.has_effect(effect_id):
+        return "clip_effect_target_invalid"
+    effect = clip.effect(effect_id)
+    if isinstance(payload, SetClipEffectParamsCommandPayload):
+        operation = SetClipEffectParamsEdit(clip.id, effect_id, payload.params)
+        name = "Set effect params"
+    elif isinstance(payload, SetClipEffectEnabledCommandPayload):
+        operation = SetClipEffectEnabledEdit(
+            clip.id, effect_id, payload.enabled
+        )
+        name = "Enable effect" if payload.enabled else "Disable effect"
+    elif isinstance(payload, MoveClipEffectCommandPayload):
+        operation = MoveClipEffectEdit(clip.id, effect_id, payload.to_index)
+        name = "Move effect"
+    elif isinstance(payload, SetClipEffectMaskCommandPayload):
+        if not effect.supports_mask:
+            return "clip_effect_mask_unsupported"
+        operation = SetClipEffectMaskEdit(clip.id, effect_id, payload.mask)
+        name = "Set effect mask"
+    elif isinstance(payload, RemoveClipEffectMaskCommandPayload):
+        operation = RemoveClipEffectMaskEdit(clip.id, effect_id)
+        name = "Remove effect mask"
+    elif isinstance(payload, ResetClipEffectMaskCommandPayload):
+        mask = effect.mask
+        if mask is None:
+            return "clip_effect_mask_missing"
+        operation = SetClipEffectMaskEdit(
+            clip.id,
+            effect_id,
+            EffectMask(shape=mask.shape),
+        )
+        name = "Reset effect mask"
+    elif isinstance(payload, ResetClipEffectCommandPayload):
+        operation = SetClipEffectParamsEdit(
+            clip.id,
+            effect_id,
+            default_effect_params(effect.kind),
+        )
+        name = "Reset effect"
+    elif isinstance(payload, RemoveClipEffectCommandPayload):
+        operation = RemoveClipEffectEdit(clip.id, effect_id)
+        name = "Remove effect"
+    else:
+        return "clip_effect_target_invalid"
+    return ProjectEditRequest(
+        revision,
+        (operation,),
+        name,
+        impact_summary=(clip.id,),
+    )
+
+
 def _detach_target(project, selection: SelectionSummary | None):
     """Resolve the exact composite Clip a Detach command may act on.
 
@@ -6872,6 +7271,15 @@ __all__ = [
     "ReorderTrackCommandPayload",
     "DetachClipCommandPayload",
     "SetClipMuteCommandPayload",
+    "AddClipEffectCommandPayload",
+    "SetClipEffectParamsCommandPayload",
+    "SetClipEffectEnabledCommandPayload",
+    "MoveClipEffectCommandPayload",
+    "SetClipEffectMaskCommandPayload",
+    "RemoveClipEffectMaskCommandPayload",
+    "ResetClipEffectMaskCommandPayload",
+    "ResetClipEffectCommandPayload",
+    "RemoveClipEffectCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetAudioMixCommandPayload",
     "SetClipTransformCommandPayload",

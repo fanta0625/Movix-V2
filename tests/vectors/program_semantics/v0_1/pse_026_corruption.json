@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "snapshot_and_core_corruption",
   "project": {
-    "schema": "movix.project.v0.8",
+    "schema": "movix.project.v0.9",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},

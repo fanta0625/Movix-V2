@@ -29,11 +29,17 @@ from uuid import uuid4
 from movix.core import (
     Asset,
     AudioElementMix,
+    BlurEffectParams,
     Clip,
     ClipBlendMode,
     ClipCompositing,
+    ClipEffect,
     ClipTransform,
     CoreError,
+    CropEffectParams,
+    EffectMask,
+    EffectParams,
+    SharpenEffectParams,
     EntityId,
     ErrorCode,
     MarkerColor,
@@ -66,8 +72,15 @@ from ._project_history import (
 from .project_history import ProjectMutationOrigin
 
 __all__ = (
+    "AddClipEffectEdit",
     "AddTimelineTransitionEdit",
+    "RemoveClipEffectEdit",
+    "RemoveClipEffectMaskEdit",
     "RemoveTimelineTransitionEdit",
+    "SetClipEffectEnabledEdit",
+    "SetClipEffectMaskEdit",
+    "SetClipEffectParamsEdit",
+    "MoveClipEffectEdit",
     "UpdateTimelineTransitionEdit",
     "AddSequenceMarkerEdit",
     "AddTrackEdit",
@@ -709,6 +722,108 @@ class SetClipOpacityEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class AddClipEffectEdit:
+    """Append one complete Clip-owned effect entry as one history transaction."""
+
+    clip_id: EntityId
+    effect: ClipEffect
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        if not isinstance(self.effect, ClipEffect):
+            raise TypeError("effect must be a ClipEffect")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectParamsEdit:
+    """Replace one effect entry parameters by stable effect identity."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    params: EffectParams
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.effect_id, field_name="effect_id")
+        if not isinstance(
+            self.params,
+            (CropEffectParams, BlurEffectParams, SharpenEffectParams),
+        ):
+            raise TypeError("params must be an effect parameter value")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectEnabledEdit:
+    """Persistently enable or disable one effect entry (mask is preserved)."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    enabled: bool
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.effect_id, field_name="effect_id")
+        if not isinstance(self.enabled, bool):
+            raise TypeError("enabled must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveClipEffectEdit:
+    """Move one effect entry to a new zero-based stack index."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    to_index: int
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.effect_id, field_name="effect_id")
+        if isinstance(self.to_index, bool) or not isinstance(self.to_index, int):
+            raise TypeError("to_index must be an integer")
+        if self.to_index < 0:
+            raise ValueError("to_index must not be negative")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipEffectMaskEdit:
+    """Add or replace the single static mask of one blur/sharpen entry."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+    mask: EffectMask
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.effect_id, field_name="effect_id")
+        if not isinstance(self.mask, EffectMask):
+            raise TypeError("mask must be an EffectMask")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveClipEffectMaskEdit:
+    """Remove only the static mask of one blur/sharpen entry."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.effect_id, field_name="effect_id")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveClipEffectEdit:
+    """Delete one effect entry together with its associated mask."""
+
+    clip_id: EntityId
+    effect_id: EntityId
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_entity_id(self.effect_id, field_name="effect_id")
+
+
+@dataclass(frozen=True, slots=True)
 class AddTimelineTransitionEdit:
     """Add one complete Timeline-owned transition as one history transaction."""
 
@@ -893,6 +1008,13 @@ GraphEditOperation = (
     | SetElementMuteEdit
     | SetClipTransformEdit
     | SetClipOpacityEdit
+    | AddClipEffectEdit
+    | SetClipEffectParamsEdit
+    | SetClipEffectEnabledEdit
+    | MoveClipEffectEdit
+    | SetClipEffectMaskEdit
+    | RemoveClipEffectMaskEdit
+    | RemoveClipEffectEdit
     | SetAudioElementMixEdit
     | SetTrackAudioLevelEdit
     | SetMainMediaTrackEdit
@@ -935,6 +1057,13 @@ _DEFAULT_NAMES = {
     SetElementMuteEdit: "Set Element Mute",
     SetClipTransformEdit: "Set Clip Transform",
     SetClipOpacityEdit: "Set Clip Opacity",
+    AddClipEffectEdit: "Add Clip Effect",
+    SetClipEffectParamsEdit: "Set Clip Effect Params",
+    SetClipEffectEnabledEdit: "Set Clip Effect Enabled",
+    MoveClipEffectEdit: "Move Clip Effect",
+    SetClipEffectMaskEdit: "Set Clip Effect Mask",
+    RemoveClipEffectMaskEdit: "Remove Clip Effect Mask",
+    RemoveClipEffectEdit: "Remove Clip Effect",
     SetAudioElementMixEdit: "Set Audio Element Mix",
     SetTrackAudioLevelEdit: "Set Track Audio Level",
     SetMainMediaTrackEdit: "Set Main Media Track",
@@ -1081,6 +1210,110 @@ def _apply_clip_compositing(
         primary_element_id=clip.primary_element_id,
         metadata=clip.metadata,
         compositing=updated_compositing,
+        effects=clip.effects,
+    )
+    editor._replace_item(track, updated)  # type: ignore[attr-defined]
+
+
+def _apply_clip_effects(
+    editor: object,
+    operation: AddClipEffectEdit
+    | SetClipEffectParamsEdit
+    | SetClipEffectEnabledEdit
+    | MoveClipEffectEdit
+    | SetClipEffectMaskEdit
+    | RemoveClipEffectMaskEdit
+    | RemoveClipEffectEdit,
+) -> None:
+    """Rewrite one video Clip's ordered effect stack in place.
+
+    The stack and its masks are Clip-owned (Contract section 3.6): every effect
+    is addressed by its stable identity, never by list position. The existing
+    _locked_owner guard rejects a locked Track with no candidate, so a locked
+    target keeps zero side effects. Deleting a blur/sharpen entry drops its
+    embedded mask in the same rebuilt Clip value, so one history entry restores
+    or removes both together.
+    """
+
+    track, clip = editor._locked_owner(  # type: ignore[attr-defined]
+        operation.clip_id
+    )
+    if clip.compositing is None:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Clip effect stack requires a Clip with a video Element",
+            entity_id=clip.id,
+            path=f"clips.{clip.id}.effects",
+            details={"reason": "clip_has_no_video_element"},
+        )
+    effects = list(clip.effects)
+    if isinstance(operation, AddClipEffectEdit):
+        if any(effect.id == operation.effect.id for effect in effects):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "Effect ID already exists in this Clip",
+                entity_id=operation.effect.id,
+                path=f"clips.{clip.id}.effects.{operation.effect.id}",
+            )
+        effects.append(operation.effect)
+    else:
+        index = next(
+            (
+                position
+                for position, effect in enumerate(effects)
+                if effect.id == operation.effect_id
+            ),
+            None,
+        )
+        if index is None:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Clip effect was not found",
+                entity_id=operation.effect_id,
+                path=f"clips.{clip.id}.effects.{operation.effect_id}",
+                details={"entity_type": "clip_effect"},
+            )
+        current = effects[index]
+        if isinstance(operation, RemoveClipEffectEdit):
+            del effects[index]
+        elif isinstance(operation, SetClipEffectParamsEdit):
+            effects[index] = current.with_params(operation.params)
+        elif isinstance(operation, SetClipEffectEnabledEdit):
+            effects[index] = current.with_enabled(operation.enabled)
+        elif isinstance(operation, MoveClipEffectEdit):
+            if operation.to_index >= len(effects):
+                raise CoreError(
+                    ErrorCode.INVALID_OPERATION,
+                    "Effect move target is outside the effect stack",
+                    entity_id=operation.effect_id,
+                    path=f"clips.{clip.id}.effects",
+                    details={
+                        "to_index": operation.to_index,
+                        "length": len(effects),
+                    },
+                )
+            effects.pop(index)
+            effects.insert(operation.to_index, current)
+        elif isinstance(operation, SetClipEffectMaskEdit):
+            if not current.supports_mask:
+                raise CoreError(
+                    ErrorCode.UNSUPPORTED_OPERATION,
+                    "This effect kind does not support a mask",
+                    entity_id=current.id,
+                    path=f"clips.{clip.id}.effects.{current.id}.mask",
+                )
+            effects[index] = current.with_mask(operation.mask)
+        else:
+            effects[index] = current.with_mask(None)
+    updated = Clip(
+        clip.id,
+        clip.name,
+        clip.timeline_range,
+        clip.elements,
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=clip.compositing,
+        effects=tuple(effects),
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -1404,6 +1637,23 @@ def _apply_operation(
         candidate = project._clone_for_edit()
         editor = candidate.edit_timeline(candidate.sequence.timeline_id)
         _apply_clip_compositing(editor, operation)
+        candidate.validate()
+        return candidate
+    if isinstance(
+        operation,
+        (
+            AddClipEffectEdit,
+            SetClipEffectParamsEdit,
+            SetClipEffectEnabledEdit,
+            MoveClipEffectEdit,
+            SetClipEffectMaskEdit,
+            RemoveClipEffectMaskEdit,
+            RemoveClipEffectEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_clip_effects(editor, operation)
         candidate.validate()
         return candidate
     if isinstance(

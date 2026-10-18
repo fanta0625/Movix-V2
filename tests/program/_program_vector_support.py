@@ -78,10 +78,15 @@ def _to_vector_value(value: object) -> Any:
             "denominator": value.denominator,
         }
     if is_dataclass(value) and not isinstance(value, type):
-        return {
-            field.name: _to_vector_value(getattr(value, field.name))
-            for field in fields(value)
-        }
+        projected: dict[str, Any] = {}
+        for field in fields(value):
+            item = getattr(value, field.name)
+            # An empty effect stack is the neutral/default layer value; vectors
+            # keep it implicit so existing expectations stay diff-free.
+            if field.name == "effects" and item == ():
+                continue
+            projected[field.name] = _to_vector_value(item)
+        return projected
     if isinstance(value, tuple):
         return [_to_vector_value(item) for item in value]
     if isinstance(value, list):

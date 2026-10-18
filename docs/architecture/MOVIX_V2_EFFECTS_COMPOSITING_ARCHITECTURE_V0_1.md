@@ -3,7 +3,7 @@
 ## 1. 状态、范围与真实来源
 
 - 架构版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted；静态 Transform / Opacity / Normal 多层合成与 Cross Dissolve / Fade 转场已接线，按用户授权采用自动化产品验收，证据与边界见 §12**。owner/依赖、首批范围、静态 Transform 表示、转场加权组、共享 compositor 与原子接线边界已收口。首次 compositing 切换引入于 v0.6，当前唯一格式为 v0.8；历史切换步骤不重新建立旧 reader。`Accepted` 不表示完整 Effects 产品或发布完成；颜色归一化统一不在本批范围。
+- 状态：**Accepted；静态 Transform / Opacity / Normal 多层合成、Cross Dissolve / Fade 转场、有序 Crop/Blur/Sharpen effect stack 与静态 mask 已接线，按用户授权采用自动化产品验收，证据与边界见 §12**。owner/依赖、首批范围、静态 Transform 表示、转场加权组、effect 执行阶段、共享 compositor 与原子接线边界已收口。首次 compositing 切换引入于 v0.6，当前唯一格式为 v0.9（v0.9 增加 Clip-owned effect stack）；历史切换步骤不重新建立旧 reader。`Accepted` 不表示完整 Effects 产品或发布完成；颜色归一化统一不在本批范围。
 - 直接产品来源：[Effects / Compositing / Keyframes R1h](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)（`FXK-REQ-001`–`FXK-REQ-143`、`FXK-SC-001`–`FXK-SC-041`），尤其 `FXK-REQ-053A`–`FXK-REQ-053D`、`FXK-SC-011A`。
 - 上位长期决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)（Sequence 聚合、统一 Program 语义、graph-owned 节目对象、consumer preflight 与 realtime/offline 执行分离）、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)（Clip 聚合根、每 Clip 至多一个视频 Element、层序 = Track 顺序 + Element 顺序）、[ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md)（本地 Rust 共享引擎长期方向）、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)（执行窗口、`movix.program` 唯一语义、compositor 长期归共享本地执行器）、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)（首次发布前破坏性兼容政策）。
 - 相关 Accepted Architecture：[Sequence / Program 长期架构](MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)。
@@ -36,7 +36,7 @@ owner、依赖、compositor 边界 -> 本 Architecture + ADR-0004 / 0008 / 0009 
 - Project JSON 精确编码算法与迁移算法（由 format Contract 拥有）。本架构不提出 v0.6 reader。
 - 渲染库、GPU API、shader、线程、缓存、预渲染、proxy、资源预算或效果引擎选型。
 - Qt Inspector / Timeline lane 的控件布局（由 Desktop UI Foundation 与 Timeline Rendering Architecture 拥有）。
-- 首批之外的 transition 类型、blend mode、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。已交付 Cross Dissolve / Fade From Color / Fade To Color；仍不含 keyframe / 非 Normal blend / effect stack / mask。
+- 首批之外的 transition 类型、blend mode、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。已交付 Cross Dissolve / Fade From Color / Fade To Color 与 Crop/Blur/Sharpen + Rectangle/Ellipse mask；仍不含 keyframe / 非 Normal blend / 自由 mask / mask 动画 / 节点图。
 
 ### 2.3 不得破坏的不变量
 
@@ -300,7 +300,7 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 ```text
 1. 首批：静态 Transform + 静态 Opacity + Normal 多层合成完整闭环（已完成）
 2. transition 家族：Timeline-owned Cross Dissolve / Fade、handles/进度、编辑保护与共享 compositor 加权组（已完成）
-3. effect stack + mask：Clip-owned entry 与关联 mask，按固定顺序执行
+3. effect stack + mask：Clip-owned entry 与关联 mask，按固定顺序执行（已完成）
 4. keyframe：为 Transform / Opacity 增加 Clip-local 动画与插值
 5. 其余 blend mode 与更复杂编辑入口：逐项受控扩展
 ```
@@ -331,6 +331,8 @@ Preview/Export 共享 compositor 加权组与纯色 Fade。旧只读声明余量
 
 - Core `ClipCompositing` 与 Timeline transition、当前 v0.8 closed codec、统一 editing/history、Program 有序层/逐帧转场权重、Preview/native 与 Export 共享 compositor 以及正式 UI 编辑入口已接线；旧自动 fit、top-visible-only 与 per-backend compositor 不再是当前节目路线。
 - 自动证据入口：Core 的 `test_composite_clip_compositing*`、`test_timeline_transitions.py`、editing 的 `test_clip_compositing_edit.py`、`test_timeline_transition_edit.py`、Program 的 `test_composite_program_evaluation.py`、`test_program_transitions.py`、media 的 `test_program_canvas_compositor.py`、`test_transition_compositor_semantics.py`、app 的 `test_transition_admission.py`、Export 的 `test_shared_compositor_consumption.py`、`test_transition_export_backend.py` 与 Qt 的 `test_clip_compositing_editor_semantic.py`、`test_transition_edit_semantic.py`、`test_transition_conflict_semantic.py`、`test_transition_stale_semantic.py`、`test_qt_translation.py`。覆盖精确值/codec、原子拒绝、可取消后台 fresh admission/媒体 revision 身份、Undo/Redo/Save-Reopen、原尺寸裁切/透明/层序、逐帧加权转场、真实 Export backend 像素、确认摘要及真实入口接线。
+- effect stack + static mask 批次：Core 新增 `ClipEffect`/`CropEffectParams`/`BlurEffectParams`/`SharpenEffectParams`/`EffectMask` 与 Clip-owned 有序 `effects`；v0.9 codec 唯一读写并在 split/detach/placement/trim/move 传播；统一 editing 新增七类 effect/mask operation；Program 层携带 enabled stack 并产生 `VIDEO_EFFECT_STACK` capability；唯一共享 compositor 在 display transform 之后、Clip Transform 之前执行 crop/blur/sharpen/mask，Preview native 与 Export PyAV 同批消费；正式 Workspace 提供真实 effect/mask 控件与 monitor-only bypass。
+  自动证据：`tests/core/test_clip_effects.py`、`tests/editing/test_clip_effect_edit.py`、`tests/program/test_program_effects.py`、`tests/media/test_effect_compositor.py`、`tests/export/test_effect_export_backend.py`、`tests/ui/test_clip_effect_stack_semantic.py`（真实控件 + Save/Reopen）。
 - 本轮还修复 scrub 回归测试的 decoder port 接线：`seek(..., scrub=...)` 及 `request_prepared` 是当前生产路径，迟到/失败/关闭回归必须驱动该路径。
 - 用户已授权以自动测试替代其窗口观察；首批静态范围以真实 Workspace 语义控件、Qt 组件/渲染与共享 compositor/实际 Export backend 的自动结果验收，详见[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。未执行的物理设备/DPI、跨端颜色、严格 present 与性能仍 **DEFERRED**；不关闭完整 Effects 产品或发布门。
 

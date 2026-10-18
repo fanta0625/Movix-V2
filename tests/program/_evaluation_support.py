@@ -163,6 +163,7 @@ def _insert(
     at: Time,
     components: tuple[PlacementComponent, ...],
     compositing: ClipCompositing | None = None,
+    effects: tuple[object, ...] = (),
 ) -> None:
     clip = assemble_clip(
         clip_id=clip_id,
@@ -173,6 +174,8 @@ def _insert(
     )
     if compositing is not None:
         object.__setattr__(clip, "compositing", compositing)
+    if effects:
+        object.__setattr__(clip, "effects", tuple(effects))
     project.edit_timeline(project.timeline.id).insert_clip(track_id, clip)
 
 
@@ -189,6 +192,7 @@ def insert_video(
     conform: ConformPolicy = ConformPolicy.NONE,
     element_id: str | None = None,
     compositing: ClipCompositing | None = None,
+    effects: tuple[object, ...] = (),
 ) -> None:
     component = _media_component(
         project,
@@ -207,6 +211,7 @@ def insert_video(
         at=at,
         components=(component,),
         compositing=compositing,
+        effects=effects,
     )
 
 

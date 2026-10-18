@@ -164,6 +164,7 @@ class AVPreviewCoordinator:
         self._source_pixel_aspect_ratios = dict(
             source_pixel_aspect_ratios or {}
         )
+        self._monitor_bypass: frozenset[tuple[str, str]] = frozenset()
         self._duration = program.semantics.header.eos
         self._edit_rate = program.semantics.header.edit_rate
         self._window_position = initial_position
@@ -311,6 +312,7 @@ class AVPreviewCoordinator:
             self._program,
             window,
             source_pixel_aspect_ratios=self._source_pixel_aspect_ratios,
+            monitor_bypass=self._monitor_bypass,
         )
 
     @staticmethod
@@ -438,6 +440,27 @@ class AVPreviewCoordinator:
             reset_device=self._device_epoch > 0 and not scrub,
             prepare_video=scrub,
         )
+
+    def set_monitor_effect_bypass(
+        self,
+        bypass: frozenset[tuple[str, str]],
+    ) -> AVPreviewState:
+        """Apply one session-only monitor comparison bypass.
+
+        Only the listed (clip_id, effect_id) entries are skipped in the Program
+        Preview demand. Project, history, dirty, revision, selection and the
+        Export plan are untouched; clearing the set restores the exact saved
+        stack on the next refresh.
+        """
+
+        self._ensure_open()
+        resolved = frozenset(bypass)
+        if resolved == self._monitor_bypass:
+            return self._state
+        self._monitor_bypass = resolved
+        self._program_projection = None
+        self._ensure_window()
+        return self.refresh()
 
     def refresh(self) -> AVPreviewState:
         """Invalidate all runtime work and re-plan the exact current position."""
