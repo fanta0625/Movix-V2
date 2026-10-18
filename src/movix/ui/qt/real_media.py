@@ -191,7 +191,46 @@ class _PreviewVideoDecodeThread(QThread):
                 _decode_error(error),
             )
             return
-        executor.submit(demand, serial)
+        ready = executor.submit(demand, serial)
+        if ready is not None:
+            # Authority is established by Rust before an exact prepared frame
+            # leaves its private slot. Deliver it in this call so the owner can
+            # publish FRAME directly, without an artificial LOADING event turn.
+            self._handle_delivery(ready)
+            completed = self._take_request(serial)
+            if completed is not None:
+                self._signals.finished.emit(
+                    _FinishedVideoRequest(
+                        request=completed, serial=serial, cancelled=False,
+                    )
+                )
+
+    def submit_prepared(
+        self,
+        request: PreviewRequest,
+        serial: int,
+    ) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            self._latest_serial = serial
+            self._requests[serial] = request
+        try:
+            demand = self._demand(request)
+            executor = self._ensure_executor()
+        except Exception as error:
+            self._defer_failure(request, serial, _decode_error(error))
+            return
+        ready = executor.submit_prepared(demand, serial)
+        if ready is not None:
+            self._handle_delivery(ready)
+            completed = self._take_request(serial)
+            if completed is not None:
+                self._signals.finished.emit(
+                    _FinishedVideoRequest(
+                        request=completed, serial=serial, cancelled=False,
+                    )
+                )
 
     def prefetch(
         self,
@@ -535,6 +574,16 @@ class PyAVVideoDecoderAdapter(QObject):
             self._latest_serial,
         )
 
+    def request_prepared(self, request: PreviewRequest) -> None:
+        if not isinstance(request, PreviewRequest):
+            raise TypeError("request must be a PreviewRequest")
+        if self._closed:
+            raise RuntimeError("PyAV video decoder adapter is closed")
+        self._latest_serial += 1
+        self._latest_request = request
+        self._has_live_request = True
+        self._thread.submit_prepared(request, self._latest_serial)
+
     def prefetch(
         self,
         request: PreviewRequest,
@@ -559,7 +608,7 @@ class PyAVVideoDecoderAdapter(QObject):
         self,
         request: PreviewRequest | None,
     ) -> None:
-        """Set or clear the cross-source cut prewarm target.
+        """Set or clear the bounded cross-source cut prewarm target.
 
         A prewarm is a bounded, best-effort future decode for the next Program
         contribution's cut point.  It never becomes the displayed frame without

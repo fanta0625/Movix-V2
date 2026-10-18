@@ -889,9 +889,21 @@ impl NativeVideoExecutor {
         py: Python<'_>,
         demand: Py<NativeVideoDemand>,
         serial: i64,
-    ) {
+    ) -> Option<NativeVideoDelivery> {
         let demand = demand.borrow(py).inner.clone();
-        self.inner.submit(demand, serial);
+        self.inner.submit(demand, serial).map(NativeVideoDelivery::from)
+    }
+
+    fn submit_prepared(
+        &self,
+        py: Python<'_>,
+        demand: Py<NativeVideoDemand>,
+        serial: i64,
+    ) -> Option<NativeVideoDelivery> {
+        let demand = demand.borrow(py).inner.clone();
+        self.inner
+            .submit_prepared(demand, serial)
+            .map(NativeVideoDelivery::from)
     }
 
     fn prefetch(
@@ -907,10 +919,16 @@ impl NativeVideoExecutor {
     /// Set or clear the cross-source cut prewarm target.  Passing `None`
     /// clears the queued/in-flight prewarm without touching the authoritative
     /// demand or the same-source lookahead.
-    #[pyo3(signature = (demand=None))]
-    fn prewarm(&self, py: Python<'_>, demand: Option<Py<NativeVideoDemand>>) {
+    #[pyo3(signature = (demand=None, following=None))]
+    fn prewarm(
+        &self,
+        py: Python<'_>,
+        demand: Option<Py<NativeVideoDemand>>,
+        following: Option<Py<NativeVideoDemand>>,
+    ) {
         let demand = demand.map(|value| value.borrow(py).inner.clone());
-        self.inner.set_prewarm(demand);
+        let following = following.map(|value| value.borrow(py).inner.clone());
+        self.inner.set_prewarm(demand, following);
     }
 
     fn cancel(&self, generation: i64) {

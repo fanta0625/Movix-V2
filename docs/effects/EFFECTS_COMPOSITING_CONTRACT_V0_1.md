@@ -337,6 +337,7 @@ PreviewLayerRequest {
 - **物理 source 身份不同即禁止复用**：`media_path`、`container_stream_index`、`format_stream_id`、`binding_kind`、`source_revision` 任一不同都不得命中共有 decode session，也不得用另一绑定/路径/revision 的已解码帧冒充。
 - native executor 的 open/decode/swscale/像素复制与取消谓词不获取 Python GIL；独立 session 的 Python API 仍保留原有 callback 与 I/O 释放 GIL 行为。共享 compositor 可复用 worker-owned `f64` 累加缓冲，但每次必须清零；无 Core display transform 时借用输入 raster，不复制整图。逐层混合与最终量化均保持协作取消，像素阶段和舍入规则不变。
 - **合成帧缓存以完整合成帧身份（§7.1）为键**：同一物理 source 的不同 `transform`/`opacity`/`blend`/精确 sample/PAR/层序必须各自独立合成；decode 可复用，但不得把某参数组合的 Canvas 帧复用到另一参数组合。
+- **已完成帧的原子 promotion**：新权威请求建立时，完整身份逐值匹配且仍有效的已完成 speculative 帧可在同一提交锁内提升，并经既有 bridge 在 request 调用内按 frame → finished 顺序交付；worker 只接续游标与资源回收，不重复完成。`A+B → A` 等层栈切点命中时直接发布正确新帧，无人为 `LOADING` 空窗；未命中或未完成仍如实加载，不延长已结束层的旧画面，不把旧 `A+B` 合成帧当成 `A`。
 - 执行预算由共享 compositor 的工作字节模型与声明预算决定，不设固定层数产品上限；具体 instant 超过预算时以 typed 资源失败 `BLOCKED`，不得静默丢层。有界 speculative（lookahead/prewarm）不计入交付，且在新权威需求到达时让出。
 - **聚焦身份向量**：至少覆盖 (a) 同 `asset_id` 但 `binding_kind` 不同（如 stream selection 变化）→ 不共用 decode、各自取样；(b) 同物理 `media_path` 但 `source_revision` 变化 → 旧 session 不得复用、旧帧不得投递；(c) 同物理 `SourceIdentity`、同时间映射且仅 `ClipTransform`/`opacity` 不同 → decode 复用、合成帧必须按新参数重算（结果不得等同旧参数）；(d) 同物理 source 不同 `container_stream_index`/`format_stream_id` → 分开 session；(e) 不同 `media_path`（relink/replace）→ 不得命中共有 session。
 - 同源 lookahead 仅在同段（有序层 identity 集合与参数不变）且下一 edit-frame 完整可解析时发出，按层预取；跨段不预取。cut-prewarm 仅对窗口内可解析的相邻贡献保持既有有界语义；跨 gap/EOS/缺 revision 一律 `None`。

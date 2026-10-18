@@ -419,7 +419,7 @@ class AVPreviewCoordinator:
         )
         return self._state
 
-    def seek(self, at: Time) -> AVPreviewState:
+    def seek(self, at: Time, *, scrub: bool = False) -> AVPreviewState:
         self._ensure_open()
         if not isinstance(at, Time):
             raise TypeError("at must be a Time")
@@ -434,7 +434,8 @@ class AVPreviewCoordinator:
         return self._new_generation(
             position=aligned,
             requested_playing=requested,
-            reset_device=self._device_epoch > 0,
+            reset_device=self._device_epoch > 0 and not scrub,
+            prepare_video=scrub,
         )
 
     def refresh(self) -> AVPreviewState:
@@ -1048,6 +1049,7 @@ class AVPreviewCoordinator:
         reset_device: bool,
         clear_error: bool = False,
         bump_generation: bool = True,
+        prepare_video: bool = False,
     ) -> AVPreviewState:
         self._window_position = position
         # A generation discontinuity (seek/scrub/retry/refresh) never reuses
@@ -1215,9 +1217,10 @@ class AVPreviewCoordinator:
             return self._set_caught_error(reset_exception, "port")
         if reset_failure is not None:
             return self._set_port_error(reset_failure)
-        self._issue_video_request(video_request)
-        self._sync_video_lookahead()
-        self._sync_video_cut_prewarm()
+        self._issue_video_request(video_request, prepare=prepare_video)
+        if not prepare_video:
+            self._sync_video_lookahead()
+            self._sync_video_cut_prewarm()
         if requested_playing:
             if clock_kind is PlaybackClockKind.AUDIO_DEVICE:
                 return self._play_with_audio_clock()
@@ -1791,7 +1794,7 @@ class AVPreviewCoordinator:
         self._select_video_frame()
         self._check_hard_video_lag()
 
-    def _issue_video_request(self, request) -> None:
+    def _issue_video_request(self, request, *, prepare: bool = False) -> None:
         if request is None or self._video_decoder is None:
             return
         if self._video_request_pending == request:
@@ -1805,16 +1808,22 @@ class AVPreviewCoordinator:
                 request.timeline_time > pending.timeline_time
             )
             return
+        # A decoder may immediately deliver an exact, already prepared frame.
+        # Register before calling the port so acceptance can clear this request
+        # without an outer assignment restoring a phantom in-flight task.
+        self._video_request_pending = request
+        self._video_request_merged = False
         try:
-            self._video_decoder.request(request)
+            if prepare and hasattr(self._video_decoder, "request_prepared"):
+                self._video_decoder.request_prepared(request)
+            else:
+                self._video_decoder.request(request)
         except PlaybackPortFailure as error:
             self._set_port_error(error)
             return
         except Exception as error:
             self._set_caught_error(error, "port")
             return
-        self._video_request_pending = request
-        self._video_request_merged = False
 
     def _can_reuse_inflight_video_request(self, pending, request) -> bool:
         """Return whether continuous playback may merge the next video tick."""

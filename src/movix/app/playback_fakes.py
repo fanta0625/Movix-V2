@@ -445,6 +445,12 @@ class FakeVideoDecoder:
         self._pending = request
         self._requests.append(request)
 
+    def request_prepared(
+        self,
+        request: PreviewRequest,
+    ) -> None:
+        self.request(request)
+
     def prefetch(
         self,
         request: PreviewRequest,
@@ -462,11 +468,9 @@ class FakeVideoDecoder:
         self._ensure_open()
         if self._pending_prewarm is not None:
             self._cancelled.append(self._pending_prewarm)
-            self._pending_prewarm = None
-        if request is None:
-            return
         self._pending_prewarm = request
-        self._prewarmed.append(request)
+        if request is not None:
+            self._prewarmed.append(request)
 
     def complete_next(self, *, label: str = "fake video frame") -> AVPreviewFrame:
         self._ensure_open()

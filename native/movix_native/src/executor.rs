@@ -952,6 +952,7 @@ struct Task {
     serial: i64,
     token: u64,
     kind: TaskKind,
+    must_finish: bool,
 }
 
 struct SpeculativeSlot {
@@ -964,6 +965,7 @@ struct State {
     authoritative: Option<Task>,
     lookahead: Option<Task>,
     prewarm: Option<Task>,
+    prewarm_following: Option<Task>,
     slots: Vec<SpeculativeSlot>,
     deliveries: VecDeque<Delivery>,
     cancel_below: i64,
@@ -976,9 +978,13 @@ struct State {
     /// Last issued prewarm target; survives steady authoritative submits and
     /// the worker taking the task.
     prewarm_demand: Option<VideoDemand>,
+    prewarm_following_demand: Option<VideoDemand>,
+    prewarm_authority: bool,
     pinned_sources: Vec<DecodeContextIdentity>,
     /// Authoritative frames promoted from a cross-source cut prewarm slot.
     promoted_prewarms: u64,
+    /// Already delivered by submit; the worker only adopts cursors and prunes.
+    inline_promotion: Option<i64>,
     closed: bool,
 }
 
@@ -988,6 +994,7 @@ impl State {
             authoritative: None,
             lookahead: None,
             prewarm: None,
+            prewarm_following: None,
             slots: Vec::new(),
             deliveries: VecDeque::new(),
             cancel_below: 0,
@@ -996,8 +1003,11 @@ impl State {
             prewarm_token: 0,
             lookahead_demand: None,
             prewarm_demand: None,
+            prewarm_following_demand: None,
+            prewarm_authority: false,
             pinned_sources: Vec::new(),
             promoted_prewarms: 0,
+            inline_promotion: None,
             closed: false,
         }
     }
@@ -1007,6 +1017,7 @@ impl State {
             return;
         }
         self.latest_serial = serial;
+        self.inline_promotion = None;
         self.pinned_sources = demand.layers.iter()
             .map(|layer| decode_context(layer, demand.program_time, false))
             .collect();
@@ -1023,7 +1034,41 @@ impl State {
             serial,
             token: 0,
             kind: TaskKind::Authoritative,
+            must_finish: false,
         });
+    }
+
+    /// Establish authority before consuming an exact completed private frame.
+    /// No decode or composition is performed while holding the state lock.
+    fn submit_ready(&mut self, demand: VideoDemand, serial: i64) -> Option<Delivery> {
+        self.submit(demand.clone(), serial);
+        if self.closed || demand.generation <= self.cancel_below {
+            return None;
+        }
+        let frame = self.take_promotable(&demand)?;
+        self.inline_promotion = Some(serial);
+        Some(Delivery::Frame {
+            serial,
+            promoted: true,
+            presentation: frame.presentation,
+            width: frame.width,
+            height: frame.height,
+            line_size: frame.line_size,
+            payload: frame.payload,
+        })
+    }
+
+    fn submit_prepared(
+        &mut self,
+        demand: VideoDemand,
+        serial: i64,
+    ) -> Option<Delivery> {
+        self.set_prewarm_pair(Some(demand.clone()), None);
+        self.prewarm_authority = true;
+        if let Some(task) = self.prewarm.as_mut() {
+            task.must_finish = true;
+        }
+        self.submit_ready(demand, serial)
     }
 
     fn prefetch(&mut self, demand: VideoDemand, serial: i64) {
@@ -1037,6 +1082,7 @@ impl State {
             serial,
             token: self.lookahead_token,
             kind: TaskKind::Lookahead,
+            must_finish: false,
         });
         // A replaced lookahead invalidates a completed slot for the old target
         // before it could ever be promoted; a prewarm slot is untouched.
@@ -1049,16 +1095,34 @@ impl State {
     /// authoritative serial; it is valid while its token is current and its
     /// generation is above the cancel floor.  Passing `None` clears it.
     fn set_prewarm(&mut self, demand: Option<VideoDemand>) {
+        self.set_prewarm_pair(demand, None);
+    }
+
+    fn set_prewarm_pair(
+        &mut self,
+        demand: Option<VideoDemand>,
+        following: Option<VideoDemand>,
+    ) {
         if self.closed {
             return;
         }
         self.prewarm_token += 1;
+        self.prewarm_authority = false;
         self.prewarm_demand = demand.clone();
+        self.prewarm_following_demand = following.clone();
         self.prewarm = demand.map(|demand| Task {
             demand,
             serial: self.latest_serial,
             token: self.prewarm_token,
             kind: TaskKind::Prewarm,
+            must_finish: false,
+        });
+        self.prewarm_following = following.map(|demand| Task {
+            demand,
+            serial: self.latest_serial,
+            token: self.prewarm_token,
+            kind: TaskKind::Prewarm,
+            must_finish: false,
         });
         self.prune_slots();
     }
@@ -1093,16 +1157,32 @@ impl State {
         {
             self.prewarm_demand = None;
         }
+        if let Some(task) = &self.prewarm_following {
+            if task.demand.generation <= self.cancel_below {
+                self.prewarm_following = None;
+                self.prewarm_token += 1;
+            }
+        }
+        if self
+            .prewarm_following_demand
+            .as_ref()
+            .is_some_and(|demand| demand.generation <= self.cancel_below)
+        {
+            self.prewarm_following_demand = None;
+        }
         self.prune_slots();
     }
 
     fn close(&mut self) {
         self.closed = true;
+        self.inline_promotion = None;
         self.authoritative = None;
         self.lookahead = None;
         self.prewarm = None;
+        self.prewarm_following = None;
         self.lookahead_demand = None;
         self.prewarm_demand = None;
+        self.prewarm_following_demand = None;
         self.slots.clear();
         self.deliveries.clear();
     }
@@ -1125,7 +1205,9 @@ impl State {
 
     #[cfg(test)]
     fn store_speculative(&mut self, demand: VideoDemand, frame: FrameData) {
-        let kind = if self.prewarm_demand.as_ref() == Some(&demand) {
+        let kind = if self.prewarm_following_demand.as_ref() == Some(&demand)
+            || self.prewarm_demand.as_ref() == Some(&demand)
+        {
             TaskKind::Prewarm
         } else {
             TaskKind::Lookahead
@@ -1181,6 +1263,7 @@ impl State {
     /// it.  A superseded generation (<= cancel floor) never keeps a slot.
     fn prune_slots(&mut self) {
         let lookahead = self.lookahead_demand.clone();
+        let prewarm_following = self.prewarm_following_demand.clone();
         let prewarm = self.prewarm_demand.clone();
         let authoritative = self
             .authoritative
@@ -1190,6 +1273,7 @@ impl State {
         self.slots.retain(|slot| {
             lookahead.as_ref() == Some(&slot.demand)
                 || prewarm.as_ref() == Some(&slot.demand)
+                || prewarm_following.as_ref() == Some(&slot.demand)
                 || authoritative.as_ref() == Some(&slot.demand)
         });
     }
@@ -1197,7 +1281,9 @@ impl State {
     fn speculative_source_identities(&self) -> Vec<DecodeContextIdentity> {
         let mut identities = Vec::new();
         for (demand, prewarm) in [
-            (&self.lookahead_demand, false), (&self.prewarm_demand, true),
+            (&self.lookahead_demand, false),
+            (&self.prewarm_demand, true),
+            (&self.prewarm_following_demand, true),
         ] {
             if let Some(demand) = demand {
                 identities.extend(demand.layers.iter().map(|layer| {
@@ -1244,13 +1330,27 @@ impl VideoExecutor {
         }
     }
 
-    pub fn submit(&self, demand: VideoDemand, serial: i64) {
-        {
-            let mut state = self.shared.state.lock().unwrap();
-            state.submit(demand, serial);
-        }
+    pub fn submit(&self, demand: VideoDemand, serial: i64) -> Option<Delivery> {
+        let ready = self.shared.state.lock().unwrap().submit_ready(demand, serial);
         self.shared.cancel_flag.store(false, Ordering::SeqCst);
         self.shared.condvar.notify_all();
+        ready
+    }
+
+    pub fn submit_prepared(
+        &self,
+        demand: VideoDemand,
+        serial: i64,
+    ) -> Option<Delivery> {
+        let ready = self
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .submit_prepared(demand, serial);
+        self.shared.cancel_flag.store(false, Ordering::SeqCst);
+        self.shared.condvar.notify_all();
+        ready
     }
 
     pub fn prefetch(&self, demand: VideoDemand, serial: i64) {
@@ -1261,10 +1361,14 @@ impl VideoExecutor {
         self.shared.condvar.notify_all();
     }
 
-    pub fn set_prewarm(&self, demand: Option<VideoDemand>) {
+    pub fn set_prewarm(
+        &self,
+        demand: Option<VideoDemand>,
+        following: Option<VideoDemand>,
+    ) {
         {
             let mut state = self.shared.state.lock().unwrap();
-            state.set_prewarm(demand);
+            state.set_prewarm_pair(demand, following);
         }
         self.shared.condvar.notify_all();
     }
@@ -1378,8 +1482,18 @@ fn speculative_stop(shared: &Shared, task: &Task) -> Option<SpeculativeStop> {
     if !valid {
         return Some(SpeculativeStop::Superseded);
     }
-    if state.authoritative.is_some() {
-        return Some(SpeculativeStop::Yield);
+    if state.authoritative.is_some() && !task.must_finish {
+        // Entering a new stacked contribution is the deadline-sensitive case:
+        // the complete target has more layers than the current authoritative
+        // frame. Let that bounded prewarm finish once started; otherwise every
+        // steady frame can interrupt it before the new layer is ready. Exit
+        // prewarms remain yieldable because their target is cheaper and the
+        // authoritative frame must stay responsive.
+        let entering_layer = task.kind == TaskKind::Prewarm
+            && task.demand.layers.len() > state.pinned_sources.len();
+        if !entering_layer {
+            return Some(SpeculativeStop::Yield);
+        }
     }
     None
 }
@@ -1409,7 +1523,11 @@ fn requeue_speculative(shared: &Shared, task: Task) {
         }
         TaskKind::Prewarm => {
             if task.token == state.prewarm_token {
-                state.prewarm = Some(task);
+                if state.prewarm_demand.as_ref() == Some(&task.demand) {
+                    state.prewarm = Some(task);
+                } else if state.prewarm_following_demand.as_ref() == Some(&task.demand) {
+                    state.prewarm_following = Some(task);
+                }
             }
         }
         TaskKind::Authoritative => {}
@@ -1425,6 +1543,8 @@ enum Work {
         task: Task,
         promoted: Option<FrameData>,
     },
+    /// Its exact frame was delivered by submit; only cursor adoption remains.
+    InlinePromoted(Task),
     /// An authoritative task that was already superseded when selected.
     SupersededAuthoritative { serial: i64 },
     /// A valid speculative task (lookahead or prewarm).
@@ -1432,18 +1552,23 @@ enum Work {
 }
 
 /// Pick the next unit of work by deterministic priority: authoritative first,
-/// then the same-source lookahead, then the cross-source cut prewarm.  The
-/// authoritative selection and its promotion lookup happen under one state
-/// lock, so promotion is deterministic regardless of when a concurrent
-/// `prewarm(None)` runs.  A bounded prewarm can never starve the authoritative
-/// frame.
+/// then the cross-source cut prewarm, then the same-source lookahead.  Cut
+/// preparation has a real playback deadline; ordinary lookahead is useful only
+/// after that deadline-sensitive work has had a chance to run.  A bounded
+/// prewarm can never starve the authoritative frame.
 fn next_work(shared: &Shared) -> Option<Work> {
     let mut state = shared.state.lock().unwrap();
     loop {
         if state.closed {
             return None;
         }
+        if state.prewarm_authority {
+            if let Some(task) = state.prewarm.take() {
+                return Some(Work::Speculative(task));
+            }
+        }
         if let Some(task) = state.authoritative.take() {
+            state.prewarm_authority = false;
             if task.demand.generation <= state.cancel_below
                 || task.serial != state.latest_serial
             {
@@ -1451,13 +1576,19 @@ fn next_work(shared: &Shared) -> Option<Work> {
                     serial: task.serial,
                 });
             }
+            if state.inline_promotion.take() == Some(task.serial) {
+                return Some(Work::InlinePromoted(task));
+            }
             let promoted = state.take_promotable(&task.demand);
             return Some(Work::Authoritative { task, promoted });
         }
-        if let Some(task) = state.lookahead.take() {
+        if let Some(task) = state.prewarm.take() {
             return Some(Work::Speculative(task));
         }
-        if let Some(task) = state.prewarm.take() {
+        if let Some(task) = state.prewarm_following.take() {
+            return Some(Work::Speculative(task));
+        }
+        if let Some(task) = state.lookahead.take() {
             return Some(Work::Speculative(task));
         }
         state = shared.condvar.wait(state).unwrap();
@@ -1496,12 +1627,41 @@ fn prune_sessions(
         .store(sessions.len(), Ordering::SeqCst);
 }
 
+/// Promotion transfers prepared cursors without touching an existing live one.
+fn adopt_prewarm_sessions(
+    sessions: &mut HashMap<DecodeContextIdentity, VideoSourceSession>,
+    order: &mut VecDeque<DecodeContextIdentity>,
+    demand: &VideoDemand,
+) {
+    for layer in &demand.layers {
+        let warm = decode_context(layer, demand.program_time, true);
+        let live = decode_context(layer, demand.program_time, false);
+        if !sessions.contains_key(&live) {
+            if let Some(session) = sessions.remove(&warm) {
+                order.retain(|key| key != &warm);
+                sessions.insert(live.clone(), session);
+                order.push_back(live);
+            }
+        }
+    }
+}
+
 fn worker_loop(shared: Arc<Shared>) {
     let mut sessions: HashMap<DecodeContextIdentity, VideoSourceSession> = HashMap::new();
     let mut order: VecDeque<DecodeContextIdentity> = VecDeque::new();
     let mut accumulator = Vec::new();
     while let Some(work) = next_work(&shared) {
         let task = match work {
+            Work::InlinePromoted(task) => {
+                if !is_task_superseded(&shared, &task) {
+                    adopt_prewarm_sessions(&mut sessions, &mut order, &task.demand);
+                }
+                // The submit caller delivers both frame and completion in
+                // order. Never race its request lookup with a worker finish.
+                let keep = shared.state.lock().unwrap().pinned_sources.clone();
+                prune_sessions(&shared, &mut sessions, &mut order, &keep);
+                continue;
+            }
             Work::SupersededAuthoritative { serial } => {
                 push_delivery(
                     &shared,
@@ -1514,19 +1674,7 @@ fn worker_loop(shared: Arc<Shared>) {
             }
             Work::Authoritative { task, promoted } => {
                 if let Some(frame) = promoted {
-                    // A promoted cut owns the prewarmed cursor too. Transfer it
-                    // only when no live playback cursor already owns that key.
-                    for layer in &task.demand.layers {
-                        let warm = decode_context(layer, task.demand.program_time, true);
-                        let live = decode_context(layer, task.demand.program_time, false);
-                        if !sessions.contains_key(&live) {
-                            if let Some(session) = sessions.remove(&warm) {
-                                order.retain(|key| key != &warm);
-                                sessions.insert(live.clone(), session);
-                                order.push_back(live);
-                            }
-                        }
-                    }
+                    adopt_prewarm_sessions(&mut sessions, &mut order, &task.demand);
                     push_delivery(
                         &shared,
                         Delivery::Frame {
@@ -2404,6 +2552,7 @@ mod tests {
             serial,
             token: 0,
             kind,
+            must_finish: false,
         }
     }
 
@@ -2438,6 +2587,7 @@ mod tests {
             serial: 5,
             token: 3,
             kind: TaskKind::Lookahead,
+            must_finish: false,
         };
         assert!(!is_task_superseded(&shared, &spec));
         shared.state.lock().unwrap().lookahead_token = 4;
@@ -2462,6 +2612,7 @@ mod tests {
             serial: 5,
             token: 3,
             kind: TaskKind::Prewarm,
+            must_finish: false,
         };
         assert!(!is_task_superseded(&shared, &prewarm));
         // Steady authoritative frames advance the serial; the prewarm stays.
@@ -2480,7 +2631,7 @@ mod tests {
     }
 
     #[test]
-    fn next_work_prefers_authoritative_then_lookahead_then_prewarm() {
+    fn next_work_prefers_authoritative_then_prewarm_then_lookahead() {
         let shared = shared_state();
         {
             let mut state = shared.state.lock().unwrap();
@@ -2494,12 +2645,28 @@ mod tests {
         ));
         assert!(matches!(
             next_work(&shared).unwrap(),
-            Work::Speculative(task) if task.kind == TaskKind::Lookahead
+            Work::Speculative(task) if task.kind == TaskKind::Prewarm
         ));
         assert!(matches!(
             next_work(&shared).unwrap(),
-            Work::Speculative(task) if task.kind == TaskKind::Prewarm
+            Work::Speculative(task) if task.kind == TaskKind::Lookahead
         ));
+    }
+
+    #[test]
+    fn entering_prewarm_is_not_yielded_by_steady_authority() {
+        let shared = shared_state();
+        let task = {
+            let mut state = shared.state.lock().unwrap();
+            state.submit(demand(1, "a", 0), 1);
+            let mut entering = demand(1, "a", 1);
+            entering.layers.push(layer("b", 1));
+            state.set_prewarm(Some(entering));
+            state.prewarm.take().expect("prewarm")
+        };
+        shared.state.lock().unwrap().submit(demand(1, "a", 1), 2);
+
+        assert_eq!(speculative_stop(&shared, &task), None);
     }
 
     #[test]
@@ -2522,6 +2689,88 @@ mod tests {
         let promoted = state.take_promotable(&demand(1, "b", 50)).expect("promote");
         assert_eq!(promoted.payload, vec![7, 7, 7]);
         assert_eq!(state.promoted_prewarms, 1);
+    }
+
+    #[test]
+    fn ready_overlay_exit_is_promoted_in_submit_and_not_delivered_twice() {
+        let shared = shared_state();
+        let mut before = demand(1, "a", 0);
+        before.layers.push(layer("b", 0));
+        let after = demand(1, "a", 1);
+        {
+            let mut state = shared.state.lock().unwrap();
+            state.submit(before, 1);
+            state.set_prewarm(Some(after.clone()));
+            state.store_speculative(after.clone(), frame(23));
+            let ready = state.submit_ready(after, 2).expect("inline frame");
+            assert!(matches!(ready, Delivery::Frame {
+                serial: 2, promoted: true, ref payload, ..
+            } if payload == &[23, 23, 23]));
+            state.set_prewarm(None);
+            assert!(state.slots.is_empty());
+            assert_eq!(state.promoted_prewarms, 1);
+        }
+        assert!(matches!(next_work(&shared), Some(Work::InlinePromoted(task))
+            if task.serial == 2));
+        let state = shared.state.lock().unwrap();
+        assert!(state.authoritative.is_none());
+        assert!(state.inline_promotion.is_none());
+    }
+
+    #[test]
+    fn inline_promotion_requires_the_complete_exact_demand() {
+        let target = demand(1, "a", 1);
+        let mut state = State::new();
+        state.submit(demand(1, "a", 0), 1);
+        state.set_prewarm(Some(target.clone()));
+        state.store_speculative(target.clone(), frame(7));
+        let mut wrong_stack = target.clone();
+        wrong_stack.layers.push(layer("b", 1));
+        assert!(state.submit_ready(wrong_stack, 2).is_none());
+        let mut wrong_sample = target.clone();
+        wrong_sample.layers[0].sample_time = Rational::new(2, 25);
+        assert!(state.submit_ready(wrong_sample, 3).is_none());
+        let mut wrong_revision = target.clone();
+        wrong_revision.layers[0].contribution = contribution("a", 2);
+        assert!(state.submit_ready(wrong_revision, 4).is_none());
+        assert_eq!(state.slots.len(), 1);
+        assert!(state.submit_ready(target, 5).is_some());
+    }
+
+    #[test]
+    fn cancelled_or_closed_preparation_cannot_deliver_inline() {
+        for close in [false, true] {
+            let mut state = State::new();
+            let target = demand(1, "a", 1);
+            state.submit(demand(1, "a", 0), 1);
+            state.set_prewarm(Some(target.clone()));
+            state.store_speculative(target.clone(), frame(7));
+            if close {
+                state.close();
+            } else {
+                state.cancel(1);
+            }
+            assert!(state.submit_ready(target, 2).is_none());
+            assert!(state.inline_promotion.is_none());
+            assert_eq!(state.promoted_prewarms, 0);
+        }
+    }
+
+    #[test]
+    fn replacing_inline_authority_keeps_only_the_newest_work() {
+        let shared = shared_state();
+        {
+            let mut state = shared.state.lock().unwrap();
+            let target = demand(1, "a", 1);
+            state.submit(demand(1, "a", 0), 1);
+            state.set_prewarm(Some(target.clone()));
+            state.store_speculative(target.clone(), frame(7));
+            assert!(state.submit_ready(target, 2).is_some());
+            state.submit(demand(1, "b", 2), 3);
+        }
+        assert!(matches!(next_work(&shared), Some(Work::Authoritative {
+            task, promoted: None,
+        }) if task.serial == 3));
     }
 
     #[test]

@@ -71,7 +71,7 @@ _PREVIEW_ADMISSION_FALLBACK_MESSAGE = "Preview admission is unavailable."
 # once per window (and only when no scrub seek is in flight). The short delay
 # also lets the just-accepted frame be painted before the next seek clears the
 # panel, without changing any generation/media invalidation rule.
-_SCRUB_COALESCE_FLUSH_MS = 16
+_SCRUB_COALESCE_FLUSH_MS = 32
 _PREVIEW_PLAN_CODES = frozenset(
     {
         "invalid_project_type",
@@ -759,7 +759,7 @@ class _WorkspacePreviewRuntime(QObject):
             self._scrub_seek_in_flight = False
             self._scrub_in_flight_generation = None
             return
-        state = self._coordinator.seek(target)
+        state = self._coordinator.seek(target, scrub=True)
         self._scrub_submitted_target = target
         self._scrub_seek_in_flight = True
         self._scrub_in_flight_generation = state.generation

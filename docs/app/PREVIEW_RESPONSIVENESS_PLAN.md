@@ -20,6 +20,14 @@
 - 人工复验：使用正式 `movix PATH_TO_PROJECT` 打开单独保存的本机重叠测试工程（标准 fixture 已恢复，不再承载本机编辑数据）；在物理 Windows console、原窗口大小与 DPI 下重复播放同源错位重叠区，检查画面持续更新、声音连续、暂停恢复/seek/退出重叠区可响应且控制台无 traceback。用户已通过正式入口人工确认本次多轨重叠播放优化无问题（该反馈未逐项声明其余 GUI 场景，不扩大验收范围）；定量前后对照未执行，用户工程分项耗时与 Preview present/FPS 均 `NOT-MEASURED`。
 - 自动验证收口（代码基线 `2e4dbda`）：本机工程已逐字节备份并校验 SHA-256，相对媒体同步复制、Core 校验通过；标准 `preview_project.movix.json` 恢复为 HEAD 内容。恢复后 fixture/Program Monitor refresh 聚焦回归通过，完整 pytest 为 **4633 passed、6 skipped、5 warnings，729.11 秒**；native `cargo test` 为 **120 passed**，native 环境检查与生产 loader 导入通过。6 个跳过分别为 5 个不同音频 provider/build 的参考元数据检查、1 个环境不允许创建 symlink 的测试，不是 PySide6 缺失；5 个 warning 均为 Qt seek signal disconnect 警告，未作为错误屏蔽。此前 600 秒运行限制不足以完成全量回归，多标签疑似挂起用例独立及全量运行均通过，未复现死锁。完整自动回归通过不替代物理 GUI、性能量化或发布门。
 
+## 层栈切点的已完成帧交付修复
+
+- 定位：标准 `preview_project.movix.json` 的 `0.52s` 是上层结束、下层继续的 `A+B → A` 切点。真实 Workspace 语义 Driver 冻结 transport clock，先等待完整切后帧进入 native 私有槽，再跨过切点；修复前仍观察到 `LOADING → FRAME`，证明该场景不只是预热不足，而是已完成帧仍多等一次异步交付。
+- 实现：Rust 提交时在同一锁内先建立新 serial 的权威身份，再提升完整逐值匹配的已完成帧；bridge 经既有信号在调用内按 frame → finished 顺序交付，worker 只接续游标和回收资源。coordinator 在调用 decoder 前登记 pending，允许同步接受正确清除 pending。未完成/不匹配仍异步加载，不延长旧层画面、不隐藏真实 loading、不改变缓存预算、Program 时间或音频时钟；规则见 [AV Preview §5](AV_PREVIEW_COORDINATION_V0_1.md#5-端口与-fake) 与 [Effects §7.2](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#72-取消--latest-wins--cache-预算)。
+- 自动证据：同一真实 Qt 语义回归覆盖预热命中时所有切后发布状态均为 `FRAME`、显示精确 `0.52s` 的单层帧；故意在既有 decoder port 禁用预热时必须如实 `LOADING`，且不得残留双层旧帧。另覆盖同步完成不恢复 phantom pending、完整身份不符/取消/close 不提升与 latest-wins；Project/history/dirty/revision 不变。自动测试不证明物理无闪烁或所有冷解码切点均已预热。
+- 验证收口：release native 已重建并安装，环境检查及生产 loader/PyAV 共存通过；Rust **124 passed**，最终聚焦 app/Qt **132 passed**，完整 pytest **4636 passed、6 skipped、5 warnings，626.68 秒**。PySide6 真实执行，6 个跳过仍为 5 个音频 provider/build 参考差异与 1 个 symlink 权限限制，5 个 warning 仍为既有 Qt seek signal disconnect 警告，未屏蔽。新增缓存命中同步 frame/finished 断言已在最终聚焦回归复验，diff/归属与新增文档链接检查通过；任务临时产物在交付前清理，标准 fixture 与本机测试工程未修改。
+- 本轮正式 GUI **待用户复验**，不复用前批“多轨重叠播放无问题”作为这个新切点的通过证据。累计清单保留上一节已确认范围，本轮新增项：本地物理 Windows console、原窗口/DPI/默认音频设备，执行 `movix "test/测试用/preview-overlap-local-2e4dbda/preview_overlap_local.movix"`，从上层结束前约 1 秒开始播放并重复穿过退出重叠边界；上层应在边界立即消失、下层继续更新，已准备好的切点不闪“加载中”，无旧上层残影，声音连续、暂停/seek/重新播放/关闭可响应、控制台无 traceback。可另用 `movix tests/fixtures/media/preview_project.movix.json` 检查 `0.52s` 切点。无物理桌面时此项保持 `DEFERRED`；物理 present/FPS 与极端冷解码延迟仍未测量。
+
 ## 本轮测量与判断
 
 1. 固定可重现、合法且不含本机私有数据的工程/媒体，以及正式 `movix` 的同一设备、窗口大小、DPI、显示刷新率、素材 codec/分辨率/帧率、原媒体路径、冷/热状态和后台竞争条件。优先用已有 `tests/fixtures/media/preview_project.movix.json` 与可用媒体；用户的 `test/测试用/test02.movix` 和 `movix-debug.log` 只读且不得转为 fixture。不可重现用户负载时如实报告代表性差异。

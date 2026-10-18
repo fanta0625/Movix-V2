@@ -37,6 +37,8 @@ from movix.program import (
     evaluate_full_program,
 )
 
+from movix.ui import PreviewRequest
+
 from tests.core.support import (
     make_composite_av_clip_scenario,
     make_composite_scenario,
@@ -554,6 +556,31 @@ def test_paused_epoch_ignores_late_progress_but_rebuilds_explicit_discontinuity(
     assert rebuilt.playback_status is PlaybackStatus.PAUSED
     assert not rebuilt.requested_playing
     assert "audio_clock_epoch_discontinuity" in rebuilt.diagnostics
+
+
+def test_inline_video_completion_does_not_restore_a_pending_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _linked_harness()
+    _prime_audio_playback(harness)
+    coordinator = harness.coordinator
+    original_request = harness.video_decoder.request
+
+    def complete_inline(request: PreviewRequest) -> None:
+        original_request(request)
+        assert coordinator._video_request_pending == request
+        coordinator.accept_video_frame(harness.video_decoder.complete_next())
+
+    monkeypatch.setattr(harness.video_decoder, "request", complete_inline)
+    state = coordinator.accept_audio_device_observation(
+        harness.device.advance_frames(1_920)
+    )
+    assert state.video_time == Time(1, 25)
+    assert state.visual_status is VisualStatus.FRAME
+    assert state.frame is not None
+    assert state.frame.presentation_time == Time(1, 25)
+    assert coordinator._video_request_pending is None
+    assert not coordinator._video_request_merged
 
 
 def test_playback_keeps_inflight_same_source_sample_until_completion() -> None:

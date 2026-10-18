@@ -1464,9 +1464,9 @@ def test_matching_prewarm_promotes_after_submit_then_clear(
 ) -> None:
     """Production order: submit the matching authoritative, then clear the target.
 
-    The completed speculative frame becomes owned by the pending authoritative
-    demand, so clearing the old cut target must not discard it before the
-    worker promotes it.
+    The completed exact frame and completion are delivered inside submit, not
+    after an event-loop turn. Clearing the old target cannot discard the frame
+    or leave an in-flight request waiting for a duplicate worker completion.
     """
 
     adapter = real_media.PyAVVideoDecoderAdapter()
@@ -1484,10 +1484,13 @@ def test_matching_prewarm_promotes_after_submit_then_clear(
         ), recorder.errors
         sessions_after_prewarm = adapter.sessions_opened
 
+        assert len(recorder.finished) == 1
         _submit(adapter, v2)
+        assert len(recorder.frames) == 2
+        assert len(recorder.finished) == 2
+        assert not adapter._has_live_request
         adapter.prewarm(None)
 
-        assert _wait_for(qt_application, lambda: len(recorder.frames) == 2)
         assert adapter.promoted_prewarms == 1
         assert adapter.sessions_opened == sessions_after_prewarm
     finally:
