@@ -1,4 +1,4 @@
-"""Shared pure field codecs for the sole Project JSON v0.7 format."""
+"""Shared pure field codecs for the sole Project JSON v0.8 format."""
 
 from __future__ import annotations
 

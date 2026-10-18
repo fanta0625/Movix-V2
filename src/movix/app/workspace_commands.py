@@ -24,6 +24,7 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+    Transition,
 )
 from movix.core._clip import (
     AudioElement,
@@ -31,6 +32,7 @@ from movix.core._clip import (
 )
 from movix.core._project import Project
 from movix.editing import (
+    AddTimelineTransitionEdit,
     DeleteClipEdit,
     ImportMediaAssetsEdit,
     ProjectEditRequest,
@@ -40,6 +42,7 @@ from movix.editing import (
     ProjectMutationOrigin,
     RelinkMediaAssetEdit,
     RemoveMediaAssetEdit,
+    RemoveTimelineTransitionEdit,
     ReplaceMediaAssetEdit,
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
@@ -48,6 +51,7 @@ from movix.editing import (
     SetClipOpacityEdit,
     SetClipTransformEdit,
     SplitClipEdit,
+    UpdateTimelineTransitionEdit,
 )
 from movix.editing._edits import (
     DeleteClipEdit,
@@ -59,6 +63,10 @@ from movix.editing._edits import (
 )
 from movix.media import MediaObservationScope
 
+from ._transition_admission import (
+    TransitionAdmissionIdentity,
+    transition_admission_is_current,
+)
 from .playback import PlaybackError, PlaybackStatus
 from .media_relink import (
     MediaRelinkCheck,
@@ -227,6 +235,9 @@ class CommandId(str, Enum):
     EDIT_SET_AUDIO_MIX = "edit.set_audio_mix"
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
+    EDIT_ADD_TRANSITION = "edit.add_transition"
+    EDIT_UPDATE_TRANSITION = "edit.update_transition"
+    EDIT_DELETE_TRANSITION = "edit.delete_transition"
     EDIT_SET_MAIN_TRACK = "edit.set_main_track"
     EDIT_ADD_MARKER = "edit.add_marker"
     EDIT_MOVE_MARKER = "edit.move_marker"
@@ -866,6 +877,81 @@ class SetClipOpacityCommandPayload:
             raise TypeError("blend_mode must be a ClipBlendMode")
         if self.blend_mode is not ClipBlendMode.NORMAL:
             raise ValueError("blend_mode must be the normal token")
+
+
+@dataclass(frozen=True, slots=True)
+class AddTimelineTransitionCommandPayload:
+    """Add one fully admitted transition at one exact Project revision."""
+
+    transition: Transition
+    expected: ProjectEditVersion
+    admission: TransitionAdmissionIdentity
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transition, Transition):
+            raise TypeError("transition must be a Transition")
+        if not isinstance(self.expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
+        if not isinstance(self.admission, TransitionAdmissionIdentity):
+            raise TypeError("admission must be a TransitionAdmissionIdentity")
+        if self.admission.transition != self.transition:
+            raise ValueError("admission must describe the submitted transition")
+        if (
+            self.admission.project_id != self.expected.project_id
+            or self.admission.project_revision
+            != self.expected.project_revision
+            or self.admission.scope.project_id != self.expected.project_id
+            or self.admission.scope.session_id != self.expected.session_id
+            or self.admission.scope.project_revision
+            != self.expected.project_revision
+        ):
+            raise ValueError(
+                "admission must match the expected session/revision/scope"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateTimelineTransitionCommandPayload:
+    """Replace one admitted transition by stable identity."""
+
+    transition: Transition
+    expected: ProjectEditVersion
+    admission: TransitionAdmissionIdentity
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transition, Transition):
+            raise TypeError("transition must be a Transition")
+        if not isinstance(self.expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
+        if not isinstance(self.admission, TransitionAdmissionIdentity):
+            raise TypeError("admission must be a TransitionAdmissionIdentity")
+        if self.admission.transition != self.transition:
+            raise ValueError("admission must describe the submitted transition")
+        if (
+            self.admission.project_id != self.expected.project_id
+            or self.admission.project_revision
+            != self.expected.project_revision
+            or self.admission.scope.project_id != self.expected.project_id
+            or self.admission.scope.session_id != self.expected.session_id
+            or self.admission.scope.project_revision
+            != self.expected.project_revision
+        ):
+            raise ValueError(
+                "admission must match the expected session/revision/scope"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteTimelineTransitionCommandPayload:
+    """Delete one explicit transition by stable identity."""
+
+    transition_id: EntityId
+    expected: ProjectEditVersion
+
+    def __post_init__(self) -> None:
+        _identity(self.transition_id, "transition_id")
+        if not isinstance(self.expected, ProjectEditVersion):
+            raise TypeError("expected must be a ProjectEditVersion")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1887,6 +1973,48 @@ _COMMAND_DEFINITIONS = (
         (_T, _P),
         _PRODUCT,
         "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_ADD_TRANSITION,
+        _C,
+        None,
+        _LOCAL,
+        (AddTimelineTransitionCommandPayload,),
+        _NO_RESUME,
+        "editing.add_transition",
+        (_T, _P),
+        _PRODUCT,
+        "transition",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_UPDATE_TRANSITION,
+        _C,
+        None,
+        _LOCAL,
+        (UpdateTimelineTransitionCommandPayload,),
+        _NO_RESUME,
+        "editing.update_transition",
+        (_T, _P),
+        _PRODUCT,
+        "transition",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_DELETE_TRANSITION,
+        _C,
+        None,
+        _LOCAL,
+        (DeleteTimelineTransitionCommandPayload,),
+        _NO_RESUME,
+        "editing.delete_transition",
+        (_T, _P),
+        _PRODUCT,
+        "transition",
         "edit",
         "project_edit",
     ),
@@ -4006,6 +4134,87 @@ class WorkspaceCommandRouter:
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
             return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_ADD_TRANSITION,
+            CommandId.EDIT_UPDATE_TRANSITION,
+            CommandId.EDIT_DELETE_TRANSITION,
+        }:
+            payload = invocation.payload
+            if isinstance(payload, AddTimelineTransitionCommandPayload):
+                operations = (AddTimelineTransitionEdit(payload.transition),)
+                name = "Add transition"
+                transition_id = payload.transition.id
+                expected = payload.expected
+            elif isinstance(payload, UpdateTimelineTransitionCommandPayload):
+                operations = (UpdateTimelineTransitionEdit(payload.transition),)
+                name = "Update transition"
+                transition_id = payload.transition.id
+                expected = payload.expected
+            elif isinstance(payload, DeleteTimelineTransitionCommandPayload):
+                operations = (
+                    RemoveTimelineTransitionEdit(payload.transition_id),
+                )
+                name = "Remove transition"
+                transition_id = payload.transition_id
+                expected = payload.expected
+            else:
+                raise AssertionError(
+                    "Transition command payload gate accepted invalid data"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            if isinstance(
+                payload,
+                (
+                    AddTimelineTransitionCommandPayload,
+                    UpdateTimelineTransitionCommandPayload,
+                ),
+            ):
+                observation = session.observe()
+                version = observation.editing.version
+                admission = payload.admission
+                if (
+                    observation.project is None
+                    or payload.expected != version
+                    or admission.project_id != version.project_id
+                    or admission.project_revision != version.project_revision
+                    or admission.scope.project_id != version.project_id
+                    or admission.scope.session_id != version.session_id
+                    or admission.scope.project_revision
+                    != version.project_revision
+                    or not transition_admission_is_current(
+                        observation.project, admission
+                    )
+                ):
+                    return self._owner_error(
+                        origin,
+                        CommandOwnerError(
+                            "editing",
+                            "transition_admission_stale",
+                            "The transition admission is stale. Retry with "
+                            "current media.",
+                            details=(
+                                ("reason", "transition_admission_stale"),
+                                (
+                                    "admission",
+                                    payload.admission.digest,
+                                ),
+                            ),
+                        ),
+                    )
+            return self._project_edit_result(
+                origin,
+                session.editing.execute(
+                    ProjectEditRequest(
+                        expected,
+                        operations,
+                        name,
+                        impact_summary=(transition_id,),
+                    )
+                ),
+            )
         if invocation.command_id in {
             CommandId.EDIT_RENAME_TRACK,
             CommandId.EDIT_REORDER_TRACK,
@@ -6649,6 +6858,9 @@ __all__ = [
     "MediaRemoveAssetConfirmation",
     "MediaReplaceConfirmation",
     "MediaStreamReselectConfirmation",
+    "AddTimelineTransitionCommandPayload",
+    "DeleteTimelineTransitionCommandPayload",
+    "UpdateTimelineTransitionCommandPayload",
     "AddTrackCommandPayload",
     "AppendCommandPayload",
     "InsertCommandPayload",

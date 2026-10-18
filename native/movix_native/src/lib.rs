@@ -26,7 +26,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList};
 
 use audio::{AudioSpec, BlockingIo, SampleFormat};
-use compositor::{compose_canvas_layers as compose_layers_impl, CompositorLayer};
+use compositor::{
+    compose_canvas_layers as compose_layers_impl, CompositorLayer, NO_GROUP,
+};
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
 use executor::{
     Delivery, VideoDemand, VideoExecutor, VideoLayerDemand, WindowVideoContribution,
@@ -292,6 +294,12 @@ impl NativeExecutionWindowVideo {
         clip_rotation_den=1,
         opacity_num=1,
         opacity_den=1,
+        transition_group=-1,
+        mix_weight_num=1,
+        mix_weight_den=1,
+        fade_red=None,
+        fade_green=None,
+        fade_blue=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -319,6 +327,12 @@ impl NativeExecutionWindowVideo {
         clip_rotation_den: i64,
         opacity_num: i64,
         opacity_den: i64,
+        transition_group: i64,
+        mix_weight_num: i64,
+        mix_weight_den: i64,
+        fade_red: Option<u8>,
+        fade_green: Option<u8>,
+        fade_blue: Option<u8>,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -355,6 +369,23 @@ impl NativeExecutionWindowVideo {
                 "clip opacity must be within [0, 1]",
             ));
         }
+        if mix_weight_den == 0
+            || mix_weight_num < 0
+            || mix_weight_num > mix_weight_den
+        {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "layer mix weight must be within [0, 1]",
+            ));
+        }
+        let fade_color = match (fade_red, fade_green, fade_blue) {
+            (None, None, None) => None,
+            (Some(red), Some(green), Some(blue)) => Some([red, green, blue]),
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "fade color requires red, green and blue",
+                ))
+            }
+        };
         Ok(NativeExecutionWindowVideo {
             inner: Arc::new(WindowVideoContribution {
                 clip_id,
@@ -381,6 +412,9 @@ impl NativeExecutionWindowVideo {
                     canvas_pixel_aspect_num,
                     canvas_pixel_aspect_den,
                 ),
+                transition_group,
+                mix_weight: Rational::new(mix_weight_num, mix_weight_den),
+                fade_color,
             }),
         })
     }
@@ -503,6 +537,26 @@ impl NativeExecutionWindowVideo {
     #[getter]
     fn opacity_den(&self) -> i64 {
         self.inner.opacity.den
+    }
+
+    #[getter]
+    fn transition_group(&self) -> i64 {
+        self.inner.transition_group
+    }
+
+    #[getter]
+    fn mix_weight_num(&self) -> i64 {
+        self.inner.mix_weight.num
+    }
+
+    #[getter]
+    fn mix_weight_den(&self) -> i64 {
+        self.inner.mix_weight.den
+    }
+
+    #[getter]
+    fn fade_color(&self) -> Option<(u8, u8, u8)> {
+        self.inner.fade_color.map(|value| (value[0], value[1], value[2]))
     }
 }
 
@@ -1714,6 +1768,12 @@ struct NativeCompositorLayer {
     rotation_den: i64,
     opacity_num: i64,
     opacity_den: i64,
+    transition_group: i64,
+    mix_weight_num: i64,
+    mix_weight_den: i64,
+    fade_red: Option<u8>,
+    fade_green: Option<u8>,
+    fade_blue: Option<u8>,
 }
 
 #[pymethods]
@@ -1737,6 +1797,12 @@ impl NativeCompositorLayer {
         rotation_den,
         opacity_num,
         opacity_den,
+        transition_group=-1,
+        mix_weight_num=1,
+        mix_weight_den=1,
+        fade_red=None,
+        fade_green=None,
+        fade_blue=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1757,6 +1823,12 @@ impl NativeCompositorLayer {
         rotation_den: i64,
         opacity_num: i64,
         opacity_den: i64,
+        transition_group: i64,
+        mix_weight_num: i64,
+        mix_weight_den: i64,
+        fade_red: Option<u8>,
+        fade_green: Option<u8>,
+        fade_blue: Option<u8>,
     ) -> Self {
         NativeCompositorLayer {
             raster,
@@ -1776,6 +1848,12 @@ impl NativeCompositorLayer {
             rotation_den,
             opacity_num,
             opacity_den,
+            transition_group,
+            mix_weight_num,
+            mix_weight_den,
+            fade_red,
+            fade_green,
+            fade_blue,
         }
     }
 }
@@ -1835,6 +1913,27 @@ fn compose_canvas_layers(
                 "rotation_degrees_cw",
             )?,
             opacity: exact_rational(layer.opacity_num, layer.opacity_den, "opacity")?,
+            group: if layer.transition_group < 0 {
+                NO_GROUP
+            } else {
+                u32::try_from(layer.transition_group).map_err(|_| {
+                    PyValueError::new_err("transition group is not representable")
+                })?
+            },
+            mix_weight: exact_rational(
+                layer.mix_weight_num,
+                layer.mix_weight_den,
+                "mix_weight",
+            )?,
+            fade_color: match (layer.fade_red, layer.fade_green, layer.fade_blue) {
+                (None, None, None) => None,
+                (Some(red), Some(green), Some(blue)) => Some([red, green, blue]),
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "fade color requires red, green and blue",
+                    ))
+                }
+            },
         });
     }
     let cancel = cancel_predicate(py, &cancelled);

@@ -11,7 +11,7 @@ Media 的既有 Rust/FFmpeg 路径执行 DSP，app 拥有 transport/generation�
 不新增依赖、第二 mixer、监听音量 owner、自动 downmix 或兼容 reader。
 
 正式 Workspace 的音频设置/Track 与 master meter、Program Preview 和 Export
-已接入上述唯一边界，持久格式已原子切换为 v0.7。
+已接入上述唯一边界，持久格式已原子切换为 v0.8。
 基础音频集成已通过最终复审、全量自动回归与用户正式入口验收，可合入开发主线；
 具体证据和仍延期的扩展矩阵见[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 该结论不关闭完整 Audio 产品、平台矩阵或发布门。
@@ -31,7 +31,7 @@ Subtitle Track 只能保留 unity。Element 与 Track 的 dB 相加，在 shared
 转换为 Core/JSON 的 0 起始索引；mono 设备显式消费所选左右通道各 1/2 的和，
 不将这种已定义设备映射扩展为未知多声道素材的自动 downmix。
 
-v0.7 中 Audio Element 必须编码 closed `mix` mapping：`level_db` 使用既有 signed rational，
+v0.8 中 Audio Element 必须编码 closed `mix` mapping：`level_db` 使用既有 signed rational，
 `channels` 为 null 或两个整数的数组。每个 Track 必须编码 `audio_level_db` signed rational。
 唯一 reader/writer 同批切换，v0.6 及更早格式拒绝；没有默认字段 reader/migration/双 writer。
 meter、设备音量和播放状态不进入 Project、codec、history、recovery 或冻结的 Export request。

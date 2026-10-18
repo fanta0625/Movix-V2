@@ -761,6 +761,21 @@ def _check_layer_sample_consistency(
         return f"source_frame mismatch: layer={layer.source_frame!r}, sample={sample.source_frame!r}"
     if layer.display_transform != video.display_transform:
         return f"display_transform mismatch: layer={layer.display_transform!r}, sample={video.display_transform!r}"
+    if layer.transition_group != video.transition_group:
+        return (
+            "transition_group mismatch: "
+            f"layer={layer.transition_group!r}, sample={video.transition_group!r}"
+        )
+    if layer.mix_weight != video.mix_weight:
+        return (
+            "mix_weight mismatch: "
+            f"layer={layer.mix_weight!r}, sample={video.mix_weight!r}"
+        )
+    if layer.fade_color != video.fade_color:
+        return (
+            "fade_color mismatch: "
+            f"layer={layer.fade_color!r}, sample={video.fade_color!r}"
+        )
     return None
 
 
@@ -827,6 +842,14 @@ def encode_native_video_layer(
         clip_rotation_den=transform.rotation_degrees_cw.denominator,
         opacity_num=layer.opacity.numerator,
         opacity_den=layer.opacity.denominator,
+        transition_group=(
+            -1 if layer.transition_group is None else layer.transition_group
+        ),
+        mix_weight_num=layer.mix_weight.numerator,
+        mix_weight_den=layer.mix_weight.denominator,
+        fade_red=None if layer.fade_color is None else layer.fade_color.red,
+        fade_green=None if layer.fade_color is None else layer.fade_color.green,
+        fade_blue=None if layer.fade_color is None else layer.fade_color.blue,
     )
 
 

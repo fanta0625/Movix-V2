@@ -8,7 +8,7 @@ elements.
 
 Status: **production graph.** ``movix.core`` exposes these names as the sole
 product graph; ``TrackKind.VIDEO``/``AUDIO`` and ``av_clip_links`` are deleted
-and the v0.7 reader/writer is the sole product format path.
+and the v0.8 reader/writer is the sole product format path.
 
 Wiring chain (each step is a production consumer of the previous one):
 
@@ -38,6 +38,7 @@ from ._clip import (
     Clip,
     ClipElement,
 )
+from ._transition import Transition
 from .enums import TrackKind
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import (
@@ -246,6 +247,7 @@ class Timeline:
     id: EntityId
     name: str
     tracks: tuple[Track, ...]
+    transitions: tuple[Transition, ...]
     _metadata: dict[str, JSONValue] = field(repr=False)
 
     def __init__(
@@ -254,6 +256,8 @@ class Timeline:
         name: str,
         tracks: Sequence[Track] = (),
         metadata: Metadata | None = None,
+        *,
+        transitions: Sequence[Transition] = (),
     ) -> None:
         timeline_id = validate_entity_id(id)
         if not isinstance(name, str):
@@ -321,9 +325,37 @@ class Timeline:
                         )
                     element_ids.add(element.id)
 
+        try:
+            transition_values = tuple(transitions)
+        except TypeError as error:
+            raise CoreError(
+                ErrorCode.INVALID_TIMELINE,
+                "Timeline transitions must be a sequence",
+                entity_id=timeline_id,
+            ) from error
+        transition_ids: set[EntityId] = set()
+        for transition in transition_values:
+            if not isinstance(transition, Transition):
+                raise CoreError(
+                    ErrorCode.INVALID_TIMELINE,
+                    "Timeline transitions must contain Transition values",
+                    entity_id=timeline_id,
+                    path=f"timelines.{timeline_id}.transitions",
+                    details={"value_type": type(transition).__name__},
+                )
+            if transition.id in transition_ids:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Transition IDs must be unique within a Timeline",
+                    entity_id=transition.id,
+                    path=f"timelines.{timeline_id}.transitions.{transition.id}",
+                )
+            transition_ids.add(transition.id)
+
         object.__setattr__(self, "id", timeline_id)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "tracks", track_values)
+        object.__setattr__(self, "transitions", transition_values)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property
@@ -397,6 +429,50 @@ class Timeline:
             path=f"timelines.{self.id}.clips.{requested_id}",
             details={"entity_type": "clip"},
         )
+
+    def get_transition(self, transition_id: EntityId) -> Transition:
+        requested_id = validate_entity_id(transition_id)
+        for transition in self.transitions:
+            if transition.id == requested_id:
+                return transition
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline transition was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.transitions.{requested_id}",
+            details={"entity_type": "transition"},
+        )
+
+    def find_transition_for_cut(
+        self,
+        *,
+        track_id: EntityId,
+        left_clip_id: EntityId,
+        right_clip_id: EntityId,
+    ) -> Transition | None:
+        for transition in self.transitions:
+            if (
+                transition.track_id == track_id
+                and transition.left_clip_id == left_clip_id
+                and transition.right_clip_id == right_clip_id
+            ):
+                return transition
+        return None
+
+    def find_transition_for_fade(
+        self,
+        *,
+        clip_id: EntityId,
+        fade_from_start: bool,
+    ) -> Transition | None:
+        for transition in self.transitions:
+            if (
+                transition.left_clip_id == clip_id
+                and transition.is_two_clip is False
+                and transition.fade_edge_start is fade_from_start
+            ):
+                return transition
+        return None
 
     def validate_main_media_track_id(self, track_id: EntityId | None) -> None:
         """Validate ``Sequence.main_media_track_id`` against this graph.

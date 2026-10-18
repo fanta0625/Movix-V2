@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from threading import Lock
 
-from movix.core import EntityId, Time
+from movix.core import EntityId, Time, Transition
 from movix.core._timeline import Track
 from movix.app.magnetic import (
     MagneticPlanCode,
@@ -17,6 +17,7 @@ from movix.editing import (
     ProjectEditStatus,
     ProjectEditingError,
     ProjectEditingErrorCode,
+    RemoveTimelineTransitionEdit,
 )
 from movix.editing.project_edits import AddTrackEdit
 from movix.ui import MoveClipIntent, RippleTrimClipEndIntent, RippleTrimClipStartIntent, RollTrimIntent, SlideClipIntent, SlipClipIntent, TrimClipEndIntent, TrimClipStartIntent
@@ -52,6 +53,8 @@ class _WorkspaceTimelineDragResult:
     view_model: TimelineViewModel | None = None
     message: str | None = None
     rejection_code: str | None = None
+    transition_ids: tuple[EntityId, ...] = ()
+    transitions: tuple[Transition, ...] = ()
 
 
 class _WorkspaceTimelineDragBinding:
@@ -167,80 +170,137 @@ class _WorkspaceTimelineDragBinding:
             )
             return target if accepted else None
 
-    def commit(self, intent: _TimelineDragIntent) -> _WorkspaceTimelineDragResult:
+    def commit(
+        self,
+        intent: _TimelineDragIntent,
+        *,
+        remove_transition_ids: tuple[EntityId, ...] = (),
+    ) -> _WorkspaceTimelineDragResult:
         if not isinstance(intent, (MoveClipIntent, TrimClipStartIntent, TrimClipEndIntent, RippleTrimClipStartIntent, RippleTrimClipEndIntent, RollTrimIntent, SlipClipIntent, SlideClipIntent)):
             raise TypeError("intent must be a typed Timeline drag intent")
         with self._lock:
             if self._terminal is not None:
                 return self._terminal
+            return self._commit_locked(intent, remove_transition_ids)
 
-            def execute() -> tuple[ProjectEditResult, TimelineViewModel | None]:
-                if isinstance(intent, MoveClipIntent):
-                    new_track = self._move_plan.new_track
-                    if (
-                        new_track is not None
-                        and intent.target_track_id == new_track.id
-                    ):
-                        edit = self._commit_new_track_move(intent)
-                        return edit, (
-                            self._coordinator.build_view_model()
-                            if edit.status is ProjectEditStatus.COMMITTED
-                            else None
-                        )
-                    magnetic = self._magnetic_move_operation(intent)
-                    if isinstance(magnetic, ProjectEditResult):
-                        edit = magnetic
-                    elif magnetic is not None:
-                        edit = self._coordinator.execute(
-                            *magnetic,
-                            name="Magnetic move main track",
-                            expected=self._correlation.editing_version,
-                        )
-                    else:
-                        edit = self._coordinator._apply_move_batch_at(
-                            self._selection_move_operation(intent),
-                            expected=self._correlation.editing_version,
-                        )
-                else:
-                    edit = self._coordinator._apply_drag_intent_at(
-                        self._magnetic_drag_intent(intent),
+    def resolve_broken_transitions(
+        self,
+        intent: _TimelineDragIntent,
+        transition_ids: tuple[EntityId, ...],
+    ) -> _WorkspaceTimelineDragResult:
+        """Retry one rejected gesture with explicit transition deletion.
+
+        The caller has already shown the exact transition identities and asked
+        the user to confirm. The removal and structural edit are submitted as
+        one ProjectEditRequest, so there is no partial commit.
+        """
+
+        if not transition_ids:
+            return self._rejected("No transition was selected for removal")
+        with self._lock:
+            self._terminal = None
+            return self._commit_locked(intent, transition_ids)
+
+    def _commit_locked(
+        self,
+        intent: _TimelineDragIntent,
+        remove_transition_ids: tuple[EntityId, ...],
+    ) -> _WorkspaceTimelineDragResult:
+        removals = tuple(
+            RemoveTimelineTransitionEdit(transition_id)
+            for transition_id in remove_transition_ids
+        )
+
+        def execute() -> tuple[ProjectEditResult, TimelineViewModel | None]:
+            if isinstance(intent, MoveClipIntent):
+                new_track = self._move_plan.new_track
+                if (
+                    new_track is not None
+                    and intent.target_track_id == new_track.id
+                ):
+                    edit = self._commit_new_track_move(intent, removals)
+                    return edit, (
+                        self._coordinator.build_view_model()
+                        if edit.status is ProjectEditStatus.COMMITTED
+                        else None
+                    )
+                magnetic = self._magnetic_move_operation(intent)
+                if isinstance(magnetic, ProjectEditResult):
+                    edit = magnetic
+                elif magnetic is not None:
+                    edit = self._coordinator.execute(
+                        *removals,
+                        *magnetic,
+                        name="Magnetic move main track",
                         expected=self._correlation.editing_version,
                     )
-                view_model = (
-                    self._coordinator.build_view_model()
-                    if edit.status in (ProjectEditStatus.COMMITTED, ProjectEditStatus.NO_OP)
-                    else None
+                else:
+                    edit = self._coordinator._apply_move_batch_at(
+                        self._selection_move_operation(intent),
+                        expected=self._correlation.editing_version,
+                        remove_transition_operations=removals,
+                    )
+            else:
+                edit = self._coordinator._apply_drag_intent_at(
+                    self._magnetic_drag_intent(intent),
+                    expected=self._correlation.editing_version,
+                    remove_transition_operations=removals,
                 )
-                return edit, view_model
-
-            accepted, raw = self._router._execute_timeline_drag(
-                correlation=self._correlation,
-                clip_id=intent.clip_id,
-                callback=execute,
+            view_model = (
+                self._coordinator.build_view_model()
+                if edit.status in (ProjectEditStatus.COMMITTED, ProjectEditStatus.NO_OP)
+                else None
             )
-            if not accepted or raw is None:
-                self._terminal = self._rejected(
-                    "Timeline drag origin is stale",
-                    rejection_code="timeline_drag_origin_stale",
-                )
-                return self._terminal
-            edit, view_model = raw
-            message = None if edit.error is None else edit.error.message
-            rejection_code = None
-            if edit.error is not None:
-                rejection_code = edit.error.cause_code or edit.error.code.value
-            self._terminal = _WorkspaceTimelineDragResult(
-                drag_id=self.drag_id,
-                tab_id=self._correlation.target.tab_id,
-                committed=edit.status is ProjectEditStatus.COMMITTED,
-                view_model=view_model,
-                message=message,
-                rejection_code=rejection_code,
+            return edit, view_model
+
+        accepted, raw = self._router._execute_timeline_drag(
+            correlation=self._correlation,
+            clip_id=intent.clip_id,
+            callback=execute,
+        )
+        if not accepted or raw is None:
+            self._terminal = self._rejected(
+                "Timeline drag origin is stale",
+                rejection_code="timeline_drag_origin_stale",
             )
             return self._terminal
+        edit, view_model = raw
+        message = None if edit.error is None else edit.error.message
+        rejection_code = None
+        transition_ids: tuple[EntityId, ...] = ()
+        transitions: tuple[Transition, ...] = ()
+        if edit.error is not None:
+            rejection_code = edit.error.cause_code or edit.error.code.value
+            if edit.error.details.get("reason") == "transition_conflict":
+                raw_ids = edit.error.details.get("transition_ids")
+                if isinstance(raw_ids, (list, tuple)):
+                    transition_ids = tuple(
+                        value for value in raw_ids if isinstance(value, str)
+                    )
+                observation = self._coordinator.observe()
+                project = observation.project
+                if project is not None:
+                    transitions = tuple(
+                        transition
+                        for transition in project.timeline.transitions
+                        if transition.id in transition_ids
+                    )
+        self._terminal = _WorkspaceTimelineDragResult(
+            drag_id=self.drag_id,
+            tab_id=self._correlation.target.tab_id,
+            committed=edit.status is ProjectEditStatus.COMMITTED,
+            view_model=view_model,
+            message=message,
+            rejection_code=rejection_code,
+            transition_ids=transition_ids,
+            transitions=transitions,
+        )
+        return self._terminal
 
     def _commit_new_track_move(
-        self, intent: MoveClipIntent
+        self,
+        intent: MoveClipIntent,
+        removals: tuple[RemoveTimelineTransitionEdit, ...] = (),
     ) -> ProjectEditResult:
         """Commit frozen new Tracks and the exact Move as one history entry."""
 
@@ -271,6 +331,7 @@ class _WorkspaceTimelineDragBinding:
         added_tracks = (track,)
         if isinstance(track, Track):
             return self._coordinator.execute(
+                *removals,
                 AddTrackEdit(
                     kind=track.kind,
                     name=track.name,
@@ -281,6 +342,7 @@ class _WorkspaceTimelineDragBinding:
                 expected=self._correlation.editing_version,
             )
         return self._coordinator.execute(
+            *removals,
             *(
                 AddTrackEdit(
                     kind=added.kind,

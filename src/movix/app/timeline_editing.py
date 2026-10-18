@@ -36,6 +36,7 @@ from movix.editing.project_edits import (
     ProjectEditOperation,
     ProjectEditRequest,
     RecolorSequenceMarkerEdit,
+    RemoveTimelineTransitionEdit,
     RemoveTrackEdit,
     RenameSequenceMarkerEdit,
     RenameTrackEdit,
@@ -493,6 +494,7 @@ class TimelineEditCoordinator:
                 name=timeline.name,
                 tracks=(*timeline.tracks, plan.new_track),
                 metadata=timeline.metadata,
+                transitions=timeline.transitions,
             )
         try:
             primary_track = timeline.get_track(plan.primary_track_id)
@@ -797,6 +799,7 @@ class TimelineEditCoordinator:
         intent: MoveClipIntent | TrimClipStartIntent | TrimClipEndIntent | RippleTrimClipStartIntent | RippleTrimClipEndIntent | RollTrimIntent | SlipClipIntent | SlideClipIntent,
         *,
         expected: ProjectEditVersion,
+        remove_transition_operations: tuple[ProjectEditOperation, ...] = (),
     ) -> ProjectEditResult:
         """Translate one exact drag intent using its drag-start edit version."""
 
@@ -841,9 +844,19 @@ class TimelineEditCoordinator:
         return self._editing.execute(
             ProjectEditRequest(
                 expected=expected,
-                operations=(operation,),
+                operations=(
+                    *remove_transition_operations,
+                    operation,
+                ),
                 name=name,
-                impact_summary=(intent.clip_id,),
+                impact_summary=(
+                    intent.clip_id,
+                    *(
+                        operation.transition_id
+                        for operation in remove_transition_operations
+                        if isinstance(operation, RemoveTimelineTransitionEdit)
+                    ),
+                ),
             )
         )
 
@@ -852,6 +865,7 @@ class TimelineEditCoordinator:
         operation: MoveClipsEdit,
         *,
         expected: ProjectEditVersion,
+        remove_transition_operations: tuple[ProjectEditOperation, ...] = (),
     ) -> ProjectEditResult:
         """Submit one exact atomic selection move at its drag-start version."""
 
@@ -860,10 +874,18 @@ class TimelineEditCoordinator:
         return self._editing.execute(
             ProjectEditRequest(
                 expected=expected,
-                operations=(operation,),
+                operations=(
+                    *remove_transition_operations,
+                    operation,
+                ),
                 name="Move clip",
-                impact_summary=tuple(
-                    move.clip_id for move in operation.moves
+                impact_summary=(
+                    *(move.clip_id for move in operation.moves),
+                    *(
+                        removal.transition_id
+                        for removal in remove_transition_operations
+                        if isinstance(removal, RemoveTimelineTransitionEdit)
+                    ),
                 ),
             )
         )

@@ -332,6 +332,26 @@ class WorkspaceDriver(QtSemanticDriver):
             description="transition inspector to become visible and focused",
         )
 
+    def set_transition_duration(self, duration_frames: int) -> None:
+        """Change only the frame duration through the real spin box."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QSpinBox
+
+        duration = self._tabs.currentWidget().findChild(
+            QSpinBox, "transitionInspectionDuration",
+        )
+        if duration is None:
+            raise AssertionError("missing transition duration control")
+        self._click_widget(duration, description="transition duration")
+        QTest.keyClick(
+            duration, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier
+        )
+        QTest.keyClicks(duration, str(duration_frames))
+        QTest.keyClick(duration, Qt.Key.Key_Tab)
+        self.process_events()
+
     def set_transition_inspection(
         self, *, alignment_index: int, duration_frames: int,
     ) -> None:
@@ -355,6 +375,94 @@ class WorkspaceDriver(QtSemanticDriver):
         QTest.keyClicks(duration, str(duration_frames))
         QTest.keyClick(duration, Qt.Key.Key_Tab)
         self.process_events()
+
+    def set_transition_kind(self, index: int) -> None:
+        """Choose the transition kind through the real combo box."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._tabs.currentWidget().findChild(
+            QComboBox, "transitionInspectionKind",
+        )
+        if combo is None:
+            raise AssertionError("missing transition kind control")
+        self._click_widget(combo, description="transition kind")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def set_transition_color(self, value: str) -> None:
+        """Type a pure Fade color through the real line edit."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = self._tabs.currentWidget().findChild(
+            QLineEdit, "transitionInspectionColor",
+        )
+        if editor is None:
+            raise AssertionError("missing transition color control")
+        self._click_widget(editor, description="transition color")
+        QTest.keyClick(
+            editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier
+        )
+        QTest.keyClicks(editor, value)
+        QTest.keyClick(editor, Qt.Key.Key_Tab)
+        self.process_events()
+
+    def click_transition_apply(self) -> None:
+        """Commit one admitted transition through the real button."""
+
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._tabs.currentWidget().findChild(
+            QPushButton, "transitionInspectionApply",
+        )
+        if button is None:
+            raise AssertionError("missing transition apply button")
+        self._click_widget(button, description="apply transition")
+        self.process_events()
+
+    def click_transition_delete(self) -> None:
+        """Delete the selected transition through the real button."""
+
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._tabs.currentWidget().findChild(
+            QPushButton, "transitionInspectionDelete",
+        )
+        if button is None:
+            raise AssertionError("missing transition delete button")
+        self._click_widget(button, description="delete transition")
+        self.process_events()
+
+    def transition_controls(self) -> tuple[int, int, bool, bool, str]:
+        """Observe kind index, duration, apply/delete enablement and text."""
+
+        from PySide6.QtWidgets import QPushButton, QSpinBox
+
+        page = self._tabs.currentWidget()
+        duration = page.findChild(QSpinBox, "transitionInspectionDuration")
+        apply_button = page.findChild(
+            QPushButton, "transitionInspectionApply",
+        )
+        delete_button = page.findChild(
+            QPushButton, "transitionInspectionDelete",
+        )
+        if duration is None or apply_button is None or delete_button is None:
+            raise AssertionError("missing transition editor controls")
+        return (
+            duration.value(),
+            duration.maximum(),
+            apply_button.isEnabled(),
+            delete_button.isEnabled(),
+            apply_button.text(),
+        )
 
     def transition_inspection_text(self) -> tuple[str, str, str]:
         """Observe the rendered target, estimate and result text."""

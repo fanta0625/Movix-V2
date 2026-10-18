@@ -3,11 +3,11 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted；首批 Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成已接线，按用户授权采用自动化产品验收**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.7（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
+- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场已接线，按用户授权采用自动化产品验收**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.8（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
 - 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
-- 覆盖范围（修订目标）：首批为 **Clip-owned 静态 Transform + Opacity + Normal 多层视频合成完整闭环**。effect stack、mask、非 Normal blend、transition、keyframe 延后。旧“Opacity-only / Transform 不在首批 / 自动 fit”的表述均以本版为准。
+- 覆盖范围：**Clip-owned 静态 Transform + Opacity + Normal 多层视频合成，以及 Cross Dissolve / Fade From Color / Fade To Color 转场完整闭环**。effect stack、mask、非 Normal blend、keyframe 延后。旧“Opacity-only / Transform 不在首批 / 自动 fit / transition 延后”的表述均以本版为准。
 
 ## 2. 首批目标、非目标与不变量
 
@@ -18,10 +18,11 @@
 3. 用户通过**真实编辑入口**（Program Monitor 越界构图框 + 设置面板）提交 Transform / opacity 变更；一次明确提交只产生一个可撤销 history transaction。
 4. Save/Reopen 完整恢复；Undo/Redo 精确恢复；dirty 与 saved baseline 一致；多标签隔离。
 5. Preview 与 Export 对同一冻结 Project 使用相同层序、构图、覆盖率与合成语义；逐字节验收仅能在 §6.6 定义的规范化像素阶段进行，完整画面等价不作承诺。
+6. Cross Dissolve / Fade From Color / Fade To Color 经真实入口添加、调整、删除；fresh handles 足够才提交；Program 逐帧解释精确权重与 source mapping，Preview/Export 共享同一加权 compositor；任何破坏性编辑明确拒绝或经确认后在同一事务删除转场。
 
 ### 2.2 非目标
 
-- effect stack、mask、Multiply/Screen/Overlay、transition、keyframe / animation、Color 校色、Titles、Audio 效果。
+- effect stack、mask、Multiply/Screen/Overlay、keyframe / animation、Color 校色、Titles、Audio 效果；首批之外的其他 transition 类型。
 - 单 Clip 多视频 Element（ADR-0008 P1 = A 仍有效）。
 - Track/Sequence master effect、节点式合成、插件/SDK。
 - Inspector 具体控件布局与视觉（由 Desktop UI owner 定义）；本契约只要求存在真实、绑定 command 的编辑入口。
@@ -104,11 +105,53 @@ compositing 是 Clip-owned 固定内容，不因时间编辑改变；以下为�
 
 实现必须在所有重建路径（`_clip_edit._rebuild`、`slip_clip`、`_detach._single_element_clip`、`_placement`、`_timeline_editor`、`app.timeline_editing`、compiler）显式传递或按上表清除该字段；不得依赖 dataclass 默认值静默丢失。
 
+### 3.5 Timeline-owned transition
+
+转场是时间线级持久对象，不复制 Clip 几何、source mapping 或媒体事实：
+
+```text
+Transition {
+    id: EntityId
+    kind: cross_dissolve | fade_from_color | fade_to_color
+    track_id: EntityId
+    left_clip_id: EntityId
+    right_clip_id: EntityId | None
+    duration_frames: int          # positive Sequence edit frames
+    alignment: center | before_cut | after_cut
+    color: RgbColor | None
+}
+```
+
+- Cross Dissolve 绑定同一 Media Track 上精确相接、无 gap/overlap 的两个 Video Clip；
+  `left_clip_id` 为出点 Clip，`right_clip_id` 为入点 Clip。单侧 Fade 只绑定
+  `left_clip_id` 的起始（Fade From）或结束（Fade To）边界，`right_clip_id`
+  必须为 `None`，`color` 必须是显式 8-bit RGB；默认构造入口使用黑色。
+- Fade 的 `alignment` 固定持久为 `center`，不表示切点对齐；Cross Dissolve 使用
+  `center` / `before_cut` / `after_cut`。居中时切点前 `floor(N/2)` 帧、
+  切点后 `ceil(N/2)` 帧；前/后对齐分别为 `(N,0)` / `(0,N)`。
+- 出点侧所需额外余量为切点后帧数，入点侧为切点前帧数。Fade 不要求 Clip 可见范围
+  之外的额外余量，但必须完整落在该 Clip 可见节目范围内。
+- 同一 Track 的同一精确切点最多一个 Cross Dissolve；同一 Clip 的同一侧边界最多一个
+  对应 Fade。再次添加必须引导调整、替换或取消，不能叠加。
+- Core `timeline_transition_issues` 是结构/声明绑定检查的唯一入口：引用、同轨相邻、
+  切点处双方 Video Element、时长不超出参与 Clip、重复切点/边界、已确认 Stream 与
+  声明 source handle 边界。editing 在任何候选提交前调用它；未显式移除的 broken
+  transition 使整个 transaction 以 `transition_conflict` 拒绝。
+- 实际媒体 admission 由 app 在写入前完成：当前 Project revision、同一已确认 Stream、
+  fresh 媒体事实/当前 source mapping，以及所需 handle 极值帧的真实 decode 证明。
+  任一侧余量不足或 decode 失败整体拒绝；不自动缩短、补帧、冻结、移动 Clip、
+  改变切点/节目长度或创建音频 crossfade。完成 admission 后仍只形成一个统一
+  history transaction。
+- `Project` 的持久 JSON owner 仍只有 Core；转场随 `timeline.transitions` 进入
+  semantic snapshot，因此 dirty/saved baseline/Undo/Redo/Save/Reopen 精确覆盖。
+  move/trim/split/delete/detach/overwrite/placement 等路径不得静默丢弃转场；
+  用户确认“删除转场后继续”时，删除与结构编辑在同一 `ProjectEditRequest` 中完成。
+
 ## 4. Project JSON 编码边界
 
-- 首批 compositing 编码引入于 [Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)，当前由唯一格式 [Project JSON v0.7](../formats/PROJECT_JSON_V0_7.md) 继承；完整顶层、Track/Element 与音频字段由该格式 owner 拥有。
-- 当前唯一 schema 为 `movix.project.v0.7`。按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：
-  - 唯一 reader/writer；v0.6 与更早 `.movix` 结构化拒绝（`project_format_unsupported_schema`）。
+- compositing 编码引入于 [Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)，转场字段引入于 [Project JSON v0.8](../formats/PROJECT_JSON_V0_8.md)；完整顶层、Track/Element、timeline transitions 与音频字段由该格式 owner 拥有。
+- 当前唯一 schema 为 `movix.project.v0.8`。按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：
+  - 唯一 reader/writer；v0.7 与更早 `.movix` 结构化拒绝（`project_format_unsupported_schema`）。
   - **不提供**兼容 reader、migration、fallback、双 writer 或旧 schema 并存字段。
   - fixture、example、smoke 输入使用当前格式；**不得覆盖或迁移用户工程** `test/测试用/test02.movix`。
 - `items[]` 的 Clip closed 字段集合为 `{type, id, name, primary_element_id, timeline_range, compositing, elements, metadata}`。
@@ -167,6 +210,9 @@ ProgramVideoLayer {
     transform: ClipTransform
     opacity:   Fraction
     blend_mode: normal
+    transition_id: EntityId | None   # this layer's group, if any
+    mix_weight:    Fraction          # exact weight in its group, default 1
+    fade_color:    RgbColor | None   # one-sided Fade solid color
 }
 ```
 
@@ -174,6 +220,7 @@ ProgramVideoLayer {
 - `ProgramSegment.video_layers: tuple[ProgramVideoLayer, ...]`；`ProgramContentKind` 的“有视频”判据改为“层集合非空”。
 - segment 边界是 query 边界与所有层起止/层序变化的有序并集；相邻 segment 只在全部层的 identity、affine source mapping 连续且 `transform`/`opacity`/`blend_mode` 逐值相同时合并。
 - 执行窗口 `ProgramExecutionWindow` 携带有序层集合，并提供“某 Program 时刻的有序层样本 tuple”（每项含 `program_time`/`source_time`/`sample_time`/`source_frame` 与其层参数）。窗口不再只返回单个 top-visible。
+- **转场由 Program 唯一解释**：Cross Dissolve 在精确 transition range 内按帧产生两个层，二者共享 `transition_id`，权重分别为 `1 - k/N` 与 `k/N`；出点层 source mapping 继续越过其可见出点，入点层在入点之前开始，二者只使用已 admission 的 handles。单侧 Fade 只产生目标 Clip 的一个层，`mix_weight` 为该帧目标层权重，`fade_color` 为持久纯色；`fade_from_color` 从 `k=0` 的 0 到 `(N-1)/N`，`fade_to_color` 从 `1` 到 `1/N`。过渡区间按每个 Sequence edit frame 分段，权重是精确有理数，不把进度留给 Preview/Export 各自重算。
 - 固定处理顺序为 **effect stack → Clip Transform → Opacity/blend**；首批 stack 缺席为恒等。
 
 ### 6.2 capability requirement
@@ -184,10 +231,11 @@ ProgramVideoLayer {
 | --- | --- | --- |
 | `VIDEO_CLIP_TRANSFORM`（新增，替换 `VIDEO_CANVAS_FIT`） | `source` + 逐值 `ClipTransform` | 每个实际选择的 unique exact Video source（**含默认 identity**），因为默认原尺寸/居中/裁切与旧自动 fit 是不同语义 |
 | `VIDEO_LAYER_COMPOSITE`（新增） | 无 | 任一求值 instant 存在 ≥2 个重叠视频层，或任一视频层 `opacity < 1` |
+| `VIDEO_TRANSITION`（新增） | 无 | 任一 Program 区间包含 Cross Dissolve 或单侧 Fade 层；consumer 证明支持加权组与纯色 Fade |
 
 - 单层、idempotent Transform 仍需 `VIDEO_CLIP_TRANSFORM`；单层移动/缩放/旋转不触发 `VIDEO_LAYER_COMPOSITE`。多层或半透明一定触发。
 - 既有 `VIDEO_DECODE_EXACT_STREAM`、`VIDEO_SAMPLE_CONFORM`、`VIDEO_DISPLAY_TRANSFORM`、`BLACK_CANVAS_BACKGROUND`、`VIDEO_HARD_CUT` 保留。
-- consumer 缺 `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE` evidence 时以 `CAPABILITY_UNSUPPORTED`/`CAPABILITY_UNKNOWN` 进入 `BLOCKED`；不得静默退回旧 fit、丢层或只显示下层。
+- consumer 缺 `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE`/`VIDEO_TRANSITION` evidence 时以 `CAPABILITY_UNSUPPORTED`/`CAPABILITY_UNKNOWN` 进入 `BLOCKED`；不得静默退回旧 fit、丢层、丢转场或只显示下层。
 - consumer evidence **不声明固定层数上限**；它声明共享 compositor 的确定性执行资源预算（工作字节上限）。preflight 按冻结窗口的 canvas 显示光栅、每层源栅格尺寸与 PAR 计算具体 instant 的执行工作集，超过声明预算时以 typed 资源失败 `BLOCKED`，不得静默丢层或降级。Program 语义与层集合不因单端预算改变。
 - 本契约与 Program Contract §11/§15/§28 由 Program owner 在同批原子替换；`ProgramCapabilityRequirement` 需要一个 `transform: ClipTransform | None` 字段（仅 `VIDEO_CLIP_TRANSFORM` 填充）。
 
@@ -245,6 +293,16 @@ A_i = A_{i-1} · (1 - α_i) + c_i · α_i        # double 累积，逐通道
 out(p) = clamp(floor(A_n + 1/2), 0, 255)     # 逐通道、仅最终一次 round_half_up
 ```
 
+- **转场加权组**：同一 `transition_id` 的层是连续的一组；组内先按精确 `mix_weight` 形成**预乘**组贡献，再整体对下层 source-over：
+
+  ```text
+  g_rgb   = Σ_i w_i · c_i · α_i      # α_i = a_i · opacity_i
+  g_alpha = Σ_i w_i · α_i
+  A_group = A_lower · (1 - g_alpha) + g_rgb
+  ```
+
+  单侧 Fade 的组只有一个 Clip 层，另以互补权重 `1 - w` 加入不透明纯色：
+  `g_rgb += (1-w)·color`、`g_alpha += 1-w`。组权重之和必须为 1。这样透明/半透明边缘、双方 Clip Opacity 与下层画面都按预乘线性插值参与，**不得**用“下层先铺满、上层再按进度覆盖”或两层各自 opacity 的近似替代。普通非转场层等价于权重 1 的单层组。
 - **透明边界，不钳制**：任一坐标 `< 0` 或 `>= W'_i`/`H'_i` 的越界 tap 按 alpha 0 处理并从 `a_i` 中排除（等价于其 `I_k = 0`），**不得**钳到边缘像素。这是与既有 `scale_rgb24` corner-align/边缘钳制的关键区别。
 - **零权重 tap**：`fx = 0`（或 `fy = 0`）使 `x1`（或 `y1`）两个 tap 的权重为 0；权重为 0 的 tap 对 `a_i` 与 `c_i` 均无贡献，其越界与否不改变结果。`fx`/`fy` 严格在 `(0,1)` 时四个 tap 都参与。
 - **`a_i = 0`**：所有四个 tap 都越界（或权重为 0）时 `a_i = 0`，该层在该像素不贡献颜色或 alpha（`α_i = 0`），等价于层外；**不得**先用黑填充该像素再合成。
@@ -382,6 +440,10 @@ PreviewLayerRequest {
 - 相同身份、revision 与值的重复投影不清除未提交草稿；实际 revision/目标变化、隐藏监看区域或越界拖动取消手势，后续 release 不得提交旧值或部分有效草稿。
 - 具体控件类型与布局由 Desktop UI owner 定义；本契约只要求入口真实、可提交、可撤销、绑定当前 revision，且不是 Effect stack 的假按钮。
 
+> **Historical / Superseded。** §9.1 记录转场 admission 之前的只读声明余量检查。
+> 当前真实入口、fresh 媒体 admission 与精确 handle 取帧证明见 §9.2；旧只读复查仍是诊断入口，但
+> 不再是“不会添加转场”的专属路径。
+
 ### 9.1 转场声明余量的只读检查
 
 正式 Workspace 左侧“转场余量”（English: Handles）入口展开节目设置中的
@@ -443,11 +505,45 @@ Cross Dissolve 估算面板。它对应 `FXK-REQ-019`–`024` 的结构/声明�
 `tests/ui/test_transition_media_inspection_semantic.py`；后者包含实际媒体扫描与真实
 Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 
+### 9.2 真实转场编辑入口与 admission
+
+正式 Workspace 设置区“Transitions”面板是唯一产品入口：
+
+- 类型选择 Cross Dissolve / Fade From Color / Fade To Color；Cross Dissolve 提供
+  Center / Before cut / After cut 与 Sequence 帧时长。Fade 提供 `#RRGGBB` 纯色输入，
+  默认 `#000000`，保存为持久 `RgbColor`。选中一个 Clip 检查其出点（或 Fade 边界），
+  选中两个同轨相邻 Clip 检查精确切点；现有转场加载到同一组控件并以 Update/Delete
+  入口调整或删除。
+- 控件只持有 per-tab 草稿；添加/更新先通过唯一 `MediaObservationOwner` 做 fresh
+  媒体事实检查，再由 app-owned 可取消 `TransitionHandleOwner` 对所需 handle 极值帧
+  执行真实 decode 证明。请求冻结 Project、transition、source scope、观察 revision、
+  evidence identity 与文件 baseline；解码前后复核文件 revision。取消通过同一
+  `PreviewVideoCancelToken` 中断 native I/O，并等待工作线程离开 decode 边界；取消/stale/
+  媒体替换/解码失败均零副作用，取消后按钮恢复且可直接重试。若 cancel token 初始化
+  失败，直接返回 `transition_worker_failed` 终态，不打开 decode session；运行计数
+  保持零且只交付一次终态。成功后才发出一条命令。
+- 命令携带显式 `Transition`、捕获的 `ProjectEditVersion` 与
+  `TransitionAdmissionIdentity`；命令执行前严格比较 admission、expected 与当前
+  session/revision/scope，并再次复核身份、source mapping 与文件 baseline，失败不产生
+  transaction。`movix.editing` 用同一 `ProjectEditRequest`/transaction/history 提交
+  恰好一次 revision。目标 Track locked、active Export 冻结和 stale 均按既有政策；
+  active Export 不读取后续转场编辑。
+- 确认删除转场时，对话框列出受影响 transition 的 kind/时长/Clip 摘要及结构编辑摘要；
+  用户确认后删除与结构编辑在同一 transaction 与同一 history entry 完成。
+- move/trim 等结构编辑在候选阶段检查所有转场。未确认时整个 transaction 以
+  `transition_conflict` 拒绝并列出受影响的稳定 transition identity；用户确认
+  “Delete transition and continue”后，删除与结构编辑在同一 transaction 完成，
+  Undo 同时恢复两者。delete/split/detach/placement 同样不得产生孤儿引用或静默丢失。
+
 ## 10. 用户可见结果矩阵
 
 | 情况 | Project | history / dirty | Program | 新 Export |
 | --- | --- | --- | --- | --- |
 | 有效提交并改变值 | 成功后改变 | 一个事务 / dirty 按 baseline | fresh 多层合成 | 使用新结果 |
+| 添加/调整合法转场且 fresh handles 足够 | 成功后改变 | 一个事务 / dirty 按 baseline | fresh 逐帧加权转场 | 使用同一 Program/共享 compositor 结果 |
+| 转场 handles 不足 / decode 失败 / stale | 不变（草稿不写入） | 不变 | 当前合法 Project 继续 | 当前合法 Project 继续 |
+| move/trim 会破坏转场且未确认 | 不变 | 不变 | 不变 | 不变 |
+| 用户确认删除转场并继续 | 删除与结构编辑同时改变 | 一个原子事务 | fresh 新结构 | 使用已提交结果 |
 | no-op（提交值 = 当前值） | 不变 | 不产生 entry、不推进 revision、dirty 不变；结果为 unchanged | 不变 | 不变 |
 | 非法 Transform/opacity 草稿提交被拒绝 | 不变（草稿不写入） | 不变 | 当前合法 Project 继续正常 Preview | 当前合法 Project 继续可正常 Export |
 | 未支持/未知 blend 草稿提交被拒绝 | 不变（草稿不写入） | 不变 | 当前合法 Project 继续正常 Preview | 当前合法 Project 继续可正常 Export |
@@ -464,7 +560,7 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 ## 11. 关键验收
 
 1. **Core 合法性**：`ClipTransform`/`ClipCompositing` 范围、rotation 规范化、最简表示、blend closed token、compositing 与视频 Element 双向存在规则；缺失/越界/类型错误 typed 拒绝；no-op 无变化；传播规则逐项。
-2. **JSON round-trip**：当前 v0.7 参数编码/解码逐值不变（含负 position、非整 scale、非零 rotation、`None`）；writer 不含重复参数；v0.6 与更早 schema 结构化拒绝；compositing 与视频 Element 不匹配拒绝。
+2. **JSON round-trip**：当前 v0.8 参数编码/解码逐值不变（含负 position、非整 scale、非零 rotation、`None` 及全部 transition 字段）；writer 不含重复参数；v0.7 与更早 schema 结构化拒绝；compositing/transition 与视频 Element、切点或边界不匹配拒绝。
 3. **editing/history**：单 entry、revision、Undo/Redo、no-op unchanged、stale、locked、失败不入历史；dirty 与 saved baseline 一致。
 4. **Save/Reopen**：参数完整恢复；selection/frame/cache 不伪装恢复。
 5. **真实编辑入口**：构图框拖动/缩放、设置面板数值均经真实 intent→command→transaction 路径提交；释放才提交；草稿不写 Project；stale 丢弃；monitor zoom 不改 Project。
@@ -472,6 +568,9 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 7. **Export frozen + preflight**：冻结快照；缺 `VIDEO_CLIP_TRANSFORM`/`VIDEO_LAYER_COMPOSITE`/`format`/`colorspace` 或共享 compositor 不可用即阻止；非法/未支持 typed 失败；草稿拒绝不影响当前合法 Export；非方形 Canvas PAR 仍拒绝。
 8. **跨端一致性（真实共享阶段）**：两端以相同归一化 RGB24 层栅格与参数调用同一共享 compositor，逐字节断言 **Canvas RGB24** 相等；编码/显示误差按 §6.6 单独以有界容差验证，不得用编码后文件反推合成公式。
 9. **多标签隔离**：切标签/关闭/迟到结果互不影响。
+10. **转场持久闭环**：v0.8 codec round-trip、精确逐帧时长/对齐/颜色、唯一 history、dirty、Undo/Redo、Save/Reopen、多标签。
+11. **转场执行闭环**：Program 逐帧精确权重/source mapping；Preview 与 Export 用同一共享 compositor 的加权组/纯色 Fade；真实 Export backend 像素与 Preview 语义一致；Preview 像素路径自动证据覆盖实际产物。
+12. **转场 admission 与保护**：fresh 媒体事实与精确 handle 极值帧 decode 在可取消后台 owner 执行；请求携带 observation revision/evidence/baseline 身份，解码前后复核文件 revision；native cancel token 可中断 I/O 且工作线程释放，token 初始化失败直接 typed 终态且不打开 session；命令提交前严格比较 admission、expected 与当前 session/revision/scope 并复核同一身份；不足或变化整体拒绝；move/trim 拒绝或确认后同事务删除；locked/stale/cancel/failure/媒体替换零副作用；取消后控件恢复并可直接重试；active Export 冻结；确认摘要完整，既有中文 TS/QM 覆盖新文案。
 
 ## 12. 反向检查
 
@@ -483,8 +582,13 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 - `src/`、API Map 在实现前不含未实现候选名称；本契约不新增公共 API。
 - compositing 与视频 Element 的存在规则在 codec、Core 构造、editing、detach、placement 各路径一致，不产生孤儿字段。
 - 旋转值不写入 `VideoStream.display_transform`，display transform 不写入 `ClipTransform`。
+- 不存在第二 transition owner/writer、相邻 Clip 猜测配对、session-only 转场或 Preview/Export 各自计算进度。
+- 不存在用“下层铺满 + 上层 opacity”近似 Cross Dissolve；组权重与纯色 Fade 由唯一共享 compositor 执行。
 
-## 13. 实现接线清单与原子批次顺序（供复审与实施批次）
+## 13. 实现接线清单与原子批次顺序（Historical initial compositing cutover）
+
+> 本节记录首次 compositing 的原子切换顺序，已被当前 v0.8 与 transition 实现取代；
+> 保留用于复审历史原子性，不作为新任务的允许文件清单或当前步骤。
 
 以下为同一授权批次内的构建顺序；不得单独发布中间半态（半 v0.5/半 v0.6、半 top-visible/半多层、schema 已切但 consumer 未切）。Core 值对象与 `Clip` 字段、codec、全部 consumer 必须同批。
 

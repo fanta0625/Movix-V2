@@ -7,7 +7,7 @@ handle execution guarantee.
 
 from dataclasses import dataclass
 
-from movix.core import Project, Time
+from movix.core import Project, Time, TransitionKind
 from movix.media import (
     AssetObservedMedia,
     MediaObservationBatchDelivery,
@@ -20,7 +20,9 @@ from ._transition_inspection import (
     _CutAlignment,
     _TransitionInspection,
     _inspect_cross_dissolve,
+    _inspect_fade,
     _selected_cut,
+    _selected_fade_clip,
 )
 from .media_observation_planning import (
     _classify_timeline_media_against_asset,
@@ -39,13 +41,24 @@ class _TransitionMediaInspection:
 
 
 def _transition_media_request(
-    project: Project, selected: tuple[str, ...], scope: MediaObservationScope,
+    project: Project,
+    selected: tuple[str, ...],
+    scope: MediaObservationScope,
+    *,
+    kind: TransitionKind = TransitionKind.CROSS_DISSOLVE,
 ) -> MediaObservationBatchRequest:
-    """Request only the two cut video assets, deduplicating shared sources."""
-    pair = _selected_cut(project, selected)
-    if pair is None or any(not clip.video_elements for clip in pair):
-        raise ValueError("A touching video cut is required")
-    asset_ids = sorted({clip.video_elements[0].asset_id for clip in pair})
+    """Request only the participating video assets, deduplicating sources."""
+    if kind is TransitionKind.CROSS_DISSOLVE:
+        pair = _selected_cut(project, selected)
+        if pair is None or any(not clip.video_elements for clip in pair):
+            raise ValueError("A touching video cut is required")
+        clips = pair
+    else:
+        clip = _selected_fade_clip(project, selected)
+        if clip is None or not clip.video_elements:
+            raise ValueError("A video Clip edge is required")
+        clips = (clip,)
+    asset_ids = sorted({clip.video_elements[0].asset_id for clip in clips})
     return MediaObservationBatchRequest(tuple(
         _timeline_media_observation_request(project, asset_id, scope)
         for asset_id in asset_ids
@@ -60,9 +73,12 @@ def _inspect_transition_media(
     *,
     scope: MediaObservationScope,
     delivery: MediaObservationBatchDelivery,
+    kind: TransitionKind = TransitionKind.CROSS_DISSOLVE,
 ) -> _TransitionMediaInspection:
     """Reject stale, incomplete, changed and mismatched source evidence."""
-    request = _transition_media_request(project, selected, scope)
+    request = _transition_media_request(
+        project, selected, scope, kind=kind
+    )
     if (
         scope.project_id != project.id or delivery.request != request
         or delivery.lifecycle not in (
@@ -77,9 +93,15 @@ def _inspect_transition_media(
     members = {member.request.asset_id: member for member in delivery.members}
     durations: dict[str, Time] = {}
     unverified = False
-    pair = _selected_cut(project, selected)
-    assert pair is not None  # Validated by the request builder above.
-    for clip in pair:
+    if kind is TransitionKind.CROSS_DISSOLVE:
+        pair = _selected_cut(project, selected)
+        assert pair is not None  # Validated by the request builder above.
+        clips = pair
+    else:
+        clip = _selected_fade_clip(project, selected)
+        assert clip is not None  # Validated by the request builder above.
+        clips = (clip,)
+    for clip in clips:
         video = clip.video_elements[0]
         asset = project.get_asset(video.asset_id)
         stream = asset.get_stream(video.stream_id)
@@ -110,10 +132,18 @@ def _inspect_transition_media(
             return _TransitionMediaInspection("source_duration_unknown")
         durations[video.id] = signature.duration
         unverified |= classification.token == "unverified"
-    inspection = _inspect_cross_dissolve(
-        project, selected, duration_frames, alignment,
-        _source_durations=durations,
-    )
+    if kind is TransitionKind.CROSS_DISSOLVE:
+        inspection = _inspect_cross_dissolve(
+            project,
+            selected,
+            duration_frames,
+            alignment,
+            _source_durations=durations,
+        )
+    else:
+        inspection = _inspect_fade(
+            project, selected, duration_frames, kind
+        )
     return _TransitionMediaInspection(
         inspection.reason, inspection, unverified,
     )

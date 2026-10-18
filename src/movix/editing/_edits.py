@@ -40,7 +40,10 @@ from movix.core import (
     ProgramSettings,
     SequenceMarker,
     Time,
+    Timeline,
     TrackKind,
+    Transition,
+    validate_timeline_transitions,
 )
 from movix.core._project import Project
 from movix.core._placement import PlacementComponent
@@ -63,6 +66,9 @@ from ._project_history import (
 from .project_history import ProjectMutationOrigin
 
 __all__ = (
+    "AddTimelineTransitionEdit",
+    "RemoveTimelineTransitionEdit",
+    "UpdateTimelineTransitionEdit",
     "AddSequenceMarkerEdit",
     "AddTrackEdit",
     "AppendClipsEdit",
@@ -703,6 +709,44 @@ class SetClipOpacityEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class AddTimelineTransitionEdit:
+    """Add one complete Timeline-owned transition as one history transaction."""
+
+    transition: Transition
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transition, Transition):
+            raise TypeError("transition must be a Transition")
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateTimelineTransitionEdit:
+    """Replace one existing transition by stable identity."""
+
+    transition: Transition
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transition, Transition):
+            raise TypeError("transition must be a Transition")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveTimelineTransitionEdit:
+    """Delete one explicit transition by stable identity."""
+
+    transition_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "transition_id",
+            _require_entity_id(
+                self.transition_id, field_name="transition_id"
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ReplaceProgramSettingsEdit:
     program_settings: ProgramSettings
 
@@ -852,6 +896,9 @@ GraphEditOperation = (
     | SetAudioElementMixEdit
     | SetTrackAudioLevelEdit
     | SetMainMediaTrackEdit
+    | AddTimelineTransitionEdit
+    | UpdateTimelineTransitionEdit
+    | RemoveTimelineTransitionEdit
     | AddTrackEdit
     | RemoveTrackEdit
     | ReplaceProgramSettingsEdit
@@ -891,6 +938,9 @@ _DEFAULT_NAMES = {
     SetAudioElementMixEdit: "Set Audio Element Mix",
     SetTrackAudioLevelEdit: "Set Track Audio Level",
     SetMainMediaTrackEdit: "Set Main Media Track",
+    AddTimelineTransitionEdit: "Add Transition",
+    UpdateTimelineTransitionEdit: "Update Transition",
+    RemoveTimelineTransitionEdit: "Remove Transition",
     AddTrackEdit: "Add Track",
     RemoveTrackEdit: "Remove Track",
     ReplaceProgramSettingsEdit: "Replace Program Settings",
@@ -1356,6 +1406,86 @@ def _apply_operation(
         _apply_clip_compositing(editor, operation)
         candidate.validate()
         return candidate
+    if isinstance(
+        operation,
+        (
+            AddTimelineTransitionEdit,
+            UpdateTimelineTransitionEdit,
+            RemoveTimelineTransitionEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        current = editor.timeline
+        transitions = list(current.transitions)
+        target_transition = (
+            operation.transition
+            if isinstance(operation, (AddTimelineTransitionEdit, UpdateTimelineTransitionEdit))
+            else current.get_transition(operation.transition_id)
+        )
+        target_track = current.get_track(target_transition.track_id)
+        if target_track.locked:
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Locked Track cannot add, update or remove a transition",
+                entity_id=target_track.id,
+                path=f"timelines.{current.id}.tracks.{target_track.id}",
+                details={
+                    "reason": "track_locked",
+                    "operation": type(operation).__name__,
+                },
+            )
+        if isinstance(operation, AddTimelineTransitionEdit):
+            if any(
+                item.id == operation.transition.id for item in transitions
+            ):
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Transition ID already exists in this Timeline",
+                    entity_id=operation.transition.id,
+                    path=f"transitions.{operation.transition.id}",
+                )
+            transitions.append(operation.transition)
+        elif isinstance(operation, UpdateTimelineTransitionEdit):
+            found = False
+            for index, item in enumerate(transitions):
+                if item.id == operation.transition.id:
+                    transitions[index] = operation.transition
+                    found = True
+                    break
+            if not found:
+                raise CoreError(
+                    ErrorCode.ENTITY_NOT_FOUND,
+                    "Timeline transition was not found",
+                    entity_id=operation.transition.id,
+                    path=f"transitions.{operation.transition.id}",
+                    details={"entity_type": "transition"},
+                )
+        else:
+            before = len(transitions)
+            transitions = [
+                item
+                for item in transitions
+                if item.id != operation.transition_id
+            ]
+            if len(transitions) == before:
+                raise CoreError(
+                    ErrorCode.ENTITY_NOT_FOUND,
+                    "Timeline transition was not found",
+                    entity_id=operation.transition_id,
+                    path=f"transitions.{operation.transition_id}",
+                    details={"entity_type": "transition"},
+                )
+        updated = Timeline(
+            current.id,
+            current.name,
+            current.tracks,
+            current.metadata,
+            transitions=tuple(transitions),
+        )
+        candidate._replace_timeline(updated)
+        candidate.validate()
+        return candidate
     if isinstance(operation, ReplaceProgramSettingsEdit):
         candidate = project._clone_for_edit()
         candidate._replace_program_settings(operation.program_settings)
@@ -1513,6 +1643,27 @@ def build_transaction_for_operations(
         next_project = _apply_operation(next_project, operation)
     if deleted_clip:
         next_project = _clear_tracks_when_no_clips_remain(next_project)
+    try:
+        validate_timeline_transitions(
+            next_project.timeline,
+            edit_rate=next_project.sequence.program_settings.edit_rate,
+            assets={asset.id: asset for asset in next_project.assets},
+        )
+    except CoreError as error:
+        if error.details.get("reason") != "transition_conflict":
+            raise
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "The edit would break an existing transition",
+            path="transitions",
+            details={
+                "reason": "transition_conflict",
+                "transition_ids": error.details.get(
+                    "transition_ids", []
+                ),
+                "issues": error.details.get("issues", []),
+            },
+        ) from error
     return _transaction_for_candidate(
         project=project,
         next_project=next_project,

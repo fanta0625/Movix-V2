@@ -734,6 +734,80 @@ def test_zh_cn_media_asset_removal_strings_use_runtime_catalogue(
         fallback.close()
 
 
+
+
+def test_transition_admission_and_confirmation_strings_use_zh_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        panel = "_TransitionInspectionPanel"
+        assert QCoreApplication.translate(panel, "Add transition") == "添加转场"
+        assert QCoreApplication.translate(panel, "Update transition") == "更新转场"
+        assert QCoreApplication.translate(panel, "Delete transition") == "删除转场"
+        assert QCoreApplication.translate(panel, "Cross Dissolve") == "交叉溶解"
+        assert QCoreApplication.translate(panel, "Fade From Color") == "从颜色淡入"
+        assert QCoreApplication.translate(panel, "Fade To Color") == "淡出到颜色"
+        assert QCoreApplication.translate(panel, "Fade color") == "淡入淡出颜色"
+        assert QCoreApplication.translate(
+            panel, "The target Track is locked."
+        ) == "目标轨道已锁定。"
+        assert QCoreApplication.translate(
+            panel, "Verifying exact handle frames…"
+        ) == "正在验证精确余量取帧…"
+        assert QCoreApplication.translate(
+            panel,
+            "Current media and exact handle frames verified. Committing one "
+            "history transaction.",
+        ) == "当前媒体与精确余量取帧已验证。正在提交一个历史事务。"
+        assert QCoreApplication.translate(
+            panel,
+            "The media changed during handle verification. Retry with current "
+            "media.",
+        ) == "余量验证期间媒体已改变。请使用当前媒体重试。"
+        assert QCoreApplication.translate(
+            panel, "Handle verification was cancelled."
+        ) == "余量验证已取消。"
+
+        workspace = "WorkspaceWindow"
+        assert QCoreApplication.translate(
+            workspace, "Delete transition and continue?"
+        ) == "删除转场并继续？"
+        assert QCoreApplication.translate(
+            workspace, "Delete transition and continue"
+        ) == "删除转场并继续"
+        assert QCoreApplication.translate(
+            workspace,
+            "This edit would break the following transition(s):\n%1\n\n"
+            "Structural edit: %2\n"
+            "Deleting the transition(s) and applying the edit happen as one "
+            "undoable transaction.",
+        ) == (
+            "此编辑会破坏以下转场：\n%1\n\n结构编辑：%2\n"
+            "删除转场并应用编辑将作为一个可撤销事务完成。"
+        )
+        assert QCoreApplication.translate(
+            workspace, "%1 (%2 frames): %3"
+        ) == "%1（%2 帧）：%3"
+        assert QCoreApplication.translate(
+            workspace, "Trim Clip End"
+        ) == "裁剪片段终点"
+    finally:
+        owner.close()
+
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "_TransitionInspectionPanel", "Add transition"
+        ) == "Add transition"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow", "Delete transition and continue"
+        ) == "Delete transition and continue"
+    finally:
+        fallback.close()
+
 def test_close_removes_installed_catalogue_and_restores_source_text(
     qt_application: object,
 ) -> None:

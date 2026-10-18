@@ -124,6 +124,7 @@ _CAPABILITY_REQUIREMENT_RANK = (
     ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM,
     ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM,
     ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
+    ProgramCapabilityKind.VIDEO_TRANSITION,
     ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
     ProgramCapabilityKind.VIDEO_HARD_CUT,
     ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,

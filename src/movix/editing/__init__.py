@@ -2,6 +2,7 @@
 
 from .project_edits import (
     AddSequenceMarkerEdit,
+    AddTimelineTransitionEdit,
     AddTrackEdit,
     AppendClipsEdit,
     AssetEditOperation,
@@ -21,6 +22,7 @@ from .project_edits import (
     RecolorSequenceMarkerEdit,
     RelinkMediaAssetEdit,
     RemoveMediaAssetEdit,
+    RemoveTimelineTransitionEdit,
     RemoveTrackEdit,
     RenameSequenceMarkerEdit,
     RenameTrackEdit,
@@ -46,6 +48,7 @@ from .project_edits import (
     SplitClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
+    UpdateTimelineTransitionEdit,
 )
 from .project_history import (
     ProjectHistoryItemMetadata,
@@ -66,6 +69,7 @@ from .project_session import (
 
 __all__ = [
     "AddSequenceMarkerEdit",
+    "AddTimelineTransitionEdit",
     "AddTrackEdit",
     "AppendClipsEdit",
     "AssetEditOperation",
@@ -87,6 +91,7 @@ __all__ = [
     "ProjectEditRequest",
     "RelinkMediaAssetEdit",
     "RemoveMediaAssetEdit",
+    "RemoveTimelineTransitionEdit",
     "RemoveTrackEdit",
     "RecolorSequenceMarkerEdit",
     "RenameSequenceMarkerEdit",
@@ -120,4 +125,5 @@ __all__ = [
     "SplitClipEdit",
     "TrimClipEndEdit",
     "TrimClipStartEdit",
+    "UpdateTimelineTransitionEdit",
 ]

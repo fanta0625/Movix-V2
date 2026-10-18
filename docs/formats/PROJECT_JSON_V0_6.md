@@ -1,13 +1,13 @@
 # Project JSON v0.6 Contract
 
-> Historical / Superseded：唯一生产格式已切换为 [v0.7](PROJECT_JSON_V0_7.md)。
-> 本页仅提供 v0.7 明确引用的未变化结构；不再拥有当前 schema 或 reader 状态。
+> Historical / Superseded：唯一生产格式已切换为 [v0.8](PROJECT_JSON_V0_8.md)；v0.7 亦为历史。
+> 本页仅提供历史结构；不再拥有当前 schema 或 reader 状态。
 
 ## 1. 状态与 owner
 
 - 契约版本：`movix.project_json.v0.6`。
 - schema：`movix.project.v0.6`。
-- 历史状态：v0.6 曾实现并接线；当前 reader/writer 由 v0.7 取代。每 Clip 至多一个视频 Element、任意个 Audio Element；含视频 Element 的 Clip 额外携带静态合成参数 `compositing`。
+- 历史状态：v0.6 曾实现并接线；当前 reader/writer 由 v0.8 取代。每 Clip 至多一个视频 Element、任意个 Audio Element；含视频 Element 的 Clip 额外携带静态合成参数 `compositing`。
 - 目标 owner：`movix.core` 拥有字段、规范编码与唯一 v0.6 reader/writer；`movix.app` 只提供 source/target document context 并协调原子发布。
 - 直接取代：[Project JSON v0.5](PROJECT_JSON_V0_5.md)。未在本节改写的 v0.5 条款（顶层 closed 字段集合、`assets`、expected baseline、locator/context、Track/Clip/Element 结构、主轨、错误边界、独立音频表示）继续有效并作为本格式的一部分被引用，不复制第二份。v0.5 自身对 v0.4 §3–§7 的引用链继续有效。
 - 产品锚点：[Effects / Compositing / Keyframes R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`。

@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.7",
+  "schema": "movix.project.v0.8",
   "id": "independent-audio-project",
   "name": "Movix Independent Audio Acceptance",
   "metadata": {},
@@ -250,6 +250,7 @@
           }
         ]
       }
-    ]
+    ],
+    "transitions": []
   }
 }

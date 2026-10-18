@@ -12,6 +12,7 @@ from movix.core import (
     LocalSemanticMediaTarget,
     ProgramCanvas,
     Time,
+    TransitionColor,
     VideoDisplayTransform,
 )
 
@@ -59,6 +60,9 @@ class PreviewLayerRequest:
     blend_mode: ClipBlendMode
     window_sample: object
     source_pixel_aspect_ratio: Fraction | None = None
+    transition_group: int | None = None
+    mix_weight: Fraction = Fraction(1)
+    fade_color: TransitionColor | None = None
 
     def __post_init__(self) -> None:
         for name in ("track_id", "clip_id", "element_id", "asset_id", "stream_id"):
@@ -113,6 +117,30 @@ class PreviewLayerRequest:
         ):
             raise ValueError(
                 "source_pixel_aspect_ratio must be a positive Fraction or None"
+            )
+        if self.transition_group is not None and (
+            isinstance(self.transition_group, bool)
+            or not isinstance(self.transition_group, int)
+            or self.transition_group < 0
+        ):
+            raise ValueError(
+                "transition_group must be a non-negative integer or None"
+            )
+        if (
+            not isinstance(self.mix_weight, Fraction)
+            or isinstance(self.mix_weight, bool)
+            or not 0 <= self.mix_weight <= 1
+        ):
+            raise ValueError("mix_weight must be an exact Fraction within [0, 1]")
+        if self.fade_color is not None and not isinstance(
+            self.fade_color, TransitionColor
+        ):
+            raise TypeError("fade_color must be a TransitionColor or None")
+        if self.transition_group is None and (
+            self.mix_weight != Fraction(1) or self.fade_color is not None
+        ):
+            raise ValueError(
+                "transition parameters require a transition_group"
             )
 
 

@@ -31,6 +31,7 @@ from movix.core import (
     LocalSemanticMediaTarget,
     Time,
     TimeRange,
+    TransitionColor,
     VideoDisplayTransform,
 )
 
@@ -147,6 +148,9 @@ class ProgramExecutionWindowVideo:
     media_target: LocalSemanticMediaTarget
     binding: ContainerStreamBinding | None
     media_revision: int | None
+    transition_group: int | None = None
+    mix_weight: Fraction = Fraction(1)
+    fade_color: TransitionColor | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -208,6 +212,30 @@ class ProgramExecutionWindowVideo:
             source=self.source,
         )
         _require_revision(self.media_revision, field_name="media_revision")
+        if self.transition_group is not None and (
+            isinstance(self.transition_group, bool)
+            or not isinstance(self.transition_group, int)
+            or self.transition_group < 0
+        ):
+            raise ValueError(
+                "transition_group must be a non-negative integer or None"
+            )
+        if (
+            not isinstance(self.mix_weight, Fraction)
+            or isinstance(self.mix_weight, bool)
+            or not 0 <= self.mix_weight <= 1
+        ):
+            raise ValueError("mix_weight must be an exact Fraction within [0, 1]")
+        if self.fade_color is not None and not isinstance(
+            self.fade_color, TransitionColor
+        ):
+            raise TypeError("fade_color must be a TransitionColor or None")
+        if self.transition_group is None and (
+            self.mix_weight != Fraction(1) or self.fade_color is not None
+        ):
+            raise ValueError(
+                "transition parameters require a transition_group"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,6 +562,9 @@ def _video_contribution(
     transform: ClipTransform,
     opacity: Fraction,
     blend_mode: ClipBlendMode,
+    transition_group: int | None,
+    mix_weight: Fraction,
+    fade_color: TransitionColor | None,
     dependencies: Mapping[ProgramSourceKey, ProgramSourceDependency],
     revisions: Mapping[str, int],
 ) -> ProgramExecutionWindowVideo:
@@ -562,6 +593,9 @@ def _video_contribution(
         media_target=dependency.semantic_media_target,
         binding=dependency.binding,
         media_revision=revisions.get(source.asset_id),
+        transition_group=transition_group,
+        mix_weight=mix_weight,
+        fade_color=fade_color,
     )
 
 
@@ -643,6 +677,7 @@ def compile_program_execution_window(
 
     video: list[ProgramExecutionWindowVideo] = []
     audio: list[ProgramExecutionWindowAudioSegment] = []
+    transition_groups: dict[str, int] = {}
     for segment in semantics.segments:
         if not segment.timeline_range.overlaps(window_range):
             continue
@@ -651,6 +686,11 @@ def compile_program_execution_window(
         clipped = TimeRange(start, end - start)
         offset = start - segment.timeline_range.start
         for span in segment.video_layers:
+            transition_group = None
+            if span.transition_id is not None:
+                transition_group = transition_groups.setdefault(
+                    span.transition_id, len(transition_groups)
+                )
             video.append(
                 _video_contribution(
                     span.source,
@@ -666,6 +706,9 @@ def compile_program_execution_window(
                     transform=span.transform,
                     opacity=span.opacity,
                     blend_mode=span.blend_mode,
+                    transition_group=transition_group,
+                    mix_weight=span.mix_weight,
+                    fade_color=span.fade_color,
                     dependencies=dependencies,
                     revisions=revisions,
                 )

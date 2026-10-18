@@ -48,7 +48,7 @@ from ._media_target import (
 from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
-from ._project_codec import PROJECT_JSON_V07_SCHEMA as PROJECT_JSON_SCHEMA
+from ._project_codec import PROJECT_JSON_V08_SCHEMA as PROJECT_JSON_SCHEMA
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
     ProjectSemanticSnapshot,
@@ -62,6 +62,17 @@ from ._sampling import (
 from ._sequence_marker import MarkerColor, SequenceMarker
 from ._sequence_program import ProgramCanvas, ProgramSettings
 from ._timeline import Timeline, Track
+from ._transition import (
+    Transition,
+    TransitionAlignment,
+    TransitionColor,
+    TransitionIssue,
+    TransitionKind,
+    timeline_transition_issues,
+    transition_program_range,
+    transition_required_handles,
+    validate_timeline_transitions,
+)
 from ._timeline_editor import (
     DetachPlacement,
     DetachTrackResult,
@@ -148,6 +159,11 @@ __all__ = [
     "Timeline",
     "TimelineEditor",
     "Track",
+    "Transition",
+    "TransitionAlignment",
+    "TransitionColor",
+    "TransitionIssue",
+    "TransitionKind",
     "TrackKind",
     "VideoDisplayTransform",
     "VideoElement",
@@ -162,5 +178,9 @@ __all__ = [
     "participating_track_ids",
     "resolve_element_audio_sample",
     "resolve_element_video_sample",
+    "timeline_transition_issues",
+    "transition_program_range",
+    "transition_required_handles",
     "validate_clip_media_bindings",
+    "validate_timeline_transitions",
 ]

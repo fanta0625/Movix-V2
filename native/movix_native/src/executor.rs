@@ -38,6 +38,7 @@ use crate::rational::Rational;
 use crate::session::{DecodeError, VideoSourceSession};
 use crate::compositor::{
     canvas_raster_size, compose_canvas_layers_with_scratch, CompositorLayer,
+    NO_GROUP,
 };
 
 /// Base LRU session budget, extended only for the protected active work set.
@@ -102,6 +103,12 @@ pub struct WindowVideoContribution {
     pub canvas_height_pixels: i64,
     /// Core Program canvas pixel aspect ratio (`ProgramCanvas.pixel_aspect_ratio`).
     pub canvas_pixel_aspect: Rational,
+    /// Transition group for this exact frame: -1 means a plain layer.
+    pub transition_group: i64,
+    /// Exact layer weight inside its transition group (1 for plain layers).
+    pub mix_weight: Rational,
+    /// Pure Fade color of a one-sided Fade layer, if any.
+    pub fade_color: Option<[u8; 3]>,
 }
 
 impl WindowVideoContribution {
@@ -1906,6 +1913,13 @@ fn decode_task(
             }
             tight
         };
+        let group = if contribution.transition_group < 0 {
+            NO_GROUP
+        } else {
+            u32::try_from(contribution.transition_group).map_err(|_| {
+                canvas_error("Transition group is not representable")
+            })?
+        };
         compositor_layers.push(CompositorLayer {
             raster,
             width: decode_result.width,
@@ -1918,6 +1932,9 @@ fn decode_task(
             scale: contribution.scale,
             rotation_degrees_cw: contribution.clip_rotation_degrees_cw,
             opacity: contribution.opacity,
+            group,
+            mix_weight: contribution.mix_weight,
+            fade_color: contribution.fade_color,
         });
     }
     let canvas = task.demand.top_contribution();
@@ -1968,6 +1985,9 @@ mod tests {
             canvas_width_pixels: 100,
             canvas_height_pixels: 40,
             canvas_pixel_aspect: Rational::new(1, 1),
+            transition_group: -1,
+            mix_weight: Rational::new(1, 1),
+            fade_color: None,
         })
     }
 

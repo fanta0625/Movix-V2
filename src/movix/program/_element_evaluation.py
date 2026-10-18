@@ -56,14 +56,20 @@ from movix.core import (
     SubtitleElement,
     Track,
     TrackKind,
+    Transition,
+    TransitionColor,
+    TransitionKind,
     VideoElement,
     absolute_element_range,
+    transition_program_range,
+    transition_required_handles,
 )
 
 __all__ = (
     "ElementAudioContribution",
     "ElementContributionKey",
     "ElementVideoContribution",
+    "ProgramTransitionContext",
     "VisibleVideoLayer",
     "SegmentedElementProgram",
     "collect_boundaries",
@@ -76,6 +82,8 @@ __all__ = (
     "select_video_layers",
     "segment_element_program",
     "subtitle_unsupported_targets",
+    "transition_contexts",
+    "transition_layer_weights",
     "video_contribution",
 )
 
@@ -133,6 +141,182 @@ class VisibleVideoLayer:
     blend_mode: ClipBlendMode
 
 
+@dataclass(frozen=True, slots=True)
+class ProgramTransitionContext:
+    """One Timeline transition resolved to exact Clip/Element source mapping.
+
+    ``timeline_range`` is the exact Sequence-frame transition window. The
+    outgoing/incoming visible Element ranges are the Clips' own boundaries; a
+    Cross Dissolve deliberately maps the outgoing layer beyond its visible end
+    and the incoming layer before its visible start through the admitted
+    handles.
+    """
+
+    transition: Transition
+    timeline_range: TimeRange
+    track_index: int
+    left_clip: Clip
+    right_clip: Clip | None
+    left_video: VideoElement
+    right_video: VideoElement | None
+    left_absolute: TimeRange
+    right_absolute: TimeRange | None
+    pre_frames: int
+    post_frames: int
+
+    @property
+    def is_two_clip(self) -> bool:
+        return self.transition.kind is TransitionKind.CROSS_DISSOLVE
+
+    @property
+    def edge_start(self) -> bool:
+        return self.transition.kind is TransitionKind.FADE_FROM_COLOR
+
+
+def _frame_index(at: Time, rate: object) -> int:
+    """Floor an exact Program time onto the Sequence edit-frame grid."""
+
+    position = at.to_fraction() * (
+        Fraction(rate.numerator, rate.denominator)
+    )
+    return position.numerator // position.denominator
+
+
+def transition_contexts(
+    project: Project,
+) -> tuple[ProgramTransitionContext, ...]:
+    """Resolve every persistent transition to its exact Program geometry.
+
+    Raises a typed Core error when a transition no longer binds the graph or
+    needs unprovable source handles; Program must block rather than guess.
+    """
+
+    resolved = _require_project(project)
+    rate = resolved.sequence.program_settings.edit_rate
+    contexts: list[ProgramTransitionContext] = []
+    track_indices = {
+        track.id: index
+        for index, track in enumerate(resolved.timeline.tracks)
+    }
+    for transition in resolved.timeline.transitions:
+        track_index = track_indices.get(transition.track_id)
+        if track_index is None:
+            raise CoreError(
+                ErrorCode.INVALID_TIMELINE,
+                "Transition references a missing Track",
+                entity_id=transition.track_id,
+            )
+        track = resolved.timeline.tracks[track_index]
+        left = track.get_clip(transition.left_clip_id)
+        if not left.video_elements:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Transition target Clip has no video element",
+                entity_id=left.id,
+            )
+        left_video = left.video_elements[0]
+        left_absolute = absolute_element_range(left, left_video)
+        right = None
+        right_video = None
+        right_absolute = None
+        pre = 0
+        post = 0
+        if transition.is_two_clip:
+            assert transition.right_clip_id is not None
+            right = track.get_clip(transition.right_clip_id)
+            if not right.video_elements:
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Transition incoming Clip has no video element",
+                    entity_id=right.id,
+                )
+            right_video = right.video_elements[0]
+            right_absolute = absolute_element_range(right, right_video)
+            pre, post = transition_required_handles(transition)
+        timeline_range = transition_program_range(resolved, transition)
+        if not (rate.is_aligned(timeline_range.start)
+                and rate.is_aligned(timeline_range.end)):
+            raise CoreError(
+                ErrorCode.FRAME_MISALIGNED,
+                "Transition range must align to the Sequence edit rate",
+                entity_id=transition.id,
+            )
+        # The exact source mapping must stay in the stream-local domain. An
+        # unknown declared duration stays unproven here and is rejected by the
+        # consumer media admission; a provable miss is a hard Core rejection.
+        left_asset = resolved.get_asset(left_video.asset_id)
+        left_stream = left_asset.get_stream(left_video.stream_id)
+        if post > 0 and left_stream.duration is not None:
+            extension = Time.frames(post, rate)
+            if left_video.source_range.end + extension > left_stream.duration:
+                raise CoreError(
+                    ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                    "Cross Dissolve outgoing handles exceed the source",
+                    entity_id=transition.id,
+                    details={"side": "left", "required_frames": post},
+                )
+        if right is not None and right_video is not None and pre > 0:
+            right_asset = resolved.get_asset(right_video.asset_id)
+            right_stream = right_asset.get_stream(right_video.stream_id)
+            pre_duration = Time.frames(pre, rate)
+            if right_video.source_range.start < pre_duration:
+                raise CoreError(
+                    ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                    "Cross Dissolve incoming handles precede the source",
+                    entity_id=transition.id,
+                    details={"side": "right", "required_frames": pre},
+                )
+            if (
+                right_stream.duration is not None
+                and right_video.source_range.end > right_stream.duration
+            ):
+                raise CoreError(
+                    ErrorCode.SOURCE_OUT_OF_BOUNDS,
+                    "Transition source range exceeds the stream duration",
+                    entity_id=transition.id,
+                )
+        contexts.append(
+            ProgramTransitionContext(
+                transition=transition,
+                timeline_range=timeline_range,
+                track_index=track_index,
+                left_clip=left,
+                right_clip=right,
+                left_video=left_video,
+                right_video=right_video,
+                left_absolute=left_absolute,
+                right_absolute=right_absolute,
+                pre_frames=pre,
+                post_frames=post,
+            )
+        )
+    return tuple(contexts)
+
+
+def transition_layer_weights(
+    context: ProgramTransitionContext,
+    *,
+    at: Time,
+    edit_rate: object,
+) -> tuple[Fraction, Fraction | None]:
+    """Return ``(left_weight, right_weight)`` for a Cross Dissolve.
+
+    The right weight is ``None`` for a one-sided Fade. Weights are exact
+    fractions and sum to one for a Cross Dissolve.
+    """
+
+    frame_index = _frame_index(at, edit_rate) - _frame_index(
+        context.timeline_range.start, edit_rate
+    )
+    frames = context.transition.duration_frames
+    progress = Fraction(frame_index, frames)
+    if context.is_two_clip:
+        return 1 - progress, progress
+    if context.transition.kind is TransitionKind.FADE_TO_COLOR:
+        return Fraction(frames - frame_index, frames), None
+    return progress, None
+
+
 def _require_project(project: object) -> Project:
     if not isinstance(project, Project):
         raise CoreError(
@@ -177,6 +361,15 @@ def collect_boundaries(
             "scope must be a TimeRange",
         )
     points: set[Time] = {scope.start, scope.end}
+    rate = resolved.sequence.program_settings.edit_rate
+    for context in transition_contexts(resolved):
+        points.add(context.timeline_range.start)
+        points.add(context.timeline_range.end)
+        for frame in range(1, context.transition.duration_frames):
+            points.add(
+                context.timeline_range.start
+                + Time.frames(frame, rate)
+            )
     for clip in resolved.timeline.clips:
         if clip.timeline_range.overlaps(scope):
             points.add(clip.timeline_range.start)

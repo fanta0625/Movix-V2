@@ -21,6 +21,7 @@ from movix.core import (
     StreamKind,
     Time,
     TimeRange,
+    TransitionColor,
     VideoDisplayTransform,
     VideoFrameRateMode,
 )
@@ -85,6 +86,7 @@ class ProgramCapabilityKind(str, Enum):
     VIDEO_DISPLAY_TRANSFORM = "video_display_transform"
     VIDEO_CLIP_TRANSFORM = "video_clip_transform"
     VIDEO_LAYER_COMPOSITE = "video_layer_composite"
+    VIDEO_TRANSITION = "video_transition"
     BLACK_CANVAS_BACKGROUND = "black_canvas_background"
     VIDEO_HARD_CUT = "video_hard_cut"
     AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
@@ -340,6 +342,25 @@ class ProgramSourceKey:
             raise TypeError("kind must be StreamKind.VIDEO or StreamKind.AUDIO")
 
 
+def _require_transition_fields(
+    transition_id: object,
+    mix_weight: object,
+    fade_color: object,
+    *,
+    field_name: str,
+) -> None:
+    if transition_id is not None:
+        _require_entity_id(transition_id, field_name=f"{field_name}.transition_id")
+    if not isinstance(mix_weight, Fraction) or isinstance(mix_weight, bool):
+        raise TypeError(f"{field_name}.mix_weight must be an exact Fraction")
+    if mix_weight < 0 or mix_weight > 1:
+        raise ValueError(f"{field_name}.mix_weight must be within [0, 1]")
+    if fade_color is not None and not isinstance(fade_color, TransitionColor):
+        raise TypeError(
+            f"{field_name}.fade_color must be a TransitionColor or None"
+        )
+
+
 def _require_blend_mode(value: object, *, field_name: str) -> ClipBlendMode:
     if not isinstance(value, ClipBlendMode) or value is not ClipBlendMode.NORMAL:
         raise TypeError(f"{field_name} must be the normal ClipBlendMode")
@@ -373,6 +394,9 @@ class ProgramVideoLayer:
     transform: ClipTransform
     opacity: Fraction
     blend_mode: ClipBlendMode
+    transition_id: EntityId | None = None
+    mix_weight: Fraction = Fraction(1)
+    fade_color: TransitionColor | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -400,6 +424,12 @@ class ProgramVideoLayer:
             raise TypeError("transform must be a ClipTransform")
         _require_opacity(self.opacity, field_name="opacity")
         _require_blend_mode(self.blend_mode, field_name="blend_mode")
+        _require_transition_fields(
+            self.transition_id,
+            self.mix_weight,
+            self.fade_color,
+            field_name="ProgramVideoLayer",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -511,6 +541,9 @@ class ProgramInstantVideo:
     transform: ClipTransform
     opacity: Fraction
     blend_mode: ClipBlendMode
+    transition_id: EntityId | None = None
+    mix_weight: Fraction = Fraction(1)
+    fade_color: TransitionColor | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.track_id, field_name="track_id")
@@ -520,6 +553,12 @@ class ProgramInstantVideo:
             self.source,
             field_name="source",
             kind=StreamKind.VIDEO,
+        )
+        _require_transition_fields(
+            self.transition_id,
+            self.mix_weight,
+            self.fade_color,
+            field_name="ProgramInstantVideo",
         )
         _require_non_negative_time(self.frame_time, field_name="frame_time")
         source_time = _require_non_negative_time(
@@ -983,6 +1022,7 @@ class ProgramCapabilityRequirement:
             ProgramCapabilityKind.VIDEO_HARD_CUT,
             ProgramCapabilityKind.CANONICAL_SILENCE,
             ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
+            ProgramCapabilityKind.VIDEO_TRANSITION,
         ):
             self._require_absent(
                 "source",
@@ -1122,11 +1162,12 @@ _CAPABILITY_SORT_RANK = {
     ProgramCapabilityKind.VIDEO_DISPLAY_TRANSFORM: 3,
     ProgramCapabilityKind.VIDEO_CLIP_TRANSFORM: 4,
     ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE: 5,
-    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 6,
-    ProgramCapabilityKind.VIDEO_HARD_CUT: 7,
-    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 8,
-    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 9,
-    ProgramCapabilityKind.CANONICAL_SILENCE: 10,
+    ProgramCapabilityKind.VIDEO_TRANSITION: 6,
+    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 7,
+    ProgramCapabilityKind.VIDEO_HARD_CUT: 8,
+    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 9,
+    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 10,
+    ProgramCapabilityKind.CANONICAL_SILENCE: 11,
 }
 
 

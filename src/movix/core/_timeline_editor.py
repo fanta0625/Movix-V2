@@ -1303,6 +1303,7 @@ class TimelineEditor:
             current.name,
             tracks,
             current.metadata,
+            transitions=current.transitions,
         )
         if clears_main_media_track:
             self._project._replace_timeline_and_main_media_track(

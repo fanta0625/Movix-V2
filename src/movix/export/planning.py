@@ -211,6 +211,7 @@ def _program_render_segment(
 ) -> RenderSegment:
     timeline_range = segment.timeline_range
     video_layers: list[VideoRenderSource] = []
+    transition_groups: dict[str, int] = {}
     for video_span in segment.video_layers:
         video_dependency = dependencies[video_span.source]
         video_target = video_dependency.semantic_media_target
@@ -238,6 +239,15 @@ def _program_render_segment(
                 transform=video_span.transform,
                 opacity=video_span.opacity,
                 blend_mode=video_span.blend_mode,
+                transition_group=(
+                    None
+                    if video_span.transition_id is None
+                    else transition_groups.setdefault(
+                        video_span.transition_id, len(transition_groups)
+                    )
+                ),
+                mix_weight=video_span.mix_weight,
+                fade_color=video_span.fade_color,
             )
         )
 

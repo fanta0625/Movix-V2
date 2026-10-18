@@ -23,6 +23,9 @@ use crate::session::DecodeError;
 /// Rows between cooperative cancellation checks during composition.
 const CANVAS_CANCEL_CHECK_ROWS: u64 = 16;
 
+/// Sentinel group for a plain layer: each such layer is its own group.
+pub const NO_GROUP: u32 = u32::MAX;
+
 /// One normalized RGB24 source layer with its exact compositing parameters.
 ///
 /// `raster` is tightly packed RGB24 (`width * height * 3` bytes).
@@ -44,6 +47,260 @@ pub struct CompositorLayer {
     pub scale: Rational,
     pub rotation_degrees_cw: Rational,
     pub opacity: Rational,
+    /// Contiguous transition group identity. Every layer with the same group
+    /// is first resolved into one premultiplied group contribution and only
+    /// then composited over the accumulated lower layers. Normal layers use a
+    /// per-layer unique group in the native demand.
+    pub group: u32,
+    /// Exact weight of this layer inside its group. Cross Dissolve uses
+    /// (1 - p) / p; a one-sided Fade uses the Clip weight p and the
+    /// complementary solid Fade color weight 1 - p.
+    pub mix_weight: Rational,
+    /// Optional pure Fade color for this layer's group. When present, the
+    /// layer contributes the solid color with 1 - mix_weight and the Clip
+    /// with mix_weight.
+    pub fade_color: Option<[u8; 3]>,
+}
+
+/// One display-transformed layer plus its exact sampling geometry.
+struct PreparedLayer {
+    payload: Vec<u8>,
+    width: usize,
+    height: usize,
+    par_x: f64,
+    par_y: f64,
+    source_center_x: f64,
+    source_center_y: f64,
+    position_x: f64,
+    position_y: f64,
+    scale: f64,
+    cos: f64,
+    sin: f64,
+    opacity: f64,
+}
+
+fn prepare_layer(
+    layer: &CompositorLayer,
+    cancel: &dyn Fn() -> bool,
+) -> Result<PreparedLayer, DecodeError> {
+    if layer.width == 0 || layer.height == 0 {
+        return Err(compositor_error("Composited source raster must be non-empty"));
+    }
+    let expected = raster_bytes(layer.width, layer.height)?;
+    if layer.raster.len() != expected {
+        return Err(compositor_error(
+            "Composited source raster is not tightly packed RGB24",
+        ));
+    }
+    if !layer.scale.is_positive() {
+        return Err(compositor_error("Clip transform scale must be positive"));
+    }
+    if !layer.source_pixel_aspect.is_positive() {
+        return Err(compositor_error("Source pixel aspect ratio must be positive"));
+    }
+    if layer.opacity.num < 0 || layer.opacity.num > layer.opacity.den || layer.opacity.den <= 0 {
+        return Err(compositor_error("Clip opacity must be in [0, 1]"));
+    }
+    let opacity = rational_to_f64(layer.opacity);
+    let transformed;
+    let (display_width, display_height, payload) =
+        if !layer.mirrored_horizontally && layer.display_rotation_degrees_cw == 0 {
+            (
+                layer.width as usize,
+                layer.height as usize,
+                layer.raster.clone(),
+            )
+        } else {
+            transformed = finalize_frame(
+                FrameData {
+                    presentation: Rational::from_i64(0),
+                    width: layer.width,
+                    height: layer.height,
+                    line_size: layer.width as usize * 3,
+                    payload: layer.raster.clone(),
+                },
+                layer.mirrored_horizontally,
+                layer.display_rotation_degrees_cw,
+                cancel,
+            )?;
+            (
+                transformed.width as usize,
+                transformed.height as usize,
+                transformed.payload,
+            )
+        };
+    let source_par = rational_to_f64(layer.source_pixel_aspect);
+    if !source_par.is_finite() || source_par <= 0.0 {
+        return Err(compositor_error(
+            "Source pixel aspect ratio must be finite and positive",
+        ));
+    }
+    let quarter_turn = matches!(layer.display_rotation_degrees_cw, 90 | 270);
+    let (display_extent_w, display_extent_h) = if quarter_turn {
+        (display_width as f64, display_height as f64 * source_par)
+    } else {
+        (display_width as f64 * source_par, display_height as f64)
+    };
+    let (par_x, par_y) = if quarter_turn {
+        (1.0, source_par)
+    } else {
+        (source_par, 1.0)
+    };
+    let source_center_x = display_extent_w / 2.0;
+    let source_center_y = display_extent_h / 2.0;
+    let position_x = rational_to_f64(layer.position_x);
+    let position_y = rational_to_f64(layer.position_y);
+    let scale = rational_to_f64(layer.scale);
+    let rotation = rational_to_f64(layer.rotation_degrees_cw);
+    if !scale.is_finite() || scale == 0.0 {
+        return Err(compositor_error(
+            "Clip transform scale must be finite and non-zero",
+        ));
+    }
+    if !rotation.is_finite() {
+        return Err(compositor_error("Clip rotation must be finite"));
+    }
+    let (cos, sin) = clip_rotation(rotation);
+    Ok(PreparedLayer {
+        payload,
+        width: display_width,
+        height: display_height,
+        par_x,
+        par_y,
+        source_center_x,
+        source_center_y,
+        position_x,
+        position_y,
+        scale,
+        cos,
+        sin,
+        opacity,
+    })
+}
+
+/// Sample one prepared layer at one canvas pixel centre.
+///
+/// Returns (coverage, color) where coverage is the exact four-tap in-bounds
+/// weight sum and color is the coverage-normalized RGB value. The tap order and
+/// out-of-bounds/zero-weight rules match Contract section 6.5.
+fn sample_prepared(
+    prepared: &PreparedLayer,
+    canvas_center_x: f64,
+    canvas_center_y: f64,
+    pixel_x: f64,
+    pixel_y: f64,
+) -> Option<(f64, [f64; 3])> {
+    let delta_x = pixel_x - canvas_center_x - prepared.position_x;
+    let delta_y = pixel_y - canvas_center_y - prepared.position_y;
+    let rotated_x = delta_x * prepared.cos + delta_y * prepared.sin;
+    let rotated_y = -delta_x * prepared.sin + delta_y * prepared.cos;
+    let source_x = prepared.source_center_x + rotated_x / prepared.scale;
+    let source_y = prepared.source_center_y + rotated_y / prepared.scale;
+    let raster_x = (source_x / prepared.par_x) - 0.5;
+    let raster_y = (source_y / prepared.par_y) - 0.5;
+    let x0 = raster_x.floor();
+    let y0 = raster_y.floor();
+    let fx = raster_x - x0;
+    let fy = raster_y - y0;
+    let x0i = x0 as i64;
+    let y0i = y0 as i64;
+    let x1i = x0i + 1;
+    let y1i = y0i + 1;
+    let w00 = (1.0 - fx) * (1.0 - fy);
+    let w10 = fx * (1.0 - fy);
+    let w01 = (1.0 - fx) * fy;
+    let w11 = fx * fy;
+    let mut coverage = 0.0f64;
+    let mut color = [0.0f64; 3];
+    for (x, y, weight) in [
+        (x0i, y0i, w00),
+        (x1i, y0i, w10),
+        (x0i, y1i, w01),
+        (x1i, y1i, w11),
+    ] {
+        if weight == 0.0 {
+            continue;
+        }
+        if x < 0 || y < 0 || x >= prepared.width as i64 || y >= prepared.height as i64 {
+            continue;
+        }
+        coverage += weight;
+        let offset = y as usize * prepared.width * 3 + x as usize * 3;
+        color[0] += weight * prepared.payload[offset] as f64;
+        color[1] += weight * prepared.payload[offset + 1] as f64;
+        color[2] += weight * prepared.payload[offset + 2] as f64;
+    }
+    if coverage == 0.0 {
+        return None;
+    }
+    Some((
+        coverage,
+        [
+            color[0] / coverage,
+            color[1] / coverage,
+            color[2] / coverage,
+        ],
+    ))
+}
+
+fn compose_group(
+    members: &[CompositorLayer],
+    prepared: &[PreparedLayer],
+    output_width: i64,
+    output_height: i64,
+    canvas_center_x: f64,
+    canvas_center_y: f64,
+    accumulator: &mut [f64],
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), DecodeError> {
+    for row in 0..output_height {
+        if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        let pixel_y = row as f64 + 0.5;
+        let row_start = row as usize * output_width as usize * 3;
+        for column in 0..output_width {
+            let pixel_x = column as f64 + 0.5;
+            let mut rgb = [0.0f64; 3];
+            let mut alpha = 0.0f64;
+            for (layer, prepared_layer) in members.iter().zip(prepared.iter()) {
+                let weight = rational_to_f64(layer.mix_weight);
+                if let Some(color) = layer.fade_color {
+                    let solid_weight = 1.0 - weight;
+                    if solid_weight > 0.0 {
+                        rgb[0] += color[0] as f64 * solid_weight;
+                        rgb[1] += color[1] as f64 * solid_weight;
+                        rgb[2] += color[2] as f64 * solid_weight;
+                        alpha += solid_weight;
+                    }
+                }
+                if weight == 0.0 {
+                    continue;
+                }
+                if let Some((coverage, color)) = sample_prepared(
+                    prepared_layer,
+                    canvas_center_x,
+                    canvas_center_y,
+                    pixel_x,
+                    pixel_y,
+                ) {
+                    let a = coverage * prepared_layer.opacity;
+                    rgb[0] += color[0] * a * weight;
+                    rgb[1] += color[1] * a * weight;
+                    rgb[2] += color[2] * a * weight;
+                    alpha += a * weight;
+                }
+            }
+            if alpha > 0.0 {
+                let index = row_start + column as usize * 3;
+                for channel in 0..3 {
+                    accumulator[index + channel] =
+                        accumulator[index + channel] * (1.0 - alpha) + rgb[channel];
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn compositor_error(detail: impl Into<String>) -> DecodeError {
@@ -197,16 +454,70 @@ pub(crate) fn compose_canvas_layers_with_scratch(
     // Accumulator channels are `f64` and are rounded only once at the end.
     accumulator.resize(output_width as usize * output_height as usize * 3, 0.0);
     accumulator.fill(0.0);
-    for layer in layers {
-        compose_layer(
-            layer,
-            output_width,
-            output_height,
-            canvas_center_x,
-            canvas_center_y,
-            accumulator,
-            cancel,
-        )?;
+    let mut index = 0usize;
+    let mut closed_groups: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    while index < layers.len() {
+        let group = layers[index].group;
+        let mut end = index + 1;
+        if group != NO_GROUP {
+            while end < layers.len() && layers[end].group == group {
+                end += 1;
+            }
+            if !closed_groups.insert(group) {
+                return Err(compositor_error(
+                    "Transition group members must be contiguous and appear once",
+                ));
+            }
+        }
+        let members = &layers[index..end];
+        let mut weight_sum = 0.0f64;
+        for member in members {
+            let weight = rational_to_f64(member.mix_weight);
+            if !weight.is_finite() || !(0.0..=1.0).contains(&weight) {
+                return Err(compositor_error("Layer mix weight must be in [0, 1]"));
+            }
+            weight_sum += weight;
+            if member.fade_color.is_some() {
+                // A one-sided Fade contributes the complementary solid color
+                // inside the same group, so its total coverage is still one.
+                weight_sum += 1.0 - weight;
+            }
+        }
+        if (weight_sum - 1.0).abs() > 1e-9 {
+            return Err(compositor_error(
+                "Layer mix weights must sum to one within one group",
+            ));
+        }
+        let single_plain = members.len() == 1
+            && members[0].fade_color.is_none()
+            && rational_to_f64(members[0].mix_weight) == 1.0;
+        if single_plain {
+            compose_layer(
+                &members[0],
+                output_width,
+                output_height,
+                canvas_center_x,
+                canvas_center_y,
+                accumulator,
+                cancel,
+            )?;
+        } else {
+            let prepared: Vec<PreparedLayer> = members
+                .iter()
+                .map(|layer| prepare_layer(layer, cancel))
+                .collect::<Result<_, _>>()?;
+            compose_group(
+                members,
+                &prepared,
+                output_width,
+                output_height,
+                canvas_center_x,
+                canvas_center_y,
+                accumulator,
+                cancel,
+            )?;
+        }
+        index = end;
     }
     let mut output = vec![0u8; output_bytes];
     let row_bytes = output_width as usize * 3;
@@ -508,6 +819,9 @@ mod tests {
             scale: one(),
             rotation_degrees_cw: zero(),
             opacity: one(),
+            group: NO_GROUP,
+            mix_weight: one(),
+            fade_color: None,
         }
     }
 
@@ -648,6 +962,65 @@ mod tests {
     }
 
     #[test]
+    fn transition_group_uses_premultiplied_weighted_sum() {
+        let mut left = identity_layer(solid(1, 1, [255, 0, 0]), 1, 1);
+        left.group = 7;
+        left.mix_weight = Rational::new(1, 2);
+        let mut right = identity_layer(solid(1, 1, [0, 255, 0]), 1, 1);
+        right.group = 7;
+        right.mix_weight = Rational::new(1, 2);
+        let output = compose_canvas_layers(
+            1,
+            1,
+            one(),
+            &[left, right],
+            &never_cancel(),
+        )
+        .expect("weighted group compose");
+        assert_eq!(&output[..], &[128, 128, 0]);
+    }
+
+    #[test]
+    fn transition_group_weights_edge_alpha_once() {
+        let mut red = identity_layer(solid(1, 1, [255, 0, 0]), 1, 1);
+        red.group = 9;
+        red.mix_weight = Rational::new(1, 2);
+        red.position_x = Rational::new(-1, 4);
+        let mut green = identity_layer(solid(1, 1, [0, 255, 0]), 1, 1);
+        green.group = 9;
+        green.mix_weight = Rational::new(1, 2);
+        green.position_x = Rational::new(-1, 4);
+        let mut bottom = identity_layer(solid(1, 1, [0, 0, 255]), 1, 1);
+        bottom.group = NO_GROUP;
+        let output = compose_canvas_layers(
+            1,
+            1,
+            one(),
+            &[bottom, red, green],
+            &never_cancel(),
+        )
+        .expect("edge alpha group compose");
+        assert_eq!(&output[..], &[96, 96, 64]);
+    }
+
+    #[test]
+    fn fade_group_adds_complementary_solid_color() {
+        let mut layer = identity_layer(solid(1, 1, [255, 255, 255]), 1, 1);
+        layer.group = 11;
+        layer.mix_weight = Rational::new(1, 2);
+        layer.fade_color = Some([0, 0, 0]);
+        let output = compose_canvas_layers(
+            1,
+            1,
+            one(),
+            &[layer],
+            &never_cancel(),
+        )
+        .expect("fade group compose");
+        assert_eq!(&output[..], &[128, 128, 128]);
+    }
+
+    #[test]
     fn quarter_turn_clip_rotation_uses_exact_geometry() {
         // A 1x1 source rotated 90 degrees stays a 1x1 dot at the same center.
         let mut layer = identity_layer(vec![40, 50, 60], 1, 1);
@@ -673,6 +1046,9 @@ mod tests {
             scale: one(),
             rotation_degrees_cw: zero(),
             opacity: one(),
+            group: NO_GROUP,
+            mix_weight: one(),
+            fade_color: None,
         };
         let output = compose_canvas_layers(2, 1, one(), &[layer], &never_cancel())
             .expect("display rotation compose");

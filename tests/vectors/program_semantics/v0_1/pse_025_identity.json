@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "identity_mismatch",
   "project": {
-    "schema": "movix.project.v0.7",
+    "schema": "movix.project.v0.8",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -162,7 +162,8 @@
             "denominator": 1
           }
         }
-      ]
+      ],
+      "transitions": []
     }
   },
   "correlation": {

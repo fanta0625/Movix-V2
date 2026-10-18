@@ -18,7 +18,7 @@ class TrackKind(str, Enum):
     ``MEDIA`` accepts any Clip whose elements include at least one non-Subtitle
     element (video-only, audio-only or mixed); ``SUBTITLE`` accepts Subtitle-only
     Clips. The token values are the canonical persistent ``tracks[].kind``
-    tokens of Project JSON v0.7.
+    tokens of Project JSON v0.8.
     """
 
     MEDIA = "media"
@@ -33,7 +33,7 @@ class ElementKind(str, Enum):
     from :class:`StreamKind`, which keeps describing physical streams.
 
     The token values are the canonical persistent ``elements[].kind`` tokens
-    of Project JSON v0.7. ``IMAGE`` is deliberately absent: the first release
+    of Project JSON v0.8. ``IMAGE`` is deliberately absent: the first release
     has no image stream, import path or consumer.
     """
 

@@ -849,6 +849,32 @@ This project has an active task. Closing it has these available effects:
         <source>The file is checked again before replacement. A change made by another app just as replacement occurs may be overwritten.</source>
         <translation>替换前会再次检查文件。如果其他应用恰好在替换时更改此文件，该更改可能被覆盖。</translation>
     </message>
+    <message><source>Delete transition and continue?</source><translation>删除转场并继续？</translation></message>
+    <message><source>Delete transition and continue</source><translation>删除转场并继续</translation></message>
+    <message>
+        <source>This edit would break the following transition(s):
+%1
+
+Structural edit: %2
+Deleting the transition(s) and applying the edit happen as one undoable transaction.</source>
+        <translation>此编辑会破坏以下转场：
+%1
+
+结构编辑：%2
+删除转场并应用编辑将作为一个可撤销事务完成。</translation>
+    </message>
+    <message><source>%1 (%2 frames): %3</source><translation>%1（%2 帧）：%3</translation></message>
+    <message><source>%1 (%2 frames): %3 → %4</source><translation>%1（%2 帧）：%3 → %4</translation></message>
+    <message><source>The affected transition is no longer available.</source><translation>受影响的转场已不可用。</translation></message>
+    <message><source>Move Clip</source><translation>移动片段</translation></message>
+    <message><source>Trim Clip Start</source><translation>裁剪片段起点</translation></message>
+    <message><source>Trim Clip End</source><translation>裁剪片段终点</translation></message>
+    <message><source>Ripple Trim Clip Start</source><translation>波纹裁剪片段起点</translation></message>
+    <message><source>Ripple Trim Clip End</source><translation>波纹裁剪片段终点</translation></message>
+    <message><source>Roll Trim</source><translation>卷动裁剪</translation></message>
+    <message><source>Slip Clip</source><translation>滑移片段</translation></message>
+    <message><source>Slide Clip</source><translation>滑动片段</translation></message>
+    <message><source>Structural Timeline edit</source><translation>时间线结构编辑</translation></message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -2259,5 +2285,44 @@ Declared duration limit: %5 frames</source><translation>工程声明的余量（
         <source>Unverified: this asset has no saved media baseline.</source>
         <translation>未验证：此素材没有已保存的媒体基线。</translation>
     </message>
+    <message><source>Cross Dissolve between adjacent clips, or one-sided Fade from/to a pure color. Adding verifies current media and exact handle frames before one history transaction.</source><translation>在相邻片段间使用交叉溶解，或对单个片段使用从纯色淡入/淡出到纯色。添加前会验证当前媒体及精确余量取帧，并作为一个历史事务提交。</translation></message>
+    <message><source>Transition type</source><translation>转场类型</translation></message>
+    <message><source>Cross Dissolve</source><translation>交叉溶解</translation></message>
+    <message><source>Fade From Color</source><translation>从颜色淡入</translation></message>
+    <message><source>Fade To Color</source><translation>淡出到颜色</translation></message>
+    <message><source>Fade color (hex RGB)</source><translation>淡入淡出颜色（十六进制 RGB）</translation></message>
+    <message><source>Type</source><translation>类型</translation></message>
+    <message><source>Fade color</source><translation>淡入淡出颜色</translation></message>
+    <message><source>Add transition</source><translation>添加转场</translation></message>
+    <message><source>Update transition</source><translation>更新转场</translation></message>
+    <message><source>Delete transition</source><translation>删除转场</translation></message>
+    <message>
+        <source>Visible frames: %1
+Transition frames: %2
+Declared duration limit: %3 frames</source>
+        <translation>可见帧数：%1
+转场帧数：%2
+声明时长上限：%3 帧</translation>
+    </message>
+    <message><source>Select one video clip.</source><translation>请选择一个视频片段。</translation></message>
+    <message><source>The fade must stay inside the Clip.</source><translation>淡入淡出必须位于片段范围内。</translation></message>
+    <message><source>The target Track is locked.</source><translation>目标轨道已锁定。</translation></message>
+    <message><source>The project changed. Retry the transition.</source><translation>工程已改变。请重试转场。</translation></message>
+    <message><source>Handle verification is unavailable. Retry the check.</source><translation>余量验证不可用。请重试检查。</translation></message>
+    <message><source>Current media evidence is incomplete. Retry the check.</source><translation>当前媒体证据不完整。请重试检查。</translation></message>
+    <message><source>Handle verification could not start. Retry the check.</source><translation>无法开始余量验证。请重试检查。</translation></message>
+    <message><source>Verifying exact handle frames…</source><translation>正在验证精确余量取帧…</translation></message>
+    <message><source>Current media and exact handle frames verified. Committing one history transaction.</source><translation>当前媒体与精确余量取帧已验证。正在提交一个历史事务。</translation></message>
+    <message><source>Handle verification was cancelled.</source><translation>余量验证已取消。</translation></message>
+    <message><source>The media changed during handle verification. Retry with current media.</source><translation>余量验证期间媒体已改变。请使用当前媒体重试。</translation></message>
+    <message><source>Handle verification failed. Retry with current media.</source><translation>余量验证失败。请使用当前媒体重试。</translation></message>
+    <message><source>The media file is missing. Relink or replace it first.</source><translation>媒体文件缺失。请先重新链接或替换。</translation></message>
+    <message><source>The required handle frame could not be decoded.</source><translation>无法解码所需余量帧。</translation></message>
+    <message><source>The source could not be opened for handle verification.</source><translation>无法打开素材进行余量验证。</translation></message>
+    <message><source>The required handle is outside the source duration.</source><translation>所需余量超出素材时长。</translation></message>
+    <message><source>The source stream has no confirmed binding.</source><translation>素材流没有已确认的绑定。</translation></message>
+    <message><source>Transition verification failed. Retry with current media.</source><translation>转场验证失败。请使用当前媒体重试。</translation></message>
+    <message><source>Enter an opaque fade color as #RRGGBB.</source><translation>请输入不透明淡入淡出颜色，格式为 #RRGGBB。</translation></message>
+    <message><source>Select two adjacent clips on the same track.</source><translation>请选择同轨道上两个相邻片段。</translation></message>
   </context>
 </TS>

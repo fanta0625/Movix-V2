@@ -16,6 +16,7 @@ from movix.core import (
     StreamKind,
     Time,
     TimeRange,
+    TransitionColor,
     VideoDisplayTransform,
     VideoFrameRateMode,
 )
@@ -174,6 +175,9 @@ class VideoRenderSource:
     transform: ClipTransform = ClipTransform()
     opacity: Fraction = Fraction(1)
     blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+    transition_group: int | None = None
+    mix_weight: Fraction = Fraction(1)
+    fade_color: TransitionColor | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.transform, ClipTransform):
@@ -184,6 +188,35 @@ class VideoRenderSource:
             raise TypeError("VideoRenderSource blend_mode must be a ClipBlendMode")
         if self.blend_mode is not ClipBlendMode.NORMAL:
             raise ValueError("VideoRenderSource blend_mode must be normal")
+        if self.transition_group is not None and (
+            isinstance(self.transition_group, bool)
+            or not isinstance(self.transition_group, int)
+            or self.transition_group < 0
+        ):
+            raise ValueError(
+                "VideoRenderSource transition_group must be a non-negative "
+                "integer or None"
+            )
+        if (
+            not isinstance(self.mix_weight, Fraction)
+            or isinstance(self.mix_weight, bool)
+            or not 0 <= self.mix_weight <= 1
+        ):
+            raise ValueError(
+                "VideoRenderSource mix_weight must be a Fraction in [0, 1]"
+            )
+        if self.fade_color is not None and not isinstance(
+            self.fade_color, TransitionColor
+        ):
+            raise TypeError(
+                "VideoRenderSource fade_color must be a TransitionColor or None"
+            )
+        if self.transition_group is None and (
+            self.mix_weight != Fraction(1) or self.fade_color is not None
+        ):
+            raise ValueError(
+                "transition parameters require a transition_group"
+            )
 
 
 @dataclass(frozen=True, slots=True)

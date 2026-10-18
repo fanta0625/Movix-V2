@@ -111,10 +111,16 @@ def test_video_layer_carries_compositing_and_has_no_fit_fields() -> None:
         "transform",
         "opacity",
         "blend_mode",
+        "transition_id",
+        "mix_weight",
+        "fade_color",
     )
     assert layer.transform == ClipTransform()
     assert layer.opacity == Fraction(1)
     assert layer.blend_mode is ClipBlendMode.NORMAL
+    assert layer.transition_id is None
+    assert layer.mix_weight == Fraction(1)
+    assert layer.fade_color is None
     assert not hasattr(ProgramCanvasIntent, "fit_mode")
     assert "ProgramFitMode" not in ProgramCanvasIntent.__annotations__
 

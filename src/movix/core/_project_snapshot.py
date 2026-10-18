@@ -6,10 +6,12 @@ consumer may depend on, so it includes:
 
 * Asset facts (semantic target, baseline, confirmed streams, stream facts);
 * Sequence facts including ``main_media_track_id``;
-* the whole composite Timeline document, i.e. Track kind and control state and,
-  per Clip, its ``timeline_range``, name, ``primary_element_id``, container
+* the whole composite Timeline document, i.e. Track kind and control state,
+  per Clip its ``timeline_range``, name, ``primary_element_id``, container
   metadata, and for every Element its ID, kind, ``clip_range``, ``source_range``,
-  ``conform``, ``muted`` and text, **in element order**.
+  ``conform``, ``muted`` and text, **in element order**, plus every
+  Timeline-owned transition (identity, kind, cut/edge reference, duration,
+  alignment and Fade color).
 
 Comparing only Clip-level fields would miss an Element edit, a reordering, a
 ``clip_range`` change or a mute toggle.
@@ -40,7 +42,7 @@ __all__ = (
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.7"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.8"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +55,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.7")
+            raise ValueError("schema must be movix.project.v0.8")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):

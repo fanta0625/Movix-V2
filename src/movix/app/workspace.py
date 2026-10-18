@@ -26,6 +26,7 @@ from movix.media import (
     TimelineWaveformOwner,
 )
 
+from ._transition_admission import TransitionHandleOwner
 from .project_session import (
     DocumentSourceKind,
     ProjectSession,
@@ -1378,6 +1379,7 @@ class Workspace:
         )
         self._identity_factory = _identity_factory or _new_id
         self._media_observation_owner = MediaObservationOwner()
+        self._transition_handle_owner = TransitionHandleOwner()
         self._media_thumbnail_owner = RepresentativeThumbnailOwner()
         self._timeline_filmstrip_owner = TimelineFilmstripOwner()
         self._timeline_waveform_owner = TimelineWaveformOwner()
@@ -1390,6 +1392,11 @@ class Workspace:
     def media_observation_owner(self) -> MediaObservationOwner:
         """Return the Workspace's unique media observation owner."""
         return self._media_observation_owner
+
+    @property
+    def transition_handle_owner(self) -> TransitionHandleOwner:
+        """Return the Workspace's one cancellable transition handle owner."""
+        return self._transition_handle_owner
 
     @property
     def media_thumbnail_owner(self) -> RepresentativeThumbnailOwner:
@@ -4263,6 +4270,7 @@ class Workspace:
                     )
                     self._status = WorkspaceStatus.CLOSED
                     self._media_observation_owner.close()
+                    self._transition_handle_owner.close()
                     self._media_thumbnail_owner.close()
                     self._timeline_filmstrip_owner.close()
                     self._timeline_waveform_owner.close()
@@ -5422,6 +5430,7 @@ class Workspace:
             self._pending_exit.clear()
             self._status = WorkspaceStatus.CLOSED
             self._media_observation_owner.close()
+            self._transition_handle_owner.close()
             self._media_thumbnail_owner.close()
             self._timeline_filmstrip_owner.close()
             self._timeline_waveform_owner.close()

@@ -551,8 +551,7 @@ def _iter_video_frames(
         request.spec.height,
         request.spec,
     )
-    sessions: dict[tuple[int, int], _VideoSegmentSession] = {}
-    active_segment = -1
+    sessions: dict[tuple[object, ...], _VideoSegmentSession] = {}
     try:
         for frame_index in range(request.plan.video_frame_count):
             _check_cancelled(cancelled, ExportPhase.RENDER)
@@ -561,15 +560,28 @@ def _iter_video_frames(
             if target.kind is ExportVideoFrameKind.BLACK:
                 payload = _black_video_frame(av, request.spec, descriptor)
             else:
-                if active_segment != target.segment_index:
-                    for session in sessions.values():
-                        session.close()
-                    sessions.clear()
-                    active_segment = target.segment_index
                 layers: list[CanvasCompositorLayer] = []
-                for layer_index, layer_target in enumerate(target.layer_targets):
+                for layer_target in target.layer_targets:
                     source = layer_target.source
-                    key = (target.segment_index, layer_index)
+                    # One decode cursor per physical source **and exact
+                    # source/program offset**. Transition layers on the same
+                    # physical source have different offsets and must not share
+                    # a cursor: alternating forward samples would otherwise ask
+                    # the same cursor to move backwards silently. Keying by the
+                    # offset still reuses the cursor across transition frames of
+                    # the same side.
+                    segment = request.plan.segments[target.segment_index]
+                    offset = (
+                        source.source_range.start
+                        - segment.timeline_range.start
+                    ).to_fraction()
+                    key = (
+                        source.media_target,
+                        source.asset_id,
+                        source.stream_id,
+                        source.binding,
+                        offset,
+                    )
                     session = sessions.get(key)
                     if session is None:
                         _revalidate_target(
@@ -596,6 +608,17 @@ def _iter_video_frames(
                             source.transform,
                             source.opacity,
                             source.blend_mode,
+                            transition_group=source.transition_group,
+                            mix_weight=source.mix_weight,
+                            fade_color=(
+                                None
+                                if source.fade_color is None
+                                else (
+                                    source.fade_color.red,
+                                    source.fade_color.green,
+                                    source.fade_color.blue,
+                                )
+                            ),
                         )
                     )
                 canvas_rgb24 = compose_program_canvas_layers(canvas, layers)

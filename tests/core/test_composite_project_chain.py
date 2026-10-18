@@ -29,7 +29,7 @@ from movix.core._clip import TrackKind, ElementKind
 from movix.core._placement import PlacementComponent, assemble_clip
 from movix.core import Project
 from movix.core._project_codec import (
-    PROJECT_JSON_V07_SCHEMA,
+    PROJECT_JSON_V08_SCHEMA,
     project_from_bytes,
     project_from_dict,
     project_to_bytes,
@@ -356,7 +356,7 @@ def test_dict_round_trip_uses_only_the_v06_schema() -> None:
     project = _populated_project()
     document = project_to_dict(project, target_context=_CONTEXT)
 
-    assert document["schema"] == PROJECT_JSON_V07_SCHEMA
+    assert document["schema"] == PROJECT_JSON_V08_SCHEMA
     assert "av_clip_links" not in document["timeline"]
     assert "main_video_track_id" not in document["sequence"]
     assert document["sequence"]["main_media_track_id"] == "track-1"

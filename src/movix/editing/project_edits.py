@@ -24,6 +24,7 @@ from movix.core import (
 
 from ._edits import (
     AddSequenceMarkerEdit,
+    AddTimelineTransitionEdit,
     AddTrackEdit,
     AppendClipsEdit,
     DeleteClipEdit,
@@ -39,6 +40,7 @@ from ._edits import (
     RecolorSequenceMarkerEdit,
     RenameSequenceMarkerEdit,
     RenameTrackEdit,
+    RemoveTimelineTransitionEdit,
     RemoveTrackEdit,
     ReorderTrackEdit,
     ReplaceProgramSettingsEdit,
@@ -60,6 +62,7 @@ from ._edits import (
     SplitClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
+    UpdateTimelineTransitionEdit,
     build_transaction_for_operations,
 )
 from ._project_history import ProjectMutationTransaction
@@ -297,6 +300,7 @@ def _build_project_mutation_transaction(
 
 __all__ = [
     "AddSequenceMarkerEdit",
+    "AddTimelineTransitionEdit",
     "AddTrackEdit",
     "AppendClipsEdit",
     "AssetEditOperation",
@@ -316,6 +320,7 @@ __all__ = [
     "RecolorSequenceMarkerEdit",
     "RelinkMediaAssetEdit",
     "RemoveMediaAssetEdit",
+    "RemoveTimelineTransitionEdit",
     "RemoveTrackEdit",
     "RenameSequenceMarkerEdit",
     "RenameTrackEdit",
@@ -341,4 +346,5 @@ __all__ = [
     "SplitClipEdit",
     "TrimClipEndEdit",
     "TrimClipStartEdit",
+    "UpdateTimelineTransitionEdit",
 ]

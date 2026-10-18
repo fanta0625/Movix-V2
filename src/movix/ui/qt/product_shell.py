@@ -43,6 +43,7 @@ except ModuleNotFoundError as error:
 
 from movix.app import (
     AddMarkerCommandPayload,
+    AddTimelineTransitionCommandPayload,
     AddTrackCommandPayload,
     CommandDialogCancelledPayload,
     CommandId,
@@ -55,6 +56,7 @@ from movix.app import (
     CloseTaskDecision,
     ContinueWorkspaceLifecycleRequest,
     DeleteMarkerCommandPayload,
+    DeleteTimelineTransitionCommandPayload,
     ExitAggregateDecision,
     ExitTabDecision,
     ExitWorkspaceRequest,
@@ -90,6 +92,7 @@ from movix.app import (
     SetTrackMuteCommandPayload,
     SetTrackSoloCommandPayload,
     SetTrackSyncLockCommandPayload,
+    UpdateTimelineTransitionCommandPayload,
     TargetPatchBlocker,
     TargetPatchBlockerCode,
     SaveWorkspaceProjectAsRequest,
@@ -182,7 +185,10 @@ from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._audio_mix_panel import _AudioMixPanel
-from ._transition_inspection_panel import _TransitionInspectionPanel
+from ._transition_inspection_panel import (
+    _TransitionCommitRequest,
+    _TransitionInspectionPanel,
+)
 from ._workspace_program_settings import (
     _ProgramSettingsDialog,
     _ProgramSettingsPanel,
@@ -2244,6 +2250,7 @@ class WorkspaceWindow(QMainWindow):
         transition_panel = _TransitionInspectionPanel(
             panel._scroll_content,
             observation_owner=self._workspace.media_observation_owner,
+            handle_owner=self._workspace.transition_handle_owner,
             session=session_owner,
             identity=(tab.tab_id, tab.session_id, tab.runtime_id,
                       tab.runtime_generation),
@@ -2329,6 +2336,11 @@ class WorkspaceWindow(QMainWindow):
         )
         workspace_layout.transition_inspection_requested.connect(
             lambda: self._show_transition_inspection(runtime)
+        )
+        transition_panel.commit_requested.connect(
+            lambda request, owned=runtime: self._dispatch_transition_request(
+                owned, request
+            )
         )
         media_panel_runtime.panel.asset_activated.connect(
             lambda asset_id, owned_runtime=runtime: self._open_source_monitor(
@@ -3045,6 +3057,74 @@ class WorkspaceWindow(QMainWindow):
                 runtime.audio_mix_panel.tr(
                     "Audio mix could not be applied. Check the track lock, "
                     "source channels and project revision."
+                )
+            )
+        return result
+
+    def _dispatch_transition_request(
+        self,
+        runtime: _TabRuntime,
+        request: object,
+    ) -> WorkspaceCommandResult | None:
+        """Dispatch one admitted transition action through the unique router."""
+
+        if not isinstance(request, _TransitionCommitRequest):
+            return None
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+            ),
+            None,
+        )
+        if tab is None or state.current_tab_id != runtime.tab_id:
+            return None
+        if request.action == "add":
+            if request.transition is None:
+                return None
+            command_id = CommandId.EDIT_ADD_TRANSITION
+            payload: object = AddTimelineTransitionCommandPayload(
+                request.transition, request.expected, request.admission
+            )
+        elif request.action == "update":
+            if request.transition is None:
+                return None
+            command_id = CommandId.EDIT_UPDATE_TRANSITION
+            payload = UpdateTimelineTransitionCommandPayload(
+                request.transition, request.expected, request.admission
+            )
+        elif request.action == "delete":
+            if request.transition_id is None:
+                return None
+            command_id = CommandId.EDIT_DELETE_TRANSITION
+            payload = DeleteTimelineTransitionCommandPayload(
+                request.transition_id, request.expected
+            )
+        else:
+            return None
+        target = self._target_for_tab(tab)
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"transition-command-{uuid4().hex}",
+                command_id,
+                snapshot.workspace_revision,
+                target=target,
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        panel = runtime.transition_inspection_panel
+        if panel is not None and result.status is not CommandResultStatus.EXECUTED:
+            panel.media_status.setText(
+                panel.tr(
+                    "Transition was not saved. Check the track lock, media "
+                    "state and project revision."
                 )
             )
         return result
@@ -3775,6 +3855,88 @@ class WorkspaceWindow(QMainWindow):
                 5_000,
             )
 
+    def _transition_conflict_message(
+        self,
+        runtime: _TabRuntime,
+        intent: object,
+        transitions: tuple[object, ...],
+    ) -> str:
+        lines: list[str] = []
+        project = None
+        try:
+            state = self._workspace.observe()
+            tab = next(
+                (item for item in state.tabs if item.tab_id == runtime.tab_id),
+                None,
+            )
+            if tab is not None:
+                project = self._project_for_tab(tab)
+        except (RuntimeError, ValueError):
+            project = None
+        for transition in transitions:
+            kind = getattr(transition, "kind", None)
+            kind_text = (
+                self.tr("Cross Dissolve")
+                if getattr(kind, "value", "") == "cross_dissolve"
+                else self.tr("Fade From Color")
+                if getattr(kind, "value", "") == "fade_from_color"
+                else self.tr("Fade To Color")
+            )
+            left_id = getattr(transition, "left_clip_id", "")
+            right_id = getattr(transition, "right_clip_id", None)
+            left_name = left_id
+            right_name = right_id
+            if project is not None:
+                try:
+                    left_name = project.timeline.get_clip(left_id).name
+                except Exception:
+                    pass
+                if right_id is not None:
+                    try:
+                        right_name = project.timeline.get_clip(right_id).name
+                    except Exception:
+                        pass
+            frames = getattr(transition, "duration_frames", 0)
+            if right_id is None:
+                lines.append(
+                    self.tr("%1 (%2 frames): %3")
+                    .replace("%1", kind_text)
+                    .replace("%2", str(frames))
+                    .replace("%3", left_name)
+                )
+            else:
+                lines.append(
+                    self.tr("%1 (%2 frames): %3 → %4")
+                    .replace("%1", kind_text)
+                    .replace("%2", str(frames))
+                    .replace("%3", left_name)
+                    .replace("%4", right_name)
+                )
+        if not lines:
+            lines.append(self.tr("The affected transition is no longer available."))
+        summary = self._drag_intent_summary(intent)
+        return self.tr(
+            "This edit would break the following transition(s):\n%1\n\n"
+            "Structural edit: %2\n"
+            "Deleting the transition(s) and applying the edit happen as one "
+            "undoable transaction."
+        ).replace("%1", "\n".join(lines)).replace("%2", summary)
+
+    def _drag_intent_summary(self, intent: object) -> str:
+        labels = {
+            "MoveClipIntent": self.tr("Move Clip"),
+            "TrimClipStartIntent": self.tr("Trim Clip Start"),
+            "TrimClipEndIntent": self.tr("Trim Clip End"),
+            "RippleTrimClipStartIntent": self.tr("Ripple Trim Clip Start"),
+            "RippleTrimClipEndIntent": self.tr("Ripple Trim Clip End"),
+            "RollTrimIntent": self.tr("Roll Trim"),
+            "SlipClipIntent": self.tr("Slip Clip"),
+            "SlideClipIntent": self.tr("Slide Clip"),
+        }
+        return labels.get(
+            type(intent).__name__, self.tr("Structural Timeline edit")
+        )
+
     def _apply_intent(self, runtime: _TabRuntime, intent: object) -> None:
         binding = runtime.drag_binding
         if binding is None:
@@ -3789,6 +3951,30 @@ class WorkspaceWindow(QMainWindow):
             return
         runtime.drag_binding = None
         result = binding.commit(intent)
+        if result.transition_ids and not result.committed:
+            choice = _MessageDialog.choose(
+                self,
+                title=self.tr("Delete transition and continue?"),
+                message=self._transition_conflict_message(
+                    runtime, intent, result.transitions
+                ),
+                actions=(
+                    _DialogAction(
+                        "cancel", self.tr("Cancel"), accept=False
+                    ),
+                    _DialogAction(
+                        "delete",
+                        self.tr("Delete transition and continue"),
+                        primary=True,
+                    ),
+                ),
+                default="cancel",
+                object_name="movix-transition-conflict-dialog",
+            )
+            if choice == "delete":
+                result = binding.resolve_broken_transitions(
+                    intent, result.transition_ids
+                )
         self._publish_drag_inactive(runtime)
         if result.committed:
             self._sync_from_workspace()

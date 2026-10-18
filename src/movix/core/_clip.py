@@ -12,7 +12,7 @@ exists.
 
 Production consumers:
 
-* the v0.7 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
+* the v0.8 codec, ``TimelineEditor`` primitives, ``movix.editing`` operations,
   ``movix.program`` evaluation, the semantic snapshot and the Qt projection;
 * ``Clip`` is ``Track.items`` membership; the v0.4 linked-A/V types no
   longer exist.
@@ -21,7 +21,7 @@ Scope of this foundation: value objects, single ownership, ``primary``,
 precise local (``clip_range``) and source mapping, the settled element level
 alignment rules, and the P1 capacity rule (at most one video element per Clip).
 The production consumers listed above build on exactly these invariants, so a
-Clip built by the v0.7 reader, by an editing primitive or by a placement plan
+Clip built by the v0.8 reader, by an editing primitive or by a placement plan
 is validated once, here.
 """
 

@@ -8,6 +8,7 @@ from movix.core import (
     Asset,
     AudioStream,
     ConformPolicy,
+    EntityId,
     ContainerStreamBinding,
     CoreError,
     FrameRate,
@@ -17,9 +18,12 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+    TransitionColor,
+    TransitionKind,
     VideoDisplayTransform,
     VideoFrameRateMode,
     VideoStream,
+    validate_timeline_transitions,
 )
 from movix.core._clip import (
     AudioElement,
@@ -36,11 +40,15 @@ from movix.core._project_snapshot import (
 from movix.core._timeline import Timeline, Track
 
 from ._element_evaluation import (
+    ElementContributionKey,
+    ProgramTransitionContext,
     VisibleVideoLayer,
     collect_boundaries,
     select_audio_contributions,
     select_video_layers,
     subtitle_unsupported_targets,
+    transition_contexts,
+    transition_layer_weights,
     video_contribution,
 )
 
@@ -228,6 +236,11 @@ def _admit_program_evaluation(
 
     try:
         project.validate()
+        validate_timeline_transitions(
+            project.timeline,
+            edit_rate=project.sequence.program_settings.edit_rate,
+            assets={asset.id: asset for asset in project.assets},
+        )
     except CoreError as error:
         return ProgramEvaluationInvalid(
             correlation=correlation,
@@ -423,6 +436,173 @@ def _program_video_layer(
     )
 
 
+def _transition_video_layer(
+    project: Project,
+    *,
+    track_index: int,
+    clip: Clip,
+    video: VideoElement,
+    at: Time,
+    timeline_range: TimeRange,
+    transition_id: EntityId,
+    mix_weight: Fraction,
+    fade_color: TransitionColor | None,
+) -> ProgramVideoLayer:
+    """Build one transition-annotated layer with virtual handle mapping."""
+
+    compositing = clip.compositing
+    if compositing is None:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Transition Clip has no compositing",
+            entity_id=clip.id,
+        )
+    absolute = absolute_element_range(clip, video)
+    source_start = video.source_range.start + (timeline_range.start - absolute.start)
+    return ProgramVideoLayer(
+        track_id=project.timeline.tracks[track_index].id,
+        clip_id=clip.id,
+        element_id=video.id,
+        source=ProgramSourceKey(
+            asset_id=video.asset_id,
+            stream_id=video.stream_id,
+            kind=StreamKind.VIDEO,
+        ),
+        timeline_range=timeline_range,
+        source_range=TimeRange(source_start, timeline_range.duration),
+        conform=video.conform,
+        transform=compositing.transform,
+        opacity=compositing.opacity,
+        blend_mode=compositing.blend_mode,
+        transition_id=transition_id,
+        mix_weight=mix_weight,
+        fade_color=fade_color,
+    )
+
+
+def _video_layers_at(
+    project: Project,
+    *,
+    at: Time,
+    timeline_range: TimeRange,
+) -> tuple[ProgramVideoLayer, ...]:
+    """Resolve every visible layer at one edit-frame instant.
+
+    A Cross Dissolve replaces the participating same-Track Clip with both exact
+    weighted layers; a one-sided Fade annotates its Clip layer with the Fade
+    color and exact clip weight. All other layers keep their normal Program
+    ordering. The result is bottom-to-top.
+    """
+
+    rate = project.sequence.program_settings.edit_rate
+    normal = select_video_layers(project, at=at)
+    contexts = tuple(
+        context
+        for context in transition_contexts(project)
+        if context.timeline_range.contains(at)
+    )
+    if not contexts:
+        return tuple(
+            _program_video_layer(layer, timeline_range=timeline_range)
+            for layer in normal
+        )
+    participating: set[tuple[int, EntityId]] = set()
+    for context in contexts:
+        participating.add(
+            (context.track_index, context.transition.left_clip_id)
+        )
+        if context.transition.right_clip_id is not None:
+            participating.add(
+                (context.track_index, context.transition.right_clip_id)
+            )
+    normal_by_track: dict[int, list[VisibleVideoLayer]] = {}
+    for layer in normal:
+        track_index = layer.order[0]
+        if (track_index, layer.key.clip_id) in participating:
+            continue
+        normal_by_track.setdefault(track_index, []).append(layer)
+    transition_by_track: dict[
+        int, list[tuple[tuple[Fraction, int], ProgramVideoLayer]]
+    ] = {}
+    for context in contexts:
+        weights = transition_layer_weights(
+            context, at=at, edit_rate=rate
+        )
+        if context.is_two_clip:
+            left_weight, right_weight = weights
+            assert right_weight is not None
+            transition_by_track.setdefault(
+                context.track_index, []
+            ).append(
+                (
+                    (context.timeline_range.start.to_fraction(), 0),
+                    _transition_video_layer(
+                        project,
+                        track_index=context.track_index,
+                        clip=context.left_clip,
+                        video=context.left_video,
+                        at=at,
+                        timeline_range=timeline_range,
+                        transition_id=context.transition.id,
+                        mix_weight=left_weight,
+                        fade_color=None,
+                    ),
+                )
+            )
+            assert context.right_clip is not None
+            assert context.right_video is not None
+            transition_by_track[
+                context.track_index
+            ].append(
+                (
+                    (context.timeline_range.start.to_fraction(), 1),
+                    _transition_video_layer(
+                        project,
+                        track_index=context.track_index,
+                        clip=context.right_clip,
+                        video=context.right_video,
+                        at=at,
+                        timeline_range=timeline_range,
+                        transition_id=context.transition.id,
+                        mix_weight=right_weight,
+                        fade_color=None,
+                    ),
+                )
+            )
+            continue
+        clip_weight = weights[0]
+        color = context.transition.color
+        assert color is not None
+        transition_by_track.setdefault(context.track_index, []).append(
+            (
+                (context.timeline_range.start.to_fraction(), 0),
+                _transition_video_layer(
+                    project,
+                    track_index=context.track_index,
+                    clip=context.left_clip,
+                    video=context.left_video,
+                    at=at,
+                    timeline_range=timeline_range,
+                    transition_id=context.transition.id,
+                    mix_weight=clip_weight,
+                    fade_color=color,
+                ),
+            )
+        )
+    result: list[ProgramVideoLayer] = []
+    for track_index in range(len(project.timeline.tracks)):
+        for _order, layer in sorted(
+            transition_by_track.get(track_index, []),
+            key=lambda item: item[0],
+        ):
+            result.append(layer)
+        result.extend(
+            _program_video_layer(layer, timeline_range=timeline_range)
+            for layer in normal_by_track.get(track_index, [])
+        )
+    return tuple(result)
+
+
 def _select_video_intervals(
     admission: _ProgramEvaluationAdmission,
     *,
@@ -437,12 +617,10 @@ def _select_video_intervals(
     for start, end in zip(boundaries, boundaries[1:]):
         timeline_range = TimeRange.from_start_end(start, end)
         frame_time = _frame_time_at(start, edit_rate)
-        layers = tuple(
-            _program_video_layer(layer, timeline_range=timeline_range)
-            for layer in select_video_layers(
-                admission.project,
-                at=frame_time,
-            )
+        layers = _video_layers_at(
+            admission.project,
+            at=frame_time,
+            timeline_range=timeline_range,
         )
         intervals.append(
             _ProgramVideoIntervalSelection(
@@ -603,6 +781,9 @@ def _program_video_layers_can_merge(
         and left_item.transform == right_item.transform
         and left_item.opacity == right_item.opacity
         and left_item.blend_mode == right_item.blend_mode
+        and left_item.transition_id == right_item.transition_id
+        and left_item.mix_weight == right_item.mix_weight
+        and left_item.fade_color == right_item.fade_color
         and left_item.source_range.end == right_item.source_range.start
         for left_item, right_item in zip(left, right)
     )
@@ -650,6 +831,9 @@ def _merge_program_segments(
             transform=left_item.transform,
             opacity=left_item.opacity,
             blend_mode=left_item.blend_mode,
+            transition_id=left_item.transition_id,
+            mix_weight=left_item.mix_weight,
+            fade_color=left_item.fade_color,
         )
         for left_item, right_item in zip(
             left.video_layers,
@@ -840,37 +1024,43 @@ def _select_instant_video_layers(
 ) -> tuple[ProgramInstantVideo, ...]:
     edit_rate = admission.project.sequence.program_settings.edit_rate
     frame_time = _frame_time_at(at, edit_rate)
+    frame_duration = edit_rate.frame_duration
+    frame_range = TimeRange(frame_time, frame_duration)
     layers: list[ProgramInstantVideo] = []
-    for layer in select_video_layers(admission.project, at=frame_time):
-        asset = admission.project.get_asset(layer.key.asset_id)
-        stream = asset.get_stream(layer.key.stream_id)
+    for layer in _video_layers_at(
+        admission.project,
+        at=frame_time,
+        timeline_range=frame_range,
+    ):
+        asset = admission.project.get_asset(layer.source.asset_id)
+        stream = asset.get_stream(layer.source.stream_id)
         if not isinstance(stream, VideoStream):
             raise RuntimeError(
                 "admitted Core video selection violated selection invariants"
             )
+        source_time = layer.source_range.start
         sample_time, source_frame = _resolve_video_sample(
             stream,
-            source_time=layer.source_start,
+            source_time=source_time,
             conform=layer.conform,
         )
         layers.append(
             ProgramInstantVideo(
-                track_id=layer.key.track_id,
-                clip_id=layer.key.clip_id,
-                element_id=layer.key.element_id,
-                source=ProgramSourceKey(
-                    asset_id=layer.key.asset_id,
-                    stream_id=layer.key.stream_id,
-                    kind=StreamKind.VIDEO,
-                ),
+                track_id=layer.track_id,
+                clip_id=layer.clip_id,
+                element_id=layer.element_id,
+                source=layer.source,
                 frame_time=frame_time,
-                source_time=layer.source_start,
+                source_time=source_time,
                 sample_time=sample_time,
                 source_frame=source_frame,
                 conform=layer.conform,
                 transform=layer.transform,
                 opacity=layer.opacity,
                 blend_mode=layer.blend_mode,
+                transition_id=layer.transition_id,
+                mix_weight=layer.mix_weight,
+                fade_color=layer.fade_color,
             )
         )
     return tuple(layers)
@@ -903,6 +1093,22 @@ def _semantics_contains_layer_composite(
         len(segment.video_layers) >= 2
         or any(layer.opacity < 1 for layer in segment.video_layers)
         for segment in semantics.segments
+    )
+
+
+def _semantics_contains_transition(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> bool:
+    if isinstance(semantics, ProgramInstantSemantics):
+        return any(
+            layer.transition_id is not None for layer in semantics.video_layers
+        )
+    return any(
+        layer.transition_id is not None
+        for segment in semantics.segments
+        for layer in segment.video_layers
     )
 
 
@@ -1098,6 +1304,12 @@ def _collect_capability_requirements(
         requirements.append(
             ProgramCapabilityRequirement(
                 kind=ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
+            )
+        )
+    if _semantics_contains_transition(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.VIDEO_TRANSITION,
             )
         )
 

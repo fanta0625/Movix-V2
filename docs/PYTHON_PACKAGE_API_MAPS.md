@@ -17,7 +17,7 @@
 | --- | ---: | --- |
 | `movix.core` | 70 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 53 | §4 |
+| `movix.editing` | 58 | §4 |
 | `movix.program` | 47 | §5 |
 | `movix.preflight` | 47 | §6 |
 | `movix.media` | 98 | §7 |
@@ -29,22 +29,23 @@
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（70）
+## 2. `movix.core`（82）
 
 公共入口：`from movix.core import ...`。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project JSON error/版本 / `movix.core._project_document_fields`, `movix.core._project_codec` | `ProjectFormatError`, `ProjectFormatErrorCode`, `PROJECT_JSON_SCHEMA` | [Project JSON v0.7](formats/PROJECT_JSON_V0_7.md)，`tests/core/test_composite_project_chain.py` |
-| Project aggregate与Sequence / `movix.core._project` | `Project`, `Sequence` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.7](formats/PROJECT_JSON_V0_7.md)，`tests/core/test_composite_project_aggregate.py` |
-| semantic snapshot / `movix.core._project_snapshot` | `ProjectSemanticSnapshot`, `create_project_semantic_snapshot` | [Project JSON v0.7](formats/PROJECT_JSON_V0_7.md)，`tests/core/test_project_semantic_snapshot_foundation.py` |
+| Project JSON error/版本 / `movix.core._project_document_fields`, `movix.core._project_codec` | `ProjectFormatError`, `ProjectFormatErrorCode`, `PROJECT_JSON_SCHEMA` | [Project JSON v0.8](formats/PROJECT_JSON_V0_8.md)，`tests/core/test_composite_project_chain.py` |
+| Project aggregate与Sequence / `movix.core._project` | `Project`, `Sequence` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.8](formats/PROJECT_JSON_V0_8.md)，`tests/core/test_composite_project_aggregate.py` |
+| semantic snapshot / `movix.core._project_snapshot` | `ProjectSemanticSnapshot`, `create_project_semantic_snapshot` | [Project JSON v0.8](formats/PROJECT_JSON_V0_8.md)，`tests/core/test_project_semantic_snapshot_foundation.py` |
 | Sequence节目设置 / `movix.core._sequence_program` | `ProgramCanvas`, `ProgramSettings` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_composite_project_aggregate.py` |
 | Sequence point marker / `movix.core._sequence_marker` | `MarkerColor`, `SequenceMarker` | [Sequence / Program Model §4.3.1](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_sequence_marker.py` |
 | Timeline graph / `movix.core._timeline` | `Timeline`, `Track` | [Sequence / Program Model](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_composite_timeline.py` |
+| Timeline transition / `movix.core._transition` | `Transition`, `TransitionAlignment`, `TransitionColor`, `TransitionIssue`, `TransitionKind`, `timeline_transition_issues`, `transition_program_range`, `transition_required_handles`, `validate_timeline_transitions` | [Effects Contract §3.5](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md#35-timeline-owned-transition)、[Project JSON v0.8](formats/PROJECT_JSON_V0_8.md)，`tests/core/test_timeline_transitions.py` |
 | Timeline editor / `movix.core._timeline_editor` | `DetachPlacement`, `DetachTrackResult`, `TimelineEditor`, `crossing_insert_track_ids`, `participating_track_ids` | [Sequence / Program Model §15](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_composite_track_editor.py`、`tests/core/test_composite_detach.py` |
 | 复合Clip聚合 / `movix.core._clip` | `Clip`, `ClipElement`, `MediaElement`, `VideoElement`, `AudioElement`, `SubtitleElement`, `absolute_element_range`, `validate_clip_media_bindings` | [ADR-0008](adr/0008-composite-clip-element-aggregate.md)、[Sequence / Program Model §15](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_composite_clip.py`、`tests/core/test_composite_clip_codec.py` |
 | Element / Track audio controls / `movix.core._audio_mix` | `AudioElementMix`, `AUDIO_LEVEL_MIN_DB`, `AUDIO_LEVEL_MAX_DB` | [Audio Mix Controls](media/AUDIO_MIX_CONTROLS_V0_1.md)，`tests/editing/test_audio_mix_controls.py` |
-| Clip 合成参数 / `movix.core._clip` | `ClipBlendMode`, `ClipCompositing`, `ClipTransform`, `CLIP_TRANSFORM_POSITION_LIMIT`, `CLIP_TRANSFORM_SCALE_MAX`, `CLIP_TRANSFORM_SCALE_MIN` | [Effects / Compositing Contract §3](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.7](formats/PROJECT_JSON_V0_7.md)，`tests/core/test_composite_clip_compositing.py` |
+| Clip 合成参数 / `movix.core._clip` | `ClipBlendMode`, `ClipCompositing`, `ClipTransform`, `CLIP_TRANSFORM_POSITION_LIMIT`, `CLIP_TRANSFORM_SCALE_MAX`, `CLIP_TRANSFORM_SCALE_MIN` | [Effects / Compositing Contract §3](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.8](formats/PROJECT_JSON_V0_8.md)，`tests/core/test_composite_clip_compositing.py` |
 | 复合placement装配 / `movix.core._placement` | `PlacementComponent`, `assemble_clip` | [Workspace Lifecycle §29.8](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/core/test_composite_placement.py` |
 | Detach / `movix.core._detach` | `DetachResult`, `OriginalIdOwner`, `detach_clip_elements` | [Timeline Requirements §26](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087)，`tests/core/test_composite_detach.py` |
 | Element取样 / `movix.core._sampling` | `ResolvedElementSample`, `resolve_element_audio_sample`, `resolve_element_video_sample` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Timeline Waveform Sampling](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)，`tests/core/test_composite_sampling.py` |
@@ -65,13 +66,13 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（53）
+## 4. `movix.editing`（58）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
-| Project edit operations / `movix.editing.project_edits` | `AddSequenceMarkerEdit`, `AddTrackEdit`, `AppendClipsEdit`, `AssetEditOperation`, `DeleteClipEdit`, `DeleteSequenceMarkerEdit`, `DetachClipEdit`, `GraphEditOperation`, `ImportMediaAssetsEdit`, `InsertClipsEdit`, `MoveClipEdit`, `MoveClipsEdit`, `MoveSequenceMarkerEdit`, `OverwriteClipsEdit`, `PlaceClipsEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RecolorSequenceMarkerEdit`, `RelinkMediaAssetEdit`, `RemoveMediaAssetEdit`, `RemoveTrackEdit`, `RenameSequenceMarkerEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `RippleTrimClipEndEdit`, `RippleTrimClipStartEdit`, `RollTrimEdit`, `SetElementMuteEdit`, `SetAudioElementMixEdit`, `SetTrackAudioLevelEdit`, `SetClipOpacityEdit`, `SetClipTransformEdit`, `SetMainMediaTrackEdit`, `SetTrackLockEdit`, `SetTrackMuteEdit`, `SetTrackSoloEdit`, `SetTrackSyncLockEdit`, `SlideClipEdit`, `SlipClipEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_edit_operations.py`、`tests/editing/test_sequence_marker_edits.py`、`tests/editing/test_append_clips_edit.py`、`tests/editing/test_insert_clips_edit.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/editing/test_place_clips_edit.py`、`tests/editing/test_remove_media_asset_edit.py`、`tests/app/test_timeline_cross_track_move.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_audio_mute_solo.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_remove_asset_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
+| Project edit operations / `movix.editing.project_edits` | `AddSequenceMarkerEdit`, `AddTimelineTransitionEdit`, `AppendClipsEdit`, `AssetEditOperation`, `DeleteClipEdit`, `DeleteSequenceMarkerEdit`, `DetachClipEdit`, `GraphEditOperation`, `ImportMediaAssetsEdit`, `InsertClipsEdit`, `MoveClipEdit`, `MoveClipsEdit`, `MoveSequenceMarkerEdit`, `OverwriteClipsEdit`, `PlaceClipsEdit`, `ProjectEditOperation`, `ProjectEditRequest`, `RecolorSequenceMarkerEdit`, `RelinkMediaAssetEdit`, `RemoveMediaAssetEdit`, `RemoveTimelineTransitionEdit`, `RemoveTrackEdit`, `RenameSequenceMarkerEdit`, `RenameTrackEdit`, `ReorderTrackEdit`, `ReplaceMediaAssetEdit`, `ReplaceProgramSettingsEdit`, `ReselectMediaStreamsEdit`, `RippleTrimClipEndEdit`, `RippleTrimClipStartEdit`, `RollTrimEdit`, `SetElementMuteEdit`, `SetAudioElementMixEdit`, `SetTrackAudioLevelEdit`, `SetClipOpacityEdit`, `SetClipTransformEdit`, `SetMainMediaTrackEdit`, `SetTrackLockEdit`, `SetTrackMuteEdit`, `SetTrackSoloEdit`, `SetTrackSyncLockEdit`, `SlideClipEdit`, `SlipClipEdit`, `SplitClipEdit`, `TrimClipEndEdit`, `TrimClipStartEdit`, `UpdateTimelineTransitionEdit` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_edit_operations.py`、`tests/editing/test_sequence_marker_edits.py`、`tests/editing/test_append_clips_edit.py`、`tests/editing/test_insert_clips_edit.py`、`tests/editing/test_overwrite_clips_edit.py`、`tests/editing/test_place_clips_edit.py`、`tests/editing/test_remove_media_asset_edit.py`、`tests/app/test_timeline_cross_track_move.py`、`tests/app/test_track_add_remove.py`、`tests/app/test_audio_mute_solo.py`、`tests/app/test_media_import_product.py`、`tests/app/test_media_relink_product.py`、`tests/app/test_media_remove_asset_product.py`、`tests/app/test_media_replace_product.py`、`tests/app/test_media_reselect_product.py` |
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_operations.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_history.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_history.py` |

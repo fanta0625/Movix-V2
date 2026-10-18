@@ -153,6 +153,9 @@ class _ProgramPreviewProjection:
             blend_mode=video.blend_mode,
             window_sample=sample,
             source_pixel_aspect_ratio=self._source_pixel_aspect_ratio(video),
+            transition_group=video.transition_group,
+            mix_weight=video.mix_weight,
+            fade_color=video.fade_color,
         )
 
     def resolve_video_lookahead(
@@ -403,6 +406,9 @@ def _same_layer_stack(
             or left.opacity != right.opacity
             or left.blend_mode != right.blend_mode
             or left.source_pixel_aspect_ratio != right.source_pixel_aspect_ratio
+            or left.transition_group != right.transition_group
+            or left.mix_weight != right.mix_weight
+            or left.fade_color != right.fade_color
         ):
             return False
     return True

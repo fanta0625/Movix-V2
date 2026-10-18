@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.7",
+  "schema": "movix.project.v0.8",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -388,6 +388,7 @@
           }
         ]
       }
-    ]
+    ],
+    "transitions": []
   }
 }

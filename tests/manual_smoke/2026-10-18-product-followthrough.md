@@ -58,6 +58,36 @@
 人工清单不要求靠手速构造竞态，也不承诺 CAS、断电持久性或尚未验证平台保证。
 检查任务目录中无遗漏的 `.movix-*.tmp.mp4`，或面板准确报告未清理产物；控制台无 traceback。
 
+## 视频转场完整闭环（自动验收）
+
+状态：**已用真实 Workspace 控件、真实媒体、native 共享 compositor 与实际 Export backend 自动验收；正式物理 Windows 窗口体验、声音、DPI、native dialog 与严格性能仍 DEFERRED。**
+
+1. 打开含两个同轨相邻视频 Clip 的真实媒体工程，选中出点 Clip，打开 Transitions 面板。
+2. 选择 Cross Dissolve、对齐与 Sequence 帧时长，点击 Add；确认只产生一个 history entry、
+   一次 revision、dirty 正确，Preview 在转场中点显示混合画面。
+3. 改为 Before/After 或调整时长并 Update；Undo/Redo 精确恢复。
+4. 选择 Fade From Color，输入纯色（默认黑色）并 Add；在首帧观察纯色覆盖，在 fade
+   结束后观察 Clip 画面。Delete 后 Undo/Redo 生效。
+5. Save 后重开，transition 的 kind/alignment/duration/color/绑定完整恢复，控件显示
+   Update transition；多标签各自独立。
+6. 对会破坏转场的 trim/move 先取消确认，Project/history 零变化；再选择
+   “Delete transition and continue”，删除与结构编辑成为一个原子事务，Undo 同时恢复。
+7. handles 不足、媒体 changed/offline/binding mismatch/decode failure、取消与 stale
+   均整体拒绝或丢弃，不产生部分提交；locked Track 拒绝。
+8. 用真实 Export backend 导出转场区间并读取输出中间帧，验证共享 compositor 的加权
+   像素结果；active Export 使用冻结输入。
+
+自动证据：`tests/ui/test_transition_edit_semantic.py`、
+`tests/ui/test_transition_conflict_semantic.py`（含确认摘要）、
+`tests/ui/test_transition_stale_semantic.py`（含解码中取消、迟到结果与媒体替换）、
+`tests/app/test_transition_admission.py`（可取消后台 handle 证明与媒体 revision 身份）、
+`tests/ui/test_qt_translation.py`（新增中文文案）、
+`tests/export/test_transition_export_backend.py`、
+`tests/program/test_program_transitions.py`、
+`tests/media/test_transition_compositor_semantics.py`、
+`tests/core/test_timeline_transitions.py`、
+`tests/editing/test_timeline_transition_edit.py`、native Rust compositor tests。
+
 ## 保留的独立待验收范围
 
 - 基础音频 level/meter/channel：正式入口、编辑、撤销、保存重开、导出试听与关键 meter/锁轨保护已由用户确认；未执行的扩展试听与设备矩阵见下节。

@@ -50,6 +50,9 @@ class CanvasCompositorLayer:
     transform: ClipTransform
     opacity: Fraction
     blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+    transition_group: int | None = None
+    mix_weight: Fraction = Fraction(1)
+    fade_color: tuple[int, int, int] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.raster, bytes):
@@ -86,6 +89,43 @@ class CanvasCompositorLayer:
             raise TypeError("CanvasCompositorLayer blend_mode must be a ClipBlendMode")
         if self.blend_mode is not ClipBlendMode.NORMAL:
             raise ValueError("CanvasCompositorLayer blend_mode must be normal")
+        if self.transition_group is not None and (
+            isinstance(self.transition_group, bool)
+            or not isinstance(self.transition_group, int)
+            or self.transition_group < 0
+        ):
+            raise ValueError(
+                "CanvasCompositorLayer transition_group must be a "
+                "non-negative integer or None"
+            )
+        if (
+            not isinstance(self.mix_weight, Fraction)
+            or isinstance(self.mix_weight, bool)
+            or not 0 <= self.mix_weight <= 1
+        ):
+            raise ValueError(
+                "CanvasCompositorLayer mix_weight must be a Fraction in [0, 1]"
+            )
+        if self.transition_group is None and (
+            self.mix_weight != Fraction(1) or self.fade_color is not None
+        ):
+            raise ValueError(
+                "transition parameters require a transition_group"
+            )
+        if self.fade_color is not None:
+            if (
+                not isinstance(self.fade_color, tuple)
+                or len(self.fade_color) != 3
+                or any(
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or not 0 <= value <= 255
+                    for value in self.fade_color
+                )
+            ):
+                raise ValueError(
+                    "CanvasCompositorLayer fade_color must be an RGB triple"
+                )
 
 
 def compose_program_canvas_layers(
@@ -144,6 +184,12 @@ def _to_native_layer(module: object, layer: CanvasCompositorLayer) -> object:
         transform.rotation_degrees_cw.denominator,
         layer.opacity.numerator,
         layer.opacity.denominator,
+        -1 if layer.transition_group is None else layer.transition_group,
+        layer.mix_weight.numerator,
+        layer.mix_weight.denominator,
+        None if layer.fade_color is None else layer.fade_color[0],
+        None if layer.fade_color is None else layer.fade_color[1],
+        None if layer.fade_color is None else layer.fade_color[2],
     )
 
 

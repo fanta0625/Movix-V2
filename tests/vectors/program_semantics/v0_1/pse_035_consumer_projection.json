@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "preview_export_same_program",
   "project": {
-    "schema": "movix.project.v0.7",
+    "schema": "movix.project.v0.8",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -243,7 +243,8 @@
             "denominator": 1
           }
         }
-      ]
+      ],
+      "transitions": []
     }
   },
   "correlation": {
@@ -368,7 +369,13 @@
                     "numerator": 1,
                     "denominator": 1
                   },
-                  "blend_mode": "normal"
+                  "blend_mode": "normal",
+                  "transition_id": null,
+                  "mix_weight": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "fade_color": null
                 }
               ],
               "audio_contributions": [
@@ -678,7 +685,13 @@
                 "numerator": 1,
                 "denominator": 1
               },
-              "blend_mode": "normal"
+              "blend_mode": "normal",
+              "transition_id": null,
+              "mix_weight": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "fade_color": null
             }
           ],
           "audio_contributions": [
@@ -1006,7 +1019,13 @@
                     "numerator": 1,
                     "denominator": 1
                   },
-                  "blend_mode": "normal"
+                  "blend_mode": "normal",
+                  "transition_id": null,
+                  "mix_weight": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "fade_color": null
                 }
               ],
               "audio_contributions": [

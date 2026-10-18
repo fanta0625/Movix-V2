@@ -10,7 +10,7 @@ from enum import Enum
 
 from movix.core import (
     Clip, CoreError, FrameRate, Project, Time, TimeRange,
-    absolute_element_range,
+    TransitionAlignment, TransitionKind, absolute_element_range,
 )
 
 
@@ -29,6 +29,7 @@ class _TransitionInspection:
     right_clip_id: str | None = None
     left_name: str = ""
     right_name: str = ""
+    kind: str | None = None
     cut: Time | None = None
     requested_range: TimeRange | None = None
     left_handle_frames: int | None = None
@@ -75,6 +76,127 @@ def _selected_cut(
         return left, right
     except CoreError:
         return None
+
+
+def _selected_fade_clip(
+    project: Project, selected: tuple[str, ...],
+) -> Clip | None:
+    if len(selected) != 1:
+        return None
+    try:
+        return project.timeline.get_clip(selected[0])
+    except CoreError:
+        return None
+
+
+def _inspect_fade(
+    project: Project,
+    selected: tuple[str, ...],
+    duration_frames: int,
+    kind: TransitionKind,
+) -> _TransitionInspection:
+    """Estimate one one-sided Fade within its Clip's visible edge."""
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    if (
+        isinstance(duration_frames, bool)
+        or not isinstance(duration_frames, int)
+        or duration_frames <= 0
+    ):
+        raise ValueError("duration_frames must be a positive integer")
+    if kind not in (
+        TransitionKind.FADE_FROM_COLOR,
+        TransitionKind.FADE_TO_COLOR,
+    ):
+        raise ValueError("kind must be a one-sided Fade kind")
+    clip = _selected_fade_clip(project, selected)
+    if clip is None:
+        return _TransitionInspection("select_video_clip", kind=kind.value)
+    rate = project.sequence.program_settings.edit_rate
+    identity = dict(
+        left_clip_id=clip.id,
+        left_name=clip.name,
+        kind=kind.value,
+        cut=(
+            clip.timeline_range.start
+            if kind is TransitionKind.FADE_FROM_COLOR
+            else clip.timeline_range.end
+        ),
+    )
+    if not clip.video_elements:
+        return _TransitionInspection("video_boundary_required", **identity)
+    video = clip.video_elements[0]
+    absolute = absolute_element_range(clip, video)
+    if kind is TransitionKind.FADE_FROM_COLOR:
+        boundary = absolute.start
+        boundary_time = clip.timeline_range.start
+    else:
+        boundary = absolute.end
+        boundary_time = clip.timeline_range.end
+    if boundary != boundary_time or not rate.is_aligned(boundary_time):
+        return _TransitionInspection("video_boundary_required", **identity)
+    maximum = _whole_frames(clip.timeline_range.duration, rate)
+    duration = Time.frames(duration_frames, rate)
+    start = (
+        clip.timeline_range.start
+        if kind is TransitionKind.FADE_FROM_COLOR
+        else clip.timeline_range.end - duration
+    )
+    return _TransitionInspection(
+        reason=None if duration_frames <= maximum else "transition_exceeds_clip",
+        requested_range=TimeRange(start, duration),
+        left_handle_frames=0,
+        right_handle_frames=0,
+        left_required_frames=0,
+        right_required_frames=0,
+        maximum_frames=maximum,
+        **identity,
+    )
+
+
+def _cut_alignment(value: object) -> _CutAlignment:
+    if isinstance(value, _CutAlignment):
+        return value
+    if value is TransitionAlignment.BEFORE_CUT:
+        return _CutAlignment.BEFORE
+    if value is TransitionAlignment.AFTER_CUT:
+        return _CutAlignment.AFTER
+    return _CutAlignment.CENTER
+
+
+def _inspect_transition(
+    project: Project,
+    selected: tuple[str, ...],
+    duration_frames: int,
+    alignment: TransitionAlignment,
+    kind: TransitionKind = TransitionKind.CROSS_DISSOLVE,
+) -> _TransitionInspection:
+    """Generic declared-position estimate for the three supported kinds."""
+
+    if kind is TransitionKind.CROSS_DISSOLVE:
+        result = _inspect_cross_dissolve(
+            project,
+            selected,
+            duration_frames,
+            _cut_alignment(alignment),
+        )
+        return _TransitionInspection(
+            reason=result.reason,
+            left_clip_id=result.left_clip_id,
+            right_clip_id=result.right_clip_id,
+            left_name=result.left_name,
+            right_name=result.right_name,
+            kind=kind.value,
+            cut=result.cut,
+            requested_range=result.requested_range,
+            left_handle_frames=result.left_handle_frames,
+            right_handle_frames=result.right_handle_frames,
+            left_required_frames=result.left_required_frames,
+            right_required_frames=result.right_required_frames,
+            maximum_frames=result.maximum_frames,
+        )
+    return _inspect_fade(project, selected, duration_frames, kind)
 
 
 def _inspect_cross_dissolve(
