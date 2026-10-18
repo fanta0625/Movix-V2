@@ -79,7 +79,8 @@ PySide6/QTest/offscreen 自动回归只能证明其覆盖的逻辑和控件路�
 前置：本地物理 Windows console、可用音频输出设备、当前 native 扩展已构建，
 依赖安装与自动回归通过。使用正式 `movix`，不以临时窗口或 offscreen 代替。
 夹具为 `tests/fixtures/media/audio_mix_controls_project.movix.json`，同目录真实
-`av_sync_preview.mp4` 必须存在；A1 的首张 Clip 含两个独立 Audio Element，A2 为另一贡献。
+`av_sync_preview.mp4` 必须存在。当前保存态包含两条同名 A1 轨，各含一个 Audio
+Element；额外 Element 已分离并移动到 104/25 秒，A2 为另一贡献。
 
 ```powershell
 movix tests/fixtures/media/audio_mix_controls_project.movix.json
@@ -96,10 +97,12 @@ DEFERRED；完整集成、合并和发布门保持未关闭。
    控件，轨道选择框获得焦点；面板原先折叠或正显示导出时也应可直接到达。
    检查中文/英文静态文本、轨道与元素选择、字段、
    两侧电平条、数值与清除过载按钮；缩窄窗口、滚动设置区并检查文字/边界/布局与焦点。
-2. 在 A1 的两个 Element 间切换：额外 Element 初始 -6 dB、首个源声道送两侧。
+2. 分别选择两条 A1 上的 Element：额外 Element 为 -6 dB、首个源声道送两侧。
    将其中一个调低 12 dB，另一个保持原值；点击 Apply 前声音、dirty/history 不变，
-   点击后产生一次可撤销修改。Track 总电平再调低 6 dB，应同时影响该轨所有 Element，
-   A2 不变。核对 Undo/Redo，随后 Save As 到自选新文件并重开，值与声音保持。
+   点击后产生一次可撤销修改。Track 总电平再调低 6 dB，应影响对应轨的 Element，
+   另一条 A1 与 A2 不变。核对 Undo/Redo，随后 Save As 到自选新文件并重开，值与声音保持。
+   原先同一 Clip 内两个 Element 的人工细项需使用独立初始工程，当前分离态不覆盖该细项；
+   对应自动回归保留在 `tests/ui/test_audio_mix_controls_semantic.py`。
 3. 播放并观察 A1/A2/master 电平条和 dBFS：只有参与且实际播放到的块显示；
    mute/solo 后相应轨显示“已静音”/“未参与独奏”，master 跟随实际混合。
    增大 Element 与 Track 电平观察饱和前过载提示；降低后提示保留，明确清除后恢复。
@@ -183,3 +186,15 @@ native 测试所需的临时 Python DLL 副本，不是正式 fixture 或人工�
 pytest 产物与 bytecode cache，供新入口人工复验期间排查；不是正式 fixture 或产品证据。
 后续清理条件：人工复验结束、无相关验证进程使用，解析核实该精确目录位于仓库
 `tests/.tmp/` 下后，仅清理此任务目录。
+
+用户随后明确要求提交已保存的验收夹具。同步生成器，以正式 Core detach/move
+操作复现额外 Element 分离及移动到 104/25 秒的状态；未改写用户保存的 JSON。
+`tests/media/test_independent_audio_product_fixtures.py`：25 passed，覆盖生成结果
+与仓库文件逐字节一致、读取、领域校验和往返保存；`git diff --check` 通过。
+这次保存态不恢复原先同 Clip 双 Element 的人工初始条件，也不扩大已确认的验收范围。
+
+本轮验证进程已结束，已解析核实临时目录位于仓库 `tests/.tmp/` 下，但自动审批审查
+拒绝递归清理，返回 `blocked by policy`；未绕过限制。保留目录为
+`E:\projects\Movix-V2\tests\.tmp\audio-fixture-commit-20261018\`，含 pytest
+产物与 bytecode cache，不是正式 fixture 或人工证据。后续由操作者确认无进程使用、
+核实上述精确路径后，仅清理该任务目录。

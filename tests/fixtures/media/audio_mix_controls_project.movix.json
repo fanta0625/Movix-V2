@@ -128,7 +128,42 @@
                   },
                   "channels": null
                 }
+              }
+            ],
+            "metadata": {}
+          }
+        ]
+      },
+      {
+        "id": "91c5e561-eb56-4816-b2fb-47d4e810ff55",
+        "name": "A1",
+        "kind": "media",
+        "locked": false,
+        "sync_locked": true,
+        "muted": false,
+        "soloed": false,
+        "audio_level_db": {
+          "numerator": 0,
+          "denominator": 1
+        },
+        "metadata": {},
+        "items": [
+          {
+            "type": "clip",
+            "id": "ddac47c7-0958-4f5d-8a94-5df66f1d4a4b",
+            "name": "First audio contribution",
+            "primary_element_id": "audio-mix-second-element",
+            "timeline_range": {
+              "start": {
+                "value": 104,
+                "timescale": 25
               },
+              "duration": {
+                "value": 4,
+                "timescale": 1
+              }
+            },
+            "elements": [
               {
                 "kind": "audio",
                 "id": "audio-mix-second-element",

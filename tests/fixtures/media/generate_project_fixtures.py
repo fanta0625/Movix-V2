@@ -569,7 +569,7 @@ def build_smoke_b_project(media_path: Path) -> Project:
 
 
 def build_audio_mix_controls_project(media_path: Path) -> Project:
-    """Two Elements in one Clip, plus a second Track, for formal audio smoke."""
+    """Saved smoke state with a detached, offset Audio Element."""
     project = build_multi_audio_project(media_path)
     editor = project.edit_timeline(project.timeline.id)
     clip = project.timeline.get_clip("multi-audio-clip-a1")
@@ -583,6 +583,19 @@ def build_audio_mix_controls_project(media_path: Path) -> Project:
         clip.id, clip.name, clip.timeline_range, (first, extra),
         primary_element_id=first.id,
     ))
+    detached_clip_id = "ddac47c7-0958-4f5d-8a94-5df66f1d4a4b"
+    detached_track_id = "91c5e561-eb56-4816-b2fb-47d4e810ff55"
+    editor.detach_clip(
+        clip.id, (extra.id,),
+        new_clip_ids=(detached_clip_id,),
+        new_track_ids=(detached_track_id,),
+        new_track_names=("A1",),
+    )
+    editor.move_clip(
+        detached_clip_id,
+        target_track_id=detached_track_id,
+        at=Time(104, 25),
+    )
     return project
 
 
