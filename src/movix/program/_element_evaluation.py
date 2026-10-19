@@ -382,9 +382,54 @@ def collect_boundaries(
             if absolute.overlaps(scope):
                 points.add(absolute.start)
                 points.add(absolute.end)
+        _add_animation_frame_boundaries(
+            clip, scope=scope, rate=rate, points=points
+        )
     return tuple(
         sorted(point for point in points if scope.start <= point <= scope.end)
     )
+
+
+def _add_animation_frame_boundaries(
+    clip: Clip,
+    *,
+    scope: TimeRange,
+    rate: object,
+    points: set[Time],
+) -> None:
+    """Add one boundary per edit frame inside every animated segment span.
+
+    An animated parameter varies continuously, so a segment that carries a
+    single evaluated value must not span more than one edit frame. Boundaries
+    are added only between the first and last keyframe of each track, where the
+    value can actually change, and only inside the query scope; outside that
+    span the value is constant and the usual segment merge applies.
+    """
+
+    compositing = clip.compositing
+    if compositing is None or compositing.animation is None:
+        return
+    for parameter in compositing.animation.parameters():
+        track = compositing.animation.track(parameter)
+        if track is None:
+            continue
+        first = clip.timeline_range.start + track.keyframes[0].time
+        last = clip.timeline_range.start + track.keyframes[-1].time
+        if last <= first:
+            continue
+        low = first if first > scope.start else scope.start
+        high = last if last < scope.end else scope.end
+        if low > high:
+            continue
+        index = _frame_index(low, rate)
+        if Time.frames(index, rate) < low:
+            index += 1
+        while True:
+            point = Time.frames(index, rate)
+            if point > high:
+                break
+            points.add(point)
+            index += 1
 
 
 def _compositing_for_clip(clip: Clip) -> ClipCompositing:
@@ -434,6 +479,7 @@ def select_video_layers(
                     continue
                 if compositing is None:
                     compositing = _compositing_for_clip(item)
+                local_time = at - item.timeline_range.start
                 layers.append(
                     VisibleVideoLayer(
                         key=_key(track, item, element),
@@ -444,8 +490,8 @@ def select_video_layers(
                             element.source_range.start + (at - absolute.start)
                         ),
                         conform=element.conform,
-                        transform=compositing.transform,
-                        opacity=compositing.opacity,
+                        transform=compositing.evaluate_transform(local_time),
+                        opacity=compositing.evaluate_opacity(local_time),
                         blend_mode=compositing.blend_mode,
                         effects=tuple(
                             effect

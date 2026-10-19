@@ -28,11 +28,20 @@ is validated once, here.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING, TypeAlias
 
+from ._animation import (
+    AnimatableParameter,
+    ClipAnimation,
+    ParameterTrack,
+    PositionKeyframe,
+    PositionValue,
+    ScalarKeyframe,
+    evaluate_track_value,
+)
 from ._audio_mix import AudioElementMix
 from ._effects import ClipEffect
 from ._types import EntityId, JSONValue, Metadata
@@ -46,7 +55,7 @@ from .enums import (
     ClipBlendMode, ConformPolicy, ElementKind, StreamKind, TrackKind,
 )
 from .errors import CoreError, ErrorCode
-from .time import FrameRate, TimeRange
+from .time import FrameRate, Time, TimeRange
 
 if TYPE_CHECKING:
     from .models import Asset, AudioStream, VideoStream
@@ -57,6 +66,7 @@ __all__ = (
     "CLIP_TRANSFORM_SCALE_MIN",
     "AudioElement",
     "Clip",
+    "ClipAnimation",
     "ClipCompositing",
     "ClipEffect",
     "ClipElement",
@@ -211,6 +221,7 @@ class ClipCompositing:
     transform: ClipTransform = field(default_factory=ClipTransform)
     opacity: Fraction = Fraction(1)
     blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
+    animation: ClipAnimation | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.transform, ClipTransform):
@@ -219,6 +230,7 @@ class ClipCompositing:
                 "ClipCompositing transform must be a ClipTransform",
                 self.transform,
             )
+        self._validate_animation()
         if not isinstance(self.opacity, Fraction):
             _clip_compositing_error(
                 "opacity",
@@ -240,6 +252,110 @@ class ClipCompositing:
                 "ClipCompositing blend_mode must be the normal token",
                 self.blend_mode,
             )
+
+    def _validate_animation(self) -> None:
+        """Validate the optional keyframe declaration and its value ranges.
+
+        Structural invariants live in :mod:`movix.core._animation`; the
+        parameter's numeric range (the same one the static value obeys) is
+        enforced here so an out-of-range keyframe can never be persisted
+        (``FXK-REQ-079``).
+        """
+
+        animation = self.animation
+        if animation is None:
+            return
+        if not isinstance(animation, ClipAnimation):
+            _clip_compositing_error(
+                "animation",
+                "ClipCompositing animation must be a ClipAnimation or None",
+                animation,
+            )
+        for parameter in AnimatableParameter:
+            track = animation.track(parameter)
+            if track is None:
+                continue
+            for keyframe in track.keyframes:
+                if isinstance(keyframe, PositionKeyframe):
+                    for value in (keyframe.value.x, keyframe.value.y):
+                        if abs(value) > CLIP_TRANSFORM_POSITION_LIMIT:
+                            _clip_compositing_error(
+                                f"animation.{parameter.value}.position",
+                                "position keyframe exceeds the position limit",
+                                value,
+                            )
+                    continue
+                assert isinstance(keyframe, ScalarKeyframe)
+                value = keyframe.value
+                if parameter is AnimatableParameter.SCALE:
+                    if (
+                        value < CLIP_TRANSFORM_SCALE_MIN
+                        or value > CLIP_TRANSFORM_SCALE_MAX
+                    ):
+                        _clip_compositing_error(
+                            "animation.scale",
+                            "scale keyframe is outside the supported range",
+                            value,
+                        )
+                elif parameter is AnimatableParameter.ROTATION:
+                    if not (Fraction(0) <= value < Fraction(360)):
+                        _clip_compositing_error(
+                            "animation.rotation",
+                            "rotation keyframe must be in canonical [0, 360)",
+                            value,
+                        )
+                elif parameter is AnimatableParameter.OPACITY:
+                    if not (Fraction(0) <= value <= Fraction(1)):
+                        _clip_compositing_error(
+                            "animation.opacity",
+                            "opacity keyframe must be within [0, 1]",
+                            value,
+                        )
+
+    @property
+    def is_animated(self) -> bool:
+        return self.animation is not None and not self.animation.is_empty
+
+    def track(self, parameter: AnimatableParameter) -> ParameterTrack | None:
+        if self.animation is None:
+            return None
+        return self.animation.track(parameter)
+
+    def with_animation(self, animation: ClipAnimation | None) -> "ClipCompositing":
+        return replace(self, animation=animation)
+
+    def evaluate_transform(self, local_time: Time) -> ClipTransform:
+        """Return the Transform evaluated at an exact Clip-local time.
+
+        A parameter without a track keeps its static value; an animated
+        parameter is overridden component-wise by the single core evaluator.
+        """
+
+        animation = self.animation
+        if animation is None:
+            return self.transform
+        transform = self.transform
+        if animation.position is not None:
+            value = evaluate_track_value(animation.position, local_time)
+            assert isinstance(value, PositionValue)
+            transform = replace(transform, position_x=value.x, position_y=value.y)
+        if animation.scale is not None:
+            value = evaluate_track_value(animation.scale, local_time)
+            transform = replace(transform, scale=value)
+        if animation.rotation is not None:
+            value = evaluate_track_value(animation.rotation, local_time)
+            transform = replace(transform, rotation_degrees_cw=value)
+        return transform
+
+    def evaluate_opacity(self, local_time: Time) -> Fraction:
+        """Return Clip Opacity evaluated at an exact Clip-local time."""
+
+        animation = self.animation
+        if animation is None or animation.opacity is None:
+            return self.opacity
+        value = evaluate_track_value(animation.opacity, local_time)
+        assert isinstance(value, Fraction)
+        return value
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -874,6 +990,39 @@ def validate_clip_media_bindings(
                 stream=stream,
                 path_prefix=path_prefix,
             )
+
+    _validate_animation_alignment(clip, edit_rate=edit_rate, path_prefix=path_prefix)
+
+
+def _validate_animation_alignment(
+    clip: Clip,
+    *,
+    edit_rate: FrameRate,
+    path_prefix: str,
+) -> None:
+    """Every keyframe local time must align to a Sequence edit frame.
+
+    Keyframe time is Clip-local; the Clip start is already aligned for a video
+    Clip, so the absolute instant is aligned exactly when the local time is.
+    """
+
+    compositing = clip.compositing
+    if compositing is None or compositing.animation is None:
+        return
+    for parameter in compositing.animation.parameters():
+        track = compositing.animation.track(parameter)
+        assert track is not None
+        for keyframe in track.keyframes:
+            if not edit_rate.is_aligned(clip.timeline_range.start + keyframe.time):
+                raise CoreError(
+                    ErrorCode.FRAME_MISALIGNED,
+                    "Keyframe time must align to a Sequence edit frame",
+                    entity_id=keyframe.id,
+                    path=(
+                        f"{path_prefix}.compositing.animation."
+                        f"{parameter.value}"
+                    ),
+                )
 
 
 def _validate_video_element(

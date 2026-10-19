@@ -22,15 +22,17 @@ Nothing here mutates the input Project; a rejected candidate returns a
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from uuid import uuid4
 
 from movix.core import (
+    AnimatableParameter,
     Asset,
     AudioElementMix,
     BlurEffectParams,
     Clip,
+    ClipAnimation,
     ClipBlendMode,
     ClipCompositing,
     ClipEffect,
@@ -39,6 +41,12 @@ from movix.core import (
     CropEffectParams,
     EffectMask,
     EffectParams,
+    Keyframe,
+    KeyframeInterpolation,
+    ParameterTrack,
+    PositionKeyframe,
+    PositionValue,
+    ScalarKeyframe,
     SharpenEffectParams,
     EntityId,
     ErrorCode,
@@ -71,16 +79,75 @@ from ._project_history import (
 )
 from .project_history import ProjectMutationOrigin
 
+
+def _require_animatable_parameter(value: object) -> AnimatableParameter:
+    if not isinstance(value, AnimatableParameter):
+        raise TypeError("parameter must be a closed AnimatableParameter")
+    return value
+
+
+def _require_keyframe(value: object) -> Keyframe:
+    if not isinstance(value, (ScalarKeyframe, PositionKeyframe)):
+        raise TypeError("keyframe must be a ScalarKeyframe or PositionKeyframe")
+    return value
+
+
+def _require_keyframe_parameter(
+    parameter: AnimatableParameter,
+    keyframe: Keyframe,
+) -> None:
+    expected = (
+        PositionKeyframe
+        if parameter is AnimatableParameter.POSITION
+        else ScalarKeyframe
+    )
+    if not isinstance(keyframe, expected):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "keyframe value type does not match the parameter",
+            entity_id=getattr(keyframe, "id", None),
+            path="compositing.animation",
+            details={"reason": "invalid_clip_keyframe"},
+        )
+
+
+def _require_keyframe_value(
+    parameter: AnimatableParameter,
+    value: object,
+) -> None:
+    if parameter is AnimatableParameter.POSITION:
+        if not isinstance(value, PositionValue):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "position keyframe value must be a PositionValue",
+                path="compositing.animation.position",
+                details={"reason": "invalid_clip_keyframe"},
+            )
+        return
+    if isinstance(value, bool) or not isinstance(value, Fraction):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "scalar keyframe value must be an exact Fraction",
+            path="compositing.animation",
+            details={"reason": "invalid_clip_keyframe"},
+        )
+
 __all__ = (
     "AddClipEffectEdit",
+    "AddClipKeyframeEdit",
     "AddTimelineTransitionEdit",
+    "MoveClipKeyframeEdit",
     "RemoveClipEffectEdit",
     "RemoveClipEffectMaskEdit",
+    "RemoveClipKeyframeEdit",
     "RemoveTimelineTransitionEdit",
+    "ResetClipCompositingEdit",
     "SetClipEffectEnabledEdit",
     "SetClipEffectMaskEdit",
     "SetClipEffectParamsEdit",
+    "SetClipKeyframeInterpolationEdit",
     "MoveClipEffectEdit",
+    "UpdateClipKeyframeEdit",
     "UpdateTimelineTransitionEdit",
     "AddSequenceMarkerEdit",
     "AddTrackEdit",
@@ -824,6 +891,122 @@ class RemoveClipEffectEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class AddClipKeyframeEdit:
+    """Add one complete keyframe to a Clip's animation as one transaction.
+
+    The target local time must not already carry a point for the parameter;
+    updating an existing point is a separate explicit operation
+    (``FXK-REQ-077``).
+    """
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe: Keyframe
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_animatable_parameter(self.parameter)
+        _require_keyframe(self.keyframe)
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateClipKeyframeEdit:
+    """Replace the value of one existing keyframe by stable identity."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+    value: PositionValue | Fraction
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_animatable_parameter(self.parameter)
+        _require_entity_id(self.keyframe_id, field_name="keyframe_id")
+        if not isinstance(self.value, (PositionValue, Fraction)) or isinstance(
+            self.value, bool
+        ):
+            raise TypeError("value must be a PositionValue or an exact Fraction")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveClipKeyframeEdit:
+    """Move one keyframe to a new Clip-local time."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+    to_time: Time
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_animatable_parameter(self.parameter)
+        _require_entity_id(self.keyframe_id, field_name="keyframe_id")
+        if not isinstance(self.to_time, Time):
+            raise TypeError("to_time must be a Time")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipKeyframeInterpolationEdit:
+    """Set the outgoing interpolation of one existing keyframe."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+    interpolation: KeyframeInterpolation
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_animatable_parameter(self.parameter)
+        _require_entity_id(self.keyframe_id, field_name="keyframe_id")
+        if not isinstance(self.interpolation, KeyframeInterpolation):
+            raise TypeError(
+                "interpolation must be a closed KeyframeInterpolation"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveClipKeyframeEdit:
+    """Delete one keyframe; deleting the last one keeps its value static."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        _require_animatable_parameter(self.parameter)
+        _require_entity_id(self.keyframe_id, field_name="keyframe_id")
+
+
+@dataclass(frozen=True, slots=True)
+class ResetClipCompositingEdit:
+    """Reset one or more parameters to their defaults and drop their tracks.
+
+    ``parameters`` is non-empty and duplicates are rejected. Reset Transform
+    passes position/scale/rotation; Reset Clip Opacity passes opacity; a
+    single-parameter reset passes one value. The static value and the removed
+    keyframes are one atomic, undoable transaction (``FXK-REQ-043``).
+    """
+
+    clip_id: EntityId
+    parameters: tuple[AnimatableParameter, ...]
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.clip_id, field_name="clip_id")
+        try:
+            values = tuple(self.parameters)
+        except TypeError as error:
+            raise TypeError("parameters must be a sequence") from error
+        if not values:
+            raise ValueError("parameters must not be empty")
+        if len(set(values)) != len(values):
+            raise ValueError("parameters must not repeat")
+        for parameter in values:
+            _require_animatable_parameter(parameter)
+        object.__setattr__(self, "parameters", values)
+
+
+@dataclass(frozen=True, slots=True)
 class AddTimelineTransitionEdit:
     """Add one complete Timeline-owned transition as one history transaction."""
 
@@ -1008,6 +1191,12 @@ GraphEditOperation = (
     | SetElementMuteEdit
     | SetClipTransformEdit
     | SetClipOpacityEdit
+    | AddClipKeyframeEdit
+    | UpdateClipKeyframeEdit
+    | MoveClipKeyframeEdit
+    | SetClipKeyframeInterpolationEdit
+    | RemoveClipKeyframeEdit
+    | ResetClipCompositingEdit
     | AddClipEffectEdit
     | SetClipEffectParamsEdit
     | SetClipEffectEnabledEdit
@@ -1057,6 +1246,12 @@ _DEFAULT_NAMES = {
     SetElementMuteEdit: "Set Element Mute",
     SetClipTransformEdit: "Set Clip Transform",
     SetClipOpacityEdit: "Set Clip Opacity",
+    AddClipKeyframeEdit: "Add Keyframe",
+    UpdateClipKeyframeEdit: "Update Keyframe",
+    MoveClipKeyframeEdit: "Move Keyframe",
+    SetClipKeyframeInterpolationEdit: "Set Keyframe Interpolation",
+    RemoveClipKeyframeEdit: "Delete Keyframe",
+    ResetClipCompositingEdit: "Reset Clip Animation",
     AddClipEffectEdit: "Add Clip Effect",
     SetClipEffectParamsEdit: "Set Clip Effect Params",
     SetClipEffectEnabledEdit: "Set Clip Effect Enabled",
@@ -1195,12 +1390,14 @@ def _apply_clip_compositing(
             transform=operation.transform,
             opacity=clip.compositing.opacity,
             blend_mode=clip.compositing.blend_mode,
+            animation=clip.compositing.animation,
         )
     else:
         updated_compositing = ClipCompositing(
             transform=clip.compositing.transform,
             opacity=operation.opacity,
             blend_mode=operation.blend_mode,
+            animation=clip.compositing.animation,
         )
     updated = Clip(
         clip.id,
@@ -1314,6 +1511,193 @@ def _apply_clip_effects(
         metadata=clip.metadata,
         compositing=clip.compositing,
         effects=tuple(effects),
+    )
+    editor._replace_item(track, updated)  # type: ignore[attr-defined]
+
+
+def _apply_clip_keyframes(
+    editor: object,
+    operation: AddClipKeyframeEdit
+    | UpdateClipKeyframeEdit
+    | MoveClipKeyframeEdit
+    | SetClipKeyframeInterpolationEdit
+    | RemoveClipKeyframeEdit
+    | ResetClipCompositingEdit,
+) -> None:
+    """Rewrite one video Clip's keyframe animation in place.
+
+    The four parameter tracks are Clip-owned (Contract section 3.7); every
+    keyframe is addressed by stable identity, never by list position. The
+    existing _locked_owner guard rejects a locked Track with zero side effects.
+    Deleting the last keyframe of a parameter keeps that point's value as the
+    new static value so the delete itself causes no jump (``FXK-REQ-092``).
+    """
+
+    track, clip = editor._locked_owner(  # type: ignore[attr-defined]
+        operation.clip_id
+    )
+    compositing = clip.compositing
+    if compositing is None:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Clip animation requires a Clip with a video Element",
+            entity_id=clip.id,
+            path=f"clips.{clip.id}.compositing",
+            details={"reason": "clip_has_no_video_element"},
+        )
+    animation = compositing.animation or ClipAnimation()
+    transform = compositing.transform
+    opacity = compositing.opacity
+
+    if isinstance(operation, ResetClipCompositingEdit):
+        for parameter in operation.parameters:
+            animation = animation.with_track(parameter, None)
+            if parameter is AnimatableParameter.POSITION:
+                transform = replace(
+                    transform,
+                    position_x=Fraction(0),
+                    position_y=Fraction(0),
+                )
+            elif parameter is AnimatableParameter.SCALE:
+                transform = replace(transform, scale=Fraction(1))
+            elif parameter is AnimatableParameter.ROTATION:
+                transform = replace(
+                    transform, rotation_degrees_cw=Fraction(0)
+                )
+            else:
+                opacity = Fraction(1)
+        updated_compositing = replace(
+            compositing,
+            transform=transform,
+            opacity=opacity,
+            animation=None if animation.is_empty else animation,
+        )
+        _replace_clip_with_compositing(editor, track, clip, updated_compositing)
+        return
+
+    parameter = operation.parameter
+    parameter_track = animation.track(parameter)
+    keyframes = () if parameter_track is None else parameter_track.keyframes
+
+    removed_value: Fraction | PositionValue | None = None
+    if isinstance(operation, AddClipKeyframeEdit):
+        _require_keyframe_parameter(parameter, operation.keyframe)
+        if (
+            parameter_track is not None
+            and parameter_track.keyframe_at(operation.keyframe.time) is not None
+        ):
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "A keyframe already exists at this Clip-local time",
+                entity_id=operation.keyframe.id,
+                path=f"clips.{clip.id}.compositing.animation.{parameter.value}",
+                details={"reason": "keyframe_time_occupied"},
+            )
+        keyframes = keyframes + (operation.keyframe,)
+    else:
+        if parameter_track is None:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "This parameter has no keyframe track",
+                entity_id=operation.keyframe_id,
+                path=f"clips.{clip.id}.compositing.animation.{parameter.value}",
+                details={"entity_type": "clip_keyframe"},
+            )
+        target = parameter_track.keyframe(operation.keyframe_id)
+        if isinstance(operation, RemoveClipKeyframeEdit):
+            keyframes = tuple(
+                value for value in keyframes if value.id != target.id
+            )
+            removed_value = target.value
+        else:
+            replacement = target
+            if isinstance(operation, UpdateClipKeyframeEdit):
+                _require_keyframe_value(parameter, operation.value)
+                replacement = replace(target, value=operation.value)
+            elif isinstance(operation, MoveClipKeyframeEdit):
+                if any(
+                    value.time == operation.to_time and value.id != target.id
+                    for value in keyframes
+                ):
+                    raise CoreError(
+                        ErrorCode.DUPLICATE_ID,
+                        "Target Clip-local time already carries a keyframe",
+                        entity_id=target.id,
+                        path=(
+                            f"clips.{clip.id}.compositing.animation."
+                            f"{parameter.value}"
+                        ),
+                        details={"reason": "keyframe_time_occupied"},
+                    )
+                replacement = replace(target, time=operation.to_time)
+            else:
+                assert isinstance(
+                    operation, SetClipKeyframeInterpolationEdit
+                )
+                replacement = replace(
+                    target, interpolation=operation.interpolation
+                )
+            keyframes = tuple(
+                replacement if value.id == target.id else value
+                for value in keyframes
+            )
+
+    if keyframes:
+        updated_animation = animation.with_track(
+            parameter,
+            ParameterTrack(
+                parameter=parameter,
+                keyframes=tuple(
+                    sorted(keyframes, key=lambda value: value.time)
+                ),
+            ),
+        )
+        updated_compositing = replace(compositing, animation=updated_animation)
+    else:
+        assert removed_value is not None
+        if parameter is AnimatableParameter.POSITION:
+            assert isinstance(removed_value, PositionValue)
+            transform = replace(
+                transform,
+                position_x=removed_value.x,
+                position_y=removed_value.y,
+            )
+        elif parameter is AnimatableParameter.SCALE:
+            assert isinstance(removed_value, Fraction)
+            transform = replace(transform, scale=removed_value)
+        elif parameter is AnimatableParameter.ROTATION:
+            assert isinstance(removed_value, Fraction)
+            transform = replace(
+                transform, rotation_degrees_cw=removed_value
+            )
+        else:
+            assert isinstance(removed_value, Fraction)
+            opacity = removed_value
+        updated_animation = animation.with_track(parameter, None)
+        updated_compositing = replace(
+            compositing,
+            transform=transform,
+            opacity=opacity,
+            animation=None if updated_animation.is_empty else updated_animation,
+        )
+    _replace_clip_with_compositing(editor, track, clip, updated_compositing)
+
+
+def _replace_clip_with_compositing(
+    editor: object,
+    track: object,
+    clip: Clip,
+    compositing: ClipCompositing,
+) -> None:
+    updated = Clip(
+        clip.id,
+        clip.name,
+        clip.timeline_range,
+        clip.elements,
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=compositing,
+        effects=clip.effects,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -1654,6 +2038,22 @@ def _apply_operation(
         candidate = project._clone_for_edit()
         editor = candidate.edit_timeline(candidate.sequence.timeline_id)
         _apply_clip_effects(editor, operation)
+        candidate.validate()
+        return candidate
+    if isinstance(
+        operation,
+        (
+            AddClipKeyframeEdit,
+            UpdateClipKeyframeEdit,
+            MoveClipKeyframeEdit,
+            SetClipKeyframeInterpolationEdit,
+            RemoveClipKeyframeEdit,
+            ResetClipCompositingEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_clip_keyframes(editor, operation)
         candidate.validate()
         return candidate
     if isinstance(

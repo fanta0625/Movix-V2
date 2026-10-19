@@ -27,9 +27,10 @@ menu payload, filmstrip/waveform sampling and detach results.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
+from ._animation import copy_animation_for_new_clip
 from ._clip import Clip, ClipCompositing, ClipElement, VideoElement
 from ._effects import _copy_effects_for_new_clip
 from ._types import EntityId
@@ -248,6 +249,19 @@ def _single_element_clip(
     compositing: ClipCompositing | None = (
         clip.compositing if isinstance(element, VideoElement) else None
     )
+    if (
+        compositing is not None
+        and clip_id != clip.id
+        and compositing.animation is not None
+    ):
+        # A detached result with a new Clip ID must own independent keyframe
+        # identities so editing one Clip can never alias the other.
+        compositing = replace(
+            compositing,
+            animation=copy_animation_for_new_clip(
+                compositing.animation, clip_id=clip_id
+            ),
+        )
     return Clip(
         id=clip_id,
         name=clip.name,

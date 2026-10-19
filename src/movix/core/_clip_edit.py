@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import replace
 
+from ._animation import ClipAnimation, copy_animation_for_new_clip
 from ._clip import (
     Clip,
     ClipCompositing,
@@ -138,6 +139,38 @@ def _retained_compositing(
     return None
 
 
+def _copy_compositing_for_result(
+    compositing: ClipCompositing | None,
+    *,
+    clip_id: EntityId,
+    time_shift: Time,
+) -> ClipCompositing | None:
+    """Copy a Clip's compositing onto a rebuilt result Clip.
+
+    A result with no video element carries ``None``. When the result is a new
+    Clip, its keyframes get independent identities and their local times are
+    rebased by ``time_shift`` so a split / residue reproduces the pre-edit
+    per-frame result while remaining separately editable (``FXK-REQ-110``).
+    """
+
+    if compositing is None:
+        return None
+    if compositing.animation is None:
+        return compositing
+    return replace(
+        compositing,
+        animation=copy_animation_for_new_clip(
+            compositing.animation,
+            clip_id=clip_id,
+            time_shift=time_shift,
+        ),
+    )
+
+    if any(isinstance(element, VideoElement) for element in elements):
+        return clip.compositing
+    return None
+
+
 def _rebuild(
     clip: Clip,
     *,
@@ -145,6 +178,7 @@ def _rebuild(
     elements,
     clip_id: EntityId | None = None,
     effects: Sequence[ClipEffect] | None = None,
+    local_time_shift: Time | None = None,
 ) -> Clip:
     element_values = tuple(elements)
     if not element_values:  # pragma: no cover - guarded by callers
@@ -159,6 +193,15 @@ def _rebuild(
         effects = _retained_effects(clip, element_values)
         if resolved_clip_id != clip.id:
             effects = _copy_effects_for_new_clip(effects, resolved_clip_id)
+    compositing = _retained_compositing(clip, element_values)
+    if compositing is not None and resolved_clip_id != clip.id:
+        compositing = _copy_compositing_for_result(
+            compositing,
+            clip_id=resolved_clip_id,
+            time_shift=(
+                Time.zero() if local_time_shift is None else local_time_shift
+            ),
+        )
     return Clip(
         id=resolved_clip_id,
         name=clip.name,
@@ -168,7 +211,7 @@ def _rebuild(
             element_values, clip.primary_element_id
         ),
         metadata=clip.metadata,
-        compositing=_retained_compositing(clip, element_values),
+        compositing=compositing,
         effects=effects,
     )
 
@@ -567,6 +610,7 @@ def split_clip(
             )
             else ()
         ),
+        local_time_shift=left_offset,
     )
     return left, right
 
@@ -733,5 +777,6 @@ def split_clip_residues(
             ),
             elements=right_elements,
             clip_id=resolved_clip_id,
+            local_time_shift=right_local,
         )
     return left, right

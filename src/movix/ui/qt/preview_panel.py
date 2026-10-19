@@ -52,6 +52,7 @@ except ModuleNotFoundError as error:
 from shiboken6 import isValid
 
 from movix.core import (
+    AnimatableParameter,
     BlurEffectParams,
     ClipEffect,
     ClipEffectKind,
@@ -61,6 +62,8 @@ from movix.core import (
     EffectMask,
     EffectMaskShape,
     FrameRate,
+    KeyframeInterpolation,
+    PositionValue,
     ProgramCanvas,
     SharpenEffectParams,
     Time,
@@ -80,6 +83,12 @@ from movix.ui._compositing_editor import (
     mask_boundary_points,
     rectangle_scale_from_corner,
     source_center_display,
+)
+from movix.ui._keyframe_editor import (
+    ANIMATABLE_PARAMETERS,
+    ClipKeyframeProjection,
+    KeyframeParameterProjection,
+    format_parameter_value,
 )
 
 from .real_media import QtAVPreviewFrame, QtPreviewFrame
@@ -1420,6 +1429,444 @@ class _ClipEffectsPanel(QWidget):
             self.effect_mask_remove_requested.emit(projection.clip_id, effect.id)
 
 
+_KEYFRAME_PARAMETER_LABELS = {
+    AnimatableParameter.POSITION: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Position"
+    ),
+    AnimatableParameter.SCALE: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Scale"
+    ),
+    AnimatableParameter.ROTATION: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Rotation"
+    ),
+    AnimatableParameter.OPACITY: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Clip opacity"
+    ),
+}
+
+_KEYFRAME_INTERPOLATION_LABELS = {
+    KeyframeInterpolation.HOLD: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Hold"
+    ),
+    KeyframeInterpolation.LINEAR: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Linear"
+    ),
+    KeyframeInterpolation.EASE_IN: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Ease In"
+    ),
+    KeyframeInterpolation.EASE_OUT: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Ease Out"
+    ),
+    KeyframeInterpolation.EASE_IN_OUT: QT_TRANSLATE_NOOP(
+        "_ClipKeyframePanel", "Ease In Out"
+    ),
+}
+
+
+class _ClipKeyframePanel(QWidget):
+    """Inspector keyframe editor for the four animatable Clip parameters.
+
+    The panel only emits intent; it never writes Project state. It shows the
+    current evaluated value, whether the parameter is animated, whether the
+    current frame hits a keyframe, and the Add/Delete availability with the
+    blocking reason. Previous/Next navigate the current parameter's visible
+    points only, and the interpolation selector targets the outgoing segment of
+    the point under the playhead.
+    """
+
+    parameter_selected = Signal(object)
+    add_requested = Signal(object, object, object)
+    delete_requested = Signal(object, object, object)
+    value_committed = Signal(object, object, object)
+    interpolation_committed = Signal(object, object, object, object)
+    navigate_requested = Signal(object, object, bool)
+    reset_requested = Signal(object, object)
+
+    _PARAMETER_OBJECT_NAMES = {
+        AnimatableParameter.POSITION: "movix-keyframe-parameter-position",
+        AnimatableParameter.SCALE: "movix-keyframe-parameter-scale",
+        AnimatableParameter.ROTATION: "movix-keyframe-parameter-rotation",
+        AnimatableParameter.OPACITY: "movix-keyframe-parameter-opacity",
+    }
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-preview-keyframes")
+        self.setMinimumWidth(0)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._projection: ClipKeyframeProjection | None = None
+        self._selected: AnimatableParameter | None = None
+
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+
+        self._parameter_combo = QComboBox(self)
+        self._parameter_combo.setObjectName("movix-keyframe-parameter")
+        self._parameter_combo.setAccessibleName(self.tr("Keyframe parameter"))
+        self._parameter_combo.setMinimumWidth(0)
+        self._parameter_combo.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        for parameter in ANIMATABLE_PARAMETERS:
+            self._parameter_combo.addItem(
+                self.tr(_KEYFRAME_PARAMETER_LABELS[parameter]), parameter
+            )
+        self._parameter_combo.currentIndexChanged.connect(
+            self._on_parameter_changed
+        )
+        layout.addWidget(self._parameter_combo, 0, 0, 1, 2)
+
+        self._state_label = QLabel(self)
+        self._state_label.setObjectName("movix-keyframe-state")
+        self._state_label.setAccessibleName(self.tr("Keyframe state"))
+        self._state_label.setMinimumWidth(0)
+        self._state_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        layout.addWidget(self._state_label, 0, 2, 1, 4)
+
+        value_caption = QLabel(self.tr("Value"), self)
+        value_caption.setMinimumWidth(0)
+        layout.addWidget(value_caption, 0, 6)
+        self._value_field = QLineEdit(self)
+        self._value_field.setObjectName("movix-keyframe-value")
+        self._value_field.setAccessibleName(self.tr("Keyframe value"))
+        self._value_field.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self._value_field.setMinimumWidth(0)
+        self._value_field.setMaximumWidth(72)
+        self._value_field.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self._value_field.editingFinished.connect(self._commit_value)
+        layout.addWidget(self._value_field, 0, 7)
+
+        self._interpolation_combo = QComboBox(self)
+        self._interpolation_combo.setObjectName("movix-keyframe-interpolation")
+        self._interpolation_combo.setAccessibleName(
+            self.tr("Keyframe interpolation")
+        )
+        self._interpolation_combo.setMinimumWidth(0)
+        self._interpolation_combo.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        for interpolation in KeyframeInterpolation:
+            self._interpolation_combo.addItem(
+                self.tr(_KEYFRAME_INTERPOLATION_LABELS[interpolation]),
+                interpolation,
+            )
+        self._interpolation_combo.currentIndexChanged.connect(
+            self._on_interpolation_changed
+        )
+        layout.addWidget(self._interpolation_combo, 0, 8, 1, 2)
+
+        self._previous_button = QPushButton(self.tr("Previous"), self)
+        self._previous_button.setObjectName("movix-keyframe-previous")
+        self._previous_button.clicked.connect(lambda: self._navigate(False))
+        self._next_button = QPushButton(self.tr("Next"), self)
+        self._next_button.setObjectName("movix-keyframe-next")
+        self._next_button.clicked.connect(lambda: self._navigate(True))
+        self._add_button = QPushButton(self.tr("Add Keyframe"), self)
+        self._add_button.setObjectName("movix-keyframe-add")
+        self._add_button.clicked.connect(self._add)
+        self._delete_button = QPushButton(self.tr("Delete Keyframe"), self)
+        self._delete_button.setObjectName("movix-keyframe-delete")
+        self._delete_button.clicked.connect(self._delete)
+        self._reset_button = QPushButton(self.tr("Reset Animation"), self)
+        self._reset_button.setObjectName("movix-keyframe-reset")
+        self._reset_button.setToolTip(self.tr(
+            "Delete every keyframe of this parameter and restore its default "
+            "value."
+        ))
+        self._reset_button.clicked.connect(self._reset)
+        self._feedback_label = QLabel("", self)
+        self._feedback_label.setObjectName("movix-keyframe-feedback")
+        self._feedback_label.setAccessibleName(self.tr("Keyframe feedback"))
+        self._feedback_label.setWordWrap(True)
+        self._feedback_label.setMinimumWidth(0)
+        self._feedback_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        action_layout = QHBoxLayout()
+        for button in (
+            self._previous_button,
+            self._next_button,
+            self._add_button,
+            self._delete_button,
+            self._reset_button,
+        ):
+            button.setMinimumWidth(0)
+            button.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            )
+            action_layout.addWidget(button, 1)
+        layout.addLayout(action_layout, 1, 0, 1, 10)
+        layout.addWidget(self._feedback_label, 2, 0, 1, 10)
+
+        self._set_enabled(False)
+        self.setVisible(False)
+
+    def set_feedback(self, text: str) -> None:
+        """Show or clear the bounded refusal sentence for the last action."""
+
+        self._feedback_label.setText(text)
+
+    def projection(self) -> ClipKeyframeProjection | None:
+        return self._projection
+
+    def selected_parameter(self) -> AnimatableParameter | None:
+        return self._selected
+
+    def set_projection(
+        self, projection: ClipKeyframeProjection | None
+    ) -> None:
+        if projection is not None and not isinstance(
+            projection, ClipKeyframeProjection
+        ):
+            raise TypeError(
+                "projection must be a ClipKeyframeProjection or None"
+            )
+        self._projection = projection
+        if projection is None:
+            self._set_enabled(False)
+            self._state_label.clear()
+            self._value_field.clear()
+            self.setVisible(False)
+            return
+        self.setVisible(True)
+        self._set_enabled(True)
+        selected = projection.selected_parameter
+        if selected is None:
+            selected = ANIMATABLE_PARAMETERS[0]
+        self._selected = selected
+        blocked = self._parameter_combo.blockSignals(True)
+        self._parameter_combo.setCurrentIndex(
+            ANIMATABLE_PARAMETERS.index(selected)
+        )
+        self._parameter_combo.blockSignals(blocked)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        projection = self._projection
+        selected = self._selected
+        if projection is None or selected is None:
+            return
+        state = projection.parameter(selected)
+        if not state.is_animated:
+            status = self.tr("Static")
+        elif state.is_on_keyframe:
+            status = self.tr("On keyframe")
+        else:
+            status = self.tr("Animated")
+        self._state_label.setText(
+            self.tr("{state} - {count} keyframe(s)").format(
+                state=status, count=state.keyframe_count
+            )
+        )
+        self._value_field.setText(format_parameter_value(state.evaluated_value))
+        self._value_field.setToolTip(
+            ""
+            if state.is_animated
+            else self.tr(
+                "Editing a static parameter; add a keyframe to animate it."
+            )
+        )
+        self._add_button.setEnabled(state.can_add)
+        self._add_button.setToolTip(
+            ""
+            if state.can_add
+            else self.tr(
+                "The current frame already carries a keyframe for this "
+                "parameter; change its value or delete it instead."
+            )
+        )
+        self._delete_button.setEnabled(state.can_delete)
+        self._delete_button.setToolTip(
+            ""
+            if state.can_delete
+            else self.tr("The current frame is not on a keyframe.")
+        )
+        self._previous_button.setEnabled(state.has_previous)
+        self._next_button.setEnabled(state.has_next)
+        self._reset_button.setEnabled(
+            state.is_animated or self._is_non_default(state)
+        )
+        blocked = self._interpolation_combo.blockSignals(True)
+        if state.interpolation is None:
+            self._interpolation_combo.setCurrentIndex(-1)
+            self._interpolation_combo.setEnabled(False)
+            self._interpolation_combo.setToolTip(
+                self.tr(
+                    "Interpolation applies to the segment after a keyframe."
+                )
+            )
+        else:
+            values = tuple(KeyframeInterpolation)
+            self._interpolation_combo.setCurrentIndex(
+                values.index(state.interpolation)
+            )
+            self._interpolation_combo.setEnabled(True)
+            self._interpolation_combo.setToolTip(
+                self.tr("Interpolation of the segment after this keyframe.")
+            )
+        self._interpolation_combo.blockSignals(blocked)
+
+    def _is_non_default(self, state: KeyframeParameterProjection) -> bool:
+        if state.parameter is AnimatableParameter.POSITION:
+            return state.evaluated_value != PositionValue()
+        defaults = {
+            AnimatableParameter.SCALE: Fraction(1),
+            AnimatableParameter.ROTATION: Fraction(0),
+            AnimatableParameter.OPACITY: Fraction(1),
+        }
+        return state.evaluated_value != defaults[state.parameter]
+
+    def _set_enabled(self, enabled: bool) -> None:
+        for widget in (
+            self._parameter_combo,
+            self._value_field,
+            self._interpolation_combo,
+            self._previous_button,
+            self._next_button,
+            self._add_button,
+            self._delete_button,
+            self._reset_button,
+        ):
+            widget.setEnabled(enabled)
+
+    def _on_parameter_changed(self, _index: int) -> None:
+        parameter = _coerce_animatable_parameter(
+            self._parameter_combo.currentData()
+        )
+        if parameter is None:
+            return
+        self._selected = parameter
+        self._refresh()
+        self.parameter_selected.emit(parameter)
+
+    def _navigate(self, forward: bool) -> None:
+        projection = self._projection
+        selected = self._selected
+        if projection is None or selected is None:
+            return
+        self.navigate_requested.emit(projection.clip_id, selected, forward)
+
+    def _add(self) -> None:
+        projection = self._projection
+        selected = self._selected
+        if projection is None or selected is None:
+            return
+        state = projection.parameter(selected)
+        self.add_requested.emit(projection.clip_id, selected, state.evaluated_value)
+
+    def _delete(self) -> None:
+        projection = self._projection
+        selected = self._selected
+        if projection is None or selected is None:
+            return
+        state = projection.parameter(selected)
+        if state.current_keyframe_id is None:
+            return
+        self.delete_requested.emit(
+            projection.clip_id, selected, state.current_keyframe_id
+        )
+
+    def _reset(self) -> None:
+        projection = self._projection
+        selected = self._selected
+        if projection is None or selected is None:
+            return
+        self.reset_requested.emit(projection.clip_id, selected)
+
+    def _commit_value(self) -> None:
+        projection = self._projection
+        selected = self._selected
+        if projection is None or selected is None:
+            return
+        state = projection.parameter(selected)
+        parsed = _parse_parameter_value(selected, self._value_field.text())
+        if parsed is None:
+            self._refresh()
+            return
+        if parsed == state.evaluated_value:
+            return
+        self.value_committed.emit(projection.clip_id, selected, parsed)
+
+    def _on_interpolation_changed(self, _index: int) -> None:
+        projection = self._projection
+        selected = self._selected
+        if projection is None or selected is None:
+            return
+        state = projection.parameter(selected)
+        interpolation = _coerce_keyframe_interpolation(
+            self._interpolation_combo.currentData()
+        )
+        if state.current_keyframe_id is None or interpolation is None:
+            return
+        if interpolation is state.interpolation:
+            return
+        self.interpolation_committed.emit(
+            projection.clip_id,
+            selected,
+            state.current_keyframe_id,
+            interpolation,
+        )
+
+
+def _coerce_animatable_parameter(
+    value: object,
+) -> AnimatableParameter | None:
+    """Coerce Qt combo data back to the closed animatable parameter.
+
+    Qt stores a ``str`` subclass enum as a plain string item value, so the
+    panel must map it back explicitly rather than relying on ``isinstance``.
+    """
+
+    if isinstance(value, AnimatableParameter):
+        return value
+    if isinstance(value, str):
+        try:
+            return AnimatableParameter(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _coerce_keyframe_interpolation(
+    value: object,
+) -> KeyframeInterpolation | None:
+    """Coerce Qt combo data back to the closed keyframe interpolation."""
+
+    if isinstance(value, KeyframeInterpolation):
+        return value
+    if isinstance(value, str):
+        try:
+            return KeyframeInterpolation(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_parameter_value(
+    parameter: AnimatableParameter,
+    text: str,
+) -> Fraction | PositionValue | None:
+    """Parse one Inspector draft into an exact value, or ``None`` on failure."""
+
+    if parameter is AnimatableParameter.POSITION:
+        parts = [part.strip() for part in text.split(",")]
+        if len(parts) != 2:
+            return None
+        parsed = [_parse_fraction(part) for part in parts]
+        if any(value is None for value in parsed):
+            return None
+        return PositionValue(parsed[0], parsed[1])  # type: ignore[arg-type]
+    return _parse_fraction(text)
+
+
 class ReferencePreviewPanel(QWidget):
     """Display platform-independent preview state and emit transport requests."""
 
@@ -1449,6 +1896,13 @@ class ReferencePreviewPanel(QWidget):
     effect_bypass_toggled = Signal(object, object, bool)
     monitor_zoom_changed = Signal(float)
     composition_drag_state_changed = Signal(bool)
+    keyframe_parameter_selected = Signal(object)
+    keyframe_add_requested = Signal(object, object, object)
+    keyframe_delete_requested = Signal(object, object, object)
+    keyframe_value_committed = Signal(object, object, object)
+    keyframe_interpolation_committed = Signal(object, object, object, object)
+    keyframe_navigate_requested = Signal(object, object, bool)
+    keyframe_reset_requested = Signal(object, object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1700,6 +2154,29 @@ class ReferencePreviewPanel(QWidget):
         layout.addWidget(self._record_controls, 0)
         self._compositing_panel = _ClipCompositingPanel(self)
         layout.addWidget(self._compositing_panel, 0)
+        self._keyframe_panel = _ClipKeyframePanel(self)
+        layout.addWidget(self._keyframe_panel, 0)
+        self._keyframe_panel.parameter_selected.connect(
+            self.keyframe_parameter_selected.emit
+        )
+        self._keyframe_panel.add_requested.connect(
+            self.keyframe_add_requested.emit
+        )
+        self._keyframe_panel.delete_requested.connect(
+            self.keyframe_delete_requested.emit
+        )
+        self._keyframe_panel.value_committed.connect(
+            self.keyframe_value_committed.emit
+        )
+        self._keyframe_panel.interpolation_committed.connect(
+            self.keyframe_interpolation_committed.emit
+        )
+        self._keyframe_panel.navigate_requested.connect(
+            self.keyframe_navigate_requested.emit
+        )
+        self._keyframe_panel.reset_requested.connect(
+            self.keyframe_reset_requested.emit
+        )
         self._effects_panel = _ClipEffectsPanel(self)
         layout.addWidget(self._effects_panel, 0)
         self._effects_panel.effect_add_requested.connect(
@@ -1821,6 +2298,62 @@ class ReferencePreviewPanel(QWidget):
 
     def compositing_panel(self) -> _ClipCompositingPanel:
         return self._compositing_panel
+
+    def keyframe_panel(self) -> _ClipKeyframePanel:
+        return self._keyframe_panel
+
+    def show_keyframe_feedback(self, reason: str) -> None:
+        """Report a refused keyframe action as bounded, localized text.
+
+        The reason token is technical and never translated; the sentence is
+        static UI text and goes through the existing Qt i18n path. Nothing here
+        touches Project, history, dirty or revision.
+        """
+
+        messages = {
+            "clip_keyframe_no_auto_key": self.tr(
+                "This parameter is animated but the current frame has no "
+                "keyframe. Add a keyframe first, or navigate to an existing one."
+            ),
+            "duplicate_id": self.tr(
+                "The current frame already carries a keyframe for this "
+                "parameter."
+            ),
+            "track_locked": self.tr(
+                "The Clip is on a locked track; unlock it before editing "
+                "keyframes."
+            ),
+            "clip_keyframe_time_outside_clip": self.tr(
+                "The current time is outside the Clip's visible range."
+            ),
+            "clip_keyframe_target_invalid": self.tr(
+                "The selected keyframe no longer exists."
+            ),
+            "clip_target_invalid": self.tr(
+                "The selected Clip no longer exists."
+            ),
+            "clip_compositing_target_invalid": self.tr(
+                "The selected Clip has no video content to animate."
+            ),
+        }
+        text = messages.get(reason)
+        if text is None:
+            text = self.tr("The keyframe change was refused.")
+        self._keyframe_panel.set_feedback(text)
+
+    def set_clip_keyframe_projection(
+        self, projection: ClipKeyframeProjection | None
+    ) -> None:
+        """Bind or clear the selected Clip's keyframe Inspector.
+
+        A ``None`` projection hides the panel and disables every field without
+        touching Project state.
+        """
+
+        self._keyframe_panel.set_projection(projection)
+
+    def clip_keyframe_projection(self) -> ClipKeyframeProjection | None:
+        return self._keyframe_panel.projection()
 
     def effects_panel(self) -> _ClipEffectsPanel:
         return self._effects_panel

@@ -23,6 +23,15 @@ from collections.abc import Mapping
 from fractions import Fraction
 
 from ._audio_mix import AudioElementMix
+from ._animation import (
+    AnimatableParameter,
+    ClipAnimation,
+    KeyframeInterpolation,
+    ParameterTrack,
+    PositionKeyframe,
+    PositionValue,
+    ScalarKeyframe,
+)
 from ._clip import (
     CLIP_TRANSFORM_POSITION_LIMIT,
     CLIP_TRANSFORM_SCALE_MAX,
@@ -57,11 +66,13 @@ from ._project_document_fields import (
     _parse_metadata,
     _parse_range,
     _parse_signed_rational,
+    _parse_time,
     _range_document,
     _required,
     _require_closed_fields,
     _signed_rational_document,
     _string,
+    _time_document,
 )
 from ._types import JSONValue
 from .enums import ClipBlendMode, ClipEffectKind, ConformPolicy, EffectMaskShape
@@ -91,7 +102,17 @@ _CLIP_BASE_FIELDS = {
     "metadata",
 }
 _CLIP_EFFECTS_FIELDS = _CLIP_BASE_FIELDS | {"compositing", "effects"}
-_COMPOSITING_FIELDS = {"transform", "opacity", "blend_mode"}
+_COMPOSITING_FIELDS = {"transform", "opacity", "blend_mode", "animation"}
+_ANIMATION_FIELDS = {"position", "scale", "rotation", "opacity"}
+_TRACK_FIELDS = {"keyframes"}
+_SCALAR_KEYFRAME_FIELDS = {"id", "time", "value", "interpolation"}
+_POSITION_KEYFRAME_FIELDS = {
+    "id",
+    "time",
+    "x",
+    "y",
+    "interpolation",
+}
 _EFFECT_FIELDS = {"id", "kind", "params", "enabled", "mask"}
 _MASK_FIELDS = {
     "shape",
@@ -505,7 +526,7 @@ def _parse_mask(value: object, path: str) -> EffectMask:
 
 def _compositing_document(compositing: ClipCompositing) -> dict[str, JSONValue]:
     transform = compositing.transform
-    return {
+    document: dict[str, JSONValue] = {
         "transform": {
             "position_x": _signed_rational_document(transform.position_x),
             "position_y": _signed_rational_document(transform.position_y),
@@ -517,6 +538,137 @@ def _compositing_document(compositing: ClipCompositing) -> dict[str, JSONValue]:
         "opacity": _signed_rational_document(compositing.opacity),
         "blend_mode": compositing.blend_mode.value,
     }
+    if compositing.animation is not None:
+        document["animation"] = _animation_document(compositing.animation)
+    return document
+
+
+def _animation_document(animation: ClipAnimation) -> dict[str, JSONValue]:
+    document: dict[str, JSONValue] = {}
+    for parameter in AnimatableParameter:
+        track = animation.track(parameter)
+        if track is None:
+            continue
+        document[parameter.value] = {
+            "keyframes": [
+                _keyframe_document(keyframe) for keyframe in track.keyframes
+            ]
+        }
+    return document
+
+
+def _keyframe_document(keyframe: ScalarKeyframe | PositionKeyframe) -> dict[str, JSONValue]:
+    document: dict[str, JSONValue] = {
+        "id": keyframe.id,
+        "time": _time_document(keyframe.time),
+        "interpolation": keyframe.interpolation.value,
+    }
+    if isinstance(keyframe, PositionKeyframe):
+        document["x"] = _signed_rational_document(keyframe.value.x)
+        document["y"] = _signed_rational_document(keyframe.value.y)
+    else:
+        document["value"] = _signed_rational_document(keyframe.value)
+    return document
+
+
+def _parse_animation(value: object, path: str) -> ClipAnimation:
+    data = _closed_mapping(value, path, _ANIMATION_FIELDS)
+    tracks: dict[str, ParameterTrack | None] = {
+        "position": None,
+        "scale": None,
+        "rotation": None,
+        "opacity": None,
+    }
+    for field_name, parameter in (
+        ("position", AnimatableParameter.POSITION),
+        ("scale", AnimatableParameter.SCALE),
+        ("rotation", AnimatableParameter.ROTATION),
+        ("opacity", AnimatableParameter.OPACITY),
+    ):
+        if field_name not in data:
+            continue
+        tracks[field_name] = _parse_track(
+            data[field_name], f"{path}.{field_name}", parameter
+        )
+    try:
+        return ClipAnimation(**tracks)
+    except CoreError as error:
+        raise _format_from_core(error) from error
+
+
+def _parse_track(
+    value: object,
+    path: str,
+    parameter: AnimatableParameter,
+) -> ParameterTrack:
+    data = _closed_mapping(value, path, _TRACK_FIELDS)
+    raw = _array(_required(data, "keyframes", f"{path}.keyframes"), f"{path}.keyframes")
+    if not raw:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "an animated parameter needs at least one keyframe",
+            path=f"{path}.keyframes",
+        )
+    keyframes = [
+        _parse_keyframe(entry, f"{path}.keyframes[{index}]", parameter)
+        for index, entry in enumerate(raw)
+    ]
+    try:
+        return ParameterTrack(parameter=parameter, keyframes=tuple(keyframes))
+    except CoreError as error:
+        raise _format_from_core(error) from error
+
+
+def _parse_keyframe(
+    value: object,
+    path: str,
+    parameter: AnimatableParameter,
+) -> ScalarKeyframe | PositionKeyframe:
+    is_position = parameter is AnimatableParameter.POSITION
+    fields = _POSITION_KEYFRAME_FIELDS if is_position else _SCALAR_KEYFRAME_FIELDS
+    data = _closed_mapping(value, path, fields)
+    keyframe_id = _string(_required(data, "id", f"{path}.id"), f"{path}.id")
+    time = _parse_time(
+        _required(data, "time", f"{path}.time"), f"{path}.time"
+    )
+    interpolation_text = _string(
+        _required(data, "interpolation", f"{path}.interpolation"),
+        f"{path}.interpolation",
+    )
+    try:
+        interpolation = KeyframeInterpolation(interpolation_text)
+    except ValueError as error:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "keyframe interpolation is not a supported token",
+            path=f"{path}.interpolation",
+            details={"value": interpolation_text},
+        ) from error
+    try:
+        if is_position:
+            return PositionKeyframe(
+                id=keyframe_id,
+                time=time,
+                value=PositionValue(
+                    x=_parse_signed_rational(
+                        _required(data, "x", f"{path}.x"), f"{path}.x"
+                    ),
+                    y=_parse_signed_rational(
+                        _required(data, "y", f"{path}.y"), f"{path}.y"
+                    ),
+                ),
+                interpolation=interpolation,
+            )
+        return ScalarKeyframe(
+            id=keyframe_id,
+            time=time,
+            value=_parse_signed_rational(
+                _required(data, "value", f"{path}.value"), f"{path}.value"
+            ),
+            interpolation=interpolation,
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def _parse_compositing(value: object, path: str) -> ClipCompositing:
@@ -593,6 +745,11 @@ def _parse_compositing(value: object, path: str) -> ClipCompositing:
             ),
             opacity=opacity,
             blend_mode=blend_mode,
+            animation=(
+                _parse_animation(data["animation"], f"{path}.animation")
+                if "animation" in data
+                else None
+            ),
         )
     except CoreError as error:
         raise _format_from_core(error) from error

@@ -208,6 +208,50 @@ def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
         fallback_owner.close()
 
 
+def test_keyframe_strings_use_zh_catalogue_and_keep_source_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "_ClipKeyframePanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Add Keyframe") == "添加关键帧"
+        assert QCoreApplication.translate(
+            context, "Delete Keyframe"
+        ) == "删除关键帧"
+        assert QCoreApplication.translate(context, "Previous") == "上一个"
+        assert QCoreApplication.translate(context, "Next") == "下一个"
+        assert QCoreApplication.translate(context, "Hold") == "保持"
+        assert QCoreApplication.translate(context, "Linear") == "线性"
+        assert QCoreApplication.translate(context, "Ease In") == "缓入"
+        assert QCoreApplication.translate(context, "Ease Out") == "缓出"
+        assert QCoreApplication.translate(context, "Ease In Out") == "缓入缓出"
+        assert QCoreApplication.translate(context, "On keyframe") == "位于关键帧"
+        assert QCoreApplication.translate(context, "Static") == "静态"
+        assert (
+            QCoreApplication.translate(
+                context,
+                "This parameter is animated but the current frame has no "
+                "keyframe. Add a keyframe first, or navigate to an existing one.",
+            )
+            == "此参数已动画，但当前帧没有关键帧。请先添加关键帧，或导航到已有的关键帧。"
+        )
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Add Keyframe") == (
+            "Add Keyframe"
+        )
+        assert QCoreApplication.translate(context, "Ease In Out") == (
+            "Ease In Out"
+        )
+    finally:
+        fallback_owner.close()
+
+
 def test_source_patch_and_target_strings_use_zh_catalogue_and_keep_source_fallback(
     qt_application: object,
 ) -> None:

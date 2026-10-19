@@ -991,6 +991,7 @@ M1–M3、H1–H3及后继private批次按各自时间点审核接受；它们�
 - `SetClipOpacityEdit`：设置同一 Clip 的 `opacity`（含 blend mode family）。
 
 - `AddClipEffectEdit` / `SetClipEffectParamsEdit` / `SetClipEffectEnabledEdit` / `MoveClipEffectEdit` / `SetClipEffectMaskEdit` / `RemoveClipEffectMaskEdit` / `RemoveClipEffectEdit`：按稳定 `effect_id` 修改同一 Clip 的 Clip-owned 有序 effect stack 与静态 mask。参数、mask 与 enabled 值在 operation 构造时已由 Core 校验；目标必须显式 `clip_id`，无视频 Element、locked Track、未知 effect、crop 带 mask 或非法值结构化拒绝且零副作用。Reset 由 app 提交对应默认值，no-op 返回 unchanged；Delete Effect 与关联 mask 是同一 atom operation，Undo 逐值恢复两者。详见 [Effects / Compositing Contract §3.6/§5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
+- `AddClipKeyframeEdit` / `UpdateClipKeyframeEdit` / `MoveClipKeyframeEdit` / `SetClipKeyframeInterpolationEdit` / `RemoveClipKeyframeEdit` / `ResetClipCompositingEdit`：按稳定 `keyframe_id` 与 closed `parameter` 修改同一 Clip 的 `compositing.animation`。值在 operation 构造与 `ClipCompositing` 构造时已由 Core 校验，非法值/locked Track/stale/未知目标结构化拒绝且零副作用；同一参数同一 local time 不得重复（Add/Move 到已占位时间拒绝）；删除最后一个点时该点值写入静态字段；no-op 返回 unchanged。每类成功提交各形成一个统一 history 事务。详见 [Effects / Compositing Contract §3.7/§5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
 
 两个 Clip compositing edit 复用同一 history engine 与 `ProjectChangeSet` 家族，不新建第二 history owner；目标无视频 Element、目标轨 `locked`/`sync_locked`、非法值或 stale 结构化拒绝且零副作用；提交值与当前值逐值相同时为 **unchanged**，不产生 entry、不推进 revision、不改变 dirty。详见 [Effects / Compositing Contract §5](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)。
 

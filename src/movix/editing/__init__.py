@@ -1,6 +1,7 @@
 """Public native Project editing API."""
 
 from .project_edits import (
+    AddClipKeyframeEdit,
     AddSequenceMarkerEdit,
     AddTimelineTransitionEdit,
     AddTrackEdit,
@@ -13,6 +14,7 @@ from .project_edits import (
     ImportMediaAssetsEdit,
     InsertClipsEdit,
     MoveClipEdit,
+    MoveClipKeyframeEdit,
     MoveClipsEdit,
     MoveSequenceMarkerEdit,
     OverwriteClipsEdit,
@@ -21,6 +23,7 @@ from .project_edits import (
     ProjectEditRequest,
     RecolorSequenceMarkerEdit,
     RelinkMediaAssetEdit,
+    RemoveClipKeyframeEdit,
     RemoveMediaAssetEdit,
     RemoveTimelineTransitionEdit,
     RemoveTrackEdit,
@@ -30,9 +33,11 @@ from .project_edits import (
     ReplaceMediaAssetEdit,
     ReplaceProgramSettingsEdit,
     ReselectMediaStreamsEdit,
+    ResetClipCompositingEdit,
     RippleTrimClipEndEdit,
     RippleTrimClipStartEdit,
     RollTrimEdit,
+    SetClipKeyframeInterpolationEdit,
     SetElementMuteEdit,
     AddClipEffectEdit,
     MoveClipEffectEdit,
@@ -55,6 +60,7 @@ from .project_edits import (
     SplitClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
+    UpdateClipKeyframeEdit,
     UpdateTimelineTransitionEdit,
 )
 from .project_history import (
@@ -75,6 +81,7 @@ from .project_session import (
 )
 
 __all__ = [
+    "AddClipKeyframeEdit",
     "AddSequenceMarkerEdit",
     "AddTimelineTransitionEdit",
     "AddTrackEdit",
@@ -120,8 +127,12 @@ __all__ = [
     "SetElementMuteEdit",
     "AddClipEffectEdit",
     "MoveClipEffectEdit",
+    "MoveClipKeyframeEdit",
     "RemoveClipEffectEdit",
     "RemoveClipEffectMaskEdit",
+    "RemoveClipKeyframeEdit",
+    "ResetClipCompositingEdit",
+    "SetClipKeyframeInterpolationEdit",
     "SetClipEffectEnabledEdit",
     "SetClipEffectMaskEdit",
     "SetClipEffectParamsEdit",
@@ -139,5 +150,6 @@ __all__ = [
     "SplitClipEdit",
     "TrimClipEndEdit",
     "TrimClipStartEdit",
+    "UpdateClipKeyframeEdit",
     "UpdateTimelineTransitionEdit",
 ]

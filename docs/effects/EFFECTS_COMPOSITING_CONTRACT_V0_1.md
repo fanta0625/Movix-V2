@@ -3,11 +3,11 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask 已接线，按用户授权采用自动化产品验收**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.9（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
+- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.9 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.9（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
 - 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
-- 覆盖范围：**Clip-owned 静态 Transform + Opacity + Normal 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场，以及有序 Crop/Blur/Sharpen effect stack + 静态 mask 完整闭环**。非 Normal blend、keyframe、Track/Sequence master effect 与节点式合成仍延后。旧“Opacity-only / Transform 不在首批 / 自动 fit / transition 延后 / effect stack 与 mask 延后”的表述均以本版为准。
+- 覆盖范围：**Clip-owned 静态 Transform + Opacity + Normal 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack + 静态 mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画**。非 Normal blend、Track/Sequence master effect 与节点式合成仍延后。旧“Opacity-only / Transform 不在首批 / 自动 fit / transition 延后 / effect stack 与 mask 延后 / keyframe 延后”的表述均以本版为准。
 
 ## 2. 首批目标、非目标与不变量
 
@@ -182,6 +182,35 @@ Transition {
 - **disable / bypass / reset / delete 区分**：disable 是持久 enabled=false，保留参数、mask、identity 与顺序并进入 history/dirty；bypass 是 **session-only** 选中 entry 的 Preview 比较状态，不进入 Project/history/dirty/Export；Reset Effect 只重置该 entry 参数并保留 mask；Reset Mask 只恢复 mask 参数并保留 mask 类型/identity 和 effect；Delete Mask 只移除 mask；Delete Effect 在同一事务删除 entry 及其 mask，Undo 完整恢复两者。
 - **结构编辑传播**：move/trim/slip/ripple/roll 原值随 Clip 保留；split 两侧都复制 stack（含 mask），但**右侧使用新的 entry identity**；overwrite residue / detach 中含视频的结果复制 stack（新 Clip 使用新 identity），无视频结果为空；placement/insert/overwrite/append/compiler 新 Clip 默认为空 stack；Delete Clip 随 Clip 删除并由 Undo 恢复。
 - **非法值**：Core 构造/codec 在任何 mutation 前结构化拒绝，reason token 为 invalid_clip_effect / invalid_clip_effect_mask；不静默钳制、不猜 kind、不降级 mask。
+
+### 3.7 Clip-local keyframe 动画
+
+只有 **Transform.position**、**Transform.scale**、**Transform.rotation** 与 **Clip Opacity** 四个参数可动画（`FXK-REQ-073`）；crop/blur/sharpen/mask/blend mode/enable-disable/Color/文本/枚举/资源均无入口（`FXK-REQ-074`）。动画声明是 `ClipCompositing` 的可选 `animation` 字段，**不**是第二份 Transform/Opacity：
+
+    ClipCompositing.animation: ClipAnimation | None
+    ClipAnimation { position, scale, rotation, opacity: ParameterTrack | None }
+    ParameterTrack { parameter: closed token, keyframes: non-empty sorted tuple }
+    Keyframe {
+        id: EntityId                        # 稳定身份
+        time: Time                          # Clip container start 起算的精确 local 时间
+        value: PositionValue | Fraction     # position 双分量；其余标量
+        interpolation: hold|linear|ease_in|ease_out|ease_in_out
+    }
+
+- **局部时间原点**：`time` 是 Clip container start 起算的精确 `Time`，可为负（保留的隐藏点）；新点必须位于当前可见节目帧内并对齐 Sequence edit frame（由 app 约束、`validate_clip_media_bindings` 以 edit rate 校验）。同一 Clip、同一参数、同一 local 时间最多一个点（`FXK-REQ-075`–`FXK-REQ-077`）。
+- **静态值与动画共存**：静态字段仍是 fallback。添加第一个点记录当前静态值，因此画面不跳变（`FXK-REQ-078`）；删除最后一个点把该点值写入静态字段（`FXK-REQ-092`）。无动画参数保持既有静态行为。
+- **无 auto-key**：在无点的位置修改已动画参数不得静默创建点；Inspector/构图框必须明确 Add Keyframe 或定位已有点（`FXK-REQ-089`）。
+- **固定插值公式**（精确有理数，单语义 owner 在 `movix.core._animation`）：设 `x in [0,1]` 为区段归一化时间，
+  `HOLD -> 0`；`LINEAR -> x`；`EASE_IN -> 1-(1-x)^2`（接近下一点减速）；`EASE_OUT -> x^2`（离开当前点加速）；`EASE_IN_OUT -> 3x^2-2x^3`。Ease In 与 Ease Out 不互换；未知 token 拒绝，不 fallback（`FXK-REQ-081`–`FXK-REQ-088`）。
+- **区段归属与端点**：interpolation 属于当前点到下一点的区段；首点之前保持首值，末点之后保持末值；末点 interpolation 不制造额外动画（`FXK-REQ-086`）。
+- **复合值逐分量**：position 的 `x`/`y` 用同一 progress 逐分量插值；rotation 直接在存储的 `[0, 360)` 值上线性插值，**不做**最短路径/跨角度归一化。
+- **求值唯一 owner**：`ClipCompositing.evaluate_transform(local_time)` / `evaluate_opacity(local_time)` 是唯一纯求值入口；Program instant 与 range、Preview、Export、Inspector 必须全部调用它，不各自近似。
+- **split 逐帧等价**：split/residue 把两侧的全部点保留并按新起点重定基（必要时产生负 local time），因此对 Hold/Linear/Ease In/Ease Out/Ease In Out 的所有内部区段，左右两侧每个节目帧结果与 split 前完全一致；左右 keyframe 使用独立 identity（`FXK-REQ-108`–`FXK-REQ-111`）。
+- **trim**：缩短不重写仍可见点的值/时间/interpolation，也不永久删除范围外点；合法延长后以原 identity/值/interpolation 重新可见（`FXK-REQ-105`–`FXK-REQ-107`）。move/slip 保持 Clip-local 时间。
+- **编辑事务**：`AddClipKeyframeEdit`、`UpdateClipKeyframeEdit`、`MoveClipKeyframeEdit`、`SetClipKeyframeInterpolationEdit`、`RemoveClipKeyframeEdit`、`ResetClipCompositingEdit` 各形成一个统一 history 事务；no-op 不制造 entry/dirty；locked/stale/非法值零副作用。drag 只更新草稿，release 才提交一次。
+- **Reset 范围**：Reset Transform 重置 position/scale/rotation 并只删这三者动画；Reset Clip Opacity 只重置 opacity 并删其动画；单参数 reset 同理（`FXK-REQ-043`）。
+- **编码**：`animation` 是 v0.9 `compositing` 的可选 additive closed mapping（见 [Project JSON v0.9](PROJECT_JSON_V0_9.md)）；不含动画的既有 v0.9 文档仍读为无动画。
+- **当前缺口**：本批完整闭环（Core 值/求值、v0.9 codec、editing 事务、app command/Router、Program per-frame segment 与 capability、真实 Export backend 逐帧像素、Preview native 逐帧像素、Inspector 控件、Timeline 参数 lane、中英文 i18n 与语义 Driver）已接线并有聚焦测试。正式物理 Windows GUI/DPI/声音/严格 present 仍 `DEFERRED`；非 Normal blend、自由形状 mask、mask 动画、节点式合成与 curve editor 仍不在范围。
 
 ## 4. Project JSON 编码边界
 

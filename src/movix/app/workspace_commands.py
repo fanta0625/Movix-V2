@@ -11,6 +11,7 @@ from typing import Callable, Protocol, TypeAlias
 from uuid import uuid4
 
 from movix.core import (
+    AnimatableParameter,
     Asset,
     AudioElementMix,
     BlurEffectParams,
@@ -22,10 +23,15 @@ from movix.core import (
     CropEffectParams,
     EffectMask,
     EntityId,
+    Keyframe,
+    KeyframeInterpolation,
     LocalFileObservation,
     MarkerColor,
+    PositionKeyframe,
+    PositionValue,
     ProgramSettings,
     ProjectFormatError,
+    ScalarKeyframe,
     SharpenEffectParams,
     Time,
     TimeRange,
@@ -40,14 +46,19 @@ from movix.core._clip import (
 from movix.core._project import Project
 from movix.editing import (
     AddClipEffectEdit,
+    AddClipKeyframeEdit,
     AddTimelineTransitionEdit,
     DeleteClipEdit,
     MoveClipEffectEdit,
+    MoveClipKeyframeEdit,
     RemoveClipEffectEdit,
     RemoveClipEffectMaskEdit,
+    RemoveClipKeyframeEdit,
+    ResetClipCompositingEdit,
     SetClipEffectEnabledEdit,
     SetClipEffectMaskEdit,
     SetClipEffectParamsEdit,
+    SetClipKeyframeInterpolationEdit,
     ImportMediaAssetsEdit,
     ProjectEditRequest,
     ProjectEditResult,
@@ -65,6 +76,7 @@ from movix.editing import (
     SetClipOpacityEdit,
     SetClipTransformEdit,
     SplitClipEdit,
+    UpdateClipKeyframeEdit,
     UpdateTimelineTransitionEdit,
 )
 from movix.editing._edits import (
@@ -249,6 +261,12 @@ class CommandId(str, Enum):
     EDIT_SET_AUDIO_MIX = "edit.set_audio_mix"
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
+    EDIT_ADD_CLIP_KEYFRAME = "edit.add_clip_keyframe"
+    EDIT_UPDATE_CLIP_KEYFRAME = "edit.update_clip_keyframe"
+    EDIT_MOVE_CLIP_KEYFRAME = "edit.move_clip_keyframe"
+    EDIT_SET_CLIP_KEYFRAME_INTERPOLATION = "edit.set_clip_keyframe_interpolation"
+    EDIT_REMOVE_CLIP_KEYFRAME = "edit.remove_clip_keyframe"
+    EDIT_RESET_CLIP_COMPOSITING = "edit.reset_clip_compositing"
     EDIT_ADD_CLIP_EFFECT = "edit.add_clip_effect"
     EDIT_SET_CLIP_EFFECT_PARAMS = "edit.set_clip_effect_params"
     EDIT_SET_CLIP_EFFECT_ENABLED = "edit.set_clip_effect_enabled"
@@ -900,6 +918,142 @@ class SetClipOpacityCommandPayload:
             raise TypeError("blend_mode must be a ClipBlendMode")
         if self.blend_mode is not ClipBlendMode.NORMAL:
             raise ValueError("blend_mode must be the normal token")
+
+
+@dataclass(frozen=True, slots=True)
+class AddClipKeyframeCommandPayload:
+    """Add one keyframe at the current Program time to one explicit Clip.
+
+    ``at`` is the Program instant the user acted on; the request builder snaps
+    it onto the current Sequence edit frame and derives the Clip-local
+    keyframe time, so the payload itself carries no persistent time. ``value``
+    is the parameter value to record at that point and must match the
+    parameter's Core type and range.
+    """
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    at: Time
+    value: PositionValue | Fraction
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.parameter, AnimatableParameter):
+            raise TypeError("parameter must be an AnimatableParameter")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+        _keyframe_value(self.parameter, self.value)
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateClipKeyframeCommandPayload:
+    """Replace the value of one existing keyframe by stable identity."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+    value: PositionValue | Fraction
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.keyframe_id, "keyframe_id")
+        if not isinstance(self.parameter, AnimatableParameter):
+            raise TypeError("parameter must be an AnimatableParameter")
+        _keyframe_value(self.parameter, self.value)
+
+
+@dataclass(frozen=True, slots=True)
+class MoveClipKeyframeCommandPayload:
+    """Move one keyframe to the Program instant the user dropped it on."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+    at: Time
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.keyframe_id, "keyframe_id")
+        if not isinstance(self.parameter, AnimatableParameter):
+            raise TypeError("parameter must be an AnimatableParameter")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipKeyframeInterpolationCommandPayload:
+    """Set the outgoing interpolation of one existing keyframe."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+    interpolation: KeyframeInterpolation
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.keyframe_id, "keyframe_id")
+        if not isinstance(self.parameter, AnimatableParameter):
+            raise TypeError("parameter must be an AnimatableParameter")
+        if not isinstance(self.interpolation, KeyframeInterpolation):
+            raise TypeError(
+                "interpolation must be a closed KeyframeInterpolation"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveClipKeyframeCommandPayload:
+    """Delete one keyframe; deleting the last one keeps its value static."""
+
+    clip_id: EntityId
+    parameter: AnimatableParameter
+    keyframe_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        _identity(self.keyframe_id, "keyframe_id")
+        if not isinstance(self.parameter, AnimatableParameter):
+            raise TypeError("parameter must be an AnimatableParameter")
+
+
+@dataclass(frozen=True, slots=True)
+class ResetClipCompositingCommandPayload:
+    """Reset explicit parameters to defaults and drop their keyframe tracks.
+
+    The UI is responsible for confirming the destructive scope before
+    submitting; this payload only carries the exact parameter set.
+    """
+
+    clip_id: EntityId
+    parameters: tuple[AnimatableParameter, ...]
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        try:
+            values = tuple(self.parameters)
+        except TypeError as error:
+            raise TypeError("parameters must be a sequence") from error
+        if not values:
+            raise ValueError("parameters must not be empty")
+        if len(set(values)) != len(values):
+            raise ValueError("parameters must not repeat")
+        for parameter in values:
+            if not isinstance(parameter, AnimatableParameter):
+                raise TypeError("parameters must be AnimatableParameter values")
+        object.__setattr__(self, "parameters", values)
+
+
+def _keyframe_value(
+    parameter: AnimatableParameter,
+    value: object,
+) -> None:
+    """Reject a keyframe draft whose Core type does not match the parameter."""
+
+    if parameter is AnimatableParameter.POSITION:
+        if not isinstance(value, PositionValue):
+            raise TypeError("position keyframe value must be a PositionValue")
+        return
+    if isinstance(value, bool) or not isinstance(value, Fraction):
+        raise TypeError("scalar keyframe value must be an exact Fraction")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2119,6 +2273,90 @@ _COMMAND_DEFINITIONS = (
         (SetClipOpacityCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_opacity",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_ADD_CLIP_KEYFRAME,
+        _C,
+        None,
+        _LOCAL,
+        (AddClipKeyframeCommandPayload,),
+        _NO_RESUME,
+        "editing.add_clip_keyframe",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_UPDATE_CLIP_KEYFRAME,
+        _C,
+        None,
+        _LOCAL,
+        (UpdateClipKeyframeCommandPayload,),
+        _NO_RESUME,
+        "editing.update_clip_keyframe",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_MOVE_CLIP_KEYFRAME,
+        _C,
+        None,
+        _LOCAL,
+        (MoveClipKeyframeCommandPayload,),
+        _NO_RESUME,
+        "editing.move_clip_keyframe",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_KEYFRAME_INTERPOLATION,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipKeyframeInterpolationCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_keyframe_interpolation",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REMOVE_CLIP_KEYFRAME,
+        _C,
+        None,
+        _LOCAL,
+        (RemoveClipKeyframeCommandPayload,),
+        _NO_RESUME,
+        "editing.remove_clip_keyframe",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_RESET_CLIP_COMPOSITING,
+        _C,
+        None,
+        _LOCAL,
+        (ResetClipCompositingCommandPayload,),
+        _NO_RESUME,
+        "editing.reset_clip_compositing",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -4409,6 +4647,34 @@ class WorkspaceCommandRouter:
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
             return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_ADD_CLIP_KEYFRAME,
+            CommandId.EDIT_UPDATE_CLIP_KEYFRAME,
+            CommandId.EDIT_MOVE_CLIP_KEYFRAME,
+            CommandId.EDIT_SET_CLIP_KEYFRAME_INTERPOLATION,
+            CommandId.EDIT_REMOVE_CLIP_KEYFRAME,
+            CommandId.EDIT_RESET_CLIP_COMPOSITING,
+        }:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip keyframe command requires a target projection"
+                )
+            keyframe_request = _clip_keyframe_edit_request(
+                b_projection, invocation.payload
+            )
+            if isinstance(keyframe_request, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", keyframe_request),),
+                )
+            keyframe_result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(keyframe_request)
+            return self._project_edit_result(origin, keyframe_result)
         if invocation.command_id in {
             CommandId.EDIT_ADD_CLIP_EFFECT,
             CommandId.EDIT_SET_CLIP_EFFECT_PARAMS,
@@ -6936,6 +7202,136 @@ def _clip_compositing_edit_request(
         name,
         impact_summary=(payload.clip_id,),
     )
+
+
+def _clip_keyframe_edit_request(
+    projection: _TabProjection,
+    payload: object,
+) -> ProjectEditRequest | str:
+    """Resolve one explicit Clip keyframe submission (Contract section 3.7).
+
+    The target Clip is the payload identity; a UI selection is never
+    substituted. The Program instant carried by an Add/Move payload is snapped
+    onto the current Sequence edit frame and converted into the Clip-local
+    keyframe time, so a persistent point can never be frame-misaligned or
+    outside the Clip's own local domain. There is no auto-key: adding a point
+    is an explicit command and an occupied local time is rejected rather than
+    silently overwritten.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    clip_id = getattr(payload, "clip_id", None)
+    if not isinstance(clip_id, str) or not clip_id:
+        return "clip_target_invalid"
+    try:
+        clip = project.timeline.get_clip(clip_id)
+    except CoreError:
+        return "clip_target_invalid"
+    if clip.compositing is None:
+        return "clip_compositing_target_invalid"
+    edit_rate = project.sequence.program_settings.edit_rate
+    revision = projection.session.editing.version
+    parameter = getattr(payload, "parameter", None)
+    if isinstance(payload, ResetClipCompositingCommandPayload):
+        return ProjectEditRequest(
+            revision,
+            (ResetClipCompositingEdit(clip.id, payload.parameters),),
+            "Reset clip compositing",
+            impact_summary=(clip.id,),
+        )
+    if not isinstance(parameter, AnimatableParameter):
+        return "clip_keyframe_target_invalid"
+    if isinstance(payload, AddClipKeyframeCommandPayload):
+        at = _frame_aligned_instant(payload.at, edit_rate)
+        local_time = at - clip.timeline_range.start
+        if not clip.timeline_range.contains(at):
+            return "clip_keyframe_time_outside_clip"
+        operation: object = AddClipKeyframeEdit(
+            clip.id,
+            parameter,
+            _keyframe_at(
+                parameter,
+                f"keyframe-{uuid4().hex}",
+                local_time,
+                payload.value,
+            ),
+        )
+        name = "Add keyframe"
+    else:
+        keyframe_id = getattr(payload, "keyframe_id", None)
+        if not isinstance(keyframe_id, str) or not keyframe_id:
+            return "clip_keyframe_target_invalid"
+        track = clip.compositing.track(parameter)
+        if track is None or not any(
+            keyframe.id == keyframe_id for keyframe in track.keyframes
+        ):
+            return "clip_keyframe_target_invalid"
+        if isinstance(payload, UpdateClipKeyframeCommandPayload):
+            operation = UpdateClipKeyframeEdit(
+                clip.id, parameter, keyframe_id, payload.value
+            )
+            name = "Update keyframe"
+        elif isinstance(payload, MoveClipKeyframeCommandPayload):
+            at = _frame_aligned_instant(payload.at, edit_rate)
+            if not clip.timeline_range.contains(at):
+                return "clip_keyframe_time_outside_clip"
+            operation = MoveClipKeyframeEdit(
+                clip.id,
+                parameter,
+                keyframe_id,
+                at - clip.timeline_range.start,
+            )
+            name = "Move keyframe"
+        elif isinstance(
+            payload, SetClipKeyframeInterpolationCommandPayload
+        ):
+            operation = SetClipKeyframeInterpolationEdit(
+                clip.id, parameter, keyframe_id, payload.interpolation
+            )
+            name = "Set keyframe interpolation"
+        else:
+            operation = RemoveClipKeyframeEdit(
+                clip.id, parameter, keyframe_id
+            )
+            name = "Delete keyframe"
+    return ProjectEditRequest(
+        revision,
+        (operation,),  # type: ignore[arg-type]
+        name,
+        impact_summary=(clip.id,),
+    )
+
+
+def _frame_aligned_instant(at: Time, edit_rate: object) -> Time:
+    """Snap an arbitrary Program instant onto the Sequence edit-frame grid.
+
+    The nearest frame wins, which is what a UI playhead or a drag release can
+    legitimately mean. The result is still an exact ``Time``; no float ever
+    enters the persistent value.
+    """
+
+    frames = _nearest_frame_count(
+        at.to_fraction()
+        * Fraction(edit_rate.numerator, edit_rate.denominator)
+    )
+    return Time.frames(frames, edit_rate)
+
+
+def _keyframe_at(
+    parameter: AnimatableParameter,
+    keyframe_id: EntityId,
+    local_time: Time,
+    value: PositionValue | Fraction,
+) -> Keyframe:
+    """Build the Core keyframe value matching the parameter type."""
+
+    if parameter is AnimatableParameter.POSITION:
+        assert isinstance(value, PositionValue)
+        return PositionKeyframe(keyframe_id, local_time, value)
+    assert isinstance(value, Fraction)
+    return ScalarKeyframe(keyframe_id, local_time, value)
 
 
 def _clip_effect_edit_request(

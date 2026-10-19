@@ -23,6 +23,7 @@ from movix.core import (
 )
 
 from ._edits import (
+    AddClipKeyframeEdit,
     AddSequenceMarkerEdit,
     AddTimelineTransitionEdit,
     AddTrackEdit,
@@ -33,20 +34,24 @@ from ._edits import (
     GraphEditOperation,
     InsertClipsEdit,
     MoveClipEdit,
+    MoveClipKeyframeEdit,
     MoveClipsEdit,
     MoveSequenceMarkerEdit,
     OverwriteClipsEdit,
     PlaceClipsEdit,
     RecolorSequenceMarkerEdit,
+    RemoveClipKeyframeEdit,
     RenameSequenceMarkerEdit,
     RenameTrackEdit,
     RemoveTimelineTransitionEdit,
     RemoveTrackEdit,
     ReorderTrackEdit,
     ReplaceProgramSettingsEdit,
+    ResetClipCompositingEdit,
     RippleTrimClipEndEdit,
     RippleTrimClipStartEdit,
     RollTrimEdit,
+    SetClipKeyframeInterpolationEdit,
     SetElementMuteEdit,
     AddClipEffectEdit,
     MoveClipEffectEdit,
@@ -69,6 +74,7 @@ from ._edits import (
     SplitClipEdit,
     TrimClipEndEdit,
     TrimClipStartEdit,
+    UpdateClipKeyframeEdit,
     UpdateTimelineTransitionEdit,
     build_transaction_for_operations,
 )
@@ -306,6 +312,7 @@ def _build_project_mutation_transaction(
 
 
 __all__ = [
+    "AddClipKeyframeEdit",
     "AddSequenceMarkerEdit",
     "AddTimelineTransitionEdit",
     "AddTrackEdit",
@@ -341,8 +348,12 @@ __all__ = [
     "SetElementMuteEdit",
     "AddClipEffectEdit",
     "MoveClipEffectEdit",
+    "MoveClipKeyframeEdit",
     "RemoveClipEffectEdit",
     "RemoveClipEffectMaskEdit",
+    "RemoveClipKeyframeEdit",
+    "ResetClipCompositingEdit",
+    "SetClipKeyframeInterpolationEdit",
     "SetClipEffectEnabledEdit",
     "SetClipEffectMaskEdit",
     "SetClipEffectParamsEdit",
@@ -360,5 +371,6 @@ __all__ = [
     "SplitClipEdit",
     "TrimClipEndEdit",
     "TrimClipStartEdit",
+    "UpdateClipKeyframeEdit",
     "UpdateTimelineTransitionEdit",
 ]

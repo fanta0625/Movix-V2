@@ -48,6 +48,7 @@ from ._workspace_layout_preferences import (
     _workspace_layout_preferences_for_current_application,
 )
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
+from ._timeline_keyframe_lane import _TimelineKeyframeLane
 
 
 class _WorkspaceSizeClass(Enum):
@@ -663,6 +664,10 @@ class _WorkspaceLayout(QObject):
         timeline_layout.setSpacing(0)
         timeline_layout.addWidget(self.timeline_title, 0, 0)
         timeline_layout.addWidget(self.timeline_tools, 0, 1)
+        self.timeline_keyframe_lane = _TimelineKeyframeLane(
+            self.timeline_panel
+        )
+        timeline_layout.addWidget(self.timeline_keyframe_lane, 2, 0, 1, 2)
         timeline_layout.addWidget(timeline, 1, 0, 1, 2)
         timeline_layout.setColumnStretch(0, 1)
 

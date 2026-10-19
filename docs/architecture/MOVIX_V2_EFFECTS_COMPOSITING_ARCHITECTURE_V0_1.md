@@ -36,7 +36,7 @@ owner、依赖、compositor 边界 -> 本 Architecture + ADR-0004 / 0008 / 0009 
 - Project JSON 精确编码算法与迁移算法（由 format Contract 拥有）。本架构不提出 v0.6 reader。
 - 渲染库、GPU API、shader、线程、缓存、预渲染、proxy、资源预算或效果引擎选型。
 - Qt Inspector / Timeline lane 的控件布局（由 Desktop UI Foundation 与 Timeline Rendering Architecture 拥有）。
-- 首批之外的 transition 类型、blend mode、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。已交付 Cross Dissolve / Fade From Color / Fade To Color 与 Crop/Blur/Sharpen + Rectangle/Ellipse mask；仍不含 keyframe / 非 Normal blend / 自由 mask / mask 动画 / 节点图。
+- 首批之外的 transition 类型、blend mode、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。已交付 Cross Dissolve / Fade From Color / Fade To Color、Crop/Blur/Sharpen + Rectangle/Ellipse mask 与 Transform/Opacity 的 Clip-local keyframe 模型、Program/Preview/Export 求值与 Inspector/Timeline lane 编辑入口；仍不含非 Normal blend、自由 mask、mask 动画与节点图。
 
 ### 2.3 不得破坏的不变量
 
@@ -301,7 +301,7 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 1. 首批：静态 Transform + 静态 Opacity + Normal 多层合成完整闭环（已完成）
 2. transition 家族：Timeline-owned Cross Dissolve / Fade、handles/进度、编辑保护与共享 compositor 加权组（已完成）
 3. effect stack + mask：Clip-owned entry 与关联 mask，按固定顺序执行（已完成）
-4. keyframe：为 Transform / Opacity 增加 Clip-local 动画与插值
+4. keyframe：Transform / Opacity 的 Clip-local 动画与插值（Core 模型 + v0.9 codec + editing 事务 + app command/Router + Program 逐帧求值 + Preview/Export 逐帧像素 + Inspector/Timeline lane 与 i18n 已完成）
 5. 其余 blend mode 与更复杂编辑入口：逐项受控扩展
 ```
 

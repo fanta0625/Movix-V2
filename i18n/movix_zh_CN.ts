@@ -875,6 +875,13 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Slip Clip</source><translation>滑移片段</translation></message>
     <message><source>Slide Clip</source><translation>滑动片段</translation></message>
     <message><source>Structural Timeline edit</source><translation>时间线结构编辑</translation></message>
+    <message><source>Reset animation</source><translation>重置动画</translation></message>
+    <message><source>Reset {parameter}? Every keyframe of this parameter will be deleted and its default value restored.</source><translation>重置 {parameter}？将删除此参数的全部关键帧并恢复其默认值。</translation></message>
+    <message><source>Reset</source><translation>重置</translation></message>
+    <message><source>Position</source><translation>位置</translation></message>
+    <message><source>Scale</source><translation>缩放</translation></message>
+    <message><source>Rotation</source><translation>旋转</translation></message>
+    <message><source>Clip opacity</source><translation>片段不透明度</translation></message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -2364,5 +2371,50 @@ Declared duration limit: %3 frames</source>
     <message><source>Delete this effect together with its associated mask.</source><translation>删除此效果及其关联遮罩。</translation></message>
     <message><source>Restore this mask parameters; keep its shape and the effect.</source><translation>恢复此遮罩参数；保留其形状和关联效果。</translation></message>
     <message><source>Remove only this mask; keep the associated effect.</source><translation>仅移除此遮罩；保留关联效果。</translation></message>
+  </context>
+  <context>
+    <name>_ClipKeyframePanel</name>
+    <message><source>Keyframe parameter</source><translation>关键帧参数</translation></message>
+    <message><source>Position</source><translation>位置</translation></message>
+    <message><source>Scale</source><translation>缩放</translation></message>
+    <message><source>Rotation</source><translation>旋转</translation></message>
+    <message><source>Clip opacity</source><translation>片段不透明度</translation></message>
+    <message><source>Keyframe state</source><translation>关键帧状态</translation></message>
+    <message><source>Static</source><translation>静态</translation></message>
+    <message><source>Animated</source><translation>已动画</translation></message>
+    <message><source>On keyframe</source><translation>位于关键帧</translation></message>
+    <message><source>{state} - {count} keyframe(s)</source><translation>{state} - {count} 个关键帧</translation></message>
+    <message><source>Value</source><translation>数值</translation></message>
+    <message><source>Keyframe value</source><translation>关键帧数值</translation></message>
+    <message><source>Editing a static parameter; add a keyframe to animate it.</source><translation>当前为静态参数；添加关键帧以开启动画。</translation></message>
+    <message><source>The current frame already carries a keyframe for this parameter; change its value or delete it instead.</source><translation>当前帧已有关键帧；请修改其数值或先删除。</translation></message>
+    <message><source>The current frame is not on a keyframe.</source><translation>当前帧不在关键帧上。</translation></message>
+    <message><source>Keyframe interpolation</source><translation>关键帧插值</translation></message>
+    <message><source>Hold</source><translation>保持</translation></message>
+    <message><source>Linear</source><translation>线性</translation></message>
+    <message><source>Ease In</source><translation>缓入</translation></message>
+    <message><source>Ease Out</source><translation>缓出</translation></message>
+    <message><source>Ease In Out</source><translation>缓入缓出</translation></message>
+    <message><source>Interpolation applies to the segment after a keyframe.</source><translation>插值作用于关键帧之后的区段。</translation></message>
+    <message><source>Interpolation of the segment after this keyframe.</source><translation>此关键帧之后区段的插值。</translation></message>
+    <message><source>Previous</source><translation>上一个</translation></message>
+    <message><source>Next</source><translation>下一个</translation></message>
+    <message><source>Add Keyframe</source><translation>添加关键帧</translation></message>
+    <message><source>Delete Keyframe</source><translation>删除关键帧</translation></message>
+    <message><source>Reset Animation</source><translation>重置动画</translation></message>
+    <message><source>Delete every keyframe of this parameter and restore its default value.</source><translation>删除此参数的全部关键帧并恢复默认值。</translation></message>
+    <message><source>Keyframe feedback</source><translation>关键帧反馈</translation></message>
+    <message><source>This parameter is animated but the current frame has no keyframe. Add a keyframe first, or navigate to an existing one.</source><translation>此参数已动画，但当前帧没有关键帧。请先添加关键帧，或导航到已有的关键帧。</translation></message>
+    <message><source>The current frame already carries a keyframe for this parameter.</source><translation>当前帧已存在此参数的关键帧。</translation></message>
+    <message><source>The Clip is on a locked track; unlock it before editing keyframes.</source><translation>片段位于锁定轨道；请先解锁再编辑关键帧。</translation></message>
+    <message><source>The current time is outside the Clip's visible range.</source><translation>当前时间不在片段的可见范围内。</translation></message>
+    <message><source>The selected keyframe no longer exists.</source><translation>选中的关键帧已不存在。</translation></message>
+    <message><source>The selected Clip no longer exists.</source><translation>选中的片段已不存在。</translation></message>
+    <message><source>The selected Clip has no video content to animate.</source><translation>选中的片段没有可动画的视频内容。</translation></message>
+    <message><source>The keyframe change was refused.</source><translation>关键帧修改已被拒绝。</translation></message>
+  </context>
+  <context>
+    <name>_TimelineKeyframeLane</name>
+    <message><source>Keyframe lane</source><translation>关键帧轨道</translation></message>
   </context>
 </TS>

@@ -86,6 +86,12 @@ from movix.app import (
     SetClipMuteCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipTransformCommandPayload,
+    AddClipKeyframeCommandPayload,
+    UpdateClipKeyframeCommandPayload,
+    MoveClipKeyframeCommandPayload,
+    SetClipKeyframeInterpolationCommandPayload,
+    RemoveClipKeyframeCommandPayload,
+    ResetClipCompositingCommandPayload,
     AddClipEffectCommandPayload,
     MoveClipEffectCommandPayload,
     RemoveClipEffectCommandPayload,
@@ -136,11 +142,14 @@ from movix.app.magnetic import (
     plan_magnetic_insert,
 )
 from movix.core import (
+    AnimatableParameter,
     ClipEffectKind,
     AudioStream,
     CoreError,
     FrameRate,
+    KeyframeInterpolation,
     MarkerColor,
+    PositionValue,
     Time,
     TimeRange,
     TrackKind,
@@ -150,6 +159,8 @@ from movix.export import ExportTargetObservationError, observe_local_file
 from movix.media import MediaObservationScope
 from movix.ui import SplitClipIntent
 from movix.app.clip_compositing import build_clip_compositing_projection
+from movix.app.clip_keyframes import build_clip_keyframe_projection_for_clip
+from movix.ui._keyframe_editor import ANIMATABLE_PARAMETERS
 
 _RETRY_OVERWRITE_DECLINED = object()
 
@@ -606,6 +617,12 @@ class WorkspaceWindow(QMainWindow):
         # Session-only monitor comparison state: at most one (clip, effect)
         # bypass per tab. It never enters Project/history/dirty or Export.
         self._monitor_bypass_by_tab: dict[str, tuple[str, str]] = {}
+        # Session-only keyframe editor state per tab: which animatable
+        # parameter the Inspector shows, and which lane point is selected.
+        # Never persistent, never in history/dirty/revision.
+        self._keyframe_parameter_by_tab: dict[str, AnimatableParameter] = {}
+        self._keyframe_selection_by_tab: dict[str, tuple[str, str]] = {}
+        self._keyframe_navigation_pending: dict[str, str] = {}
         # True while a Track-header dispatch may hold a modal rename dialog; a
         # pending frozen intent must not be staled by playback progress.
         self._timeline_header_intent_pending = False
@@ -1957,6 +1974,9 @@ class WorkspaceWindow(QMainWindow):
                         )
                     self._tabs_by_id.pop(tab_id, None)
                     self._monitor_bypass_by_tab.pop(tab_id, None)
+                    self._keyframe_parameter_by_tab.pop(tab_id, None)
+                    self._keyframe_selection_by_tab.pop(tab_id, None)
+                    self._keyframe_navigation_pending.pop(tab_id, None)
                     self._pending_append_tokens.pop(tab_id, None)
                     self._pending_insert_tokens.pop(tab_id, None)
                     self._pending_overwrite_tokens.pop(tab_id, None)
@@ -2551,6 +2571,81 @@ class WorkspaceWindow(QMainWindow):
                 self._dispatch_clip_opacity(owned, clip_id, opacity)
             )
         )
+        preview_panel.keyframe_parameter_selected.connect(
+            lambda parameter, owned=runtime: (
+                self._on_keyframe_parameter_selected(owned, parameter)
+            )
+        )
+        preview_panel.keyframe_add_requested.connect(
+            lambda clip_id, parameter, value, owned=runtime: (
+                self._dispatch_keyframe_command(
+                    owned,
+                    CommandId.EDIT_ADD_CLIP_KEYFRAME,
+                    AddClipKeyframeCommandPayload(
+                        str(clip_id),
+                        parameter,
+                        self._keyframe_program_time(owned),
+                        value,
+                    ),
+                )
+            )
+        )
+        preview_panel.keyframe_delete_requested.connect(
+            lambda clip_id, parameter, keyframe_id, owned=runtime: (
+                self._dispatch_keyframe_command(
+                    owned,
+                    CommandId.EDIT_REMOVE_CLIP_KEYFRAME,
+                    RemoveClipKeyframeCommandPayload(
+                        str(clip_id), parameter, str(keyframe_id)
+                    ),
+                )
+            )
+        )
+        preview_panel.keyframe_value_committed.connect(
+            lambda clip_id, parameter, value, owned=runtime: (
+                self._dispatch_keyframe_value(
+                    owned, clip_id, parameter, value
+                )
+            )
+        )
+        preview_panel.keyframe_interpolation_committed.connect(
+            lambda clip_id, parameter, keyframe_id, interpolation, owned=runtime: (
+                self._dispatch_keyframe_command(
+                    owned,
+                    CommandId.EDIT_SET_CLIP_KEYFRAME_INTERPOLATION,
+                    SetClipKeyframeInterpolationCommandPayload(
+                        str(clip_id),
+                        parameter,
+                        str(keyframe_id),
+                        interpolation,
+                    ),
+                )
+            )
+        )
+        preview_panel.keyframe_navigate_requested.connect(
+            lambda clip_id, parameter, forward, owned=runtime: (
+                self._on_keyframe_navigate(
+                    owned, clip_id, parameter, forward
+                )
+            )
+        )
+        preview_panel.keyframe_reset_requested.connect(
+            lambda clip_id, parameter, owned=runtime: (
+                self._confirm_keyframe_reset(owned, clip_id, parameter)
+            )
+        )
+        workspace_layout.timeline_keyframe_lane.point_selected.connect(
+            lambda keyframe_id, owned=runtime: (
+                self._on_lane_point_selected(owned, keyframe_id)
+            )
+        )
+        workspace_layout.timeline_keyframe_lane.move_committed.connect(
+            lambda clip_id, keyframe_id, at, owned=runtime: (
+                self._on_lane_move_committed(
+                    owned, clip_id, keyframe_id, at
+                )
+            )
+        )
         preview_panel.effect_add_requested.connect(
             lambda kind, owned=runtime: self._dispatch_effect_add(
                 owned, kind
@@ -3064,6 +3159,7 @@ class WorkspaceWindow(QMainWindow):
             )
         except (RuntimeError, ValueError):
             runtime.preview_panel.set_clip_compositing_projection(None)
+            runtime.preview_panel.set_clip_keyframe_projection(None)
             return
         selection = (
             None if tab_projection is None else tab_projection.interaction.selection
@@ -3083,11 +3179,13 @@ class WorkspaceWindow(QMainWindow):
                 )
         if len(selected) != 1:
             runtime.preview_panel.set_clip_compositing_projection(None)
+            runtime.preview_panel.set_clip_keyframe_projection(None)
             return
         try:
             project = self._project_for_tab(tab)
         except RuntimeError:
             runtime.preview_panel.set_clip_compositing_projection(None)
+            runtime.preview_panel.set_clip_keyframe_projection(None)
             return
         projection = build_clip_compositing_projection(
             project,
@@ -3108,6 +3206,119 @@ class WorkspaceWindow(QMainWindow):
                 projection, bypassed_effect_id=bypassed_id
             )
         runtime.preview_panel.set_clip_compositing_projection(projection)
+        self._refresh_clip_keyframe_editor(runtime, tab, selected[0])
+
+    def _refresh_clip_keyframe_editor(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+        clip_id: str,
+    ) -> None:
+        """Project the selected video Clip's keyframe state into the Inspector.
+
+        Session-only parameter/point selection lives in this Workspace, keyed by
+        tab; it never enters the Project, history, dirty or revision. A stale
+        selection (other Clip, other tab, deleted point) is dropped rather than
+        silently applied to a different target.
+        """
+
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            runtime.preview_panel.set_clip_keyframe_projection(None)
+            return
+        selected_parameter = self._keyframe_parameter_by_tab.get(
+            runtime.tab_id
+        )
+        if selected_parameter is None:
+            selected_parameter = (
+                runtime.preview_panel.keyframe_panel().selected_parameter()
+            )
+            if selected_parameter is None:
+                selected_parameter = ANIMATABLE_PARAMETERS[0]
+            self._keyframe_parameter_by_tab[runtime.tab_id] = (
+                selected_parameter
+            )
+        stored = self._keyframe_selection_by_tab.get(runtime.tab_id)
+        selected_keyframe_id = None
+        if stored is not None and stored[0] == clip_id:
+            selected_keyframe_id = stored[1]
+        projection = build_clip_keyframe_projection_for_clip(
+            project,
+            clip_id,
+            project_revision=tab.project_revision,
+            program_time=self._playhead_for_tab(tab),
+            selected_parameter=selected_parameter,
+            selected_keyframe_id=selected_keyframe_id,
+        )
+        if projection is not None and selected_keyframe_id is not None:
+            lane = projection.lane
+            if lane is None or not any(
+                point.keyframe_id == selected_keyframe_id
+                for point in lane.points
+            ):
+                self._keyframe_selection_by_tab.pop(runtime.tab_id, None)
+                projection = build_clip_keyframe_projection_for_clip(
+                    project,
+                    clip_id,
+                    project_revision=tab.project_revision,
+                    program_time=self._playhead_for_tab(tab),
+                    selected_parameter=selected_parameter,
+                )
+        runtime.preview_panel.set_clip_keyframe_projection(projection)
+        self._refresh_timeline_keyframe_lane(runtime, projection)
+
+    def _refresh_timeline_keyframe_lane(
+        self,
+        runtime: _TabRuntime,
+        projection: object,
+    ) -> None:
+        """Project the keyframe lane over the Timeline at the current viewport.
+
+        The lane consumes the same Clip-owned projection as the Inspector and
+        the Timeline's exact pixels-per-second / content offset, so a drop is
+        mapped to the same frame the Project will store. When no single video
+        Clip is selected or the parameter has no visible points the lane is
+        hidden instead of showing a fake entry.
+        """
+
+        lane = getattr(runtime.workspace_layout, "timeline_keyframe_lane", None)
+        if lane is None:
+            return
+        if projection is None or projection.lane is None:
+            lane.set_projection(None)
+            return
+        envelope = getattr(
+            runtime.timeline, "_accepted_render_envelope", None
+        )
+        render_projection = getattr(
+            runtime.timeline, "_render_owner", None
+        )
+        pixels_per_second = 100
+        if render_projection is not None and render_projection.projection is not None:
+            pixels_per_second = render_projection.projection._pixels_per_second
+        content_offset_x = Fraction(0)
+        if envelope is not None:
+            content_offset_x = envelope.viewport.offset[0]
+        lane.set_viewport(
+            pixels_per_second=int(pixels_per_second),
+            content_offset_x=content_offset_x,
+        )
+        lane.set_projection(projection)
+
+    def _playhead_for_tab(self, tab: ProjectTabState) -> Time:
+        """Return the tab's current exact Program position."""
+
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(
+                target
+            )
+        except (RuntimeError, ValueError):
+            return Time.zero()
+        if projection is None:
+            return Time.zero()
+        return projection.playhead
 
     def _dispatch_clip_transform(
         self,
@@ -3131,6 +3342,350 @@ class WorkspaceWindow(QMainWindow):
             runtime,
             CommandId.EDIT_SET_CLIP_OPACITY,
             SetClipOpacityCommandPayload(str(clip_id), opacity),
+        )
+
+    def _keyframe_program_time(self, runtime: _TabRuntime) -> Time:
+        """Return the tab's current exact Program position for a keyframe."""
+
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime:
+            return Time.zero()
+        return self._playhead_for_tab(tab)
+
+    def _on_keyframe_parameter_selected(
+        self,
+        runtime: _TabRuntime,
+        parameter: object,
+    ) -> None:
+        """Remember the Inspector's parameter choice as session-only state."""
+
+        if not isinstance(parameter, AnimatableParameter):
+            return
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        self._keyframe_parameter_by_tab[runtime.tab_id] = parameter
+        self._keyframe_selection_by_tab.pop(runtime.tab_id, None)
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is None:
+            return
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            return
+        self._refresh_clip_keyframe_editor(runtime, tab, clip_id)
+
+    def _on_keyframe_navigate(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        parameter: object,
+        forward: object,
+    ) -> None:
+        """Seek to the previous/next visible point of the current parameter.
+
+        Navigation is presentation-only: it moves the playhead and never writes
+        Project state. At a boundary the position is kept unchanged instead of
+        jumping to another parameter or Clip.
+        """
+
+        if not isinstance(parameter, AnimatableParameter):
+            return
+        if not isinstance(forward, bool):
+            return
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime or tab is None:
+            return
+        clip_id_text = str(clip_id)
+        self._keyframe_parameter_by_tab[runtime.tab_id] = parameter
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return
+        current = self._playhead_for_tab(tab)
+        projection = build_clip_keyframe_projection_for_clip(
+            project,
+            clip_id_text,
+            project_revision=tab.project_revision,
+            program_time=current,
+            selected_parameter=parameter,
+        )
+        if projection is None:
+            return
+        state = projection.parameter(parameter)
+        candidates = (
+            [point for point in state.points if point.program_time > current]
+            if forward
+            else [
+                point
+                for point in state.points
+                if point.program_time < current
+            ]
+        )
+        if not candidates:
+            return
+        target = (
+            min(candidates, key=lambda point: point.program_time)
+            if forward
+            else max(candidates, key=lambda point: point.program_time)
+        )
+        self._keyframe_selection_by_tab[runtime.tab_id] = (
+            clip_id_text,
+            target.keyframe_id,
+        )
+        self._accept_keyframe_navigation(runtime, tab, target.program_time)
+        self._refresh_clip_keyframe_editor(runtime, tab, clip_id_text)
+
+    def _accept_keyframe_navigation(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+        at: Time,
+    ) -> None:
+        """Move the accepted Program position to a keyframe navigation target.
+
+        This is the same accepted interaction position the transport publishes;
+        it does not write Project, history, dirty or revision. The transport is
+        still asked to seek when a preview runtime exists so audible/video
+        playback follows the navigation.
+        """
+
+        try:
+            target = self._target_for_tab(tab)
+        except (RuntimeError, ValueError):
+            return
+        self._command_router.update_interaction(target=target, playhead=at)
+        self._dispatch_preview_seek(runtime, at)
+
+    def _on_lane_point_selected(
+        self,
+        runtime: _TabRuntime,
+        keyframe_id: object,
+    ) -> None:
+        """Remember the lane's selected point and mirror it in the Inspector."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is None:
+            return
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            return
+        text = str(keyframe_id)
+        if not text:
+            self._keyframe_selection_by_tab.pop(runtime.tab_id, None)
+        else:
+            self._keyframe_selection_by_tab[runtime.tab_id] = (clip_id, text)
+        self._refresh_clip_keyframe_editor(runtime, tab, clip_id)
+
+    def _on_lane_move_committed(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        keyframe_id: object,
+        at: object,
+    ) -> None:
+        """Submit a lane drop as one move command against the edit frame grid."""
+
+        if not isinstance(at, Time):
+            return
+        parameter = self._keyframe_parameter_by_tab.get(runtime.tab_id)
+        if parameter is None:
+            return
+        self._dispatch_keyframe_command(
+            runtime,
+            CommandId.EDIT_MOVE_CLIP_KEYFRAME,
+            MoveClipKeyframeCommandPayload(
+                str(clip_id), parameter, str(keyframe_id), at
+            ),
+        )
+
+    def _dispatch_keyframe_value(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        parameter: object,
+        value: object,
+    ) -> WorkspaceCommandResult | None:
+        """Submit one Inspector value against the existing animation policy.
+
+        When the current frame carries a keyframe the value updates that point;
+        when the parameter is animated but the frame has no point there is no
+        auto-key, so the submission is refused with an explicit reason instead
+        of silently creating a point or rewriting the hidden static value.
+        """
+
+        if not isinstance(parameter, AnimatableParameter):
+            return None
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime or tab is None:
+            return None
+        clip_id_text = str(clip_id)
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return None
+        projection = build_clip_keyframe_projection_for_clip(
+            project,
+            clip_id_text,
+            project_revision=tab.project_revision,
+            program_time=self._playhead_for_tab(tab),
+            selected_parameter=parameter,
+        )
+        if projection is None:
+            return None
+        state = projection.parameter(parameter)
+        if state.current_keyframe_id is not None:
+            return self._dispatch_keyframe_command(
+                runtime,
+                CommandId.EDIT_UPDATE_CLIP_KEYFRAME,
+                UpdateClipKeyframeCommandPayload(
+                    clip_id_text,
+                    parameter,
+                    state.current_keyframe_id,
+                    value,
+                ),
+            )
+        if state.is_animated:
+            self._show_keyframe_blocked_message(
+                runtime, "clip_keyframe_no_auto_key"
+            )
+            self._refresh_clip_keyframe_editor(runtime, tab, clip_id_text)
+            return None
+        return self._dispatch_static_compositing_value(
+            runtime, clip_id_text, parameter, value
+        )
+
+    def _dispatch_static_compositing_value(
+        self,
+        runtime: _TabRuntime,
+        clip_id: str,
+        parameter: AnimatableParameter,
+        value: object,
+    ) -> WorkspaceCommandResult | None:
+        """Write a non-animated parameter through the existing static command."""
+
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is None:
+            return None
+        try:
+            project = self._project_for_tab(tab)
+            clip = project.timeline.get_clip(clip_id)
+        except (RuntimeError, CoreError):
+            return None
+        compositing = clip.compositing
+        if compositing is None:
+            return None
+        transform = compositing.transform
+        if parameter is AnimatableParameter.POSITION:
+            assert isinstance(value, PositionValue)
+            transform = replace(
+                transform, position_x=value.x, position_y=value.y
+            )
+            return self._dispatch_clip_transform(runtime, clip_id, transform)
+        if parameter is AnimatableParameter.SCALE:
+            assert isinstance(value, Fraction)
+            return self._dispatch_clip_transform(
+                runtime, clip_id, replace(transform, scale=value)
+            )
+        if parameter is AnimatableParameter.ROTATION:
+            assert isinstance(value, Fraction)
+            return self._dispatch_clip_transform(
+                runtime,
+                clip_id,
+                replace(transform, rotation_degrees_cw=value),
+            )
+        assert isinstance(value, Fraction)
+        return self._dispatch_clip_opacity(runtime, clip_id, value)
+
+    def _dispatch_keyframe_command(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        result = self._dispatch_clip_compositing(runtime, command_id, payload)
+        if (
+            result is not None
+            and result.status is CommandResultStatus.OWNER_ERROR
+        ):
+            self._show_keyframe_blocked_message(
+                runtime,
+                self._keyframe_error_reason(result),
+            )
+        return result
+
+    def _keyframe_error_reason(self, result: WorkspaceCommandResult) -> str:
+        error = result.owner_error
+        if error is None:
+            return "clip_keyframe_rejected"
+        for key, value in error.details:
+            if key == "cause_code" and isinstance(value, str):
+                return value
+        return error.code or "clip_keyframe_rejected"
+
+    def _show_keyframe_blocked_message(
+        self,
+        runtime: _TabRuntime,
+        reason: str,
+    ) -> None:
+        """Report why a keyframe submission was refused, without writing state."""
+
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is None:
+            return
+        runtime.preview_panel.show_keyframe_feedback(reason)
+
+    def _confirm_keyframe_reset(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        parameter: object,
+    ) -> WorkspaceCommandResult | None:
+        """Confirm the destructive scope, then reset the parameter atomically.
+
+        The confirmation names the exact parameter and states that every
+        keyframe of it will be deleted and the default restored, so the user
+        never loses animation without an explicit acknowledgement.
+        """
+
+        if not isinstance(parameter, AnimatableParameter):
+            return None
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        label = self._keyframe_parameter_label(parameter)
+        choice = _MessageDialog.choose(
+            self,
+            title=self.tr("Reset animation"),
+            message=self.tr(
+                "Reset {parameter}? Every keyframe of this parameter will be "
+                "deleted and its default value restored."
+            ).format(parameter=label),
+            actions=(
+                _DialogAction("cancel", self.tr("Cancel")),
+                _DialogAction("reset", self.tr("Reset"), primary=True),
+            ),
+            default="cancel",
+        )
+        if choice != "reset":
+            return None
+        return self._dispatch_keyframe_command(
+            runtime,
+            CommandId.EDIT_RESET_CLIP_COMPOSITING,
+            ResetClipCompositingCommandPayload(
+                str(clip_id), (parameter,)
+            ),
+        )
+
+    def _keyframe_parameter_label(
+        self, parameter: AnimatableParameter
+    ) -> str:
+        return self.tr(
+            {
+                AnimatableParameter.POSITION: "Position",
+                AnimatableParameter.SCALE: "Scale",
+                AnimatableParameter.ROTATION: "Rotation",
+                AnimatableParameter.OPACITY: "Clip opacity",
+            }[parameter]
         )
 
     def _dispatch_effect_add(
@@ -7022,6 +7577,11 @@ class WorkspaceWindow(QMainWindow):
         applied = runtime.timeline._set_render_envelope(envelope)
         if applied and runtime.timeline_resource_runtime is not None:
             runtime.timeline_resource_runtime.on_viewport_changed_coalesced()
+        if applied:
+            self._refresh_timeline_keyframe_lane(
+                runtime,
+                runtime.preview_panel.clip_keyframe_projection(),
+            )
         return applied
 
     def _execute_timeline_viewport_effect(

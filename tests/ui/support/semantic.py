@@ -4522,6 +4522,259 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(spin, Qt.Key.Key_Return)
         self.process_events()
 
+    # ---- keyframe Inspector ------------------------------------------------
+
+    def set_program_playhead(self, at: Any) -> None:
+        """Move the exact Program position through the real Router path.
+
+        The keyframe editor is bound to the tab's accepted Program position, so
+        a seek must go through the same interaction update the transport uses,
+        then republish the selected Clip's projection.
+        """
+
+        window = self.root.window()
+        state = window.workspace.observe()
+        tab = next(item for item in state.tabs if item.is_current)
+        runtime = window._tabs_by_id[tab.tab_id]
+        target = window._target_for_tab(tab)
+        window._command_router.update_interaction(target=target, playhead=at)
+        refreshed = next(
+            item for item in window.workspace.observe().tabs
+            if item.tab_id == tab.tab_id
+        )
+        window._refresh_clip_compositing_editor(runtime, refreshed)
+        self.process_events()
+
+    def program_playhead(self) -> Any:
+        """Return the tab's accepted Program position from the Router."""
+
+        window = self.root.window()
+        state = window.workspace.observe()
+        tab = next(item for item in state.tabs if item.is_current)
+        target = window._target_for_tab(tab)
+        projection = window._command_router._projection.tab_projection(target)
+        return None if projection is None else projection.playhead
+
+    def keyframe_projection(self) -> Any | None:
+        return self.root.clip_keyframe_projection()
+
+    def keyframe_panel(self) -> Any:
+        return self.root.keyframe_panel()
+
+    def select_keyframe_parameter(self, parameter: Any) -> None:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.root.findChild(QComboBox, "movix-keyframe-parameter")
+        if combo is None:
+            raise AssertionError("keyframe panel has no parameter selector")
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if combo.itemData(position) == parameter
+            ),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError("keyframe parameter is not offered")
+        combo.setCurrentIndex(index)
+        if combo.currentIndex() != index:  # pragma: no cover - defensive
+            raise AssertionError("keyframe parameter selector did not apply")
+        self.process_events()
+
+    def keyframe_parameter_label(self) -> str:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.root.findChild(QComboBox, "movix-keyframe-parameter")
+        if combo is None:
+            raise AssertionError("keyframe panel has no parameter selector")
+        return combo.currentText()
+
+    def keyframe_state_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.root.findChild(QLabel, "movix-keyframe-state")
+        if label is None:
+            raise AssertionError("keyframe panel has no state label")
+        return label.text()
+
+    def keyframe_value_text(self) -> str:
+        from PySide6.QtWidgets import QLineEdit
+
+        field = self.root.findChild(QLineEdit, "movix-keyframe-value")
+        if field is None:
+            raise AssertionError("keyframe panel has no value field")
+        return field.text()
+
+    def set_keyframe_value(self, text: str, *, commit: bool = True) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QLineEdit
+
+        field = self.root.findChild(QLineEdit, "movix-keyframe-value")
+        if field is None:
+            raise AssertionError("keyframe panel has no value field")
+        field.setFocus()
+        QTest.keyClick(field, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(field, text)
+        if commit:
+            QTest.keyClick(field, Qt.Key.Key_Return)
+        self.process_events()
+
+    def click_keyframe_control(self, object_name: str) -> None:
+        from PySide6.QtWidgets import QWidget
+
+        widget = self.root.findChild(QWidget, object_name)
+        if widget is None:
+            raise AssertionError(f"keyframe panel has no control {object_name!r}")
+        self._click_widget(widget, description=f"keyframe control {object_name}")
+
+    def keyframe_control_enabled(self, object_name: str) -> bool:
+        from PySide6.QtWidgets import QWidget
+
+        widget = self.root.findChild(QWidget, object_name)
+        if widget is None:
+            raise AssertionError(f"keyframe panel has no control {object_name!r}")
+        return widget.isEnabled()
+
+    def set_keyframe_interpolation(self, interpolation: Any) -> None:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.root.findChild(QComboBox, "movix-keyframe-interpolation")
+        if combo is None:
+            raise AssertionError("keyframe panel has no interpolation selector")
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if combo.itemData(position) == interpolation
+            ),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError("interpolation is not offered")
+        combo.setCurrentIndex(index)
+        self.process_events()
+
+    def keyframe_interpolation(self) -> Any:
+        from PySide6.QtWidgets import QComboBox
+
+        from movix.core import KeyframeInterpolation
+
+        combo = self.root.findChild(QComboBox, "movix-keyframe-interpolation")
+        if combo is None:
+            raise AssertionError("keyframe panel has no interpolation selector")
+        value = combo.currentData()
+        if isinstance(value, KeyframeInterpolation):
+            return value
+        if isinstance(value, str):
+            return KeyframeInterpolation(value)
+        return None
+
+    def keyframe_feedback_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.root.findChild(QLabel, "movix-keyframe-feedback")
+        if label is None:
+            raise AssertionError("keyframe panel has no feedback label")
+        return label.text()
+
+    def lane_points(self) -> tuple[Any, ...]:
+        lane = self._lane_widget()
+        projection = lane.projection()
+        if projection is None or projection.lane is None:
+            return ()
+        return projection.lane.points
+
+    def lane_selected_id(self) -> str | None:
+        return self._lane_widget().selected_keyframe_id()
+
+    def lane_positions(self) -> tuple[tuple[str, float], ...]:
+        return self._lane_widget().point_positions()
+
+    def click_lane_x(self, x: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        lane = self._lane_widget()
+        lane.setFocus()
+        QTest.mouseClick(
+            lane,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(int(round(x)), lane.height() // 2),
+        )
+        self.process_events()
+
+    def drag_lane_point(self, from_x: float, to_x: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        lane = self._lane_widget()
+        lane.setFocus()
+        start = QPoint(int(round(from_x)), lane.height() // 2)
+        end = QPoint(int(round(to_x)), lane.height() // 2)
+        QTest.mousePress(lane, Qt.MouseButton.LeftButton, pos=start)
+        self.process_events()
+        QTest.mouseMove(lane, end)
+        self.process_events()
+        QTest.mouseRelease(lane, Qt.MouseButton.LeftButton, pos=end)
+        self.process_events()
+
+    def press_lane_point(self, x: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        lane = self._lane_widget()
+        lane.setFocus()
+        QTest.mousePress(
+            lane,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(int(round(x)), lane.height() // 2),
+        )
+        self.process_events()
+
+    def move_lane_pointer(self, x: float) -> None:
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        lane = self._lane_widget()
+        QTest.mouseMove(
+            lane, QPoint(int(round(x)), lane.height() // 2)
+        )
+        self.process_events()
+
+    def release_lane_pointer(self, x: float) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        lane = self._lane_widget()
+        QTest.mouseRelease(
+            lane,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(int(round(x)), lane.height() // 2),
+        )
+        self.process_events()
+
+    def escape_lane_drag(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        lane = self._lane_widget()
+        QTest.keyClick(lane, Qt.Key.Key_Escape)
+        self.process_events()
+
+    def is_lane_visible(self) -> bool:
+        return self._lane_widget().isVisible()
+
+    def _lane_widget(self) -> Any:
+        from PySide6.QtWidgets import QWidget
+
+        window = self.root.window()
+        for candidate in window.findChildren(QWidget):
+            if candidate.objectName() == "movix-timeline-keyframe-lane":
+                return candidate
+        raise AssertionError("Workspace has no Timeline keyframe lane")
+
 
 class MediaPanelDriver(QtSemanticDriver):
     """Drive Media Panel card intents and inspect its frozen projections."""
