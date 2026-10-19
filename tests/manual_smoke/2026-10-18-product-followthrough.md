@@ -317,6 +317,46 @@ pytest 输入/输出、隔离渲染截图与 bytecode cache。它不是正式 fi
 后续由操作者确认无进程使用、核实该精确路径仍位于本仓库 `tests/.tmp/` 下后，仅删除
 此任务目录。本轮 Git 保持未暂存、未提交，未修改用户工程或其他既有验收目录。
 
+## 2026-10-19 非 Normal Blend Mode（Normal / Multiply / Screen / Overlay）
+
+用户授权以可自动断言的自动测试替代真实窗口观察。本批只覆盖 Clip-owned 四种
+blend mode 与既有 Transform/Opacity/Effects/Mask/Keyframe/Transition 的组合；
+自定义 blend、颜色管理、HDR、Titles、节点合成、Mask 动画与性能承诺不在范围。
+
+- **Core / codec**：`ClipBlendMode` 四个 closed token；未知、缺失、错误类型与
+  未来 token 结构化拒绝，不 fallback Normal。`compositing.blend_mode` 仍在 v0.9
+  唯一 reader/writer 内，不新增第二份 blend 参数或 effect entry。证据：
+  `tests/core/test_clip_blend_mode.py`、`tests/core/test_composite_clip_compositing*.py`。
+- **Editing / history**：`SetClipBlendModeEdit` 与 `EDIT_SET_CLIP_BLEND_MODE` 走
+  同一 `ProjectEditRequest`/transaction/history；单 entry、no-op、locked、stale、
+  audio-only 零副作用；`SetClipOpacityEdit` 不再隐式重置 blend；split 两侧、
+  move/trim/slip/ripple/roll/slide 与 Save/Reopen 保留同一值。证据：
+  `tests/editing/test_clip_blend_mode_edit.py`、`tests/app/test_clip_blend_mode_commands.py`、
+  `tests/app/test_workspace_commands.py`。
+- **Program**：每层携带自己的 token；segment 边界随层窗口断开；单层非 Normal 也
+  触发 `VIDEO_LAYER_COMPOSITE`。证据：`tests/program/test_program_blend_modes.py`。
+- **共享 compositor**：Rust `compositor.rs` 以预乘 RGB + 背景 alpha 累积实现
+  W3C separable 公式；Normal 路径保持既有逐字节行为，转场加权组先对下层混合成员
+  再按权重预乘求和；透明背景、边缘 alpha、Opacity、旋转与 effect/mask 共存。
+  `cargo test`（136 passed）覆盖 Normal/Multiply/Screen/Overlay、Opacity、透明背景与
+  边缘 alpha；`tests/media/test_program_canvas_compositor.py` 覆盖共享入口四模式。
+- **Preview native**：真实 `preview` 媒体、两层真实解码、四模式中间帧 QImage 与
+  同一共享 compositor 的 PyAV 输入结果有界一致，且非 Normal 不等于 Normal。证据：
+  `tests/ui/test_preview_blend_pixels.py`。
+- **Export backend**：真实 PyAV 导出重叠两层中间帧，输出中心像素与共享 compositor
+  的有界容差一致，四模式互不相同。证据：`tests/export/test_blend_export_backend.py`；
+  冻结测试同时验证 Export 启动后改回 Normal 不影响进行中的冻结输入
+  （`tests/export/test_shared_compositor_consumption.py`）。
+- **真实 Workspace**：Inspector Blend mode 下拉只对单个 Video Clip 显示；Normal 默认；
+  Multiply/Screen/Overlay 与 Reset 走真实 Router；相同值无 history；locked Track 禁用
+  控件并显示锁因；多选隐藏而不批量写入；Save/Reopen/Save As 保留；stale 丢弃草稿并
+  显示静态原因。证据：`tests/ui/test_clip_blend_mode_semantic.py`；中文 TS/QM 与
+  回归见 `tests/ui/test_qt_translation.py`。
+- **边界**：未新增 copy/duplicate 产品入口；该能力仍属 `OPEN-055` P1，不由本批
+  伪造。`test/测试用/test02.movix` 未读取、覆盖、迁移或格式化。
+- **DEFERRED**：正式物理 Windows GUI、DPI、物理声音、native dialog、严格 present、
+  性能与跨端颜色归一化统一；不以 offscreen/自动像素结果冒充这些证据。
+
 ## 视频转场前置：声明余量检查（2026-10-18）
 
 已接入正式 Workspace 左侧“转场余量”入口，可直接展开节目设置中的检查面板，

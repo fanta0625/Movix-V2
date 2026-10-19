@@ -95,8 +95,6 @@ class CanvasCompositorLayer:
             raise ValueError("CanvasCompositorLayer opacity must be a Fraction in [0, 1]")
         if not isinstance(self.blend_mode, ClipBlendMode):
             raise TypeError("CanvasCompositorLayer blend_mode must be a ClipBlendMode")
-        if self.blend_mode is not ClipBlendMode.NORMAL:
-            raise ValueError("CanvasCompositorLayer blend_mode must be normal")
         if self.transition_group is not None and (
             isinstance(self.transition_group, bool)
             or not isinstance(self.transition_group, int)
@@ -206,6 +204,7 @@ def _to_native_layer(module: object, layer: CanvasCompositorLayer) -> object:
         None if layer.fade_color is None else layer.fade_color[0],
         None if layer.fade_color is None else layer.fade_color[1],
         None if layer.fade_color is None else layer.fade_color[2],
+        blend_mode=layer.blend_mode.value,
         effects=[_to_native_effect(module, effect) for effect in layer.effects],
     )
 

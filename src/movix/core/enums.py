@@ -50,13 +50,16 @@ class ConformPolicy(str, Enum):
 class ClipBlendMode(str, Enum):
     """Closed blend-mode token of a Clip-owned ``ClipCompositing``.
 
-    The first release has exactly one legal value, ``normal`` (source-over).
-    It is a closed token rather than a free string so an unknown or future
-    blend mode is a typed construction/codec rejection, never a silent
-    fallback to ``normal``.
+    The first release has exactly four legal values: ``normal`` (source-over),
+    ``multiply``, ``screen`` and ``overlay``. It is a closed token
+    rather than a free string so an unknown, future or omitted blend mode is a
+    typed construction/codec rejection, never a silent fallback to ``normal``.
     """
 
     NORMAL = "normal"
+    MULTIPLY = "multiply"
+    SCREEN = "screen"
+    OVERLAY = "overlay"
 
 
 class ClipEffectKind(str, Enum):

@@ -128,7 +128,7 @@ def test_v06_reader_rejects_compositing_without_a_video_element() -> None:
 
 def test_v06_reader_rejects_unknown_blend_mode() -> None:
     document = clip_document(_video_clip())
-    document["compositing"]["blend_mode"] = "multiply"  # type: ignore[index]
+    document["compositing"]["blend_mode"] = "color_dodge"  # type: ignore[index]
 
     _expect_invalid(
         document, "clip.compositing.blend_mode", ProjectFormatErrorCode.INVALID_FIELD

@@ -39,6 +39,7 @@ from movix.editing import (
     ProjectEditRequest,
     ProjectEditStatus,
     ProjectEditingErrorCode,
+    SetClipBlendModeEdit,
     SetClipOpacityEdit,
     SetClipTransformEdit,
     SetTrackLockEdit,
@@ -198,22 +199,29 @@ def test_set_transform_commits_one_entry_and_one_revision() -> None:
     assert result.entry_id is not None
 
 
-def test_set_opacity_and_blend_commit_and_keep_transform() -> None:
+def test_set_opacity_commits_and_keeps_transform_and_blend() -> None:
     _, session = stage_session(project=_project())
     transform = ClipTransform(position_x=Fraction(7, 2), scale=Fraction(2))
     assert (
         _execute(session, SetClipTransformEdit("clip-v1", transform))
     ).status is ProjectEditStatus.COMMITTED
+    assert (
+        _execute(
+            session,
+            SetClipBlendModeEdit("clip-v1", ClipBlendMode.MULTIPLY),
+        ).status
+        is ProjectEditStatus.COMMITTED
+    )
     result = _execute(
         session,
-        SetClipOpacityEdit("clip-v1", Fraction(1, 3), ClipBlendMode.NORMAL),
+        SetClipOpacityEdit("clip-v1", Fraction(1, 3)),
     )
 
     assert result.status is ProjectEditStatus.COMMITTED
     compositing = _compositing(session)
     assert compositing.transform == transform
     assert compositing.opacity == Fraction(1, 3)
-    assert compositing.blend_mode is ClipBlendMode.NORMAL
+    assert compositing.blend_mode is ClipBlendMode.MULTIPLY
 
 
 @pytest.mark.parametrize(
@@ -251,7 +259,7 @@ def test_invalid_drafts_are_rejected_before_touching_history() -> None:
     with pytest.raises(ValueError):
         SetClipOpacityEdit("clip-v1", Fraction(-1, 2))
     with pytest.raises(TypeError):
-        SetClipOpacityEdit("clip-v1", Fraction(1), "multiply")  # type: ignore[arg-type]
+        SetClipBlendModeEdit("clip-v1", "multiply")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         SetClipTransformEdit("", ClipTransform())
     with pytest.raises(TypeError):

@@ -36,10 +36,10 @@ cooperative cancellation, and RGB24 conversion.  Neither layer reads
 Track/Clip/Transition semantics, chooses contributions or source mapping, owns
 UI demand acceptance, or modifies the Project, history, dirty, revision, or
 selection.  The canonical conform/frame-selection rule stays in `movix.program`;
-Rust only decodes the exact sample time it is given.  Multiple visual
-contributions, transitions/effects and color conversion remain outside this
-boundary, so the RGB24 frame shape is a first-milestone CPU path rather than a
-long-term engine contract.
+Rust only decodes the exact sample time it is given.  Multiple visual contributions, transitions/effects, Clip Transform,
+Opacity and Normal/Multiply/Screen/Overlay blending are executed by the single
+shared `compositor.rs` implementation; decode input color normalization and
+strict physical presentation remain outside this boundary.
 
 The audio executor (`native/movix_native/src/audio_executor.rs`) owns the
 Preview audio work management: the bounded work queue, the latest-wins

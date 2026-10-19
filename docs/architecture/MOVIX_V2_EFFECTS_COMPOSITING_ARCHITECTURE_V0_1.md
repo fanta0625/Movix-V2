@@ -3,11 +3,11 @@
 ## 1. 状态、范围与真实来源
 
 - 架构版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted；静态 Transform / Opacity / Normal 多层合成、Cross Dissolve / Fade 转场、有序 Crop/Blur/Sharpen effect stack 与静态 mask 已接线，按用户授权采用自动化产品验收，证据与边界见 §12**。owner/依赖、首批范围、静态 Transform 表示、转场加权组、effect 执行阶段、共享 compositor 与原子接线边界已收口。首次 compositing 切换引入于 v0.6，当前唯一格式为 v0.9（v0.9 增加 Clip-owned effect stack）；历史切换步骤不重新建立旧 reader。`Accepted` 不表示完整 Effects 产品或发布完成；颜色归一化统一不在本批范围。
+- 状态：**Accepted；静态 Transform / Opacity / Normal/Multiply/Screen/Overlay 多层合成、Cross Dissolve / Fade 转场、有序 Crop/Blur/Sharpen effect stack 与静态 mask 已接线，按用户授权采用自动化产品验收，证据与边界见 §12**。owner/依赖、首批范围、静态 Transform 表示、转场加权组、effect 执行阶段、共享 compositor 与原子接线边界已收口。首次 compositing 切换引入于 v0.6，当前唯一格式为 v0.9（v0.9 增加 Clip-owned effect stack）；历史切换步骤不重新建立旧 reader。`Accepted` 不表示完整 Effects 产品或发布完成；颜色归一化统一不在本批范围。
 - 直接产品来源：[Effects / Compositing / Keyframes R1h](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md)（`FXK-REQ-001`–`FXK-REQ-143`、`FXK-SC-001`–`FXK-SC-041`），尤其 `FXK-REQ-053A`–`FXK-REQ-053D`、`FXK-SC-011A`。
 - 上位长期决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)（Sequence 聚合、统一 Program 语义、graph-owned 节目对象、consumer preflight 与 realtime/offline 执行分离）、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)（Clip 聚合根、每 Clip 至多一个视频 Element、层序 = Track 顺序 + Element 顺序）、[ADR-0009](../adr/0009-local-rust-engine-and-ai-relay-boundary.md)（本地 Rust 共享引擎长期方向）、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)（执行窗口、`movix.program` 唯一语义、compositor 长期归共享本地执行器）、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)（首次发布前破坏性兼容政策）。
 - 相关 Accepted Architecture：[Sequence / Program 长期架构](MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md)。
-- 当前模型、语义与执行来源：[Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Program §8/§11/§26/§27/§28](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Project JSON v0.8](../formats/PROJECT_JSON_V0_8.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan §13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md)。
+- 当前模型、语义与执行来源：[Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Program §8/§11/§26/§27/§28](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[Project JSON v0.9](../formats/PROJECT_JSON_V0_9.md)、[Unified History §18](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)、[AV Preview §27](../app/AV_PREVIEW_COORDINATION_V0_1.md)、[ExportPlan §13](../export/EXPORT_PLAN_V0_1.md)、[Export Backend](../export/EXPORT_BACKEND_V0_1.md)。
 - 配套契约：[Effects / Compositing Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) 拥有首批持久模型、JSON 边界、editing/history、Program/Preview/Export 行为、像素阶段与结果矩阵。两文档共同约束当前实现；验收采用方式与未覆盖项见 §12。
 
 真实来源优先级：
@@ -36,7 +36,7 @@ owner、依赖、compositor 边界 -> 本 Architecture + ADR-0004 / 0008 / 0009 
 - Project JSON 精确编码算法与迁移算法（由 format Contract 拥有）。本架构不提出 v0.6 reader。
 - 渲染库、GPU API、shader、线程、缓存、预渲染、proxy、资源预算或效果引擎选型。
 - Qt Inspector / Timeline lane 的控件布局（由 Desktop UI Foundation 与 Timeline Rendering Architecture 拥有）。
-- 首批之外的 transition 类型、blend mode、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。已交付 Cross Dissolve / Fade From Color / Fade To Color、Crop/Blur/Sharpen + Rectangle/Ellipse mask 与 Transform/Opacity 的 Clip-local keyframe 模型、Program/Preview/Export 求值与 Inspector/Timeline lane 编辑入口；仍不含非 Normal blend、自由 mask、mask 动画与节点图。
+- 首批之外的 transition 类型、自定义 blend、可动画参数、mask 形状、节点式合成、Track/Sequence master effect 或插件接口。已交付 Cross Dissolve / Fade From Color / Fade To Color、Crop/Blur/Sharpen + Rectangle/Ellipse mask、Transform/Opacity 的 Clip-local keyframe 模型，以及 Normal/Multiply/Screen/Overlay 的 Clip-owned blend mode；Program/Preview/Export 共用同一求值与 Inspector/Timeline lane 编辑入口。仍不含自定义 blend、自由 mask、mask 动画与节点图。
 
 ### 2.3 不得破坏的不变量
 
@@ -55,7 +55,7 @@ owner、依赖、compositor 边界 -> 本 Architecture + ADR-0004 / 0008 / 0009 
 
 | 事实 | 当前状态 | 依据 |
 | --- | --- | --- |
-| Project 真相 | 单 Project、单 Sequence、恰好一个 Timeline graph；`ProgramSettings` 拥有 edit rate 与 Canvas；唯一 `movix.project.v0.8` 生产 reader/writer | [Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.8](../formats/PROJECT_JSON_V0_8.md) |
+| Project 真相 | 单 Project、单 Sequence、恰好一个 Timeline graph；`ProgramSettings` 拥有 edit rate 与 Canvas；唯一 `movix.project.v0.9` 生产 reader/writer | [Core §15](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、[Project JSON v0.9](../formats/PROJECT_JSON_V0_9.md) |
 | Clip/Element | `Clip` 聚合根持有有序 `elements`；每 Clip 至多一个视频 Element；Track 只有 `MEDIA` / `SUBTITLE`；`Clip` 无任何 compositing / transform 字段 | [ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[Core §15.11](../core/SEQUENCE_PROGRAM_MODEL_V0_1.md)、`src/movix/core/_clip.py` |
 | 视频节目语义 | 每个 segment 仍是**单** top-visible `ProgramVideoSpan`；多轨重叠合法但不合成 | [Program §8.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、`src/movix/program/_element_evaluation.py::select_visible_video` |
 | 执行窗口 | `ProgramExecutionWindow.video` 有序、**互不重叠**；不是同刻多层 | [Program §28.3](../program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、`src/movix/program/execution_window.py` |
@@ -153,7 +153,7 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 | 每个 unique exact Video source 的 sample conform | `VIDEO_SAMPLE_CONFORM`（既有） |
 | 每个 unique exact Video source 的 Core display transform | `VIDEO_DISPLAY_TRANSFORM`（既有） |
 | 每个 unique exact Video source 的静态 Clip Transform（含默认 identity） | **`VIDEO_CLIP_TRANSFORM`**，逐值携带该层的 `ClipTransform`；替换旧 `VIDEO_CANVAS_FIT` |
-| 任一求值 instant 存在 ≥2 个重叠视频层，或任一视频层 `opacity < 1` | **`VIDEO_LAYER_COMPOSITE`**（无参数；首批 blend 仅 `normal`，未来非 Normal 也由本 requirement 覆盖） |
+| 任一求值 instant 存在 ≥2 个重叠视频层，或任一视频层 `opacity < 1`，或任一视频层 `blend_mode != normal` | **`VIDEO_LAYER_COMPOSITE`**（无参数；覆盖 Normal/Multiply/Screen/Overlay 的共享合成路径） |
 | 任一 success | `BLACK_CANVAS_BACKGROUND`（既有） |
 | full/range 相邻 segment 的层 identity/source 改变 | `VIDEO_HARD_CUT`（既有） |
 
@@ -233,7 +233,7 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 
 ## 10. 首批交付范围、真实 consumer、原子切换与删除条件
 
-本节 v0.6/schema 重建步骤记录首次 compositing cutover；该切换已完成，当前唯一格式由 v0.8 Contract 拥有。后续静态控件与 bugfix 不重复该历史切换或迁移用户工程。
+本节 v0.6/schema 重建步骤记录首次 compositing cutover；该切换已完成，当前唯一格式由 v0.9 Contract 拥有。后续静态控件与 bugfix 不重复该历史切换或迁移用户工程。
 
 ### 10.1 首批范围（B：完整用户闭环）
 
@@ -249,7 +249,7 @@ Program 声明平台无关能力需求，consumer 各自提供 evidence：
 
 ### 10.2 首批非目标
 
-effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transition（Cross Dissolve 与单侧 Fade）、keyframe / animation、Color 校色、Titles/Graphics/Captions、音频效果或 crossfade、节点式合成、Track/Sequence master effect、插件/SDK、单 Clip 多视频 Element。
+自定义 blend、自由形状 / 多 mask / 跟踪 / mask 动画、Color 校色、Titles/Graphics/Captions、音频效果或 crossfade、节点式合成、Track/Sequence master effect、插件/SDK、单 Clip 多视频 Element。
 
 ### 10.3 全部真实 consumer（同批原子接线，缺一不算完成）
 
@@ -288,7 +288,7 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 
 按当前仓库核实，v0.6 切换同批重建、**不得覆盖用户工程**：
 
-- 正式 fixture：`tests/fixtures/media/*.movix.json`（10 份，含 `preview_project`、`preview_hard_cut_project`、`preview_anamorphic_project`、`audio_only_project`、`independent_audio_project`、`multi_audio_project`、linked/unlinked 等）、`tests/manual_smoke/2026-09-07/evidence/linked-track*.movix`，以及其生成脚本 `tests/fixtures/media/generate_project_fixtures.py`。
+- 正式 fixture：`tests/fixtures/media/*.movix.json` 中 9 份由 `tests/fixtures/media/generate_project_fixtures.py` 生成（含 `preview_project`、`audio_only_project`、`independent_audio_project`、`multi_audio_project`、linked/unlinked 等）；`preview_hard_cut_project`/`preview_anamorphic_project` 由 `tools/perf/preview_workspace_baseline/fixtures.py` 与对应 preview 构造器拥有，不由该 generator 生成。`linked_av_project.movix.json` 保留 additive 用户 Asset 内容。另有 `tests/manual_smoke/2026-09-07/evidence/linked-track*.movix`。
 - language vectors：`tests/vectors/program_semantics/v0_1/pse_*.json`、`tests/vectors/export_plan/v0_1/basic_program.json`、`tests/vectors/preview_video/v0_1/frame_selection.json` 及其 generator。
 - example：`examples/simple_plan_to_project.py`。
 - smoke 文档中登记的本地工程输入（`tests/fixtures/media/*.movix.json` 派生项）。
@@ -302,12 +302,12 @@ effect stack（crop/blur/sharpen）、mask、Multiply/Screen/Overlay、transitio
 2. transition 家族：Timeline-owned Cross Dissolve / Fade、handles/进度、编辑保护与共享 compositor 加权组（已完成）
 3. effect stack + mask：Clip-owned entry 与关联 mask，按固定顺序执行（已完成）
 4. keyframe：Transform / Opacity 的 Clip-local 动画与插值（Core 模型 + v0.9 codec + editing 事务 + app command/Router + Program 逐帧求值 + Preview/Export 逐帧像素 + Inspector/Timeline lane 与 i18n 已完成）
-5. 其余 blend mode 与更复杂编辑入口：逐项受控扩展
+5. 其余 blend mode（已完成）：Clip-owned `normal`/`multiply`/`screen`/`overlay`、Program 逐层 token、共享 compositor 公式、真实 Inspector 控件、history/Save/Reopen 与 Preview/Export 中间帧像素；更复杂编辑入口仍逐项受控扩展
 ```
 
 ### 10.8 验证范围
 
-转场家族已接线：v0.8 Timeline-owned Cross Dissolve / Fade、三种对齐与精确帧时长、
+转场家族已接线：v0.9 Timeline-owned Cross Dissolve / Fade、三种对齐与精确帧时长、
 唯一 MediaObservationOwner fresh 媒体事实 + 精确 handle 极值帧 decode admission、
 editing 破坏保护 / “删除转场后继续”同事务、Program 逐帧精确权重/source mapping、
 Preview/Export 共享 compositor 加权组与纯色 Fade。旧只读声明余量检查保留为诊断入口，
@@ -329,11 +329,12 @@ Preview/Export 共享 compositor 加权组与纯色 Fade。旧只读声明余量
 
 ## 12. 复审结论
 
-- Core `ClipCompositing` 与 Timeline transition、当前 v0.8 closed codec、统一 editing/history、Program 有序层/逐帧转场权重、Preview/native 与 Export 共享 compositor 以及正式 UI 编辑入口已接线；旧自动 fit、top-visible-only 与 per-backend compositor 不再是当前节目路线。
+- Core `ClipCompositing` 与 Timeline transition、当前 v0.9 closed codec、统一 editing/history、Program 有序层/逐帧转场权重、Preview/native 与 Export 共享 compositor 以及正式 UI 编辑入口已接线；旧自动 fit、top-visible-only 与 per-backend compositor 不再是当前节目路线。
 - 自动证据入口：Core 的 `test_composite_clip_compositing*`、`test_timeline_transitions.py`、editing 的 `test_clip_compositing_edit.py`、`test_timeline_transition_edit.py`、Program 的 `test_composite_program_evaluation.py`、`test_program_transitions.py`、media 的 `test_program_canvas_compositor.py`、`test_transition_compositor_semantics.py`、app 的 `test_transition_admission.py`、Export 的 `test_shared_compositor_consumption.py`、`test_transition_export_backend.py` 与 Qt 的 `test_clip_compositing_editor_semantic.py`、`test_transition_edit_semantic.py`、`test_transition_conflict_semantic.py`、`test_transition_stale_semantic.py`、`test_qt_translation.py`。覆盖精确值/codec、原子拒绝、可取消后台 fresh admission/媒体 revision 身份、Undo/Redo/Save-Reopen、原尺寸裁切/透明/层序、逐帧加权转场、真实 Export backend 像素、确认摘要及真实入口接线。
 - effect stack + static mask 批次：Core 新增 `ClipEffect`/`CropEffectParams`/`BlurEffectParams`/`SharpenEffectParams`/`EffectMask` 与 Clip-owned 有序 `effects`；v0.9 codec 唯一读写并在 split/detach/placement/trim/move 传播；统一 editing 新增七类 effect/mask operation；Program 层携带 enabled stack 并产生 `VIDEO_EFFECT_STACK` capability；唯一共享 compositor 在 display transform 之后、Clip Transform 之前执行 crop/blur/sharpen/mask，Preview native 与 Export PyAV 同批消费；正式 Workspace 提供真实 effect/mask 控件与 monitor-only bypass。
   自动证据：`tests/core/test_clip_effects.py`、`tests/editing/test_clip_effect_edit.py`、`tests/program/test_program_effects.py`、`tests/media/test_effect_compositor.py`、`tests/export/test_effect_export_backend.py`、`tests/ui/test_clip_effect_stack_semantic.py`（真实控件 + Save/Reopen）。
 - 本轮还修复 scrub 回归测试的 decoder port 接线：`seek(..., scrub=...)` 及 `request_prepared` 是当前生产路径，迟到/失败/关闭回归必须驱动该路径。
+- 非 Normal blend 批次：Core 四 token 与 codec、`SetClipBlendModeEdit`/`EDIT_SET_CLIP_BLEND_MODE` 统一 history、Program 有序层与 `VIDEO_LAYER_COMPOSITE`、共享 compositor 的 W3C 公式/背景 alpha/转场组、Preview native 与 Export PyAV 中间帧像素、真实 Workspace Blend mode 控件与锁定/多选/保存重开、中文 TS/QM。自动证据：`tests/core/test_clip_blend_mode.py`、`tests/editing/test_clip_blend_mode_edit.py`、`tests/app/test_clip_blend_mode_commands.py`、`tests/program/test_program_blend_modes.py`、`tests/media/test_program_canvas_compositor.py`、`tests/export/test_blend_export_backend.py`、`tests/ui/test_clip_blend_mode_semantic.py`、`tests/ui/test_preview_blend_pixels.py`、`tests/ui/test_qt_translation.py`；Rust `compositor::tests` 覆盖四模式、透明度、透明背景与边缘 alpha。
 - 用户已授权以自动测试替代其窗口观察；首批静态范围以真实 Workspace 语义控件、Qt 组件/渲染与共享 compositor/实际 Export backend 的自动结果验收，详见[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。未执行的物理设备/DPI、跨端颜色、严格 present 与性能仍 **DEFERRED**；不关闭完整 Effects 产品或发布门。
 
 ## 13. 已核实的替代边界

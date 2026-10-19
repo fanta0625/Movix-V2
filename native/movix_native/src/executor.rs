@@ -95,8 +95,10 @@ pub struct WindowVideoContribution {
     pub scale: Rational,
     /// Clip-owned static rotation about the display rectangle centre.
     pub clip_rotation_degrees_cw: Rational,
-    /// Clip-owned Normal source-over opacity within `[0, 1]`.
+    /// Clip-owned opacity within `[0, 1]`.
     pub opacity: Rational,
+    /// Closed Clip blend-mode token (0 normal, 1 multiply, 2 screen, 3 overlay).
+    pub blend_mode: u8,
     /// Core Program canvas raster width in pixels (`ProgramCanvas.width_pixels`).
     pub canvas_width_pixels: i64,
     /// Core Program canvas raster height in pixels (`ProgramCanvas.height_pixels`).
@@ -1935,6 +1937,7 @@ fn decode_task(
             scale: contribution.scale,
             rotation_degrees_cw: contribution.clip_rotation_degrees_cw,
             opacity: contribution.opacity,
+            blend_mode: contribution.blend_mode,
             group,
             mix_weight: contribution.mix_weight,
             fade_color: contribution.fade_color,
@@ -1986,6 +1989,7 @@ mod tests {
             scale: Rational::new(1, 1),
             clip_rotation_degrees_cw: Rational::new(0, 1),
             opacity: Rational::new(1, 1),
+            blend_mode: 0,
             canvas_width_pixels: 100,
             canvas_height_pixels: 40,
             canvas_pixel_aspect: Rational::new(1, 1),

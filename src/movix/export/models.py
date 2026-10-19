@@ -196,8 +196,6 @@ class VideoRenderSource:
             raise ValueError("VideoRenderSource opacity must be a Fraction in [0, 1]")
         if not isinstance(self.blend_mode, ClipBlendMode):
             raise TypeError("VideoRenderSource blend_mode must be a ClipBlendMode")
-        if self.blend_mode is not ClipBlendMode.NORMAL:
-            raise ValueError("VideoRenderSource blend_mode must be normal")
         if self.transition_group is not None and (
             isinstance(self.transition_group, bool)
             or not isinstance(self.transition_group, int)

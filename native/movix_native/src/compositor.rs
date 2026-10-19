@@ -27,6 +27,12 @@ const CANVAS_CANCEL_CHECK_ROWS: u64 = 16;
 /// Sentinel group for a plain layer: each such layer is its own group.
 pub const NO_GROUP: u32 = u32::MAX;
 
+/// Closed Clip blend-mode tokens shared with Core ``ClipBlendMode``.
+pub const BLEND_NORMAL: u8 = 0;
+pub const BLEND_MULTIPLY: u8 = 1;
+pub const BLEND_SCREEN: u8 = 2;
+pub const BLEND_OVERLAY: u8 = 3;
+
 /// One normalized RGB24 source layer with its exact compositing parameters.
 ///
 /// `raster` is tightly packed RGB24 (`width * height * 3` bytes).
@@ -48,6 +54,10 @@ pub struct CompositorLayer {
     pub scale: Rational,
     pub rotation_degrees_cw: Rational,
     pub opacity: Rational,
+    /// Closed blend mode token (0 normal, 1 multiply, 2 screen, 3 overlay).
+    /// It is applied when the layer is composited over the accumulated lower
+    /// layers; a non-Normal mode uses the exact same coverage/alpha rules.
+    pub blend_mode: u8,
     /// Contiguous transition group identity. Every layer with the same group
     /// is first resolved into one premultiplied group contribution and only
     /// then composited over the accumulated lower layers. Normal layers use a
@@ -122,6 +132,7 @@ struct PreparedLayer {
     cos: f64,
     sin: f64,
     opacity: f64,
+    blend_mode: u8,
     display_extent_w: f64,
     display_extent_h: f64,
 }
@@ -147,6 +158,14 @@ fn prepare_layer(
     }
     if layer.opacity.num < 0 || layer.opacity.num > layer.opacity.den || layer.opacity.den <= 0 {
         return Err(compositor_error("Clip opacity must be in [0, 1]"));
+    }
+    if !matches!(
+        layer.blend_mode,
+        BLEND_NORMAL | BLEND_MULTIPLY | BLEND_SCREEN | BLEND_OVERLAY
+    ) {
+        return Err(compositor_error(
+            "Blend mode must be normal, multiply, screen or overlay",
+        ));
     }
     if layer.effects.len() > 0 && !layer.effects.iter().all(EffectSpec::kind_is_valid) {
         return Err(compositor_error("Effect kind must be crop, blur or sharpen"));
@@ -237,6 +256,7 @@ fn prepare_layer(
         cos,
         sin,
         opacity,
+        blend_mode: layer.blend_mode,
         display_extent_w,
         display_extent_h,
     })
@@ -358,11 +378,18 @@ fn compose_group(
             return Err(DecodeError::Cancelled);
         }
         let pixel_y = row as f64 + 0.5;
-        let row_start = row as usize * output_width as usize * 3;
+        let row_start = row as usize * output_width as usize * 4;
         for column in 0..output_width {
             let pixel_x = column as f64 + 0.5;
             let mut rgb = [0.0f64; 3];
             let mut alpha = 0.0f64;
+            let backdrop_index = row_start + column as usize * 4;
+            let backdrop_alpha = accumulator[backdrop_index + 3];
+            let backdrop = straight_backdrop(
+                accumulator,
+                backdrop_index,
+                backdrop_alpha,
+            );
             for (layer, prepared_layer) in members.iter().zip(prepared.iter()) {
                 let weight = rational_to_f64(layer.mix_weight);
                 if let Some(color) = layer.fade_color {
@@ -385,18 +412,26 @@ fn compose_group(
                     pixel_y,
                 ) {
                     let a = coverage * prepared_layer.opacity;
-                    rgb[0] += color[0] * a * weight;
-                    rgb[1] += color[1] * a * weight;
-                    rgb[2] += color[2] * a * weight;
+                    let contribution = blended_source(
+                        prepared_layer.blend_mode,
+                        backdrop,
+                        backdrop_alpha,
+                        color,
+                    );
+                    rgb[0] += contribution[0] * a * weight;
+                    rgb[1] += contribution[1] * a * weight;
+                    rgb[2] += contribution[2] * a * weight;
                     alpha += a * weight;
                 }
             }
             if alpha > 0.0 {
-                let index = row_start + column as usize * 3;
+                let index = row_start + column as usize * 4;
                 for channel in 0..3 {
                     accumulator[index + channel] =
                         accumulator[index + channel] * (1.0 - alpha) + rgb[channel];
                 }
+                accumulator[index + 3] =
+                    backdrop_alpha + alpha * (1.0 - backdrop_alpha);
             }
         }
     }
@@ -440,6 +475,68 @@ fn clip_rotation(degrees: f64) -> (f64, f64) {
     }
     let radians = normalized.to_radians();
     (radians.cos(), radians.sin())
+}
+
+/// Separable blend function on straight 0..255 channel values.
+///
+/// ``multiply`` multiplies backdrop and source, ``screen`` is its inverted
+/// complement and ``overlay`` picks multiply for a dark backdrop channel and
+/// screen for a bright one (threshold 127.5, where both branches coincide).
+fn blend_channel(mode: u8, backdrop: f64, source: f64) -> f64 {
+    match mode {
+        BLEND_MULTIPLY => backdrop * source / 255.0,
+        BLEND_SCREEN => {
+            255.0 - (255.0 - backdrop) * (255.0 - source) / 255.0
+        }
+        BLEND_OVERLAY => {
+            if backdrop <= 127.5 {
+                2.0 * backdrop * source / 255.0
+            } else {
+                255.0 - 2.0 * (255.0 - backdrop) * (255.0 - source) / 255.0
+            }
+        }
+        _ => source,
+    }
+}
+
+/// Return the straight backdrop color of one accumulated pixel.
+///
+/// The accumulator stores premultiplied RGB plus alpha. A zero-alpha backdrop
+/// (the program black background) has no color; the caller then contributes the
+/// source unchanged, which is exactly the ``alpha_b = 0`` branch of the
+/// W3C blend formula.
+fn straight_backdrop(accumulator: &[f64], index: usize, alpha: f64) -> [f64; 3] {
+    if alpha <= 0.0 {
+        return [0.0; 3];
+    }
+    [
+        accumulator[index] / alpha,
+        accumulator[index + 1] / alpha,
+        accumulator[index + 2] / alpha,
+    ]
+}
+
+/// Blend one straight source color over a straight backdrop.
+///
+/// ``B(cb, cs) = (1 - ab) * cs + ab * blend(cb, cs)`` per Contract §6.5; the
+/// caller multiplies by the source coverage alpha and updates destination alpha
+/// with ``ao = as + ab * (1 - as)``.
+fn blended_source(
+    mode: u8,
+    backdrop: [f64; 3],
+    backdrop_alpha: f64,
+    source: [f64; 3],
+) -> [f64; 3] {
+    if mode == BLEND_NORMAL || backdrop_alpha <= 0.0 {
+        return source;
+    }
+    let mut result = [0.0f64; 3];
+    for channel in 0..3 {
+        result[channel] = (1.0 - backdrop_alpha) * source[channel]
+            + backdrop_alpha
+                * blend_channel(mode, backdrop[channel], source[channel]);
+    }
+    result
 }
 
 /// Resolve the final Canvas RGB24 raster size for one `ProgramCanvas`.
@@ -551,8 +648,10 @@ pub(crate) fn compose_canvas_layers_with_scratch(
             "Canvas pixel aspect ratio must be finite and positive",
         ));
     }
-    // Accumulator channels are `f64` and are rounded only once at the end.
-    accumulator.resize(output_width as usize * output_height as usize * 3, 0.0);
+    // Accumulator stores premultiplied RGB plus alpha per pixel as `f64`; it
+    // is rounded only once at the end. Alpha is required by the non-Normal blend
+    // formulas (a zero-alpha backdrop contributes the source unchanged).
+    accumulator.resize(output_width as usize * output_height as usize * 4, 0.0);
     accumulator.fill(0.0);
     let mut index = 0usize;
     let mut closed_groups: std::collections::HashSet<u32> = std::collections::HashSet::new();
@@ -625,9 +724,14 @@ pub(crate) fn compose_canvas_layers_with_scratch(
         if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
             return Err(DecodeError::Cancelled);
         }
-        let start = row * row_bytes;
-        for index in start..start + row_bytes {
-            output[index] = clamp_round_half_up(accumulator[index]);
+        let row_start = row * row_bytes;
+        for column in 0..output_width as usize {
+            let source = (row * output_width as usize + column) * 4;
+            let target = row_start + column * 3;
+            for channel in 0..3 {
+                output[target + channel] =
+                    clamp_round_half_up(accumulator[source + channel]);
+            }
         }
     }
     Ok(output)
@@ -1041,6 +1145,7 @@ fn compose_layer(
         return Ok(());
     }
     if prepared.rgba.is_none()
+        && prepared.blend_mode == BLEND_NORMAL
         && prepared.width as i64 == output_width
         && prepared.height as i64 == output_height
         && prepared.par_x == 1.0
@@ -1094,11 +1199,21 @@ fn compose_layer(
             if alpha <= 0.0 {
                 continue;
             }
-            let index = (row as usize * output_width as usize + column as usize) * 3;
+            let index = (row as usize * output_width as usize + column as usize) * 4;
+            let backdrop_alpha = accumulator[index + 3];
+            let contribution = blended_source(
+                prepared.blend_mode,
+                straight_backdrop(accumulator, index, backdrop_alpha),
+                backdrop_alpha,
+                color,
+            );
             for channel in 0..3 {
-                accumulator[index + channel] =
-                    accumulator[index + channel] * (1.0 - alpha) + color[channel] * alpha;
+                accumulator[index + channel] = accumulator[index + channel]
+                    * (1.0 - alpha)
+                    + contribution[channel] * alpha;
             }
+            accumulator[index + 3] =
+                backdrop_alpha + alpha * (1.0 - backdrop_alpha);
         }
     }
     Ok(())
@@ -1118,11 +1233,18 @@ fn compose_identity_layer(
         if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
             return Err(DecodeError::Cancelled);
         }
-        let row_start = row * width * 3;
-        for pixel in 0..width * 3 {
-            let index = row_start + pixel;
-            let source = payload[index] as f64;
-            accumulator[index] = accumulator[index] * (1.0 - opacity) + source * opacity;
+        let row_start = row * width;
+        for column in 0..width {
+            let index = (row_start + column) * 4;
+            let source_base = (row_start + column) * 3;
+            for channel in 0..3 {
+                let source = payload[source_base + channel] as f64;
+                accumulator[index + channel] =
+                    accumulator[index + channel] * (1.0 - opacity) + source * opacity;
+            }
+            let backdrop_alpha = accumulator[index + 3];
+            accumulator[index + 3] =
+                backdrop_alpha + opacity * (1.0 - backdrop_alpha);
         }
     }
     Ok(())
@@ -1165,6 +1287,7 @@ mod tests {
             scale: one(),
             rotation_degrees_cw: zero(),
             opacity: one(),
+            blend_mode: BLEND_NORMAL,
             group: NO_GROUP,
             mix_weight: one(),
             fade_color: None,
@@ -1296,7 +1419,9 @@ mod tests {
             2, 2, one(), &[], &never_cancel(), &mut scratch,
         ).unwrap();
         assert_eq!(empty, vec![0; 12]);
-        assert_eq!(scratch.len(), 12);
+        // The reusable accumulator now stores premultiplied RGB plus alpha.
+        assert_eq!(scratch.len(), 16);
+        assert!(scratch.iter().all(|value| *value == 0.0));
     }
 
     #[test]
@@ -1393,6 +1518,7 @@ mod tests {
             scale: one(),
             rotation_degrees_cw: zero(),
             opacity: one(),
+            blend_mode: BLEND_NORMAL,
             group: NO_GROUP,
             mix_weight: one(),
             fade_color: None,
@@ -1403,6 +1529,127 @@ mod tests {
         // Clockwise rotation puts the bottom (white) pixel on the left.
         assert_eq!(&output[0..3], &[255, 255, 255]);
         assert_eq!(&output[3..6], &[0, 0, 0]);
+    }
+
+    fn blend_layer(
+        raster: Vec<u8>,
+        width: u32,
+        height: u32,
+        mode: u8,
+    ) -> CompositorLayer {
+        let mut layer = identity_layer(raster, width, height);
+        layer.blend_mode = mode;
+        layer
+    }
+
+    #[test]
+    fn normal_blend_keeps_source_over() {
+        let lower = identity_layer(solid(1, 1, [200, 100, 50]), 1, 1);
+        let upper = blend_layer(solid(1, 1, [100, 200, 150]), 1, 1, BLEND_NORMAL);
+        let output = compose_canvas_layers(1, 1, one(), &[lower, upper], &never_cancel())
+            .expect("normal compose");
+        assert_eq!(&output[..], &[100, 200, 150]);
+    }
+
+    #[test]
+    fn multiply_multiplies_backdrop_and_source() {
+        let lower = identity_layer(solid(1, 1, [200, 100, 50]), 1, 1);
+        let upper = blend_layer(solid(1, 1, [100, 200, 150]), 1, 1, BLEND_MULTIPLY);
+        let output = compose_canvas_layers(1, 1, one(), &[lower, upper], &never_cancel())
+            .expect("multiply compose");
+        // 200*100/255=78.43, 100*200/255=78.43, 50*150/255=29.41.
+        assert_eq!(&output[..], &[78, 78, 29]);
+    }
+
+    #[test]
+    fn screen_uses_inverted_multiply() {
+        let lower = identity_layer(solid(1, 1, [200, 100, 50]), 1, 1);
+        let upper = blend_layer(solid(1, 1, [100, 200, 150]), 1, 1, BLEND_SCREEN);
+        let output = compose_canvas_layers(1, 1, one(), &[lower, upper], &never_cancel())
+            .expect("screen compose");
+        assert_eq!(&output[..], &[222, 222, 171]);
+    }
+
+    #[test]
+    fn overlay_selects_branch_from_backdrop_channel() {
+        let lower = identity_layer(solid(1, 1, [200, 100, 50]), 1, 1);
+        let upper = blend_layer(solid(1, 1, [100, 200, 150]), 1, 1, BLEND_OVERLAY);
+        let output = compose_canvas_layers(1, 1, one(), &[lower, upper], &never_cancel())
+            .expect("overlay compose");
+        // Bright backdrop -> screen, dark backdrop -> multiply.
+        assert_eq!(&output[..], &[188, 157, 59]);
+    }
+
+    #[test]
+    fn blend_respects_clip_opacity() {
+        let lower = identity_layer(solid(1, 1, [200, 100, 50]), 1, 1);
+        let mut upper = blend_layer(
+            solid(1, 1, [100, 200, 150]),
+            1,
+            1,
+            BLEND_MULTIPLY,
+        );
+        upper.opacity = Rational::new(1, 2);
+        let output = compose_canvas_layers(1, 1, one(), &[lower, upper], &never_cancel())
+            .expect("opacity blend compose");
+        // (lower + multiply) / 2.
+        assert_eq!(&output[..], &[139, 89, 40]);
+    }
+
+    #[test]
+    fn blend_over_transparent_background_is_source() {
+        let layer = blend_layer(vec![10, 20, 30], 1, 1, BLEND_MULTIPLY);
+        let output = compose_canvas_layers(1, 1, one(), &[layer], &never_cancel())
+            .expect("transparent backdrop compose");
+        assert_eq!(&output[..], &[10, 20, 30]);
+    }
+
+    #[test]
+    fn blend_keeps_edge_alpha_over_lower_layer() {
+        let lower = identity_layer(solid(2, 1, [0, 0, 255]), 2, 1);
+        let mut upper = blend_layer(
+            vec![200, 200, 200],
+            1,
+            1,
+            BLEND_MULTIPLY,
+        );
+        upper.position_x = Rational::new(-1, 4);
+        let output = compose_canvas_layers(2, 1, one(), &[lower, upper], &never_cancel())
+            .expect("edge alpha blend compose");
+        // Multiply of (0,0,255) and (200,200,200) is (0,0,200); the edge alpha
+        // then mixes it with the lower blue at 75% / 25%.
+        assert_eq!(&output[0..3], &[0, 0, 214]);
+        assert_eq!(&output[3..6], &[0, 0, 241]);
+    }
+
+    #[test]
+    fn transition_group_blends_each_member_before_weighting() {
+        let bottom = identity_layer(solid(1, 1, [128, 128, 128]), 1, 1);
+        let mut white = blend_layer(
+            solid(1, 1, [255, 255, 255]),
+            1,
+            1,
+            BLEND_MULTIPLY,
+        );
+        white.group = 3;
+        white.mix_weight = Rational::new(1, 2);
+        let mut black = blend_layer(
+            solid(1, 1, [0, 0, 0]),
+            1,
+            1,
+            BLEND_MULTIPLY,
+        );
+        black.group = 3;
+        black.mix_weight = Rational::new(1, 2);
+        let output = compose_canvas_layers(
+            1,
+            1,
+            one(),
+            &[bottom, white, black],
+            &never_cancel(),
+        )
+        .expect("group blend compose");
+        assert_eq!(&output[..], &[64, 64, 64]);
     }
 
     #[test]

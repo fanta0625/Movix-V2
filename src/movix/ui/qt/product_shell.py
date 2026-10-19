@@ -84,6 +84,7 @@ from movix.app import (
     ReorderTrackCommandPayload,
     SelectionSummary,
     SetClipMuteCommandPayload,
+    SetClipBlendModeCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipTransformCommandPayload,
     AddClipKeyframeCommandPayload,
@@ -143,6 +144,7 @@ from movix.app.magnetic import (
 )
 from movix.core import (
     AnimatableParameter,
+    ClipBlendMode,
     ClipEffectKind,
     AudioStream,
     CoreError,
@@ -2571,6 +2573,11 @@ class WorkspaceWindow(QMainWindow):
                 self._dispatch_clip_opacity(owned, clip_id, opacity)
             )
         )
+        preview_panel.clip_blend_mode_committed.connect(
+            lambda clip_id, mode, owned=runtime: (
+                self._dispatch_clip_blend_mode(owned, clip_id, mode)
+            )
+        )
         preview_panel.keyframe_parameter_selected.connect(
             lambda parameter, owned=runtime: (
                 self._on_keyframe_parameter_selected(owned, parameter)
@@ -3344,6 +3351,20 @@ class WorkspaceWindow(QMainWindow):
             SetClipOpacityCommandPayload(str(clip_id), opacity),
         )
 
+    def _dispatch_clip_blend_mode(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        mode: object,
+    ) -> WorkspaceCommandResult | None:
+        if not isinstance(mode, ClipBlendMode):
+            return None
+        return self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIP_BLEND_MODE,
+            SetClipBlendModeCommandPayload(str(clip_id), mode),
+        )
+
     def _keyframe_program_time(self, runtime: _TabRuntime) -> Time:
         """Return the tab's current exact Program position for a keyframe."""
 
@@ -3803,6 +3824,13 @@ class WorkspaceWindow(QMainWindow):
         if tab.project_revision != expected_project_revision:
             # The editor's bound revision is stale; refresh and drop the draft.
             self._refresh_clip_compositing_editor(runtime, tab)
+            if command_id is CommandId.EDIT_SET_CLIP_BLEND_MODE:
+                runtime.preview_panel.show_blend_mode_feedback(
+                    self.tr(
+                        "The Project changed before the blend mode could be "
+                        "applied. Review the current mode."
+                    )
+                )
             return None
         target = self._target_for_tab(tab)
         result = self._command_router.dispatch(
@@ -3818,6 +3846,23 @@ class WorkspaceWindow(QMainWindow):
             self._sync_from_workspace()
         elif result.status is CommandResultStatus.COMMAND_STATE_STALE:
             self._sync_from_workspace()
+        if command_id is CommandId.EDIT_SET_CLIP_BLEND_MODE:
+            if result.status is CommandResultStatus.EXECUTED:
+                runtime.preview_panel.show_blend_mode_feedback("")
+            elif result.status is CommandResultStatus.COMMAND_STATE_STALE:
+                runtime.preview_panel.show_blend_mode_feedback(
+                    self.tr(
+                        "The Project changed before the blend mode could be "
+                        "applied. Review the current mode."
+                    )
+                )
+            else:
+                runtime.preview_panel.show_blend_mode_feedback(
+                    self.tr(
+                        "Blend mode could not be applied. Check the track "
+                        "lock and project revision."
+                    )
+                )
         if (command_id is CommandId.EDIT_SET_AUDIO_MIX
                 and runtime.audio_mix_panel is not None
                 and result.status is not CommandResultStatus.EXECUTED):

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 def composition_label(
     qt_application: Any,
 ) -> Iterator[tuple[Any, Any]]:
-    from movix.core import ClipTransform, ProgramCanvas
+    from movix.core import ClipBlendMode, ClipTransform, ProgramCanvas
     from movix.ui._compositing_editor import ClipCompositingEditorProjection
     from movix.ui.qt.preview_panel import _PreviewCanvasLabel
 
@@ -34,6 +34,7 @@ def composition_label(
         project_revision=1,
         transform=ClipTransform(),
         opacity=Fraction(1),
+        blend_mode=ClipBlendMode.NORMAL,
         source_display_width=Fraction(1920),
         source_display_height=Fraction(1080),
         canvas=ProgramCanvas(1920, 1080, Fraction(1)),

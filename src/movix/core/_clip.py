@@ -215,7 +215,7 @@ class ClipCompositing:
     It is not an effect-stack entry: it exists exactly once on a Clip that has
     at least one video element. ``opacity`` is an exact ``Fraction`` in
     ``[0, 1]`` (default 1) and ``blend_mode`` is the closed
-    :class:`ClipBlendMode` token (first release: only ``normal``).
+    :class:`ClipBlendMode` token (normal, multiply, screen or overlay).
     """
 
     transform: ClipTransform = field(default_factory=ClipTransform)
@@ -243,13 +243,10 @@ class ClipCompositing:
                 "ClipCompositing opacity must be within [0, 1]",
                 self.opacity,
             )
-        if (
-            not isinstance(self.blend_mode, ClipBlendMode)
-            or self.blend_mode is not ClipBlendMode.NORMAL
-        ):
+        if not isinstance(self.blend_mode, ClipBlendMode):
             _clip_compositing_error(
                 "blend_mode",
-                "ClipCompositing blend_mode must be the normal token",
+                "ClipCompositing blend_mode must be a ClipBlendMode token",
                 self.blend_mode,
             )
 

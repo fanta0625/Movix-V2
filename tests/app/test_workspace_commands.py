@@ -46,6 +46,7 @@ from movix.app import (
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
     SetClipMuteCommandPayload,
+    SetClipBlendModeCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipTransformCommandPayload,
     SetTrackLockCommandPayload,
@@ -152,6 +153,7 @@ COMMAND_PUBLIC_API = (
     "ResetClipEffectMaskCommandPayload",
     "ResetClipEffectCommandPayload",
     "RemoveClipEffectCommandPayload",
+    "SetClipBlendModeCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetAudioMixCommandPayload",
     "SetClipTransformCommandPayload",
@@ -1487,7 +1489,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert app.plan_magnetic_insert is magnetic_module.plan_magnetic_insert
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 221
+    assert len(app.__all__) == len(set(app.__all__)) == 222
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1668,13 +1670,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 77
+    assert len(definitions) == len(registry) == len(CommandId) == 78
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 77
+    assert len({item.command_id for item in definitions}) == 78
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 73
+        == 74
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -1957,13 +1959,14 @@ def test_preview_retry_projects_typed_owner_error_without_message_parsing(
 def test_program_settings_command_definition_and_order_are_exact() -> None:
     command_ids = tuple(CommandId)
     index = command_ids.index(CommandId.EDIT_APPLY_PROGRAM_SETTINGS)
-    assert command_ids[index - 31] is CommandId.EDIT_SET_TRACK_SYNC_LOCK
-    assert command_ids[index - 30] is CommandId.EDIT_SET_TRACK_MUTE
-    assert command_ids[index - 29] is CommandId.EDIT_SET_TRACK_SOLO
-    assert command_ids[index - 28] is CommandId.EDIT_SET_CLIP_MUTE
-    assert command_ids[index - 27] is CommandId.EDIT_SET_AUDIO_MIX
-    assert command_ids[index - 26] is CommandId.EDIT_SET_CLIP_TRANSFORM
-    assert command_ids[index - 25] is CommandId.EDIT_SET_CLIP_OPACITY
+    assert command_ids[index - 32] is CommandId.EDIT_SET_TRACK_SYNC_LOCK
+    assert command_ids[index - 31] is CommandId.EDIT_SET_TRACK_MUTE
+    assert command_ids[index - 30] is CommandId.EDIT_SET_TRACK_SOLO
+    assert command_ids[index - 29] is CommandId.EDIT_SET_CLIP_MUTE
+    assert command_ids[index - 28] is CommandId.EDIT_SET_AUDIO_MIX
+    assert command_ids[index - 27] is CommandId.EDIT_SET_CLIP_TRANSFORM
+    assert command_ids[index - 26] is CommandId.EDIT_SET_CLIP_OPACITY
+    assert command_ids[index - 25] is CommandId.EDIT_SET_CLIP_BLEND_MODE
     assert command_ids[index - 24] is CommandId.EDIT_ADD_CLIP_KEYFRAME
     assert command_ids[index - 23] is CommandId.EDIT_UPDATE_CLIP_KEYFRAME
     assert command_ids[index - 22] is CommandId.EDIT_MOVE_CLIP_KEYFRAME
@@ -2201,9 +2204,7 @@ def test_clip_compositing_commands_commit_noop_reject_and_stale(
 
     opacity = dispatch(
         CommandId.EDIT_SET_CLIP_OPACITY,
-        SetClipOpacityCommandPayload(
-            clip_id, Fraction(1, 3), ClipBlendMode.NORMAL
-        ),
+        SetClipOpacityCommandPayload(clip_id, Fraction(1, 3)),
     )
     after_opacity = session.observe()
     assert opacity.status is CommandResultStatus.EXECUTED
@@ -2211,17 +2212,31 @@ def test_clip_compositing_commands_commit_noop_reject_and_stale(
     compositing = after_opacity.project.timeline.get_clip(clip_id).compositing
     assert compositing.opacity == Fraction(1, 3)
     assert compositing.transform == transform
+    assert compositing.blend_mode is ClipBlendMode.NORMAL
     assert after_opacity.editing.history.entry_count == 2
 
+    blend = dispatch(
+        CommandId.EDIT_SET_CLIP_BLEND_MODE,
+        SetClipBlendModeCommandPayload(clip_id, ClipBlendMode.SCREEN),
+    )
+    after_blend = session.observe()
+    assert blend.status is CommandResultStatus.EXECUTED
+    assert blend.project_edit_result.status is ProjectEditStatus.COMMITTED
+    compositing = after_blend.project.timeline.get_clip(clip_id).compositing
+    assert compositing.blend_mode is ClipBlendMode.SCREEN
+    assert compositing.opacity == Fraction(1, 3)
+    assert compositing.transform == transform
+    assert after_blend.editing.history.entry_count == 3
+
     no_op = dispatch(
-        CommandId.EDIT_SET_CLIP_TRANSFORM,
-        SetClipTransformCommandPayload(clip_id, transform),
+        CommandId.EDIT_SET_CLIP_BLEND_MODE,
+        SetClipBlendModeCommandPayload(clip_id, ClipBlendMode.SCREEN),
     )
     after_no_op = session.observe()
     assert no_op.status is CommandResultStatus.EXECUTED
     assert no_op.project_edit_result.status is ProjectEditStatus.NO_OP
-    assert after_no_op.state == after_opacity.state
-    assert after_no_op.editing == after_opacity.editing
+    assert after_no_op.state == after_blend.state
+    assert after_no_op.editing == after_blend.editing
 
     missing = dispatch(
         CommandId.EDIT_SET_CLIP_TRANSFORM,
@@ -2248,6 +2263,8 @@ def test_clip_compositing_commands_commit_noop_reject_and_stale(
         SetClipOpacityCommandPayload(clip_id, 0.5)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         SetClipOpacityCommandPayload(clip_id, Fraction(3, 2))
+    with pytest.raises(TypeError):
+        SetClipBlendModeCommandPayload(clip_id, "screen")  # type: ignore[arg-type]
 
 
 def test_track_router_rename_reorder_noop_rejection_and_stale_are_atomic(
@@ -3324,7 +3341,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 77
+    assert len(empty.states) == 78
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 
@@ -3340,7 +3357,7 @@ def test_workspace_snapshot_has_39_and_per_tab_snapshot_has_31(
         runtime_generation=target.runtime_generation,
     )
     assert tab is not None
-    assert len(tab.states) == 69
+    assert len(tab.states) == 70
     assert current.current_target == _target(tab)
     with pytest.raises(ValueError):
         tab.state_for(CommandId.DOCUMENT_NEW)

@@ -72,6 +72,7 @@ from movix.editing import (
     ReselectMediaStreamsEdit,
     ReplaceProgramSettingsEdit,
     SetAudioElementMixEdit,
+    SetClipBlendModeEdit,
     SetTrackAudioLevelEdit,
     SetClipOpacityEdit,
     SetClipTransformEdit,
@@ -261,6 +262,7 @@ class CommandId(str, Enum):
     EDIT_SET_AUDIO_MIX = "edit.set_audio_mix"
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
+    EDIT_SET_CLIP_BLEND_MODE = "edit.set_clip_blend_mode"
     EDIT_ADD_CLIP_KEYFRAME = "edit.add_clip_keyframe"
     EDIT_UPDATE_CLIP_KEYFRAME = "edit.update_clip_keyframe"
     EDIT_MOVE_CLIP_KEYFRAME = "edit.move_clip_keyframe"
@@ -900,11 +902,15 @@ class SetClipTransformCommandPayload:
 
 @dataclass(frozen=True, slots=True)
 class SetClipOpacityCommandPayload:
-    """Replace one video Clip's opacity and Normal blend mode."""
+    """Replace one video Clip's Clip Opacity.
+
+    Blend mode is submitted through :class:`SetClipBlendModeCommandPayload` so
+    an opacity change can never silently reset a non-Normal mode. The Core value
+    rules reject float, bool or out-of-range opacity before dispatch.
+    """
 
     clip_id: EntityId
     opacity: Fraction
-    blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
 
     def __post_init__(self) -> None:
         _identity(self.clip_id, "clip_id")
@@ -914,10 +920,24 @@ class SetClipOpacityCommandPayload:
             raise TypeError("opacity must be an exact Fraction")
         if self.opacity < 0 or self.opacity > 1:
             raise ValueError("opacity must be within [0, 1]")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipBlendModeCommandPayload:
+    """Replace one video Clip's closed blend-mode token (Contract §5/§9).
+
+    The target Clip is explicit; a UI selection is never used in its place.
+    Only the four Core tokens are accepted, so an unknown or future token is
+    rejected before dispatch instead of being coerced to Normal.
+    """
+
+    clip_id: EntityId
+    blend_mode: ClipBlendMode
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
         if not isinstance(self.blend_mode, ClipBlendMode):
             raise TypeError("blend_mode must be a ClipBlendMode")
-        if self.blend_mode is not ClipBlendMode.NORMAL:
-            raise ValueError("blend_mode must be the normal token")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2273,6 +2293,20 @@ _COMMAND_DEFINITIONS = (
         (SetClipOpacityCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_opacity",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_BLEND_MODE,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipBlendModeCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_blend_mode",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -4626,6 +4660,7 @@ class WorkspaceCommandRouter:
         if invocation.command_id in {
             CommandId.EDIT_SET_CLIP_TRANSFORM,
             CommandId.EDIT_SET_CLIP_OPACITY,
+            CommandId.EDIT_SET_CLIP_BLEND_MODE,
         }:
             if b_projection is None:
                 raise AssertionError(
@@ -7160,7 +7195,11 @@ def _clip_mute_edit_request(
 
 def _clip_compositing_edit_request(
     projection: _TabProjection,
-    payload: SetClipTransformCommandPayload | SetClipOpacityCommandPayload,
+    payload: (
+        SetClipTransformCommandPayload
+        | SetClipOpacityCommandPayload
+        | SetClipBlendModeCommandPayload
+    ),
 ) -> ProjectEditRequest | str:
     """Resolve an explicit Clip Transform/Opacity submission (Contract §5).
 
@@ -7182,18 +7221,23 @@ def _clip_compositing_edit_request(
     if clip.compositing is None:
         return "clip_compositing_target_invalid"
     if isinstance(payload, SetClipTransformCommandPayload):
-        operation: SetClipTransformEdit | SetClipOpacityEdit = (
-            SetClipTransformEdit(
-                clip_id=payload.clip_id,
-                transform=payload.transform,
-            )
+        operation: (
+            SetClipTransformEdit | SetClipOpacityEdit | SetClipBlendModeEdit
+        ) = SetClipTransformEdit(
+            clip_id=payload.clip_id,
+            transform=payload.transform,
         )
         name = "Set clip transform"
+    elif isinstance(payload, SetClipBlendModeCommandPayload):
+        operation = SetClipBlendModeEdit(
+            clip_id=payload.clip_id,
+            blend_mode=payload.blend_mode,
+        )
+        name = "Set clip blend mode"
     else:
         operation = SetClipOpacityEdit(
             clip_id=payload.clip_id,
             opacity=payload.opacity,
-            blend_mode=payload.blend_mode,
         )
         name = "Set clip opacity"
     return ProjectEditRequest(
@@ -7676,6 +7720,7 @@ __all__ = [
     "ResetClipEffectMaskCommandPayload",
     "ResetClipEffectCommandPayload",
     "RemoveClipEffectCommandPayload",
+    "SetClipBlendModeCommandPayload",
     "SetClipOpacityCommandPayload",
     "SetAudioMixCommandPayload",
     "SetClipTransformCommandPayload",

@@ -4406,12 +4406,18 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(label, Qt.Key.Key_Escape)
         self.process_events()
 
-    def reset_compositing(self, *, opacity: bool = False) -> None:
+    def reset_compositing(
+        self, *, opacity: bool = False, blend: bool = False
+    ) -> None:
         """Reset one static compositing family through its visible button."""
         from PySide6.QtWidgets import QPushButton
 
-        name = ("movix-preview-reset-opacity" if opacity
-                else "movix-preview-reset-transform")
+        if blend:
+            name = "movix-preview-reset-blend-mode"
+        elif opacity:
+            name = "movix-preview-reset-opacity"
+        else:
+            name = "movix-preview-reset-transform"
         button = self.root.findChild(QPushButton, name)
         if button is None:
             raise AssertionError(f"missing composition reset button: {name}")
@@ -4498,6 +4504,16 @@ class PreviewDriver(QtSemanticDriver):
     def mask_overlay_points(self) -> tuple[tuple[float, float], ...]:
         return self.root.mask_overlay_points()
 
+    def compositing_field_enabled(self, object_name: str) -> bool:
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = self.root.findChild(QLineEdit, object_name)
+        if editor is None:
+            raise AssertionError(
+                f"composition editor has no field {object_name!r}"
+            )
+        return editor.isEnabled()
+
     def compositing_field_text(self, object_name: str) -> str:
         from PySide6.QtWidgets import QLineEdit
 
@@ -4507,6 +4523,72 @@ class PreviewDriver(QtSemanticDriver):
                 f"composition editor has no field {object_name!r}"
             )
         return editor.text()
+
+    def blend_mode(self) -> Any:
+        """Return the current blend token projected by the real combo box."""
+
+        from PySide6.QtWidgets import QComboBox
+
+        from movix.core import ClipBlendMode
+
+        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        if combo is None:
+            raise AssertionError("composition editor has no blend mode control")
+        value = combo.currentData()
+        return ClipBlendMode(value) if isinstance(value, str) else None
+
+    def blend_mode_enabled(self) -> bool:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        if combo is None:
+            raise AssertionError("composition editor has no blend mode control")
+        return combo.isEnabled()
+
+    def blend_mode_text(self) -> str:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        if combo is None:
+            raise AssertionError("composition editor has no blend mode control")
+        return combo.currentText()
+
+    def blend_feedback_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.root.findChild(QLabel, "movix-preview-blend-feedback")
+        if label is None:
+            raise AssertionError("composition editor has no blend feedback")
+        return label.text()
+
+    def select_blend_mode(self, mode: Any) -> None:
+        """Choose one offered blend mode through the real combo box."""
+
+        from PySide6.QtWidgets import QComboBox
+
+        from movix.core import ClipBlendMode
+
+        expected = mode if isinstance(mode, ClipBlendMode) else ClipBlendMode(mode)
+        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        if combo is None:
+            raise AssertionError("composition editor has no blend mode control")
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if combo.itemData(position) == expected.value
+            ),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError(f"blend mode {expected!r} is not offered")
+        if not combo.isEnabled():
+            raise AssertionError("blend mode control is disabled")
+        if combo.currentIndex() == index:
+            return
+        combo.setFocus()
+        combo.setCurrentIndex(index)
+        self.process_events()
 
     def set_monitor_zoom(self, value: float) -> None:
         from PySide6.QtCore import Qt

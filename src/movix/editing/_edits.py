@@ -168,6 +168,7 @@ __all__ = (
     "RemoveTrackEdit",
     "ReorderTrackEdit",
     "ReplaceProgramSettingsEdit",
+    "SetClipBlendModeEdit",
     "SetClipOpacityEdit",
     "SetAudioElementMixEdit",
     "SetTrackAudioLevelEdit",
@@ -762,17 +763,17 @@ class SetClipTransformEdit:
 
 @dataclass(frozen=True, slots=True)
 class SetClipOpacityEdit:
-    """Replace one video Clip's opacity and Normal blend mode (Contract §5).
+    """Replace one video Clip's Clip Opacity (Contract §5).
 
-    Blend mode is part of the same Clip-compositing family; the first release
-    only has the closed ``normal`` token. The exact opacity must stay in
+    Opacity is the single Clip-owned transparency value; blend mode has its own
+    explicit operation (:class:`SetClipBlendModeEdit`) so changing opacity can
+    never silently reset a non-Normal blend mode. The exact opacity must stay in
     ``[0, 1]``; illegal drafts raise here, so the engine is never handed a
     value it must reject with side effects.
     """
 
     clip_id: EntityId
     opacity: Fraction
-    blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -782,10 +783,27 @@ class SetClipOpacityEdit:
             raise TypeError("opacity must be an exact Fraction")
         if self.opacity < 0 or self.opacity > 1:
             raise ValueError("opacity must be within [0, 1]")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipBlendModeEdit:
+    """Replace one video Clip's closed blend-mode token (Contract §5).
+
+    Blend mode is part of the same Clip-owned compositing value and is written
+    by its own operation so opacity, Transform and animation are preserved
+    exactly. An illegal or unknown token is rejected here; a value equal to the
+    current mode is a no-op in the shared history engine.
+    """
+
+    clip_id: EntityId
+    blend_mode: ClipBlendMode
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
         if not isinstance(self.blend_mode, ClipBlendMode):
             raise TypeError("blend_mode must be a ClipBlendMode")
-        if self.blend_mode is not ClipBlendMode.NORMAL:
-            raise ValueError("blend_mode must be the normal token")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1191,6 +1209,7 @@ GraphEditOperation = (
     | SetElementMuteEdit
     | SetClipTransformEdit
     | SetClipOpacityEdit
+    | SetClipBlendModeEdit
     | AddClipKeyframeEdit
     | UpdateClipKeyframeEdit
     | MoveClipKeyframeEdit
@@ -1246,6 +1265,7 @@ _DEFAULT_NAMES = {
     SetElementMuteEdit: "Set Element Mute",
     SetClipTransformEdit: "Set Clip Transform",
     SetClipOpacityEdit: "Set Clip Opacity",
+    SetClipBlendModeEdit: "Set Clip Blend Mode",
     AddClipKeyframeEdit: "Add Keyframe",
     UpdateClipKeyframeEdit: "Update Keyframe",
     MoveClipKeyframeEdit: "Move Keyframe",
@@ -1364,7 +1384,7 @@ def _remove_emptied_move_sources(
 
 def _apply_clip_compositing(
     editor: object,
-    operation: SetClipTransformEdit | SetClipOpacityEdit,
+    operation: SetClipTransformEdit | SetClipOpacityEdit | SetClipBlendModeEdit,
 ) -> None:
     """Rewrite one video Clip's persistent compositing in place.
 
@@ -1392,11 +1412,18 @@ def _apply_clip_compositing(
             blend_mode=clip.compositing.blend_mode,
             animation=clip.compositing.animation,
         )
+    elif isinstance(operation, SetClipBlendModeEdit):
+        updated_compositing = ClipCompositing(
+            transform=clip.compositing.transform,
+            opacity=clip.compositing.opacity,
+            blend_mode=operation.blend_mode,
+            animation=clip.compositing.animation,
+        )
     else:
         updated_compositing = ClipCompositing(
             transform=clip.compositing.transform,
             opacity=operation.opacity,
-            blend_mode=operation.blend_mode,
+            blend_mode=clip.compositing.blend_mode,
             animation=clip.compositing.animation,
         )
     updated = Clip(
@@ -2017,7 +2044,10 @@ def _apply_operation(
             editor.set_track_audio_level(operation.track_id, operation.level_db)
         candidate.validate()
         return candidate
-    if isinstance(operation, (SetClipTransformEdit, SetClipOpacityEdit)):
+    if isinstance(
+        operation,
+        (SetClipTransformEdit, SetClipOpacityEdit, SetClipBlendModeEdit),
+    ):
         candidate = project._clone_for_edit()
         editor = candidate.edit_timeline(candidate.sequence.timeline_id)
         _apply_clip_compositing(editor, operation)

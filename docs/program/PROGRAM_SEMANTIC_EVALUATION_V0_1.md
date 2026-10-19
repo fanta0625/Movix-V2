@@ -356,9 +356,9 @@ raw_source_time(t) = clip.source_range.start + (t - clip.timeline_range.start)
 
 ### 8.3 多层重叠
 
-多个Video Track（以及同一范围的多层）重叠在首版就是合法成功，且**不再collapsing为单个top-visible**。每个命中video层都进入`ProgramSegment.video_layers` / `ProgramInstantSemantics.video_layers`，自底向上排列；每层携带其Clip的静态`ClipTransform`、`opacity`与`blend_mode`（首批blend只有`normal`）。`ProgramContentKind`的“有视频”判据是层集合非空。
+多个Video Track（以及同一范围的多层）重叠在首版就是合法成功，且**不再collapsing为单个top-visible**。每个命中video层都进入`ProgramSegment.video_layers` / `ProgramInstantSemantics.video_layers`，自底向上排列；每层携带其Clip的静态`ClipTransform`、`opacity`与`blend_mode`（closed token：`normal`/`multiply`/`screen`/`overlay`，不fallback Normal）。`ProgramContentKind`的“有视频”判据是层集合非空。
 
-Program不做像素合成、不决定某层是否覆盖某画布像素：层外透出下层、全部层未覆盖处为节目黑底属于consumer共享compositor的职责（[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)）。Program只声明层集合、层序与逐层参数，并以`VIDEO_LAYER_COMPOSITE` capability要求consumer在任一求值instant存在≥2个重叠层或任一视频层`opacity < 1`时提供合成证据；consumer缺证据时按§15进入`BLOCKED`，不得静默丢层或只显示下层。
+Program不做像素合成、不决定某层是否覆盖某画布像素：层外透出下层、全部层未覆盖处为节目黑底属于consumer共享compositor的职责（[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)）。Program只声明层集合、层序与逐层参数，并以`VIDEO_LAYER_COMPOSITE` capability要求consumer在任一求值instant存在≥2个重叠层、任一视频层`opacity < 1`或任一视频层`blend_mode != normal`时提供合成证据；consumer缺证据时按§15进入`BLOCKED`，不得静默丢层或只显示下层。
 
 ## 9. linked original audio与规范静音
 
@@ -602,7 +602,7 @@ class ProgramCanvasIntent:
 - `VideoDisplayTransform`逐值来自Core `VideoStream`，顺序固定为先horizontal mirror、再clockwise rotation。
 - 当前Core `VideoStream`不持久化coded width/height或source pixel aspect；evaluator不得probe媒体、读文件或从Canvas/preset猜测。
 - 每个被选择video source因此输出`video_coded_raster`和`video_pixel_aspect_ratio`资源事实依赖，并输出`video_clip_transform`能力需求（逐值携带该层的`ClipTransform`，含默认identity）。
-- 静态Transform、PAR几何、画布取样、边缘alpha与Normal合成都由consumer的共享compositor按[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)执行；Program只提供层参数，不成为像素owner。源PAR只作用一次，缺失时按Effects Contract §6.4/§6.6的政策取值。
+- 静态Transform、PAR几何、画布取样、边缘alpha与四种blend模式合成都由consumer的共享compositor按[Effects Contract §6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)执行；Program只提供层参数，不成为像素owner。源PAR只作用一次，缺失时按Effects Contract §6.4/§6.6的政策取值。
 
 ### 11.3 black语义不得混淆
 

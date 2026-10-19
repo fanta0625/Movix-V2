@@ -761,6 +761,15 @@ def _check_layer_sample_consistency(
         return f"source_frame mismatch: layer={layer.source_frame!r}, sample={sample.source_frame!r}"
     if layer.display_transform != video.display_transform:
         return f"display_transform mismatch: layer={layer.display_transform!r}, sample={video.display_transform!r}"
+    if layer.transform != video.transform:
+        return f"transform mismatch: layer={layer.transform!r}, sample={video.transform!r}"
+    if layer.opacity != video.opacity:
+        return f"opacity mismatch: layer={layer.opacity!r}, sample={video.opacity!r}"
+    if layer.blend_mode != video.blend_mode:
+        return (
+            "blend_mode mismatch: "
+            f"layer={layer.blend_mode!r}, sample={video.blend_mode!r}"
+        )
     if layer.transition_group != video.transition_group:
         return (
             "transition_group mismatch: "
@@ -858,6 +867,7 @@ def encode_native_video_layer(
         fade_red=None if layer.fade_color is None else layer.fade_color.red,
         fade_green=None if layer.fade_color is None else layer.fade_color.green,
         fade_blue=None if layer.fade_color is None else layer.fade_color.blue,
+        blend_mode=layer.blend_mode.value,
         effects=[
             encode_native_effect(module, effect) for effect in layer.effects
         ],

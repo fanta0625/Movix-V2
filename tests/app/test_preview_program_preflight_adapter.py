@@ -10,7 +10,13 @@ from movix.app import (
     evaluate_preview_program_preflight,
 )
 from movix.app._program_preview import _ProgramPreviewProjection
-from movix.core import CoreError, ErrorCode, Time, TimeRange
+from movix.core import (
+    ClipBlendMode,
+    CoreError,
+    ErrorCode,
+    Time,
+    TimeRange,
+)
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
@@ -88,6 +94,40 @@ def test_complete_observation_is_ready_without_mutating_project(
     assert result.program is result.result.program
     assert result.program.correlation.project_id == project.id
     assert create_project_semantic_snapshot(project) == before
+
+
+def _with_blend_mode(project, mode: ClipBlendMode) -> None:
+    from movix.core._clip import Clip
+
+    clip = project.timeline.get_clip("video-clip-1")
+    track = project.timeline.find_track_for_clip(clip.id)
+    updated = Clip(
+        clip.id,
+        clip.name,
+        clip.timeline_range,
+        clip.elements,
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=replace(clip.compositing, blend_mode=mode),
+        effects=clip.effects,
+    )
+    project.edit_timeline(project.timeline.id)._replace_item(track, updated)
+
+
+def test_single_non_normal_layer_requires_and_accepts_layer_composite() -> None:
+    project, asset = project_with_video(
+        project_id="project-preview-blend",
+        expected_baseline=None,
+    )
+    _with_blend_mode(project, ClipBlendMode.SCREEN)
+
+    result = _evaluate(project, observed(asset))
+
+    assert isinstance(result.result, ProgramPreflightReady)
+    kinds = {
+        requirement.kind for requirement in result.program.capability_requirements
+    }
+    assert ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE in kinds
 
 
 def test_unadvertised_preview_capability_is_typed_blocked_without_exception(

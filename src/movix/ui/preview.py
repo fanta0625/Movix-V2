@@ -108,11 +108,8 @@ class PreviewLayerRequest:
             or self.opacity > 1
         ):
             raise ValueError("opacity must be an exact Fraction within [0, 1]")
-        if (
-            not isinstance(self.blend_mode, ClipBlendMode)
-            or self.blend_mode is not ClipBlendMode.NORMAL
-        ):
-            raise ValueError("blend_mode must be the normal ClipBlendMode")
+        if not isinstance(self.blend_mode, ClipBlendMode):
+            raise ValueError("blend_mode must be a supported ClipBlendMode")
         if self.source_pixel_aspect_ratio is not None and (
             not isinstance(self.source_pixel_aspect_ratio, Fraction)
             or self.source_pixel_aspect_ratio <= 0

@@ -346,7 +346,10 @@ def test_locked_target_and_monitor_zoom_zero_project_side_effects(
             ).locked,
         )
         locked_state = session.observe()
-        preview.set_compositing_field(_TRANSFORM_X, "250")
+        # A locked Track disables the editor controls; the draft cannot be sent.
+        assert not preview.compositing_field_enabled(_TRANSFORM_X)
+        assert not preview.compositing_field_enabled(_OPACITY)
+        assert not preview.blend_mode_enabled()
         workspace.process_events()
         assert _compositing(session).transform.position_x == Fraction(0)
         assert session.observe().editing == locked_state.editing
@@ -501,8 +504,12 @@ def test_static_reset_is_one_undoable_edit_and_preserves_other_family(
         assert _compositing(session) == reset
         timeline.toggle_track_lock(0)
         locked = session.observe()
-        # The other family is still non-default and must be protected by lock.
-        preview.reset_compositing(opacity=not opacity)
+        # The other family is still non-default and the locked Track disables
+        # both reset and numeric controls, so no draft can be sent.
+        assert not preview.compositing_field_enabled(
+            _OPACITY if not opacity else _TRANSFORM_X
+        )
+        assert not preview.blend_mode_enabled()
         assert session.observe().state == locked.state
         assert session.observe().editing == locked.editing
         assert _compositing(session) == reset

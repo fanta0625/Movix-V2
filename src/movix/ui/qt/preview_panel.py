@@ -54,6 +54,7 @@ from shiboken6 import isValid
 from movix.core import (
     AnimatableParameter,
     BlurEffectParams,
+    ClipBlendMode,
     ClipEffect,
     ClipEffectKind,
     ClipTransform,
@@ -660,15 +661,19 @@ class _RecordRangeBar(QWidget):
 
 
 class _ClipCompositingPanel(QWidget):
-    """Numeric Transform/Opacity editor bound to the current revision.
+    """Transform / Opacity / blend-mode editor bound to the current revision.
 
-    Every field is parsed to an exact :class:`~fractions.Fraction`; the panel
-    only emits intent, it never writes Project state. A parse or range failure
-    reverts the field to the current Project value and emits nothing.
+    Every numeric field is parsed to an exact :class:`~fractions.Fraction` and
+    the blend selector offers only the four closed Core tokens; the panel only
+    emits intent, it never writes Project state. A parse or range failure
+    reverts the field to the current Project value and emits nothing. A locked
+    Track disables every control and shows the stable lock reason instead of
+    silently dropping the submission.
     """
 
     transform_committed = Signal(object, object)
     opacity_committed = Signal(object, object)
+    blend_mode_committed = Signal(object, object)
     monitor_zoom_changed = Signal(float)
 
     _FIELD_OBJECT_NAMES = {
@@ -686,6 +691,7 @@ class _ClipCompositingPanel(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
         self._projection: ClipCompositingEditorProjection | None = None
+        self._blend_feedback_text = ""
         self._fields: dict[str, QLineEdit] = {}
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -747,6 +753,41 @@ class _ClipCompositingPanel(QWidget):
         )
         self._zoom_spin.valueChanged.connect(self.monitor_zoom_changed.emit)
         layout.addWidget(self._zoom_spin, 0, 11)
+
+        blend_caption = QLabel(self.tr("Blend mode"), self)
+        blend_caption.setMinimumWidth(0)
+        layout.addWidget(blend_caption, 1, 0)
+        self._blend_combo = QComboBox(self)
+        self._blend_combo.setObjectName("movix-preview-blend-mode")
+        self._blend_combo.setAccessibleName(self.tr("Blend mode"))
+        self._blend_combo.setMinimumWidth(0)
+        self._blend_combo.setMaximumWidth(120)
+        self._blend_combo.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        # Qt serializes the Python str enum to a plain string in item data,
+        # so store and compare the canonical token explicitly.
+        for mode, label in (
+            (ClipBlendMode.NORMAL, self.tr("Normal")),
+            (ClipBlendMode.MULTIPLY, self.tr("Multiply")),
+            (ClipBlendMode.SCREEN, self.tr("Screen")),
+            (ClipBlendMode.OVERLAY, self.tr("Overlay")),
+        ):
+            self._blend_combo.addItem(label, mode.value)
+        self._blend_combo.currentIndexChanged.connect(
+            self._commit_blend_mode
+        )
+        layout.addWidget(self._blend_combo, 1, 1, 1, 2)
+        self._blend_feedback = QLabel("", self)
+        self._blend_feedback.setObjectName("movix-preview-blend-feedback")
+        self._blend_feedback.setAccessibleName(
+            self.tr("Blend mode status")
+        )
+        self._blend_feedback.setWordWrap(True)
+        self._blend_feedback.setMinimumWidth(0)
+        self._blend_feedback.setVisible(False)
+        layout.addWidget(self._blend_feedback, 1, 3, 1, 9)
+
         self._reset_transform_button = QPushButton(
             self.tr("Reset Transform"), self
         )
@@ -768,9 +809,22 @@ class _ClipCompositingPanel(QWidget):
         ))
         self._reset_opacity_button.clicked.connect(self._reset_opacity)
         reset_layout.addWidget(self._reset_opacity_button, 1)
-        layout.addLayout(reset_layout, 1, 0, 1, 12)
+        self._reset_blend_button = QPushButton(
+            self.tr("Reset Blend Mode"), self
+        )
+        self._reset_blend_button.setObjectName(
+            "movix-preview-reset-blend-mode"
+        )
+        self._reset_blend_button.setToolTip(self.tr(
+            "Restore blend mode to Normal; keep opacity and transform."
+        ))
+        self._reset_blend_button.clicked.connect(self._reset_blend_mode)
+        reset_layout.addWidget(self._reset_blend_button, 1)
+        layout.addLayout(reset_layout, 2, 0, 1, 12)
         for button in (
-            self._reset_transform_button, self._reset_opacity_button
+            self._reset_transform_button,
+            self._reset_opacity_button,
+            self._reset_blend_button,
         ):
             button.setMinimumWidth(0)
             button.setSizePolicy(
@@ -797,10 +851,35 @@ class _ClipCompositingPanel(QWidget):
             for field in self._fields.values():
                 field.clear()
             self._opacity_field.clear()
+            self._blend_combo.blockSignals(True)
+            self._blend_combo.setCurrentIndex(0)
+            self._blend_combo.blockSignals(False)
+            self._blend_feedback_text = ""
+            self._show_blend_feedback("")
             self.setVisible(False)
             return
         self.setVisible(True)
-        self._set_fields_enabled(True)
+        self._set_fields_enabled(not projection.track_locked)
+        self._blend_combo.blockSignals(True)
+        self._blend_combo.setCurrentIndex(
+            next(
+                (
+                    index
+                    for index in range(self._blend_combo.count())
+                    if self._blend_combo.itemData(index)
+                    == projection.blend_mode.value
+                ),
+                0,
+            )
+        )
+        self._blend_combo.blockSignals(False)
+        if projection.track_locked:
+            self._blend_feedback_text = self.tr(
+                "Track is locked. Unlock it to change blend mode."
+            )
+        else:
+            self._blend_feedback_text = ""
+        self._show_blend_feedback(self._blend_feedback_text)
         transform = projection.transform
         self._fields["position_x"].setText(_fraction_text(transform.position_x))
         self._fields["position_y"].setText(_fraction_text(transform.position_y))
@@ -814,8 +893,59 @@ class _ClipCompositingPanel(QWidget):
         for field in self._fields.values():
             field.setEnabled(enabled)
         self._opacity_field.setEnabled(enabled)
+        self._blend_combo.setEnabled(enabled)
         self._reset_transform_button.setEnabled(enabled)
         self._reset_opacity_button.setEnabled(enabled)
+        self._reset_blend_button.setEnabled(enabled)
+
+    def set_blend_feedback(self, text: str) -> None:
+        """Show one bounded, static reason for the last blend submission.
+
+        The text is never a raw error token; the caller supplies a translated
+        sentence. It clears on the next Project projection so stale failures
+        cannot look fresh.
+        """
+
+        self._blend_feedback_text = text
+        self._show_blend_feedback(text)
+
+    def blend_mode(self) -> ClipBlendMode | None:
+        value = self._blend_combo.currentData()
+        if not isinstance(value, str):
+            return None
+        try:
+            return ClipBlendMode(value)
+        except ValueError:
+            return None
+
+    def _show_blend_feedback(self, text: str) -> None:
+        self._blend_feedback.setText(text)
+        self._blend_feedback.setVisible(bool(text))
+
+    def _reset_blend_mode(self) -> None:
+        projection = self._projection
+        if projection is None:
+            return
+        self.set_projection(projection)
+        if projection.blend_mode is not ClipBlendMode.NORMAL:
+            self.blend_mode_committed.emit(
+                projection.clip_id, ClipBlendMode.NORMAL
+            )
+
+    def _commit_blend_mode(self, index: int) -> None:
+        projection = self._projection
+        if projection is None or index < 0:
+            return
+        raw = self._blend_combo.itemData(index)
+        if not isinstance(raw, str):
+            return
+        try:
+            value = ClipBlendMode(raw)
+        except ValueError:
+            return
+        if value is projection.blend_mode:
+            return
+        self.blend_mode_committed.emit(projection.clip_id, value)
 
     def _reset_transform(self) -> None:
         projection = self._projection
@@ -836,7 +966,8 @@ class _ClipCompositingPanel(QWidget):
 
     def _commit_transform_field(self, field_name: str) -> None:
         if (self._reset_transform_button.hasFocus()
-                or self._reset_opacity_button.hasFocus()):
+                or self._reset_opacity_button.hasFocus()
+                or self._reset_blend_button.hasFocus()):
             return
         projection = self._projection
         if projection is None:
@@ -864,7 +995,8 @@ class _ClipCompositingPanel(QWidget):
 
     def _commit_opacity_field(self) -> None:
         if (self._reset_transform_button.hasFocus()
-                or self._reset_opacity_button.hasFocus()):
+                or self._reset_opacity_button.hasFocus()
+                or self._reset_blend_button.hasFocus()):
             return
         projection = self._projection
         if projection is None:
@@ -1884,6 +2016,7 @@ class ReferencePreviewPanel(QWidget):
     clear_record_range_requested = Signal()
     clip_transform_committed = Signal(object, object)
     clip_opacity_committed = Signal(object, object)
+    clip_blend_mode_committed = Signal(object, object)
     effect_add_requested = Signal(object)
     effect_remove_requested = Signal(object, object)
     effect_enabled_requested = Signal(object, object, bool)
@@ -2225,6 +2358,9 @@ class ReferencePreviewPanel(QWidget):
         self._compositing_panel.opacity_committed.connect(
             self.clip_opacity_committed.emit
         )
+        self._compositing_panel.blend_mode_committed.connect(
+            self.clip_blend_mode_committed.emit
+        )
         self._compositing_panel.monitor_zoom_changed.connect(
             self._on_monitor_zoom_changed
         )
@@ -2298,6 +2434,11 @@ class ReferencePreviewPanel(QWidget):
 
     def compositing_panel(self) -> _ClipCompositingPanel:
         return self._compositing_panel
+
+    def show_blend_mode_feedback(self, text: str) -> None:
+        """Show one bounded static reason on the blend control."""
+
+        self._compositing_panel.set_blend_feedback(text)
 
     def keyframe_panel(self) -> _ClipKeyframePanel:
         return self._keyframe_panel

@@ -50,6 +50,10 @@ def build_clip_compositing_projection(
     if video_element is None:
         return None
     try:
+        track = project.timeline.find_track_for_clip(clip.id)
+    except (AttributeError, CoreError):
+        return None
+    try:
         asset = project.get_asset(video_element.asset_id)
         stream = asset.get_stream(video_element.stream_id)
     except (AttributeError, CoreError):
@@ -88,10 +92,12 @@ def build_clip_compositing_projection(
             project_revision=project_revision,
             transform=compositing.transform,
             opacity=compositing.opacity,
+            blend_mode=compositing.blend_mode,
             source_display_width=source_width,
             source_display_height=source_height,
             canvas=project.sequence.program_settings.canvas,
             effects=clip.effects,
+            track_locked=track.locked,
         )
     except (AttributeError, TypeError, ValueError):
         return None

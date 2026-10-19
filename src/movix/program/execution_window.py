@@ -206,11 +206,8 @@ class ProgramExecutionWindowVideo:
             or self.opacity > 1
         ):
             raise TypeError("opacity must be an exact Fraction within [0, 1]")
-        if (
-            not isinstance(self.blend_mode, ClipBlendMode)
-            or self.blend_mode is not ClipBlendMode.NORMAL
-        ):
-            raise TypeError("blend_mode must be the normal ClipBlendMode")
+        if not isinstance(self.blend_mode, ClipBlendMode):
+            raise TypeError("blend_mode must be a supported ClipBlendMode")
         if not isinstance(self.media_target, LocalSemanticMediaTarget):
             raise TypeError(
                 "media_target must be a LocalSemanticMediaTarget"

@@ -7,6 +7,7 @@ from typing import Final, TypeAlias
 from movix.core import (
     Asset,
     AudioStream,
+    ClipBlendMode,
     ConformPolicy,
     EntityId,
     ContainerStreamBinding,
@@ -1093,13 +1094,26 @@ def _semantics_contains_layer_composite(
     | _ProgramRangeSemantics,
 ) -> bool:
     if isinstance(semantics, ProgramInstantSemantics):
-        return any(layer.opacity < 1 for layer in semantics.video_layers) or (
-            len(semantics.video_layers) >= 2
-        )
+        return _layers_need_composite(semantics.video_layers)
     return any(
-        len(segment.video_layers) >= 2
-        or any(layer.opacity < 1 for layer in segment.video_layers)
+        _layers_need_composite(segment.video_layers)
         for segment in semantics.segments
+    )
+
+
+def _layers_need_composite(
+    layers: tuple[ProgramVideoLayer | ProgramInstantVideo, ...],
+) -> bool:
+    """Return whether the instant needs the shared layer-composite capability.
+
+    A non-Normal blend mode needs the blend path even for a single layer, so a
+    consumer that only knows source-over cannot silently accept the Program.
+    """
+
+    return (
+        len(layers) >= 2
+        or any(layer.opacity < 1 for layer in layers)
+        or any(layer.blend_mode is not ClipBlendMode.NORMAL for layer in layers)
     )
 
 

@@ -388,8 +388,10 @@ def _require_effects(value: object, *, field_name: str) -> None:
 
 
 def _require_blend_mode(value: object, *, field_name: str) -> ClipBlendMode:
-    if not isinstance(value, ClipBlendMode) or value is not ClipBlendMode.NORMAL:
-        raise TypeError(f"{field_name} must be the normal ClipBlendMode")
+    if not isinstance(value, ClipBlendMode):
+        raise TypeError(
+            f"{field_name} must be a supported ClipBlendMode"
+        )
     return value
 
 

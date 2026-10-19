@@ -302,6 +302,7 @@ impl NativeExecutionWindowVideo {
         fade_red=None,
         fade_green=None,
         fade_blue=None,
+        blend_mode=None,
         effects=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -337,6 +338,7 @@ impl NativeExecutionWindowVideo {
         fade_red: Option<u8>,
         fade_green: Option<u8>,
         fade_blue: Option<u8>,
+        blend_mode: Option<String>,
         effects: Option<Vec<Py<NativeEffect>>>,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
@@ -411,6 +413,7 @@ impl NativeExecutionWindowVideo {
                     clip_rotation_den,
                 ),
                 opacity: Rational::new(opacity_num, opacity_den),
+                blend_mode: blend_mode_token(blend_mode)?,
                 canvas_width_pixels,
                 canvas_height_pixels,
                 canvas_pixel_aspect: Rational::new(
@@ -1891,6 +1894,23 @@ fn effect_specs(
     }
 }
 
+/// Map one closed Core blend-mode token to the compositor's integer token.
+///
+/// A missing value is the Core default ``normal``; every other name must be
+/// one of the four delivered modes, so an unknown/future token is a typed
+/// binding error rather than a silent Normal fallback.
+fn blend_mode_token(value: Option<String>) -> PyResult<u8> {
+    match value.as_deref() {
+        None | Some("normal") => Ok(compositor::BLEND_NORMAL),
+        Some("multiply") => Ok(compositor::BLEND_MULTIPLY),
+        Some("screen") => Ok(compositor::BLEND_SCREEN),
+        Some("overlay") => Ok(compositor::BLEND_OVERLAY),
+        Some(other) => Err(PyValueError::new_err(format!(
+            "unsupported blend mode token: {other}"
+        ))),
+    }
+}
+
 /// One normalized RGB24 layer for the shared compositor binding.
 ///
 /// The Python `movix.media` entry constructs these from pure values; every
@@ -1915,6 +1935,7 @@ struct NativeCompositorLayer {
     rotation_den: i64,
     opacity_num: i64,
     opacity_den: i64,
+    blend_mode: u8,
     transition_group: i64,
     mix_weight_num: i64,
     mix_weight_den: i64,
@@ -1951,6 +1972,7 @@ impl NativeCompositorLayer {
         fade_red=None,
         fade_green=None,
         fade_blue=None,
+        blend_mode=None,
         effects=None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -1979,9 +2001,10 @@ impl NativeCompositorLayer {
         fade_red: Option<u8>,
         fade_green: Option<u8>,
         fade_blue: Option<u8>,
+        blend_mode: Option<String>,
         effects: Option<Vec<Py<NativeEffect>>>,
-    ) -> Self {
-        NativeCompositorLayer {
+    ) -> PyResult<Self> {
+        Ok(NativeCompositorLayer {
             raster,
             width,
             height,
@@ -1999,6 +2022,7 @@ impl NativeCompositorLayer {
             rotation_den,
             opacity_num,
             opacity_den,
+            blend_mode: blend_mode_token(blend_mode)?,
             transition_group,
             mix_weight_num,
             mix_weight_den,
@@ -2006,7 +2030,7 @@ impl NativeCompositorLayer {
             fade_green,
             fade_blue,
             effects: effect_specs(py, effects),
-        }
+        })
     }
 }
 
@@ -2065,6 +2089,7 @@ fn compose_canvas_layers(
                 "rotation_degrees_cw",
             )?,
             opacity: exact_rational(layer.opacity_num, layer.opacity_den, "opacity")?,
+            blend_mode: layer.blend_mode,
             group: if layer.transition_group < 0 {
                 NO_GROUP
             } else {

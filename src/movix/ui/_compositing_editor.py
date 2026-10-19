@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from movix.core import (
+    ClipBlendMode,
     ClipEffect,
     ClipTransform,
     EffectMask,
@@ -56,11 +57,13 @@ class ClipCompositingEditorProjection:
     project_revision: int
     transform: ClipTransform
     opacity: Fraction
+    blend_mode: ClipBlendMode
     source_display_width: Fraction
     source_display_height: Fraction
     canvas: ProgramCanvas
     effects: tuple[ClipEffect, ...] = ()
     bypassed_effect_id: EntityId | None = None
+    track_locked: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.clip_id, str) or not self.clip_id:
@@ -79,6 +82,8 @@ class ClipCompositingEditorProjection:
             raise TypeError("transform must be a ClipTransform")
         if not isinstance(self.opacity, Fraction) or not 0 <= self.opacity <= 1:
             raise ValueError("opacity must be an exact Fraction in [0, 1]")
+        if not isinstance(self.blend_mode, ClipBlendMode):
+            raise TypeError("blend_mode must be a ClipBlendMode")
         if (
             not isinstance(self.source_display_width, Fraction)
             or self.source_display_width <= 0
@@ -102,6 +107,8 @@ class ClipCompositingEditorProjection:
             raise ValueError(
                 "bypassed_effect_id must identify one current stack entry"
             )
+        if not isinstance(self.track_locked, bool):
+            raise TypeError("track_locked must be a bool")
 
     def effect(self, effect_id: EntityId) -> ClipEffect | None:
         """Return the selected stack entry by stable identity, or None."""

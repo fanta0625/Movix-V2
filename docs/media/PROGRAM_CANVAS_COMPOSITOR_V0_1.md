@@ -24,13 +24,13 @@ def compose_program_canvas_layers(
 ```
 
 - `layers` 是 **bottom-to-top** 有序层序列；调用方负责层选择、层序与逐层参数的语义，本文边界不重选、不重排、重算。
-- `CanvasCompositorLayer` 携带：tightly packed RGB24 `raster` 与尺寸、Core `VideoDisplayTransform`、`source_pixel_aspect_ratio: Fraction`、Clip-owned `ClipTransform`/`opacity`/`ClipBlendMode`。输入必须是调用方已归一化的 8-bit RGB24。
+- `CanvasCompositorLayer` 携带：tightly packed RGB24 `raster` 与尺寸、Core `VideoDisplayTransform`、`source_pixel_aspect_ratio: Fraction`、Clip-owned `ClipTransform`/`opacity`/`ClipBlendMode`。`ClipBlendMode` 的四个 closed token（normal/multiply/screen/overlay）全部由同一物理实现执行；输入必须是调用方已归一化的 8-bit RGB24。
 - 返回 tightly packed `round(CW · CP) × CH` RGB24 最终 Canvas 字节；无输入层时返回全黑画布。
 
 ## 3. 不变量与错误
 
 - **唯一实现**：Preview 与 Export 同批调用这一入口，不存在第二 compositor；native `movix._native` 是本边界包装的物理实现，消费方不得直接 import 私有实现。
-- 输入校验在构造/调用前结构化拒绝：非 `bytes` raster、非正整数尺寸、raster 长度不匹配、非正 `Fraction` PAR、非 `ClipTransform`/`ClipBlendMode`、`opacity ∉ [0,1]`、非 `normal` blend。物理合成失败经本地引擎转为 `MediaError` typed 结果，不返回部分帧。
+- 输入校验在构造/调用前结构化拒绝：非 `bytes` raster、非正整数尺寸、raster 长度不匹配、非正 `Fraction` PAR、非 `ClipTransform`/`ClipBlendMode`、`opacity ∉ [0,1]`、未知 blend token。物理合成失败经本地引擎转为 `MediaError` typed 结果，不返回部分帧；未知 token 在 native binding 同样 typed 拒绝，不 fallback 到 Normal。
 - 层序、精确样本与颜色归一化不属于本文；跨端只在“相同归一化 RGB24 输入 + 相同参数 → 相同 Canvas RGB24”阶段承诺逐字节一致（[Effects Contract §6.6](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)）。
 
 ## 4. 测试入口

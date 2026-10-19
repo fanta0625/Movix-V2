@@ -12,6 +12,7 @@ from fractions import Fraction
 import pytest
 
 from movix.core import (
+    ClipBlendMode,
     ClipTransform,
     ProgramCanvas,
     VideoDisplayTransform,
@@ -39,6 +40,7 @@ def _projection(
         project_revision=3,
         transform=transform,
         opacity=Fraction(1),
+        blend_mode=ClipBlendMode.NORMAL,
         source_display_width=source_width,
         source_display_height=source_height,
         canvas=canvas or ProgramCanvas(1920, 1080, Fraction(1, 1)),

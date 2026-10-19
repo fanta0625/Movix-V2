@@ -140,8 +140,45 @@ def test_canvas_pixel_aspect_scales_the_output_raster() -> None:
     assert len(output) == 2 * 1 * 3
 
 
-def test_non_normal_blend_is_rejected() -> None:
-    with pytest.raises((TypeError, ValueError)):
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    (
+        (ClipBlendMode.NORMAL, bytes([100, 200, 150])),
+        (ClipBlendMode.MULTIPLY, bytes([78, 78, 29])),
+        (ClipBlendMode.SCREEN, bytes([222, 222, 171])),
+        (ClipBlendMode.OVERLAY, bytes([188, 157, 59])),
+    ),
+)
+def test_blend_modes_use_the_documented_formulas(
+    mode: ClipBlendMode, expected: bytes
+) -> None:
+    lower = _layer(bytes([200, 100, 50]), 1, 1)
+    upper = _layer(bytes([100, 200, 150]), 1, 1, blend=mode)
+    output = compose_program_canvas_layers(_canvas(1, 1), [lower, upper])
+    assert output == expected
+
+
+def test_blend_modes_respect_clip_opacity() -> None:
+    lower = _layer(bytes([200, 100, 50]), 1, 1)
+    upper = _layer(
+        bytes([100, 200, 150]),
+        1,
+        1,
+        opacity=Fraction(1, 2),
+        blend=ClipBlendMode.MULTIPLY,
+    )
+    output = compose_program_canvas_layers(_canvas(1, 1), [lower, upper])
+    assert output == bytes([139, 89, 40])
+
+
+def test_blend_over_the_transparent_black_background_keeps_source() -> None:
+    layer = _layer(bytes([10, 20, 30]), 1, 1, blend=ClipBlendMode.MULTIPLY)
+    output = compose_program_canvas_layers(_canvas(1, 1), [layer])
+    assert output == bytes([10, 20, 30])
+
+
+def test_unknown_blend_token_is_rejected() -> None:
+    with pytest.raises(TypeError):
         CanvasCompositorLayer(
             bytes([0, 0, 0]),
             1,

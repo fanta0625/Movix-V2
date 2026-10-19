@@ -16,10 +16,18 @@ from pathlib import Path
 import pytest
 
 import movix.export._pyav_backend as backend
-from movix.core import ClipTransform, ProgramCanvas, Time, TimeRange, TrackKind
+from movix.core import (
+    ClipBlendMode,
+    ClipTransform,
+    ProgramCanvas,
+    Time,
+    TimeRange,
+    TrackKind,
+)
 from movix.editing import (
     ProjectEditRequest,
     ProjectEditStatus,
+    SetClipBlendModeEdit,
     SetClipOpacityEdit,
     SetClipTransformEdit,
 )
@@ -138,6 +146,7 @@ def test_backend_freezes_nondefault_transform_and_opacity(
         operations=(
             SetClipTransformEdit("video-left", transform),
             SetClipOpacityEdit("video-left", Fraction(1, 3)),
+            SetClipBlendModeEdit("video-left", ClipBlendMode.SCREEN),
         ),
         name="Set compositing before export",
     ))
@@ -150,6 +159,7 @@ def test_backend_freezes_nondefault_transform_and_opacity(
         operations=(
             SetClipTransformEdit("video-left", ClipTransform()),
             SetClipOpacityEdit("video-left", Fraction(1)),
+            SetClipBlendModeEdit("video-left", ClipBlendMode.NORMAL),
         ),
         name="Reset after export starts",
     ))
@@ -161,11 +171,17 @@ def test_backend_freezes_nondefault_transform_and_opacity(
         canvas: ProgramCanvas, layers: Sequence[CanvasCompositorLayer]
     ) -> bytes:
         assert len(layers) == 1
+        # The frozen plan keeps the blend mode that existed when the export
+        # started; the later reset never reaches the running job.
         assert layers[0].transform == transform
         assert layers[0].opacity == Fraction(1, 3)
+        assert layers[0].blend_mode is ClipBlendMode.SCREEN
         output = real(canvas, layers)
         identity = real(canvas, (replace(
-            layers[0], transform=ClipTransform(), opacity=Fraction(1)
+            layers[0],
+            transform=ClipTransform(),
+            opacity=Fraction(1),
+            blend_mode=ClipBlendMode.NORMAL,
         ),))
         captured.append((output, identity))
         return output

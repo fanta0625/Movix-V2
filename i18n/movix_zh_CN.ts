@@ -882,6 +882,8 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Scale</source><translation>缩放</translation></message>
     <message><source>Rotation</source><translation>旋转</translation></message>
     <message><source>Clip opacity</source><translation>片段不透明度</translation></message>
+    <message><source>The Project changed before the blend mode could be applied. Review the current mode.</source><translation>工程在应用混合模式前已发生变化。请查看当前模式。</translation></message>
+    <message><source>Blend mode could not be applied. Check the track lock and project revision.</source><translation>无法应用混合模式。请检查轨道锁定和工程修订状态。</translation></message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -2192,6 +2194,15 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Reset Clip Opacity</source><translation>重置片段不透明度</translation></message>
     <message><source>Restore position, scale and rotation; keep opacity.</source><translation>恢复默认位置、缩放和旋转，保留不透明度。</translation></message>
     <message><source>Restore opacity to 100%; keep the transform.</source><translation>恢复为完全不透明，保留变换。</translation></message>
+    <message><source>Blend mode</source><translation>混合模式</translation></message>
+    <message><source>Normal</source><translation>正常</translation></message>
+    <message><source>Multiply</source><translation>正片叠底</translation></message>
+    <message><source>Screen</source><translation>滤色</translation></message>
+    <message><source>Overlay</source><translation>叠加</translation></message>
+    <message><source>Reset Blend Mode</source><translation>重置混合模式</translation></message>
+    <message><source>Restore blend mode to Normal; keep opacity and transform.</source><translation>恢复为“正常”混合模式，保留不透明度与变换。</translation></message>
+    <message><source>Blend mode status</source><translation>混合模式状态</translation></message>
+    <message><source>Track is locked. Unlock it to change blend mode.</source><translation>轨道已锁定。请解锁后再更改混合模式。</translation></message>
   </context>
   <context>
     <name>_TransitionInspectionPanel</name>

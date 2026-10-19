@@ -172,7 +172,7 @@ def test_min_and_max_scale_and_position_are_accepted() -> None:
         {"opacity": 0.5},
         {"opacity": True},
         {"transform": "identity"},
-        {"blend_mode": "multiply"},
+        {"blend_mode": "color_dodge"},
     ),
 )
 def test_invalid_compositing_values_are_rejected(kwargs: dict[str, object]) -> None:
@@ -183,9 +183,16 @@ def test_invalid_compositing_values_are_rejected(kwargs: dict[str, object]) -> N
     assert error.value.details["reason"] == "invalid_clip_compositing"
 
 
-def test_blend_mode_is_a_closed_normal_token() -> None:
-    assert ClipBlendMode.NORMAL.value == "normal"
+def test_blend_mode_is_a_closed_four_token_set() -> None:
+    assert {mode.value for mode in ClipBlendMode} == {
+        "normal",
+        "multiply",
+        "screen",
+        "overlay",
+    }
     assert ClipCompositing().blend_mode is ClipBlendMode.NORMAL
+    for mode in ClipBlendMode:
+        assert ClipCompositing(blend_mode=mode).blend_mode is mode
 
 
 # --------------------------------------------------------------------------

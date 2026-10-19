@@ -208,6 +208,45 @@ def test_preview_strings_use_zh_catalogue_and_keep_source_fallback(
         fallback_owner.close()
 
 
+def test_blend_mode_strings_use_zh_catalogue_and_keep_source_fallback(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    context = "_ClipCompositingPanel"
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Blend mode") == "混合模式"
+        assert QCoreApplication.translate(context, "Normal") == "正常"
+        assert QCoreApplication.translate(context, "Multiply") == "正片叠底"
+        assert QCoreApplication.translate(context, "Screen") == "滤色"
+        assert QCoreApplication.translate(context, "Overlay") == "叠加"
+        assert QCoreApplication.translate(context, "Reset Blend Mode") == (
+            "重置混合模式"
+        )
+        assert QCoreApplication.translate(
+            context,
+            "Restore blend mode to Normal; keep opacity and transform.",
+        ) == "恢复为“正常”混合模式，保留不透明度与变换。"
+        assert QCoreApplication.translate(
+            context, "Track is locked. Unlock it to change blend mode."
+        ) == "轨道已锁定。请解锁后再更改混合模式。"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "The Project changed before the blend mode could be applied. "
+            "Review the current mode.",
+        ) == "工程在应用混合模式前已发生变化。请查看当前模式。"
+    finally:
+        owner.close()
+
+    fallback_owner = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(context, "Blend mode") == "Blend mode"
+        assert QCoreApplication.translate(context, "Overlay") == "Overlay"
+    finally:
+        fallback_owner.close()
+
+
 def test_keyframe_strings_use_zh_catalogue_and_keep_source_fallback(
     qt_application: object,
 ) -> None:
