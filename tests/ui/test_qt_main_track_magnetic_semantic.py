@@ -38,6 +38,7 @@ from movix.core._project_codec import (
     project_to_bytes,
 )
 
+from tests.core.support import insert_caption_track
 from tests.ui.support.composite import audio_clip, av_clip, video_clip
 from tests.ui.support.semantic import WorkspaceDriver
 
@@ -78,7 +79,7 @@ def _make_project_file(
     secondary_pair: bool = False,
     paired_secondary: bool = False,
     paired_main_tail: bool = False,
-    subtitle_track: bool = False,
+    caption_track: bool = False,
     filename: str = "magnetic.movix.json",
 ) -> Path:
     """Build a v0.5 composite project with the requested magnetic shapes."""
@@ -124,8 +125,8 @@ def _make_project_file(
     if extra_video_track:
         editor.add_track(name="V3", kind=TrackKind.MEDIA, track_id="track-v3")
     editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
-    if subtitle_track:
-        editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
+    if caption_track:
+        insert_caption_track(editor, track_id="track-s1", name="S1")
     if paired_secondary:
         editor.add_track(name="A2", kind=TrackKind.MEDIA, track_id="track-a2")
         editor.insert_clip(
@@ -1510,7 +1511,7 @@ def test_semantic_magnetic_incompatible_target_rejection_is_structured(
 
     from movix.ui.qt import WorkspaceWindow
 
-    project_file = _make_project_file(tmp_path, subtitle_track=True)
+    project_file = _make_project_file(tmp_path, caption_track=True)
     window = WorkspaceWindow()
     try:
         workspace = _open(
@@ -1672,7 +1673,7 @@ def test_semantic_second_drag_after_success_clears_feedback_and_undo_redo(
     from movix.ui.qt import WorkspaceWindow
 
     project_file = _make_project_file(
-        tmp_path, extra_video_track=True, subtitle_track=True
+        tmp_path, extra_video_track=True, caption_track=True
     )
     window = WorkspaceWindow()
     try:

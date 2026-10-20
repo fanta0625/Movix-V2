@@ -17,6 +17,7 @@ from movix.core import (
 
 from .time_mapping import pixel_x_to_time
 from .timeline import (
+    CaptionCueView,
     ClipKind,
     ClipView,
     TimelineViewModel,
@@ -28,6 +29,10 @@ from .timeline import (
 TIMELINE_GUTTER_WIDTH: Final[int] = 128
 _GRID_Z_ORDER: Final[int] = 0
 _CLIP_Z_ORDER: Final[int] = 10
+# Caption cue rectangles are drawn above their own Track lane and below the
+# interactive card/drag layers; they never overlap a Media card.
+_CAPTION_CUE_Z_ORDER: Final[int] = _CLIP_Z_ORDER + 2
+_CAPTION_CUE_THEME_TOKEN: Final[str] = "brand_violet"
 _LABEL_LIMIT: Final[int] = 80
 _RULER_TARGET_TICK_PIXELS: Final[int] = 96
 _RULER_MAX_TICK_COUNT: Final[int] = 512
@@ -955,6 +960,69 @@ class _TimelineRenderMarker:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimelineRenderCaptionCue:
+    """One leaf-safe Caption Track cue rectangle.
+
+    ``start``/``duration`` are the exact Core ``Time`` values and ``geometry``
+    is the already-projected content-space rectangle, so the render leaf never
+    computes time or owns cue data. ``locked`` is the owning Track lock, which
+    keeps a locked lane's cues visible but non-editable without leaking a
+    Track identity to QML.
+    """
+
+    visual_key: str
+    track_visual_key: str
+    label: str
+    start: Time
+    duration: Time
+    geometry: _PixelGeometry
+    locked: bool
+    theme_token: str
+    z_order: int
+
+    def __post_init__(self) -> None:
+        _identity(self.visual_key, "caption cue visual_key")
+        _identity(self.track_visual_key, "caption cue track_visual_key")
+        if not isinstance(self.label, str) or not self.label:
+            raise ValueError("caption cue label must be non-empty")
+        if not isinstance(self.start, Time):
+            raise TypeError("caption cue start must be a Time")
+        if self.start < Time.zero():
+            raise ValueError("caption cue start must not be negative")
+        if not isinstance(self.duration, Time):
+            raise TypeError("caption cue duration must be a Time")
+        if self.duration <= Time.zero():
+            raise ValueError("caption cue duration must be positive")
+        if not isinstance(self.geometry, _PixelGeometry):
+            raise TypeError("caption cue geometry must be a _PixelGeometry")
+        if self.geometry.width <= 0 or self.geometry.height <= 0:
+            raise ValueError("caption cue geometry must be positive")
+        if type(self.locked) is not bool:
+            raise TypeError("caption cue locked must be a bool")
+        _identity(self.theme_token, "caption cue theme_token")
+        if type(self.z_order) is not int or self.z_order < 0:
+            raise ValueError("caption cue z_order must be a non-negative integer")
+
+
+@dataclass(frozen=True, slots=True)
+class _TimelineCaptionCueTarget:
+    """Private edit target of one rendered caption cue.
+
+    Retained in the projection so only the Python adapter resolves an opaque cue
+    visual key back to the real ``Track``/cue identity. It never enters the
+    leaf-safe snapshot.
+    """
+
+    visual_key: str
+    track_id: EntityId
+    track_visual_key: str
+    cue_id: EntityId
+    start: Time
+    duration: Time
+    locked: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _TimelineRenderPlayhead:
     """Leaf-only playhead visual projected from one per-tab runtime Time."""
 
@@ -982,6 +1050,7 @@ class _TimelineRenderSnapshot:
     cards: tuple[_TimelineRenderCard, ...]
     resource_visuals: tuple[_TimelineResourceVisual, ...]
     markers: tuple[_TimelineRenderMarker, ...] = ()
+    caption_cues: tuple[_TimelineRenderCaptionCue, ...] = ()
     filmstrip_visuals: tuple[_TimelineFilmstripVisual, ...] = ()
     waveform_visuals: tuple[_TimelineWaveformVisual, ...] = ()
 
@@ -993,6 +1062,18 @@ class _TimelineRenderSnapshot:
             for marker in self.markers
         ):
             raise TypeError("markers must contain _TimelineRenderMarker values")
+        if not isinstance(self.caption_cues, tuple):
+            raise TypeError("caption_cues must be a tuple")
+        if any(
+            not isinstance(cue, _TimelineRenderCaptionCue)
+            for cue in self.caption_cues
+        ):
+            raise TypeError(
+                "caption_cues must contain _TimelineRenderCaptionCue values"
+            )
+        cue_keys = tuple(cue.visual_key for cue in self.caption_cues)
+        if len(cue_keys) != len(set(cue_keys)):
+            raise ValueError("caption_cues must not contain duplicate keys")
         if not isinstance(self.filmstrip_visuals, tuple):
             raise TypeError("filmstrip_visuals must be a tuple")
         if any(
@@ -1032,11 +1113,7 @@ class _TimelineRenderSnapshot:
             raise ValueError("cards must not contain duplicate visual keys")
         if any(card.visual_key not in clip_keys for card in self.cards):
             raise ValueError("card visual key must belong to a rendered Clip")
-        media_keys = {
-            clip.visual_key
-            for clip in self.clips
-            if clip.visual_kind != "text_clip"
-        }
+        media_keys = {clip.visual_key for clip in self.clips}
         resource_keys = tuple(value.visual_key for value in self.resource_visuals)
         if len(resource_keys) != len(set(resource_keys)):
             raise ValueError("resource_visuals must not contain duplicate keys")
@@ -1161,6 +1238,7 @@ class _TimelineRenderEnvelope:
     snapshot: _TimelineRenderSnapshot
     selection_visual: _TimelineSelectionVisual
     drag_overlay: _TimelineDragOverlay
+    caption_selection: str | None = None
 
     @property
     def viewport_payload(self) -> _TimelineViewportPayload:
@@ -1177,9 +1255,12 @@ class _TimelineClipKeyRegistry:
     for the owner's lifetime (a session-only, bounded set of edited clips).
     """
 
-    __slots__ = ("_keys", "_next_index")
+    __slots__ = ("_keys", "_next_index", "_prefix")
 
-    def __init__(self) -> None:
+    def __init__(self, prefix: str = "clip") -> None:
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("key prefix must be a non-empty string")
+        self._prefix = prefix
         self._keys: dict[EntityId, str] = {}
         self._next_index = 0
 
@@ -1188,7 +1269,7 @@ class _TimelineClipKeyRegistry:
             raise ValueError("clip_id must be a non-empty string")
         key = self._keys.get(clip_id)
         if key is None:
-            key = f"clip-{self._next_index:08d}"
+            key = f"{self._prefix}-{self._next_index:08d}"
             self._next_index += 1
             self._keys[clip_id] = key
         return key
@@ -1198,7 +1279,10 @@ class _TimelineRenderProjection:
     """Own the private visual projection and its Qt-adapter resolver."""
 
     __slots__ = (
+        "_caption_cue_keys_by_id",
+        "_caption_cue_targets_by_visual_key",
         "_clip_ids_by_visual_key",
+        "_cue_key_registry",
         "_duration",
         "_edit_rate",
         "_filmstrip_plans",
@@ -1225,6 +1309,7 @@ class _TimelineRenderProjection:
         playhead: Time | None = None,
         track_key_namespace: str | None = None,
         clip_key_registry: _TimelineClipKeyRegistry | None = None,
+        cue_key_registry: _TimelineClipKeyRegistry | None = None,
     ) -> None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
@@ -1236,6 +1321,11 @@ class _TimelineRenderProjection:
         )
         self._clip_ids_by_visual_key: dict[str, EntityId] = {}
         self._visual_keys_by_clip_id: dict[EntityId, str] = {}
+        self._caption_cue_keys_by_id: dict[EntityId, str] = {}
+        self._caption_cue_targets_by_visual_key: dict[
+            str, _TimelineCaptionCueTarget
+        ] = {}
+        self._cue_key_registry = cue_key_registry
         self._member_track_locked_by_visual_key: dict[str, bool] = {}
         self._member_track_id_by_visual_key: dict[str, str] = {}
         self._track_targets_by_visual_key: dict[str, _TimelineTrackTarget] = {}
@@ -1249,6 +1339,7 @@ class _TimelineRenderProjection:
         self._snapshot = self._build_snapshot(
             view_model,
             clip_key_registry=clip_key_registry,
+            cue_key_registry=cue_key_registry,
         )
         self._tick_horizon: tuple[Fraction, Fraction, Fraction, Fraction] | None = None
 
@@ -1269,6 +1360,11 @@ class _TimelineRenderProjection:
         projection._playhead = resolved_playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._caption_cue_keys_by_id = dict(self._caption_cue_keys_by_id)
+        projection._caption_cue_targets_by_visual_key = dict(
+            self._caption_cue_targets_by_visual_key
+        )
+        projection._cue_key_registry = self._cue_key_registry
         projection._member_track_locked_by_visual_key = dict(
             self._member_track_locked_by_visual_key
         )
@@ -1318,6 +1414,11 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._caption_cue_keys_by_id = dict(self._caption_cue_keys_by_id)
+        projection._caption_cue_targets_by_visual_key = dict(
+            self._caption_cue_targets_by_visual_key
+        )
+        projection._cue_key_registry = self._cue_key_registry
         projection._member_track_locked_by_visual_key = dict(
             self._member_track_locked_by_visual_key
         )
@@ -1433,6 +1534,11 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._caption_cue_keys_by_id = dict(self._caption_cue_keys_by_id)
+        projection._caption_cue_targets_by_visual_key = dict(
+            self._caption_cue_targets_by_visual_key
+        )
+        projection._cue_key_registry = self._cue_key_registry
         projection._member_track_locked_by_visual_key = dict(
             self._member_track_locked_by_visual_key
         )
@@ -1515,6 +1621,11 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._caption_cue_keys_by_id = dict(self._caption_cue_keys_by_id)
+        projection._caption_cue_targets_by_visual_key = dict(
+            self._caption_cue_targets_by_visual_key
+        )
+        projection._cue_key_registry = self._cue_key_registry
         projection._member_track_locked_by_visual_key = dict(
             self._member_track_locked_by_visual_key
         )
@@ -1577,6 +1688,11 @@ class _TimelineRenderProjection:
         projection._playhead = self._playhead
         projection._clip_ids_by_visual_key = dict(self._clip_ids_by_visual_key)
         projection._visual_keys_by_clip_id = dict(self._visual_keys_by_clip_id)
+        projection._caption_cue_keys_by_id = dict(self._caption_cue_keys_by_id)
+        projection._caption_cue_targets_by_visual_key = dict(
+            self._caption_cue_targets_by_visual_key
+        )
+        projection._cue_key_registry = self._cue_key_registry
         projection._member_track_locked_by_visual_key = dict(
             self._member_track_locked_by_visual_key
         )
@@ -1597,6 +1713,95 @@ class _TimelineRenderProjection:
             waveform_visuals=waveform_visuals,
         )
         return projection
+
+    def _build_caption_cues(
+        self,
+        view_model: TimelineViewModel,
+        *,
+        cue_key_registry: _TimelineClipKeyRegistry | None,
+        track_visual_keys: dict[int, str],
+    ) -> tuple[_TimelineRenderCaptionCue, ...]:
+        """Project every Caption Track cue into one leaf-safe rectangle.
+
+        Cues are not Clips: they carry their own identity, text and exact range,
+        and the owning Track's lock decides editability. The projection keeps
+        the opaque key -> ``(track_id, cue_id)`` resolver private so the adapter
+        can turn a hit back into an exact edit target without exposing a Core
+        identity to QML.
+        """
+
+        cues: list[_TimelineRenderCaptionCue] = []
+        for index, cue in enumerate(view_model.caption_cues):
+            if cue.id in self._caption_cue_keys_by_id:
+                raise ValueError(
+                    f"Timeline caption cue id is not unique: {cue.id}"
+                )
+            visual_key = (
+                f"cue-{index:08d}"
+                if cue_key_registry is None
+                else cue_key_registry.key_for(cue.id)
+            )
+            track_visual_key = track_visual_keys.get(cue.track_index)
+            if track_visual_key is None:
+                continue
+            self._caption_cue_keys_by_id[cue.id] = visual_key
+            self._caption_cue_targets_by_visual_key[visual_key] = (
+                _TimelineCaptionCueTarget(
+                    visual_key=visual_key,
+                    track_id=cue.track_id,
+                    track_visual_key=track_visual_key,
+                    cue_id=cue.id,
+                    start=cue.start,
+                    duration=cue.duration,
+                    locked=cue.locked,
+                )
+            )
+            cues.append(
+                _TimelineRenderCaptionCue(
+                    visual_key=visual_key,
+                    track_visual_key=track_visual_key,
+                    label=_render_label(
+                        cue.label,
+                        fallback="Caption",
+                        forbidden=(cue.id,),
+                    ),
+                    start=cue.start,
+                    duration=cue.duration,
+                    geometry=_PixelGeometry(
+                        x=cue.x,
+                        y=cue.y,
+                        width=cue.width,
+                        height=Fraction(cue.height),
+                    ),
+                    locked=cue.locked,
+                    theme_token=_CAPTION_CUE_THEME_TOKEN,
+                    z_order=_CAPTION_CUE_Z_ORDER,
+                )
+            )
+        return tuple(cues)
+
+    def _resolve_caption_cue_target(
+        self,
+        visual_key: str,
+    ) -> _TimelineCaptionCueTarget:
+        if not isinstance(visual_key, str):
+            raise TypeError("visual_key must be a string")
+        try:
+            return self._caption_cue_targets_by_visual_key[visual_key]
+        except KeyError as error:
+            raise KeyError(
+                f"Unknown Timeline caption cue visual key: {visual_key}"
+            ) from error
+
+    def _resolve_caption_cue_visual_key(self, cue_id: EntityId) -> str:
+        if not isinstance(cue_id, str):
+            raise TypeError("cue_id must be a string")
+        try:
+            return self._caption_cue_keys_by_id[cue_id]
+        except KeyError as error:
+            raise KeyError(
+                f"Unknown Timeline caption cue id: {cue_id}"
+            ) from error
 
     def _resolve_clip_id(self, visual_key: str) -> EntityId:
         if not isinstance(visual_key, str):
@@ -1655,6 +1860,7 @@ class _TimelineRenderProjection:
         view_model: TimelineViewModel,
         *,
         clip_key_registry: _TimelineClipKeyRegistry | None = None,
+        cue_key_registry: _TimelineClipKeyRegistry | None = None,
     ) -> _TimelineRenderSnapshot:
         content_width = Fraction(view_model.content_width)
         marker_visuals = tuple(
@@ -1718,6 +1924,7 @@ class _TimelineRenderProjection:
             kind_tracks.setdefault(track.kind.value, []).append(track)
 
         tracks: list[_TimelineRenderTrack] = []
+        track_visual_keys: dict[int, str] = {}
         for track, track_y, order in visible_track_views:
             same_kind_tracks = kind_tracks[track.kind.value]
             visible_ordinal = same_kind_tracks.index(track)
@@ -1734,6 +1941,7 @@ class _TimelineRenderProjection:
                 if self._track_key_namespace is None
                 else f"track-{self._track_key_namespace}-{track.index:08d}"
             )
+            track_visual_keys[track.index] = visual_key
             self._track_targets_by_visual_key[visual_key] = (
                 _TimelineTrackTarget(
                     track_id=track.id,
@@ -1788,6 +1996,12 @@ class _TimelineRenderProjection:
                     ),
                 )
             )
+
+        caption_cues = self._build_caption_cues(
+            view_model,
+            cue_key_registry=cue_key_registry,
+            track_visual_keys=track_visual_keys,
+        )
 
         ticks = _build_render_ticks(
             edit_rate=view_model.edit_rate,
@@ -1869,7 +2083,6 @@ class _TimelineRenderProjection:
                 status_text=_system_fallback_label("Checking media"),
             )
             for clip in clips
-            if clip.visual_kind != "text_clip"
         )
 
         clip_view_by_id = {clip.id: clip for clip in view_model.clips}
@@ -1967,13 +2180,16 @@ class _TimelineRenderProjection:
             cards=tuple(cards),
             resource_visuals=resource_visuals,
             markers=marker_visuals,
+            caption_cues=caption_cues,
         )
 class _TimelineRenderProjectionOwner:
     """Own one private Timeline projection and its acceptance envelope."""
 
     __slots__ = (
         "_active",
+        "_caption_selection",
         "_clip_key_registry",
+        "_cue_key_registry",
         "_envelope",
         "_projection",
         "_render_generation",
@@ -2012,6 +2228,14 @@ class _TimelineRenderProjectionOwner:
         self._viewport_revision = 0
         self._active = True
         self._clip_key_registry = _TimelineClipKeyRegistry()
+        self._cue_key_registry = _TimelineClipKeyRegistry("cue")
+        self._caption_selection: str | None = None
+
+    @property
+    def caption_selection(self) -> str | None:
+        """Return the accepted selected caption cue visual key, if any."""
+
+        return self._caption_selection
 
     @property
     def projection(self) -> _TimelineRenderProjection | None:
@@ -2056,6 +2280,7 @@ class _TimelineRenderProjectionOwner:
         primary_clip_id: str | None,
         expected_renderer_epoch: int,
         expected_render_generation: int,
+        caption_cue_id: str | None = None,
     ) -> _TimelineRenderEnvelope | None:
         if not isinstance(view_model, TimelineViewModel):
             raise TypeError("view_model must be a TimelineViewModel")
@@ -2069,6 +2294,7 @@ class _TimelineRenderProjectionOwner:
             playhead=resolved_playhead,
             track_key_namespace=uuid4().hex,
             clip_key_registry=self._clip_key_registry,
+            cue_key_registry=self._cue_key_registry,
         )
         projection = projection._with_viewport(self._viewport_payload)
         projection = self._inherit_filmstrip_visuals(projection)
@@ -2088,6 +2314,8 @@ class _TimelineRenderProjectionOwner:
             primary_clip_id=primary_clip_id,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
+            caption_cue_id=caption_cue_id,
+            update_caption_selection=True,
         )
 
     def _inherit_filmstrip_visuals(
@@ -2303,6 +2531,7 @@ class _TimelineRenderProjectionOwner:
         primary_clip_id: str | None,
         expected_renderer_epoch: int,
         expected_render_generation: int,
+        caption_cue_id: str | None = None,
     ) -> _TimelineRenderEnvelope | None:
         projection = self._projection
         if projection is None:
@@ -2333,6 +2562,8 @@ class _TimelineRenderProjectionOwner:
             ),
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
+            caption_cue_id=caption_cue_id,
+            update_caption_selection=True,
         )
 
     def publish_resource_visuals(
@@ -2503,6 +2734,7 @@ class _TimelineRenderProjectionOwner:
         self._projection = None
         self._envelope = None
         self._selection_identity = None
+        self._caption_selection = None
 
     def accepts(self, envelope: _TimelineRenderEnvelope) -> bool:
         return (
@@ -2535,6 +2767,8 @@ class _TimelineRenderProjectionOwner:
         advance_generation: bool = True,
         expected_renderer_epoch: int,
         expected_render_generation: int,
+        caption_cue_id: str | None = None,
+        update_caption_selection: bool = False,
     ) -> _TimelineRenderEnvelope | None:
         for identity, name in (
             (tab_id, "tab_id"),
@@ -2633,6 +2867,20 @@ class _TimelineRenderProjectionOwner:
             elif runtime_revision == current.runtime_revision:
                 return None
 
+        # The selected caption cue is session-only presentation state, so it is
+        # projected from the single per-tab value the shell passes in and is
+        # dropped whenever the exact cue is not rendered by this projection.
+        next_caption_selection = (
+            self._resolve_rendered_caption_cue(projection, caption_cue_id)
+            if update_caption_selection
+            else self._caption_selection
+        )
+        if next_caption_selection is not None and not any(
+            cue.visual_key == next_caption_selection
+            for cue in projection.snapshot.caption_cues
+        ):
+            next_caption_selection = None
+
         envelope = _TimelineRenderEnvelope(
             tab_id=tab_id,
             session_id=session_id,
@@ -2651,6 +2899,7 @@ class _TimelineRenderProjectionOwner:
             snapshot=projection.snapshot,
             selection_visual=selection,
             drag_overlay=drag_overlay,
+            caption_selection=next_caption_selection,
         )
         self._projection = projection
         self._envelope = envelope
@@ -2658,7 +2907,21 @@ class _TimelineRenderProjectionOwner:
         self._selection_identity = selection_identity
         self._viewport_payload = next_viewport
         self._viewport_revision = next_viewport_revision
+        self._caption_selection = next_caption_selection
         return envelope
+
+    @staticmethod
+    def _resolve_rendered_caption_cue(
+        projection: _TimelineRenderProjection,
+        cue_id: str | None,
+    ) -> str | None:
+        if cue_id is None:
+            return None
+        try:
+            visual_key = projection._resolve_caption_cue_visual_key(cue_id)
+        except (KeyError, TypeError):
+            return None
+        return visual_key
 
     def _acceptance_matches(
         self,
@@ -3136,8 +3399,6 @@ def _revision(value: int, name: str) -> None:
 
 
 def _clip_visual_kind(clip: ClipView) -> str:
-    if clip.kind is ClipKind.TEXT:
-        return "text_clip"
     # The element composition decides the visual role of a composite card.
     return "video_clip" if clip.has_video else "audio_clip"
 
@@ -3163,8 +3424,6 @@ def _composite_element_id(
 
 
 def _clip_theme_token(visual_kind: str) -> str:
-    if visual_kind == "text_clip":
-        return "accent"
     if visual_kind == "audio_clip":
         return "audio_clip"
     return "video_clip"

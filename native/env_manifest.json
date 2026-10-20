@@ -17,7 +17,12 @@
     "crate_versions": {
       "ffmpeg-next": "8.1.0",
       "ffmpeg-sys-next": "8.1.0",
-      "pyo3": "0.29.2"
+      "pyo3": "0.29.2",
+      "cosmic-text": "0.19.0",
+      "fontdb": "0.23.0",
+      "swash": "0.2.10",
+      "harfrust": "0.5.2",
+      "unicode-linebreak": "0.1.5"
     },
     "rustup_home": "%USERPROFILE%\\.rustup",
     "cargo_home": "%USERPROFILE%\\.cargo",
@@ -46,6 +51,26 @@
     "install_dir": ".native-deps/llvm/bin/libclang.dll",
     "sha256": "b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d",
     "required_by": "ffmpeg-sys-next bindgen build script"
+  },
+  "caption_renderer": {
+    "owner_module": "native/movix_native/src/caption.rs",
+    "dependency_classification": "mandatory runtime dependency of the native extension; not a Python movix.media dependency and not part of movix.core",
+    "font_discovery": "system fonts only (fontdb: Windows Fonts plus per-user Windows font directories); no bundled or embedded font",
+    "libraries": {
+      "cosmic-text": "0.19.0",
+      "fontdb": "0.23.0",
+      "swash": "0.2.10",
+      "harfrust": "0.5.2",
+      "unicode-linebreak": "0.1.5"
+    },
+    "layout_contract": {
+      "line_height": "line advance = 1.2 * font_size_pixels; reported block height = round(line_count * line advance)",
+      "font_size": "max(1, round(size_fraction * canvas_height))",
+      "wrapping": "explicit newline preserved; UAX#14 automatic wrap within max_width_fraction * canvas_width",
+      "shadow": "hard offset of the glyph alpha mask; no blur",
+      "outline": "separable max-filter dilation of the glyph alpha mask",
+      "maximum_text_characters": 2048
+    }
   },
   "environment_variables": {
     "RUSTUP_HOME": "%USERPROFILE%\\.rustup",

@@ -48,7 +48,6 @@ from movix.core import (
 from movix.core._clip import (
     AudioElement,
     Clip,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core import Project
@@ -66,7 +65,6 @@ def _project(
     elements: tuple[str, ...] = ("video", "audio"),
     primary: str | None = None,
     locked: bool = False,
-    subtitle_track: bool = False,
 ) -> Project:
     project = Project.create(
         name="Detach",
@@ -102,26 +100,13 @@ def _project(
         confirmed_stream_ids=("stream-v", "stream-a"),
     )
     editor = project.edit_timeline("timeline-detach")
-    track_kind = (
-        TrackKind.SUBTITLE
-        if all(kind == "subtitle" for kind in elements)
-        else TrackKind.MEDIA
-    )
     editor.add_track(
         track_id="track-1",
         name="M1",
-        kind=track_kind,
+        kind=TrackKind.MEDIA,
         sync_locked=False,
     )
-    if track_kind is TrackKind.MEDIA:
-        editor.set_main_media_track("track-1")
-    if subtitle_track:
-        editor.add_track(
-            track_id="track-s1",
-            name="S1",
-            kind=TrackKind.SUBTITLE,
-            sync_locked=False,
-        )
+    editor.set_main_media_track("track-1")
     clip_elements = tuple(
         _element(kind, index) for index, kind in enumerate(elements)
     )
@@ -150,15 +135,13 @@ def _element(kind: str, index: int):
         return VideoElement(
             "el-video", "asset-1", "stream-v", _ONE_SECOND, _ONE_SECOND
         )
-    if kind == "audio":
-        return AudioElement(
-            f"el-audio-{index}",
-            "asset-1",
-            "stream-a",
-            _ONE_SECOND,
-            _ONE_SECOND,
-        )
-    return SubtitleElement(f"el-subtitle-{index}", f"Cue {index}", _ONE_SECOND)
+    return AudioElement(
+        f"el-audio-{index}",
+        "asset-1",
+        "stream-a",
+        _ONE_SECOND,
+        _ONE_SECOND,
+    )
 
 
 def _open(
@@ -308,7 +291,7 @@ def test_router_partial_detach_keeps_the_remaining_container(tmp_path: Path) -> 
     assert layout[1][2][0][2] == ("el-audio-1",)
 
 
-@pytest.mark.parametrize("primary", ("video", "audio", "subtitle"))
+@pytest.mark.parametrize("primary", ("video", "audio"))
 def test_router_detach_all_inherits_the_primary_identity(
     tmp_path: Path,
     primary: str,
@@ -318,7 +301,7 @@ def test_router_detach_all_inherits_the_primary_identity(
     target = _open(
         router,
         _project(
-            elements=("video", "audio", "subtitle"),
+            elements=("video", "audio"),
             primary=primary,
         ),
         tmp_path / f"primary-{primary}.movix",
@@ -333,12 +316,11 @@ def test_router_detach_all_inherits_the_primary_identity(
         for track in project.timeline.tracks
         for clip in track.items
     }
-    assert len(all_clips) == 3
+    assert len(all_clips) == 2
     original = all_clips["clip-1"]
     primary_element = {
         "video": "el-video",
         "audio": "el-audio-1",
-        "subtitle": "el-subtitle-2",
     }[primary]
     assert tuple(element.id for element in original.elements) == (
         primary_element,
@@ -346,73 +328,6 @@ def test_router_detach_all_inherits_the_primary_identity(
     assert original.primary_element_id == primary_element
     for clip in all_clips.values():
         assert clip.timeline_range == _ONE_SECOND
-
-
-def test_router_detach_leaves_a_subtitle_only_container_on_a_subtitle_track(
-    tmp_path: Path,
-) -> None:
-    workspace = Workspace()
-    router = WorkspaceCommandRouter(workspace)
-    target = _open(
-        router,
-        _project(elements=("video", "subtitle")),
-        tmp_path / "subtitle.movix",
-    )
-
-    result = _detach(router, element_ids=("el-video",))
-    assert result.status is CommandResultStatus.EXECUTED
-    project = _session(workspace, target).observe().project
-    # Removing the video leaves a Subtitle-only container, which is not
-    # compatible with the Media source Track, so it migrates to a new Subtitle
-    # Track keeping the original Clip ID; the detached Video result gets its
-    # own Media Track directly below.
-    remaining = project.timeline.get_clip("clip-1")
-    assert all(
-        isinstance(element, SubtitleElement)
-        for element in remaining.elements
-    )
-    remaining_track = project.timeline.find_track_for_clip("clip-1")
-    assert remaining_track.kind is TrackKind.SUBTITLE
-    media_clips = [
-        clip
-        for track in project.timeline.tracks
-        if track.kind is TrackKind.MEDIA
-        for clip in track.items
-    ]
-    assert len(media_clips) == 1
-    assert isinstance(media_clips[0].elements[0], VideoElement)
-    assert project.sequence.main_media_track_id == "track-1"
-
-
-def test_router_detach_all_subtitle_only_uses_subtitle_tracks(
-    tmp_path: Path,
-) -> None:
-    workspace = Workspace()
-    router = WorkspaceCommandRouter(workspace)
-    target = _open(
-        router,
-        _project(elements=("subtitle", "subtitle")),
-        tmp_path / "subtitle-only.movix",
-    )
-
-    result = _detach(router)
-    assert result.status is CommandResultStatus.EXECUTED
-    project = _session(workspace, target).observe().project
-    # A pure-Subtitle Deck stays on Subtitle Tracks; no Subtitle result is ever
-    # routed to a distant Media lane.
-    assert all(
-        track.kind is TrackKind.SUBTITLE
-        for track in project.timeline.tracks
-        if track.items
-    )
-    all_clips = [
-        clip for track in project.timeline.tracks for clip in track.items
-    ]
-    assert len(all_clips) == 2
-    assert "clip-1" in {clip.id for clip in all_clips}
-    assert all(
-        isinstance(clip.elements[0], SubtitleElement) for clip in all_clips
-    )
 
 
 def test_router_detach_rejects_unknown_empty_and_duplicate_elements(

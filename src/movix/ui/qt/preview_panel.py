@@ -92,7 +92,16 @@ from movix.ui._keyframe_editor import (
     format_parameter_value,
 )
 
-from .real_media import QtAVPreviewFrame, QtPreviewFrame
+from .real_media import (
+    CAPTION_REASON_CANVAS_MISMATCH,
+    CAPTION_REASON_FALLBACK_REFUSED,
+    CAPTION_REASON_FONT_UNAVAILABLE,
+    CAPTION_REASON_MISSING_GLYPHS,
+    CAPTION_REASON_PAINT_FAILED,
+    QtAVPreviewFrame,
+    QtPreviewCaptionPaint,
+    QtPreviewFrame,
+)
 from ._color_panel import ClipColorPanel, ClipColorProjection, ProgramScopesPanel
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .semantic_theme import (
@@ -2127,6 +2136,27 @@ class ReferencePreviewPanel(QWidget):
             QSizePolicy.Policy.Fixed,
         )
 
+        # A restricted caption burn-in must stay visibly distinguishable from a
+        # reliable Program frame until the accepted Program frame no longer
+        # carries a restricted caption. It never blocks the monitor and never
+        # changes Project state.
+        self._caption_warning_label = QLabel("", self)
+        self._caption_warning_label.setObjectName(
+            "movix-preview-caption-warning"
+        )
+        self._caption_warning_label.setAccessibleName(
+            self.tr("Program caption preview restriction")
+        )
+        self._caption_warning_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self._caption_warning_label.setWordWrap(True)
+        self._caption_warning_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
+        )
+        self._caption_warning_label.setVisible(False)
+
         self._prev_frame_button = QPushButton(self)
         self._prev_frame_button.setObjectName("movix-preview-prev-frame")
         self._next_frame_button = QPushButton(self)
@@ -2289,6 +2319,7 @@ class ReferencePreviewPanel(QWidget):
         layout.setSpacing(6)
         layout.addWidget(self._preview_stage, 1)
         layout.addWidget(self._diagnostics_label, 0)
+        layout.addWidget(self._caption_warning_label, 0)
         layout.addWidget(self._transport, 0)
         layout.addWidget(self._record_bar_row, 0)
         layout.addWidget(self._record_controls, 0)
@@ -2750,6 +2781,7 @@ class ReferencePreviewPanel(QWidget):
         self._state = state
         self._av_state = None
         self._qt_av_frame = None
+        self._set_caption_warning(None)
         if state.request is not None and state.request.canvas is not None:
             self.configure_canvas(state.request.canvas)
         self._preview_label.set_gap(state.status is PreviewStatus.GAP)
@@ -2873,7 +2905,36 @@ class ReferencePreviewPanel(QWidget):
         self._qt_av_frame = frame
         self._reset_preview_pixmap_cache()
         self._render_preview_image()
+        self._set_caption_warning(frame.caption)
         return True
+
+    def caption_warning_text(self) -> str:
+        """Return the visible caption restriction, or "" when reliable."""
+
+        if not self._caption_warning_label.isVisible():
+            return ""
+        return self._caption_warning_label.text()
+
+    def _set_caption_warning(
+        self,
+        caption: QtPreviewCaptionPaint | None,
+    ) -> None:
+        """Publish or clear the displayed frame's caption restriction.
+
+        A reliable caption result and a frame without any caption both clear the
+        warning; a restricted result keeps a specific, non-blocking explanation
+        for as long as those pixels are displayed, so they can never be read as
+        a reliable Program result.
+        """
+
+        text = ""
+        if caption is not None and caption.restricted:
+            text = _caption_restriction_text(self, caption)
+        if self._caption_warning_label.text() != text:
+            self._caption_warning_label.setText(text)
+        self._caption_warning_label.setVisible(bool(text))
+        if self._caption_warning_label.toolTip() != text:
+            self._caption_warning_label.setToolTip(text)
 
     def configure_canvas(self, canvas: ProgramCanvas | None) -> None:
         """Update the target canvas aspect ratio from sequence settings."""
@@ -3125,6 +3186,9 @@ class ReferencePreviewPanel(QWidget):
         self._qt_av_frame = None
         self._reset_preview_pixmap_cache()
         self._preview_label.clear()
+        # The restricted caption belonged to the pixels that were just dropped;
+        # a placeholder or gap must not keep a stale report about them.
+        self._set_caption_warning(None)
 
     def _reset_preview_pixmap_cache(self) -> None:
         self._preview_source_frame = None
@@ -3395,6 +3459,63 @@ def _stable_playback_error_text(kind: object, code: object) -> str:
     return f"ERROR [{kind_value}/{code}]\n{label}"
 
 
+def _caption_restriction_text(
+    panel: "ReferencePreviewPanel",
+    caption: QtPreviewCaptionPaint,
+) -> str:
+    """One specific, translated explanation of a restricted caption frame.
+
+    The requested font family, the temporary family that was actually painted
+    and the affected Caption Track are always named, so a restricted monitor
+    frame can never be read as a reliable caption result.
+    """
+
+    reason = caption.reason
+    if reason == CAPTION_REASON_FONT_UNAVAILABLE:
+        return panel.tr(
+            "Restricted caption preview: the font {requested} is unavailable, "
+            "so {temporary} is shown for caption track {track}. This frame is "
+            "not a reliable caption result."
+        ).format(
+            requested=caption.requested_family,
+            temporary=caption.painted_family,
+            track=caption.track_id,
+        )
+    if reason == CAPTION_REASON_MISSING_GLYPHS:
+        return panel.tr(
+            "Restricted caption preview: the font {requested} has no glyphs "
+            "for {code_points} on caption track {track}. This frame is not a "
+            "reliable caption result."
+        ).format(
+            requested=caption.requested_family,
+            code_points=", ".join(
+                str(value) for value in caption.missing_glyphs
+            ),
+            track=caption.track_id,
+        )
+    if reason == CAPTION_REASON_FALLBACK_REFUSED:
+        return panel.tr(
+            "Restricted caption preview: no caption was painted for caption "
+            "track {track} because this preview may not substitute a missing "
+            "font. This frame is not a reliable caption result."
+        ).format(track=caption.track_id)
+    if reason == CAPTION_REASON_CANVAS_MISMATCH:
+        return panel.tr(
+            "Restricted caption preview: the Program frame size does not match "
+            "the caption canvas of caption track {track}, so no caption was "
+            "painted. This frame is not a reliable caption result."
+        ).format(track=caption.track_id)
+    if reason == CAPTION_REASON_PAINT_FAILED:
+        return panel.tr(
+            "Restricted caption preview: the caption of caption track {track} "
+            "could not be painted. This frame is not a reliable caption result."
+        ).format(track=caption.track_id)
+    return panel.tr(
+        "Restricted caption preview for caption track {track}. This frame is "
+        "not a reliable caption result."
+    ).format(track=caption.track_id)
+
+
 def _playback_kind_matches_code(kind: str, code: str) -> bool:
     if code in {
         "invalid_project",
@@ -3554,23 +3675,37 @@ def _av_diagnostics_text(state: AVPreviewState) -> str:
         lines.append("failure=" + error_text.split("\n", 1)[0])
     request = state.video_request
     if request is not None:
-        layer = request.top_layer
-        lines.extend(
-            (
-                f"clip={layer.clip_id}",
-                f"asset={layer.asset_id}",
-                f"stream={layer.stream_id}",
-                f"source_time={_format_time(layer.source_time)}",
-                f"sample_time={_format_time(layer.sample_time)}",
-                "source_frame="
-                + (
-                    "unknown"
-                    if layer.source_frame is None
-                    else str(layer.source_frame)
-                ),
-                f"target={layer.media_target.normalized_absolute_path}",
+        if request.has_video_layers:
+            layer = request.top_layer
+            lines.extend(
+                (
+                    f"clip={layer.clip_id}",
+                    f"asset={layer.asset_id}",
+                    f"stream={layer.stream_id}",
+                    f"source_time={_format_time(layer.source_time)}",
+                    f"sample_time={_format_time(layer.sample_time)}",
+                    "source_frame="
+                    + (
+                        "unknown"
+                        if layer.source_frame is None
+                        else str(layer.source_frame)
+                    ),
+                    f"target={layer.media_target.normalized_absolute_path}",
+                )
             )
-        )
+        else:
+            # A Program canvas frame has no media source; name the caption cue
+            # the shared stage paints on the canonical black canvas.
+            caption = request.caption
+            lines.extend(
+                (
+                    "source=program_canvas",
+                    "caption_track="
+                    + ("none" if caption is None else caption.track_id),
+                    "caption_cue="
+                    + ("none" if caption is None else caption.cue_id),
+                )
+            )
     return "  |  ".join(lines)
 
 
@@ -3582,7 +3717,7 @@ def _diagnostics_text(state: PreviewState) -> str:
         f"status={state.status.value}",
     ]
     request = state.request
-    if request is not None:
+    if request is not None and request.has_video_layers:
         layer = request.top_layer
         lines.extend(
             (

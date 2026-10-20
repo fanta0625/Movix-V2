@@ -52,10 +52,15 @@ from movix.export import (
     LIBX264_REFERENCE_V1,
     PyAVExportBackend,
     STANDARD_H264_SDR_V2,
+    CaptionBurnInBlockReason,
+    build_caption_sidecar_plan,
+    evaluate_caption_burn_in,
     evaluate_export_program_preflight,
+    export_caption_sidecar as _publish_caption_sidecar,
     local_file_publication_issue,
     observe_local_file,
 )
+from movix.app import CaptionSidecarCommandPayload
 from movix.export.preflight import _export_result_issue_code
 from movix.media import (
     MediaObservationBatchDelivery,
@@ -89,7 +94,6 @@ _EXPORT_PLAN_CODES = frozenset(
         "range_crosses_eos",
         "audio_only_program",
         "independent_audio_clip",
-        "text_clip",
         "unrecognized_core_object",
         "unrecognized_core_enum",
         "required_semantic_fact_missing",
@@ -216,6 +220,10 @@ _EXPORT_BACKEND_STABLE_MESSAGES = {
     ExportBackendErrorCode.FILTER_UNAVAILABLE.value: "Export video filter is unavailable.",
     ExportBackendErrorCode.ENCODER_OPEN_FAILED.value: "Export encoder could not be opened.",
     ExportBackendErrorCode.OPTION_REJECTED.value: "Export encoder rejected its configuration.",
+    ExportBackendErrorCode.CAPTION_FONT_UNAVAILABLE.value: "Export blocked: the main Caption Track font or glyph coverage is not reliable. Replace the font or fix the text.",
+    ExportBackendErrorCode.CAPTION_NO_MAIN_TRACK.value: "Export blocked: no main Caption Track is selected.",
+    ExportBackendErrorCode.CAPTION_NO_CUES.value: "Export blocked: the main Caption Track has no cues.",
+    ExportBackendErrorCode.CAPTION_SIDECAR_UNREPRESENTABLE.value: "The SRT sidecar could not be written.",
     ExportBackendErrorCode.TIMESTAMP_VIOLATION.value: "Export timing validation failed.",
     ExportBackendErrorCode.FRAME_COUNT_MISMATCH.value: "Export frame validation failed.",
     ExportBackendErrorCode.ENCODE_FAILED.value: "Export encoding failed.",
@@ -997,6 +1005,14 @@ class _WorkspaceExportRuntime(QObject):
                 phase="preflight",
             )
         if result.program is not None:
+            caption_error = self._caption_burn_in_error(result.program)
+            if caption_error is not None:
+                self._observe_export_failure(
+                    code=caption_error.code,
+                    phase="preflight",
+                    correlation=delivery_correlation,
+                )
+                return caption_error
             self._last_admission_correlation = delivery_correlation
             return result.program
         status = getattr(getattr(result.result, "status", None), "value", None)
@@ -1023,6 +1039,86 @@ class _WorkspaceExportRuntime(QObject):
             _stable_export_message(code, phase),
             phase=phase,
         )
+
+    def _caption_burn_in_error(
+        self,
+        program: object,
+    ) -> CommandOwnerError | None:
+        """Block a burn-in Export while the caption font is not reliable.
+
+        Captions only participate when the frozen Program actually carries a
+        main-Track caption layer, so a project without captions keeps its
+        existing Export path unchanged.
+        """
+
+        captions = getattr(program, "captions", ()) or ()
+        if not captions:
+            return None
+        readiness = evaluate_caption_burn_in(self._project)
+        if readiness.ready:
+            return None
+        reason = readiness.reason
+        if reason in (
+            CaptionBurnInBlockReason.FONT_MISSING,
+            CaptionBurnInBlockReason.GLYPH_MISSING,
+            CaptionBurnInBlockReason.FONT_OBSERVER_UNAVAILABLE,
+        ):
+            code = ExportBackendErrorCode.CAPTION_FONT_UNAVAILABLE.value
+        elif reason is CaptionBurnInBlockReason.EMPTY_TRACK:
+            code = ExportBackendErrorCode.CAPTION_NO_CUES.value
+        else:
+            code = ExportBackendErrorCode.CAPTION_NO_MAIN_TRACK.value
+        return CommandOwnerError(
+            "export",
+            code,
+            _stable_export_message(code, "preflight"),
+            phase="preflight",
+        )
+
+    def export_caption_sidecar(
+        self,
+        payload: CaptionSidecarCommandPayload,
+    ) -> CommandOwnerError | None:
+        """Publish one independent SRT file for the frozen main Track.
+
+        The publication uses the shared atomic boundary of the Export owner and
+        makes no cross-file atomic claim with the video. Nothing here mutates
+        the Project, history or dirty.
+        """
+
+        self._ensure_open()
+        if not isinstance(payload, CaptionSidecarCommandPayload):
+            raise TypeError("payload must be a CaptionSidecarCommandPayload")
+        try:
+            plan = build_caption_sidecar_plan(
+                self._project,
+                job_id=f"caption-sidecar-{uuid4().hex}",
+                project_revision=self._project_revision,
+                target_path=payload.target_path,
+                target_observation=payload.observation,
+            )
+            receipt = _publish_caption_sidecar(plan)
+        except ExportBackendError as error:
+            return CommandOwnerError(
+                "export",
+                error.code.value,
+                _stable_export_message(error.code.value, "publish"),
+                phase="publish",
+                details=(("reason", str(error.details.get("reason", ""))),),
+            )
+        except (TypeError, ValueError) as error:
+            return CommandOwnerError(
+                "export",
+                ExportBackendErrorCode.CAPTION_SIDECAR_UNREPRESENTABLE.value,
+                _stable_export_message(
+                    ExportBackendErrorCode.CAPTION_SIDECAR_UNREPRESENTABLE.value,
+                    "publish",
+                ),
+                phase="publish",
+                details=(("reason", type(error).__name__),),
+            )
+        self._last_sidecar_receipt = receipt
+        return None
 
     def _observe_export_failure(
         self,

@@ -25,11 +25,12 @@ from movix.core import (
     TimeRange,
     VideoStream,
 )
-from movix.core._clip import TrackKind, ElementKind
+from movix.core import TrackKind
+from movix.core._clip import ElementKind
 from movix.core._placement import PlacementComponent, assemble_clip
 from movix.core import Project
 from movix.core._project_codec import (
-    PROJECT_JSON_V10_SCHEMA,
+    PROJECT_JSON_V11_SCHEMA,
     project_from_bytes,
     project_from_dict,
     project_to_bytes,
@@ -356,7 +357,7 @@ def test_dict_round_trip_uses_only_the_v06_schema() -> None:
     project = _populated_project()
     document = project_to_dict(project, target_context=_CONTEXT)
 
-    assert document["schema"] == PROJECT_JSON_V10_SCHEMA
+    assert document["schema"] == PROJECT_JSON_V11_SCHEMA
     assert "av_clip_links" not in document["timeline"]
     assert "main_video_track_id" not in document["sequence"]
     assert document["sequence"]["main_media_track_id"] == "track-1"
@@ -480,80 +481,6 @@ def test_detach_all_and_replay_keep_identity_and_ownership() -> None:
     assert project.timeline.get_track("track-1").items[0].id == "clip-1"
     assert project.timeline.get_track("track-2").items[0].id == "clip-2"
     assert project.timeline.get_track("track-3").items[0].id == "clip-3"
-
-
-def test_remaining_subtitle_only_result_moves_to_a_legal_subtitle_track() -> None:
-    project = _project()
-    editor = project.edit_timeline("timeline-1")
-    track = editor.add_track(
-        track_id="track-1",
-        name="M1",
-        kind=TrackKind.MEDIA,
-        muted=True,
-        soloed=True,
-    )
-    clip = assemble_clip(
-        clip_id="clip-1",
-        name="Mixed",
-        at=_seconds(100),
-        components=(
-            _component("element-a1", "stream-a1", ElementKind.AUDIO, start=3, duration=4),
-        ),
-    )
-    subtitle_clip = _with_subtitle(clip)
-    editor.insert_clip(track.id, subtitle_clip)
-    editor.set_main_media_track(track.id)
-
-    result = editor.detach_clip(
-        "clip-1",
-        ["element-a1"],
-        new_clip_ids=["clip-2"],
-        new_track_ids=("track-sub", "track-media-audio"),
-        new_track_names=("S1", "M1"),
-    )
-
-    # Remaining {Subtitle} keeps the original Clip ID but must move to a
-    # Subtitle Track (its content is no longer Media-compatible).
-    assert result.remaining is not None
-    assert result.remaining.clip_id == "clip-1"
-    assert result.remaining.track_id == "track-sub"
-    assert result.remaining.moved_to_new_track is True
-    subtitle_track = project.timeline.get_track("track-sub")
-    assert subtitle_track.kind is TrackKind.SUBTITLE
-    # C1: a Subtitle承接 Track takes the only legal control state, never the
-    # source Track's mute/solo, and it carries no audio contribution.
-    assert subtitle_track.muted is False
-    assert subtitle_track.soloed is False
-    audio_track = project.timeline.get_track("track-media-audio")
-    assert audio_track.kind is TrackKind.MEDIA
-    assert audio_track.muted is True
-    assert audio_track.soloed is True
-    # Source Track is retained even though it is now empty, and the main Track
-    # identity is unchanged.
-    assert project.timeline.get_track("track-1").items == ()
-    assert project.sequence.main_media_track_id == "track-1"
-    _round_trip_project(project)
-
-
-def _with_subtitle(clip):
-    from movix.core._clip import Clip, SubtitleElement
-
-    return Clip(
-        id=clip.id,
-        name=clip.name,
-        timeline_range=clip.timeline_range,
-        elements=(
-            clip.audio_elements[0],
-            SubtitleElement("element-s", "Cue", TimeRange(_seconds(0), _seconds(2))),
-        ),
-        primary_element_id="element-a1",
-        metadata=clip.metadata,
-    )
-
-
-def _round_trip_project(project: Project) -> None:
-    restored = _round_trip(project)
-    _assert_equivalent(project, restored)
 
 
 def test_detach_failure_leaves_the_project_unchanged() -> None:

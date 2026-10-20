@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.10",
+  "schema": "movix.project.v0.11",
   "id": "project-preview-hard-cut",
   "name": "Movix dual-source hard-cut fixture",
   "metadata": {},
@@ -107,6 +107,7 @@
     },
     "markers": [],
     "main_media_track_id": "track-v1",
+    "main_caption_track_id": null,
     "color_interpretations": [
       {
         "asset_id": "asset-hard-cut-a",
@@ -162,6 +163,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",

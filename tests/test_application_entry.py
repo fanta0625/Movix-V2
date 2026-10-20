@@ -1500,7 +1500,6 @@ def test_preview_validator_covers_registered_typed_codes_and_rejects_terminal_se
     from movix.program import (
         ProgramInvalidCode,
         ProgramUnknownCode,
-        ProgramUnsupportedCode,
     )
 
     typed_rows = (
@@ -1511,7 +1510,6 @@ def test_preview_validator_covers_registered_typed_codes_and_rejects_terminal_se
                 code.value.encode("ascii")
                 for code in (
                     *ProgramInvalidCode,
-                    *ProgramUnsupportedCode,
                     *ProgramUnknownCode,
                 )
             ),

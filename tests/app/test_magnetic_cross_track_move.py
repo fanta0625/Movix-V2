@@ -11,7 +11,11 @@ rejected with no partial commit.
 """
 
 from __future__ import annotations
-from tests.core.support import insert_av_clip, insert_media_clip, insert_subtitle_clip
+from tests.core.support import (
+    insert_av_clip,
+    insert_caption_track,
+    insert_media_clip,
+)
 
 from fractions import Fraction
 
@@ -84,7 +88,7 @@ def _project(*, v2_sync_locked: bool = False, main_clips: bool = True) -> Projec
     editor = project.edit_timeline(project.timeline.id)
     editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
     editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
-    editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
+    insert_caption_track(editor, track_id="track-s1", name="S1")
     editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
     editor.set_track_sync_locked("track-v2", v2_sync_locked)
     if main_clips:
@@ -108,12 +112,6 @@ def _project(*, v2_sync_locked: bool = False, main_clips: bool = True) -> Projec
         at=_seconds(7),
         source_range=TimeRange(_seconds(0), _seconds(2)),
         clip_id="audio-downstream",
-    )
-    insert_subtitle_clip(editor,
-        track_id="track-s1",
-        text="subtitle",
-        timeline_range=TimeRange(_seconds(7), _seconds(2)),
-        clip_id="subtitle-downstream",
     )
     insert_media_clip(editor, editor.project,
         track_id="track-v2",
@@ -285,7 +283,6 @@ def test_move_out_compacts_only_main_source_and_places_exactly() -> None:
     assert entries["clip-b"].target_track_id == "track-v2"
     assert entries["clip-c"].at == _seconds(3)
     assert "audio-downstream" not in entries
-    assert "subtitle-downstream" not in entries
     # The target and unrelated Tracks keep their absolute times regardless of
     # sync lock.
     assert "overlay-downstream" not in entries
@@ -301,7 +298,6 @@ def test_move_out_compacts_only_main_source_and_places_exactly() -> None:
     assert _starts(after, "track-v2")["clip-b"] == _seconds(10)
     assert _starts(after, "track-v1")["clip-c"] == _seconds(3)
     assert _starts(after, "track-a1")["audio-downstream"] == _seconds(7)
-    assert _starts(after, "track-s1")["subtitle-downstream"] == _seconds(7)
     assert _starts(after, "track-v2")["overlay-downstream"] == _seconds(7)
     assert session.observe().editing.history.entry_count == 1
 
@@ -328,7 +324,6 @@ def test_move_in_inserts_at_boundary_and_pushes() -> None:
     assert entries["clip-b"].at == _seconds(5)
     assert entries["clip-c"].at == _seconds(9)
     assert "audio-downstream" not in entries
-    assert "subtitle-downstream" not in entries
 
     _, session = _stage(project)
     from movix.app import TimelineEditCoordinator
@@ -374,7 +369,6 @@ def test_move_out_preserves_sync_locked_target_content() -> None:
     assert entries["clip-b"].at == _seconds(0)
     assert entries["clip-c"].at == _seconds(4)
     assert "audio-downstream" not in entries
-    assert "subtitle-downstream" not in entries
 
 
 def test_move_out_candidate_validates_the_compacted_final_state() -> None:
@@ -633,7 +627,6 @@ def test_move_out_shifts_downstream_main_only() -> None:
     assert entries["clip-c"].at == _seconds(4)
     # Independent tracks keep absolute time; there is no companion to follow.
     assert "audio-downstream" not in entries
-    assert "subtitle-downstream" not in entries
     assert "overlay-downstream" not in entries
 
     _, session = _stage(project)
@@ -645,9 +638,6 @@ def test_move_out_shifts_downstream_main_only() -> None:
     assert result.status is ProjectEditStatus.COMMITTED
     after = coordinator.observe().project.timeline
     assert after.get_clip("audio-downstream").timeline_range.start == (
-        _seconds(7)
-    )
-    assert after.get_clip("subtitle-downstream").timeline_range.start == (
         _seconds(7)
     )
     assert after.get_clip("overlay-downstream").timeline_range.start == (
@@ -936,7 +926,6 @@ def test_move_in_displaces_main_downstream_only() -> None:
     entries = _moves(plan)
     assert entries["clip-c"].at == _seconds(9)
     assert "audio-downstream" not in entries
-    assert "subtitle-downstream" not in entries
     _, session = _stage(project)
     from movix.app import TimelineEditCoordinator
     from movix.editing import ProjectEditStatus

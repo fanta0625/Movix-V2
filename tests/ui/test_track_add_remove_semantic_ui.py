@@ -14,18 +14,22 @@ pytestmark = pytest.mark.skipif(
 )
 
 from movix.core import (
+    ContainerStreamBinding,
     FrameRate,
+    LocalSemanticMediaTarget,
     MediaPathFlavor,
     ProgramCanvas,
     ProgramSettings,
     ProjectDocumentContext,
+    StreamKind,
     Time,
     TrackKind,
+    VideoStream,
 )
 from movix.core._project_codec import project_to_bytes
 from movix.core import Project
 
-from tests.ui.support.composite import subtitle_clip
+from tests.ui.support.composite import video_clip
 
 
 def _make_test_project_file(path: Path, *, with_clip: bool = False) -> Path:
@@ -42,14 +46,34 @@ def _make_test_project_file(path: Path, *, with_clip: bool = False) -> Path:
     editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
     editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
     if with_clip:
-        editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
+        import os
+
+        project.add_asset(
+            asset_id="asset-s1",
+            name="S1 media",
+            semantic_media_target=LocalSemanticMediaTarget(
+                MediaPathFlavor.WINDOWS if os.name == "nt"
+                else MediaPathFlavor.POSIX,
+                str((path.parent / "s1.mov").resolve()).replace("\\", "/"),
+            ),
+            streams=(
+                VideoStream(
+                    id="stream-s1",
+                    duration=Time.seconds(20),
+                    frame_rate=FrameRate(30, 1),
+                    binding=ContainerStreamBinding(0, StreamKind.VIDEO, 1),
+                ),
+            ),
+        )
+        editor.add_track(name="S1", kind=TrackKind.MEDIA, track_id="track-s1")
         editor.insert_clip(
             "track-s1",
-            subtitle_clip(
+            video_clip(
                 "clip-s1-001",
-                "Non Empty Subtitle",
+                "asset-s1",
+                "stream-s1",
                 duration=Time.seconds(5),
-                name="TextClip 1",
+                name="Non Empty Clip",
             ),
         )
     import os
@@ -207,7 +231,7 @@ def test_semantic_timeline_delete_non_empty_track_rejected_with_feedback_and_loc
         timeline = workspace.timeline()
         session = _current_session(window)
 
-        # Initial: V1, A1, S1 (with TextClip 1 on S1)
+        # Initial: V1, A1, S1 (with a non-empty Clip on S1)
         workspace.wait_for(
             lambda: timeline.track_count() == 3,
             description="initial 3 tracks rendered in timeline",

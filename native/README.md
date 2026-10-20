@@ -41,6 +41,48 @@ Opacity and Normal/Multiply/Screen/Overlay blending are executed by the single
 shared `compositor.rs` implementation; decode input color normalization and
 strict physical presentation remain outside this boundary.
 
+### Shared caption layout and rasterization
+
+`native/movix_native/src/caption.rs` owns the single physical Caption stage.
+Both Program Preview and Export reach it through the same
+`caption::paint_rgb24` implementation: `compose_canvas_layers` paints an
+optional caption after the ordered video layers, and the standalone
+`paint_caption_rgb24` / `movix.media.paint_caption_on_canvas` entry uses the
+same call. The stage accepts the already-resolved Core `CaptionStyle` values
+and cue text; it never reads Project/Timeline semantics and never owns a second
+text layout.
+
+Layout and rasterization use [cosmic-text](https://crates.io/crates/cosmic-text)
+0.19.0 with fontdb system font discovery (Windows Fonts plus the per-user font
+directories), HarfRust shaping, unicode-linebreak UAX#14 opportunities and swash
+glyph masks. Fonts are discovered from the system; no font is bundled or
+embedded. The module is a mandatory runtime dependency of the native extension
+(not a Python `movix.media` dependency and not part of `movix.core`).
+
+Documented caption contract facts:
+
+* explicit `\n` breaks are preserved and automatic wrapping never exceeds
+  `max_width_fraction * canvas_width`;
+* the line advance is exactly `1.2 * font_size_pixels` and the reported block
+  height is `round(line_count * line_advance)`, where
+  `font_size_pixels = round(size_fraction * canvas_height)` (at least one
+  pixel);
+* alignment is resolved inside the tight block, and `position` is the block
+  anchor (x = alignment edge, y = vertical centre);
+* background is a padded solid rectangle drawn first; shadow is a hard-offset
+  glyph-mask copy with no blur; outline is a separable max-filter dilation of
+  the glyph mask drawn under the glyphs;
+* glyphs are 8-bit alpha coverage masks, composited as straight-alpha
+  source-over and rounded once when the caption region is written back to
+  RGB24; the result is byte-deterministic;
+* a missing family is a typed `caption_font_missing` failure. Missing glyphs
+  are always reported from the selected face; `allow_fallback=False` skips
+  them, while `allow_fallback=True` may use the system fallback face and sets
+  `used_fallback` (restricted preview only);
+* text is capped at 2048 characters. Every region allocation is checked
+  against `MAX_CANVAS_DIMENSION` and `MAX_CANVAS_WORKING_BYTES` before use,
+  and a block outside the canvas is clipped without panicking.
+
 The audio executor (`native/movix_native/src/audio_executor.rs`) owns the
 Preview audio work management: the bounded work queue, the latest-wins
 authoritative task selection, generation cancellation and the result acceptance
@@ -132,7 +174,7 @@ verifies every hash, and `tools/native/check_native_env.py` re-verifies them.
 | `libclang` (bindgen) | PyPI `libclang` 18.1.1; `libclang.dll` SHA-256 `b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d` |
 | Rust toolchain | stable-x86_64-pc-windows-msvc, `rustc`/`cargo` 1.98.1 |
 | PyAV coexistence | PyAV 17.1.0 bundles FFmpeg 8.0 (libavcodec 62.28.101, libavutil 60.26.101); same major ABI, distinct hashed DLL names |
-| Crates | `ffmpeg-next` 8.1.0, `ffmpeg-sys-next` 8.1.0, `pyo3` 0.29.2 (`abi3-py311`) |
+| Crates | `ffmpeg-next` 8.1.0, `ffmpeg-sys-next` 8.1.0, `pyo3` 0.29.2 (`abi3-py311`), `cosmic-text` 0.19.0, `fontdb` 0.23.0, `swash` 0.2.10, `harfrust` 0.5.2, `unicode-linebreak` 0.1.5 |
 
 The provider is LGPL without GPL/nonfree components.  Windows finds the
 runtime DLLs either next to the extension (bundled by the build tool) or via

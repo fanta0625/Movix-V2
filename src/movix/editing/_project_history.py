@@ -75,6 +75,8 @@ class TimelineChange:
     after_timeline: Timeline
     before_main_media_track_id: EntityId | None = None
     after_main_media_track_id: EntityId | None = None
+    before_main_caption_track_id: EntityId | None = None
+    after_main_caption_track_id: EntityId | None = None
 
     def __post_init__(self) -> None:
         sequence_id = validate_entity_id(self.sequence_id)
@@ -92,9 +94,21 @@ class TimelineChange:
             before_main = validate_entity_id(before_main)
         if after_main is not None:
             after_main = validate_entity_id(after_main)
+        before_caption = self.before_main_caption_track_id
+        after_caption = self.after_main_caption_track_id
+        if before_caption is not None:
+            before_caption = validate_entity_id(before_caption)
+        if after_caption is not None:
+            after_caption = validate_entity_id(after_caption)
         object.__setattr__(self, "sequence_id", sequence_id)
         object.__setattr__(self, "before_main_media_track_id", before_main)
         object.__setattr__(self, "after_main_media_track_id", after_main)
+        object.__setattr__(
+            self, "before_main_caption_track_id", before_caption
+        )
+        object.__setattr__(
+            self, "after_main_caption_track_id", after_caption
+        )
 
     @property
     def timeline_id(self) -> EntityId:
@@ -104,7 +118,10 @@ class TimelineChange:
     def is_no_op(self) -> bool:
         return (
             self.before_timeline == self.after_timeline
-            and self.before_main_media_track_id == self.after_main_media_track_id
+            and self.before_main_media_track_id
+            == self.after_main_media_track_id
+            and self.before_main_caption_track_id
+            == self.after_main_caption_track_id
         )
 
     @property

@@ -113,6 +113,7 @@ def _empty_media_track(
         "audio_level_db": {"numerator": 0, "denominator": 1},
         "metadata": {},
         "items": [],
+        "caption": None,
     }
 
 

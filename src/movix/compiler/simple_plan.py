@@ -27,7 +27,6 @@ from movix.core import (
 from movix.core._clip import (
     AudioElement,
     Clip,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._project import Project, Sequence as ProjectSequence
@@ -359,17 +358,14 @@ def _add_track(editor: object, data: object, path: str) -> None:
         f"{path}.kind",
         ErrorCode.INVALID_TRACK,
     )
-    if plan_kind in ("video", "audio", "media"):
-        kind = TrackKind.MEDIA
-    elif plan_kind == "subtitle":
-        kind = TrackKind.SUBTITLE
-    else:
+    if plan_kind not in ("video", "audio", "media"):
         raise CoreError(
             ErrorCode.INVALID_TRACK,
-            "Simple Plan track kind must be video, audio, media or subtitle",
+            "Simple Plan track kind must be video, audio or media",
             path=f"{path}.kind",
             details={"value": plan_kind},
         )
+    kind = TrackKind.MEDIA
     editor.add_track(  # type: ignore[attr-defined]
         track_id=_str(
             _required(track, "id", f"{path}.id", ErrorCode.INVALID_TRACK),
@@ -393,18 +389,14 @@ def _insert_item(editor: object, data: object, path: str) -> None:
         f"{path}.type",
         ErrorCode.INVALID_CLIP,
     )
-    if item_type == "media":
-        _insert_media_item(editor, item, path)
-        return
-    if item_type == "text":
-        _insert_text_item(editor, item, path)
-        return
-    raise CoreError(
-        ErrorCode.INVALID_CLIP,
-        "Simple Plan item type must be media or text",
-        path=f"{path}.type",
-        details={"type": item_type},
-    )
+    if item_type != "media":
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Simple Plan item type must be media",
+            path=f"{path}.type",
+            details={"type": item_type},
+        )
+    _insert_media_item(editor, item, path)
 
 
 def _insert_media_item(
@@ -501,61 +493,6 @@ def _insert_media_item(
         ),
     )
     editor.insert_clip(track_id, clip)  # type: ignore[attr-defined]
-
-
-def _insert_text_item(
-    editor: object, item: Mapping[str, object], path: str
-) -> None:
-    clip_id = _str(
-        _required(item, "id", f"{path}.id", ErrorCode.INVALID_CLIP),
-        f"{path}.id",
-        ErrorCode.INVALID_CLIP,
-    )
-    timeline_range = TimeRange(
-        start=_time(
-            _required(
-                item,
-                "timeline_start",
-                f"{path}.timeline_start",
-                ErrorCode.INVALID_CLIP,
-            ),
-            f"{path}.timeline_start",
-        ),
-        duration=_time(
-            _required(
-                item,
-                "duration",
-                f"{path}.duration",
-                ErrorCode.INVALID_CLIP,
-            ),
-            f"{path}.duration",
-        ),
-    )
-    element = SubtitleElement(
-        f"{clip_id}-element",
-        _str(
-            _required(item, "text", f"{path}.text", ErrorCode.INVALID_CLIP),
-            f"{path}.text",
-            ErrorCode.INVALID_CLIP,
-        ),
-        TimeRange(start=Time.zero(), duration=timeline_range.duration),
-    )
-    clip = Clip(
-        clip_id,
-        _optional_str(item.get("name"), f"{path}.name", default=""),
-        timeline_range,
-        (element,),
-        primary_element_id=element.id,
-        metadata=_metadata(item.get("metadata"), f"{path}.metadata"),
-    )
-    editor.insert_clip(  # type: ignore[attr-defined]
-        _str(
-            _required(item, "track_id", f"{path}.track_id", ErrorCode.INVALID_CLIP),
-            f"{path}.track_id",
-            ErrorCode.INVALID_CLIP,
-        ),
-        clip,
-    )
 
 
 def _required(

@@ -12,6 +12,7 @@ from movix.core import (
     TimeRange,
 )
 from movix.program import (
+    ProgramCaptionLayer,
     ProgramEvaluationSuccess,
     ProgramExecutionWindow,
     ProgramExecutionWindowAudio,
@@ -19,7 +20,7 @@ from movix.program import (
     ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
-from movix.ui import PreviewLayerRequest, PreviewRequest
+from movix.ui import PreviewCaptionRequest, PreviewLayerRequest, PreviewRequest
 
 from .preview_audio import (
     PreviewAudioResolution,
@@ -123,14 +124,72 @@ class _ProgramPreviewProjection:
                 details={"at": repr(at)},
             )
         samples = self._window.video_samples_at(at)
+        canvas = self._window.canvas_intent.canvas
         if not samples:
-            return None
+            # No video contribution at this frame.  A visible main-Track cue
+            # still makes it a Program frame: the Program canvas supplies the
+            # canonical black background and the shared caption stage paints
+            # the cue, exactly as Export burns it in over a gap.  A gap without
+            # a cue stays a gap.
+            frame_time = self._frame_time(at)
+            caption = self._caption_request(frame_time)
+            if caption is None:
+                return None
+            return PreviewRequest(
+                generation=generation,
+                timeline_id=self.timeline_id,
+                timeline_time=frame_time,
+                canvas=canvas,
+                layers=(),
+                caption=caption,
+            )
+        frame_time = samples[0].program_time
         return PreviewRequest(
             generation=generation,
             timeline_id=self.timeline_id,
-            timeline_time=samples[0].program_time,
-            canvas=self._window.canvas_intent.canvas,
+            timeline_time=frame_time,
+            canvas=canvas,
             layers=tuple(self._layer_request(sample) for sample in samples),
+            caption=self._caption_request(frame_time),
+        )
+
+    def _frame_time(self, at: Time) -> Time:
+        """Floor one Program time to the Sequence edit-rate frame grid."""
+
+        position = at.to_fraction() * Fraction(
+            self.edit_rate.numerator, self.edit_rate.denominator
+        )
+        index = position.numerator // position.denominator
+        return Time.frames(index, self.edit_rate)
+
+    def _caption_request(
+        self,
+        at: Time,
+    ) -> PreviewCaptionRequest | None:
+        """Project the visible main-Caption-Track cue of one Program time.
+
+        Visibility, cue identity and the unified style are owned by the Program
+        execution window; this adapter only forwards that value.  Preview is a
+        monitor, so a restricted (fallback) paint is allowed here whereas
+        Export refuses it.
+        """
+
+        layer = self._window.caption_at(at)
+        if layer is None:
+            return None
+        if not isinstance(layer, ProgramCaptionLayer):
+            raise TypeError(
+                "Program execution window returned an unsupported caption value"
+            )
+        return PreviewCaptionRequest(
+            track_id=layer.track_id,
+            cue_id=layer.cue_id,
+            language=layer.language,
+            text=layer.text,
+            style=layer.style,
+            timeline_range=layer.timeline_range,
+            frame_time=at if layer.frame_time is None else layer.frame_time,
+            fallback_allowed=True,
         )
 
     def _layer_request(

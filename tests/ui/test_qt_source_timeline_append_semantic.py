@@ -149,7 +149,7 @@ def _prepare(tmp_path: Path, project: str, *media: str) -> Path:
         shutil.copy2((_FIXTURES / name).resolve(), tmp_path / name)
     target = tmp_path / project
     shutil.copy2((_FIXTURES / project).resolve(), target)
-    # Normalise a v0.6 document so a Source patch resolves the documented
+    # Normalise the document so a Source patch resolves the documented
     # default target when several Media Tracks exist.
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
@@ -157,7 +157,7 @@ def _prepare(tmp_path: Path, project: str, *media: str) -> Path:
         return target
     sequence = data.get("sequence")
     if (
-        data.get("schema") == "movix.project.v0.10"
+        data.get("schema") == "movix.project.v0.11"
         and isinstance(sequence, dict)
         and sequence.get("main_media_track_id") is None
     ):

@@ -6,7 +6,7 @@ Owner: ``movix.core``. This module is the production consumer of
 entry to ``parse_clip`` / ``clip_document`` so the Clip document shape has
 exactly one owner.
 
-Status: **production reader/writer.** ``movix.project.v0.10`` is the only writer
+Status: **production reader/writer.** ``movix.project.v0.11`` is the only writer
 format; the reader accepts only v0.9. v0.4 and v0.5 documents are
 rejected structurally.
 
@@ -25,11 +25,12 @@ Track id belongs to the Sequence fragment, not to the graph.
 
 from __future__ import annotations
 
+from ._caption import CaptionTrack
+from ._caption_codec import caption_document, parse_caption
 from ._clip import Clip
 from ._clip_codec import (
     clip_document,
     parse_clip,
-    parse_track_kind,
 )
 from ._timeline import (
     Timeline,
@@ -58,16 +59,40 @@ from ._project_document_fields import (
     _string,
 )
 from ._types import JSONValue
+from .enums import TrackKind
 from .errors import CoreError
 
 __all__ = (
     "TIMELINE_DOCUMENT_FIELDS",
     "TRACK_DOCUMENT_FIELDS",
+    "TRACK_KIND_CAPTION_TOKEN",
+    "TRACK_KIND_MEDIA_TOKEN",
     "parse_timeline",
     "parse_track",
+    "parse_track_kind",
     "timeline_document",
     "track_document",
 )
+
+TRACK_KIND_MEDIA_TOKEN = TrackKind.MEDIA.value
+TRACK_KIND_CAPTION_TOKEN = TrackKind.CAPTION.value
+
+
+def parse_track_kind(value: object, path: str) -> TrackKind:
+    """Decode a Track kind token, rejecting retired and unknown tokens."""
+
+    token = _string(value, path)
+    if token not in {
+        TrackKind.MEDIA.value,
+        TrackKind.CAPTION.value,
+    }:
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Track kind must be media or caption",
+            path=path,
+            details={"value": token},
+        )
+    return TrackKind(token)
 
 TRACK_DOCUMENT_FIELDS = frozenset(
     {
@@ -80,6 +105,7 @@ TRACK_DOCUMENT_FIELDS = frozenset(
         "soloed",
         "audio_level_db",
         "metadata",
+        "caption",
         "items",
     }
 )
@@ -116,6 +142,9 @@ def track_document(track: Track) -> dict[str, JSONValue]:
         "soloed": track.soloed,
         "audio_level_db": _signed_rational_document(track.audio_level_db),
         "metadata": _metadata_document(track.metadata),
+        "caption": (
+            None if track.caption is None else caption_document(track.caption)
+        ),
         "items": [clip_document(item) for item in track.items],
     }
 
@@ -139,6 +168,13 @@ def parse_track(
         f"{path}.kind",
     )
 
+    caption_value = _required(data, "caption", f"{path}.caption")
+    caption: CaptionTrack | None = (
+        None
+        if caption_value is None
+        else parse_caption(caption_value, f"{path}.caption")
+    )
+
     items: list[Clip] = []
     for index, item in enumerate(
         _array(_required(data, "items", f"{path}.items"), f"{path}.items")
@@ -158,6 +194,7 @@ def parse_track(
                 f"{path}.name",
             ),
             kind=kind,
+            caption=caption,
             audio_level_db=_parse_signed_rational(
                 _required(data, "audio_level_db", f"{path}.audio_level_db"),
                 f"{path}.audio_level_db",

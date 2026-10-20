@@ -4,7 +4,17 @@ from fractions import Fraction
 
 import pytest
 
-from movix.core import AudioStream, FrameRate, Project, Time, TimeRange, TrackKind
+from movix.core import (
+    AudioStream,
+    CaptionCue,
+    CaptionLanguage,
+    CaptionStyle,
+    CaptionTrack,
+    FrameRate,
+    Project,
+    Time,
+    TimeRange,
+)
 from movix.core._expected_media_baseline import (
     ExpectedMediaBaseline,
     PhysicalStreamSignature,
@@ -17,7 +27,7 @@ from movix.core.enums import StreamKind
 from movix.core import ProjectSemanticSnapshot, create_project_semantic_snapshot
 from movix.core._sequence_program import ProgramCanvas, ProgramSettings
 
-from tests.core.support import insert_subtitle_clip
+from tests.core.support import insert_caption_track
 
 
 def local_target(
@@ -101,14 +111,18 @@ def make_project(
         metadata=asset_metadata or {"movix.asset": {"take": 1}},
     )
     editor = project.edit_timeline("timeline-main")
-    editor.add_track(track_id="subtitle-track", name=track_name, kind=TrackKind.SUBTITLE)
-    insert_subtitle_clip(
+    insert_caption_track(
         editor,
-        track_id="subtitle-track",
-        text=text,
-        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
-        clip_id="text-1",
-        metadata={"movix.clip": {"language": "en"}},
+        track_id="caption-track",
+        name=track_name,
+        language="en",
+        cues=(
+            CaptionCue(
+                "cue-1",
+                text,
+                TimeRange(Time.zero(), Time.seconds(1)),
+            ),
+        ),
     )
     return project
 
@@ -134,7 +148,7 @@ def test_snapshot_changes_for_every_persistent_domain(
     baseline_snapshot = create_project_semantic_snapshot(make_project())
     changed_snapshot = create_project_semantic_snapshot(make_project(**kwargs))
 
-    assert changed_snapshot.schema == baseline_snapshot.schema == "movix.project.v0.10"
+    assert changed_snapshot.schema == baseline_snapshot.schema == "movix.project.v0.11"
     assert changed_snapshot.normalized_bytes != baseline_snapshot.normalized_bytes
     assert changed_snapshot != baseline_snapshot
 

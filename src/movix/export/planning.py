@@ -20,6 +20,7 @@ from movix.media import (
 )
 from movix.program import (
     ProgramAudioSpan,
+    ProgramCaptionLayer,
     ProgramEvaluationSuccess,
     ProgramFullSemantics,
     ProgramSegment,
@@ -202,6 +203,7 @@ def build_export_plan(
             else None
         ),
         source_revision_requests=_source_revision_requests(segments),
+        caption_layers=tuple(semantics.caption_layers),
     )
 
 
@@ -352,12 +354,14 @@ def resolve_export_video_frame(
         )
     timeline_time = Time.frames(frame_index, plan.preset.video.frame_rate)
     segment_index, segment = _segment_at(plan, timeline_time)
+    caption_layer = _caption_at(plan, timeline_time)
     if not segment.video_layers:
         return ExportVideoFrameTarget(
             frame_index=frame_index,
             timeline_time=timeline_time,
             segment_index=segment_index,
             kind=ExportVideoFrameKind.BLACK,
+            caption_layer=caption_layer,
         )
 
     layer_targets = tuple(
@@ -370,7 +374,20 @@ def resolve_export_video_frame(
         segment_index=segment_index,
         kind=ExportVideoFrameKind.CONTENT,
         layer_targets=layer_targets,
+        caption_layer=caption_layer,
     )
+
+
+def _caption_at(
+    plan: ExportPlan,
+    timeline_time: Time,
+) -> ProgramCaptionLayer | None:
+    """Return the frozen main-Track cue visible at one output frame time."""
+
+    for caption in plan.caption_layers:
+        if caption.timeline_range.contains(timeline_time):
+            return caption
+    return None
 
 
 def _layer_frame_target(

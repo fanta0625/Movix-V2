@@ -157,7 +157,7 @@ def test_track_target_state_value_semantics() -> None:
     assert not state.is_target("v1")
 
     with pytest.raises(ValueError):
-        state.with_toggled(TrackKind.SUBTITLE, "s1")  # type: ignore[attr-defined]
+        state.with_toggled(TrackKind.CAPTION, "c1")
 
     with pytest.raises(ValueError):
         TrackTargetState(media_track_ids=("m1", "m1"))
@@ -483,11 +483,11 @@ def test_no_compatible_target_is_structured_blocker() -> None:
         stream_ranges=(("sv", _range(0, 5)),),
     )
     session.enable_patch("asset-1", PatchComponent.VIDEO)
-    # Only a Subtitle Track exists; no MEDIA Track can accept the component.
+    # Only a Caption Track exists; no MEDIA Track can accept the component.
     tracks = (
         TargetTrackView(
-            track_id="s1",
-            kind=TrackKind.SUBTITLE,
+            track_id="c1",
+            kind=TrackKind.CAPTION,
             ordinal=0,
             locked=False,
         ),

@@ -19,6 +19,7 @@ from movix.core import (
     AudioStream,
     ConformPolicy,
     CoreError,
+    ElementKind,
     ErrorCode,
     FrameRate,
     Time,
@@ -29,7 +30,6 @@ from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
     VideoElement,
     absolute_element_range,
     validate_clip_media_bindings,
@@ -103,20 +103,6 @@ def _audio(
     )
 
 
-def _subtitle(
-    *,
-    element_id: str = "element-s",
-    clip_start: str | int | Fraction = 1,
-    clip_duration: str | int | Fraction = 3,
-    text: str = "Hello",
-) -> SubtitleElement:
-    return SubtitleElement(
-        element_id,
-        text,
-        TimeRange(_seconds(clip_start), _seconds(clip_duration)),
-    )
-
-
 def _clip(
     *elements: object,
     clip_id: str = "clip-a",
@@ -156,32 +142,21 @@ def _validate(clip: Clip, *, assets: dict[str, Asset] | None = None) -> None:
 def test_clip_keeps_stable_element_order_and_primary() -> None:
     video = _video()
     audio = _audio()
-    subtitle = _subtitle()
 
-    clip = _clip(video, audio, subtitle)
+    clip = _clip(video, audio)
 
-    assert clip.elements == (video, audio, subtitle)
+    assert clip.elements == (video, audio)
     assert clip.primary_element_id == "element-v"
     assert clip.primary_element is video
     assert clip.video_elements == (video,)
     assert clip.audio_elements == (audio,)
-    assert clip.subtitle_elements == (subtitle,)
     assert clip.has_visual_elements is True
-    assert clip.is_subtitle_only is False
 
 
-def test_subtitle_only_clip_reports_subtitle_track_kind() -> None:
-    subtitle = _subtitle()
-    clip = _clip(subtitle, primary="element-s")
-
-    assert clip.is_subtitle_only is True
-    assert clip.has_visual_elements is False
-
-
-def test_audio_only_clip_is_media_not_subtitle() -> None:
+def test_audio_only_clip_is_a_media_clip() -> None:
     clip = _clip(_audio(), primary="element-a")
 
-    assert clip.is_subtitle_only is False
+    assert clip.elements[0].kind is ElementKind.AUDIO
     assert clip.has_visual_elements is False
 
 
@@ -290,31 +265,28 @@ def test_source_and_clip_durations_must_match() -> None:
 
 def test_zero_duration_element_is_rejected() -> None:
     with pytest.raises(CoreError) as error:
-        SubtitleElement("element-s", "hi", TimeRange(_seconds(1), Time.zero()))
+        VideoElement(
+            "element-v",
+            "asset-1",
+            "stream-v",
+            TimeRange(_seconds(1), Time.zero()),
+            TimeRange(Time.zero(), Time.zero()),
+        )
 
     assert error.value.code is ErrorCode.INVALID_TIME_RANGE
 
 
 def test_negative_clip_range_is_rejected() -> None:
     with pytest.raises(CoreError) as error:
-        SubtitleElement(
-            "element-s",
-            "hi",
+        VideoElement(
+            "element-v",
+            "asset-1",
+            "stream-v",
+            TimeRange(_seconds(-1), _seconds(2)),
             TimeRange(_seconds(-1), _seconds(2)),
         )
 
     assert error.value.code is ErrorCode.INVALID_TIME_RANGE
-
-
-def test_subtitle_text_must_be_a_string() -> None:
-    with pytest.raises(CoreError) as error:
-        SubtitleElement(
-            "element-s",
-            12,  # type: ignore[arg-type]
-            TimeRange(_seconds(1), _seconds(2)),
-        )
-
-    assert error.value.code is ErrorCode.INVALID_CLIP
 
 
 def test_audio_muted_must_be_a_boolean() -> None:
@@ -362,7 +334,7 @@ def test_clip_rejects_a_second_video_element() -> None:
     assert error.value.details["first_video_element_id"] == "element-v1"
 
 
-def test_clip_accepts_one_video_with_multiple_audio_and_subtitle() -> None:
+def test_clip_accepts_one_video_with_multiple_audio() -> None:
     clip = _clip(
         _video(element_id="element-v"),
         _audio(element_id="element-a1", clip_start=0, clip_duration=10),
@@ -372,8 +344,6 @@ def test_clip_accepts_one_video_with_multiple_audio_and_subtitle() -> None:
             clip_duration=9,
             source_start=Fraction(31, 2),
         ),
-        _subtitle(element_id="element-s1", clip_start=1, clip_duration=3),
-        _subtitle(element_id="element-s2", clip_start=5, clip_duration=2, text="Bye"),
         primary="element-v",
     )
 
@@ -381,13 +351,9 @@ def test_clip_accepts_one_video_with_multiple_audio_and_subtitle() -> None:
         "element-v",
         "element-a1",
         "element-a2",
-        "element-s1",
-        "element-s2",
     ]
     assert len(clip.video_elements) == 1
     assert len(clip.audio_elements) == 2
-    assert len(clip.subtitle_elements) == 2
-    assert clip.is_subtitle_only is False
 
     _validate(clip)
 
@@ -406,7 +372,6 @@ def test_clip_accepts_multiple_audio_without_any_video() -> None:
     )
 
     assert clip.has_visual_elements is False
-    assert clip.is_subtitle_only is False
 
     _validate(clip)
 
@@ -417,7 +382,7 @@ def test_clip_accepts_multiple_audio_without_any_video() -> None:
 
 
 def test_valid_clip_passes_project_validation() -> None:
-    _validate(_clip(_video(), _audio(clip_start=Fraction(1, 2), clip_duration=9), _subtitle()))
+    _validate(_clip(_video(), _audio(clip_start=Fraction(1, 2), clip_duration=9)))
 
 
 def test_video_element_absolute_boundaries_must_align_to_edit_rate() -> None:
@@ -472,32 +437,6 @@ def test_audio_only_clip_does_not_require_aligned_timeline_range() -> None:
 
 def test_clip_with_video_must_have_aligned_container_range() -> None:
     clip = _clip(_video(), start=Fraction(201, 2), duration=10)
-
-    with pytest.raises(CoreError) as error:
-        _validate(clip)
-
-    assert error.value.code is ErrorCode.FRAME_MISALIGNED
-
-
-def test_subtitle_only_clip_must_have_aligned_container_range() -> None:
-    clip = _clip(
-        _subtitle(clip_start=0, clip_duration=2),
-        primary="element-s",
-        start=Fraction(201, 2),
-        duration=2,
-    )
-
-    with pytest.raises(CoreError) as error:
-        _validate(clip)
-
-    assert error.value.code is ErrorCode.FRAME_MISALIGNED
-
-
-def test_subtitle_element_absolute_boundaries_must_align() -> None:
-    clip = _clip(
-        _subtitle(clip_start=Fraction(1, 2), clip_duration=2),
-        primary="element-s",
-    )
 
     with pytest.raises(CoreError) as error:
         _validate(clip)

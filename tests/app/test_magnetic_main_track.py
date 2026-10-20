@@ -36,7 +36,7 @@ from movix.core import (
     VideoStream,
 )
 from movix.editing import DeleteClipEdit, MoveClipEdit, MoveClipsEdit
-from tests.core.support import insert_media_clip, insert_subtitle_clip
+from tests.core.support import insert_caption_track, insert_media_clip
 
 
 RATE = FrameRate(30, 1)
@@ -80,7 +80,7 @@ def _make_project() -> Project:
     editor = project.edit_timeline(project.timeline.id)
     editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
     editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
-    editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
+    insert_caption_track(editor, track_id="track-s1", name="S1")
     editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
     editor.set_track_sync_locked("track-v2", False)
 
@@ -97,24 +97,16 @@ def _make_project() -> Project:
             source_range=TimeRange(_seconds(0), _seconds(duration)),
             clip_id=clip_id,
         )
-    # Independent downstream Audio and Subtitle content follows sync lock.
-    for clip_id, track_id in (
-        ("audio-downstream", "track-a1"),
-        ("subtitle-downstream", "track-s1"),
-    ):
-        insert_subtitle_clip(editor,
-            track_id=track_id,
-            text=clip_id,
-            timeline_range=TimeRange(_seconds(7), _seconds(2)),
-            clip_id=clip_id,
-        ) if track_id == "track-s1" else insert_media_clip(editor, editor.project,
-            track_id=track_id,
-            asset_id="asset-1",
-            stream_id="audio-0",
-            at=_seconds(7),
-            source_range=TimeRange(_seconds(0), _seconds(2)),
-            clip_id=clip_id,
-        )
+    # Independent downstream Audio content follows sync lock. A Caption Track
+    # owns cues rather than Clips, so it never participates in a Clip ripple.
+    insert_media_clip(editor, editor.project,
+        track_id="track-a1",
+        asset_id="asset-1",
+        stream_id="audio-0",
+        at=_seconds(7),
+        source_range=TimeRange(_seconds(0), _seconds(2)),
+        clip_id="audio-downstream",
+    )
     # Non-sync-locked overlay keeps absolute time.
     insert_media_clip(editor, editor.project,
         track_id="track-v2",
@@ -265,7 +257,6 @@ def test_magnetic_delete_compacts_main_and_sync_locked_tracks() -> None:
     by_id = {entry.clip_id: entry.at for entry in move.moves}
     assert by_id["clip-c"] == _seconds(3)
     assert by_id["audio-downstream"] == _seconds(3)
-    assert by_id["subtitle-downstream"] == _seconds(3)
     assert "overlay-downstream" not in by_id
 
 
@@ -365,7 +356,6 @@ def test_magnetic_delete_commits_once_and_undoes() -> None:
     after = coordinator.observe().project
     assert _starts(after.timeline, "track-v1")["clip-c"] == _seconds(3)
     assert _starts(after.timeline, "track-a1")["audio-downstream"] == _seconds(3)
-    assert _starts(after.timeline, "track-s1")["subtitle-downstream"] == _seconds(3)
     assert (
         _starts(after.timeline, "track-v2")["overlay-downstream"] == _seconds(7)
     )

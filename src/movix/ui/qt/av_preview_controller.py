@@ -14,14 +14,21 @@ from movix.app import (
     AVPreviewState,
     PCMBuffered,
     PlaybackError,
+    PlaybackErrorKind,
     PlaybackStatus,
     PlaybackWorkerFinished,
+    VisualStatus,
 )
 from movix.core import Time
+from movix.media import MediaError
 
 from .audio_playback import PyAVAudioDecoderAdapter, QtAudioDeviceAdapter
 from .preview_panel import ReferencePreviewPanel
-from .real_media import PyAVVideoDecoderAdapter, QtAVPreviewFrame
+from .real_media import (
+    PyAVVideoDecoderAdapter,
+    QtAVPreviewFrame,
+    build_program_canvas_frame,
+)
 
 
 class QtAVPreviewController(QObject):
@@ -73,6 +80,9 @@ class QtAVPreviewController(QObject):
         self._audio_device = audio_device
         self._closed = False
         self._panel_transport_connected = True
+        # Guards the Program-canvas frame delivery against re-entering itself
+        # through the coordinator's synchronous frame acceptance.
+        self._delivering_canvas_frame = False
         self._timer = QTimer(self)
         self._timer.setInterval(pump_interval_ms)
         self._timer.timeout.connect(self.pump)
@@ -181,6 +191,7 @@ class QtAVPreviewController(QObject):
         if not isinstance(state, AVPreviewState):
             raise TypeError("state must be an AVPreviewState")
         self._panel.set_av_preview_state(state)
+        self._deliver_program_canvas_frame(state)
         should_pump = state.requested_playing and state.playback_status in (
             PlaybackStatus.SEEKING,
             PlaybackStatus.BUFFERING,
@@ -193,6 +204,68 @@ class QtAVPreviewController(QObject):
             if self._timer.isActive():
                 self._timer.stop()
         self.state_observed.emit(state)
+
+    def _deliver_program_canvas_frame(self, state: AVPreviewState) -> None:
+        """Compose the canonical black Program frame for a caption-only demand.
+
+        A demand without video layers decodes nothing, so the frame is produced
+        synchronously from the shared compositor plus the shared caption stage
+        and then enters the ordinary acceptance path: the coordinator matches
+        its generation and presentation identity, rejects it when it is stale,
+        and the panel/scopes see exactly the pixels the shared stages produced.
+        """
+
+        if self._closed or self._delivering_canvas_frame:
+            return
+        request = state.video_request
+        if request is None or request.has_video_layers:
+            return
+        if state.visual_status is not VisualStatus.LOADING:
+            return
+        self._delivering_canvas_frame = True
+        try:
+            result = build_program_canvas_frame(request)
+        except MediaError as error:
+            self._delivering_canvas_frame = False
+            self._observe_canvas_frame_failure(state, error)
+            return
+        except Exception as error:  # pragma: no cover - defensive boundary
+            self._delivering_canvas_frame = False
+            self._observe_canvas_frame_failure(state, error)
+            return
+        try:
+            self.accept_qt_video_frame(result)
+        finally:
+            self._delivering_canvas_frame = False
+
+    def _observe_canvas_frame_failure(
+        self,
+        state: AVPreviewState,
+        error: BaseException,
+    ) -> None:
+        """Report a Program canvas frame that the shared stages could not make."""
+
+        code = getattr(error, "code", None)
+        message = getattr(error, "message", None)
+        failure = PlaybackError(
+            generation=state.generation,
+            device_epoch=state.device_epoch,
+            kind=PlaybackErrorKind.MEDIA,
+            code=(
+                code
+                if isinstance(code, str) and code
+                else "program_canvas_frame_failed"
+            ),
+            message=(
+                str(message)
+                if isinstance(message, str) and message
+                else "The Program canvas frame could not be composed."
+            ),
+        )
+        self.display_state(
+            self._coordinator._accept_error_from_source(failure, "video_worker")
+        )
+        self._error_observed.emit()
 
     def _disconnect_panel_transport(self) -> None:
         """Let a product composition route discrete transport through its Router."""

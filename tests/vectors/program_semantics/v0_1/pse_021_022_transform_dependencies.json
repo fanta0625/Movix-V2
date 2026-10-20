@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "display_transform_and_geometry_dependencies",
   "project": {
-    "schema": "movix.project.v0.10",
+    "schema": "movix.project.v0.11",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -63,7 +63,9 @@
         }
       },
       "markers": [],
-      "main_media_track_id": null
+      "main_media_track_id": null,
+      "main_caption_track_id": null,
+      "color_interpretations": []
     },
     "timeline": {
       "id": "timeline-1",
@@ -79,6 +81,7 @@
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",
@@ -316,7 +319,8 @@
               ],
               "audio_contributions": []
             }
-          ]
+          ],
+          "caption_layers": []
         },
         "source_dependencies": [
           {
@@ -581,7 +585,8 @@
               "fade_color": null
             }
           ],
-          "audio_contributions": []
+          "audio_contributions": [],
+          "caption_layer": null
         },
         "source_dependencies": [
           {

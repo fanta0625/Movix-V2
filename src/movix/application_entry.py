@@ -1247,7 +1247,6 @@ _PREVIEW_PLAN_CODES = {
     b"range_crosses_eos",
     b"audio_only_program",
     b"independent_audio_clip",
-    b"text_clip",
     b"unrecognized_core_object",
     b"unrecognized_core_enum",
     b"required_semantic_fact_missing",

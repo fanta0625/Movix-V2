@@ -1,7 +1,7 @@
 """Project JSON v0.8 document codec for the composite aggregate.
 
 Owner: ``movix.core``. This module encodes and decodes the whole
-``movix.project.v0.10`` document for
+``movix.project.v0.11`` document for
 :class:`~movix.core._project.Project`, reusing every
 fragment codec that already has an owner instead of duplicating them:
 
@@ -15,7 +15,7 @@ fragment codec that already has an owner instead of duplicating them:
   shape keeps exactly one owner.
 
 Status: **production reader/writer.** ``movix.core`` writes and reads only
-``movix.project.v0.10``; v0.9 and every other schema are rejected structurally.
+``movix.project.v0.11``; v0.10 and every other schema are rejected structurally.
 
 Wiring chain: production consumer of ``_timeline_codec``,
 ``_project`` and the v0.4 asset fragment codec; its next consumer is
@@ -26,6 +26,7 @@ atomic reader/writer switch.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from ._color import (
     ColorInterpretationOrigin,
@@ -70,7 +71,7 @@ from ._types import JSONValue
 from .errors import CoreError
 
 __all__ = (
-    "PROJECT_JSON_V10_SCHEMA",
+    "PROJECT_JSON_V11_SCHEMA",
     "project_from_bytes",
     "project_from_dict",
     "project_to_bytes",
@@ -78,7 +79,7 @@ __all__ = (
 )
 
 # Current single writer/reader schema (Contract §4).
-PROJECT_JSON_V10_SCHEMA = "movix.project.v0.10"
+PROJECT_JSON_V11_SCHEMA = "movix.project.v0.11"
 
 _ROOT_FIELDS = {
     "schema",
@@ -96,6 +97,7 @@ _SEQUENCE_FIELDS = {
     "program_settings",
     "markers",
     "main_media_track_id",
+    "main_caption_track_id",
     "color_interpretations",
 }
 
@@ -111,7 +113,7 @@ def project_to_dict(
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V10_SCHEMA,
+        "schema": PROJECT_JSON_V11_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -130,6 +132,7 @@ def project_to_dict(
                 _marker_document(marker) for marker in project.sequence.markers
             ],
             "main_media_track_id": project.sequence.main_media_track_id,
+            "main_caption_track_id": project.sequence.main_caption_track_id,
             "color_interpretations": [
                 _color_interpretation_document(value)
                 for value in project.sequence.color_interpretations
@@ -150,14 +153,14 @@ def project_from_dict(
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V10_SCHEMA:
+    if schema != PROJECT_JSON_V11_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V10_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V11_SCHEMA],
             },
         )
 
@@ -193,6 +196,19 @@ def project_from_dict(
         else _string(
             main_media_track_id_value,
             "sequence.main_media_track_id",
+        )
+    )
+    main_caption_track_id_value = _required(
+        sequence_data,
+        "main_caption_track_id",
+        "sequence.main_caption_track_id",
+    )
+    main_caption_track_id = (
+        None
+        if main_caption_track_id_value is None
+        else _string(
+            main_caption_track_id_value,
+            "sequence.main_caption_track_id",
         )
     )
     try:
@@ -281,16 +297,9 @@ def project_from_dict(
             )
         project._replace_timeline(timeline)
         project._replace_main_media_track(main_media_track_id)
+        project._replace_main_caption_track(main_caption_track_id)
         project._replace_sequence(
-            Sequence(
-                project.sequence.id,
-                project.sequence.name,
-                project.sequence.timeline_id,
-                project.sequence.program_settings,
-                project.sequence.markers,
-                project.sequence.main_media_track_id,
-                parsed_interpretations,
-            )
+            replace(project.sequence, color_interpretations=parsed_interpretations)
         )
         validate_timeline_transitions(
             project.timeline,

@@ -9,6 +9,8 @@ from movix.core._project_snapshot import (
     ProjectSemanticSnapshot,
 )
 from movix.core import (
+    CaptionLanguage,
+    CaptionStyle,
     ClipBlendMode,
     ClipColorAdjustments,
     ClipEffect,
@@ -42,7 +44,6 @@ class ProgramEvaluationMode(str, Enum):
 class ProgramEvaluationStatus(str, Enum):
     SUCCESS = "success"
     INVALID = "invalid"
-    UNSUPPORTED = "unsupported"
     UNKNOWN = "unknown"
 
 
@@ -111,10 +112,6 @@ class ProgramInvalidCode(str, Enum):
     RANGE_REVERSED = "range_reversed"
     RANGE_STARTS_AT_OR_AFTER_EOS = "range_starts_at_or_after_eos"
     RANGE_CROSSES_EOS = "range_crosses_eos"
-
-
-class ProgramUnsupportedCode(str, Enum):
-    TEXT_CLIP = "text_clip"
 
 
 class ProgramUnknownCode(str, Enum):
@@ -470,6 +467,41 @@ class ProgramVideoLayer:
 
 
 @dataclass(frozen=True, slots=True)
+class ProgramCaptionLayer:
+    """One main-Caption-Track cue visible over a Program frame.
+
+    Program owns the caption time and main-Track visibility: zero or one cue of
+    the explicitly selected main Caption Track is visible at any Program frame.
+    The layer carries the cue text and the track's unified style exactly as Core
+    owns them; it carries no glyph, layout or pixel result, so Preview and
+    Export must use the same shared text renderer.
+
+    frame_time is the floor edit frame of an instant query and None for a
+    segment/range/plan span.
+    """
+
+    track_id: EntityId
+    cue_id: EntityId
+    language: CaptionLanguage
+    text: str
+    style: CaptionStyle
+    timeline_range: TimeRange
+    frame_time: Time | None = None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.track_id, field_name="track_id")
+        _require_entity_id(self.cue_id, field_name="cue_id")
+        if not isinstance(self.language, CaptionLanguage):
+            raise TypeError("language must be a CaptionLanguage")
+        if not isinstance(self.style, CaptionStyle):
+            raise TypeError("style must be a CaptionStyle")
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise ValueError("caption text must be a non-empty string")
+        _require_time_range(self.timeline_range, field_name="timeline_range")
+        _require_optional_time(self.frame_time, field_name="frame_time")
+
+
+@dataclass(frozen=True, slots=True)
 class ProgramAudioSpan:
     track_id: EntityId
     clip_id: EntityId
@@ -673,6 +705,7 @@ class ProgramInstantSemantics:
     content_kind: ProgramContentKind | None
     video_layers: tuple[ProgramInstantVideo, ...]
     audio_contributions: tuple[ProgramInstantAudio, ...]
+    caption_layer: ProgramCaptionLayer | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.header, ProgramHeader):
@@ -745,6 +778,7 @@ class ProgramInstantSemantics:
                 self.content_kind is not None
                 or self.video_layers
                 or self.audio_contributions
+                or self.caption_layer is not None
             ):
                 raise ValueError(
                     "EMPTY/EOS/AFTER_EOS must not retain Program content"
@@ -784,6 +818,46 @@ class ProgramInstantSemantics:
                     "instant video frame_time must be floor(at * edit_rate) / "
                     "edit_rate"
                 )
+        if self.caption_layer is not None:
+            if not isinstance(self.caption_layer, ProgramCaptionLayer):
+                raise TypeError(
+                    "caption_layer must be a ProgramCaptionLayer or None"
+                )
+            if self.caption_layer.frame_time != expected_frame_time:
+                raise ValueError(
+                    "instant caption frame_time must be floor(at * edit_rate) "
+                    "/ edit_rate"
+                )
+            if not self.caption_layer.timeline_range.contains(at):
+                raise ValueError(
+                    "instant caption cue must contain the queried Program time"
+                )
+
+
+def _require_caption_layers(
+    value: object,
+    *,
+    start: Time,
+    end: Time,
+) -> tuple[ProgramCaptionLayer, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("caption_layers must be a tuple")
+    if any(not isinstance(layer, ProgramCaptionLayer) for layer in value):
+        raise TypeError(
+            "caption_layers must contain ProgramCaptionLayer values"
+        )
+    expected_start = start
+    for layer in value:
+        if layer.timeline_range.start < start or layer.timeline_range.end > end:
+            raise ValueError(
+                "caption layer range must stay inside the Program interval"
+            )
+        if layer.timeline_range.start < expected_start:
+            raise ValueError(
+                "caption layers must be ordered and must not overlap"
+            )
+        expected_start = layer.timeline_range.end
+    return value
 
 
 def _require_segments(value: object) -> tuple[ProgramSegment, ...]:
@@ -818,6 +892,7 @@ class ProgramFullSemantics:
     header: ProgramHeader
     is_empty: bool
     segments: tuple[ProgramSegment, ...]
+    caption_layers: tuple[ProgramCaptionLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.header, ProgramHeader):
@@ -831,6 +906,8 @@ class ProgramFullSemantics:
                 raise ValueError(
                     "empty full semantics require is_empty=True and no segments"
                 )
+            if self.caption_layers:
+                raise ValueError("empty full semantics cannot carry captions")
             return
 
         if self.is_empty:
@@ -840,6 +917,15 @@ class ProgramFullSemantics:
             start=Time.zero(),
             end=self.header.eos,
         )
+        object.__setattr__(
+            self,
+            "caption_layers",
+            _require_caption_layers(
+                self.caption_layers,
+                start=Time.zero(),
+                end=self.header.eos,
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -847,6 +933,7 @@ class ProgramRangeSemantics:
     header: ProgramHeader
     requested_range: TimeRange
     segments: tuple[ProgramSegment, ...]
+    caption_layers: tuple[ProgramCaptionLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.header, ProgramHeader):
@@ -864,6 +951,15 @@ class ProgramRangeSemantics:
             segments,
             start=requested_range.start,
             end=requested_range.end,
+        )
+        object.__setattr__(
+            self,
+            "caption_layers",
+            _require_caption_layers(
+                self.caption_layers,
+                start=requested_range.start,
+                end=requested_range.end,
+            ),
         )
 
 
@@ -1140,7 +1236,7 @@ _TIME_RANGE_INVALID_CODES = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class ProgramEvaluationIssue:
-    code: ProgramInvalidCode | ProgramUnsupportedCode | ProgramUnknownCode
+    code: ProgramInvalidCode | ProgramUnknownCode
     path: str
     entity_id: EntityId | None = None
     at: Time | None = None
@@ -1151,10 +1247,7 @@ class ProgramEvaluationIssue:
     related_entity_ids: tuple[EntityId, ...] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(
-            self.code,
-            (ProgramInvalidCode, ProgramUnsupportedCode, ProgramUnknownCode),
-        ):
+        if not isinstance(self.code, (ProgramInvalidCode, ProgramUnknownCode)):
             raise TypeError("code must be a closed Program evaluation issue code")
         if not isinstance(self.path, str):
             raise TypeError("path must be a string")
@@ -1211,10 +1304,6 @@ class ProgramEvaluationIssue:
             return frozenset(("entity_id", "related_entity_ids"))
         if self.code in _TIME_RANGE_INVALID_CODES:
             return frozenset(("at", "time_range"))
-        if isinstance(self.code, ProgramUnsupportedCode):
-            return frozenset(
-                ("entity_id", "detected_content_kind", "related_entity_ids")
-            )
         if isinstance(self.code, ProgramUnknownCode):
             return frozenset(("entity_id", "related_entity_ids"))
         return frozenset()
@@ -1442,9 +1531,7 @@ class ProgramEvaluationSuccess:
 def _validate_failure_issues(
     value: object,
     *,
-    code_type: type[ProgramInvalidCode]
-    | type[ProgramUnsupportedCode]
-    | type[ProgramUnknownCode],
+    code_type: type[ProgramInvalidCode] | type[ProgramUnknownCode],
 ) -> tuple[ProgramEvaluationIssue, ...]:
     issues = _canonical_issues(value)
     if not issues:
@@ -1483,34 +1570,6 @@ class ProgramEvaluationInvalid:
 
 
 @dataclass(frozen=True, slots=True)
-class ProgramEvaluationUnsupported:
-    correlation: ProgramInputCorrelation
-    query: ProgramEvaluationQuery
-    issues: tuple[ProgramEvaluationIssue, ...]
-    semantics: None = field(init=False, default=None)
-    source_dependencies: tuple[ProgramSourceDependency, ...] = field(
-        init=False,
-        default=(),
-    )
-    capability_requirements: tuple[ProgramCapabilityRequirement, ...] = field(
-        init=False,
-        default=(),
-    )
-    status: ProgramEvaluationStatus = field(
-        init=False,
-        default=ProgramEvaluationStatus.UNSUPPORTED,
-    )
-
-    def __post_init__(self) -> None:
-        _require_result_inputs(self.correlation, self.query)
-        issues = _validate_failure_issues(
-            self.issues,
-            code_type=ProgramUnsupportedCode,
-        )
-        object.__setattr__(self, "issues", issues)
-
-
-@dataclass(frozen=True, slots=True)
 class ProgramEvaluationUnknown:
     correlation: ProgramInputCorrelation
     query: ProgramEvaluationQuery
@@ -1541,6 +1600,5 @@ class ProgramEvaluationUnknown:
 ProgramEvaluationResult: TypeAlias = (
     ProgramEvaluationSuccess
     | ProgramEvaluationInvalid
-    | ProgramEvaluationUnsupported
     | ProgramEvaluationUnknown
 )

@@ -14,7 +14,6 @@ from movix.core import ClipCompositing, Time, TimeRange
 from movix.core._clip import (
     AudioElement,
     Clip,
-    SubtitleElement,
     VideoElement,
 )
 
@@ -22,7 +21,6 @@ __all__ = (
     "audio_clip",
     "audio_element",
     "av_clip",
-    "subtitle_clip",
     "video_clip",
     "video_element",
 )
@@ -120,26 +118,6 @@ def audio_clip(
                 source_start=source_start,
                 muted=muted,
             ),
-        ),
-        primary_element_id=element_id,
-    )
-
-
-def subtitle_clip(
-    clip_id: str,
-    text: str,
-    *,
-    duration: Time,
-    timeline_start: Time = Time.zero(),
-    name: str | None = None,
-) -> Clip:
-    element_id = f"{clip_id}-subtitle"
-    return Clip(
-        id=clip_id,
-        name=name if name is not None else clip_id,
-        timeline_range=TimeRange(timeline_start, duration),
-        elements=(
-            SubtitleElement(element_id, text, TimeRange(Time.zero(), duration)),
         ),
         primary_element_id=element_id,
     )

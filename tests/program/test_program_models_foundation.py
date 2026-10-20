@@ -7,10 +7,7 @@ from movix.program import (
     ProgramCapabilityKind,
     ProgramCapabilityRequirement,
     ProgramContentKind,
-    ProgramEvaluationIssue,
-    ProgramInvalidCode,
     ProgramSourceKey,
-    ProgramUnsupportedCode,
 )
 
 
@@ -27,15 +24,14 @@ def test_audio_capability_requires_exact_audio_source() -> None:
         )
 
 
-def test_unsupported_code_only_retains_text_clip() -> None:
-    assert tuple(ProgramUnsupportedCode) == (ProgramUnsupportedCode.TEXT_CLIP,)
-    issue = ProgramEvaluationIssue(
-        code=ProgramUnsupportedCode.TEXT_CLIP,
-        path="timelines.timeline-1.tracks.subtitle.items.text-1",
-        entity_id="text-1",
-    )
-    assert issue.detected_content_kind is None
-    assert ProgramInvalidCode.CORE_GRAPH_INVALID is not issue.code
+def test_unsupported_evaluation_route_is_fully_retired() -> None:
+    import movix.program as program
+
+    for name in ("ProgramUnsupportedCode", "ProgramEvaluationUnsupported"):
+        assert name not in program.__all__
+        assert not hasattr(program, name)
+    with pytest.raises(ValueError):
+        ProgramContentKind("unsupported")
 
 
 def test_audio_content_kind_is_public_and_old_audio_aliases_are_absent() -> None:

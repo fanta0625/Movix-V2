@@ -2,7 +2,7 @@
 
 Migrated to the v0.5 composite model (ADR-0008): a ``MEDIA`` Track owns
 ``muted``/``soloed``, an ``AudioElement`` inside a composite Clip owns element
-mute, and a ``SUBTITLE`` Track can never be muted or soloed. There is no
+mute, and a ``CAPTION`` Track can never be muted or soloed. There is no
 ``AVClipLink`` and no hidden companion lane.
 
 The suite drives the real Track action menu and Product > Edit menu through the
@@ -50,7 +50,6 @@ from movix.core._clip import (  # noqa: E402
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core import Project  # noqa: E402
@@ -163,35 +162,30 @@ def _audio_only_clip(clip_id: str, *, start: Time = Time.seconds(1)) -> Clip:
     )
 
 
-def _subtitle_clip(clip_id: str) -> Clip:
-    return Clip(
-        id=clip_id,
-        name=clip_id,
-        timeline_range=TimeRange(Time.seconds(1), Time.seconds(2)),
-        elements=(SubtitleElement(f"{clip_id}-subtitle", "Cue", _local()),),
-        primary_element_id=f"{clip_id}-subtitle",
-    )
+def _caption_track(editor, *, track_id: str) -> object:
+    from tests.core.support import insert_caption_track
+
+    return insert_caption_track(editor, track_id=track_id, name="S1")
 
 
 def _mute_project(
     path: Path,
     *,
     empty_track: bool = False,
-    subtitle: bool = True,
+    caption: bool = True,
 ) -> Path:
     project = _base_project("Mute Solo", path)
     editor = project.edit_timeline(project.timeline.id)
     editor.add_track(track_id="track-m1", name="M1", kind=TrackKind.MEDIA)
     editor.set_main_media_track("track-m1")
     editor.add_track(track_id="track-m2", name="M2", kind=TrackKind.MEDIA)
-    if subtitle:
-        editor.add_track(track_id="track-s1", name="S1", kind=TrackKind.SUBTITLE)
+    if caption:
+        _caption_track(editor, track_id="track-s1")
     if empty_track:
         editor.add_track(track_id="track-m3", name="M3", kind=TrackKind.MEDIA)
     editor.insert_clip("track-m1", _av_clip("clip-av"))
     editor.insert_clip("track-m2", _audio_only_clip("clip-a2"))
-    if subtitle:
-        editor.insert_clip("track-s1", _subtitle_clip("clip-s1"))
+
     return _write(path, project)
 
 
@@ -284,7 +278,7 @@ def test_media_track_mute_and_solo_indicators_and_history(
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
-    path = _mute_project(tmp_path / "mix.movix", subtitle=False)
+    path = _mute_project(tmp_path / "mix.movix", caption=False)
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(window, qt_application, path)
@@ -370,7 +364,7 @@ def test_empty_media_track_solo_filters_other_tracks(
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
-    path = _mute_project(tmp_path / "empty.movix", empty_track=True, subtitle=False)
+    path = _mute_project(tmp_path / "empty.movix", empty_track=True, caption=False)
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(
@@ -398,7 +392,7 @@ def test_element_mute_via_product_edit_menu_mutes_only_audio(
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
-    path = _mute_project(tmp_path / "clip_mute.movix", subtitle=False)
+    path = _mute_project(tmp_path / "clip_mute.movix", caption=False)
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(window, qt_application, path)
@@ -431,7 +425,7 @@ def test_locked_media_track_rejects_mute_and_solo_without_side_effects(
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
-    path = _mute_project(tmp_path / "locked.movix", subtitle=False)
+    path = _mute_project(tmp_path / "locked.movix", caption=False)
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(window, qt_application, path)
@@ -460,24 +454,24 @@ def test_locked_media_track_rejects_mute_and_solo_without_side_effects(
         _dispose(window, qt_application)
 
 
-def test_subtitle_track_has_no_mute_or_solo_entry(
+def test_caption_track_has_no_mute_or_solo_entry(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
     from movix.ui.qt import WorkspaceWindow
 
-    path = _mute_project(tmp_path / "subtitle.movix")
+    path = _mute_project(tmp_path / "caption.movix")
     window = WorkspaceWindow()
     try:
         workspace, timeline, session = _open(window, qt_application, path)
-        subtitle = timeline.track_index("track-s1")
-        actions = timeline.track_action_names(subtitle)
+        caption = timeline.track_index("track-s1")
+        actions = timeline.track_action_names(caption)
         assert "toggle_mute" not in actions
         assert "toggle_solo" not in actions
         track = _track(session, "track-s1")
         assert track.muted is False
         assert track.soloed is False
-        assert timeline.track_mute_indicator_visible(subtitle) is False
-        assert timeline.track_solo_indicator_visible(subtitle) is False
+        assert timeline.track_mute_indicator_visible(caption) is False
+        assert timeline.track_solo_indicator_visible(caption) is False
     finally:
         _dispose(window, qt_application)

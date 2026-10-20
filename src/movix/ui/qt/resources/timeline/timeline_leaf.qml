@@ -33,6 +33,13 @@ Item {
         dragOverlay: []
     })
     property var projectionTicks: []
+    // Caption Track cues are a closed, already-projected collection: every
+    // rectangle carries its own content-space geometry, label, lock state and
+    // selection flag. QML never computes time, derives a cue range or owns cue
+    // text; it only draws these values.
+    property var captionCues: []
+    property var captionCuePointer: ({})
+    property var captionCueDrag: ({})
     property var projectionPlayhead: ({
         line: { x: 0, y: 0, width: 0, height: 0 },
         handle: { x: 0, y: 0, width: 0, height: 0 },
@@ -122,6 +129,8 @@ Item {
         ? scrubPlayhead.sceneX
         : 0
     property string renderedPointerSummary: pointerSummary()
+    property string renderedCaptionCueSummary: captionCueSummary()
+    property int renderedCaptionCueCount: root.captionCues.length
     property string renderedMarkerSummary: markerSummary()
     property int renderedMarkerCount: projection.markers.length
     property string renderedMarkerSelectionId: markerSelectionId
@@ -473,8 +482,51 @@ Item {
         return values.join("|")
     }
 
-    function dragSummary() {
+    // One rejection rectangle addresses either a Clip card or a Caption Track
+    // cue; both publish only an opaque visual key.
+    function rejectionGeometry() {
+        var key = root.rejectionVisual.visualKey
+        var geometry = root.cardGeometry[key]
+        if (geometry !== undefined) {
+            return geometry
+        }
+        for (var i = 0; i < root.captionCues.length; i++) {
+            if (root.captionCues[i].cueKey === key) {
+                return root.captionCueGeometry(key, root.captionCues[i])
+            }
+        }
+        return { x: 0, y: 0, width: 1, height: 1 }
+    }
+
+    function captionCuePointerFor(cueKey) {        return root.captionCuePointer.visualKey === cueKey
+            ? root.captionCuePointer
+            : null
+    }
+
+    function captionCueGeometry(cueKey, fallback) {
+        var drag = root.captionCueDrag
+        if (drag.visualKey === cueKey) {
+            return drag
+        }
+        return fallback
+    }
+
+    function captionCueSummary() {
         var values = []
+        for (var i = 0; i < root.captionCues.length; i++) {
+            var cue = root.captionCues[i]
+            values.push(
+                cue.cueKey
+                    + ":" + (cue.selected ? "selected" : "idle")
+                    + ":" + (cue.locked ? "locked" : "editable")
+                    + ":" + cue.x
+                    + ":" + cue.width
+            )
+        }
+        return values.join("|")
+    }
+
+    function dragSummary() {        var values = []
         for (var i = 0; i < projection.dragOverlay.length; i++) {
             var drag = projection.dragOverlay[i]
             values.push(drag.visualKey + ":" + drag.mode + ":" + drag.state)
@@ -1423,6 +1475,103 @@ Item {
                 }
             }
 
+            // Caption Track cues: one rectangle per projected cue, inside that
+            // track's lane. Geometry, label, selection and lock all come from
+            // the accepted envelope; the only presentation-only input is the
+            // in-flight drag rectangle the adapter publishes while the pointer
+            // is down, which is dropped on cancel so the cue snaps back to the
+            // accepted geometry.
+            Repeater {
+                objectName: "timelineCaptionCues"
+                model: root.captionCues
+                delegate: Rectangle {
+                    id: captionCue
+                    required property var modelData
+                    required property int index
+                    readonly property var pointer: root.captionCuePointerFor(
+                        modelData.cueKey
+                    )
+                    readonly property var geometry: root.captionCueGeometry(
+                        modelData.cueKey, modelData
+                    )
+                    readonly property bool selected: modelData.selected === true
+                    readonly property bool locked: modelData.locked === true
+                    readonly property string pointerEdge: pointer === null
+                        ? ""
+                        : (pointer.edge || "")
+                    readonly property bool pointerPressed: pointer !== null
+                        && pointer.pressed === true
+                    objectName: "timelineCaptionCue-" + modelData.cueKey
+                    x: captionCue.geometry.x
+                        * root.projectionViewport.scaleX
+                    y: captionCue.geometry.y
+                        - root.projection.ruler.geometry.height
+                    width: Math.max(
+                        1,
+                        captionCue.geometry.width
+                            * root.projectionViewport.scaleX
+                    )
+                    height: Math.max(1, captionCue.geometry.height)
+                    z: modelData.layerZ
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 2
+                        color: root.themeColor(modelData.themeToken)
+                        opacity: captionCue.locked ? 0.55 : 0.85
+                        border.width: captionCue.selected ? 2 : 1
+                        border.color: captionCue.selected
+                            ? root.themeColor("accent_violet")
+                            : root.themeColor("border")
+                    }
+
+                    Text {
+                        objectName: "timelineCaptionCueLabel-"
+                            + modelData.cueKey
+                        x: 4
+                        y: 0
+                        width: Math.max(1, captionCue.width - 8)
+                        height: captionCue.height
+                        verticalAlignment: Text.AlignVCenter
+                        text: root.localizedProjectionLabel(
+                            modelData.label || ""
+                        )
+                        color: root.themeColor("text_primary")
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                    }
+
+                    // The visible grips only appear while a gesture is pressed;
+                    // they never widen the logical-pixel edge hit lanes the
+                    // adapter resolves.
+                    Rectangle {
+                        objectName: "timelineCaptionCueGripStart"
+                        visible: captionCue.pointerPressed
+                        x: -2
+                        y: 2
+                        width: 4
+                        height: Math.max(1, captionCue.height - 4)
+                        radius: 1
+                        color: captionCue.pointerEdge === "trim_start"
+                            ? root.themeColor("accent_violet")
+                            : root.themeColor("text_primary")
+                    }
+
+                    Rectangle {
+                        objectName: "timelineCaptionCueGripEnd"
+                        visible: captionCue.pointerPressed
+                        x: captionCue.width - 2
+                        y: 2
+                        width: 4
+                        height: Math.max(1, captionCue.height - 4)
+                        radius: 1
+                        color: captionCue.pointerEdge === "trim_end"
+                            ? root.themeColor("accent_violet")
+                            : root.themeColor("text_primary")
+                    }
+                }
+            }
+
             Repeater {
                 objectName: "timelineMoveOverlays"
                 model: root.projection.dragOverlay
@@ -1572,30 +1721,16 @@ Item {
                 visible: root.rejectionVisual.visualKey !== undefined
                     && root.rejectionVisual.visualKey !== ""
                     && root.rejectionVisual.visualKey !== null
-                x: {
-                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
-                    return geometry === undefined
-                        ? 0
-                        : geometry.x * root.projectionViewport.scaleX
-                }
-                y: {
-                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
-                    return geometry === undefined
-                        ? 0
-                        : geometry.y - root.projection.ruler.geometry.height
-                }
-                width: {
-                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
-                    return geometry === undefined
-                        ? 1
-                        : Math.max(1, geometry.width * root.projectionViewport.scaleX)
-                }
-                height: {
-                    var geometry = root.cardGeometry[root.rejectionVisual.visualKey]
-                    return geometry === undefined
-                        ? 1
-                        : Math.max(1, geometry.height)
-                }
+                x: root.rejectionGeometry().x
+                    * root.projectionViewport.scaleX
+                y: root.rejectionGeometry().y
+                    - root.projection.ruler.geometry.height
+                width: Math.max(
+                    1,
+                    root.rejectionGeometry().width
+                        * root.projectionViewport.scaleX
+                )
+                height: Math.max(1, root.rejectionGeometry().height)
                 color: "transparent"
                 border.width: 2
                 border.color: root.themeColor("error")

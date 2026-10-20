@@ -28,7 +28,7 @@ from movix.core import (
     TimeRange,
     create_project_semantic_snapshot,
 )
-from movix.core._clip import AudioElement, SubtitleElement, VideoElement
+from movix.core._clip import AudioElement, VideoElement
 from movix.core._clip_edit import split_clip, trim_clip_start
 from movix.core._detach import detach_clip_elements
 from movix.core._placement import PlacementComponent, assemble_clip
@@ -218,11 +218,9 @@ def test_non_video_clip_must_not_carry_compositing() -> None:
 
 def test_clip_without_video_accepts_none_and_video_accepts_value() -> None:
     audio_only = _clip(_audio())
-    subtitle_only = _clip(SubtitleElement("element-s", "Hi", TimeRange(_seconds(0), _seconds(4))))
     video = _clip(_video(), _audio(), compositing=_compositing())
 
     assert audio_only.compositing is None
-    assert subtitle_only.compositing is None
     assert video.compositing == _compositing()
 
 

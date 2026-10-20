@@ -21,8 +21,12 @@ places:
 * ``_program_video_spans_can_merge`` -> :func:`sequence_video_contributions`;
 * ``_program_audio_contributions_can_merge`` ->
   :func:`sequence_audio_contributions` (per-contributor merge in the canonical
-  Track/Clip/Element order);
-* ``_scan_program_unsupported`` -> :func:`subtitle_unsupported_targets`.
+  Track/Clip/Element order).
+
+Captions are no longer an unsupported Program content kind: a ``CAPTION`` Track
+owns cues instead of Clips and is projected as ``ProgramCaptionLayer`` (see the
+Caption Contract), so the retired ``subtitle_unsupported_targets`` scan has no
+successor in this module.
 
 Coordinates: ``Element.source_range`` is **stream-local** (Core §15.5) and
 ``Element.clip_range`` is the local offset inside the Clip container. An
@@ -55,7 +59,6 @@ from movix.core import (
     ClipEffect,
     ClipTransform,
     Project,
-    SubtitleElement,
     Track,
     TrackKind,
     Transition,
@@ -83,7 +86,6 @@ __all__ = (
     "select_audio_contributions",
     "select_video_layers",
     "segment_element_program",
-    "subtitle_unsupported_targets",
     "transition_contexts",
     "transition_layer_weights",
     "video_contribution",
@@ -799,26 +801,6 @@ def sequence_audio_contributions(
         merged.append(contribution)
     return tuple(merged)
 
-
-def subtitle_unsupported_targets(
-    project: Project,
-) -> tuple[tuple[str, str, str], ...]:
-    """Every Subtitle Element, as ``(track_id, clip_id, element_id)``.
-
-    Any hit keeps the Program result ``unsupported`` (the existing
-    ``ProgramUnsupportedCode.TEXT_CLIP`` boundary): Preview/Export must block
-    instead of playing or exporting successfully with subtitles silently
-    dropped.
-    """
-
-    resolved = _require_project(project)
-    targets: list[tuple[str, str, str]] = []
-    for track in resolved.timeline.tracks:
-        for item in track.items:
-            for element in item.elements:
-                if isinstance(element, SubtitleElement):
-                    targets.append((track.id, item.id, element.id))
-    return tuple(targets)
 
 @dataclass(frozen=True, slots=True)
 class SegmentedElementProgram:

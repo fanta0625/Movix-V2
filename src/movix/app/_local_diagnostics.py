@@ -354,7 +354,6 @@ _PREVIEW_PLAN_CODES = frozenset(
         "range_crosses_eos",
         "audio_only_program",
         "independent_audio_clip",
-        "text_clip",
         "unrecognized_core_object",
         "unrecognized_core_enum",
         "required_semantic_fact_missing",

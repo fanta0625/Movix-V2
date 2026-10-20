@@ -5,6 +5,8 @@ from enum import Enum
 from fractions import Fraction
 
 from movix.core import (
+    CaptionLanguage,
+    CaptionStyle,
     ClipBlendMode,
     ClipColorAdjustments,
     ClipEffect,
@@ -14,6 +16,7 @@ from movix.core import (
     LocalSemanticMediaTarget,
     ProgramCanvas,
     Time,
+    TimeRange,
     TransitionColor,
     VideoDisplayTransform,
 )
@@ -153,6 +156,52 @@ class PreviewLayerRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PreviewCaptionRequest:
+    """The main Caption Track cue visible over one Program Preview frame.
+
+    Every value is the exact ``movix.program.ProgramCaptionLayer`` value the
+    Program execution window resolved for this frame: the owning Track and cue
+    identity, the language, the cue text, the Core-owned unified
+    ``CaptionStyle`` and the exact cue range.  It carries no glyph, layout or
+    pixel result, so the one shared native caption stage stays the only owner
+    of caption pixels.
+
+    ``fallback_allowed`` is the reliability policy of this demand only: it
+    authorizes the restricted monitor route (a substituted font family and/or a
+    system fallback face) when the requested face cannot paint this cue.  It
+    never becomes a second reliable render route; a restricted paint is always
+    reported back with the frame.
+    """
+
+    track_id: EntityId
+    cue_id: EntityId
+    language: CaptionLanguage
+    text: str
+    style: CaptionStyle
+    timeline_range: TimeRange
+    frame_time: Time
+    fallback_allowed: bool = True
+
+    def __post_init__(self) -> None:
+        for name in ("track_id", "cue_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{name} must be a non-empty EntityId")
+        if not isinstance(self.language, CaptionLanguage):
+            raise TypeError("language must be a CaptionLanguage")
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise ValueError("caption text must be a non-empty string")
+        if not isinstance(self.style, CaptionStyle):
+            raise TypeError("style must be a CaptionStyle")
+        if not isinstance(self.timeline_range, TimeRange):
+            raise TypeError("timeline_range must be a TimeRange")
+        if not isinstance(self.frame_time, Time):
+            raise TypeError("frame_time must be a Time")
+        if not isinstance(self.fallback_allowed, bool):
+            raise TypeError("fallback_allowed must be a boolean")
+
+
+@dataclass(frozen=True, slots=True)
 class PreviewRequest:
     """One authoritative Program Preview frame demand.
 
@@ -160,6 +209,18 @@ class PreviewRequest:
     time.  A partial completion never produces a frame; the decoder session is
     reused by the physical source identity of each layer, while the composed
     frame is keyed by this whole value.
+
+    ``caption`` is the zero-or-one main-Caption-Track cue visible over the same
+    Program frame, or ``None`` when no cue is visible.  It never becomes a
+    layer: captions are painted over the composited Program raster by the
+    shared native caption stage, exactly as Export burns them in.
+
+    A demand carries either at least one video layer, or no layer at all and a
+    caption.  The second form is the Program canvas frame: the shared
+    compositor produces the canonical black canvas of ``canvas`` and the shared
+    caption stage paints the cue on top, with no video source, no media
+    admission and no decoder involved.  An empty demand without a caption is
+    not a frame and stays rejected.
     """
 
     generation: int
@@ -167,6 +228,7 @@ class PreviewRequest:
     timeline_time: Time
     canvas: ProgramCanvas
     layers: tuple[PreviewLayerRequest, ...]
+    caption: PreviewCaptionRequest | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -183,12 +245,37 @@ class PreviewRequest:
             raise TypeError("canvas must be a ProgramCanvas")
         if not isinstance(self.layers, tuple):
             raise TypeError("layers must be a tuple")
-        if not self.layers:
-            raise ValueError("a frame request must carry at least one layer")
         if any(
             not isinstance(layer, PreviewLayerRequest) for layer in self.layers
         ):
             raise TypeError("layers must contain PreviewLayerRequest values")
+        if self.caption is not None and not isinstance(
+            self.caption, PreviewCaptionRequest
+        ):
+            raise TypeError("caption must be a PreviewCaptionRequest or None")
+        if not self.layers and self.caption is None:
+            raise ValueError(
+                "a frame request must carry at least one layer or a caption"
+            )
+
+    @property
+    def has_video_layers(self) -> bool:
+        """True when this demand decodes at least one video layer."""
+
+        return bool(self.layers)
+
+    @property
+    def presentation_id(self) -> EntityId:
+        """Identity of the displayed subject: the top Clip or the canvas.
+
+        A real layer stack is presented as its top Clip; a caption-only frame is
+        presented by the Program canvas of its own Timeline, never by an
+        invented Clip identity.
+        """
+
+        if self.layers:
+            return self.layers[-1].clip_id
+        return self.timeline_id
 
     @property
     def top_layer(self) -> PreviewLayerRequest:
@@ -200,7 +287,7 @@ class PreviewRequest:
     def clip_id(self) -> EntityId:
         """Top-layer Clip identity used for frame presentation/labelling."""
 
-        return self.layers[-1].clip_id
+        return self.presentation_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +318,7 @@ class PreviewState:
 
 
 __all__ = [
+    "PreviewCaptionRequest",
     "PreviewError",
     "PreviewErrorKind",
     "PreviewFrame",

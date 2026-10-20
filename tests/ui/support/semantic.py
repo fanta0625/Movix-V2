@@ -570,6 +570,243 @@ class WorkspaceDriver(QtSemanticDriver):
         button = self._tabs.currentWidget().findChild(QPushButton, "audioMixApply")
         self._click_widget(button, description="apply audio mix")
 
+    # -- Captions ------------------------------------------------------
+
+    def _caption_widget(self, object_type: type[Any], object_name: str) -> Any:
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        widget = page.findChild(object_type, object_name)
+        if widget is None:
+            raise AssertionError(f"missing caption control: {object_name}")
+        return widget
+
+    def open_captions(self) -> None:
+        """Reveal the caption editor through the visible rail entry."""
+        from PySide6.QtWidgets import QComboBox, QToolButton
+
+        page = self._tabs.currentWidget()
+        button = page.findChild(QToolButton, "movix-rail-entry-captions")
+        if button is None:
+            raise AssertionError("missing Captions navigation entry")
+        self._click_widget(button, description="Captions navigation")
+        editor = page.findChild(QComboBox, "captionTrackSelect")
+        self.wait_for(
+            lambda: editor is not None and editor.hasFocus(),
+            description="caption controls to become visible and focused",
+        )
+
+    def _type_into(self, object_name: str, text: str, *, kind: str = "line") -> None:
+        """Type into one real caption editor through QTest keyboard input.
+
+        Multi-line and non-ASCII text is delivered as a real clipboard paste
+        (``Ctrl+V``): synthesised key clicks cannot carry characters that the
+        current keyboard layout does not produce, and the glyphs the user types
+        must reach the widget unchanged.
+        """
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import (
+            QApplication,
+            QLineEdit,
+            QPlainTextEdit,
+            QSpinBox,
+        )
+
+        if kind == "spin":
+            editor = self._caption_widget(QSpinBox, object_name)
+        elif kind == "text":
+            editor = self._caption_widget(QPlainTextEdit, object_name)
+        else:
+            editor = self._caption_widget(QLineEdit, object_name)
+        self._click_widget(editor, description=object_name)
+        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        if kind == "spin":
+            # A spin box consumes typed digits, not a pasted clipboard block.
+            QTest.keyClicks(editor, text)
+        else:
+            QApplication.clipboard().setText(text)
+            QTest.keyClick(
+                editor, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier
+            )
+        self.process_events()
+        QTest.keyClick(editor, Qt.Key.Key_Tab)
+        self.process_events()
+        QApplication.clipboard().clear()
+        self.process_events()
+
+    def set_caption_track_fields(self, *, name: str, language: str) -> None:
+        """Fill the caption Track name and language editors."""
+
+        self._type_into("captionTrackName", name)
+        self._type_into("captionLanguage", language)
+
+    def click_caption(self, object_name: str) -> None:
+        """Click one real caption control by its stable object name."""
+
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._caption_widget(QPushButton, object_name)
+        self._click_widget(button, description=object_name)
+
+    def add_caption_track(self, *, name: str, language: str) -> None:
+        """Create one Caption Track through the real editors and button."""
+
+        self.set_caption_track_fields(name=name, language=language)
+        self.click_caption("captionTrackAdd")
+        self.wait_for(
+            lambda: any(
+                label.startswith(name)
+                for label in self.caption_track_labels()
+            ),
+            description=f"caption track {name!r} to be listed",
+            observe=self.caption_track_labels,
+        )
+
+    def caption_track_labels(self) -> tuple[str, ...]:
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._caption_widget(QComboBox, "captionTrackSelect")
+        return tuple(combo.itemText(index) for index in range(combo.count()))
+
+    def select_caption_track(self, text: str) -> None:
+        """Select a Caption Track through the real combo box."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._caption_widget(QComboBox, "captionTrackSelect")
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if combo.itemText(position) == text
+            ),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError(f"caption track {text!r} is not listed")
+        self._click_widget(combo, description="caption track select")
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def set_caption_cue(self, *, text: str, start: int, end: int) -> None:
+        """Type one cue draft through the real frame and text editors."""
+
+        self._type_into("captionCueStart", str(start), kind="spin")
+        self._type_into("captionCueEnd", str(end), kind="spin")
+        self._type_into("captionCueText", text, kind="text")
+
+    def add_caption_cue(self, *, text: str, start: int, end: int) -> None:
+        self.set_caption_cue(text=text, start=start, end=end)
+        self.click_caption("captionCueAdd")
+        self.wait_for(
+            lambda: self.caption_cue_count() >= 1,
+            description="caption cue to be listed",
+            observe=self.caption_cue_count,
+        )
+
+    def caption_cue_count(self) -> int:
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._caption_widget(QListWidget, "captionCueList")
+        return widget.count()
+
+    def caption_cue_labels(self) -> tuple[str, ...]:
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._caption_widget(QListWidget, "captionCueList")
+        return tuple(
+            widget.item(index).text() for index in range(widget.count())
+        )
+
+    def select_caption_cue(self, index: int) -> None:
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._caption_widget(QListWidget, "captionCueList")
+        if index < 0 or index >= widget.count():
+            raise IndexError(f"caption cue index out of range: {index}")
+        widget.setCurrentRow(index)
+        self.process_events()
+
+    def selected_caption_cue_label(self) -> str:
+        """Return the Inspector list row the caption panel currently shows."""
+
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self._caption_widget(QListWidget, "captionCueList")
+        item = widget.currentItem()
+        return "" if item is None else item.text()
+
+    def apply_caption_cue(self) -> None:
+        self.click_caption("captionCueApply")
+
+    def click_caption_style_apply(self) -> None:
+        self.click_caption("captionStyleApply")
+
+    def set_caption_style_value(self, object_name: str, text: str) -> None:
+        """Edit one numeric style field through its real spin box."""
+
+        self._type_into(object_name, text, kind="spin")
+
+    def select_caption_style_choice(self, object_name: str, index: int) -> None:
+        """Choose one style combo entry through real keyboard input."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._caption_widget(QComboBox, object_name)
+        self._click_widget(combo, description=object_name)
+        QTest.keyClick(combo, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(combo, Qt.Key.Key_Down)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        self.process_events()
+
+    def select_caption_style_choice_text(
+        self, object_name: str, text: str
+    ) -> None:
+        """Choose one style combo entry by its visible text."""
+
+        from PySide6.QtWidgets import QComboBox
+
+        combo = self._caption_widget(QComboBox, object_name)
+        index = next(
+            (
+                position
+                for position in range(combo.count())
+                if combo.itemText(position) == text
+            ),
+            -1,
+        )
+        if index < 0:
+            raise AssertionError(f"{text!r} is not a choice of {object_name}")
+        self.select_caption_style_choice(object_name, index)
+
+    def caption_feedback(self, object_name: str) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        widget = self._caption_widget(QLabel, object_name)
+        return widget.text()
+
+    def caption_main_status(self) -> str:
+        return self.caption_feedback("captionMainStatus")
+
+    def caption_delivery_status(self) -> tuple[str, str]:
+        return (
+            self.caption_feedback("captionBurnInStatus"),
+            self.caption_feedback("captionSidecarStatus"),
+        )
+
+    def caption_font_status(self) -> str:
+        return self.caption_feedback("captionFontStatus")
+
     def select_tab(self, index: int) -> None:
         if index < 0 or index >= self._tabs.count():
             raise IndexError(f"project tab index out of range: {index}")
@@ -3923,6 +4160,190 @@ class TimelineDriver(QtSemanticDriver):
     def rendered_snap_edge(self) -> str:
         value = self.qml_root.property("renderedSnapEdge")
         return "" if value is None else str(value)
+
+    # -- caption cue ---------------------------------------------------
+
+    def rendered_caption_cues(self) -> Any:
+        """Return the accepted caption cue projections in the caption lanes."""
+
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        return envelope.snapshot.caption_cues
+
+    def rendered_caption_cue_keys(self) -> tuple[str, ...]:
+        return tuple(
+            cue.visual_key for cue in self.rendered_caption_cues()
+        )
+
+    def caption_cue_visual_key(self, cue_id: str) -> str:
+        projection = self.root._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no active projection")
+        return str(projection._resolve_caption_cue_visual_key(cue_id))
+
+    def caption_cue_target(self, visual_key: str) -> Any:
+        projection = self.root._render_owner.projection
+        if projection is None:
+            raise AssertionError("Timeline has no active projection")
+        return projection._resolve_caption_cue_target(visual_key)
+
+    def caption_cue_rendered_geometry(self, visual_key: str) -> dict[str, Any]:
+        """Observe the real rendered QML cue rectangle for one visual key."""
+
+        return self._rendered_repeater_item_geometry(
+            "timelineCaptionCues",
+            f"timelineCaptionCue-{visual_key}",
+        )
+
+    def lane_rendered_geometry(self, track_visual_key: str) -> dict[str, Any]:
+        """Observe one rendered Track lane in the same layer as the cues."""
+
+        return self._rendered_repeater_item_geometry(
+            "timelineTrackLanes",
+            f"timelineTrackLane-{track_visual_key}",
+        )
+
+    def _rendered_repeater_item_geometry(
+        self,
+        repeater_name: str,
+        object_name: str,
+    ) -> dict[str, Any]:
+        from PySide6.QtCore import QObject
+
+        repeater = self.qml_root.findChild(QObject, repeater_name)
+        if repeater is None:
+            raise AssertionError(
+                f"Timeline has no rendered repeater {repeater_name!r}"
+            )
+        count = repeater.property("count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise AssertionError(
+                f"Timeline {repeater_name} count is not an integer"
+            )
+        for index in range(count):
+            candidate = self._repeater_item(repeater, index)
+            if candidate is None:
+                continue
+            if str(candidate.objectName()) == object_name:
+                return {
+                    "x": float(candidate.x()),
+                    "y": float(candidate.y()),
+                    "width": float(candidate.width()),
+                    "height": float(candidate.height()),
+                    "visible": bool(candidate.isVisible()),
+                }
+        raise AssertionError(
+            f"Timeline has no rendered item {object_name!r}"
+        )
+
+    def caption_cue_window_point(
+        self,
+        visual_key: str,
+        *,
+        fraction: float = 0.5,
+    ) -> Any:
+        """Window point inside one cue at ``fraction`` of its drawn width.
+
+        The point comes from the same projection and viewport mapping the
+        adapter hit-tests with, so nothing here is a screen-coordinate guess.
+        """
+
+        from fractions import Fraction
+
+        from PySide6.QtCore import QPoint
+
+        if not 0.0 <= fraction <= 1.0:
+            raise ValueError("fraction must be between 0.0 and 1.0")
+        adapter = self.root
+        envelope = adapter._input_envelope()
+        if envelope is None:
+            raise AssertionError("Timeline has no active render envelope")
+        cue = next(
+            (
+                item
+                for item in envelope.snapshot.caption_cues
+                if item.visual_key == visual_key
+            ),
+            None,
+        )
+        if cue is None:
+            raise AssertionError(
+                f"Timeline has no caption cue for {visual_key!r}"
+            )
+        left, top, width, height = adapter._caption_cue_window_geometry(
+            cue,
+            envelope,
+        )
+        return QPoint(
+            round(float(left + width * Fraction(str(fraction)))),
+            round(float(top + height / 2)),
+        )
+
+    def press_caption_cue(
+        self,
+        visual_key: str,
+        *,
+        fraction: float = 0.5,
+    ) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self.caption_cue_window_point(visual_key, fraction=fraction)
+        self._timeline_drag_pointer = point
+        QTest.mousePress(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def click_caption_cue(
+        self,
+        visual_key: str,
+        *,
+        fraction: float = 0.5,
+    ) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        point = self.caption_cue_window_point(visual_key, fraction=fraction)
+        self._timeline_drag_pointer = None
+        QTest.mouseClick(
+            self.quick_view,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            point,
+        )
+        self.process_events()
+
+    def active_caption_cue_drag(self) -> bool:
+        return bool(self.root.has_active_caption_cue_drag)
+
+    def caption_cue_drag_visual(self) -> dict[str, Any]:
+        value = self.qml_root.property("captionCueDrag")
+        return dict(value) if isinstance(value, dict) else {}
+
+    def caption_cue_pointer_visual(self) -> dict[str, Any]:
+        value = self.qml_root.property("captionCuePointer")
+        return dict(value) if isinstance(value, dict) else {}
+
+    def selected_caption_cue_visual_key(self) -> str | None:
+        """Return the accepted selected caption cue visual key, if any."""
+
+        envelope = self.root._input_envelope()
+        if envelope is None:
+            return None
+        return envelope.caption_selection
+
+    def caption_cue_rendered_summary(self) -> str:
+        value = self.qml_root.property("renderedCaptionCueSummary")
+        return "" if value is None else str(value)
+
+    def last_caption_cue_request(self) -> Any:
+        return self.root.last_caption_cue_request
 
 
 class PreviewDriver(QtSemanticDriver):

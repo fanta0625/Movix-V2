@@ -1345,7 +1345,7 @@ def test_projection_media_tracks_are_independent_composite_lanes() -> None:
 
     scenario = make_scenario()
     editor = scenario.editor
-    editor.remove_track(scenario.subtitle_track.id)
+    editor.remove_caption_track(scenario.caption_track.id)
     v1 = scenario.video_track
     v2 = editor.add_track(name="V2", kind=TrackKind.MEDIA, track_id="track-v2")
     v_stream = scenario.asset.streams[0].id

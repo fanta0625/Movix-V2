@@ -537,6 +537,53 @@ def _close_after_failure(container: Any) -> None:
         pass
 
 
+def _caption_paint(layer: object) -> object | None:
+    """Build the shared caption paint DTO for one frozen frame target."""
+
+    if layer is None:
+        return None
+    from movix.media.caption_rendering import CaptionPaint
+
+    return CaptionPaint(
+        text=layer.text,
+        style=layer.style,
+        allow_fallback=False,
+    )
+
+
+def _paint_caption(
+    canvas_rgb24: bytes,
+    canvas: ProgramCanvas,
+    paint: object,
+    layer: object,
+) -> bytes:
+    """Paint the frozen cue with the single shared renderer.
+
+    A reliable burn-in never accepts fallback glyphs: a missing font or glyph at
+    render time fails the job instead of silently painting a different face or
+    dropping characters.
+    """
+
+    from movix.media.caption_rendering import paint_caption_on_canvas
+
+    painted, report = paint_caption_on_canvas(canvas_rgb24, canvas, paint)
+    if report.used_fallback or report.missing_glyphs:
+        raise _export_backend_error(
+            ExportBackendErrorCode.CAPTION_FONT_UNAVAILABLE,
+            "Reliable burn-in requires an available font and glyph coverage",
+            ExportPhase.RENDER,
+            entity_id=getattr(layer, "cue_id", None),
+            details={
+                "reason": "caption_font_unavailable",
+                "cue_id": getattr(layer, "cue_id", ""),
+                "missing_glyphs": ",".join(
+                    str(value) for value in report.missing_glyphs
+                ),
+            },
+        )
+    return painted
+
+
 def _iter_video_frames(
     request: ExportBackendRequest,
     observer: PyAVSourceRevisionObserver,
@@ -558,8 +605,21 @@ def _iter_video_frames(
             _check_cancelled(cancelled, ExportPhase.RENDER)
             target = resolve_export_video_frame(request.plan, frame_index)
             descriptor = VideoFrameDescriptor(frame_index, frame_index, 1)
+            caption = _caption_paint(target.caption_layer)
             if target.kind is ExportVideoFrameKind.BLACK:
-                payload = _black_video_frame(av, request.spec, descriptor)
+                if caption is None:
+                    payload = _black_video_frame(av, request.spec, descriptor)
+                else:
+                    canvas_rgb24 = compose_program_canvas_layers(canvas, ())
+                    canvas_rgb24 = _paint_caption(
+                        canvas_rgb24,
+                        canvas,
+                        caption,
+                        target.caption_layer,
+                    )
+                    payload = encoder.convert(
+                        canvas_rgb24, descriptor, request.spec
+                    )
             else:
                 layers: list[CanvasCompositorLayer] = []
                 for layer_target in target.layer_targets:
@@ -625,6 +685,13 @@ def _iter_video_frames(
                         )
                     )
                 canvas_rgb24 = compose_program_canvas_layers(canvas, layers)
+                if caption is not None:
+                    canvas_rgb24 = _paint_caption(
+                        canvas_rgb24,
+                        canvas,
+                        caption,
+                        target.caption_layer,
+                    )
                 payload = encoder.convert(canvas_rgb24, descriptor, request.spec)
             yield _BufferedFrame(descriptor, payload)
     finally:

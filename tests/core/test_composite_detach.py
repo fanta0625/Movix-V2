@@ -11,7 +11,6 @@ from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._detach import detach_clip_elements
@@ -49,11 +48,6 @@ def _clip(*, metadata: dict | None = None) -> Clip:
                 TimeRange(_seconds(30), _seconds(3)),
                 TimeRange(_seconds(Fraction(13, 2)), _seconds(3)),
             ),
-            SubtitleElement(
-                "element-s",
-                "Hello",
-                TimeRange(_seconds(1), _seconds(3)),
-            ),
         ),
         primary_element_id="element-v",
         metadata=metadata,
@@ -74,7 +68,6 @@ def test_partial_detach_keeps_container_identity_and_timing() -> None:
     assert [element.id for element in remaining.elements] == [
         "element-v",
         "element-a2",
-        "element-s",
     ]
     assert remaining.primary_element_id == "element-v"
 
@@ -101,14 +94,13 @@ def test_partial_detach_of_primary_reselects_first_remaining_element() -> None:
     assert [element.id for element in result.remaining.elements] == [
         "element-a1",
         "element-a2",
-        "element-s",
     ]
     assert result.detached[0].video_elements[0] == clip.video_elements[0]
 
 
 def test_detach_all_primary_result_inherits_the_original_clip_id() -> None:
     clip = _clip()
-    result = detach_clip_elements(clip, new_clip_ids=["clip-b", "clip-c", "clip-d"])
+    result = detach_clip_elements(clip, new_clip_ids=["clip-b", "clip-c"])
 
     assert result.remaining is None
     assert result.original_id_owner == "detached"
@@ -116,13 +108,11 @@ def test_detach_all_primary_result_inherits_the_original_clip_id() -> None:
         "clip-a",
         "clip-b",
         "clip-c",
-        "clip-d",
     ]
     assert [item.elements[0].id for item in result.detached] == [
         "element-v",
         "element-a1",
         "element-a2",
-        "element-s",
     ]
     for item in result.detached:
         assert item.primary_element_id == item.elements[0].id
@@ -132,19 +122,18 @@ def test_detach_all_primary_result_inherits_the_original_clip_id() -> None:
 
 def test_detached_results_are_fully_independent() -> None:
     clip = _clip()
-    result = detach_clip_elements(clip, new_clip_ids=["clip-b", "clip-c", "clip-d"])
+    result = detach_clip_elements(clip, new_clip_ids=["clip-b", "clip-c"])
 
     # Same Asset/Stream references are allowed, but no container identity,
     # timeline range or element is shared by object identity.
     ids = {item.id for item in result.detached}
-    assert ids == {"clip-a", "clip-b", "clip-c", "clip-d"}
+    assert ids == {"clip-a", "clip-b", "clip-c"}
     for item in result.detached:
         assert item is not clip
         assert item.elements[0].id in {
             "element-v",
             "element-a1",
             "element-a2",
-            "element-s",
         }
 
 
@@ -152,13 +141,13 @@ def test_element_ids_input_order_does_not_reorder_results() -> None:
     clip = _clip()
     result = detach_clip_elements(
         clip,
-        ["element-s", "element-a1"],
+        ["element-a2", "element-v"],
         new_clip_ids=["clip-b", "clip-c"],
     )
 
     assert [item.elements[0].id for item in result.detached] == [
-        "element-a1",
-        "element-s",
+        "element-v",
+        "element-a2",
     ]
 
 
@@ -211,7 +200,7 @@ def test_detach_rejects_reused_and_duplicate_new_ids() -> None:
     assert error.value.code is ErrorCode.DUPLICATE_ID
 
     with pytest.raises(CoreError) as error:
-        detach_clip_elements(clip, ["element-a1", "element-s"], new_clip_ids=["clip-b", "clip-b"])
+        detach_clip_elements(clip, ["element-a1", "element-a2"], new_clip_ids=["clip-b", "clip-b"])
     assert error.value.code is ErrorCode.DUPLICATE_ID
 
 
@@ -227,8 +216,16 @@ def test_detach_all_of_a_single_element_clip_keeps_the_clip_id() -> None:
         "clip-only",
         "Solo",
         TimeRange(_seconds(0), _seconds(2)),
-        (SubtitleElement("element-s", "Hi", TimeRange(_seconds(0), _seconds(2))),),
-        primary_element_id="element-s",
+        (
+            AudioElement(
+                "element-a",
+                "asset-1",
+                "stream-a1",
+                TimeRange(_seconds(0), _seconds(2)),
+                TimeRange(_seconds(0), _seconds(2)),
+            ),
+        ),
+        primary_element_id="element-a",
     )
     result = detach_clip_elements(single, new_clip_ids=())
 

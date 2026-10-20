@@ -2500,4 +2500,599 @@ Declared duration limit: %3 frames</source>
     <message><source>Input color: the saved interpretation is stale for the current media. Check Input Color again.</source><translation>输入颜色：保存的解释已对当前媒体失效。请重新检查输入颜色。</translation></message>
     <message><source>Input color: the video Stream cannot be resolved.</source><translation>输入颜色：无法解析视频流。</translation></message>
   </context>
+<context>
+    <name>_CaptionCuePanel</name>
+    <message>
+        <source>Captions</source>
+        <translation>字幕</translation>
+    </message>
+    <message>
+        <source>Caption cue list</source>
+        <translation>字幕条目列表</translation>
+    </message>
+    <message>
+        <source>Caption text</source>
+        <translation>字幕文本</translation>
+    </message>
+    <message>
+        <source>Start frame</source>
+        <translation>起始帧</translation>
+    </message>
+    <message>
+        <source>End frame</source>
+        <translation>结束帧</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>文本</translation>
+    </message>
+    <message>
+        <source>Add cue</source>
+        <translation>新增条目</translation>
+    </message>
+    <message>
+        <source>Apply cue</source>
+        <translation>应用条目</translation>
+    </message>
+    <message>
+        <source>Delete cue</source>
+        <translation>删除条目</translation>
+    </message>
+    <message>
+        <source>Duplicate cue</source>
+        <translation>复制条目</translation>
+    </message>
+    <message>
+        <source>Split cue</source>
+        <translation>切分条目</translation>
+    </message>
+    <message>
+        <source>Merge cues</source>
+        <translation>合并条目</translation>
+    </message>
+    <message>
+        <source>Track is locked. Unlock it to edit captions.</source>
+        <translation>轨道已锁定。请解锁后再编辑字幕。</translation>
+    </message>
+    <message>
+        <source>Checks: {findings}</source>
+        <translation>检查：{findings}</translation>
+    </message>
+    <message>
+        <source>The cue end frame must be after its start frame</source>
+        <translation>条目结束帧必须晚于起始帧</translation>
+    </message>
+    <message>
+        <source>Caption text cannot be empty</source>
+        <translation>字幕文本不能为空</translation>
+    </message>
+    <message>
+        <source>A cue needs at least two frames to be split</source>
+        <translation>条目至少需要两帧才能切分</translation>
+    </message>
+    <message>
+        <source>This cue text cannot be split at the current frame. Edit the text or move the split frame.</source>
+        <translation>当前帧无法切分此条目文本。请修改文本或移动切分帧。</translation>
+    </message>
+    <message>
+        <source>Select exactly two cues on this track to merge</source>
+        <translation>请在同一轨道上选择两个条目进行合并</translation>
+    </message>
+    <message>
+        <source>No Caption Track selected</source>
+        <translation>未选择字幕轨</translation>
+    </message>
+    <message>
+        <source>Checks: {count} cues, no findings</source>
+        <translation>检查：{count} 个条目，无问题</translation>
+    </message>
+    <message>
+        <source>Split preview: left “{left}” / right “{right}”</source>
+        <translation>切分预览：左“{left}”／右“{right}”</translation>
+    </message>
+</context>
+<context>
+    <name>_CaptionStylePanel</name>
+    <message>
+        <source>Caption track style</source>
+        <translation>字幕轨样式</translation>
+    </message>
+    <message>
+        <source>Italic</source>
+        <translation>斜体</translation>
+    </message>
+    <message>
+        <source>Font family</source>
+        <translation>字体族</translation>
+    </message>
+    <message>
+        <source>Font weight</source>
+        <translation>字重</translation>
+    </message>
+    <message>
+        <source>Size (‰ of canvas height)</source>
+        <translation>字号（画布高度千分比）</translation>
+    </message>
+    <message>
+        <source>Alignment</source>
+        <translation>对齐</translation>
+    </message>
+    <message>
+        <source>Anchor X (‰ of width)</source>
+        <translation>锚点 X（宽度千分比）</translation>
+    </message>
+    <message>
+        <source>Anchor Y (‰ of height)</source>
+        <translation>锚点 Y（高度千分比）</translation>
+    </message>
+    <message>
+        <source>Wrap width (‰ of width)</source>
+        <translation>换行宽度（宽度千分比）</translation>
+    </message>
+    <message>
+        <source>Text color</source>
+        <translation>文字颜色</translation>
+    </message>
+    <message>
+        <source>Outline</source>
+        <translation>描边</translation>
+    </message>
+    <message>
+        <source>Outline color</source>
+        <translation>描边颜色</translation>
+    </message>
+    <message>
+        <source>Shadow</source>
+        <translation>阴影</translation>
+    </message>
+    <message>
+        <source>Shadow color</source>
+        <translation>阴影颜色</translation>
+    </message>
+    <message>
+        <source>Solid background</source>
+        <translation>纯色背景</translation>
+    </message>
+    <message>
+        <source>Background color</source>
+        <translation>背景颜色</translation>
+    </message>
+    <message>
+        <source>Apply track style</source>
+        <translation>应用轨道样式</translation>
+    </message>
+    <message>
+        <source>Replace font</source>
+        <translation>替换字体</translation>
+    </message>
+    <message>
+        <source>Re-check font</source>
+        <translation>重新检查字体</translation>
+    </message>
+    <message>
+        <source>Width (‰)</source>
+        <translation>宽度（千分比）</translation>
+    </message>
+    <message>
+        <source>Offset X (‰)</source>
+        <translation>偏移 X（千分比）</translation>
+    </message>
+    <message>
+        <source>Offset Y (‰)</source>
+        <translation>偏移 Y（千分比）</translation>
+    </message>
+    <message>
+        <source>Padding (‰)</source>
+        <translation>内边距（千分比）</translation>
+    </message>
+    <message>
+        <source>No Caption Track selected</source>
+        <translation>未选择字幕轨</translation>
+    </message>
+    <message>
+        <source>Track is locked. Unlock it to change the style.</source>
+        <translation>轨道已锁定。请解锁后再修改样式。</translation>
+    </message>
+    <message>
+        <source>The caption style is not valid</source>
+        <translation>字幕样式不合法</translation>
+    </message>
+    <message>
+        <source>Choose a replacement font family</source>
+        <translation>请选择替换字体族</translation>
+    </message>
+</context>
+<context>
+    <name>_CaptionPanel</name>
+    <message>
+        <source>Captions</source>
+        <translation>字幕</translation>
+    </message>
+    <message>
+        <source>Caption language tag</source>
+        <translation>字幕语言标记</translation>
+    </message>
+    <message>
+        <source>Caption track name</source>
+        <translation>字幕轨名称</translation>
+    </message>
+    <message>
+        <source>Caption track</source>
+        <translation>字幕轨</translation>
+    </message>
+    <message>
+        <source>Language (BCP-47)</source>
+        <translation>语言（BCP-47）</translation>
+    </message>
+    <message>
+        <source>Track name</source>
+        <translation>轨道名称</translation>
+    </message>
+    <message>
+        <source>Add caption track</source>
+        <translation>新建字幕轨</translation>
+    </message>
+    <message>
+        <source>Rename track</source>
+        <translation>重命名轨道</translation>
+    </message>
+    <message>
+        <source>Delete track</source>
+        <translation>删除轨道</translation>
+    </message>
+    <message>
+        <source>Apply language</source>
+        <translation>应用语言</translation>
+    </message>
+    <message>
+        <source>Set as main captions</source>
+        <translation>设为主要字幕轨</translation>
+    </message>
+    <message>
+        <source>Clear main captions</source>
+        <translation>清除主要字幕轨</translation>
+    </message>
+    <message>
+        <source>Burn-in</source>
+        <translation>烧录</translation>
+    </message>
+    <message>
+        <source>SRT sidecar</source>
+        <translation>SRT 独立文件</translation>
+    </message>
+    <message>
+        <source>Import SRT…</source>
+        <translation>导入 SRT…</translation>
+    </message>
+    <message>
+        <source>Export SRT sidecar…</source>
+        <translation>导出 SRT 独立文件…</translation>
+    </message>
+    <message>
+        <source>not ready</source>
+        <translation>尚未就绪</translation>
+    </message>
+    <message>
+        <source>No main Caption Track</source>
+        <translation>未设置主要字幕轨</translation>
+    </message>
+    <message>
+        <source>This track is not the main caption track</source>
+        <translation>此轨不是主要字幕轨</translation>
+    </message>
+    <message>
+        <source>Font discovery is unavailable</source>
+        <translation>字体发现不可用</translation>
+    </message>
+    <message>
+        <source>Track name cannot be empty</source>
+        <translation>轨道名称不能为空</translation>
+    </message>
+    <message>
+        <source>The replacement font is the current font</source>
+        <translation>替换字体与当前字体相同</translation>
+    </message>
+    <message>
+        <source>Font reliability has not been observed yet</source>
+        <translation>尚未检查字体可靠性</translation>
+    </message>
+    <message>
+        <source>no main track</source>
+        <translation>未设置主要轨</translation>
+    </message>
+    <message>
+        <source>the track has no cues</source>
+        <translation>轨道没有条目</translation>
+    </message>
+    <message>
+        <source>the selected font is not available</source>
+        <translation>所选字体不可用</translation>
+    </message>
+    <message>
+        <source>the selected font is missing glyphs</source>
+        <translation>所选字体缺少字形</translation>
+    </message>
+    <message>
+        <source>font discovery is unavailable</source>
+        <translation>字体发现不可用</translation>
+    </message>
+    <message>
+        <source>The language tag is not a valid BCP-47 tag</source>
+        <translation>语言标记不是合法的 BCP-47 标记</translation>
+    </message>
+    <message>
+        <source>Replace the font of {count} cue(s) on this track: {original} → {target}. This is one undoable Project change.</source>
+        <translation>将本轨 {count} 个条目的字体从 {original} 替换为 {target}。此操作是一次可撤销的工程修改。</translation>
+    </message>
+    <message>
+        <source>Main captions: {name} ({language})</source>
+        <translation>主要字幕：{name}（{language}）</translation>
+    </message>
+    <message>
+        <source>SRT sidecar ready: {count} cues, text and time only</source>
+        <translation>SRT 就绪：{count} 个条目，仅含文本与时间</translation>
+    </message>
+    <message>
+        <source>SRT sidecar blocked: {reason}</source>
+        <translation>SRT 被阻止：{reason}</translation>
+    </message>
+    <message>
+        <source>Burn-in ready: {count} cues, font available</source>
+        <translation>烧录就绪：{count} 个条目，字体可用</translation>
+    </message>
+    <message>
+        <source>Burn-in blocked: {reason}</source>
+        <translation>烧录被阻止：{reason}</translation>
+    </message>
+</context>
+<context>
+    <name>_CaptionImportDialog</name>
+    <message>
+        <source>Review SRT import</source>
+        <translation>检查 SRT 导入</translation>
+    </message>
+    <message>
+        <source>SRT candidate cues</source>
+        <translation>SRT 候选条目</translation>
+    </message>
+    <message>
+        <source>SRT candidate text</source>
+        <translation>SRT 候选文本</translation>
+    </message>
+    <message>
+        <source>Start frame</source>
+        <translation>起始帧</translation>
+    </message>
+    <message>
+        <source>End frame</source>
+        <translation>结束帧</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>文本</translation>
+    </message>
+    <message>
+        <source>Apply correction</source>
+        <translation>应用修正</translation>
+    </message>
+    <message>
+        <source>Remove cue</source>
+        <translation>移除条目</translation>
+    </message>
+    <message>
+        <source>Commit import</source>
+        <translation>提交导入</translation>
+    </message>
+    <message>
+        <source>No SRT candidate</source>
+        <translation>无 SRT 候选</translation>
+    </message>
+    <message>
+        <source>The candidate is complete and can be committed</source>
+        <translation>候选完整，可以提交</translation>
+    </message>
+    <message>
+        <source>The end frame must be after the start frame</source>
+        <translation>结束帧必须晚于起始帧</translation>
+    </message>
+    <message>
+        <source>{count} cue(s) from {encoding} encoding</source>
+        <translation>{count} 个条目，编码 {encoding}</translation>
+    </message>
+    <message>
+        <source>Target track: {track}</source>
+        <translation>目标轨：{track}</translation>
+    </message>
+    <message>
+        <source>Target: new track {name} ({language})</source>
+        <translation>目标：新建轨道 {name}（{language}）</translation>
+    </message>
+    <message>
+        <source>Blocking: {reasons}</source>
+        <translation>阻止项：{reasons}</translation>
+    </message>
+    <message>
+        <source>cue {index}: {reason}</source>
+        <translation>条目 {index}：{reason}</translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation>无法读取该文件</translation>
+    </message>
+    <message>
+        <source>The file is too large</source>
+        <translation>文件过大</translation>
+    </message>
+    <message>
+        <source>The text encoding is not supported</source>
+        <translation>不支持该文本编码</translation>
+    </message>
+    <message>
+        <source>The file has no SRT block</source>
+        <translation>文件中没有 SRT 条目块</translation>
+    </message>
+    <message>
+        <source>The block has no timecode</source>
+        <translation>该条目块没有时间码</translation>
+    </message>
+    <message>
+        <source>The timecode cannot be interpreted</source>
+        <translation>无法解析该时间码</translation>
+    </message>
+    <message>
+        <source>The range is reversed</source>
+        <translation>时间范围反向</translation>
+    </message>
+    <message>
+        <source>The range is empty</source>
+        <translation>时间范围为空</translation>
+    </message>
+    <message>
+        <source>The cue has no text</source>
+        <translation>该条目没有文本</translation>
+    </message>
+    <message>
+        <source>The text is too long</source>
+        <translation>文本过长</translation>
+    </message>
+    <message>
+        <source>The sequence number is out of order</source>
+        <translation>序号顺序不正确</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceWindow</name>
+    <message>
+        <source>Reading the SRT candidate…</source>
+        <translation>正在读取 SRT 候选…</translation>
+    </message>
+    <message>
+        <source>Import SRT captions</source>
+        <translation>导入 SRT 字幕</translation>
+    </message>
+    <message>
+        <source>SubRip Subtitle (*.srt)</source>
+        <translation>SubRip 字幕 (*.srt)</translation>
+    </message>
+    <message>
+        <source>Export SRT sidecar</source>
+        <translation>导出 SRT 独立文件</translation>
+    </message>
+    <message>
+        <source>The caption change was not saved. Check the Track lock, cue overlap and project revision.</source>
+        <translation>字幕修改未保存。请检查轨道锁定、条目重叠与工程版本。</translation>
+    </message>
+    <message>
+        <source>Font reliability is unavailable in this build. Burn-in Export stays blocked.</source>
+        <translation>此版本无法检查字体可靠性。烧录导出保持阻塞。</translation>
+    </message>
+    <message>
+        <source>Glyph coverage could not be observed. Burn-in Export stays blocked.</source>
+        <translation>无法检查字形覆盖。烧录导出保持阻塞。</translation>
+    </message>
+    <message>
+        <source>Font available: {family} {weight}. Glyph coverage is complete for this track.</source>
+        <translation>字体可用：{family} {weight}。本轨字形覆盖完整。</translation>
+    </message>
+    <message>
+        <source>Font missing: {family}. Preview may only use a temporary fallback and burn-in Export stays blocked until the font is replaced.</source>
+        <translation>字体缺失：{family}。预览只能使用临时回退字体；替换字体前烧录导出保持阻塞。</translation>
+    </message>
+    <message>
+        <source>Missing glyphs in {family}: {codepoints}. Burn-in Export stays blocked until the font or the text is fixed.</source>
+        <translation>字体 {family} 缺少字形：{codepoints}。在修正字体或文本前烧录导出保持阻塞。</translation>
+    </message>
+    <message>
+        <source>Caption font discovery is unavailable. Caption editing needs the native media build.</source>
+        <translation>字幕字体发现不可用。字幕编辑需要本地原生媒体构建。</translation>
+    </message>
+    <message>
+        <source>The SRT candidate is no longer current</source>
+        <translation>SRT 候选已失效</translation>
+    </message>
+    <message>
+        <source>The SRT candidate is stale. Reopen the import to review the current Project.</source>
+        <translation>SRT 候选已过期。请重新发起导入以检查当前工程。</translation>
+    </message>
+    <message>
+        <source>The SRT import was not applied. The Project is unchanged.</source>
+        <translation>SRT 导入未应用。工程未发生变化。</translation>
+    </message>
+    <message>
+        <source>Imported {count} caption cue(s)</source>
+        <translation>已导入 {count} 条字幕</translation>
+    </message>
+    <message>
+        <source>The SRT sidecar was not published. Check the main caption track, the target and the project revision.</source>
+        <translation>SRT 独立文件未发布。请检查主要字幕轨、目标文件与工程版本。</translation>
+    </message>
+    <message>
+        <source>SRT sidecar published to {path}</source>
+        <translation>SRT 独立文件已发布到 {path}</translation>
+    </message>
+    <message>
+        <source>The SRT target could not be observed</source>
+        <translation>无法检查 SRT 目标文件</translation>
+    </message>
+    <message>
+        <source>Replace Existing SRT</source>
+        <translation>替换现有 SRT</translation>
+    </message>
+    <message>
+        <source>Replace this exact SRT file?
+%1
+
+The video Export is a separate file; no cross-file atomic guarantee is offered.</source>
+        <translation>是否替换此确切文件？
+%1
+
+视频导出是另一个文件，不提供跨文件原子保证。</translation>
+    </message>
+</context>
+<context>
+    <name>ReferencePreviewPanel</name>
+    <message>
+        <source>Program caption preview restriction</source>
+        <translation>节目字幕预览受限</translation>
+    </message>
+    <message>
+        <source>Restricted caption preview: the font {requested} is unavailable, so {temporary} is shown for caption track {track}. This frame is not a reliable caption result.</source>
+        <translation>字幕预览受限：字体 {requested} 不可用，字幕轨 {track} 暂以 {temporary} 显示。此帧不是可靠的字幕结果。</translation>
+    </message>
+    <message>
+        <source>Restricted caption preview: the font {requested} has no glyphs for {code_points} on caption track {track}. This frame is not a reliable caption result.</source>
+        <translation>字幕预览受限：字体 {requested} 缺少 {code_points} 的字形（字幕轨 {track}）。此帧不是可靠的字幕结果。</translation>
+    </message>
+    <message>
+        <source>Restricted caption preview: no caption was painted for caption track {track} because this preview may not substitute a missing font. This frame is not a reliable caption result.</source>
+        <translation>字幕预览受限：字幕轨 {track} 未绘制字幕，因为此预览不允许替换缺失字体。此帧不是可靠的字幕结果。</translation>
+    </message>
+    <message>
+        <source>Restricted caption preview: the Program frame size does not match the caption canvas of caption track {track}, so no caption was painted. This frame is not a reliable caption result.</source>
+        <translation>字幕预览受限：节目画面尺寸与字幕轨 {track} 的字幕画布不一致，因此未绘制字幕。此帧不是可靠的字幕结果。</translation>
+    </message>
+    <message>
+        <source>Restricted caption preview: the caption of caption track {track} could not be painted. This frame is not a reliable caption result.</source>
+        <translation>字幕预览受限：字幕轨 {track} 的字幕绘制失败。此帧不是可靠的字幕结果。</translation>
+    </message>
+    <message>
+        <source>Restricted caption preview for caption track {track}. This frame is not a reliable caption result.</source>
+        <translation>字幕轨 {track} 的字幕预览受限。此帧不是可靠的字幕结果。</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceWindow</name>
+    <message>
+        <source>Set the caption language before importing SRT captions.</source>
+        <translation>导入 SRT 字幕后需要先设置字幕语言。</translation>
+    </message>
+    <message>
+        <source>Caption font discovery is unavailable. SRT import needs the native media build.</source>
+        <translation>字幕字体发现不可用。导入 SRT 需要本地原生媒体构建。</translation>
+    </message>
+    <message>
+        <source>The SRT import target is not available</source>
+        <translation>SRT 导入目标不可用</translation>
+    </message>
+</context>
 </TS>

@@ -2,11 +2,48 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "forward_unknown_seams",
   "project": {
-    "schema": "movix.project.v0.10",
+    "schema": "movix.project.v0.11",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
-    "assets": [],
+    "assets": [
+      {
+        "id": "silent-camera",
+        "name": "silent-camera",
+        "uri_kind": "project_relative",
+        "uri": "media/silent-camera.mov",
+        "expected_media_baseline": null,
+        "metadata": {},
+        "streams": [
+          {
+            "kind": "video",
+            "id": "video",
+            "duration": {
+              "value": 30,
+              "timescale": 1
+            },
+            "presentation_offset": {
+              "value": 0,
+              "timescale": 1
+            },
+            "frame_rate_mode": "constant",
+            "frame_rate": {
+              "numerator": 25,
+              "denominator": 1
+            },
+            "display_transform": {
+              "rotation_degrees_cw": 0,
+              "mirrored_horizontally": false
+            },
+            "binding": null,
+            "metadata": {}
+          }
+        ],
+        "confirmed_stream_ids": [
+          "video"
+        ]
+      }
+    ],
     "sequence": {
       "id": "sequence-1",
       "name": "Program",
@@ -26,7 +63,9 @@
         }
       },
       "markers": [],
-      "main_media_track_id": null
+      "main_media_track_id": null,
+      "main_caption_track_id": null,
+      "color_interpretations": []
     },
     "timeline": {
       "id": "timeline-1",
@@ -34,14 +73,15 @@
       "metadata": {},
       "tracks": [
         {
-          "id": "subtitle",
-          "name": "subtitle",
-          "kind": "subtitle",
+          "id": "media",
+          "name": "media",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",
@@ -60,7 +100,7 @@
               },
               "elements": [
                 {
-                  "kind": "subtitle",
+                  "kind": "video",
                   "id": "future-object-element",
                   "clip_range": {
                     "start": {
@@ -72,10 +112,47 @@
                       "timescale": 1
                     }
                   },
-                  "text": "Known"
+                  "asset_id": "silent-camera",
+                  "stream_id": "video",
+                  "source_range": {
+                    "start": {
+                      "value": 0,
+                      "timescale": 1
+                    },
+                    "duration": {
+                      "value": 1,
+                      "timescale": 1
+                    }
+                  },
+                  "conform": "none"
                 }
               ],
-              "metadata": {}
+              "metadata": {},
+              "compositing": {
+                "transform": {
+                  "position_x": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "position_y": {
+                    "numerator": 0,
+                    "denominator": 1
+                  },
+                  "scale": {
+                    "numerator": 1,
+                    "denominator": 1
+                  },
+                  "rotation_degrees_cw": {
+                    "numerator": 0,
+                    "denominator": 1
+                  }
+                },
+                "opacity": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "blend_mode": "normal"
+              }
             }
           ],
           "audio_level_db": {
@@ -86,12 +163,13 @@
         {
           "id": "future-empty",
           "name": "future-empty",
-          "kind": "subtitle",
+          "kind": "media",
           "locked": false,
           "sync_locked": true,
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [],
           "audio_level_db": {
             "numerator": 0,
@@ -128,7 +206,7 @@
         "issues": [
           {
             "code": "unrecognized_core_object",
-            "path": "timelines.timeline-1.tracks.subtitle.items.future-object",
+            "path": "timelines.timeline-1.tracks.media.items.future-object",
             "entity_id": "future-object",
             "at": null,
             "time_range": null,
@@ -136,7 +214,7 @@
             "actual_id": null,
             "detected_content_kind": null,
             "related_entity_ids": [
-              "subtitle"
+              "media"
             ]
           }
         ],

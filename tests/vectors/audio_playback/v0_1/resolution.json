@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.10",
+    "schema": "movix.project.v0.11",
     "id": "project-audio-resolution",
     "name": "Audio resolution vectors",
     "metadata": {},
@@ -167,7 +167,9 @@
         }
       },
       "markers": [],
-      "main_media_track_id": null
+      "main_media_track_id": null,
+      "main_caption_track_id": null,
+      "color_interpretations": []
     },
     "timeline": {
       "id": "timeline-main",
@@ -183,6 +185,7 @@
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",
@@ -483,6 +486,7 @@
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",
@@ -570,6 +574,7 @@
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",

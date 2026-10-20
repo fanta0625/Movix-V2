@@ -62,6 +62,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _PixelGeometry,
     _TimelineDragOverlay,
     _TimelineDragOverlayVisual,
+    _TimelineRenderCaptionCue,
     _TimelineRenderCard,
     _TimelineRenderEnvelope,
     _TimelineRenderMarker,
@@ -229,6 +230,11 @@ _ADVANCED_SLIDE_MODIFIER: Final[Qt.KeyboardModifier] = (
 )
 _MARKER_HIT_HALF_WIDTH: Final[Fraction] = Fraction(6, 1)
 _PLAYHEAD_LINE_HIT_HALF_WIDTH: Final[Fraction] = Fraction(5, 1)
+# A caption cue is a shorter rectangle than a Clip card, so its two trim lanes
+# are narrower while staying a fixed logical-pixel width at every zoom. A cue
+# narrower than both lanes resolves to its body at the exact center, exactly
+# like a narrow Clip card.
+_CAPTION_CUE_EDGE_LANE_WIDTH: Final[Fraction] = Fraction(8, 1)
 
 
 class _PointerMode(str, Enum):
@@ -403,6 +409,78 @@ class _MarkerPointerState:
     press_scale: Fraction
     base_time: Time
     feedback_active: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _CaptionCuePressCorrelation:
+    """Frozen identity of the render envelope that armed one cue gesture.
+
+    Releasing a caption cue gesture may only commit to the exact
+    tab/session/runtime/generation and Project identity it started on. Program
+    transport and selection observations only advance the runtime revision, so
+    they are deliberately excluded: they cannot change what the gesture commits,
+    while a tab switch, a different Project revision or a replaced cue identity
+    must abort it. It is private adapter state and never enters the leaf
+    projection.
+    """
+
+    tab_id: str
+    session_id: str
+    runtime_id: str
+    runtime_generation: int
+    tab_revision: int
+    session_revision: int
+    project_revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class _CaptionCueEditRequest:
+    """One exact caption cue move/trim result awaiting the single Router owner.
+
+    ``text`` is deliberately absent: the Project cue text is read by the
+    ``movix.app`` command owner at dispatch time, so Qt never owns cue text.
+    """
+
+    visual_key: str
+    track_id: str
+    cue_id: str
+    start: Time
+    duration: Time
+    mode: str
+    correlation: _CaptionCuePressCorrelation
+
+
+@dataclass(slots=True)
+class _CaptionCuePointerState:
+    """One session-only caption cue move/trim gesture."""
+
+    visual_key: str
+    track_id: str
+    cue_id: str
+    mode: str
+    press_window_x: Fraction
+    press_window_y: Fraction
+    press_scale: Fraction
+    base_geometry: _PixelGeometry
+    base_start: Time
+    base_duration: Time
+    correlation: _CaptionCuePressCorrelation
+    feedback_active: bool = False
+    drag_geometry: _PixelGeometry | None = None
+    pending_start: Time | None = None
+    pending_duration: Time | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _CaptionCueHit:
+    """One resolved caption cue hit: the cue and its trim/body lane."""
+
+    visual_key: str
+    track_id: str
+    cue_id: str
+    mode: str
+    geometry: _PixelGeometry
+    locked: bool
 
 
 @dataclass(slots=True)
@@ -654,6 +732,8 @@ class _TimelineQuickAdapter(QWidget):
     marker_selection_changed = Signal(object)
     move_marker_intent_created = Signal(object)
     marker_action_requested = Signal(object, object, object)
+    caption_cue_selected = Signal(object)
+    caption_cue_edit_requested = Signal(object)
     drag_active_changed = Signal(bool)
     viewport_proposal = Signal(object)
     viewport_feedback = Signal(str)
@@ -747,6 +827,10 @@ class _TimelineQuickAdapter(QWidget):
         self._playhead_follow_timer.timeout.connect(self._advance_playhead_follow)
         self._selected_marker_id: str | None = None
         self._marker_drag_content_x: Fraction | None = None
+        self._qml_caption_cues: list[object] | None = None
+        self._caption_cue_pointer: _CaptionCuePointerState | None = None
+        self._hover_caption_cue_key: str | None = None
+        self._last_caption_cue_request: _CaptionCueEditRequest | None = None
         self._selected_clip_id: str | None = None
         self._selected_clip_ids: tuple[str, ...] = ()
         self._left_press_handled = False
@@ -852,6 +936,18 @@ class _TimelineQuickAdapter(QWidget):
     @property
     def has_active_marker_drag(self) -> bool:
         return self._marker_pointer is not None
+
+    @property
+    def has_active_caption_cue_drag(self) -> bool:
+        """Return whether a caption cue move/trim gesture is in progress."""
+
+        return self._caption_cue_pointer is not None
+
+    @property
+    def last_caption_cue_request(self) -> _CaptionCueEditRequest | None:
+        """Return the last typed caption cue result, for owner validation."""
+
+        return self._last_caption_cue_request
 
     @property
     def has_active_playhead_scrub(self) -> bool:
@@ -1155,6 +1251,8 @@ class _TimelineQuickAdapter(QWidget):
                 self._cancel_pointer_interaction(publish_overlay=False)
             if self._playhead_pointer is not None:
                 self._cancel_pointer_interaction(publish_overlay=False)
+            if self._caption_cue_pointer is not None:
+                self._cancel_pointer_interaction(publish_overlay=False)
             return None
         return envelope
 
@@ -1334,6 +1432,7 @@ class _TimelineQuickAdapter(QWidget):
         self._last_roll_trim_intent = None
         self._last_slip_intent = None
         self._last_slide_intent = None
+        self._last_caption_cue_request = None
         # A new pointer gesture owns its own feedback. Any rejection shown for
         # the previous drop (set after that gesture already ended) must not
         # survive into this one or accumulate across gestures.
@@ -1387,6 +1486,10 @@ class _TimelineQuickAdapter(QWidget):
             self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
             self._capture_pointer()
             self.drag_active_changed.emit(True)
+            return True
+        if self._begin_caption_cue_press(position, envelope):
+            # A Caption Track cue owns its own gesture; it is not a Clip card
+            # and never enters the Clip selection, blade or drag binding path.
             return True
         if self._blade_enabled:
             return self._begin_blade_press(position, envelope)
@@ -1498,6 +1601,8 @@ class _TimelineQuickAdapter(QWidget):
             return self._apply_playhead_scrub(position, envelope)
         if self._marker_pointer is not None:
             return self._apply_marker_drag(position, envelope)
+        if self._caption_cue_pointer is not None:
+            return self._apply_caption_cue_drag(position, envelope)
         if self._blade_pending is not None:
             if _pointer_distance_from_anchor(
                 self._blade_pending.press_window_x,
@@ -1599,6 +1704,14 @@ class _TimelineQuickAdapter(QWidget):
                 self._finish_marker_gesture()
                 return None
             return self._release_marker_pointer(_as_qpointf(window_pos), envelope)
+        if self._caption_cue_pointer is not None:
+            if envelope is None:
+                self._cancel_caption_cue_gesture()
+                return None
+            return self._release_caption_cue_pointer(
+                _as_qpointf(window_pos),
+                envelope,
+            )
         if state is None:
             self._left_press_handled = False
             self._clear_shared_seam_state()
@@ -3101,10 +3214,17 @@ class _TimelineQuickAdapter(QWidget):
         """Update opaque pointer feedback without changing owner state."""
 
         self._last_pointer_window_x = _fraction_from_float(window_pos.x())
-        if self._pointer_state is not None:
+        if self._pointer_state is not None or self._caption_cue_pointer is not None:
             cursor = (
                 Qt.CursorShape.SizeAllCursor
-                if self._pointer_state.mode is _PointerMode.MOVE
+                if (
+                    self._pointer_state is not None
+                    and self._pointer_state.mode is _PointerMode.MOVE
+                )
+                or (
+                    self._caption_cue_pointer is not None
+                    and self._caption_cue_pointer.mode == "move"
+                )
                 else Qt.CursorShape.SizeHorCursor
             )
             self._set_pointer_cursor(cursor)
@@ -3112,6 +3232,7 @@ class _TimelineQuickAdapter(QWidget):
         envelope = self._input_envelope()
         if envelope is None:
             self._hover_hit = None
+            self._hover_caption_cue_key = None
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
             return Qt.CursorShape.ArrowCursor
@@ -3120,9 +3241,25 @@ class _TimelineQuickAdapter(QWidget):
             or self._playhead_body_hit_at(_as_qpointf(window_pos), envelope)
         ):
             self._hover_hit = None
+            self._hover_caption_cue_key = None
             self._set_pointer_visual()
             self._set_pointer_cursor(Qt.CursorShape.SizeHorCursor)
             return Qt.CursorShape.SizeHorCursor
+        cue_hit = self._caption_cue_hit_at(_as_qpointf(window_pos), envelope)
+        if cue_hit is not None:
+            # A locked Caption Track still shows its cues and their truthful
+            # non-editable cursor instead of pretending to be a trim lane.
+            self._hover_hit = None
+            self._hover_caption_cue_key = cue_hit.visual_key
+            self._set_pointer_visual()
+            cursor = (
+                Qt.CursorShape.ArrowCursor
+                if cue_hit.mode == "move" or cue_hit.locked
+                else Qt.CursorShape.SizeHorCursor
+            )
+            self._set_pointer_cursor(cursor)
+            return cursor
+        self._hover_caption_cue_key = None
         self._hover_hit = self._hit_test_at(_as_qpointf(window_pos), envelope)
         if self._blade_enabled:
             self._hover_hit = None
@@ -5180,6 +5317,435 @@ class _TimelineQuickAdapter(QWidget):
         if was_active:
             self.drag_active_changed.emit(False)
 
+    # -- caption cue gesture -------------------------------------------
+
+    def _caption_cue_window_geometry(
+        self,
+        cue: _TimelineRenderCaptionCue,
+        envelope: _TimelineRenderEnvelope,
+    ) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+        """Map one projected cue rectangle into QQuickWindow logical pixels.
+
+        The mapping is the same one the QML leaf draws from and the same one the
+        Clip card hit test uses, so zoom, horizontal scroll and vertical scroll
+        can never desynchronize the hit area from the drawn rectangle.
+        """
+
+        visual = envelope.viewport_visual
+        scale = visual.scale_x
+        return (
+            _TIMELINE_GUTTER_WIDTH
+            + visual.framing_inset_x
+            + cue.geometry.x * scale
+            - visual.pixel_scroll_x,
+            cue.geometry.y - visual.pixel_scroll_y,
+            cue.geometry.width * scale,
+            cue.geometry.height,
+        )
+
+    def _caption_cue_target(self, visual_key: str) -> object | None:
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        try:
+            return projection._resolve_caption_cue_target(visual_key)
+        except (KeyError, TypeError):
+            return None
+
+    def _caption_cue_hit_at(
+        self,
+        window_pos: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _CaptionCueHit | None:
+        """Resolve the rendered caption cue and edge lane under the pointer."""
+
+        current_x = _fraction_from_float(window_pos.x())
+        current_y = _fraction_from_float(window_pos.y())
+        for cue in reversed(envelope.snapshot.caption_cues):
+            left, top, width, height = self._caption_cue_window_geometry(
+                cue,
+                envelope,
+            )
+            if not (0 <= current_y - top <= height):
+                continue
+            if not (left <= current_x <= left + width):
+                continue
+            start_distance = abs(current_x - left)
+            end_distance = abs(current_x - (left + width))
+            mode = "move"
+            if (
+                start_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2
+                and end_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2
+            ):
+                # ``TE-REQ-042``/§5.4a: overlapping lanes on a narrow rectangle
+                # resolve to the nearest precise edge, and an equidistant
+                # center stays the body so the cue remains movable.
+                if abs(start_distance - end_distance) > (
+                    _NARROW_CARD_CENTER_TOLERANCE
+                ):
+                    mode = (
+                        "trim_start" if start_distance < end_distance
+                        else "trim_end"
+                    )
+            elif start_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2:
+                mode = "trim_start"
+            elif end_distance <= _CAPTION_CUE_EDGE_LANE_WIDTH / 2:
+                mode = "trim_end"
+            target = self._caption_cue_target(cue.visual_key)
+            if target is None:
+                continue
+            return _CaptionCueHit(
+                visual_key=cue.visual_key,
+                track_id=str(target.track_id),
+                cue_id=str(target.cue_id),
+                mode=mode,
+                geometry=cue.geometry,
+                locked=cue.locked,
+            )
+        return None
+
+    def _caption_cue_correlation(
+        self,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _CaptionCuePressCorrelation:
+        return _CaptionCuePressCorrelation(
+            tab_id=envelope.tab_id,
+            session_id=envelope.session_id,
+            runtime_id=envelope.runtime_id,
+            runtime_generation=envelope.runtime_generation,
+            tab_revision=envelope.tab_revision,
+            session_revision=envelope.session_revision,
+            project_revision=envelope.project_revision,
+        )
+
+    def _caption_cue_correlation_matches(
+        self,
+        state: _CaptionCuePointerState,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        """Return whether one frozen cue gesture is still current."""
+
+        if self._closed or not self._acceptance_active:
+            return False
+        if not self._render_owner.accepts(envelope):
+            return False
+        if self._caption_cue_correlation(envelope) != state.correlation:
+            return False
+        # The exact cue must still be rendered by the accepted projection;
+        # an edit that removed or replaced it aborts the gesture.
+        return any(
+            cue.visual_key == state.visual_key
+            for cue in envelope.snapshot.caption_cues
+        )
+
+    def _begin_caption_cue_press(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        """Arm one caption cue gesture, or show why it cannot be edited.
+
+        A caption cue selection is session-only: ``_TabRuntime
+        .caption_selected_cue_id`` stays the single owner and this adapter only
+        publishes the intent plus, on release, one typed edit request.
+        """
+
+        hit = self._caption_cue_hit_at(position, envelope)
+        if hit is None:
+            return False
+        self._hover_hit = None
+        self._hover_caption_cue_key = hit.visual_key
+        self.caption_cue_selected.emit(hit.cue_id)
+        if hit.locked:
+            # A locked Caption Track keeps showing its cues and can still be
+            # selected read-only, but never arms a gesture and never dispatches.
+            self._set_caption_cue_rejection_feedback(
+                hit.visual_key,
+                "caption_cue_locked",
+            )
+            self._set_pointer_visual()
+            self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+            return True
+        envelope = self._input_envelope()
+        if envelope is None:
+            return True
+        cue = next(
+            (
+                item
+                for item in envelope.snapshot.caption_cues
+                if item.visual_key == hit.visual_key
+            ),
+            None,
+        )
+        if cue is None:
+            return True
+        self._caption_cue_pointer = _CaptionCuePointerState(
+            visual_key=cue.visual_key,
+            track_id=hit.track_id,
+            cue_id=hit.cue_id,
+            mode=hit.mode,
+            press_window_x=_fraction_from_float(position.x()),
+            press_window_y=_fraction_from_float(position.y()),
+            press_scale=envelope.viewport_visual.scale_x,
+            base_geometry=cue.geometry,
+            base_start=cue.start,
+            base_duration=cue.duration,
+            correlation=self._caption_cue_correlation(envelope),
+        )
+        self._rejection_from_drag = False
+        self._set_pointer_visual()
+        self._set_pointer_cursor(
+            Qt.CursorShape.SizeHorCursor
+            if hit.mode != "move"
+            else Qt.CursorShape.ArrowCursor
+        )
+        self._capture_pointer()
+        self.drag_active_changed.emit(True)
+        return True
+
+    def _caption_cue_drag_result(
+        self,
+        state: _CaptionCuePointerState,
+        requested_delta: Fraction,
+    ) -> tuple[Time, Time, _PixelGeometry] | None:
+        """Resolve one cue gesture into frame-aligned start/duration/geometry.
+
+        Every boundary goes through the exact ``Time``/``FrameRate`` mapping the
+        Clip move and trim paths use, so a cue can only ever land on an exact
+        Sequence frame. A trim hard-stops one frame short of collapsing the cue,
+        which keeps every candidate a legal non-empty range.
+        """
+
+        projection = self._render_owner.projection
+        if projection is None:
+            return None
+        pixels_per_second = Fraction(projection._pixels_per_second, 1)
+        frame_duration = projection._edit_rate.frame_duration
+        base = state.base_geometry
+        if state.mode == "move":
+            requested_x = max(Fraction(0), base.x + requested_delta)
+            start = projection._time_for_content_x(requested_x)
+            duration = state.base_duration
+            return (
+                start,
+                duration,
+                _PixelGeometry(
+                    x=start.to_fraction() * pixels_per_second,
+                    y=base.y,
+                    width=duration.to_fraction() * pixels_per_second,
+                    height=base.height,
+                ),
+            )
+        base_end = state.base_start + state.base_duration
+        if state.mode == "trim_start":
+            requested_x = max(Fraction(0), base.x + requested_delta)
+            start = projection._time_for_content_x(requested_x)
+            start = min(start, base_end - frame_duration)
+            duration = base_end - start
+            return (
+                start,
+                duration,
+                _PixelGeometry(
+                    x=start.to_fraction() * pixels_per_second,
+                    y=base.y,
+                    width=duration.to_fraction() * pixels_per_second,
+                    height=base.height,
+                ),
+            )
+        requested_end_x = base.x + base.width + requested_delta
+        end = projection._time_for_content_x(requested_end_x)
+        end = max(end, state.base_start + frame_duration)
+        duration = end - state.base_start
+        return (
+            state.base_start,
+            duration,
+            _PixelGeometry(
+                x=base.x,
+                y=base.y,
+                width=duration.to_fraction() * pixels_per_second,
+                height=base.height,
+            ),
+        )
+
+    def _apply_caption_cue_drag(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> bool:
+        state = self._caption_cue_pointer
+        if state is None:
+            return False
+        if not self._caption_cue_correlation_matches(state, envelope):
+            # A stale gesture never keeps painting or moves toward a commit.
+            self._cancel_caption_cue_gesture()
+            return True
+        current_x = _fraction_from_float(position.x())
+        requested_screen_delta = current_x - state.press_window_x
+        if (
+            not state.feedback_active
+            and abs(requested_screen_delta) < QApplication.startDragDistance()
+        ):
+            return True
+        state.feedback_active = True
+        result = self._caption_cue_drag_result(
+            state,
+            requested_screen_delta / state.press_scale,
+        )
+        if result is None:
+            self._cancel_caption_cue_gesture()
+            return True
+        start, duration, geometry = result
+        state.pending_start = start
+        state.pending_duration = duration
+        state.drag_geometry = geometry
+        self._publish_caption_cue_visual()
+        self._set_pointer_cursor(
+            Qt.CursorShape.SizeAllCursor
+            if state.mode == "move"
+            else Qt.CursorShape.SizeHorCursor
+        )
+        return True
+
+    def _release_caption_cue_pointer(
+        self,
+        position: QPointF,
+        envelope: _TimelineRenderEnvelope,
+    ) -> _CaptionCueEditRequest | None:
+        """Turn one release into at most one typed caption cue request."""
+
+        state = self._caption_cue_pointer
+        if state is None:
+            return None
+        if not self._caption_cue_correlation_matches(state, envelope):
+            # A tab switch, an unrelated Project edit or a stale revision
+            # aborts the gesture without dispatching anything.
+            self._cancel_caption_cue_gesture()
+            return None
+        requested_screen_delta = (
+            _fraction_from_float(position.x()) - state.press_window_x
+        )
+        if (
+            not state.feedback_active
+            and abs(requested_screen_delta) < QApplication.startDragDistance()
+        ):
+            # A click selected the cue at press time; it is not an edit.
+            self._finish_caption_cue_gesture()
+            return None
+        result = self._caption_cue_drag_result(
+            state,
+            requested_screen_delta / state.press_scale,
+        )
+        request: _CaptionCueEditRequest | None = None
+        if result is not None:
+            start, duration, _geometry = result
+            if start != state.base_start or duration != state.base_duration:
+                request = _CaptionCueEditRequest(
+                    visual_key=state.visual_key,
+                    track_id=state.track_id,
+                    cue_id=state.cue_id,
+                    start=start,
+                    duration=duration,
+                    mode=state.mode,
+                    correlation=state.correlation,
+                )
+        self._finish_caption_cue_gesture()
+        if request is not None:
+            self._last_caption_cue_request = request
+            self.caption_cue_edit_requested.emit(request)
+        return request
+
+    def _clear_caption_cue_state(self) -> None:
+        self._caption_cue_pointer = None
+        self._left_press_handled = False
+        self._hover_hit = None
+        self._last_pointer_window_x = None
+
+    def _finish_caption_cue_gesture(self) -> None:
+        was_active = self._caption_cue_pointer is not None
+        self._clear_caption_cue_state()
+        self._set_pointer_visual()
+        self._release_pointer_capture()
+        self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
+        if was_active:
+            self.drag_active_changed.emit(False)
+
+    def _cancel_caption_cue_gesture(self) -> bool:
+        """Abort one caption cue gesture with zero Project side effects."""
+
+        if self._caption_cue_pointer is None:
+            return False
+        self._finish_caption_cue_gesture()
+        return True
+
+    def _publish_caption_cue_visual(self) -> None:
+        quick_view = self._quick_view
+        if quick_view is None:
+            return
+        try:
+            root = quick_view.rootObject()
+            if root is not None:
+                self._set_qml_caption_cue_visual(root)
+        except RuntimeError:
+            return
+
+    def _set_qml_caption_cue_visual(self, root: object) -> None:
+        state = self._caption_cue_pointer
+        hover_key = self._hover_caption_cue_key
+        if state is not None:
+            pointer: dict[str, object] = {
+                "visualKey": state.visual_key,
+                "edge": "" if state.mode == "move" else state.mode,
+                "pressed": True,
+                "dragging": state.feedback_active,
+            }
+        elif hover_key is not None:
+            pointer = {
+                "visualKey": hover_key,
+                "edge": "",
+                "pressed": False,
+                "dragging": False,
+            }
+        else:
+            pointer = {}
+        root.setProperty("captionCuePointer", pointer)
+        geometry = None if state is None else state.drag_geometry
+        if state is None or geometry is None:
+            root.setProperty("captionCueDrag", {})
+            return
+        root.setProperty(
+            "captionCueDrag",
+            {
+                "visualKey": state.visual_key,
+                "mode": state.mode,
+                "x": float(geometry.x),
+                "y": float(geometry.y),
+                "width": float(geometry.width),
+                "height": float(geometry.height),
+            },
+        )
+
+    def _set_caption_cue_rejection_feedback(
+        self,
+        visual_key: str,
+        code: str,
+    ) -> bool:
+        """Show one structured cue rejection on the exact rendered cue."""
+
+        if not isinstance(visual_key, str) or not visual_key:
+            return False
+        if not isinstance(code, str) or not code:
+            return False
+        envelope = self._accepted_render_envelope
+        if envelope is None or not any(
+            cue.visual_key == visual_key
+            for cue in envelope.snapshot.caption_cues
+        ):
+            return False
+        self._rejection_visual = {"visualKey": visual_key, "code": code}
+        self._rejection_from_drag = False
+        self._publish_rejection_visual()
+        return True
+
     def _finish_pointer_gesture(self) -> None:
         was_active = self._pointer_state is not None
         had_new_track_band = (
@@ -5234,6 +5800,11 @@ class _TimelineQuickAdapter(QWidget):
             self._marker_drag_content_x = None
             self._publish_marker_visual()
             self.drag_active_changed.emit(False)
+        caption_cue_active = self._caption_cue_pointer is not None
+        if caption_cue_active:
+            # Cancel keeps the pre-drag geometry: the accepted envelope is
+            # untouched and only the presentation-only drag visual is dropped.
+            self._clear_caption_cue_state()
         was_active = self._pointer_state is not None
         had_new_track_band = (
             self._active_move_bounds is not None
@@ -5263,7 +5834,7 @@ class _TimelineQuickAdapter(QWidget):
         self._set_pointer_cursor(Qt.CursorShape.ArrowCursor)
         if had_new_track_band and self._accepted_render_envelope is not None:
             self._sync_scrollbars(self._accepted_render_envelope)
-        if was_active:
+        if was_active or caption_cue_active:
             self.drag_active_changed.emit(False)
 
     def _set_pointer_visual(self) -> None:
@@ -5279,6 +5850,7 @@ class _TimelineQuickAdapter(QWidget):
                 root = None
         if root is not None:
             self._set_qml_drag_placement_preview(root)
+            self._set_qml_caption_cue_visual(root)
         envelope = self._accepted_render_envelope
         hit = self._hover_hit
         if envelope is None:
@@ -7221,6 +7793,7 @@ class _TimelineQuickAdapter(QWidget):
             event.key() == Qt.Key.Key_Escape
             and (
                 self._pointer_state is not None
+                or self._caption_cue_pointer is not None
                 or self._left_press_handled
             )
         ):
@@ -7250,6 +7823,17 @@ class _TimelineQuickAdapter(QWidget):
             return False
         if not self._render_owner.accepts(envelope):
             return False
+        if (
+            self._caption_cue_pointer is not None
+            and not self._caption_cue_correlation_matches(
+                self._caption_cue_pointer,
+                envelope,
+            )
+        ):
+            # A Project edit made elsewhere, a replaced cue or a changed tab
+            # identity aborts the gesture here instead of leaving a stale
+            # preview on screen; no Project mutation is produced either way.
+            self._cancel_caption_cue_gesture()
         previous = self._accepted_render_envelope
         if (
             self._pointer_state is not None
@@ -7335,9 +7919,15 @@ class _TimelineQuickAdapter(QWidget):
             and not self._scrollbar_layout_needs_proposal(envelope, layout)
         ):
             self._initial_framing_pending = False
-        if self._rejection_visual is not None and not any(
-            card.visual_key == self._rejection_visual["visualKey"]
-            for card in envelope.snapshot.cards
+        if self._rejection_visual is not None and not (
+            any(
+                card.visual_key == self._rejection_visual["visualKey"]
+                for card in envelope.snapshot.cards
+            )
+            or any(
+                cue.visual_key == self._rejection_visual["visualKey"]
+                for cue in envelope.snapshot.caption_cues
+            )
         ):
             self._rejection_visual = None
         if self._blade_pending is not None and not any(
@@ -8084,6 +8674,9 @@ class _TimelineQuickAdapter(QWidget):
                 root.setProperty("projectionTicks", [])
                 root.setProperty("projectionPlayhead", _empty_qml_playhead())
                 root.setProperty("projectionViewport", _empty_qml_viewport())
+                root.setProperty("captionCues", [])
+                root.setProperty("captionCuePointer", {})
+                root.setProperty("captionCueDrag", {})
                 root.setProperty("scrubPlayhead", {})
                 root.setProperty("cardVisuals", {})
                 root.setProperty("cardGeometry", {})
@@ -8115,6 +8708,7 @@ class _TimelineQuickAdapter(QWidget):
         self._qml_card_waveform = {}
         self._qml_card_resources = {}
         self._qml_selection_visual = None
+        self._qml_caption_cues = None
 
     def _publish_rejection_visual(self) -> None:
         quick_view = self._quick_view
@@ -8209,6 +8803,27 @@ class _TimelineQuickAdapter(QWidget):
             if playhead != self._qml_projection_playhead:
                 root.setProperty("projectionPlayhead", playhead)
                 self._qml_projection_playhead = playhead
+
+        # Caption cue rectangles are a closed leaf collection driven only by the
+        # accepted envelope. The selected cue is the single session-only value
+        # the shell threads into the owner, so a selection change only repaints
+        # this small collection and never re-derives time in QML.
+        if (
+            previous_snapshot is None
+            or snapshot.caption_cues is not previous_snapshot.caption_cues
+            or (
+                previous_envelope is not None
+                and envelope.caption_selection
+                != previous_envelope.caption_selection
+            )
+        ):
+            caption_cues = _qml_caption_cues(
+                snapshot.caption_cues,
+                selected_visual_key=envelope.caption_selection,
+            )
+            if caption_cues != self._qml_caption_cues:
+                root.setProperty("captionCues", caption_cues)
+                self._qml_caption_cues = caption_cues
 
         if (
             previous_envelope is None
@@ -9050,8 +9665,32 @@ def _qml_geometry(geometry: _PixelGeometry) -> dict[str, float]:
     }
 
 
-def _qml_marker(marker: _TimelineRenderMarker) -> dict[str, object]:
-    return {
+def _qml_caption_cues(
+    cues: tuple[_TimelineRenderCaptionCue, ...],
+    *,
+    selected_visual_key: str | None,
+) -> list[dict[str, object]]:
+    """Project the closed caption cue collection into leaf-safe QML values."""
+
+    return [
+        {
+            "cueKey": cue.visual_key,
+            "trackKey": cue.track_visual_key,
+            "label": cue.label,
+            "x": float(cue.geometry.x),
+            "y": float(cue.geometry.y),
+            "width": float(cue.geometry.width),
+            "height": float(cue.geometry.height),
+            "locked": cue.locked,
+            "selected": cue.visual_key == selected_visual_key,
+            "themeToken": cue.theme_token,
+            "layerZ": cue.z_order,
+        }
+        for cue in cues
+    ]
+
+
+def _qml_marker(marker: _TimelineRenderMarker) -> dict[str, object]:    return {
         "markerId": marker.marker_id,
         "label": marker.label,
         "time": _format_time_label(marker.time),

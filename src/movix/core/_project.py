@@ -31,9 +31,10 @@ for them.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from ._caption import validate_caption_cues_against_program
 from ._clip import validate_clip_media_bindings
 from ._color import VideoColorInterpretation
 from ._timeline import Timeline
@@ -58,7 +59,7 @@ __all__ = (
 
 @dataclass(frozen=True, slots=True, init=False)
 class Sequence:
-    """Product Sequence owning ``main_media_track_id``."""
+    """Product Sequence owning the main Media and main Caption Track ids."""
 
     id: EntityId
     name: str
@@ -66,6 +67,7 @@ class Sequence:
     program_settings: ProgramSettings
     markers: tuple[SequenceMarker, ...]
     main_media_track_id: EntityId | None
+    main_caption_track_id: EntityId | None
     color_interpretations: tuple[VideoColorInterpretation, ...]
 
     def __init__(
@@ -77,6 +79,7 @@ class Sequence:
         markers: Sequence[SequenceMarker] = (),
         main_media_track_id: EntityId | None = None,
         color_interpretations: Sequence[VideoColorInterpretation] = (),
+        main_caption_track_id: EntityId | None = None,
     ) -> None:
         sequence_id = validate_entity_id(id)
         resolved_timeline_id = validate_entity_id(timeline_id)
@@ -103,6 +106,11 @@ class Sequence:
         if main_media_track_id is not None:
             main_media_track_id = validate_entity_id(main_media_track_id)
         object.__setattr__(self, "main_media_track_id", main_media_track_id)
+        if main_caption_track_id is not None:
+            main_caption_track_id = validate_entity_id(main_caption_track_id)
+        object.__setattr__(
+            self, "main_caption_track_id", main_caption_track_id
+        )
         object.__setattr__(
             self,
             "markers",
@@ -315,15 +323,7 @@ class Project:
         if not replaced:
             updated.append(interpretation)
         self._replace_sequence(
-            Sequence(
-                previous.id,
-                previous.name,
-                previous.timeline_id,
-                previous.program_settings,
-                previous.markers,
-                previous.main_media_track_id,
-                tuple(updated),
-            )
+            replace(previous, color_interpretations=tuple(updated))
         )
 
     def remove_color_interpretation(
@@ -344,14 +344,9 @@ class Project:
             )
         previous = self._sequence
         self._replace_sequence(
-            Sequence(
-                previous.id,
-                previous.name,
-                previous.timeline_id,
-                previous.program_settings,
-                previous.markers,
-                previous.main_media_track_id,
-                tuple(
+            replace(
+                previous,
+                color_interpretations=tuple(
                     value
                     for value in previous.color_interpretations
                     if value is not current
@@ -411,6 +406,9 @@ class Project:
         self._timeline.validate_main_media_track_id(
             self._sequence.main_media_track_id
         )
+        self._timeline.validate_main_caption_track_id(
+            self._sequence.main_caption_track_id
+        )
         assets = {asset.id: asset for asset in self._assets}
         if len(assets) != len(self._assets):
             seen: set[EntityId] = set()
@@ -429,6 +427,12 @@ class Project:
         for interpretation in self.color_interpretations:
             self._validate_color_target(interpretation)
         edit_rate = self._sequence.program_settings.edit_rate
+        for track in self._timeline.caption_tracks:
+            validate_caption_cues_against_program(
+                track.caption,
+                edit_rate=edit_rate,
+                track_id=track.id,
+            )
         for clip in self._timeline.clips:
             validate_clip_media_bindings(
                 clip,
@@ -485,43 +489,76 @@ class Project:
 
     def _replace_program_settings(self, program_settings: ProgramSettings) -> None:
         self._replace_sequence(
-            Sequence(
-                self._sequence.id,
-                self._sequence.name,
-                self._sequence.timeline_id,
-                program_settings,
-                self._sequence.markers,
-                self._sequence.main_media_track_id,
-                self._sequence.color_interpretations,
-            )
+            replace(self._sequence, program_settings=program_settings)
         )
 
     def _replace_sequence_markers(
         self, markers: Sequence[SequenceMarker]
     ) -> None:
         self._replace_sequence(
-            Sequence(
-                self._sequence.id,
-                self._sequence.name,
-                self._sequence.timeline_id,
-                self._sequence.program_settings,
-                tuple(markers),
-                self._sequence.main_media_track_id,
-                self._sequence.color_interpretations,
-            )
+            replace(self._sequence, markers=tuple(markers))
         )
+
+    def _replace_main_caption_track(self, track_id: EntityId | None) -> None:
+        self._replace_sequence(
+            replace(self._sequence, main_caption_track_id=track_id)
+        )
+
+    def _replace_timeline_and_main_tracks(
+        self,
+        timeline: Timeline,
+        main_media_track_id: EntityId | None,
+        main_caption_track_id: EntityId | None,
+    ) -> None:
+        """Publish a new graph and both main Track identities atomically."""
+
+        previous_timeline = self._timeline
+        previous_sequence = self._sequence
+        candidate_sequence = replace(
+            previous_sequence,
+            main_media_track_id=main_media_track_id,
+            main_caption_track_id=main_caption_track_id,
+        )
+        self._timeline = timeline
+        self._sequence = candidate_sequence
+        try:
+            self.validate()
+        except CoreError:
+            self._timeline = previous_timeline
+            self._sequence = previous_sequence
+            raise
+
+    def _replace_timeline_and_main_caption_track(
+        self,
+        timeline: Timeline,
+        track_id: EntityId | None,
+    ) -> None:
+        """Publish a new graph and main Caption Track identity atomically.
+
+        Removing the main Caption Track must not be observable as two states
+        (graph without the Track, then a cleared identity). The candidate
+        Sequence is built before any state is touched, so an invalid id cannot
+        leave the modified graph behind.
+        """
+
+        previous_timeline = self._timeline
+        previous_sequence = self._sequence
+        candidate_sequence = replace(
+            previous_sequence,
+            main_caption_track_id=track_id,
+        )
+        self._timeline = timeline
+        self._sequence = candidate_sequence
+        try:
+            self.validate()
+        except CoreError:
+            self._timeline = previous_timeline
+            self._sequence = previous_sequence
+            raise
 
     def _replace_main_media_track(self, track_id: EntityId | None) -> None:
         self._replace_sequence(
-            Sequence(
-                self._sequence.id,
-                self._sequence.name,
-                self._sequence.timeline_id,
-                self._sequence.program_settings,
-                self._sequence.markers,
-                track_id,
-                self._sequence.color_interpretations,
-            )
+            replace(self._sequence, main_media_track_id=track_id)
         )
 
     def _replace_timeline_and_main_media_track(
@@ -543,14 +580,9 @@ class Project:
 
         previous_timeline = self._timeline
         previous_sequence = self._sequence
-        candidate_sequence = Sequence(
-            previous_sequence.id,
-            previous_sequence.name,
-            previous_sequence.timeline_id,
-            previous_sequence.program_settings,
-            previous_sequence.markers,
-            track_id,
-            previous_sequence.color_interpretations,
+        candidate_sequence = replace(
+            previous_sequence,
+            main_media_track_id=track_id,
         )
         self._timeline = timeline
         self._sequence = candidate_sequence

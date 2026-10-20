@@ -63,6 +63,7 @@ from movix.core import (
 )
 from movix.core._placement import PlacementComponent
 from tests.app.test_track_add_remove import stage_session
+from tests.core.support import insert_caption_track
 
 
 def _placement_request(
@@ -119,7 +120,7 @@ def _make_project(
         ("track-m1", "M1"),
         ("track-m2", "M2"),
     ),
-    subtitle_tracks: tuple[tuple[str, str], ...] = (),
+    caption_tracks: tuple[tuple[str, str], ...] = (),
     video_rate: FrameRate = FrameRate(30, 1),
     media_duration: Time = Time.seconds(10),
 ):
@@ -168,10 +169,8 @@ def _make_project(
     editor = project.edit_timeline("timeline-drop")
     for track_id, track_name in tracks:
         editor.add_track(track_id=track_id, name=track_name, kind=TrackKind.MEDIA)
-    for track_id, track_name in subtitle_tracks:
-        editor.add_track(
-            track_id=track_id, name=track_name, kind=TrackKind.SUBTITLE
-        )
+    for track_id, track_name in caption_tracks:
+        insert_caption_track(editor, track_id=track_id, name=track_name)
     return project
 
 
@@ -375,8 +374,8 @@ def test_media_drag_identity_timeline_empty_reads_the_complete_track_list() -> N
     empty = _empty_timeline_project()
     assert media_drag_identity(empty, "asset-1", tab_id="tab-1").timeline_empty
 
-    with_subtitle = _make_project(tracks=(), subtitle_tracks=(("sub-1", "S1"),))
-    identity = media_drag_identity(with_subtitle, "asset-1", tab_id="tab-1")
+    with_caption = _make_project(tracks=(), caption_tracks=(("cap-1", "C1"),))
+    identity = media_drag_identity(with_caption, "asset-1", tab_id="tab-1")
     assert identity is not None
     assert identity.timeline_empty is False
 
@@ -386,12 +385,14 @@ def test_media_drag_identity_timeline_empty_reads_the_complete_track_list() -> N
 # ---------------------------------------------------------------------------
 
 
-def test_target_track_views_project_media_and_subtitle_tracks() -> None:
-    project = _make_project(tracks=(("track-m1", "M1"),), subtitle_tracks=(("sub-1", "S1"),))
+def test_target_track_views_project_media_and_caption_tracks() -> None:
+    project = _make_project(
+        tracks=(("track-m1", "M1"),), caption_tracks=(("cap-1", "C1"),)
+    )
     views = target_track_views(project)
     assert [(view.track_id, view.kind) for view in views] == [
         ("track-m1", TrackKind.MEDIA),
-        ("sub-1", TrackKind.SUBTITLE),
+        ("cap-1", TrackKind.CAPTION),
     ]
     assert all(view.is_main is False for view in views)
 
@@ -402,7 +403,7 @@ def test_track_target_state_is_a_single_media_bucket() -> None:
     state = state.with_toggled(TrackKind.MEDIA, "m1")
     assert state.is_target("m1")
     with pytest.raises(ValueError):
-        state.with_toggled(TrackKind.SUBTITLE, "s1")
+        state.with_toggled(TrackKind.CAPTION, "c1")
 
 
 def test_default_target_for_uses_the_single_main_media_track() -> None:
@@ -556,7 +557,7 @@ def test_invalid_audio_selection_rejects_the_whole_drop() -> None:
     assert evaluation.has_blocker(TargetPatchBlockerCode.COMPONENT_UNAVAILABLE)
 
 
-def test_subtitle_lane_is_incompatible() -> None:
+def test_caption_lane_is_incompatible() -> None:
     evaluation = resolve_media_drop_plan(
         availability=_availability(
             components=_AV_COMPONENTS,
@@ -564,8 +565,8 @@ def test_subtitle_lane_is_incompatible() -> None:
             stream_ranges=_AV_STREAM_RANGES,
         ),
         session=TargetPatchSession(),
-        tracks=(TargetTrackView("sub-1", TrackKind.SUBTITLE, 0, False, "S1"),),
-        target_track_id="sub-1",
+        tracks=(TargetTrackView("cap-1", TrackKind.CAPTION, 0, False, "C1"),),
+        target_track_id="cap-1",
         at=Time.seconds(1),
     )
     assert not evaluation.is_ready
@@ -775,7 +776,7 @@ def test_new_track_canvas_creates_one_media_track() -> None:
     assert plan.track_id != "track-m1"
 
 
-def test_new_track_canvas_on_a_subtitle_only_timeline() -> None:
+def test_new_track_canvas_on_a_caption_only_timeline() -> None:
     evaluation = resolve_media_drop_plan(
         availability=_availability(
             components=_AV_COMPONENTS,
@@ -783,7 +784,7 @@ def test_new_track_canvas_on_a_subtitle_only_timeline() -> None:
             stream_ranges=_AV_STREAM_RANGES,
         ),
         session=TargetPatchSession(),
-        tracks=(TargetTrackView("sub-1", TrackKind.SUBTITLE, 0, False, "S1"),),
+        tracks=(TargetTrackView("cap-1", TrackKind.CAPTION, 0, False, "C1"),),
         target_track_id=None,
         at=Time.seconds(2),
     )
@@ -860,7 +861,7 @@ def test_new_track_payload_must_target_the_request_track() -> None:
 
 def test_created_media_drop_track_must_be_media() -> None:
     with pytest.raises(ValueError):
-        MediaDropNewTrack("sub-1", TrackKind.SUBTITLE)
+        MediaDropNewTrack("sub-1", TrackKind.CAPTION)
 
 
 # ---------------------------------------------------------------------------
@@ -1123,19 +1124,19 @@ def test_router_place_command_creates_its_direct_target_track(tmp_path: Path) ->
     )
 
 
-def test_router_place_command_on_a_subtitle_only_timeline(tmp_path: Path) -> None:
+def test_router_place_command_on_a_caption_only_timeline(tmp_path: Path) -> None:
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     project = _make_project(
-        "Subtitle Only", tracks=(), subtitle_tracks=(("sub-1", "S1"),)
+        "Caption Only", tracks=(), caption_tracks=(("cap-1", "C1"),)
     )
     snapshot, target = _open_composite_router_project(
-        workspace, router, project, tmp_path, "subtitle-only"
+        workspace, router, project, tmp_path, "caption-only"
     )
     payload = PlaceCommandPayload(
         at=Time.seconds(2),
         request=_placement_request(
-            clip_id="clip-sub",
+            clip_id="clip-caption",
             track_id="track-new",
             source=TimeRange(Time.zero(), Time.seconds(2)),
         ),
@@ -1143,7 +1144,7 @@ def test_router_place_command_on_a_subtitle_only_timeline(tmp_path: Path) -> Non
     )
     result = router.dispatch(
         WorkspaceCommandInvocation(
-            f"place-sub-{uuid4().hex}",
+            f"place-caption-{uuid4().hex}",
             CommandId.EDIT_PLACE,
             snapshot.workspace_revision,
             target=target,
@@ -1157,11 +1158,12 @@ def test_router_place_command_on_a_subtitle_only_timeline(tmp_path: Path) -> Non
     state = session.observe()
     assert state.editing.history.entry_count == 1
     assert [track.id for track in state.project.timeline.tracks] == [
-        "sub-1",
+        "cap-1",
         "track-new",
     ]
     assert state.project.sequence.main_media_track_id is None
-    assert state.project.timeline.get_track("sub-1").items == ()
+    assert state.project.timeline.get_track("cap-1").items == ()
+    assert state.project.timeline.get_track("cap-1").caption_cues == ()
 
 
 def test_router_save_reopen_preserves_the_composite_clip(tmp_path: Path) -> None:

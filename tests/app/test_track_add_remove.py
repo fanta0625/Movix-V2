@@ -25,6 +25,7 @@ from movix.app.project_session import (
     _stage_project_session,
 )
 from movix.core import (
+    CaptionCue,
     FrameRate,
     Project,
     ProgramCanvas,
@@ -44,7 +45,7 @@ from movix.editing import (
     ProjectEditingErrorCode,
     RemoveTrackEdit,
 )
-from tests.core.support import insert_subtitle_clip
+from tests.core.support import insert_caption_track
 
 
 def stage_session(
@@ -90,14 +91,17 @@ def make_project_with_tracks() -> Project:
 def make_project_with_clip() -> Project:
     project = make_project_with_tracks()
     editor = project.edit_timeline(project.timeline.id)
-    editor.add_track(name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1")
-    insert_subtitle_clip(
+    insert_caption_track(
         editor,
         track_id="track-s1",
-        text="Title",
-        timeline_range=TimeRange(Time.seconds(0), Time.seconds(5)),
-        name="Text 1",
-        clip_id="clip-text-1",
+        name="S1",
+        cues=(
+            CaptionCue(
+                "cue-1",
+                "Title",
+                TimeRange(Time.seconds(0), Time.seconds(5)),
+            ),
+        ),
     )
     return project
 
@@ -182,9 +186,9 @@ def test_coordinator_remove_non_empty_track_rejected_atomically() -> None:
     _, session = stage_session(project=make_project_with_clip())
     coordinator = TimelineEditCoordinator(project_session=session)
     before = coordinator.observe()
-    assert len(before.project.timeline.get_track("track-s1").items) == 1
+    assert len(before.project.timeline.get_track("track-s1").caption_cues) == 1
 
-    # Attempt to remove track-s1 which contains a clip
+    # Attempt to remove track-s1 which owns a caption cue
     result = coordinator.remove_track("track-s1")
     assert result.status is ProjectEditStatus.REJECTED
     assert result.error is not None

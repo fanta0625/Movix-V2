@@ -4,6 +4,7 @@ import pytest
 
 from movix.app import media_observation_planning as planning
 from movix.core import (
+    CaptionCue,
     ContainerStreamBinding,
     FrameRate,
     StreamKind,
@@ -19,7 +20,12 @@ from movix.media import (
     MediaObservationOutcome,
     MediaObservationReason,
 )
-from tests.core.support import local_media_target, make_empty_project, insert_media_clip, insert_subtitle_clip
+from tests.core.support import (
+    insert_caption_track,
+    insert_media_clip,
+    local_media_target,
+    make_empty_project,
+)
 
 
 def _timeline_project(
@@ -58,10 +64,17 @@ def _timeline_project(
         )
     editor = project.edit_timeline(project.timeline.id)
     video = editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
-    subtitles = editor.add_track(
+    insert_caption_track(
+        editor,
         track_id="track-s1",
         name="S1",
-        kind=TrackKind.SUBTITLE,
+        cues=(
+            CaptionCue(
+                "caption-1",
+                "caption",
+                TimeRange(Time.zero(), Time.seconds(1)),
+            ),
+        ),
     )
     insert_media_clip(editor, editor.project,
         track_id=video.id,
@@ -98,12 +111,6 @@ def _timeline_project(
         ),
         at=Time.seconds(2),
         source_range=TimeRange(Time.zero(), Time.seconds(1)),
-    )
-    insert_subtitle_clip(editor,
-        track_id=subtitles.id,
-        clip_id="caption-1",
-        text="caption",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
     )
     return project
 

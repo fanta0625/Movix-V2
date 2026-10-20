@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.10",
+  "schema": "movix.project.v0.11",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -72,6 +72,7 @@
     },
     "markers": [],
     "main_media_track_id": null,
+    "main_caption_track_id": null,
     "color_interpretations": [
       {
         "asset_id": "asset-preview",
@@ -110,6 +111,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",
@@ -408,6 +410,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",

@@ -48,6 +48,21 @@ from .coordinator import (
     ExportStatus,
     PyAVExportBackend,
 )
+from .caption_delivery import (
+    CaptionBurnInBlockReason,
+    CaptionBurnInReadiness,
+    CaptionSidecarBlockReason,
+    CaptionSidecarReadiness,
+    evaluate_caption_burn_in,
+    evaluate_caption_sidecar,
+)
+from .caption_sidecar import (
+    CaptionSidecarPlan,
+    CaptionSidecarReceipt,
+    build_caption_sidecar_plan,
+    export_caption_sidecar,
+    format_srt_cues,
+)
 from .fakes import FakeExportBackend
 from .models import (
     AudioOutputWindow,
@@ -129,6 +144,12 @@ from .validation import (
 
 __all__ = [
     "AudioOutputWindow",
+    "CaptionBurnInBlockReason",
+    "CaptionBurnInReadiness",
+    "CaptionSidecarBlockReason",
+    "CaptionSidecarPlan",
+    "CaptionSidecarReadiness",
+    "CaptionSidecarReceipt",
     "AudioBlockDescriptor",
     "AudioRenderSource",
     "EXPORT_AUDIO_SAMPLE_RATE",
@@ -219,6 +240,11 @@ __all__ = [
     "get_export_preset",
     "export_with_pyav",
     "inspect_pyav_capability",
+    "build_caption_sidecar_plan",
+    "evaluate_caption_burn_in",
+    "evaluate_caption_sidecar",
+    "export_caption_sidecar",
+    "format_srt_cues",
     "evaluate_export_program_preflight",
     "local_file_matches_current",
     "local_file_publication_issue",

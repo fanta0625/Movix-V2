@@ -7,6 +7,7 @@
 
 mod audio;
 mod audio_executor;
+mod caption;
 mod compositor;
 mod executor;
 mod ffmpeg_error;
@@ -27,6 +28,10 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList};
 
 use audio::{AudioSpec, BlockingIo, SampleFormat};
+use caption::{
+    CaptionAlignment, CaptionBackgroundSpec, CaptionColor, CaptionFontSpec, CaptionOutlineSpec,
+    CaptionRenderRequest, CaptionShadowSpec, CaptionStyleSpec,
+};
 use compositor::{
     compose_canvas_layers as compose_layers_impl, ColorGradeSpec,
     CompositorLayer, EffectSpec, MaskSpec, EFFECT_BLUR, EFFECT_CROP,
@@ -2049,6 +2054,230 @@ impl NativeColorGrade {
     }
 }
 
+fn caption_pyerr(error: caption::CaptionError) -> PyErr {
+    NativeMediaError::new_err((error.code, error.message, None::<i64>))
+}
+
+fn caption_rational(num: i64, den: i64, field: &str) -> PyResult<Rational> {
+    Rational::checked_from_i128(num as i128, den as i128).ok_or_else(|| {
+        NativeMediaError::new_err((
+            caption::CAPTION_INVALID_STYLE,
+            format!("{field} is not a representable rational"),
+            None::<i64>,
+        ))
+    })
+}
+
+fn caption_alignment(value: &str) -> PyResult<CaptionAlignment> {
+    CaptionAlignment::parse(value).ok_or_else(|| {
+        NativeMediaError::new_err((
+            caption::CAPTION_INVALID_STYLE,
+            format!("Caption alignment '{value}' is not left, center or right"),
+            None::<i64>,
+        ))
+    })
+}
+
+/// One resolved caption layer for the shared compositor binding.
+///
+/// Every fraction is passed as an exact numerator/denominator pair; alpha
+/// colors use the documented `(r<<24)|(g<<16)|(b<<8)|a` packing.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeCaptionLayer {
+    request: CaptionRenderRequest,
+    allow_fallback: bool,
+}
+
+impl NativeCaptionLayer {
+    fn request(&self) -> CaptionRenderRequest {
+        self.request.clone()
+    }
+
+    fn allow_fallback(&self) -> bool {
+        self.allow_fallback
+    }
+}
+
+#[pymethods]
+impl NativeCaptionLayer {
+    #[new]
+    #[pyo3(signature = (
+        text,
+        font_family,
+        weight,
+        italic,
+        size_num,
+        size_den,
+        color_rgba_u32,
+        alignment_str,
+        outline_enabled,
+        outline_width_num,
+        outline_width_den,
+        outline_rgba_u32,
+        shadow_enabled,
+        shadow_dx_num,
+        shadow_dx_den,
+        shadow_dy_num,
+        shadow_dy_den,
+        shadow_rgba_u32,
+        background_enabled,
+        background_rgba_u32,
+        background_padding_num,
+        background_padding_den,
+        position_x_num,
+        position_x_den,
+        position_y_num,
+        position_y_den,
+        max_width_num,
+        max_width_den,
+        allow_fallback=false,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        text: String,
+        font_family: String,
+        weight: u16,
+        italic: bool,
+        size_num: i64,
+        size_den: i64,
+        color_rgba_u32: u32,
+        alignment_str: String,
+        outline_enabled: bool,
+        outline_width_num: i64,
+        outline_width_den: i64,
+        outline_rgba_u32: u32,
+        shadow_enabled: bool,
+        shadow_dx_num: i64,
+        shadow_dx_den: i64,
+        shadow_dy_num: i64,
+        shadow_dy_den: i64,
+        shadow_rgba_u32: u32,
+        background_enabled: bool,
+        background_rgba_u32: u32,
+        background_padding_num: i64,
+        background_padding_den: i64,
+        position_x_num: i64,
+        position_x_den: i64,
+        position_y_num: i64,
+        position_y_den: i64,
+        max_width_num: i64,
+        max_width_den: i64,
+        allow_fallback: bool,
+    ) -> PyResult<Self> {
+        let style = CaptionStyleSpec {
+            font: CaptionFontSpec {
+                family: font_family,
+                weight,
+                italic,
+            },
+            size_fraction: caption_rational(size_num, size_den, "size_fraction")?,
+            color: CaptionColor::from_rgba_u32(color_rgba_u32),
+            alignment: caption_alignment(&alignment_str)?,
+            outline: CaptionOutlineSpec {
+                enabled: outline_enabled,
+                width_fraction: caption_rational(
+                    outline_width_num,
+                    outline_width_den,
+                    "outline_width_fraction",
+                )?,
+                color: CaptionColor::from_rgba_u32(outline_rgba_u32),
+            },
+            shadow: CaptionShadowSpec {
+                enabled: shadow_enabled,
+                offset_x_fraction: caption_rational(
+                    shadow_dx_num,
+                    shadow_dx_den,
+                    "shadow_offset_x_fraction",
+                )?,
+                offset_y_fraction: caption_rational(
+                    shadow_dy_num,
+                    shadow_dy_den,
+                    "shadow_offset_y_fraction",
+                )?,
+                color: CaptionColor::from_rgba_u32(shadow_rgba_u32),
+            },
+            background: CaptionBackgroundSpec {
+                enabled: background_enabled,
+                color: CaptionColor::from_rgba_u32(background_rgba_u32),
+                padding_fraction: caption_rational(
+                    background_padding_num,
+                    background_padding_den,
+                    "background_padding_fraction",
+                )?,
+            },
+            position_x_fraction: caption_rational(
+                position_x_num,
+                position_x_den,
+                "position_x_fraction",
+            )?,
+            position_y_fraction: caption_rational(
+                position_y_num,
+                position_y_den,
+                "position_y_fraction",
+            )?,
+            max_width_fraction: caption_rational(
+                max_width_num,
+                max_width_den,
+                "max_width_fraction",
+            )?,
+        };
+        Ok(NativeCaptionLayer {
+            request: CaptionRenderRequest { text, style },
+            allow_fallback,
+        })
+    }
+}
+
+/// The report returned by one native caption paint.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeCaptionPaintReport {
+    used_fallback: bool,
+    missing_glyphs: Vec<u32>,
+    resolved_family: String,
+    layout_width: u32,
+    layout_height: u32,
+}
+
+impl From<caption::CaptionRenderReport> for NativeCaptionPaintReport {
+    fn from(report: caption::CaptionRenderReport) -> Self {
+        NativeCaptionPaintReport {
+            used_fallback: report.used_fallback,
+            missing_glyphs: report.missing_glyphs,
+            resolved_family: report.resolved_family,
+            layout_width: report.layout_width,
+            layout_height: report.layout_height,
+        }
+    }
+}
+
+#[pymethods]
+impl NativeCaptionPaintReport {
+    #[getter]
+    fn used_fallback(&self) -> bool {
+        self.used_fallback
+    }
+
+    #[getter]
+    fn missing_glyphs(&self) -> Vec<u32> {
+        self.missing_glyphs.clone()
+    }
+
+    #[getter]
+    fn resolved_family(&self) -> String {
+        self.resolved_family.clone()
+    }
+
+    #[getter]
+    fn layout_width(&self) -> u32 {
+        self.layout_width
+    }
+
+    #[getter]
+    fn layout_height(&self) -> u32 {
+        self.layout_height
+    }
+}
+
 /// One normalized RGB24 layer for the shared compositor binding.
 ///
 /// The Python `movix.media` entry constructs these from pure values; every
@@ -2209,6 +2438,7 @@ fn exact_rational(num: i64, den: i64, field: &str) -> PyResult<Rational> {
     canvas_pixel_aspect_den,
     layers,
     cancelled=None,
+    caption=None,
 ))]
 fn compose_canvas_layers(
     py: Python<'_>,
@@ -2218,6 +2448,7 @@ fn compose_canvas_layers(
     canvas_pixel_aspect_den: i64,
     layers: &Bound<'_, PyList>,
     cancelled: Option<Py<PyAny>>,
+    caption: Option<&Bound<'_, NativeCaptionLayer>>,
 ) -> PyResult<Py<PyBytes>> {
     let canvas_pixel_aspect = exact_rational(
         canvas_pixel_aspect_num,
@@ -2273,8 +2504,27 @@ fn compose_canvas_layers(
             grade: layer.resolved_grade(),
         });
     }
+    let caption_paint = match caption {
+        Some(value) => {
+            let borrowed = value.borrow();
+            Some((borrowed.request(), borrowed.allow_fallback()))
+        }
+        None => None,
+    };
+    let caption_size = if caption_paint.is_some() {
+        Some(
+            compositor::canvas_raster_size(
+                canvas_width_pixels,
+                canvas_height_pixels,
+                canvas_pixel_aspect,
+            )
+            .map_err(to_pyerr)?,
+        )
+    } else {
+        None
+    };
     let cancel = cancel_predicate(py, &cancelled);
-    let output = compose_layers_impl(
+    let mut output = compose_layers_impl(
         canvas_width_pixels,
         canvas_height_pixels,
         canvas_pixel_aspect,
@@ -2282,7 +2532,99 @@ fn compose_canvas_layers(
         &cancel,
     )
     .map_err(to_pyerr)?;
+    if let (Some((request, allow_fallback)), Some((caption_width, caption_height))) =
+        (caption_paint, caption_size)
+    {
+        py.detach(|| {
+            caption::paint_rgb24(
+                &mut output,
+                caption_width,
+                caption_height,
+                &request,
+                allow_fallback,
+            )
+        })
+        .map_err(caption_pyerr)?;
+    }
     Ok(PyBytes::new(py, &output).unbind())
+}
+
+/// Paint one caption over one tightly packed RGB24 display canvas.
+#[pyfunction]
+fn paint_caption_rgb24(
+    py: Python<'_>,
+    width: u32,
+    height: u32,
+    mut payload: Vec<u8>,
+    caption: &Bound<'_, NativeCaptionLayer>,
+) -> PyResult<(Py<PyBytes>, NativeCaptionPaintReport)> {
+    let (request, allow_fallback) = {
+        let borrowed = caption.borrow();
+        (borrowed.request(), borrowed.allow_fallback())
+    };
+    let report = py
+        .detach(|| caption::paint_rgb24(&mut payload, width, height, &request, allow_fallback))
+        .map_err(caption_pyerr)?;
+    Ok((
+        PyBytes::new(py, &payload).unbind(),
+        NativeCaptionPaintReport::from(report),
+    ))
+}
+
+/// Return the installed font families, sorted and deduplicated.
+#[pyfunction]
+fn caption_font_families(py: Python<'_>) -> Vec<String> {
+    py.detach(caption::font_families)
+}
+
+/// Observe one caption font identity and its closest installed face.
+#[pyfunction]
+fn caption_observe_font(
+    py: Python<'_>,
+    family: String,
+    weight: u16,
+    italic: bool,
+) -> (bool, Option<String>, u16, bool) {
+    let spec = CaptionFontSpec {
+        family,
+        weight,
+        italic,
+    };
+    let observation = py.detach(move || caption::observe_font(&spec));
+    (
+        observation.available,
+        observation.resolved_family,
+        observation.matched_weight,
+        observation.matched_italic,
+    )
+}
+
+/// Return the code points missing from the selected face (no fallback).
+#[pyfunction]
+fn caption_missing_glyphs(
+    py: Python<'_>,
+    family: String,
+    weight: u16,
+    italic: bool,
+    texts: Vec<String>,
+) -> PyResult<Vec<u32>> {
+    let spec = CaptionFontSpec {
+        family,
+        weight,
+        italic,
+    };
+    let missing = py
+        .detach(move || {
+            if !caption::observe_font(&spec).available {
+                return Err(caption::CaptionError::new(
+                    caption::CAPTION_FONT_MISSING,
+                    format!("Caption font family '{}' is not installed", spec.family),
+                ));
+            }
+            Ok(caption::missing_glyphs(&spec, &texts))
+        })
+        .map_err(caption_pyerr)?;
+    Ok(missing)
 }
 
 fn cancel_predicate<'a>(
@@ -2333,6 +2675,12 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeAudioMixer>()?;
     module.add_class::<NativeEffectMask>()?;
     module.add_class::<NativeEffect>()?;
+    module.add_class::<NativeCaptionLayer>()?;
+    module.add_class::<NativeCaptionPaintReport>()?;
+    module.add_function(wrap_pyfunction!(paint_caption_rgb24, module)?)?;
+    module.add_function(wrap_pyfunction!(caption_font_families, module)?)?;
+    module.add_function(wrap_pyfunction!(caption_observe_font, module)?)?;
+    module.add_function(wrap_pyfunction!(caption_missing_glyphs, module)?)?;
     module.add_class::<NativeCompositorLayer>()?;
     module.add_function(wrap_pyfunction!(compose_canvas_layers, module)?)?;
     module.add(

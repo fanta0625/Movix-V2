@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from typing import TYPE_CHECKING
 
 from movix.core import (
     BlurEffectParams,
@@ -38,6 +39,9 @@ from movix.core import (
 from ._native import load_native_module
 from .color import encode_native_color_grade
 from .errors import _media_error
+
+if TYPE_CHECKING:  # pragma: no cover - typing-only import
+    from .caption_rendering import CaptionPaint
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,12 +158,16 @@ class CanvasCompositorLayer:
 def compose_program_canvas_layers(
     canvas: ProgramCanvas,
     layers: Sequence[CanvasCompositorLayer],
+    *,
+    caption: CaptionPaint | None = None,
 ) -> bytes:
     """Compose ordered layers (bottom-to-top) into the final Canvas RGB24.
 
     The returned bytes are tightly packed ``round(CW * CP) x CH`` RGB24.  Every
     layer must already be normalized RGB24; this function does not decode,
-    interpret color, re-select layers or re-order them.
+    interpret color, re-select layers or re-order them.  An optional caption is
+    painted by the same native caption stage used by
+    ``paint_caption_on_canvas`` after the video layers are composed.
     """
 
     if not isinstance(canvas, ProgramCanvas):
@@ -172,6 +180,13 @@ def compose_program_canvas_layers(
             raise TypeError("layers must contain CanvasCompositorLayer values")
     module = load_native_module()
     native_layers = [_to_native_layer(module, layer) for layer in materialized]
+    native_caption = None
+    if caption is not None:
+        from .caption_rendering import CaptionPaint, _to_native_caption
+
+        if not isinstance(caption, CaptionPaint):
+            raise TypeError("caption must be a CaptionPaint")
+        native_caption = _to_native_caption(module, caption)
     aspect = canvas.pixel_aspect_ratio
     try:
         payload = module.compose_canvas_layers(
@@ -180,6 +195,7 @@ def compose_program_canvas_layers(
             aspect.numerator,
             aspect.denominator,
             native_layers,
+            caption=native_caption,
         )
     except module.NativeMediaError as error:
         code, message, index = _native_error_parts(error)

@@ -44,6 +44,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from ._audio_mix import AudioElementMix
+from ._caption import CaptionCue, CaptionTrack
 from ._clip import AudioElement, Clip
 from .enums import TrackKind
 from ._clip_edit import (
@@ -228,6 +229,7 @@ class TimelineEditor:
         muted: bool = False,
         soloed: bool = False,
         metadata: Metadata | None = None,
+        caption: CaptionTrack | None = None,
     ) -> Track:
         """Append one empty Track (``TE-REQ-016`` / Track Add default order)."""
 
@@ -238,6 +240,7 @@ class TimelineEditor:
             kind,
             (),
             metadata,
+            caption=caption,
             locked=locked,
             sync_locked=sync_locked,
             muted=muted,
@@ -265,12 +268,20 @@ class TimelineEditor:
 
         timeline = self.timeline
         track = timeline.get_track(track_id)
-        if track.items:
+        if track.items or track.caption_cues:
             raise CoreError(
                 ErrorCode.ENTITY_IN_USE,
-                "Track with Clips cannot be removed",
+                "Track with Clips or caption cues cannot be removed",
                 entity_id=track.id,
                 path=f"timelines.{timeline.id}.tracks.{track.id}",
+            )
+        if self._project.sequence.main_caption_track_id == track.id:
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "Removing the main Caption Track requires an explicit decision",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"reason": "caption_main_track_requires_decision"},
             )
         is_main = self._project.sequence.main_media_track_id == track.id
         tracks = tuple(item for item in timeline.tracks if item.id != track.id)
@@ -285,6 +296,118 @@ class TimelineEditor:
 
     def set_main_media_track(self, track_id: EntityId | None) -> None:
         self._project._replace_main_media_track(track_id)
+
+    # -- captions -------------------------------------------------------
+
+    def remove_caption_track(
+        self,
+        track_id: EntityId,
+        *,
+        main_caption_track_id: EntityId | None = None,
+        clears_main_caption_track: bool = False,
+    ) -> None:
+        """Remove one Caption Track, applying the main selection in one commit.
+
+        A Caption Track owns cues (not Clips), so the generic empty-Track guard
+        cannot express its removal. The caller must decide the main Caption
+        Track first: either name the replacement, explicitly clear the
+        selection, or keep it (``clears_main_caption_track=False`` and no
+        replacement) when the removed Track was not the main one. Removing the
+        main Track without that decision is rejected and changes nothing.
+        """
+
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if track.caption is None:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Only a Caption Track can be removed as a caption track",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"track_kind": track.kind.value},
+            )
+        is_main = self._project.sequence.main_caption_track_id == track.id
+        if is_main and not (
+            clears_main_caption_track or main_caption_track_id is not None
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "Removing the main Caption Track requires an explicit decision",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"reason": "caption_main_track_requires_decision"},
+            )
+        tracks = tuple(
+            item for item in timeline.tracks if item.id != track.id
+        )
+        if is_main:
+            self._commit_tracks(
+                tracks,
+                main_caption_track_id=main_caption_track_id,
+                clears_main_caption_track=(
+                    clears_main_caption_track
+                    or main_caption_track_id is not None
+                ),
+            )
+            return
+        self._commit_tracks(tracks)
+
+    def replace_caption(
+        self,
+        track_id: EntityId,
+        caption: CaptionTrack,
+    ) -> Track:
+        """Publish the full caption payload of one Caption Track.
+
+        Language, unified style and cue set belong to the same value object, so
+        one primitive publishes them together and the Track is rebuilt once.
+        A locked Track rejects the change before anything is modified.
+        """
+
+        if not isinstance(caption, CaptionTrack):
+            raise CoreError(
+                ErrorCode.INVALID_CAPTION,
+                "caption must be a CaptionTrack",
+                details={"value_type": type(caption).__name__},
+            )
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if track.caption is None:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Only a Caption Track can own caption content",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"track_kind": track.kind.value},
+            )
+        if track.locked:
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Track is locked",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+            )
+        updated = Track(
+            track.id,
+            track.name,
+            track.kind,
+            (),
+            track.metadata,
+            caption=caption,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
+            audio_level_db=track.audio_level_db,
+        )
+        self._commit_tracks(
+            tuple(
+                updated if item.id == track.id else item
+                for item in timeline.tracks
+            )
+        )
+        return updated
+
+    def set_main_caption_track(self, track_id: EntityId | None) -> None:
+        self._project._replace_main_caption_track(track_id)
 
     def rename_track(self, track_id: EntityId, name: str) -> Track:
         """Rename one Track; identity, items and control state are unchanged."""
@@ -493,6 +616,7 @@ class TimelineEditor:
             track.kind,
             track.items,
             track.metadata,
+            caption=track.caption,
             locked=track.locked if locked is None else locked,
             sync_locked=(
                 track.sync_locked if sync_locked is None else sync_locked
@@ -1147,8 +1271,10 @@ class TimelineEditor:
                 if item.id != clip.id
             )
 
-        inheritor_stays = inheritor.track_kind is source_track.kind
-        plan_length = (0 if inheritor_stays else 1) + len(other_results)
+        # A Clip only ever lives on a Media Track -- a Caption Track owns cues
+        # instead of Clips -- so every detach result is Media content and the
+        # identity inheritor always stays on its own source Track.
+        plan_length = len(other_results)
         track_id_values = _unique_ids(new_track_ids, field="new_track_ids")
         if len(track_id_values) != plan_length:
             raise CoreError(
@@ -1179,19 +1305,6 @@ class TimelineEditor:
         new_tracks: list[Track] = []
         new_track_ids_used: list[EntityId] = []
         inheritor_track_id = source_track.id
-        if not inheritor_stays:
-            inheritor_track_id = track_id_values[cursor]
-            new_tracks.append(
-                _inherit_track(
-                    inheritor_track_id,
-                    names[cursor],
-                    inheritor.track_kind,
-                    source_track,
-                    (inheritor,),
-                )
-            )
-            new_track_ids_used.append(inheritor_track_id)
-            cursor += 1
 
         other_placements: list[DetachPlacement] = []
         for result in other_results:
@@ -1200,7 +1313,7 @@ class TimelineEditor:
                 _inherit_track(
                     track_id,
                     names[cursor],
-                    result.track_kind,
+                    TrackKind.MEDIA,
                     source_track,
                     (result,),
                 )
@@ -1221,7 +1334,7 @@ class TimelineEditor:
         )
         updated_source = _copy_track(
             source_track,
-            (*source_items, inheritor) if inheritor_stays else source_items,
+            (*source_items, inheritor),
         )
 
         ordered: list[Track] = []
@@ -1237,7 +1350,7 @@ class TimelineEditor:
             clip_id=inheritor.id,
             track_id=inheritor_track_id,
             is_original_id_owner=True,
-            moved_to_new_track=not inheritor_stays,
+            moved_to_new_track=False,
         )
         if remaining_clip is not None:
             detached_placements = tuple(other_placements)
@@ -1300,6 +1413,8 @@ class TimelineEditor:
         *,
         main_media_track_id: EntityId | None = None,
         clears_main_media_track: bool = False,
+        main_caption_track_id: EntityId | None = None,
+        clears_main_caption_track: bool = False,
     ) -> None:
         current = self.timeline
         candidate = Timeline(
@@ -1313,6 +1428,12 @@ class TimelineEditor:
             self._project._replace_timeline_and_main_media_track(
                 candidate,
                 main_media_track_id,
+            )
+            return
+        if clears_main_caption_track:
+            self._project._replace_timeline_and_main_caption_track(
+                candidate,
+                main_caption_track_id,
             )
             return
         self._project._replace_timeline(candidate)
@@ -1358,6 +1479,7 @@ def _copy_track(
         track.kind,
         items,
         track.metadata,
+        caption=track.caption,
         locked=track.locked,
         sync_locked=track.sync_locked,
         muted=track.muted,
@@ -1373,19 +1495,8 @@ def _inherit_track(
     source_track: Track,
     items: tuple[Clip, ...],
 ) -> Track:
-    """Build a new Track with output-equivalent control state (§29.5)."""
+    """Build a new Media Track with output-equivalent control state (§29.5)."""
 
-    if kind is TrackKind.SUBTITLE:
-        return Track(
-            track_id,
-            name,
-            kind,
-            items,
-            locked=False,
-            sync_locked=source_track.sync_locked,
-            muted=False,
-            soloed=False,
-        )
     return Track(
         track_id,
         name,

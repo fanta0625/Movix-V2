@@ -16,10 +16,13 @@ from movix.core import (
     Project,
     SequenceMarker,
     Time,
+    TimeRange,
     TrackKind,
+    VideoStream,
 )
 from movix.editing import (
     AddSequenceMarkerEdit,
+    DeleteClipEdit,
     DeleteSequenceMarkerEdit,
     MoveClipEdit,
     MoveSequenceMarkerEdit,
@@ -29,6 +32,7 @@ from movix.editing import (
     RenameSequenceMarkerEdit,
 )
 from tests.app.test_track_add_remove import stage_session
+from tests.core.support import insert_media_clip, local_media_target
 
 
 def _settings(rate: FrameRate = FrameRate(30, 1)) -> ProgramSettings:
@@ -45,6 +49,37 @@ def _project() -> Project:
         sequence_id="sequence-1",
         timeline_id="timeline-1",
     )
+
+
+def _project_with_clip() -> Project:
+    """Build one Project whose only content is a 5 s Media Clip."""
+
+    project = _project()
+    project.add_asset(
+        asset_id="asset-1",
+        name="Media",
+        semantic_media_target=local_media_target("media/marker.mov"),
+        streams=(
+            VideoStream(
+                id="video-0",
+                duration=Time.seconds(20),
+                frame_rate=FrameRate(30, 1),
+            ),
+        ),
+    )
+    editor = project.edit_timeline(project.timeline.id)
+    editor.add_track(track_id="track-v1", name="V1", kind=TrackKind.MEDIA)
+    insert_media_clip(
+        editor,
+        project,
+        track_id="track-v1",
+        clip_id="clip-media-1",
+        asset_id="asset-1",
+        stream_id="video-0",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(5)),
+    )
+    return project
 
 
 def _execute(session, operation, *, name: str = "Marker edit"):
@@ -210,10 +245,7 @@ def test_duplicate_marker_identity_is_rejected() -> None:
 
 
 def test_markers_keep_absolute_time_across_clip_edits() -> None:
-    from tests.app.test_track_add_remove import make_project_with_clip
-    from movix.editing import DeleteClipEdit
-
-    _, session = stage_session(project=make_project_with_clip())
+    _, session = stage_session(project=_project_with_clip())
     _execute(
         session,
         AddSequenceMarkerEdit(SequenceMarker("marker-tail", Time.seconds(8), "Tail")),
@@ -233,7 +265,7 @@ def test_markers_keep_absolute_time_across_clip_edits() -> None:
     # their original absolute Sequence time and are neither moved nor clamped.
     delete = _execute(
         session,
-        DeleteClipEdit("clip-text-1"),
+        DeleteClipEdit("clip-media-1"),
         name="Delete clip",
     )
     assert delete.status is ProjectEditStatus.COMMITTED
@@ -266,9 +298,7 @@ def test_marker_edit_rejects_wrong_edit_rate_alignment_for_sequence() -> None:
 
 
 def test_move_clip_edit_does_not_touch_markers() -> None:
-    from tests.app.test_track_add_remove import make_project_with_clip
-
-    _, session = stage_session(project=make_project_with_clip())
+    _, session = stage_session(project=_project_with_clip())
     _execute(
         session,
         AddSequenceMarkerEdit(SequenceMarker("marker-tail", Time.seconds(4), "Tail")),
@@ -276,7 +306,7 @@ def test_move_clip_edit_does_not_touch_markers() -> None:
     markers_before = _markers(session)
     result = _execute(
         session,
-        MoveClipEdit("clip-text-1", "track-s1", Time.seconds(1)),
+        MoveClipEdit("clip-media-1", "track-v1", Time.seconds(1)),
         name="Move clip",
     )
     assert result.status is ProjectEditStatus.COMMITTED

@@ -29,7 +29,7 @@ from movix.core import (
     VideoFrameRateMode,
     VideoStream,
 )
-from movix.core import Project
+from movix.core import Project, PROJECT_JSON_SCHEMA
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
@@ -84,16 +84,16 @@ PROJECT_NAMES = (
 )
 EXISTING_PROJECT_HASHES = {
     "preview_project.movix.json": (
-        "43f0b8a0ee2d2cae37764e83546e9d1517d4088858a106ffda71ed0495246c86"
+        "cb3d8fcc0ca6f6c024deefc6fd24e5f5893ca7da7d9fa2de4f1dc74a4d6b3b17"
     ),
     "linked_av_project.movix.json": (
-        "d51b946cd21e879e46527e863380835b365d3a9912bfb797a6cb89d478c96884"
+        "e3ca84341986ec896c819c326f7e343e71e85e33cb096cc28e88c7e3fc8bebdf"
     ),
     "linked_av_unbound_project.movix.json": (
-        "6bc37c4eba85cda70801af6e6584500c0651cdaa75c84e62b87d9fa965b8b74e"
+        "202a6fbe9cfd094c7354deb307ef5d13be98bf974804dc122a1e088b44b38b17"
     ),
     "av_sync_preview_project.movix.json": (
-        "564598beba6aed9f014858e7a7dbb56fb2f4f5acc57a76982d5fe968f3312053"
+        "0ffbc7ade80e07f9797f215fc0f424590c87ebb5e41159116705ab30948ab1e8"
     ),
 }
 
@@ -135,7 +135,7 @@ def test_project_fixture_generation_is_stable_and_round_trips(
 def test_project_fixtures_are_v06_relative_and_baseline_free() -> None:
     for name in PROJECT_NAMES:
         document = json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
-        assert document["schema"] == "movix.project.v0.10"
+        assert document["schema"] == PROJECT_JSON_SCHEMA
         Project.load_json(FIXTURE_ROOT / name).validate()
         if name in PROJECTS_WITH_ADDITIVE_CONTENT:
             # The additive user Asset is an absolute local path and may carry

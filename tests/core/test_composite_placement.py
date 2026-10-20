@@ -479,7 +479,7 @@ def test_audio_only_placement_primary_is_the_first_audio() -> None:
 
     assert clip.primary_element_id == "element-a2"
     assert clip.has_visual_elements is False
-    assert clip.is_subtitle_only is False
+    assert {element.kind for element in clip.elements} == {ElementKind.AUDIO}
 
 
 def test_empty_components_are_rejected() -> None:
@@ -494,13 +494,14 @@ def test_empty_components_are_rejected() -> None:
     assert error.value.code is ErrorCode.INVALID_CLIP
 
 
-def test_subtitle_component_is_rejected() -> None:
+def test_retired_subtitle_component_kind_is_rejected() -> None:
+    assert tuple(kind.value for kind in ElementKind) == ("video", "audio")
     with pytest.raises(CoreError) as error:
         PlacementComponent(
             "element-s",
             "asset-1",
             "stream-s",
-            ElementKind.SUBTITLE,
+            "subtitle",  # type: ignore[arg-type]
             TimeRange(_seconds(0), _seconds(2)),
         )
 

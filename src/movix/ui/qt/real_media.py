@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from importlib.util import find_spec
 from pathlib import Path
@@ -19,6 +19,7 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.core import (
+    CaptionFont,
     ConformPolicy,
     EntityId,
     LocalSemanticMediaTarget,
@@ -40,13 +41,23 @@ from movix.app import (
     PlaybackWorkerKind,
 )
 from movix.media import (
+    CaptionPaint,
     DecodedVideoFrame,
     MediaError,
+    caption_display_raster_size,
+    compose_program_canvas_layers,
     encode_native_color_grade,
     encode_native_effect,
+    paint_caption_on_canvas,
+    resolve_caption_font_for_preview,
 )
 from movix.media._native import load_native_module
-from movix.ui import PreviewFrame, PreviewLayerRequest, PreviewRequest
+from movix.ui import (
+    PreviewCaptionRequest,
+    PreviewFrame,
+    PreviewLayerRequest,
+    PreviewRequest,
+)
 
 
 _CLOSE_TIMEOUT_MS = 5_000
@@ -94,6 +105,72 @@ class _MediaDecodeError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class QtPreviewCaptionPaint:
+    """Reliability record of the caption burned into one Program frame.
+
+    The pixels themselves were produced by the single shared native caption
+    stage; this record only says whether they are a reliable caption result for
+    the requested main Caption Track.  ``reason`` is empty exactly when the
+    paint is reliable.  A ``restricted`` record must never be presented as a
+    reliable Program frame.
+    """
+
+    track_id: EntityId
+    cue_id: EntityId
+    requested_family: str
+    painted_family: str
+    missing_glyphs: tuple[int, ...]
+    restricted: bool
+    painted: bool
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.track_id, str) or not self.track_id:
+            raise ValueError("track_id must be a non-empty EntityId")
+        if not isinstance(self.cue_id, str) or not self.cue_id:
+            raise ValueError("cue_id must be a non-empty EntityId")
+        if (
+            not isinstance(self.requested_family, str)
+            or not self.requested_family
+        ):
+            raise ValueError("requested_family must be a non-empty family name")
+        if not isinstance(self.painted_family, str):
+            raise TypeError("painted_family must be a string")
+        if not isinstance(self.missing_glyphs, tuple) or any(
+            isinstance(value, bool) or not isinstance(value, int)
+            for value in self.missing_glyphs
+        ):
+            raise TypeError("missing_glyphs must be a tuple of code points")
+        if not isinstance(self.restricted, bool) or not isinstance(
+            self.painted, bool
+        ):
+            raise TypeError("restricted and painted must be booleans")
+        if not isinstance(self.reason, str):
+            raise TypeError("reason must be a string")
+        if self.restricted == (self.reason == ""):
+            raise ValueError(
+                "a restricted caption record must carry a reason and a "
+                "reliable record must not"
+            )
+
+
+CAPTION_REASON_FONT_UNAVAILABLE = "font_unavailable"
+"""The requested family is not installed; a substitute family was used."""
+
+CAPTION_REASON_MISSING_GLYPHS = "missing_glyphs"
+"""The selected face cannot draw every requested character."""
+
+CAPTION_REASON_FALLBACK_REFUSED = "fallback_refused"
+"""The demand forbade a restricted paint, so no caption pixels were produced."""
+
+CAPTION_REASON_CANVAS_MISMATCH = "canvas_mismatch"
+"""The native payload is not the display raster the caption stage expects."""
+
+CAPTION_REASON_PAINT_FAILED = "paint_failed"
+"""The shared stage rejected this cue; the Program frame stays unpainted."""
+
+
+@dataclass(frozen=True, slots=True)
 class QtAVPreviewFrame:
     """One decoded Qt image paired with its app Timeline presentation value."""
 
@@ -102,7 +179,10 @@ class QtAVPreviewFrame:
     image: QImage
     source_presentation_time: Time
     source_frame: int | None
-    media_path: Path
+    # A decoded frame names its physical media file; a Program canvas frame has
+    # no media source at all and stays `None`.
+    media_path: Path | None
+    caption: QtPreviewCaptionPaint | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -929,13 +1009,27 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
     # The Rust executor already applied the Core video display transform and
     # owns the final composite Program frame; this bridge only performs the Qt
     # image format conversion and pairing it with the accepted frame identity.
-    image = QImage(
-        bytes(delivery.payload),
-        delivery.width,
-        delivery.height,
-        delivery.line_size,
-        QImage.Format.Format_RGB888,
-    ).copy()
+    caption = _paint_request_caption(request, delivery)
+    painted = None if caption is None else caption[0]
+    if painted is None:
+        image = QImage(
+            bytes(delivery.payload),
+            delivery.width,
+            delivery.height,
+            delivery.line_size,
+            QImage.Format.Format_RGB888,
+        ).copy()
+    else:
+        # The shared caption stage returned the same Program raster with the
+        # cue composited on top; Qt only displays what the native stage
+        # produced and never owns caption pixels.
+        image = QImage(
+            painted,
+            delivery.width,
+            delivery.height,
+            delivery.width * 3,
+            QImage.Format.Format_RGB888,
+        ).copy()
     if image.isNull():
         raise _MediaDecodeError(
             "media_image_conversion_failed",
@@ -962,6 +1056,179 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
         source_presentation_time=presentation,
         source_frame=top.source_frame,
         media_path=media_path,
+        caption=None if caption is None else caption[1],
+    )
+
+
+def _paint_request_caption(
+    request: PreviewRequest,
+    delivery: object,
+) -> tuple[bytes | None, QtPreviewCaptionPaint] | None:
+    """Burn the visible main-Caption-Track cue into the Program raster.
+
+    Returns ``None`` when the frame carries no caption, so an absent cue costs
+    nothing.  Otherwise returns the tightly packed RGB24 payload produced by the
+    one shared native caption stage (``None`` when nothing was painted) plus its
+    reliability record.
+
+    This stage never raises for a caption problem: the composited Program frame
+    stays valid and the record marks the result restricted, so a missing font or
+    a refused fallback can never be mistaken for a reliable caption burn-in.
+    """
+
+    caption = request.caption
+    if caption is None:
+        return None
+    canvas = request.canvas
+    width, height = caption_display_raster_size(canvas)
+    canvas_rgb24: bytes | None = None
+    if (delivery.width, delivery.height) == (width, height):
+        try:
+            canvas_rgb24 = _tight_rgb24(
+                delivery.payload,
+                width,
+                height,
+                delivery.line_size,
+            )
+        except _MediaDecodeError:
+            canvas_rgb24 = None
+    if canvas_rgb24 is None:
+        return (
+            None,
+            _restricted_caption(caption, CAPTION_REASON_CANVAS_MISMATCH),
+        )
+    return _compose_caption(canvas_rgb24, canvas, caption)
+
+
+def _prepare_caption_paint(
+    caption: PreviewCaptionRequest,
+) -> tuple[CaptionPaint | None, QtPreviewCaptionPaint]:
+    """Decide what one caption frame may paint, without painting it.
+
+    The requested font identity always stays in the Project; the substitution
+    policy is owned by ``movix.media`` and a restricted result is always
+    reported back.  A refused fallback paints nothing and returns a paint of
+    ``None`` together with its restriction record.
+    """
+
+    requested = caption.style.font
+    try:
+        resolution = resolve_caption_font_for_preview(requested, caption.text)
+    except MediaError:
+        return None, _restricted_caption(
+            caption, CAPTION_REASON_PAINT_FAILED
+        )
+    reason = ""
+    paint_style = caption.style
+    if resolution.substituted:
+        # The substitution policy is owned by movix.media; this adapter only
+        # reports which family the shared stage will really use.
+        reason = CAPTION_REASON_FONT_UNAVAILABLE
+        paint_style = replace(caption.style, font=resolution.effective)
+    elif resolution.missing_glyphs:
+        reason = CAPTION_REASON_MISSING_GLYPHS
+    if reason and not caption.fallback_allowed:
+        return None, _restricted_caption(
+            caption, CAPTION_REASON_FALLBACK_REFUSED
+        )
+    paint = CaptionPaint(
+        text=caption.text,
+        style=paint_style,
+        allow_fallback=bool(reason),
+    )
+    predicted = QtPreviewCaptionPaint(
+        track_id=caption.track_id,
+        cue_id=caption.cue_id,
+        requested_family=requested.family,
+        painted_family=paint_style.font.family,
+        missing_glyphs=resolution.missing_glyphs,
+        restricted=bool(reason),
+        painted=True,
+        reason=reason,
+    )
+    return paint, predicted
+
+
+def _compose_caption(
+    canvas_rgb24: bytes,
+    canvas: ProgramCanvas,
+    caption: PreviewCaptionRequest,
+) -> tuple[bytes | None, QtPreviewCaptionPaint]:
+    """Paint one cue through the shared stage and report its reliability.
+
+    The requested font identity always stays in the Project; a substitute family
+    and a system fallback face exist only for this monitor frame and are always
+    reported back.
+    """
+
+    paint, predicted = _prepare_caption_paint(caption)
+    if paint is None:
+        return None, predicted
+    try:
+        painted, report = paint_caption_on_canvas(canvas_rgb24, canvas, paint)
+    except MediaError:
+        return (
+            None,
+            _restricted_caption(caption, CAPTION_REASON_PAINT_FAILED),
+        )
+    if not predicted.reason and (report.missing_glyphs or report.used_fallback):
+        # The shared stage drew a character from a fallback face although the
+        # family observation looked complete: report what was painted, not the
+        # earlier prediction.
+        predicted = replace(predicted, reason=CAPTION_REASON_MISSING_GLYPHS)
+    # The requested font's own gaps are the user-visible fact; the stage report
+    # only names the characters that really came from another face.
+    return painted, replace(
+        predicted,
+        painted_family=report.resolved_family or predicted.painted_family,
+        missing_glyphs=report.missing_glyphs or predicted.missing_glyphs,
+        restricted=bool(predicted.reason),
+    )
+
+
+def _restricted_caption(
+    caption: PreviewCaptionRequest,
+    reason: str,
+) -> QtPreviewCaptionPaint:
+    """Describe a caption that produced no pixels for this Program frame."""
+
+    return QtPreviewCaptionPaint(
+        track_id=caption.track_id,
+        cue_id=caption.cue_id,
+        requested_family=caption.style.font.family,
+        painted_family="",
+        missing_glyphs=(),
+        restricted=True,
+        painted=False,
+        reason=reason,
+    )
+
+
+def _tight_rgb24(
+    payload: object,
+    width: int,
+    height: int,
+    line_size: int,
+) -> bytes:
+    """Return the native payload as tightly packed RGB24 rows."""
+
+    row_bytes = width * 3
+    data = bytes(payload)
+    if line_size == row_bytes:
+        if len(data) != row_bytes * height:
+            raise _MediaDecodeError(
+                "media_frame_payload_invalid",
+                "Decoded video frame payload does not match its dimensions",
+            )
+        return data
+    if line_size < row_bytes or len(data) < line_size * height:
+        raise _MediaDecodeError(
+            "media_frame_payload_invalid",
+            "Decoded video frame payload does not match its dimensions",
+        )
+    return b"".join(
+        data[row * line_size : row * line_size + row_bytes]
+        for row in range(height)
     )
 
 
@@ -1028,6 +1295,65 @@ def _video_frame_to_qimage(frame: DecodedVideoFrame) -> QImage:
     return image
 
 
+def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
+    """Compose one caption-only Program frame through the shared stages.
+
+    A demand without video layers is the Program canvas frame: the shared
+    compositor supplies the canonical black canvas of ``request.canvas`` and the
+    shared caption stage paints the cue in the same call, exactly like an Export
+    frame over a Program gap.  No video source is faked, no media admission is
+    bypassed, no decoder is involved and no second compositor exists.
+
+    The returned frame carries the same request, the same generation and the
+    same presentation identity the decoder path would produce, so the ordinary
+    acceptance path (generation match, stale rejection, scopes freshness)
+    applies unchanged.
+    """
+
+    if not isinstance(request, PreviewRequest):
+        raise TypeError("request must be a PreviewRequest")
+    if request.has_video_layers:
+        raise ValueError("a Program canvas frame requires a layer-less demand")
+    canvas = request.canvas
+    width, height = caption_display_raster_size(canvas)
+    caption = request.caption
+    caption_record: QtPreviewCaptionPaint | None = None
+    paint: CaptionPaint | None = None
+    if caption is not None:
+        paint, caption_record = _prepare_caption_paint(caption)
+    payload = compose_program_canvas_layers(
+        canvas,
+        (),
+        caption=paint,
+    )
+    image = QImage(
+        payload,
+        width,
+        height,
+        width * 3,
+        QImage.Format.Format_RGB888,
+    ).copy()
+    if image.isNull():
+        raise _MediaDecodeError(
+            "media_image_conversion_failed",
+            "The Program canvas frame could not be converted to QImage",
+        )
+    return QtAVPreviewFrame(
+        request=request,
+        frame=AVPreviewFrame(
+            generation=request.generation,
+            clip_id=request.presentation_id,
+            presentation_time=request.timeline_time,
+            label=_program_canvas_frame_label(request.timeline_time),
+        ),
+        image=image,
+        source_presentation_time=request.timeline_time,
+        source_frame=None,
+        media_path=None,
+        caption=caption_record,
+    )
+
+
 def _preview_frame_label(
     clip_id: EntityId,
     source_frame: int | None,
@@ -1040,14 +1366,30 @@ def _preview_frame_label(
     )
 
 
+def _program_canvas_frame_label(timeline_time: Time) -> str:
+    """Technical label of a Program canvas frame (no media source)."""
+
+    return (
+        "PROGRAM CANVAS  source=none  "
+        f"pts={_format_fraction(timeline_time.to_fraction())}s"
+    )
+
+
 def _format_fraction(value: Fraction) -> str:
     return f"{value.numerator}/{value.denominator}"
 
 
 __all__ = [
+    "CAPTION_REASON_CANVAS_MISMATCH",
+    "CAPTION_REASON_FALLBACK_REFUSED",
+    "CAPTION_REASON_FONT_UNAVAILABLE",
+    "CAPTION_REASON_MISSING_GLYPHS",
+    "CAPTION_REASON_PAINT_FAILED",
     "PyAVVideoDecoderAdapter",
     "QtAVPreviewFrame",
+    "QtPreviewCaptionPaint",
     "QtPreviewFrame",
+    "build_program_canvas_frame",
     "encode_native_video_demand",
     "encode_native_video_layer",
     "media_dependency_available",

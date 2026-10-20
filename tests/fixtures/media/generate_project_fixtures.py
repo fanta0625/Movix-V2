@@ -63,11 +63,8 @@ class _Editor:
         return self._editor.remove_clip(clip_id)
 
     def add_track(self, *, track_id, name, kind, **kwargs):
-        resolved = (
-            TrackKind.SUBTITLE if kind is TrackKind.SUBTITLE else TrackKind.MEDIA
-        )
         return self._editor.add_track(
-            track_id=track_id, name=name, kind=resolved, **kwargs
+            track_id=track_id, name=name, kind=kind, **kwargs
         )
 
     def insert_media_clip(self, **kwargs):

@@ -425,6 +425,16 @@ def _apply_timeline_change(
         if forward
         else change.before_main_media_track_id
     )
+    expected_caption = (
+        change.before_main_caption_track_id
+        if forward
+        else change.after_main_caption_track_id
+    )
+    target_caption = (
+        change.after_main_caption_track_id
+        if forward
+        else change.before_main_caption_track_id
+    )
     if change.sequence_id != candidate.sequence.id:
         raise _EngineRejection(
             ProjectEditingErrorCode.TARGET_STALE,
@@ -449,7 +459,20 @@ def _apply_timeline_change(
                 "sequence_id": change.sequence_id,
             },
         )
-    candidate._replace_timeline_and_main_media_track(target_timeline, target_main)
+    if candidate.sequence.main_caption_track_id != expected_caption:
+        raise _EngineRejection(
+            conflict_code,
+            "Current main Caption Track does not match the declared state",
+            {
+                "reason": "sequence_main_caption_track_state_mismatch",
+                "sequence_id": change.sequence_id,
+            },
+        )
+    candidate._replace_timeline_and_main_tracks(
+        target_timeline,
+        target_main,
+        target_caption,
+    )
     return candidate
 
 

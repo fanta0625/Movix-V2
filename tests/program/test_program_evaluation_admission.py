@@ -27,7 +27,6 @@ from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core import Project
@@ -51,13 +50,11 @@ from movix.program.models import (
     ProgramEvaluationInvalid,
     ProgramEvaluationStatus,
     ProgramEvaluationUnknown,
-    ProgramEvaluationUnsupported,
     ProgramInputCorrelation,
     ProgramInvalidCode,
     ProgramRangeRequest,
     ProgramTimeQuery,
     ProgramUnknownCode,
-    ProgramUnsupportedCode,
 )
 
 
@@ -181,35 +178,27 @@ def _add_audio_clip(
     )
 
 
-def _add_text_clip(
-    project: Project,
+def _video_clip(
+    clip_id: str,
     *,
-    track_id: str = "subtitle-track",
-    clip_id: str = "text-clip",
-    at: Time = Time.zero(),
+    at: Time,
     duration: Time = Time.seconds(1),
-) -> None:
-    editor = project.edit_timeline(project.timeline.id)
-    if not any(track.id == track_id for track in project.timeline.tracks):
-        editor.add_track(
-            track_id=track_id,
-            name=track_id,
-            kind=TrackKind.SUBTITLE,
-        )
-    element = SubtitleElement(
+) -> Clip:
+    element = VideoElement(
         f"{clip_id}-element",
-        "caption",
+        "asset-1",
+        "video-1",
         TimeRange(Time.zero(), duration),
+        TimeRange(Time.zero(), duration),
+        ConformPolicy.NONE,
     )
-    editor.insert_clip(
-        track_id,
-        Clip(
-            clip_id,
-            clip_id,
-            TimeRange(at, duration),
-            (element,),
-            primary_element_id=element.id,
-        ),
+    return Clip(
+        clip_id,
+        clip_id,
+        TimeRange(at, duration),
+        (element,),
+        primary_element_id=element.id,
+        compositing=ClipCompositing(),
     )
 
 
@@ -571,31 +560,6 @@ def test_supported_graph_produces_only_private_admitted_context(
     assert not hasattr(result, "semantics")
 
 
-def test_text_clip_is_unsupported_for_the_whole_graph() -> None:
-    project = _make_project()
-    _add_text_clip(project, clip_id="text-1")
-    correlation = _make_correlation(project)
-    query = FullProgramQuery()
-
-    result = _admit_program_evaluation(
-        project,
-        correlation=correlation,
-        query=query,
-    )
-
-    _assert_failure_shell(
-        result,
-        result_type=ProgramEvaluationUnsupported,
-        correlation=correlation,
-        query=query,
-    )
-    assert result.status is ProgramEvaluationStatus.UNSUPPORTED
-    assert tuple(issue.code for issue in result.issues) == (
-        ProgramUnsupportedCode.TEXT_CLIP,
-    )
-    assert result.issues[0].entity_id == "text-1-element"
-
-
 def test_audio_only_timeline_is_admitted() -> None:
     project = _make_project()
     _add_audio_clip(project, clip_id="𐀀", at=Time.zero())
@@ -694,33 +658,21 @@ def _future_str_enum_member(
     return member
 
 
-def _subtitle_clip(clip_id: str, *, at: Time, text: str) -> Clip:
-    element = SubtitleElement(
-        f"{clip_id}-element", text, TimeRange(Time.zero(), Time.seconds(1))
-    )
-    return Clip(
-        clip_id,
-        clip_id,
-        TimeRange(at, Time.seconds(1)),
-        (element,),
-        primary_element_id=element.id,
-    )
-
-
-def _make_future_object_with_text_project() -> Project:
+def _make_future_object_project() -> Project:
     project = _make_project()
-    known = _subtitle_clip("known-text", at=Time.seconds(1), text="known")
+    known = _video_clip("known-clip", at=Time.seconds(1))
     future = _FutureClip(
         "future-object",
         "Future",
         TimeRange(Time.zero(), Time.seconds(1)),
-        _subtitle_clip("future-object", at=Time.zero(), text="future").elements,
+        _video_clip("future-object", at=Time.zero()).elements,
         primary_element_id="future-object-element",
+        compositing=ClipCompositing(),
     )
     track = Track(
-        "subtitle-track",
-        "S1",
-        TrackKind.SUBTITLE,
+        "media-track",
+        "V1",
+        TrackKind.MEDIA,
         (known, future),
     )
     current = project.timeline
@@ -735,8 +687,8 @@ def _make_future_object_with_text_project() -> Project:
     return project
 
 
-def test_future_core_object_test_seam_wins_over_known_unsupported() -> None:
-    project = _make_future_object_with_text_project()
+def test_future_core_object_test_seam_wins_over_known_content() -> None:
+    project = _make_future_object_project()
     project.validate()
     correlation = _make_correlation(project)
     query = FullProgramQuery()
@@ -758,7 +710,7 @@ def test_future_core_object_test_seam_wins_over_known_unsupported() -> None:
         ProgramUnknownCode.UNRECOGNIZED_CORE_OBJECT,
     )
     assert result.issues[0].entity_id == "future-object"
-    assert "known-text" not in tuple(
+    assert "known-clip" not in tuple(
         issue.entity_id for issue in result.issues
     )
 
@@ -769,7 +721,7 @@ def test_future_closed_enum_test_seam_is_typed_unknown() -> None:
     track = editor.add_track(
         track_id="future-track",
         name="Future",
-        kind=TrackKind.SUBTITLE,
+        kind=TrackKind.MEDIA,
     )
     future_kind = _future_str_enum_member(
         TrackKind,
@@ -780,8 +732,7 @@ def test_future_closed_enum_test_seam_is_typed_unknown() -> None:
     assert type(track.kind) is TrackKind
     assert all(track.kind is not member for member in (
         TrackKind.MEDIA,
-        TrackKind.MEDIA,
-        TrackKind.SUBTITLE,
+        TrackKind.CAPTION,
     ))
     project.validate()
     correlation = _make_correlation(project)
@@ -840,15 +791,15 @@ def test_all_exact_type_future_core_enums_stop_before_evaluation() -> None:
     ).add_track(
         track_id="future-track",
         name="Future",
-        kind=TrackKind.SUBTITLE,
+        kind=TrackKind.MEDIA,
     )
     object.__setattr__(
         track,
         "kind",
         _future_str_enum_member(
             TrackKind,
-            name="FUTURE_SUBTITLE",
-            value=TrackKind.SUBTITLE.value,
+            name="FUTURE_CAPTION",
+            value=TrackKind.CAPTION.value,
         ),
     )
 
@@ -958,8 +909,8 @@ def test_all_v0_1_core_enum_whitelists_accept_only_explicit_members(
         assert issues == []
 
 
-def test_query_invalid_wins_over_unknown_and_unsupported() -> None:
-    project = _make_future_object_with_text_project()
+def test_query_invalid_wins_over_unknown_and_content() -> None:
+    project = _make_future_object_project()
     correlation = _make_correlation(project)
     query = ProgramTimeQuery(Time.seconds(-1))
 
@@ -975,8 +926,8 @@ def test_query_invalid_wins_over_unknown_and_unsupported() -> None:
     )
 
 
-def test_core_invalid_wins_over_query_unknown_and_unsupported() -> None:
-    project = _make_future_object_with_text_project()
+def test_core_invalid_wins_over_query_unknown_and_content() -> None:
+    project = _make_future_object_project()
     correlation = _make_correlation(project)
     object.__setattr__(project.sequence, "timeline_id", "missing-graph")
 
@@ -994,8 +945,7 @@ def test_core_invalid_wins_over_query_unknown_and_unsupported() -> None:
 
 @pytest.mark.parametrize("at", (Time.seconds(1), Time.seconds(100)))
 def test_time_at_or_after_eos_still_scans_whole_graph(at: Time) -> None:
-    project = _make_project()
-    _add_text_clip(project)
+    project = _make_future_object_project()
     correlation = _make_correlation(project)
 
     result = _admit_program_evaluation(
@@ -1004,9 +954,9 @@ def test_time_at_or_after_eos_still_scans_whole_graph(at: Time) -> None:
         query=ProgramTimeQuery(at),
     )
 
-    assert isinstance(result, ProgramEvaluationUnsupported)
+    assert isinstance(result, ProgramEvaluationUnknown)
     assert tuple(issue.code for issue in result.issues) == (
-        ProgramUnsupportedCode.TEXT_CLIP,
+        ProgramUnknownCode.UNRECOGNIZED_CORE_OBJECT,
     )
 
 
@@ -1014,11 +964,9 @@ def test_time_at_or_after_eos_still_scans_whole_graph(at: Time) -> None:
 def test_admission_is_read_only_for_successful_and_failed_graphs(
     supported: bool,
 ) -> None:
-    project = _make_project()
+    project = _make_project() if supported else _make_future_object_project()
     if supported:
         _add_video_clip(project)
-    else:
-        _add_text_clip(project)
     project.history = ("existing-entry",)
     project.revision = 41
     before = create_project_semantic_snapshot(project)

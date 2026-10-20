@@ -119,13 +119,13 @@ def add_asset(
 
 
 def add_track(project: Project, track_id: str, kind: TrackKind) -> None:
-    # The composite model classifies by content compatibility; the v0.1 test
-    # call sites still pass VIDEO/AUDIO and both map to a Media Track.
-    resolved = TrackKind.SUBTITLE if kind is TrackKind.SUBTITLE else TrackKind.MEDIA
+    # The composite model classifies by content compatibility. A v0.1 VIDEO or
+    # AUDIO Track is a Media Track; a Caption Track is created together with
+    # its Track-owned payload by the caption tests, so nothing is coerced here.
     project.edit_timeline(project.timeline.id).add_track(
         track_id=track_id,
         name=track_id,
-        kind=resolved,
+        kind=kind,
     )
 
 

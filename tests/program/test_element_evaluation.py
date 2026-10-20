@@ -40,7 +40,6 @@ from movix.core._clip import (
     Clip,
     TrackKind,
     ElementKind,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._placement import PlacementComponent, assemble_clip
@@ -55,7 +54,6 @@ from movix.program._element_evaluation import (
     select_audio_contributions,
     segment_element_program,
     select_video_layers,
-    subtitle_unsupported_targets,
     video_contribution,
 )
 from tests.core.support import local_media_target
@@ -491,7 +489,7 @@ def test_merge_video_requires_same_element_and_contiguity() -> None:
 
 
 # --------------------------------------------------------------------------
-# Detach equivalence and subtitle boundary
+# Detach equivalence
 # --------------------------------------------------------------------------
 
 
@@ -546,43 +544,6 @@ def test_detach_keeps_element_identity_and_media_mapping() -> None:
         ).source_range
         == _range(2, 4)
     )
-
-
-def test_subtitle_elements_keep_the_unsupported_boundary() -> None:
-    project = _project()
-    base = assemble_clip(
-        clip_id="clip-1",
-        name="Shot",
-        at=_seconds(100),
-        components=(
-            _component("element-a1", _A1, asset_start=3, duration=4),
-        ),
-    )
-    with_subtitle = Clip(
-        id="clip-1",
-        name="Shot",
-        timeline_range=base.timeline_range,
-        elements=(
-            base.audio_elements[0],
-            SubtitleElement(
-                "element-s", "Cue", _range(0, 2)
-            ),
-        ),
-        primary_element_id="element-a1",
-    )
-    _place(project, with_subtitle)
-
-    assert subtitle_unsupported_targets(project) == (
-        ("track-1", "clip-1", "element-s"),
-    )
-    # Media contributions still resolve; the unsupported boundary is what
-    # Preview/Export must block on, never a silent drop.
-    assert [
-        item.key.element_id
-        for item in select_audio_contributions(
-            project, timeline_range=_range(100, 4)
-        )
-    ] == ["element-a1"]
 
 
 def test_contributions_require_a_project() -> None:

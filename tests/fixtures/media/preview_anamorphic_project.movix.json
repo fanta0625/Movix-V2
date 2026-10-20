@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.10",
+  "schema": "movix.project.v0.11",
   "id": "project-real-preview-anamorphic",
   "name": "Movix Anamorphic 2:1 Preview Fixture",
   "metadata": {},
@@ -65,7 +65,9 @@
       }
     },
     "markers": [],
-    "main_media_track_id": null
+    "main_media_track_id": null,
+    "main_caption_track_id": null,
+    "color_interpretations": []
   },
   "timeline": {
     "id": "timeline-main",
@@ -85,6 +87,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",
@@ -314,6 +317,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",

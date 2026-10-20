@@ -6,13 +6,21 @@ from fractions import Fraction
 
 import pytest
 
-from movix.core import CoreError, ErrorCode, Time, TimeRange
+from movix.core import (
+    CaptionCue,
+    CaptionLanguage,
+    CaptionStyle,
+    CaptionTrack,
+    CoreError,
+    ErrorCode,
+    Time,
+    TimeRange,
+    TrackKind,
+)
 from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    TrackKind,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._timeline import Timeline, Track
@@ -66,11 +74,11 @@ def _audio(
     )
 
 
-def _subtitle(*, element_id: str = "element-s") -> SubtitleElement:
-    return SubtitleElement(
-        element_id,
-        "Hello",
-        TimeRange(_seconds(0), _seconds(2)),
+def _caption(*, language: str = "en") -> CaptionTrack:
+    return CaptionTrack(
+        CaptionLanguage(language),
+        CaptionStyle.default(font_family="Inter"),
+        (CaptionCue("cue-1", "Hello", TimeRange(_seconds(0), _seconds(2))),),
     )
 
 
@@ -108,15 +116,6 @@ def _media_clip(
     )
 
 
-def _subtitle_clip(*, clip_id: str = "clip-s") -> Clip:
-    return _clip(
-        _subtitle(element_id=f"{clip_id}-s"),
-        clip_id=clip_id,
-        primary=f"{clip_id}-s",
-        duration=2,
-    )
-
-
 # --------------------------------------------------------------------------
 # Track graph
 # --------------------------------------------------------------------------
@@ -142,48 +141,70 @@ def test_track_sorts_clips_by_container_start() -> None:
     assert [item.id for item in track.items] == ["clip-a", "clip-b"]
 
 
-def test_track_rejects_subtitle_only_clip_on_media_track() -> None:
-    with pytest.raises(CoreError) as error:
-        Track(
-            "track-1",
-            "V1",
-            TrackKind.MEDIA,
-            (_subtitle_clip(),),
-        )
-
-    assert error.value.code is ErrorCode.TRACK_TYPE_MISMATCH
-
-
-def test_track_rejects_media_clip_on_subtitle_track() -> None:
+def test_caption_track_rejects_media_clips() -> None:
     with pytest.raises(CoreError) as error:
         Track(
             "track-s",
             "S1",
-            TrackKind.SUBTITLE,
+            TrackKind.CAPTION,
             (_media_clip(),),
+            caption=_caption(),
         )
 
     assert error.value.code is ErrorCode.TRACK_TYPE_MISMATCH
 
 
-def test_subtitle_track_accepts_subtitle_only_clip() -> None:
-    clip = _subtitle_clip()
-    track = Track("track-s", "S1", TrackKind.SUBTITLE, (clip,))
+def test_caption_track_accepts_a_caption_payload_without_clips() -> None:
+    caption = _caption()
+    track = Track("track-s", "S1", TrackKind.CAPTION, caption=caption)
 
-    assert track.items == (clip,)
+    assert track.items == ()
+    assert track.caption is caption
+    assert track.caption_cues[0].id == "cue-1"
+    assert track.duration == _seconds(2)
 
 
-def test_subtitle_track_rejects_mute_and_solo() -> None:
+def test_caption_track_rejects_mute_solo_and_audio_level() -> None:
     for keyword in ("muted", "soloed"):
         with pytest.raises(CoreError) as error:
             Track(
                 "track-s",
                 "S1",
-                TrackKind.SUBTITLE,
-                (),
+                TrackKind.CAPTION,
+                caption=_caption(),
                 **{keyword: True},
             )
         assert error.value.code is ErrorCode.INVALID_TRACK
+
+    with pytest.raises(CoreError) as error:
+        Track(
+            "track-s",
+            "S1",
+            TrackKind.CAPTION,
+            caption=_caption(),
+            audio_level_db=Fraction(-3),
+        )
+    assert error.value.code is ErrorCode.INVALID_TRACK
+
+
+def test_media_track_rejects_a_caption_payload() -> None:
+    with pytest.raises(CoreError) as error:
+        Track(
+            "track-1",
+            "V1",
+            TrackKind.MEDIA,
+            (_media_clip(),),
+            caption=_caption(),
+        )
+
+    assert error.value.code is ErrorCode.INVALID_TRACK
+
+
+def test_caption_track_requires_a_caption_payload() -> None:
+    with pytest.raises(CoreError) as error:
+        Track("track-s", "S1", TrackKind.CAPTION)
+
+    assert error.value.code is ErrorCode.INVALID_TRACK
 
 
 def test_media_track_allows_mute_and_solo() -> None:
@@ -271,13 +292,13 @@ def test_track_get_clip_reports_missing_clip() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_timeline_exposes_clips_and_lookups() -> None:
+def test_timeline_exposes_clips_lookups_and_caption_tracks() -> None:
     media = _media_clip(clip_id="clip-a", start=100)
-    subtitle = Track(
+    caption = Track(
         "track-s",
         "S1",
-        TrackKind.SUBTITLE,
-        (_subtitle_clip(clip_id="clip-s"),),
+        TrackKind.CAPTION,
+        caption=_caption(),
     )
     timeline = Timeline(
         "timeline-1",
@@ -286,14 +307,16 @@ def test_timeline_exposes_clips_and_lookups() -> None:
             Track(
                 "track-1", "V1", TrackKind.MEDIA, (media,)
             ),
-            subtitle,
+            caption,
         ),
     )
 
-    assert [clip.id for clip in timeline.clips] == ["clip-a", "clip-s"]
-    assert timeline.find_track_for_clip("clip-s").id == "track-s"
+    assert [clip.id for clip in timeline.clips] == ["clip-a"]
+    assert timeline.find_track_for_clip("clip-a").id == "track-1"
     assert timeline.get_clip("clip-a") is media
     assert timeline.get_element("clip-a-a").id == "clip-a-a"
+    assert timeline.caption_tracks == (caption,)
+    assert timeline.get_caption_cue("cue-1").text == "Hello"
     assert timeline.duration == _seconds(104)
 
 
@@ -410,8 +433,10 @@ def test_timeline_lookup_reports_missing_entities() -> None:
 
 def test_main_media_track_validation() -> None:
     media = Track("track-1", "V1", TrackKind.MEDIA, ())
-    subtitle = Track("track-s", "S1", TrackKind.SUBTITLE, ())
-    timeline = Timeline("timeline-1", "Main", (media, subtitle))
+    caption = Track(
+        "track-s", "S1", TrackKind.CAPTION, caption=_caption()
+    )
+    timeline = Timeline("timeline-1", "Main", (media, caption))
 
     timeline.validate_main_media_track_id(None)
     timeline.validate_main_media_track_id("track-1")
@@ -444,8 +469,8 @@ def _timeline() -> Timeline:
             Track(
                 "track-s",
                 "S1",
-                TrackKind.SUBTITLE,
-                (_subtitle_clip(clip_id="clip-s"),),
+                TrackKind.CAPTION,
+                caption=_caption(),
             ),
         ),
     )
@@ -462,9 +487,10 @@ def test_timeline_document_round_trips() -> None:
     assert [track.id for track in restored.tracks] == ["track-1", "track-s"]
     assert [track.kind for track in restored.tracks] == [
         TrackKind.MEDIA,
-        TrackKind.SUBTITLE,
+        TrackKind.CAPTION,
     ]
-    assert [clip.id for clip in restored.clips] == ["clip-a", "clip-s"]
+    assert [clip.id for clip in restored.clips] == ["clip-a"]
+    assert restored.tracks[1].caption_cues[0].text == "Hello"
     assert [element.id for element in restored.get_clip("clip-a").elements] == [
         "clip-a-v",
         "clip-a-a",
@@ -510,10 +536,21 @@ def test_timeline_document_rejects_legacy_link_field() -> None:
     assert error.value.code is ProjectFormatErrorCode.UNKNOWN_FIELD
 
 
-def test_track_document_rejects_subtitle_kind_mismatch() -> None:
+def test_track_document_rejects_retired_subtitle_kind() -> None:
     document = timeline_document(_timeline())
     media_track = document["tracks"][0]  # type: ignore[index]
     media_track["kind"] = "subtitle"
+
+    with pytest.raises(ProjectFormatError) as error:
+        parse_timeline(document, "timeline")
+
+    assert error.value.code is ProjectFormatErrorCode.INVALID_FIELD
+
+
+def test_caption_track_document_rejects_media_items() -> None:
+    document = timeline_document(_timeline())
+    caption_track = document["tracks"][1]  # type: ignore[index]
+    caption_track["items"] = document["tracks"][0]["items"]  # type: ignore[index]
 
     with pytest.raises(ProjectFormatError) as error:
         parse_timeline(document, "timeline")
@@ -522,7 +559,7 @@ def test_track_document_rejects_subtitle_kind_mismatch() -> None:
     assert error.value.cause_code == "track_type_mismatch"
 
 
-def test_track_document_rejects_subtitle_mute() -> None:
+def test_track_document_rejects_caption_mute() -> None:
     document = timeline_document(_timeline())
     document["tracks"][1]["muted"] = True  # type: ignore[index]
 

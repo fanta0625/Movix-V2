@@ -24,6 +24,7 @@ from movix.core import (
     VideoFrameRateMode,
 )
 from movix.media import AudioSampleWindow, audio_sample_index_at_or_after
+from movix.program import ProgramCaptionLayer
 
 from .errors import ExportPlanErrorCode, _export_plan_error
 
@@ -416,6 +417,7 @@ class ExportVideoFrameTarget:
     segment_index: int
     kind: ExportVideoFrameKind
     layer_targets: tuple[ExportLayerFrameTarget, ...] = ()
+    caption_layer: ProgramCaptionLayer | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.layer_targets, tuple):
@@ -432,6 +434,13 @@ class ExportVideoFrameTarget:
             raise ValueError("A black ExportVideoFrameTarget cannot have layers")
         if self.kind is ExportVideoFrameKind.CONTENT and not self.layer_targets:
             raise ValueError("A content ExportVideoFrameTarget requires layers")
+        if self.caption_layer is not None and not isinstance(
+            self.caption_layer, ProgramCaptionLayer
+        ):
+            raise TypeError(
+                "ExportVideoFrameTarget caption_layer must be a "
+                "ProgramCaptionLayer or None"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -589,6 +598,7 @@ class ExportPlan:
     segments: tuple[RenderSegment, ...]
     audio_padding_window: AudioOutputWindow | None
     source_revision_requests: tuple[SourceRevisionRequest, ...]
+    caption_layers: tuple[ProgramCaptionLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if self.plan_version != EXPORT_PLAN_VERSION:
@@ -609,6 +619,14 @@ class ExportPlan:
         ):
             raise TypeError(
                 "ExportPlan source_revision_requests must contain request values"
+            )
+        if not isinstance(self.caption_layers, tuple) or any(
+            not isinstance(value, ProgramCaptionLayer)
+            for value in self.caption_layers
+        ):
+            raise TypeError(
+                "ExportPlan caption_layers must contain ProgramCaptionLayer "
+                "values"
             )
         object.__setattr__(self, "segments", segments)
         object.__setattr__(self, "source_revision_requests", requests)

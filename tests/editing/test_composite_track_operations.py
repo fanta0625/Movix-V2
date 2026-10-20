@@ -38,7 +38,7 @@ from movix.editing._edits import (
     SetTrackSyncLockEdit,
 )
 from movix.editing._project_history import ProjectEditStatus
-from tests.core.support import local_media_target
+from tests.core.support import insert_caption_track, local_media_target
 from tests.editing.composite_support import (
     CompositeEngineState,
     execute,
@@ -94,7 +94,7 @@ def _project() -> Project:
     editor.add_track(track_id="track-1", name="M1", kind=TrackKind.MEDIA)
     editor.set_main_media_track("track-1")
     editor.add_track(track_id="track-2", name="M2", kind=TrackKind.MEDIA)
-    editor.add_track(track_id="sub-1", name="S1", kind=TrackKind.SUBTITLE)
+    insert_caption_track(editor, track_id="cap-1", name="C1")
     return project
 
 
@@ -227,10 +227,10 @@ def test_locked_track_mute_and_solo_are_rejected_without_change() -> None:
     assert track.soloed is False
 
 
-def test_subtitle_track_mute_is_rejected_without_change() -> None:
+def test_caption_track_mute_is_rejected_without_change() -> None:
     state = _state_with_clip()
     before = create_project_semantic_snapshot(state.project)
-    result = _run(state, SetTrackMuteEdit("sub-1", True))
+    result = _run(state, SetTrackMuteEdit("cap-1", True))
     assert not isinstance(result, CompositeEngineState)
     assert result.status is ProjectEditStatus.REJECTED
     assert create_project_semantic_snapshot(state.project) == before

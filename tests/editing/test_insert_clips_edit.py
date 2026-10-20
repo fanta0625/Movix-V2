@@ -40,7 +40,7 @@ from movix.editing import (
     ProjectEditStatus,
 )
 from tests.app.test_track_add_remove import stage_session
-from tests.core.support import insert_media_clip, insert_subtitle_clip
+from tests.core.support import insert_media_clip, make_caption_track
 
 
 def _make_project(
@@ -373,9 +373,10 @@ def test_insert_invalid_shift_participation_rejected_without_side_effects() -> N
     editor = project.edit_timeline(project.timeline.id)
     editor.add_track(
         name="S1",
-        kind=TrackKind.SUBTITLE,
+        kind=TrackKind.CAPTION,
         track_id="track-s1",
         sync_locked=False,
+        caption=make_caption_track(),
     )
     _, session = stage_session(project=project)
 

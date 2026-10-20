@@ -29,6 +29,11 @@ from uuid import uuid4
 from movix.core import (
     AnimatableParameter,
     Asset,
+    CaptionCue,
+    CaptionFont,
+    CaptionLanguage,
+    CaptionStyle,
+    CaptionTrack,
     AudioElementMix,
     BlurEffectParams,
     Clip,
@@ -55,7 +60,9 @@ from movix.core import (
     ProgramSettings,
     SequenceMarker,
     Time,
+    TimeRange,
     Timeline,
+    Track,
     TrackKind,
     Transition,
     VideoColorInterpretation,
@@ -135,6 +142,7 @@ def _require_keyframe_value(
         )
 
 __all__ = (
+    "AddCaptionTrackEdit",
     "AddClipEffectEdit",
     "AddClipKeyframeEdit",
     "AddTimelineTransitionEdit",
@@ -158,7 +166,9 @@ __all__ = (
     "DeleteSequenceMarkerEdit",
     "DetachClipEdit",
     "GraphEditOperation",
+    "InsertCaptionCuesEdit",
     "InsertClipsEdit",
+    "MergeCaptionCuesEdit",
     "MoveClipEdit",
     "MoveClipsEdit",
     "OverwriteClipsEdit",
@@ -167,8 +177,16 @@ __all__ = (
     "RecolorSequenceMarkerEdit",
     "RenameSequenceMarkerEdit",
     "RenameTrackEdit",
+    "RemoveCaptionCuesEdit",
+    "RemoveCaptionTrackEdit",
     "RemoveTrackEdit",
     "ReorderTrackEdit",
+    "ReplaceCaptionFontEdit",
+    "SetCaptionCueEdit",
+    "SetCaptionLanguageEdit",
+    "SetCaptionStyleEdit",
+    "SetMainCaptionTrackEdit",
+    "SplitCaptionCueEdit",
     "ReplaceProgramSettingsEdit",
     "SetClipBlendModeEdit",
     "SetClipColorEdit",
@@ -202,6 +220,43 @@ def _require_entity_id(value: object, *, field_name: str) -> EntityId:
         raise TypeError(f"{field_name} must be a string EntityId")
     if not value.strip():
         raise ValueError(f"{field_name} must be non-empty")
+    return value
+
+
+def _require_track_ids(
+    value: object,
+    *,
+    field_name: str = "track_ids",
+) -> tuple[EntityId, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError(f"{field_name} must be a tuple")
+    resolved: list[EntityId] = []
+    for item in value:
+        resolved.append(_require_entity_id(item, field_name=field_name))
+    if len(set(resolved)) != len(resolved):
+        raise ValueError(f"{field_name} must not repeat an id")
+    return tuple(resolved)
+
+
+def _require_caption_payload(track: Track) -> CaptionTrack:
+    if track.caption is None:
+        raise CoreError(
+            ErrorCode.TRACK_TYPE_MISMATCH,
+            "Caption edit requires a Caption Track",
+            entity_id=track.id,
+            details={"track_kind": track.kind.value},
+        )
+    return track.caption
+
+
+def _require_caption_cues(value: object) -> tuple[CaptionCue, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError("cues must be a tuple")
+    if any(not isinstance(cue, CaptionCue) for cue in value):
+        raise TypeError("cues must contain CaptionCue values")
+    ids = [cue.id for cue in value]
+    if len(set(ids)) != len(ids):
+        raise ValueError("cue ids must be unique")
     return value
 
 
@@ -1240,6 +1295,238 @@ class SetMainMediaTrackEdit:
             )
 
 
+
+@dataclass(frozen=True, slots=True)
+class AddCaptionTrackEdit:
+    """Append one Caption Track with its language, style and initial cues."""
+
+    track_id: EntityId
+    name: str
+    language: CaptionLanguage
+    style: CaptionStyle
+    cues: tuple[CaptionCue, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if not isinstance(self.language, CaptionLanguage):
+            raise TypeError("language must be a CaptionLanguage")
+        if not isinstance(self.style, CaptionStyle):
+            raise TypeError("style must be a CaptionStyle")
+        object.__setattr__(self, "cues", _require_caption_cues(self.cues))
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveCaptionTrackEdit:
+    """Remove one Caption Track and publish the main selection in one change."""
+
+    track_id: EntityId
+    main_caption_track_id: EntityId | None = None
+    clears_main_caption_track: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if self.main_caption_track_id is not None:
+            object.__setattr__(
+                self,
+                "main_caption_track_id",
+                _require_entity_id(
+                    self.main_caption_track_id,
+                    field_name="main_caption_track_id",
+                ),
+            )
+        if not isinstance(self.clears_main_caption_track, bool):
+            raise TypeError("clears_main_caption_track must be a boolean")
+
+
+@dataclass(frozen=True, slots=True)
+class SetMainCaptionTrackEdit:
+    """Select (or explicitly clear) the persistent main Caption Track."""
+
+    track_id: EntityId | None
+
+    def __post_init__(self) -> None:
+        if self.track_id is not None:
+            object.__setattr__(
+                self,
+                "track_id",
+                _require_entity_id(self.track_id, field_name="track_id"),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class SetCaptionLanguageEdit:
+    track_id: EntityId
+    language: CaptionLanguage
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.language, CaptionLanguage):
+            raise TypeError("language must be a CaptionLanguage")
+
+
+@dataclass(frozen=True, slots=True)
+class SetCaptionStyleEdit:
+    track_id: EntityId
+    style: CaptionStyle
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.style, CaptionStyle):
+            raise TypeError("style must be a CaptionStyle")
+
+
+@dataclass(frozen=True, slots=True)
+class ReplaceCaptionFontEdit:
+    """Replace the font identity of every affected Caption Track atomically."""
+
+    track_ids: tuple[EntityId, ...]
+    font: CaptionFont
+
+    def __post_init__(self) -> None:
+        track_ids = _require_track_ids(self.track_ids)
+        if not isinstance(self.font, CaptionFont):
+            raise TypeError("font must be a CaptionFont")
+        object.__setattr__(self, "track_ids", track_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class InsertCaptionCuesEdit:
+    """Append cues to one Caption Track; overlap/identity rules stay in Core."""
+
+    track_id: EntityId
+    cues: tuple[CaptionCue, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        cues = _require_caption_cues(self.cues)
+        if not cues:
+            raise ValueError("cues must contain at least one CaptionCue")
+        object.__setattr__(self, "cues", cues)
+
+
+@dataclass(frozen=True, slots=True)
+class SetCaptionCueEdit:
+    """Replace the full value of one cue (text and/or exact time range)."""
+
+    track_id: EntityId
+    cue: CaptionCue
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.cue, CaptionCue):
+            raise TypeError("cue must be a CaptionCue")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveCaptionCuesEdit:
+    track_id: EntityId
+    cue_ids: tuple[EntityId, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        cue_ids = _require_track_ids(self.cue_ids, field_name="cue_ids")
+        if not cue_ids:
+            raise ValueError("cue_ids must contain at least one id")
+        object.__setattr__(self, "cue_ids", cue_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class SplitCaptionCueEdit:
+    """Split one cue at an exact frame boundary with visible left/right text."""
+
+    track_id: EntityId
+    cue_id: EntityId
+    at: Time
+    left_text: str
+    right_text: str
+    right_cue_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "cue_id",
+            _require_entity_id(self.cue_id, field_name="cue_id"),
+        )
+        object.__setattr__(
+            self,
+            "right_cue_id",
+            _require_entity_id(self.right_cue_id, field_name="right_cue_id"),
+        )
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+        if not isinstance(self.left_text, str) or not isinstance(
+            self.right_text, str
+        ):
+            raise TypeError("left_text and right_text must be strings")
+        if not self.left_text.strip() or not self.right_text.strip():
+            raise ValueError("both split texts must be non-empty")
+
+
+@dataclass(frozen=True, slots=True)
+class MergeCaptionCuesEdit:
+    """Merge two ordered cues of one track; the earlier cue keeps its identity."""
+
+    track_id: EntityId
+    first_cue_id: EntityId
+    second_cue_id: EntityId
+    text: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "first_cue_id",
+            _require_entity_id(self.first_cue_id, field_name="first_cue_id"),
+        )
+        object.__setattr__(
+            self,
+            "second_cue_id",
+            _require_entity_id(self.second_cue_id, field_name="second_cue_id"),
+        )
+        if self.first_cue_id == self.second_cue_id:
+            raise ValueError("merge requires two distinct cue ids")
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise ValueError("merged caption text must be non-empty")
+
 GraphEditOperation = (
     AppendClipsEdit
     | PlaceClipsEdit
@@ -1291,6 +1578,17 @@ GraphEditOperation = (
     | RemoveTimelineTransitionEdit
     | AddTrackEdit
     | RemoveTrackEdit
+    | AddCaptionTrackEdit
+    | RemoveCaptionTrackEdit
+    | SetMainCaptionTrackEdit
+    | SetCaptionLanguageEdit
+    | SetCaptionStyleEdit
+    | ReplaceCaptionFontEdit
+    | InsertCaptionCuesEdit
+    | SetCaptionCueEdit
+    | RemoveCaptionCuesEdit
+    | SplitCaptionCueEdit
+    | MergeCaptionCuesEdit
     | ReplaceProgramSettingsEdit
     | AddSequenceMarkerEdit
     | MoveSequenceMarkerEdit
@@ -1350,6 +1648,17 @@ _DEFAULT_NAMES = {
     RemoveTimelineTransitionEdit: "Remove Transition",
     AddTrackEdit: "Add Track",
     RemoveTrackEdit: "Remove Track",
+    AddCaptionTrackEdit: "Add Caption Track",
+    RemoveCaptionTrackEdit: "Remove Caption Track",
+    SetMainCaptionTrackEdit: "Set Main Caption Track",
+    SetCaptionLanguageEdit: "Set Caption Language",
+    SetCaptionStyleEdit: "Set Caption Style",
+    ReplaceCaptionFontEdit: "Replace Caption Font",
+    InsertCaptionCuesEdit: "Insert Caption Cues",
+    SetCaptionCueEdit: "Set Caption Cue",
+    RemoveCaptionCuesEdit: "Remove Caption Cues",
+    SplitCaptionCueEdit: "Split Caption Cue",
+    MergeCaptionCuesEdit: "Merge Caption Cues",
     ReplaceProgramSettingsEdit: "Replace Program Settings",
     AddSequenceMarkerEdit: "Add Sequence Marker",
     MoveSequenceMarkerEdit: "Move Sequence Marker",
@@ -2067,6 +2376,17 @@ def _apply_operation(
             SetMainMediaTrackEdit,
             AddTrackEdit,
             RemoveTrackEdit,
+            AddCaptionTrackEdit,
+            RemoveCaptionTrackEdit,
+            SetMainCaptionTrackEdit,
+            SetCaptionLanguageEdit,
+            SetCaptionStyleEdit,
+            ReplaceCaptionFontEdit,
+            InsertCaptionCuesEdit,
+            SetCaptionCueEdit,
+            RemoveCaptionCuesEdit,
+            SplitCaptionCueEdit,
+            MergeCaptionCuesEdit,
         ),
     ):
         candidate = project._clone_for_edit()
@@ -2113,6 +2433,127 @@ def _apply_operation(
                     },
                 )
             editor.remove_track(operation.track_id)
+        elif isinstance(operation, AddCaptionTrackEdit):
+            editor.add_track(
+                track_id=operation.track_id,
+                name=operation.name,
+                kind=TrackKind.CAPTION,
+                caption=CaptionTrack(
+                    operation.language,
+                    operation.style,
+                    operation.cues,
+                ),
+            )
+        elif isinstance(operation, RemoveCaptionTrackEdit):
+            editor.remove_caption_track(
+                operation.track_id,
+                main_caption_track_id=operation.main_caption_track_id,
+                clears_main_caption_track=operation.clears_main_caption_track,
+            )
+        elif isinstance(operation, SetMainCaptionTrackEdit):
+            editor.set_main_caption_track(operation.track_id)
+        elif isinstance(operation, SetCaptionLanguageEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            _require_caption_payload(track)
+            editor.replace_caption(
+                operation.track_id,
+                track.caption.with_language(operation.language),
+            )
+        elif isinstance(operation, SetCaptionStyleEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            _require_caption_payload(track)
+            editor.replace_caption(
+                operation.track_id,
+                track.caption.with_style(operation.style),
+            )
+        elif isinstance(operation, ReplaceCaptionFontEdit):
+            for track_id in operation.track_ids:
+                track = candidate.timeline.get_track(track_id)
+                caption = _require_caption_payload(track)
+                editor.replace_caption(
+                    track_id,
+                    caption.with_style(
+                        replace(caption.style, font=operation.font)
+                    ),
+                )
+        elif isinstance(operation, InsertCaptionCuesEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            caption = _require_caption_payload(track)
+            editor.replace_caption(
+                operation.track_id,
+                caption.with_cues((*caption.cues, *operation.cues)),
+            )
+        elif isinstance(operation, SetCaptionCueEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            caption = _require_caption_payload(track)
+            editor.replace_caption(
+                operation.track_id,
+                caption.replace_cue(operation.cue),
+            )
+        elif isinstance(operation, RemoveCaptionCuesEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            caption = _require_caption_payload(track)
+            remaining = caption
+            for cue_id in operation.cue_ids:
+                remaining = remaining.remove_cue(cue_id)
+            editor.replace_caption(operation.track_id, remaining)
+        elif isinstance(operation, SplitCaptionCueEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            caption = _require_caption_payload(track)
+            cue = caption.cue(operation.cue_id)
+            if not (cue.start < operation.at < cue.end):
+                raise CoreError(
+                    ErrorCode.INVALID_TIME_RANGE,
+                    "Caption split point must fall inside the cue",
+                    entity_id=cue.id,
+                    path=f"caption.cues.{cue.id}",
+                    details={"reason": "caption_split_outside_cue"},
+                )
+            left = CaptionCue(
+                cue.id,
+                operation.left_text,
+                TimeRange.from_start_end(cue.start, operation.at),
+            )
+            right = CaptionCue(
+                operation.right_cue_id,
+                operation.right_text,
+                TimeRange.from_start_end(operation.at, cue.end),
+            )
+            editor.replace_caption(
+                operation.track_id,
+                caption.with_cues(
+                    (
+                        *(value for value in caption.cues if value.id != cue.id),
+                        left,
+                        right,
+                    )
+                ),
+            )
+        elif isinstance(operation, MergeCaptionCuesEdit):
+            track = candidate.timeline.get_track(operation.track_id)
+            caption = _require_caption_payload(track)
+            first = caption.cue(operation.first_cue_id)
+            second = caption.cue(operation.second_cue_id)
+            if second.start < first.start:
+                first, second = second, first
+            merged = CaptionCue(
+                first.id,
+                operation.text,
+                TimeRange.from_start_end(first.start, max(first.end, second.end)),
+            )
+            editor.replace_caption(
+                operation.track_id,
+                caption.with_cues(
+                    (
+                        *(
+                            value
+                            for value in caption.cues
+                            if value.id not in {first.id, second.id}
+                        ),
+                        merged,
+                    )
+                ),
+            )
         else:
             editor.set_main_media_track(operation.track_id)
             if (
@@ -2360,7 +2801,7 @@ def _validate_batch_new_track_usage(operations: Sequence[GraphEditOperation]) ->
     created = {
         operation.track_id
         for operation in operations
-        if isinstance(operation, AddTrackEdit)
+        if isinstance(operation, (AddTrackEdit, AddCaptionTrackEdit))
     }
     if not created:
         return
@@ -2380,8 +2821,27 @@ def _validate_batch_new_track_usage(operations: Sequence[GraphEditOperation]) ->
     )
     if not places_or_moves:
         return
-    used: set[EntityId] = set()
+    used: set[EntityId] = {
+        operation.track_id
+        for operation in operations
+        if isinstance(operation, AddCaptionTrackEdit)
+    }
     for operation in operations:
+        if isinstance(
+            operation,
+            (
+                InsertCaptionCuesEdit,
+                SetCaptionLanguageEdit,
+                SetCaptionStyleEdit,
+                SetCaptionCueEdit,
+                RemoveCaptionCuesEdit,
+                SplitCaptionCueEdit,
+                MergeCaptionCuesEdit,
+            ),
+        ):
+            used.add(operation.track_id)
+        if isinstance(operation, ReplaceCaptionFontEdit):
+            used.update(operation.track_ids)
         if isinstance(
             operation,
             (AppendClipsEdit, PlaceClipsEdit, InsertClipsEdit, OverwriteClipsEdit),
@@ -2548,6 +3008,8 @@ def _transaction_for_candidate(
         next_project.timeline != project.timeline
         or next_project.sequence.main_media_track_id
         != project.sequence.main_media_track_id
+        or next_project.sequence.main_caption_track_id
+        != project.sequence.main_caption_track_id
     ):
         changes.append(
             TimelineChange(
@@ -2555,7 +3017,15 @@ def _transaction_for_candidate(
                 before_timeline=project.timeline,
                 after_timeline=next_project.timeline,
                 before_main_media_track_id=project.sequence.main_media_track_id,
-                after_main_media_track_id=next_project.sequence.main_media_track_id,
+                after_main_media_track_id=(
+                    next_project.sequence.main_media_track_id
+                ),
+                before_main_caption_track_id=(
+                    project.sequence.main_caption_track_id
+                ),
+                after_main_caption_track_id=(
+                    next_project.sequence.main_caption_track_id
+                ),
             )
         )
     elif (

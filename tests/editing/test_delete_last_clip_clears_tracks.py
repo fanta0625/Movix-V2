@@ -39,7 +39,7 @@ from movix.editing import (
     SetTrackLockEdit,
 )
 from tests.app.test_track_add_remove import stage_session
-from tests.core.support import insert_media_clip, insert_subtitle_clip
+from tests.core.support import insert_caption_track, insert_media_clip
 
 RATE = FrameRate(30, 1)
 
@@ -48,7 +48,7 @@ def _seconds(value: int) -> Time:
     return Time.frames(value * 30, RATE)
 
 
-def _make_project(*, subtitle: bool = True) -> Project:
+def _make_project(*, caption: bool = True) -> Project:
     project = Project.create(
         name="Cleanup",
         sequence_name="Main",
@@ -84,10 +84,8 @@ def _make_project(*, subtitle: bool = True) -> Project:
     editor = project.edit_timeline(project.timeline.id)
     editor.add_track(name="V1", kind=TrackKind.MEDIA, track_id="track-v1")
     editor.add_track(name="A1", kind=TrackKind.MEDIA, track_id="track-a1")
-    if subtitle:
-        editor.add_track(
-            name="S1", kind=TrackKind.SUBTITLE, track_id="track-s1"
-        )
+    if caption:
+        insert_caption_track(editor, track_id="track-s1", name="S1")
     return project
 
 
@@ -178,7 +176,7 @@ def test_delete_last_linked_pair_clears_all_tracks_and_main_identity() -> None:
     assert redone.sequence.main_media_track_id is None
 
 
-def test_delete_last_video_clip_clears_empty_audio_and_subtitle_tracks() -> None:
+def test_delete_last_video_clip_clears_empty_audio_and_caption_tracks() -> None:
     project = _make_project()
     _insert_media(project, clip_id="video-clip")
     project.edit_timeline(project.timeline.id).set_main_media_track("track-v1")
@@ -199,23 +197,6 @@ def test_delete_last_audio_clip_clears_all_tracks() -> None:
     after = coordinator.observe().project
     assert after.timeline.tracks == ()
     assert after.sequence.main_media_track_id is None
-
-
-def test_delete_last_text_clip_clears_all_tracks() -> None:
-    project = _make_project()
-    editor = project.edit_timeline(project.timeline.id)
-    insert_subtitle_clip(
-        editor,
-        track_id="track-s1",
-        text="caption",
-        timeline_range=TimeRange(_seconds(0), _seconds(2)),
-        clip_id="text-clip",
-    )
-
-    coordinator, _session, result = _delete(project, "text-clip")
-    assert result.status is ProjectEditStatus.COMMITTED
-    after = coordinator.observe().project
-    assert after.timeline.tracks == ()
 
 
 def test_delete_with_remaining_clips_keeps_content_tracks_and_empty_tracks() -> None:
@@ -279,7 +260,7 @@ def test_delete_locked_clip_is_rejected_with_zero_side_effect() -> None:
 def test_set_main_track_then_delete_clears_identity() -> None:
     """The main identity is cleared with the Tracks even when set explicitly."""
 
-    project = _make_project(subtitle=False)
+    project = _make_project(caption=False)
     _insert_media(project, clip_id="video-clip")
 
     _request, session = stage_session(project=project)
@@ -311,7 +292,7 @@ def test_delete_last_clip_also_clears_an_empty_locked_track() -> None:
     Undo restores its identity, order and lock.
     """
 
-    project = _make_project(subtitle=False)
+    project = _make_project(caption=False)
     _insert_media(project, clip_id="video-clip")
     editor = project.edit_timeline(project.timeline.id)
     editor.set_main_media_track("track-v1")

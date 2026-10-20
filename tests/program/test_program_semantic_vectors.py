@@ -34,7 +34,6 @@ from movix.program import (
     ProgramEvaluationStatus,
     ProgramEvaluationSuccess,
     ProgramEvaluationUnknown,
-    ProgramEvaluationUnsupported,
     ProgramInputCorrelation,
     ProgramRangeRequest,
     ProgramTimeState,
@@ -59,7 +58,14 @@ VECTOR_ROOT = (
     / "program_semantics"
     / "v0_1"
 )
-EXPECTED_PSE_IDS = frozenset(f"PSE-{index:03d}" for index in range(1, 40))
+EXPECTED_PSE_IDS = frozenset(
+    f"PSE-{index:03d}"
+    for index in range(1, 40)
+    # PSE-027 covered the retired ``TextClip`` unsupported route: a Clip can no
+    # longer carry caption content (a Caption Track owns cues), so there is no
+    # text Clip the evaluator could refuse and the vector is deleted.
+    if index != 27
+)
 EXPECTED_PSE_MODE_MATRIX = {
     "PSE-001": frozenset(("full", "time")),
     "PSE-002": frozenset(("full", "time")),
@@ -87,7 +93,6 @@ EXPECTED_PSE_MODE_MATRIX = {
     "PSE-024": frozenset(("projection",)),
     "PSE-025": frozenset(("full", "time", "range")),
     "PSE-026": frozenset(("full", "time", "range")),
-    "PSE-027": frozenset(("full", "time", "range")),
     "PSE-028": frozenset(("full", "time", "range")),
     "PSE-029": frozenset(("full",)),
     "PSE-030": frozenset(("full", "time", "range")),
@@ -116,7 +121,7 @@ def _future_track_kind() -> TrackKind:
     assert type(member) is TrackKind
     assert all(member is not known for known in (
         TrackKind.MEDIA,
-        TrackKind.SUBTITLE,
+        TrackKind.CAPTION,
     ))
     return member
 
@@ -279,6 +284,7 @@ def _apply_post_correlation_variant(
                         "primary_element_id",
                         "compositing",
                         "effects",
+                        "color",
                         "_metadata",
                     ):
                         object.__setattr__(
@@ -422,7 +428,6 @@ def _assert_result_kind(
     result_types = {
         "success": ProgramEvaluationSuccess,
         "invalid": ProgramEvaluationInvalid,
-        "unsupported": ProgramEvaluationUnsupported,
         "unknown": ProgramEvaluationUnknown,
     }
     assert type(result) is result_types[expected["status"]]

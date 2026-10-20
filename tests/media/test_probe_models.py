@@ -117,6 +117,16 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "CanvasCompositorLayer",
         "compose_program_canvas_layers",
         "encode_native_effect",
+        "CaptionFontObservation",
+        "CaptionFontResolution",
+        "CaptionPaint",
+        "CaptionPaintReport",
+        "caption_display_raster_size",
+        "caption_font_families",
+        "caption_missing_glyphs",
+        "observe_caption_font",
+        "paint_caption_on_canvas",
+        "resolve_caption_font_for_preview",
         "ColorFieldState",
         "ColorReadiness",
         "ColorReadinessState",
@@ -134,8 +144,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 114
-    assert len(set(media.__all__)) == 114
+    assert len(media.__all__) == 124
+    assert len(set(media.__all__)) == 124
     for name in expected:
         assert getattr(media, name) is not None
 

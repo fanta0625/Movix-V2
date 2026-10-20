@@ -2,6 +2,7 @@
 
 from .time_mapping import pixel_x_to_time
 from .timeline import (
+    CaptionCueView,
     ClipElementView,
     ClipKind,
     ClipView,
@@ -11,6 +12,7 @@ from .timeline import (
 )
 
 __all__ = [
+    "CaptionCueView",
     "ClipElementView",
     "ClipKind",
     "ClipView",

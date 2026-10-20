@@ -13,33 +13,34 @@ class VideoFrameRateMode(str, Enum):
 
 
 class TrackKind(str, Enum):
-    """Content-compatibility classification of a Track.
+    """Content classification of a Track.
 
-    ``MEDIA`` accepts any Clip whose elements include at least one non-Subtitle
-    element (video-only, audio-only or mixed); ``SUBTITLE`` accepts Subtitle-only
-    Clips. The token values are the canonical persistent ``tracks[].kind``
-    tokens of Project JSON v0.8.
+    ``MEDIA`` owns Clips built from Video/Audio elements (video-only,
+    audio-only or mixed); ``CAPTION`` owns one Caption Track payload
+    (language, unified style and non-overlapping cues) and never holds a Clip.
+    The token values are the canonical persistent ``tracks[].kind`` tokens of
+    Project JSON v0.11.
     """
 
     MEDIA = "media"
-    SUBTITLE = "subtitle"
+    CAPTION = "caption"
 
 
 class ElementKind(str, Enum):
     """Content kind of a composite ``Clip`` element (``OPEN-087``).
 
-    This is a content classification, not a physical stream kind: a Subtitle
-    element has no ``Asset``/``Stream`` at all. It is intentionally distinct
-    from :class:`StreamKind`, which keeps describing physical streams.
+    This is a content classification, not a physical stream kind. It is
+    intentionally distinct from :class:`StreamKind`, which keeps describing
+    physical streams.
 
     The token values are the canonical persistent ``elements[].kind`` tokens
-    of Project JSON v0.8. ``IMAGE`` is deliberately absent: the first release
-    has no image stream, import path or consumer.
+    of Project JSON v0.11. ``IMAGE`` is deliberately absent: the first release
+    has no image stream, import path or consumer. ``SUBTITLE`` is absent too:
+    captions are a Track-owned payload, not a Clip element.
     """
 
     VIDEO = "video"
     AUDIO = "audio"
-    SUBTITLE = "subtitle"
 
 
 class ConformPolicy(str, Enum):

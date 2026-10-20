@@ -39,6 +39,7 @@ from movix.core import (
 
 from .models import (
     ProgramCanvasIntent,
+    ProgramCaptionLayer,
     ProgramEvaluationSuccess,
     ProgramFullSemantics,
     ProgramInputCorrelation,
@@ -421,6 +422,7 @@ class ProgramExecutionWindow:
     video: tuple[ProgramExecutionWindowVideo, ...]
     audio: tuple[ProgramExecutionWindowAudioSegment, ...]
     has_audio_after_range: bool
+    captions: tuple[ProgramCaptionLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.correlation, ProgramInputCorrelation):
@@ -434,6 +436,11 @@ class ProgramExecutionWindow:
             raise ValueError("duration must not be negative")
         if not isinstance(self.has_audio_after_range, bool):
             raise TypeError("has_audio_after_range must be a bool")
+        if not isinstance(self.captions, tuple) or any(
+            not isinstance(value, ProgramCaptionLayer)
+            for value in self.captions
+        ):
+            raise TypeError("captions must be a tuple of ProgramCaptionLayer")
         if not isinstance(self.video, tuple):
             raise TypeError("video must be a tuple")
         if any(
@@ -455,7 +462,7 @@ class ProgramExecutionWindow:
         if self.range is None:
             if duration != Time.zero():
                 raise ValueError("a window without a range must be empty")
-            if self.video or self.audio:
+            if self.video or self.audio or self.captions:
                 raise ValueError("a window without a range has no contributions")
             if self.has_audio_after_range:
                 raise ValueError(
@@ -493,6 +500,48 @@ class ProgramExecutionWindow:
                     "video layers must be ordered by timeline start"
                 )
             previous_start = value.timeline_range.start
+        previous_caption_start: Time | None = None
+        for caption in self.captions:
+            if (
+                caption.timeline_range.start < window_range.start
+                or caption.timeline_range.end > window_range.end
+            ):
+                raise ValueError("caption layer must be inside the window")
+            if (
+                previous_caption_start is not None
+                and caption.timeline_range.start < previous_caption_start
+            ):
+                raise ValueError(
+                    "caption layers must be ordered by timeline start"
+                )
+            previous_caption_start = caption.timeline_range.start
+
+    def caption_at(self, at: Time) -> ProgramCaptionLayer | None:
+        """Return the main-Track cue visible at one Program frame, if any."""
+
+        if not isinstance(at, Time):
+            raise TypeError("at must be a Time")
+        if self.range is None or not self.range.contains(at):
+            return None
+        for caption in self.captions:
+            if caption.timeline_range.contains(at):
+                frame_position = at.to_fraction() * Fraction(
+                    self.edit_rate.numerator,
+                    self.edit_rate.denominator,
+                )
+                frame_index = (
+                    frame_position.numerator // frame_position.denominator
+                )
+                return ProgramCaptionLayer(
+                    track_id=caption.track_id,
+                    cue_id=caption.cue_id,
+                    language=caption.language,
+                    text=caption.text,
+                    style=caption.style,
+                    timeline_range=caption.timeline_range,
+                    frame_time=Time.frames(frame_index, self.edit_rate),
+                )
+        return None
 
     def video_samples_at(
         self,
@@ -681,6 +730,7 @@ def compile_program_execution_window(
             video=(),
             audio=(),
             has_audio_after_range=False,
+            captions=(),
         )
 
     if window_range is None:
@@ -758,6 +808,24 @@ def compile_program_execution_window(
         and segment.timeline_range.end > window_range.end
         for segment in semantics.segments
     )
+    captions: list[ProgramCaptionLayer] = []
+    for caption in semantics.caption_layers:
+        if not caption.timeline_range.overlaps(window_range):
+            continue
+        captions.append(
+            ProgramCaptionLayer(
+                track_id=caption.track_id,
+                cue_id=caption.cue_id,
+                language=caption.language,
+                text=caption.text,
+                style=caption.style,
+                timeline_range=TimeRange(
+                    max(caption.timeline_range.start, window_range.start),
+                    min(caption.timeline_range.end, window_range.end)
+                    - max(caption.timeline_range.start, window_range.start),
+                ),
+            )
+        )
     return ProgramExecutionWindow(
         correlation=program.correlation,
         range=window_range,
@@ -767,6 +835,7 @@ def compile_program_execution_window(
         video=tuple(video),
         audio=tuple(audio),
         has_audio_after_range=has_audio_after_range,
+        captions=tuple(captions),
     )
 
 

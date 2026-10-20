@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.10",
+  "schema": "movix.project.v0.11",
   "id": "audio-only-project",
   "name": "Movix Audio-only Acceptance",
   "metadata": {},
@@ -64,6 +64,7 @@
     },
     "markers": [],
     "main_media_track_id": null,
+    "main_caption_track_id": null,
     "color_interpretations": []
   },
   "timeline": {
@@ -84,6 +85,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",

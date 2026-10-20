@@ -11,6 +11,10 @@ from unittest import TestCase
 from movix.core import (
     Asset,
     AudioStream,
+    CaptionCue,
+    CaptionLanguage,
+    CaptionStyle,
+    CaptionTrack,
     ConformPolicy,
     ContainerStreamBinding,
     CoreError,
@@ -36,7 +40,6 @@ from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._project_codec import project_from_bytes, project_from_dict, project_to_bytes
@@ -94,34 +97,46 @@ def insert_media_clip(
     return editor.insert_clip(track_id, clip)
 
 
-def insert_subtitle_clip(
+def make_caption_track(
+    *,
+    language: str = "en",
+    font_family: str = "Inter",
+    cues: tuple[CaptionCue, ...] = (),
+) -> CaptionTrack:
+    """Build the Track-owned CaptionTrack payload (test helper)."""
+
+    return CaptionTrack(
+        CaptionLanguage(language),
+        CaptionStyle.default(font_family=font_family),
+        cues,
+    )
+
+
+def insert_caption_track(
     editor,
     *,
     track_id: str,
-    text: str,
-    timeline_range: TimeRange,
-    clip_id: str,
     name: str | None = None,
-    element_id: str | None = None,
-    metadata: dict[str, object] | None = None,
-) -> Clip:
-    """Insert one Subtitle-only composite Clip (test helper)."""
+    language: str = "en",
+    font_family: str = "Inter",
+    cues: tuple[CaptionCue, ...] = (),
+    index: int | None = None,
+) -> Track:
+    """Add one Caption Track carrying an optional cue set (test helper)."""
 
-    resolved_element_id = element_id or f"{clip_id}-element"
-    element = SubtitleElement(
-        resolved_element_id,
-        text,
-        TimeRange(Time.zero(), timeline_range.duration),
+    track = editor.add_track(
+        track_id=track_id,
+        name=name or track_id,
+        kind=TrackKind.CAPTION,
+        caption=make_caption_track(
+            language=language,
+            font_family=font_family,
+            cues=cues,
+        ),
     )
-    clip = Clip(
-        clip_id,
-        name or clip_id,
-        timeline_range,
-        (element,),
-        primary_element_id=resolved_element_id,
-        metadata=metadata,
-    )
-    return editor.insert_clip(track_id, clip)
+    if index is not None:
+        editor.reorder_track(track_id, index)
+    return track
 
 
 def insert_av_clip(
@@ -252,7 +267,7 @@ class Scenario:
     editor: TimelineEditor
     video_track: Track
     audio_track: Track
-    subtitle_track: Track
+    caption_track: Track
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,8 +357,8 @@ def make_scenario(
     audio_track = editor.add_track(
         track_id="track-a1", name="A1", kind=TrackKind.MEDIA
     )
-    subtitle_track = editor.add_track(
-        track_id="track-s1", name="S1", kind=TrackKind.SUBTITLE
+    caption_track = insert_caption_track(
+        editor, track_id="track-s1", name="S1"
     )
     return Scenario(
         project=project,
@@ -352,7 +367,7 @@ def make_scenario(
         editor=_CompositeScenarioEditor(project),
         video_track=video_track,
         audio_track=audio_track,
-        subtitle_track=subtitle_track,
+        caption_track=caption_track,
     )
 
 
@@ -503,11 +518,8 @@ class _CompositeScenarioEditor:
         self.editor = project.edit_timeline(project.timeline.id)
 
     def add_track(self, *, track_id, name, kind, index=None, **kwargs):
-        resolved = (
-            TrackKind.SUBTITLE if kind is TrackKind.SUBTITLE else TrackKind.MEDIA
-        )
         track = self.editor.add_track(
-            track_id=track_id, name=name, kind=resolved, **kwargs
+            track_id=track_id, name=name, kind=kind, **kwargs
         )
         if index is not None:
             self.editor.reorder_track(track_id, index)
@@ -539,27 +551,6 @@ class _CompositeScenarioEditor:
             conform=conform,
             muted=muted,
             name=name,
-        )
-
-    def insert_subtitle_clip(
-        self,
-        *,
-        track_id,
-        text,
-        timeline_range,
-        clip_id,
-        name=None,
-        metadata=None,
-        **kwargs,
-    ):
-        return insert_subtitle_clip(
-            self.editor,
-            track_id=track_id,
-            text=text,
-            timeline_range=timeline_range,
-            clip_id=clip_id,
-            name=name,
-            metadata=metadata,
         )
 
     def move_av_clip(self, clip_id, *, new_start):
@@ -616,7 +607,7 @@ def make_composite_scenario(
     audio_track = editor.add_track(
         track_id="track-a1", name="A1", kind=TrackKind.MEDIA
     )
-    editor.add_track(track_id="track-s1", name="S1", kind=TrackKind.SUBTITLE)
+    insert_caption_track(editor, track_id="track-s1", name="S1")
     return CompositeScenario(
         project=project,
         asset=asset,

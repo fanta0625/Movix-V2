@@ -1279,7 +1279,7 @@ fixture外层恰有`vector_schema`、`name`、`project`、`correlation`和`cases
 | `PSE-024` | gap、真实黑frame标记、fit黑边 | projection | 三类状态依据semantic kind/source存在性区分 |
 | `PSE-025` | wrong Project/Sequence/graph identity | all | typed invalid，对应expected/actual identity |
 | `PSE-026` | snapshot mismatch、非法graph/link/reference | all | typed invalid，无部分结果，输入只读 |
-| `PSE-027` | TextClip | all | typed unsupported/text_clip，不被忽略 |
+| `PSE-027` | TextClip | all | **Historical / Superseded（v0.11）**：`TextClip` 与 Subtitle-only Clip 已随 Caption cutover 删除，`ProgramUnsupportedCode`/`ProgramEvaluationUnsupported` 与 `pse_027_text.json` 同批移除；字幕不再是 unsupported Program 内容，改由 `ProgramCaptionLayer` 表达（[Caption Contract §8](../captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)）。本行只保留历史语义，当前 reader/求值器不接受该输入 |
 | `PSE-028` | forward Core object/enum | all | typed unknown，不fallback |
 | `PSE-029` | unbound、missing media、stale observation | full | semantic success逐值不变；差异只在后继preflight向量 |
 | `PSE-030` | 同session同revision/new revision | all | exact correlation接受/拒绝矩阵 |

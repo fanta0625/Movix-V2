@@ -36,7 +36,6 @@ from ._clip import (
     ClipCompositing,
     ClipEffect,
     ClipElement,
-    SubtitleElement,
     VideoElement,
 )
 from ._effects import _copy_effects_for_new_clip
@@ -76,14 +75,10 @@ def _resized(
 ) -> ClipElement:
     """Return a copy with a new ``clip_range`` and a consistent source window.
 
-    A Subtitle element has no source window, so only its ``clip_range`` changes.
-    For a media element the ``source_range`` keeps its start unless
-    ``source_start`` says otherwise and always takes the new ``clip_range``
-    duration.
+    The ``source_range`` keeps its start unless ``source_start`` says otherwise
+    and always takes the new ``clip_range`` duration.
     """
 
-    if isinstance(element, SubtitleElement):
-        return replace(element, clip_range=clip_range)
     return replace(
         element,
         clip_range=clip_range,
@@ -333,11 +328,7 @@ def _recompute_head(
                         _ZERO,
                         element.clip_range.duration + delta,
                     ),
-                    source_start=(
-                        None
-                        if isinstance(element, SubtitleElement)
-                        else element.source_range.start - delta
-                    ),
+                    source_start=element.source_range.start - delta,
                 )
             )
             continue
@@ -360,11 +351,7 @@ def _recompute_head(
             _resized(
                 element,
                 clip_range=TimeRange(_ZERO, retained_end),
-                source_start=(
-                    None
-                    if isinstance(element, SubtitleElement)
-                    else element.source_range.start + left_cut
-                ),
+                source_start=element.source_range.start + left_cut,
             )
         )
 
@@ -468,9 +455,6 @@ def slip_clip(clip: Clip, delta: Time) -> Clip:
         return clip
     elements: list[ClipElement] = []
     for element in clip.elements:
-        if isinstance(element, SubtitleElement):
-            elements.append(element)
-            continue
         elements.append(
             replace(
                 element,
@@ -589,11 +573,7 @@ def split_clip(
         right_element = _resized(
             element,
             clip_range=TimeRange(_ZERO, end - left_offset),
-            source_start=(
-                None
-                if isinstance(element, SubtitleElement)
-                else element.source_range.start + left_duration
-            ),
+            source_start=element.source_range.start + left_duration,
         )
         right_elements.append(replace(right_element, id=right_element_id))
 
@@ -750,11 +730,7 @@ def split_clip_residues(
         right_element = _resized(
             element,
             clip_range=TimeRange(_ZERO, end - right_local),
-            source_start=(
-                None
-                if isinstance(element, SubtitleElement)
-                else element.source_range.start + (right_local - start)
-            ),
+            source_start=element.source_range.start + (right_local - start),
         )
         if in_left:
             # The Element also survives on the left, which keeps the ID.

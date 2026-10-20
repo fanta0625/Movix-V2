@@ -17,7 +17,6 @@ from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._clip_edit import (
@@ -64,19 +63,6 @@ def _audio(
     )
 
 
-def _subtitle(
-    *,
-    element_id: str = "element-s",
-    clip_start: str | int | Fraction = 1,
-    clip_duration: str | int | Fraction = 3,
-) -> SubtitleElement:
-    return SubtitleElement(
-        element_id,
-        "Cue",
-        TimeRange(_seconds(clip_start), _seconds(clip_duration)),
-    )
-
-
 def _clip(*elements: object, clip_id: str = "clip-a") -> Clip:
     resolved = tuple(elements)  # type: ignore[arg-type]
     return Clip(
@@ -99,25 +85,33 @@ def _clip(*elements: object, clip_id: str = "clip-a") -> Clip:
 
 
 def test_inward_trim_start_truncates_each_element_and_keeps_the_anchor() -> None:
-    clip = _clip(_video(), _audio(), _subtitle())
+    clip = _clip(_video(), _audio())
 
     trimmed = trim_clip_start(clip, _seconds(102))
 
     assert trimmed.timeline_range == TimeRange(_seconds(102), _seconds(8))
-    video, audio, subtitle = trimmed.elements
+    video, audio = trimmed.elements
     # Video: left cut of 2s moves its stream-local source start by 2s.
     assert video.clip_range == TimeRange(_seconds(0), _seconds(8))
     assert video.source_range == TimeRange(_seconds(22), _seconds(8))
     # Delayed audio: still 0.5s behind the container origin, cut by 2s.
     assert audio.clip_range == TimeRange(_seconds(0), _seconds(Fraction(15, 2)))
     assert audio.source_range == TimeRange(_seconds(Fraction(13, 2)), _seconds(Fraction(15, 2)))
-    # Subtitle has no source window.
-    assert subtitle.clip_range == TimeRange(_seconds(0), _seconds(2))
     assert trimmed.primary_element_id == "element-v"
 
 
-def test_second_inward_trim_removes_an_element_and_reselects_primary() -> None:
-    trimmed = trim_clip_start(_clip(_video(), _audio(), _subtitle()), _seconds(102))
+def test_second_inward_trim_removes_an_element_that_ended_before_the_cut() -> None:
+    clip = _clip(
+        _video(),
+        _audio(),
+        _audio(
+            element_id="element-a2",
+            clip_start=1,
+            clip_duration=2,
+            source_start=40,
+        ),
+    )
+    trimmed = trim_clip_start(clip, _seconds(102))
 
     shorter = trim_clip_start(trimmed, _seconds(105))
 
@@ -134,7 +128,16 @@ def test_second_inward_trim_removes_an_element_and_reselects_primary() -> None:
 
 
 def test_reverse_trim_restores_flush_elements_but_not_removed_ones() -> None:
-    clip = _clip(_video(), _audio(), _subtitle())
+    clip = _clip(
+        _video(),
+        _audio(),
+        _audio(
+            element_id="element-a2",
+            clip_start=1,
+            clip_duration=2,
+            source_start=40,
+        ),
+    )
     trimmed = trim_clip_start(clip, _seconds(102))
     shorter = trim_clip_start(trimmed, _seconds(105))
 
@@ -149,8 +152,8 @@ def test_reverse_trim_restores_flush_elements_but_not_removed_ones() -> None:
     assert video.source_range == TimeRange(_seconds(22), _seconds(8))
     assert audio.clip_range == TimeRange(_seconds(0), _seconds(Fraction(15, 2)))
     assert restored.timeline_range == trimmed.timeline_range
-    # The dropped subtitle does not come back: only Undo can restore it.
-    assert "element-s" not in {element.id for element in restored.elements}
+    # The dropped Element does not come back: only Undo can restore it.
+    assert "element-a2" not in {element.id for element in restored.elements}
 
 
 def test_trim_start_rejects_a_result_without_elements() -> None:
@@ -245,17 +248,15 @@ def test_trim_end_rejects_a_result_without_elements() -> None:
 
 
 def test_slip_moves_only_the_source_window() -> None:
-    clip = _clip(_video(), _audio(), _subtitle())
+    clip = _clip(_video(), _audio())
 
     slipped = slip_clip(clip, _seconds(2))
 
     assert slipped.timeline_range == clip.timeline_range
-    video, audio, subtitle = slipped.elements
+    video, audio = slipped.elements
     assert video.clip_range == clip.video_elements[0].clip_range
     assert video.source_range == TimeRange(_seconds(22), _seconds(10))
     assert audio.source_range == TimeRange(_seconds(7), _seconds(9))
-    # Subtitles have no source window and are untouched.
-    assert subtitle == clip.subtitle_elements[0]
     assert slipped.primary_element_id == clip.primary_element_id
     assert [element.id for element in slipped.elements] == [
         element.id for element in clip.elements
@@ -277,13 +278,13 @@ def test_slip_backwards_and_zero_delta() -> None:
 
 
 def test_split_assigns_identity_per_side_and_per_element() -> None:
-    clip = _clip(_video(), _audio(), _subtitle())
+    clip = _clip(_video(), _audio())
 
     left, right = split_clip(
         clip,
         _seconds(102),
         new_clip_id="clip-b",
-        new_element_ids=("element-v2", "element-a2", "element-s2"),
+        new_element_ids=("element-v2", "element-a2"),
     )
 
     assert left.id == "clip-a"
@@ -294,14 +295,12 @@ def test_split_assigns_identity_per_side_and_per_element() -> None:
     assert [element.id for element in left.elements] == [
         "element-v",
         "element-a",
-        "element-s",
     ]
     assert left.primary_element_id == "element-v"
     # Right gets the caller-supplied IDs and its own first Element as primary.
     assert [element.id for element in right.elements] == [
         "element-v2",
         "element-a2",
-        "element-s2",
     ]
     assert right.primary_element_id == "element-v2"
     # Sources continue from the split point.
@@ -314,8 +313,7 @@ def test_split_assigns_identity_per_side_and_per_element() -> None:
         _seconds(Fraction(13, 2)), _seconds(Fraction(15, 2))
     )
     for element in (*left.elements, *right.elements):
-        if not isinstance(element, SubtitleElement):
-            assert element.source_range.duration == element.clip_range.duration
+        assert element.source_range.duration == element.clip_range.duration
 
 
 def test_split_keeps_elements_that_lie_wholly_on_one_side() -> None:
@@ -366,7 +364,7 @@ def test_split_reselects_primary_when_it_lives_on_the_right() -> None:
 
 
 def test_split_rejects_wrong_identity_supply_and_boundaries() -> None:
-    clip = _clip(_video(), _audio(), _subtitle())
+    clip = _clip(_video(), _audio())
 
     with pytest.raises(CoreError) as missing:
         split_clip(
@@ -391,7 +389,7 @@ def test_split_rejects_wrong_identity_supply_and_boundaries() -> None:
             clip,
             _seconds(102),
             new_clip_id="clip-a",
-            new_element_ids=("a", "b", "c"),
+            new_element_ids=("a", "b"),
         )
     assert reused_clip.value.code is ErrorCode.DUPLICATE_ID
 
@@ -400,7 +398,7 @@ def test_split_rejects_wrong_identity_supply_and_boundaries() -> None:
             clip,
             _seconds(102),
             new_clip_id="clip-b",
-            new_element_ids=("element-v", "b", "c"),
+            new_element_ids=("element-v", "b"),
         )
     assert reused_element.value.code is ErrorCode.DUPLICATE_ID
 
@@ -410,7 +408,7 @@ def test_split_rejects_wrong_identity_supply_and_boundaries() -> None:
                 clip,
                 boundary,
                 new_clip_id="clip-b",
-                new_element_ids=("a", "b", "c"),
+                new_element_ids=("a", "b"),
             )
         assert error.value.code is ErrorCode.INVALID_TIME_RANGE
 
@@ -467,5 +465,4 @@ def test_outward_trim_end_extends_a_flush_element_with_non_zero_offset() -> None
     # An Element that is not flush with the old end is completely unchanged.
     assert untouched == clip.elements[2]
     for element in trimmed.elements:
-        if not isinstance(element, SubtitleElement):
-            assert element.source_range.duration == element.clip_range.duration
+        assert element.source_range.duration == element.clip_range.duration

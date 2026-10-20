@@ -5,6 +5,7 @@ from fractions import Fraction
 import pytest
 
 from movix.core import (
+    AudioStream,
     FrameRate,
     Time,
     TimeRange,
@@ -20,7 +21,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineViewportPayload,
 )
 
-from tests.core.support import local_media_target, make_empty_project, insert_media_clip, insert_subtitle_clip
+from tests.core.support import local_media_target, make_empty_project, insert_media_clip
 
 
 pytestmark = pytest.mark.skipif(
@@ -45,6 +46,11 @@ def _filmstrip_project():
                 duration=Time.seconds(20),
                 frame_rate=FrameRate(25, 1),
             ),
+            AudioStream(
+                id="stream-audio",
+                duration=Time.seconds(20),
+                sample_rate=48_000,
+            ),
         ),
     )
     editor = project.edit_timeline(project.timeline.id)
@@ -65,14 +71,15 @@ def _filmstrip_project():
         at=Time.seconds(8),
         source_range=TimeRange(Time.seconds(2), Time.seconds(2)),
     )
-    insert_subtitle_clip(editor,
+    insert_media_clip(editor, editor.project,
         clip_id="clip-text",
         track_id=editor.add_track(
-            track_id="track-s1", name="S1", kind=TrackKind.SUBTITLE
+            track_id="track-s1", name="S1", kind=TrackKind.MEDIA
         ).id,
-        text="title",
-        name="title",
-        timeline_range=TimeRange(Time.zero(), Time.seconds(6)),
+        asset_id="asset-a",
+        stream_id="stream-audio",
+        at=Time.zero(),
+        source_range=TimeRange(Time.zero(), Time.seconds(6)),
     )
     return project
 
@@ -115,10 +122,12 @@ def test_filmstrip_plan_covers_only_visible_video_cards() -> None:
     assert plans["clip-00000000"].primary_clip_id == "clip-a"
     assert "clip-00000002" not in plans
     assert cards["clip-00000000"].role == "video"
-    text_card = next(
-        card for card in projection.snapshot.cards if card.label == "title"
+    audio_card = next(
+        card for card in projection.snapshot.cards
+        if card.visual_key == "clip-00000002"
     )
-    assert text_card.visual_key not in plans
+    assert audio_card.role != "video"
+    assert audio_card.visual_key not in plans
 
     visuals = projection.snapshot.filmstrip_visuals
     assert tuple(value.card_visual_key for value in visuals) == tuple(

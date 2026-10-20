@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.10",
+    "schema": "movix.project.v0.11",
     "id": "multi-audio-project",
     "name": "Movix Multi-audio Acceptance",
     "metadata": {},
@@ -59,7 +59,9 @@
         }
       },
       "markers": [],
-      "main_media_track_id": null
+      "main_media_track_id": null,
+      "main_caption_track_id": null,
+      "color_interpretations": []
     },
     "timeline": {
       "id": "multi-audio-timeline",
@@ -75,6 +77,7 @@
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",
@@ -145,6 +148,7 @@
           "muted": false,
           "soloed": false,
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",

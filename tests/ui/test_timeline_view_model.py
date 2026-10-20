@@ -6,7 +6,7 @@ from unittest import TestCase
 from movix.core import FrameRate, Project, Time, TimeRange, TrackKind
 from movix.ui.viewmodel import ClipKind, TimelineViewModel
 
-from tests.core.support import make_empty_project, make_scenario, insert_subtitle_clip
+from tests.core.support import make_empty_project, make_scenario
 
 
 class TimelineViewModelContractTests(TestCase):
@@ -53,7 +53,7 @@ class TimelineViewModelContractTests(TestCase):
         )
         self.assertEqual(
             [track.kind for track in view_model.tracks],
-            [TrackKind.MEDIA, TrackKind.MEDIA, TrackKind.SUBTITLE],
+            [TrackKind.MEDIA, TrackKind.MEDIA, TrackKind.CAPTION],
         )
         self.assertEqual(view_model.content_height, Fraction(128, 1))
 
@@ -68,7 +68,7 @@ class TimelineViewModelContractTests(TestCase):
         by_id = {track.id: track for track in view_model.tracks}
         self.assertEqual(by_id[scenario.video_track.id].height, 80)
         self.assertEqual(by_id[scenario.audio_track.id].height, 56)
-        self.assertEqual(by_id[scenario.subtitle_track.id].height, 48)
+        self.assertEqual(by_id[scenario.caption_track.id].height, 48)
 
     def test_clip_rectangles_are_derived_from_timeline_ranges(self) -> None:
         scenario = make_scenario()
@@ -119,7 +119,9 @@ class TimelineViewModelContractTests(TestCase):
         self.assertEqual(audio.y, Fraction(52, 1))
         self.assertEqual(audio.width, Fraction(100, 1))
 
-    def test_media_and_text_clips_are_distinguishable(self) -> None:
+    def test_caption_track_contributes_no_clip_card(self) -> None:
+        from movix.core import CaptionCue
+
         scenario = make_scenario()
         scenario.editor.insert_media_clip(
             clip_id="clip-video",
@@ -129,12 +131,17 @@ class TimelineViewModelContractTests(TestCase):
             at=Time.seconds(0),
             source_range=TimeRange(Time.seconds(0), Time.seconds(2)),
         )
-        insert_subtitle_clip(scenario.editor,
-            clip_id="clip-subtitle",
-            track_id=scenario.subtitle_track.id,
-            text="Hello",
-            timeline_range=TimeRange(Time.seconds(0), Time.seconds(2)),
-            name="Greeting",
+        scenario.editor.replace_caption(
+            scenario.caption_track.id,
+            scenario.caption_track.caption.with_cues(
+                (
+                    CaptionCue(
+                        "cue-1",
+                        "Hello",
+                        TimeRange(Time.seconds(0), Time.seconds(2)),
+                    ),
+                )
+            ),
         )
 
         view_model = TimelineViewModel.from_timeline(
@@ -142,11 +149,13 @@ class TimelineViewModelContractTests(TestCase):
             edit_rate=scenario.project.sequence.program_settings.edit_rate,
         )
         clips_by_id = {clip.id: clip for clip in view_model.clips}
+        tracks_by_id = {track.id: track for track in view_model.tracks}
 
+        self.assertEqual(tuple(clips_by_id), ("clip-video",))
         self.assertEqual(clips_by_id["clip-video"].kind, ClipKind.MEDIA)
-        self.assertEqual(clips_by_id["clip-subtitle"].kind, ClipKind.TEXT)
-        self.assertEqual(clips_by_id["clip-subtitle"].label, "Greeting")
-        self.assertEqual(clips_by_id["clip-subtitle"].track_kind, TrackKind.SUBTITLE)
+        self.assertEqual(
+            tracks_by_id["track-s1"].kind, TrackKind.CAPTION
+        )
 
     def test_clip_color_legacy_display_hint_remains_unchanged(self) -> None:
         from movix.ui.viewmodel.timeline import _clip_color
@@ -168,13 +177,6 @@ class TimelineViewModelContractTests(TestCase):
             at=Time.zero(),
             source_range=TimeRange(Time.zero(), Time.seconds(2)),
         )
-        insert_subtitle_clip(scenario.editor,
-            clip_id="clip-subtitle",
-            track_id=scenario.subtitle_track.id,
-            text="Hello",
-            timeline_range=TimeRange(Time.zero(), Time.seconds(2)),
-        )
-
         view_model = TimelineViewModel.from_timeline(
             scenario.editor.timeline,
             edit_rate=scenario.project.sequence.program_settings.edit_rate,
@@ -182,22 +184,21 @@ class TimelineViewModelContractTests(TestCase):
         clips_by_id = {clip.id: clip for clip in view_model.clips}
         video_item = scenario.editor.timeline.get_track("track-v1").items[0]
         audio_item = scenario.editor.timeline.get_track("track-a1").items[0]
-        subtitle_item = scenario.editor.timeline.get_track("track-s1").items[0]
 
         self.assertEqual(clips_by_id["clip-video"].color, "#3b82f6")
         self.assertEqual(clips_by_id["clip-audio"].color, "#10b981")
-        self.assertEqual(clips_by_id["clip-subtitle"].color, "#f59e0b")
         self.assertEqual(_clip_color(video_item), "#3b82f6")
         self.assertEqual(_clip_color(audio_item), "#10b981")
-        self.assertEqual(_clip_color(subtitle_item), "#f59e0b")
 
     def test_time_ticks_cover_timeline_duration(self) -> None:
         scenario = make_scenario()
-        insert_subtitle_clip(scenario.editor,
-            clip_id="clip-subtitle",
-            track_id=scenario.subtitle_track.id,
-            text="Late",
-            timeline_range=TimeRange(Time.seconds(1), Time.seconds(3)),
+        scenario.editor.insert_media_clip(
+            clip_id="clip-late",
+            track_id=scenario.audio_track.id,
+            asset_id=scenario.asset.id,
+            stream_id="audio-0",
+            at=Time.seconds(1),
+            source_range=TimeRange(Time.seconds(1), Time.seconds(3)),
         )
 
         view_model = TimelineViewModel.from_timeline(

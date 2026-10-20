@@ -1872,6 +1872,14 @@ class AVPreviewCoordinator:
     def _issue_video_request(self, request, *, prepare: bool = False) -> None:
         if request is None or self._video_decoder is None:
             return
+        if not request.has_video_layers:
+            # A Program canvas frame decodes nothing: the shared compositor
+            # supplies the canonical black canvas and the shared caption stage
+            # paints the cue. No decoder request, lookahead or prewarm may be
+            # issued for it.
+            self._video_request_pending = None
+            self._video_request_merged = False
+            return
         if self._video_request_pending == request:
             return
         pending = self._video_request_pending

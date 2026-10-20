@@ -26,10 +26,10 @@ from movix.core import (
     VideoStream,
     validate_timeline_transitions,
 )
+from movix.core._caption import CaptionCue
 from movix.core._clip import (
     AudioElement,
     Clip,
-    SubtitleElement,
     VideoElement,
     absolute_element_range,
 )
@@ -47,7 +47,6 @@ from ._element_evaluation import (
     collect_boundaries,
     select_audio_contributions,
     select_video_layers,
-    subtitle_unsupported_targets,
     transition_contexts,
     transition_layer_weights,
     video_contribution,
@@ -70,7 +69,7 @@ from .models import (
     ProgramEvaluationResult,
     ProgramEvaluationSuccess,
     ProgramEvaluationUnknown,
-    ProgramEvaluationUnsupported,
+    ProgramCaptionLayer,
     ProgramFullSemantics as _ProgramFullSemantics,
     ProgramHeader,
     ProgramInputCorrelation,
@@ -87,7 +86,6 @@ from .models import (
     ProgramTimeQuery,
     ProgramTimeState,
     ProgramUnknownCode,
-    ProgramUnsupportedCode,
     ProgramVideoLayer,
     _AUDIO_REQUIRED_FACTS,
     _VIDEO_REQUIRED_FACTS,
@@ -160,7 +158,6 @@ class _ProgramVideoIntervalSelection:
 _ProgramEvaluationAdmissionResult: TypeAlias = (
     _ProgramEvaluationAdmission
     | ProgramEvaluationInvalid
-    | ProgramEvaluationUnsupported
     | ProgramEvaluationUnknown
 )
 
@@ -209,7 +206,7 @@ _V0_1_VIDEO_FRAME_RATE_MODES: Final = (
 )
 _V0_1_TRACK_KINDS: Final = (
     TrackKind.MEDIA,
-    TrackKind.SUBTITLE,
+    TrackKind.CAPTION,
 )
 _V0_1_CONFORM_POLICIES: Final = (
     ConformPolicy.NONE,
@@ -279,14 +276,6 @@ def _admit_program_evaluation(
             correlation=correlation,
             query=query,
             issues=unknown_issues,
-        )
-
-    unsupported_issues = _scan_program_unsupported(project)
-    if unsupported_issues:
-        return ProgramEvaluationUnsupported(
-            correlation=correlation,
-            query=query,
-            issues=unsupported_issues,
         )
 
     return _ProgramEvaluationAdmission(
@@ -929,6 +918,85 @@ def _build_scoped_program_segments(
     )
 
 
+def _main_caption_track(project: Project) -> Track | None:
+    """Return the explicitly selected main Caption Track, if any."""
+
+    track_id = project.sequence.main_caption_track_id
+    if track_id is None:
+        return None
+    return project.timeline.get_track(track_id)
+
+
+def _program_caption_layer(
+    track: Track,
+    cue: CaptionCue,
+    *,
+    timeline_range: TimeRange | None = None,
+    frame_time: Time | None = None,
+) -> ProgramCaptionLayer:
+    caption = track.caption
+    if caption is None:
+        raise RuntimeError("caption layer requires a Caption Track payload")
+    return ProgramCaptionLayer(
+        track_id=track.id,
+        cue_id=cue.id,
+        language=caption.language,
+        text=cue.text,
+        style=caption.style,
+        timeline_range=(
+            cue.timeline_range if timeline_range is None else timeline_range
+        ),
+        frame_time=frame_time,
+    )
+
+
+def _caption_layer_at(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    at: Time,
+) -> ProgramCaptionLayer | None:
+    """Resolve the single visible cue of the main Caption Track at one frame."""
+
+    track = _main_caption_track(admission.project)
+    if track is None:
+        return None
+    cues = track.caption.cues_at(at)
+    if not cues:
+        return None
+    edit_rate = admission.project.sequence.program_settings.edit_rate
+    return _program_caption_layer(
+        track,
+        cues[0],
+        frame_time=_frame_time_at(at, edit_rate),
+    )
+
+
+def _caption_layers_for_range(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    timeline_range: TimeRange,
+) -> tuple[ProgramCaptionLayer, ...]:
+    """Return main-Track cue spans clipped to one segment or range."""
+
+    track = _main_caption_track(admission.project)
+    if track is None:
+        return ()
+    layers: list[ProgramCaptionLayer] = []
+    for cue in track.caption.cues:
+        if not cue.timeline_range.overlaps(timeline_range):
+            continue
+        start = max(cue.start, timeline_range.start)
+        end = min(cue.end, timeline_range.end)
+        layers.append(
+            _program_caption_layer(
+                track,
+                cue,
+                timeline_range=TimeRange.from_start_end(start, end),
+            )
+        )
+    return tuple(layers)
+
+
 def _build_full_program_semantics(
     admission: _ProgramEvaluationAdmission,
 ) -> _ProgramFullSemantics:
@@ -940,6 +1008,17 @@ def _build_full_program_semantics(
         header=_build_program_header(admission),
         is_empty=admission.content_end == Time.zero(),
         segments=segments,
+        caption_layers=(
+            ()
+            if admission.content_end == Time.zero()
+            else _caption_layers_for_range(
+                admission,
+                timeline_range=TimeRange(
+                    Time.zero(),
+                    admission.content_end,
+                ),
+            )
+        ),
     )
 
 
@@ -957,6 +1036,10 @@ def _build_range_program_semantics(
         header=_build_program_header(admission),
         requested_range=admission.requested_range,
         segments=segments,
+        caption_layers=_caption_layers_for_range(
+            admission,
+            timeline_range=admission.requested_range,
+        ),
     )
 
 
@@ -1004,6 +1087,7 @@ def _build_instant_program_semantics(
 
     video_layers = _select_instant_video_layers(admission, at=at)
     audio_contributions = _select_instant_audio(admission, at=at)
+    caption_layer = _caption_layer_at(admission, at=at)
     if not video_layers and not audio_contributions:
         return ProgramInstantSemantics(
             header=header,
@@ -1012,6 +1096,7 @@ def _build_instant_program_semantics(
             content_kind=ProgramContentKind.GAP,
             video_layers=(),
             audio_contributions=(),
+            caption_layer=caption_layer,
         )
 
     if audio_contributions and video_layers:
@@ -1027,6 +1112,7 @@ def _build_instant_program_semantics(
         content_kind=content_kind,
         video_layers=video_layers,
         audio_contributions=audio_contributions,
+        caption_layer=caption_layer,
     )
 
 
@@ -1946,23 +2032,3 @@ def _append_unknown_enum(
             related_entity_ids=related_entity_ids,
         )
     )
-
-
-def _scan_program_unsupported(
-    project: Project,
-) -> tuple[ProgramEvaluationIssue, ...]:
-    timeline = project.timeline
-    timeline_path = f"timelines.{timeline.id}"
-    issues: list[ProgramEvaluationIssue] = []
-    for track_id, clip_id, element_id in subtitle_unsupported_targets(project):
-        issues.append(
-            ProgramEvaluationIssue(
-                code=ProgramUnsupportedCode.TEXT_CLIP,
-                path=(
-                    f"{timeline_path}.tracks.{track_id}.items.{clip_id}"
-                    f".elements.{element_id}"
-                ),
-                entity_id=element_id,
-            )
-        )
-    return tuple(issues)

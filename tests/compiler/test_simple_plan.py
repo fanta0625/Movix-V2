@@ -33,11 +33,9 @@ class SimplePlanCompilerContractTests(TestCase):
         self.assertEqual([track.id for track in timeline.tracks], [
             "track-v1",
             "track-a1",
-            "track-s1",
         ])
         self.assertEqual(timeline.get_clip("clip-v1-001").id, "clip-v1-001")
         self.assertEqual(timeline.get_clip("clip-a1-001").id, "clip-a1-001")
-        self.assertEqual(timeline.get_clip("subtitle-001").id, "subtitle-001")
         asset = project.get_asset("asset-camera-a")
         self.assertEqual(
             asset.semantic_media_target.normalized_absolute_path,
@@ -95,11 +93,29 @@ class SimplePlanCompilerContractTests(TestCase):
         with expect_core_error(self, ErrorCode.ENTITY_NOT_FOUND):
             _compile(plan)
 
-    def test_rejects_track_type_mismatch(self) -> None:
+    def test_rejects_retired_subtitle_track_kind(self) -> None:
         plan = make_plan()
-        plan["timeline"]["items"][0]["track_id"] = "track-s1"
+        plan["timeline"]["tracks"].append(
+            {"id": "track-c1", "name": "C1", "kind": "subtitle"}
+        )
 
-        with expect_core_error(self, ErrorCode.TRACK_TYPE_MISMATCH):
+        with expect_core_error(self, ErrorCode.INVALID_TRACK):
+            _compile(plan)
+
+    def test_rejects_retired_text_item_type(self) -> None:
+        plan = make_plan()
+        plan["timeline"]["items"].append(
+            {
+                "id": "text-001",
+                "type": "text",
+                "track_id": "track-v1",
+                "text": "Movix v2",
+                "timeline_start": "6",
+                "duration": "2",
+            }
+        )
+
+        with expect_core_error(self, ErrorCode.INVALID_CLIP):
             _compile(plan)
 
     def test_rejects_same_track_overlap(self) -> None:
@@ -183,11 +199,6 @@ def make_plan() -> dict[str, object]:
                         "name": "A1",
                         "kind": "audio",
                     },
-                    {
-                        "id": "track-s1",
-                        "name": "S1",
-                        "kind": "subtitle",
-                    },
                 ],
                 "items": [
                     {
@@ -217,15 +228,6 @@ def make_plan() -> dict[str, object]:
                         "source_start": "5",
                         "timeline_start": "0",
                         "duration": "4",
-                    },
-                    {
-                        "id": "subtitle-001",
-                        "type": "text",
-                        "name": "Opening subtitle",
-                        "track_id": "track-s1",
-                        "text": "Movix v2",
-                        "timeline_start": "1",
-                        "duration": "2",
                     },
                 ],
             },

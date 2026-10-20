@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.10",
+  "schema": "movix.project.v0.11",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -408,6 +408,7 @@
     },
     "markers": [],
     "main_media_track_id": "track-v1",
+    "main_caption_track_id": null,
     "color_interpretations": [
       {
         "asset_id": "asset-main",
@@ -463,6 +464,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",
@@ -907,6 +909,7 @@
           "denominator": 1
         },
         "metadata": {},
+        "caption": null,
         "items": [
           {
             "type": "clip",

@@ -112,6 +112,7 @@ class _WorkspaceLayout(QObject):
 
     audio_mix_requested = Signal()
     transition_inspection_requested = Signal()
+    captions_requested = Signal()
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -877,6 +878,7 @@ class _WorkspaceLayout(QObject):
             ),
             ("audio", self.tr("Audio mix"), _WorkspaceIcon.MEDIA_AUDIO),
             ("transitions", self.tr("Handles"), _WorkspaceIcon.INFO),
+            ("captions", self.tr("Captions"), _WorkspaceIcon.INFO),
         ):
             button = self._make_rail_entry(rail, section, label, icon_kind)
             self._rail_buttons[section] = button
@@ -886,6 +888,15 @@ class _WorkspaceLayout(QObject):
         self._rail_buttons["audio"].setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._rail_buttons["transitions"].setFocusPolicy(
             Qt.FocusPolicy.StrongFocus
+        )
+        self._rail_buttons["captions"].setFocusPolicy(
+            Qt.FocusPolicy.StrongFocus
+        )
+        self._rail_buttons["captions"].setToolTip(
+            self.tr("Edit captions and SRT")
+        )
+        self._rail_buttons["captions"].setAccessibleName(
+            self.tr("Edit captions and SRT")
         )
         self._rail_buttons["transitions"].setToolTip(
             self.tr("Inspect transition handles")
@@ -940,6 +951,9 @@ class _WorkspaceLayout(QObject):
             return
         if section == "audio":
             self.audio_mix_requested.emit()
+            return
+        if section == "captions":
+            self.captions_requested.emit()
             return
         if section == "source":
             self.show_source_monitor()

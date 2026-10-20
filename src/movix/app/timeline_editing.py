@@ -17,7 +17,7 @@ from movix.core import (
     TrackKind,
     assemble_clip,
 )
-from movix.core._clip import AudioElement, Clip, SubtitleElement
+from movix.core._clip import AudioElement, Clip
 from ._frame_time import ceil_time_to_frame, floor_time_to_frame
 from .placement import PlacementPlan, PlacementRequest
 from movix.editing.project_edits import (
@@ -1144,8 +1144,11 @@ class TimelineEditCoordinator:
     ) -> ProjectEditResult:
         if not isinstance(kind, TrackKind):
             raise TypeError("kind must be a TrackKind")
-        if kind not in (TrackKind.MEDIA, TrackKind.SUBTITLE):
-            raise ValueError("kind must be MEDIA or SUBTITLE")
+        if kind is not TrackKind.MEDIA:
+            raise ValueError(
+                "kind must be MEDIA; a Caption Track is created with the "
+                "EDIT_ADD_CAPTION_TRACK command payload"
+            )
         project = self._project_or_none()
         if project is None:
             raise RuntimeError("closed ProjectSession has no Project")
@@ -1473,7 +1476,7 @@ def _main_track_id(project: Project) -> EntityId | None:
 def _generate_default_track_name(timeline: Timeline, kind: TrackKind) -> str:
     prefix = {
         TrackKind.MEDIA: "M",
-        TrackKind.SUBTITLE: "S",
+        TrackKind.CAPTION: "C",
     }.get(kind, "M")
     existing_names = {track.name for track in timeline.tracks}
     max_num = 0
@@ -1648,8 +1651,6 @@ def _composite_trim_bounds(
     duration = clip.timeline_range.duration
     try:
         for element in clip.elements:
-            if isinstance(element, SubtitleElement):
-                continue
             if element.clip_range.start == Time.zero():
                 start_min = max(
                     start_min,
@@ -1697,15 +1698,8 @@ def _composite_slip_bounds(
     edit_rate = project.sequence.program_settings.edit_rate
     delta_min: Time | None = None
     delta_max: Time | None = None
-    media_elements = tuple(
-        element
-        for element in clip.elements
-        if not isinstance(element, SubtitleElement)
-    )
-    if not media_elements:
-        return None
     try:
-        for element in media_elements:
+        for element in clip.elements:
             candidate_min = Time.zero() - element.source_range.start
             delta_min = (
                 candidate_min
@@ -1763,8 +1757,6 @@ def _composite_slide_bounds(
     delta_max = right.timeline_range.duration - frame_duration
     try:
         for element in left.elements:
-            if isinstance(element, SubtitleElement):
-                continue
             stream = project.get_asset(element.asset_id).get_stream(
                 element.stream_id
             )
@@ -1772,8 +1764,6 @@ def _composite_slide_bounds(
                 candidate = stream.duration - element.source_range.end
                 delta_max = min(delta_max, candidate)
         for element in right.elements:
-            if isinstance(element, SubtitleElement):
-                continue
             candidate_min = Time.zero() - element.source_range.start
             delta_min = max(delta_min, candidate_min)
     except CoreError:
@@ -1812,8 +1802,6 @@ def _composite_ripple_trim_bounds(
     end_max: Time | None = None
     try:
         for element in clip.elements:
-            if isinstance(element, SubtitleElement):
-                continue
             candidate = current_start - element.source_range.start
             start_min = (
                 candidate if start_min is None else max(start_min, candidate)
@@ -1873,8 +1861,6 @@ def _composite_roll_trim_bounds(
     delta_min = -(clip.timeline_range.duration - frame_duration)
     try:
         for element in clip.elements:
-            if isinstance(element, SubtitleElement):
-                continue
             stream = project.get_asset(element.asset_id).get_stream(
                 element.stream_id
             )
@@ -1885,8 +1871,6 @@ def _composite_roll_trim_bounds(
                 stream.duration - element.source_range.end,
             )
         for element in right.elements:
-            if isinstance(element, SubtitleElement):
-                continue
             delta_min = max(
                 delta_min,
                 Time.zero() - element.source_range.start,

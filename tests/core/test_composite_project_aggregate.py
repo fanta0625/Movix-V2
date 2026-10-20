@@ -20,6 +20,10 @@ import pytest
 
 from movix.core import (
     AudioStream,
+    CaptionCue,
+    CaptionLanguage,
+    CaptionStyle,
+    CaptionTrack,
     CoreError,
     ErrorCode,
     FrameRate,
@@ -27,14 +31,14 @@ from movix.core import (
     ProgramSettings,
     Time,
     TimeRange,
+    TrackKind,
     VideoStream,
 )
+from movix.core._caption_codec import caption_document
 from movix.core._clip import (
     Clip,
     ClipCompositing,
-    TrackKind,
     ElementKind,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._placement import PlacementComponent, assemble_clip
@@ -58,6 +62,14 @@ _CONTEXT = ProjectDocumentContext(MediaPathFlavor.POSIX, "/project/Edit.movix")
 
 def _seconds(value: str | int | Fraction) -> Time:
     return Time.seconds(value)
+
+
+def _caption() -> CaptionTrack:
+    return CaptionTrack(
+        CaptionLanguage("en"),
+        CaptionStyle.default(font_family="Inter"),
+        (CaptionCue("cue-1", "Hello", TimeRange(_seconds(0), _seconds(2))),),
+    )
 
 
 def _project() -> Project:
@@ -250,64 +262,6 @@ def test_detach_all_with_primary_last_still_finds_the_inheritor() -> None:
 
     assert result.original_id_owner_clip_id == "clip-1"
     assert [item.clip_id for item in result.detached] == ["clip-2", "clip-1"]
-
-
-def test_subtitle_primary_moves_the_inheritor_to_a_subtitle_track() -> None:
-    project = _project()
-    clip = Clip(
-        "clip-1",
-        "Shot",
-        TimeRange(_seconds(100), _seconds(4)),
-        (
-            VideoElement(
-                "element-v",
-                "asset-1",
-                "stream-v",
-                TimeRange(_seconds(0), _seconds(4)),
-                TimeRange(_seconds(0), _seconds(4)),
-            ),
-            SubtitleElement(
-                "element-s", "Cue", TimeRange(_seconds(0), _seconds(2))
-            ),
-        ),
-        primary_element_id="element-s",
-        compositing=ClipCompositing(),
-    )
-    _media_track(project, clip=clip)
-    editor = project.edit_timeline("timeline-1")
-
-    result = editor.detach_clip(
-        "clip-1",
-        new_clip_ids=["clip-2"],
-        new_track_ids=["track-sub", "track-v"],
-        new_track_names=["S1", "M2"],
-    )
-
-    # The Subtitle-only result owns the original ID and is incompatible with the
-    # Media source Track, so it moves to the first new Track.
-    assert result.original_id_owner_clip_id == "clip-1"
-    owner = next(
-        item for item in result.detached if item.is_original_id_owner
-    )
-    assert owner.track_id == "track-sub"
-    assert owner.moved_to_new_track is True
-    assert result.new_track_ids == ("track-sub", "track-v")
-    assert {
-        item.clip_id: item.track_id for item in result.detached
-    } == {"clip-1": "track-sub", "clip-2": "track-v"}
-    assert project.timeline.get_track("track-sub").kind is (
-        TrackKind.SUBTITLE
-    )
-    assert project.timeline.get_track("track-sub").muted is False
-    assert project.timeline.get_track("track-sub").soloed is False
-    assert project.timeline.get_track("track-v").kind is TrackKind.MEDIA
-    # Source Track is retained even though it is now empty.
-    assert project.timeline.get_track("track-1").items == ()
-    assert [track.id for track in project.timeline.tracks] == [
-        "track-1",
-        "track-sub",
-        "track-v",
-    ]
 
 
 def test_partial_detach_reports_the_kept_container_and_its_track() -> None:
@@ -571,20 +525,20 @@ def test_reader_rejects_an_unknown_main_media_track() -> None:
     assert error.value.cause_code == ErrorCode.ENTITY_NOT_FOUND.value
 
 
-def test_reader_rejects_a_subtitle_track_as_the_main_track() -> None:
+def test_reader_rejects_a_caption_track_as_the_main_media_track() -> None:
     document = _document()
     document["timeline"]["tracks"].append(
         {
             "id": "track-s",
-            "audio_level_db": {"numerator": 0, "denominator": 1},
             "name": "S1",
-            "kind": "subtitle",
+            "kind": "caption",
             "locked": False,
             "sync_locked": True,
             "muted": False,
             "soloed": False,
             "audio_level_db": {"numerator": 0, "denominator": 1},
             "metadata": {},
+            "caption": caption_document(_caption()),
             "items": [],
         }
     )

@@ -73,7 +73,6 @@ __all__ = (
     "ClipElement",
     "ClipTransform",
     "MediaElement",
-    "SubtitleElement",
     "VideoElement",
     "absolute_element_range",
     "validate_clip_media_bindings",
@@ -492,45 +491,10 @@ class AudioElement:
         return ElementKind.AUDIO
 
 
-@dataclass(frozen=True, slots=True, init=False)
-class SubtitleElement:
-    """A text cue element inside a composite ``Clip``.
-
-    It has no ``Asset``/``Stream`` and no source mapping. ``clip_range`` is the
-    cue's local valid range; outside it the element contributes nothing. The
-    first release can store, edit, split and detach subtitle elements but has no
-    Program/preflight/Preview/Export consumer for them.
-    """
-
-    id: EntityId
-    text: str
-    clip_range: TimeRange
-
-    def __init__(self, id: EntityId, text: str, clip_range: TimeRange) -> None:
-        element_id = validate_entity_id(id)
-        resolved_text = _require_text(
-            text,
-            field_name="text",
-            message="Subtitle element text must be a string",
-        )
-        local = validate_entity_time_range(
-            clip_range,
-            field="clip_range",
-            entity_id=element_id,
-        )
-        object.__setattr__(self, "id", element_id)
-        object.__setattr__(self, "text", resolved_text)
-        object.__setattr__(self, "clip_range", local)
-
-    @property
-    def kind(self) -> ElementKind:
-        return ElementKind.SUBTITLE
-
-
 MediaElement: TypeAlias = VideoElement | AudioElement
-ClipElement: TypeAlias = VideoElement | AudioElement | SubtitleElement
+ClipElement: TypeAlias = VideoElement | AudioElement
 
-_ELEMENT_TYPES = (VideoElement, AudioElement, SubtitleElement)
+_ELEMENT_TYPES = (VideoElement, AudioElement)
 
 
 def absolute_element_range(clip: Clip, element: ClipElement) -> TimeRange:
@@ -625,7 +589,7 @@ class Clip:
             if not isinstance(element, _ELEMENT_TYPES):
                 raise CoreError(
                     ErrorCode.INVALID_CLIP,
-                    "Clip elements must be VideoElement, AudioElement or SubtitleElement values",
+                    "Clip elements must be VideoElement or AudioElement values",
                     entity_id=clip_id,
                     path=f"elements[{index}]",
                     details={"value_type": type(element).__name__},
@@ -819,50 +783,8 @@ class Clip:
         )
 
     @property
-    def subtitle_elements(self) -> tuple[SubtitleElement, ...]:
-        return tuple(
-            element
-            for element in self.elements
-            if isinstance(element, SubtitleElement)
-        )
-
-    @property
     def has_visual_elements(self) -> bool:
         return any(isinstance(element, VideoElement) for element in self.elements)
-
-    @property
-    def has_subtitle_elements(self) -> bool:
-        return any(
-            isinstance(element, SubtitleElement) for element in self.elements
-        )
-
-    @property
-    def is_subtitle_only(self) -> bool:
-        """Whether every element is a Subtitle element.
-
-        The target ``TrackKind`` of this Clip is ``SUBTITLE`` when this is
-        ``True`` and ``MEDIA`` otherwise. The enum itself is switched in the
-        atomic cutover; this predicate is the stable domain fact.
-        """
-
-        return all(
-            isinstance(element, SubtitleElement) for element in self.elements
-        )
-
-    @property
-    def track_kind(self) -> TrackKind:
-        """Target ``TrackKind`` this Clip requires.
-
-        Subtitle-only Clips require a Subtitle Track; everything else requires
-        a Media Track. The predicate is the stable domain fact behind
-        ``TE-REQ-142``.
-        """
-
-        return (
-            TrackKind.SUBTITLE
-            if self.is_subtitle_only
-            else TrackKind.MEDIA
-        )
 
     def element(self, element_id: EntityId) -> ClipElement:
         requested_id = validate_entity_id(element_id)
@@ -928,8 +850,8 @@ def validate_clip_media_bindings(
       source frame rate must be ``NONE``; video with a known frame rate forces
       ``NONE`` to require a compatible source rate and frame aligned source
       boundaries;
-    * video and subtitle absolute boundaries align to ``edit_rate``, and a Clip
-      containing a video or subtitle element has an aligned ``timeline_range``;
+    * video absolute boundaries align to ``edit_rate``, and a Clip containing a
+      video element has an aligned ``timeline_range``;
     * **audio elements are never required to align** to ``edit_rate`` or to a
       sample grid (continuous audio logical time).
     """
@@ -953,31 +875,18 @@ def validate_clip_media_bindings(
             details={"primary_element_id": clip.primary_element_id},
         )
 
-    if clip.has_visual_elements or clip.has_subtitle_elements:
+    if clip.has_visual_elements:
         if not edit_rate.is_aligned(
             clip.timeline_range.start
         ) or not edit_rate.is_aligned(clip.timeline_range.end):
             raise CoreError(
                 ErrorCode.FRAME_MISALIGNED,
-                "Clip with video or subtitle elements must align to edit_rate",
+                "Clip with video elements must align to edit_rate",
                 entity_id=clip.id,
                 path=f"{path_prefix}.timeline_range",
             )
 
     for element in clip.elements:
-        if isinstance(element, SubtitleElement):
-            absolute = absolute_element_range(clip, element)
-            if not edit_rate.is_aligned(
-                absolute.start
-            ) or not edit_rate.is_aligned(absolute.end):
-                raise CoreError(
-                    ErrorCode.FRAME_MISALIGNED,
-                    "Subtitle element boundaries must align to edit_rate",
-                    entity_id=element.id,
-                    path=f"{path_prefix}.elements.{element.id}.clip_range",
-                )
-            continue
-
         asset = assets.get(element.asset_id)
         if asset is None:
             raise CoreError(

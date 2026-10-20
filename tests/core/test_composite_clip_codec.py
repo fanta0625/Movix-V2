@@ -12,19 +12,19 @@ from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    TrackKind,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core._clip_codec import (
     CLIP_DOCUMENT_TYPE,
     TRACK_KIND_MEDIA_TOKEN,
-    TRACK_KIND_SUBTITLE_TOKEN,
     clip_document,
-    track_kind_token,
     parse_clip,
+)
+from movix.core._timeline_codec import (
+    TRACK_KIND_CAPTION_TOKEN,
     parse_track_kind,
 )
+from movix.core.enums import TrackKind
 from movix.core._project_document_fields import (
     ProjectFormatError,
     ProjectFormatErrorCode,
@@ -65,14 +65,6 @@ def _audio(
     )
 
 
-def _subtitle(element_id: str = "element-s") -> SubtitleElement:
-    return SubtitleElement(
-        element_id,
-        "Hello",
-        TimeRange(_seconds(1), _seconds(3)),
-    )
-
-
 def _clip(
     *elements: object,
     primary: str = "element-v",
@@ -97,7 +89,6 @@ def test_clip_round_trips_through_the_v05_document() -> None:
     clip = _clip(
         _video(),
         _audio(clip_start=Fraction(1, 2), clip_duration=9, muted=True),
-        _subtitle(),
         primary="element-v",
     )
 
@@ -116,7 +107,6 @@ def test_clip_round_trips_through_the_v05_document() -> None:
     ]
     assert restored.audio_elements[0].muted is True
     assert restored.audio_elements[0].clip_range.start == _seconds(Fraction(1, 2))
-    assert restored.subtitle_elements[0].text == "Hello"
     assert restored == clip
 
 
@@ -137,11 +127,11 @@ def test_audio_only_clip_round_trips_with_multiple_audio_elements() -> None:
 
     assert len(restored.audio_elements) == 2
     assert restored == clip
-    assert track_kind_token(restored) == TRACK_KIND_MEDIA_TOKEN
+    assert {element.kind.value for element in restored.elements} == {"audio"}
 
 
 def test_clip_document_uses_closed_v06_fields_only() -> None:
-    document = clip_document(_clip(_video(), _audio(), _subtitle()))
+    document = clip_document(_clip(_video(), _audio()))
 
     assert set(document) == {
         "type",
@@ -166,8 +156,8 @@ def test_clip_document_uses_closed_v06_fields_only() -> None:
 
 
 def test_element_documents_are_kind_exact() -> None:
-    document = clip_document(_clip(_video(), _audio(), _subtitle()))
-    video, audio, subtitle = document["elements"]  # type: ignore[misc]
+    document = clip_document(_clip(_video(), _audio()))
+    video, audio = document["elements"]  # type: ignore[misc]
 
     assert video["kind"] == "video"
     assert "muted" not in video
@@ -183,35 +173,31 @@ def test_element_documents_are_kind_exact() -> None:
     assert audio["kind"] == "audio"
     assert audio["muted"] is False
     assert set(audio) == set(video) | {"muted", "mix"}
-    assert subtitle["kind"] == "subtitle"
-    assert set(subtitle) == {"kind", "id", "text", "clip_range"}
 
 
-def test_track_kind_token_reflects_clip_content() -> None:
-    assert track_kind_token(_clip(_video())) == TRACK_KIND_MEDIA_TOKEN
-    assert (
-        track_kind_token(_clip(_audio(), primary="element-a"))
-        == TRACK_KIND_MEDIA_TOKEN
-    )
-    assert (
-        track_kind_token(_clip(_subtitle(), primary="element-s"))
-        == TRACK_KIND_SUBTITLE_TOKEN
-    )
+def test_track_kind_tokens_are_media_and_caption_only() -> None:
+    assert TRACK_KIND_MEDIA_TOKEN == TrackKind.MEDIA.value
+    assert TRACK_KIND_CAPTION_TOKEN == TrackKind.CAPTION.value
+    assert tuple(kind.value for kind in TrackKind) == ("media", "caption")
+    assert parse_track_kind("media", "kind") is TrackKind.MEDIA
+    assert parse_track_kind("caption", "kind") is TrackKind.CAPTION
 
 
-def test_track_kind_token_rejects_legacy_and_unknown_values() -> None:
-    assert (
-        parse_track_kind("media", "kind")
-        is TrackKind.MEDIA
-    )
-    assert (
-        parse_track_kind("subtitle", "kind")
-        is TrackKind.SUBTITLE
-    )
-    for legacy in ("video", "audio", "image", ""):
+def test_track_kind_parser_rejects_legacy_and_retired_values() -> None:
+    for legacy in ("video", "audio", "image", "", "subtitle"):
         with pytest.raises(ProjectFormatError) as error:
             parse_track_kind(legacy, "kind")
         assert error.value.code is ProjectFormatErrorCode.INVALID_FIELD
+
+
+def test_element_document_rejects_retired_subtitle_kind() -> None:
+    document = clip_document(_clip(_video()))
+    document["elements"][0]["kind"] = "subtitle"  # type: ignore[index]
+
+    with pytest.raises(ProjectFormatError) as error:
+        parse_clip(document, "clip")
+
+    assert error.value.code is ProjectFormatErrorCode.INVALID_FIELD
 
 
 def test_clip_document_rejects_unknown_field() -> None:
@@ -347,12 +333,10 @@ def test_malformed_time_is_rejected() -> None:
 def test_parse_clip_requires_a_clip_value() -> None:
     with pytest.raises(TypeError):
         clip_document("not-a-clip")  # type: ignore[arg-type]
-    with pytest.raises(TypeError):
-        track_kind_token("not-a-clip")  # type: ignore[arg-type]
 
 
 def test_element_identity_fields_are_stable_across_round_trip() -> None:
-    clip = _clip(_video(), _audio(), _subtitle())
+    clip = _clip(_video(), _audio())
     restored = parse_clip(clip_document(clip), "clip")
 
     assert restored.primary_element is restored.elements[0]

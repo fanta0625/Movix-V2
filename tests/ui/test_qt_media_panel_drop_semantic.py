@@ -309,13 +309,48 @@ def _empty_timeline_two_asset_project(
     return target
 
 
+def _caption_payload() -> dict[str, object]:
+    """The canonical v0.11 caption payload for a fixture Caption Track."""
+
+    return {
+        "language": "zh-CN",
+        "style": {
+            "font": {"family": "Inter", "weight": 400, "italic": False},
+            "size_fraction": {"numerator": 3, "denominator": 50},
+            "color": {"red": 255, "green": 255, "blue": 255, "alpha": 255},
+            "alignment": "center",
+            "outline": {
+                "enabled": True,
+                "width_fraction": {"numerator": 1, "denominator": 500},
+                "color": {"red": 0, "green": 0, "blue": 0, "alpha": 255},
+            },
+            "shadow": {
+                "enabled": False,
+                "offset_x_fraction": {"numerator": 3, "denominator": 1000},
+                "offset_y_fraction": {"numerator": 3, "denominator": 1000},
+                "color": {"red": 0, "green": 0, "blue": 0, "alpha": 160},
+            },
+            "background": {
+                "enabled": False,
+                "color": {"red": 0, "green": 0, "blue": 0, "alpha": 160},
+                "padding_fraction": {"numerator": 1, "denominator": 125},
+            },
+            "position": {
+                "x_fraction": {"numerator": 1, "denominator": 2},
+                "y_fraction": {"numerator": 9, "denominator": 10},
+            },
+            "max_width_fraction": {"numerator": 4, "denominator": 5},
+        },
+        "cues": [],
+    }
+
 def _subtitle_only_project(
     tmp_path: Path,
     filename: str = "drop-subtitle-only.movix.json",
     *,
     media: str = "av_sync_preview.mp4",
 ) -> Path:
-    """A project whose only Track is a subtitle Track."""
+    """A project whose only Track is a Caption Track."""
 
     shutil.copy2((_FIXTURES / media).resolve(), tmp_path / media)
     target = tmp_path / filename
@@ -329,7 +364,7 @@ def _subtitle_only_project(
         {
             "id": "sub-1",
             "name": "S1",
-            "kind": "subtitle",
+            "kind": "caption",
             "locked": False,
             "sync_locked": True,
             "muted": False,
@@ -337,6 +372,7 @@ def _subtitle_only_project(
             "audio_level_db": {"numerator": 0, "denominator": 1},
             "metadata": {},
             "items": [],
+            "caption": _caption_payload(),
         }
     ]
     with open(target, "w", encoding="utf-8") as handle:
@@ -384,7 +420,7 @@ def _wait_cards(
     driver.wait_for(predicate, description=description, timeout_ms=15_000)
 
 
-def test_subtitle_only_timeline_never_offers_an_auto_create_ghost(
+def test_caption_only_timeline_never_offers_an_auto_create_ghost(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
@@ -1640,11 +1676,11 @@ def test_drop_on_incompatible_lane_reports_blocker(
     qt_application: object,
     tmp_path: Path,
 ) -> None:
-    """Dropping a video-only Asset on a Subtitle lane explains the mismatch."""
+    """Dropping a video-only Asset on a Caption lane explains the mismatch."""
 
     project_file = _multi_track_project(
         tmp_path,
-        (("v1", "V1", "video", False), ("s1", "S1", "subtitle", False)),
+        (("v1", "V1", "video", False), ("s1", "S1", "caption", False)),
         video_only=True,
     )
     window = WorkspaceWindow()
@@ -1655,11 +1691,11 @@ def test_drop_on_incompatible_lane_reports_blocker(
         source = driver.source_monitor()
         asset_id = media.root.projections[0].asset_id
 
-        # ADR-0008: a SUBTITLE lane cannot host a video Element.
-        subtitle_lane = timeline.lane_global_point(1, Time.seconds(2))
-        media.drag_asset_over(asset_id, (subtitle_lane,))
+        # A Caption lane owns cues, so it cannot host a video Element.
+        caption_lane = timeline.lane_global_point(1, Time.seconds(2))
+        media.drag_asset_over(asset_id, (caption_lane,))
         assert timeline.placement_ghost().get("valid") is False
-        media.release_asset_drag(subtitle_lane)
+        media.release_asset_drag(caption_lane)
         driver.process_events()
         hint = source.patch_hint_text()
         assert "no component for this track type" in hint.lower()
@@ -3332,9 +3368,10 @@ def _multi_track_project(
         {
             "id": track_id,
             "name": name,
-            # ADR-0008: v0.5 has one ``MEDIA`` TrackKind that hosts both video
-            # and audio Elements, so every lane built here is a Media Track.
-            "kind": "media" if kind != "subtitle" else kind,
+            # ADR-0008: one ``MEDIA`` TrackKind hosts both video and audio
+            # Elements, so every lane built here is a Media Track; a Caption
+            # lane owns cues and is never a Clip target.
+            "kind": "caption" if kind == "caption" else "media",
             "locked": locked,
             "sync_locked": True,
             "muted": False,
@@ -3342,6 +3379,7 @@ def _multi_track_project(
             "audio_level_db": {"numerator": 0, "denominator": 1},
             "metadata": {},
             "items": [],
+            "caption": _caption_payload() if kind == "caption" else None,
         }
         for track_id, name, kind, locked in tracks
     ]
@@ -3867,6 +3905,7 @@ def _main_track_project(
                 "audio_level_db": {"numerator": 0, "denominator": 1},
                 "metadata": {},
                 "items": [],
+                "caption": None,
             },
         )
     if clear_audio_items:

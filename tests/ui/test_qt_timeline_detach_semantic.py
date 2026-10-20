@@ -8,7 +8,7 @@ through the Product > Edit "Detach All Elements" action and the per-Element card
 right-click menu.
 
 It locks down identity inheritance, the Core ``DetachPlacement``
-mapping, Subtitle-only migration, independent editing of each result, one
+mapping, independent editing of each result, one
 history entry per Detach, Undo/Redo, selection and Save/Reopen, plus the
 single-Element, locked, stale, empty/unknown/duplicate element id rejections
 with zero side effects.
@@ -54,7 +54,7 @@ from movix.core._clip import (  # noqa: E402
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
+
     VideoElement,
 )
 from movix.core import Project  # noqa: E402
@@ -76,7 +76,6 @@ def _project(
     elements: tuple[str, ...] = ("video", "audio", "audio"),
     primary_element_id: str | None = None,
     locked: bool = False,
-    subtitle_track: bool = False,
 ) -> Project:
     project = Project.create(
         name="Detach",
@@ -119,26 +118,13 @@ def _project(
         confirmed_stream_ids=("stream-v", "stream-a1", "stream-a2"),
     )
     editor = project.edit_timeline("timeline-detach")
-    track_kind = (
-        TrackKind.SUBTITLE
-        if all(kind == "subtitle" for kind in elements)
-        else TrackKind.MEDIA
-    )
     editor.add_track(
         track_id="track-1",
         name="M1",
-        kind=track_kind,
+        kind=TrackKind.MEDIA,
         sync_locked=False,
     )
-    if track_kind is TrackKind.MEDIA:
-        editor.set_main_media_track("track-1")
-    if subtitle_track:
-        editor.add_track(
-            track_id="track-s1",
-            name="S1",
-            kind=TrackKind.SUBTITLE,
-            sync_locked=False,
-        )
+    editor.set_main_media_track("track-1")
     clip_elements = tuple(
         _element(kind, index) for index, kind in enumerate(elements)
     )
@@ -167,15 +153,13 @@ def _element(kind: str, index: int):
     source = TimeRange(Time.seconds(1), Time.seconds(2))
     if kind == "video":
         return VideoElement("el-video", "asset-1", "stream-v", source, local)
-    if kind == "audio":
-        return AudioElement(
-            f"el-audio-{index}",
-            "asset-1",
-            "stream-a1" if index == 1 else "stream-a2",
-            source,
-            local,
-        )
-    return SubtitleElement("el-subtitle-1", "Cue 1", local)
+    return AudioElement(
+        f"el-audio-{index}",
+        "asset-1",
+        "stream-a1" if index == 1 else "stream-a2",
+        source,
+        local,
+    )
 
 
 def _write(path: Path, project: Project) -> Path:
@@ -402,50 +386,6 @@ def test_detach_all_inherits_primary_identity(
         assert inherited.primary_element_id == primary_element_id
         assert len(clips) == 3
         _assert_single_selection(window, timeline, "clip-1")
-    finally:
-        _dispose(window, qt_application)
-
-
-def test_detaching_subtitle_element_lands_on_a_subtitle_track(
-    qt_application: object,
-    tmp_path: Path,
-) -> None:
-    from movix.ui.qt import WorkspaceWindow
-
-    window = WorkspaceWindow()
-    try:
-        project = _project(
-            tmp_path,
-            elements=("video", "subtitle"),
-            primary_element_id="el-video",
-        )
-        path = _write(tmp_path / "subtitle.movix", project)
-        _, timeline, session = _open(window, qt_application, path)
-        timeline.select_clip("clip-1")
-        timeline.request_clip_detach_menu("clip-1")
-        assert "timelineDetachElement-el-subtitle-1" in (
-            timeline.clip_detach_action_names()
-        )
-        timeline.click_clip_detach_action(
-            "timelineDetachElement-el-subtitle-1"
-        )
-
-        after = session.observe()
-        remaining = after.project.timeline.get_clip("clip-1")
-        assert tuple(element.id for element in remaining.elements) == ("el-video",)
-        subtitle_clips = [
-            clip
-            for track in after.project.timeline.tracks
-            if track.kind is TrackKind.SUBTITLE
-            for clip in track.items
-        ]
-        assert len(subtitle_clips) == 1
-        assert tuple(
-            element.id for element in subtitle_clips[0].elements
-        ) == ("el-subtitle-1",)
-        assert _track_kind_for(after.project, subtitle_clips[0].id) is (
-            TrackKind.SUBTITLE
-        )
     finally:
         _dispose(window, qt_application)
 

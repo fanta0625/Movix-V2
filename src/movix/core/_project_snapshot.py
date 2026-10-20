@@ -42,7 +42,7 @@ __all__ = (
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.10"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.11"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +55,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.10")
+            raise ValueError("schema must be movix.project.v0.11")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):
@@ -106,6 +106,7 @@ def _semantic_document(project: Project) -> dict[str, JSONValue]:
                 _marker_document(marker) for marker in sequence.markers
             ],
             "main_media_track_id": sequence.main_media_track_id,
+            "main_caption_track_id": sequence.main_caption_track_id,
             "color_interpretations": [
                 _semantic_color_interpretation(value)
                 for value in sequence.color_interpretations

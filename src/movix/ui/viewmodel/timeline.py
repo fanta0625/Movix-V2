@@ -21,6 +21,7 @@ from enum import Enum
 from fractions import Fraction
 
 from movix.core import (
+    CaptionCue,
     EntityId,
     FrameRate,
     Time,
@@ -30,15 +31,15 @@ from movix.core import (
 from movix.core._clip import (
     AudioElement,
     Clip,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core.enums import ElementKind
 
 
 class ClipKind(str, Enum):
+    """Closed Clip card classification (captions are Track-held cues)."""
+
     MEDIA = "media"
-    TEXT = "text"
 
 
 # Stable Timeline visual hierarchy, expressed as offsets from the caller's
@@ -48,7 +49,12 @@ class ClipKind(str, Enum):
 # Element, audio-only or empty secondary Media, and Subtitle.
 _TRACK_HEIGHT_MAIN_MEDIA_OFFSET = 16
 _TRACK_HEIGHT_AUDIO_MEDIA_OFFSET = -8
-_TRACK_HEIGHT_SUBTITLE_OFFSET = -16
+_TRACK_HEIGHT_CAPTION_OFFSET = -16
+
+# One cue rectangle is inset inside its own lane so adjacent Caption Tracks keep
+# a visible gap; the same inset is reused by hit testing, so the leaf and the
+# adapter always agree on the cue's vertical extent.
+_CAPTION_CUE_VERTICAL_INSET = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +130,30 @@ class ClipView:
 
 
 @dataclass(frozen=True, slots=True)
+class CaptionCueView:
+    """One Caption Track cue projected into its lane's pixel geometry.
+
+    Caption cues are Track-held values, not Clips: a ``CAPTION`` Track owns a
+    ``CaptionTrack`` with a non-overlapping cue tuple, so this view is the one
+    place a cue becomes Timeline geometry. ``x``/``width`` follow the same
+    exact ``Fraction`` time-to-pixel convention as ``ClipView`` and ``y``/
+    ``height`` stay inside the owning lane so the leaf never computes time.
+    """
+
+    id: EntityId
+    track_id: EntityId
+    track_index: int
+    label: str
+    start: Time
+    duration: Time
+    x: Fraction
+    y: Fraction
+    width: Fraction
+    height: int
+    locked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class TimeTick:
     time: Time
     x: Fraction
@@ -147,6 +177,8 @@ class TimelineViewModel:
     content_width: Fraction
     content_height: Fraction
     main_media_track_id: EntityId | None = None
+    main_caption_track_id: EntityId | None = None
+    caption_cues: tuple[CaptionCueView, ...] = ()
 
     @classmethod
     def from_timeline(
@@ -160,6 +192,7 @@ class TimelineViewModel:
         ruler_height: int = 32,
         tick_interval: Time = Time.seconds(1),
         main_media_track_id: EntityId | None = None,
+        main_caption_track_id: EntityId | None = None,
     ) -> TimelineViewModel:
         """Project one composite Clip to exactly one card.
 
@@ -185,6 +218,7 @@ class TimelineViewModel:
         )
         tracks: list[TrackView] = []
         clips: list[ClipView] = []
+        caption_cues: list[CaptionCueView] = []
         track_y = resolved.ruler_height
         for track_index, track in enumerate(timeline.tracks):
             track_height = track_heights[track_index]
@@ -214,6 +248,18 @@ class TimelineViewModel:
                         parameters=resolved,
                     )
                 )
+            for cue in track.caption_cues:
+                caption_cues.append(
+                    _caption_cue_view(
+                        cue,
+                        track_id=track.id,
+                        track_index=track_index,
+                        track_y=Fraction(track_y, 1),
+                        track_height=track_height,
+                        locked=track.locked,
+                        parameters=resolved,
+                    )
+                )
             track_y += track_height + resolved.track_gap
 
         return cls._assemble(
@@ -223,8 +269,10 @@ class TimelineViewModel:
             duration=timeline.duration,
             tracks=tracks,
             clips=clips,
+            caption_cues=caption_cues,
             parameters=resolved,
             main_media_track_id=main_media_track_id,
+            main_caption_track_id=main_caption_track_id,
         )
 
     @classmethod
@@ -239,6 +287,8 @@ class TimelineViewModel:
         clips: list[ClipView],
         parameters: _ProjectionParameters,
         main_media_track_id: EntityId | None,
+        main_caption_track_id: EntityId | None = None,
+        caption_cues: list[CaptionCueView] | None = None,
     ) -> TimelineViewModel:
         return cls(
             timeline_id=timeline_id,
@@ -264,6 +314,8 @@ class TimelineViewModel:
                 ruler_height=parameters.ruler_height,
             ),
             main_media_track_id=main_media_track_id,
+            main_caption_track_id=main_caption_track_id,
+            caption_cues=tuple(caption_cues or ()),
         )
 
 
@@ -324,11 +376,7 @@ def _clip_view(
         track_id=track_id,
         track_index=track_index,
         track_kind=track_kind,
-        kind=(
-            ClipKind.TEXT
-            if clip.is_subtitle_only
-            else ClipKind.MEDIA
-        ),
+        kind=ClipKind.MEDIA,
         label=_clip_label(clip),
         start=clip.timeline_range.start,
         duration=clip.timeline_range.duration,
@@ -369,18 +417,33 @@ def _clip_view(
     )
 
 
+def _caption_cue_view(
+    cue: CaptionCue,
+    *,
+    track_id: EntityId,
+    track_index: int,
+    track_y: Fraction,
+    track_height: int,
+    locked: bool,
+    parameters: _ProjectionParameters,
+) -> CaptionCueView:
+    inset = min(_CAPTION_CUE_VERTICAL_INSET, max(0, (track_height - 1) // 2))
+    return CaptionCueView(
+        id=cue.id,
+        track_id=track_id,
+        track_index=track_index,
+        label=cue.text,
+        start=cue.start,
+        duration=cue.duration,
+        x=_time_to_pixels(cue.start, parameters.pixels_per_second),
+        y=track_y + Fraction(inset),
+        width=_time_to_pixels(cue.duration, parameters.pixels_per_second),
+        height=max(1, track_height - 2 * inset),
+        locked=locked,
+    )
+
+
 def _element_view(element) -> ClipElementView:
-    if isinstance(element, SubtitleElement):
-        return ClipElementView(
-            id=element.id,
-            kind=ElementKind.SUBTITLE,
-            asset_id=None,
-            stream_id=None,
-            source_start=None,
-            source_duration=None,
-            local_start=element.clip_range.start,
-            local_duration=element.clip_range.duration,
-        )
     return ClipElementView(
         id=element.id,
         kind=(
@@ -433,8 +496,8 @@ def _track_heights(
 
     heights: list[int] = []
     for track in timeline.tracks:
-        if track.kind is TrackKind.SUBTITLE:
-            height = baseline + _TRACK_HEIGHT_SUBTITLE_OFFSET
+        if track.kind is TrackKind.CAPTION:
+            height = baseline + _TRACK_HEIGHT_CAPTION_OFFSET
         elif track.id == main_media_track_id:
             height = baseline + _TRACK_HEIGHT_MAIN_MEDIA_OFFSET
         elif _track_has_video_element(track):
@@ -469,17 +532,10 @@ def _time_to_pixels(time: Time, pixels_per_second: int) -> Fraction:
 
 
 def _clip_label(clip: Clip) -> str:
-    if clip.name.strip():
-        return clip.name
-    for element in clip.elements:
-        if isinstance(element, SubtitleElement) and element.text.strip():
-            return element.text
-    return clip.id
+    return clip.name if clip.name.strip() else clip.id
 
 
 def _clip_color(clip: Clip) -> str:
-    if clip.is_subtitle_only:
-        return "#f59e0b"
     if not any(isinstance(element, VideoElement) for element in clip.elements):
         return "#10b981"
     return "#3b82f6"
@@ -513,6 +569,7 @@ def _format_time_label(time: Time) -> str:
 
 
 __all__ = [
+    "CaptionCueView",
     "ClipElementView",
     "ClipKind",
     "ClipView",

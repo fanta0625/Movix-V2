@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.export_plan.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.10",
+    "schema": "movix.project.v0.11",
     "id": "export-vector-project",
     "name": "Export vector",
     "metadata": {},
@@ -92,6 +92,7 @@
       },
       "markers": [],
       "main_media_track_id": null,
+      "main_caption_track_id": null,
       "color_interpretations": []
     },
     "timeline": {
@@ -112,6 +113,7 @@
             "denominator": 1
           },
           "metadata": {},
+          "caption": null,
           "items": [
             {
               "type": "clip",

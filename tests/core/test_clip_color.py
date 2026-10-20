@@ -39,7 +39,7 @@ from movix.core import (
 from movix.core._clip import AudioElement, VideoElement
 from movix.core._clip_edit import split_clip
 from movix.core._detach import detach_clip_elements
-from movix.core._project_codec import PROJECT_JSON_V10_SCHEMA
+from movix.core._project_codec import PROJECT_JSON_V11_SCHEMA
 
 
 def _project() -> Project:
@@ -205,7 +205,7 @@ def test_program_color_intent_is_persisted_with_program_settings() -> None:
     assert project.sequence.program_settings.color_intent.is_first_generation
     context = ProjectDocumentContext(MediaPathFlavor.WINDOWS, "C:/p/p.movix")
     document = project.to_dict(target_context=context)
-    assert document["schema"] == PROJECT_JSON_V10_SCHEMA
+    assert document["schema"] == PROJECT_JSON_V11_SCHEMA
     assert document["sequence"]["program_settings"]["color_intent"] == {
         "primaries": "bt709",
         "transfer": "bt709",

@@ -43,8 +43,6 @@ from ._clip import (
     ClipElement,
     ClipEffect,
     ClipTransform,
-    TrackKind,
-    SubtitleElement,
     VideoElement,
 )
 from ._effects import (
@@ -76,22 +74,24 @@ from ._project_document_fields import (
     _time_document,
 )
 from ._types import JSONValue
-from .enums import ClipBlendMode, ClipEffectKind, ConformPolicy, EffectMaskShape
+from .enums import (
+    ClipBlendMode,
+    ClipEffectKind,
+    ConformPolicy,
+    EffectMaskShape,
+    TrackKind,
+)
 from .errors import CoreError
 
 __all__ = (
     "CLIP_DOCUMENT_TYPE",
     "TRACK_KIND_MEDIA_TOKEN",
-    "TRACK_KIND_SUBTITLE_TOKEN",
     "clip_document",
-    "track_kind_token",
     "parse_clip",
-    "parse_track_kind",
 )
 
 CLIP_DOCUMENT_TYPE = "clip"
 TRACK_KIND_MEDIA_TOKEN = TrackKind.MEDIA.value
-TRACK_KIND_SUBTITLE_TOKEN = TrackKind.SUBTITLE.value
 
 _CLIP_BASE_FIELDS = {
     "type",
@@ -154,37 +154,8 @@ _MEDIA_ELEMENT_FIELDS = _ELEMENT_IDENTITY_FIELDS | {
     "conform",
 }
 _AUDIO_ELEMENT_FIELDS = _MEDIA_ELEMENT_FIELDS | {"muted", "mix"}
-_SUBTITLE_ELEMENT_FIELDS = {"kind", "id", "text", "clip_range"}
 
 
-def track_kind_token(clip: Clip) -> str:
-    """Return the target ``TrackKind`` token required by ``clip``.
-
-    ``TrackKind`` itself is switched to ``MEDIA``/``SUBTITLE`` only in the
-    atomic cutover, so the token comes from the stable domain predicate
-    :attr:`Clip.track_kind` rather than from a second enum.
-    """
-
-    if not isinstance(clip, Clip):
-        raise TypeError("track_kind_token requires a Clip")
-    return clip.track_kind.value
-
-
-def parse_track_kind(value: object, path: str) -> TrackKind:
-    """Decode a target ``TrackKind`` token, rejecting ``video``/``audio``."""
-
-    token = _string(value, path)
-    if token not in {
-        TrackKind.MEDIA.value,
-        TrackKind.SUBTITLE.value,
-    }:
-        raise ProjectFormatError(
-            ProjectFormatErrorCode.INVALID_FIELD,
-            "Track kind must be media or subtitle",
-            path=path,
-            details={"value": token},
-        )
-    return TrackKind(token)
 
 
 def clip_document(clip: Clip) -> dict[str, JSONValue]:
@@ -865,13 +836,6 @@ def _invalid_compositing(path: str, message: str) -> None:
 
 
 def _element_document(element: ClipElement) -> dict[str, JSONValue]:
-    if isinstance(element, SubtitleElement):
-        return {
-            "kind": element.kind.value,
-            "id": element.id,
-            "text": element.text,
-            "clip_range": _range_document(element.clip_range),
-        }
     document: dict[str, JSONValue] = {
         "kind": element.kind.value,
         "id": element.id,
@@ -900,12 +864,9 @@ def _parse_element(value: object, path: str) -> ClipElement:
     if kind == "audio":
         _require_closed_fields(data, path, _AUDIO_ELEMENT_FIELDS)
         return _parse_audio_element(data, path)
-    if kind == "subtitle":
-        _require_closed_fields(data, path, _SUBTITLE_ELEMENT_FIELDS)
-        return _parse_subtitle_element(data, path)
     raise ProjectFormatError(
         ProjectFormatErrorCode.INVALID_FIELD,
-        "Element kind must be video, audio or subtitle",
+        "Element kind must be video or audio",
         path=f"{path}.kind",
         details={"value": kind},
     )
@@ -969,25 +930,6 @@ def _parse_audio_mix(value: object, path: str) -> AudioElementMix:
         raise ProjectFormatError(
             ProjectFormatErrorCode.INVALID_FIELD, error.message, path=path,
         ) from error
-
-
-def _parse_subtitle_element(
-    data: Mapping[str, object], path: str
-) -> SubtitleElement:
-    try:
-        return SubtitleElement(
-            id=_string(_required(data, "id", f"{path}.id"), f"{path}.id"),
-            text=_string(
-                _required(data, "text", f"{path}.text"),
-                f"{path}.text",
-            ),
-            clip_range=_parse_range(
-                _required(data, "clip_range", f"{path}.clip_range"),
-                f"{path}.clip_range",
-            ),
-        )
-    except CoreError as error:
-        raise _format_from_core(error) from error
 
 
 def _element_identity_fields(

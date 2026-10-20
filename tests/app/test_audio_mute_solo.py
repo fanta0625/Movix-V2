@@ -1,7 +1,12 @@
 """Persistent Clip mute / Track mute / Track solo transaction and router tests."""
 
 from __future__ import annotations
-from tests.core.support import insert_av_clip, insert_media_clip
+from tests.core.support import (
+    insert_av_clip,
+    insert_caption_track,
+    insert_media_clip,
+    make_caption_track,
+)
 
 from fractions import Fraction
 from pathlib import Path
@@ -277,12 +282,15 @@ def test_locked_track_rejects_clip_mute_track_mute_and_solo() -> None:
     ).audio_elements[0].muted is False
 
 
-def test_non_audio_targets_reject_audio_mix_controls() -> None:
-    _, session = stage_session(project=_make_audio_project())
+def test_non_media_targets_reject_audio_mix_controls() -> None:
+    project = _make_audio_project()
+    insert_caption_track(
+        project.edit_timeline(project.timeline.id),
+        track_id="track-s1",
+        name="S1",
+    )
+    _, session = stage_session(project=project)
     coordinator = TimelineEditCoordinator(project_session=session)
-    assert coordinator.add_track(
-        TrackKind.SUBTITLE, name="S1", track_id="track-s1"
-    ).status is ProjectEditStatus.COMMITTED
 
     assert coordinator.set_track_mute("track-s1", True).status is (
         ProjectEditStatus.REJECTED
@@ -290,7 +298,7 @@ def test_non_audio_targets_reject_audio_mix_controls() -> None:
     assert coordinator.set_track_solo("track-s1", True).status is (
         ProjectEditStatus.REJECTED
     )
-    # Setting the only legal value on a Subtitle Track is a formal no-op.
+    # Setting the only legal value on a Caption Track is a formal no-op.
     assert coordinator.set_track_mute("track-s1", False).status is (
         ProjectEditStatus.NO_OP
     )
@@ -368,12 +376,13 @@ def test_combined_mute_and_lock_transaction_undoes_and_redoes() -> None:
     assert after_redo.project.timeline.get_track("track-a1").locked is True
 
 
-def test_core_rejects_mute_and_solo_on_subtitle_tracks() -> None:
+def test_core_rejects_mute_and_solo_on_caption_tracks() -> None:
     with pytest.raises(CoreError) as raised:
         Track(
             id="track-s1",
             name="S1",
-            kind=TrackKind.SUBTITLE,
+            kind=TrackKind.CAPTION,
+            caption=make_caption_track(),
             muted=True,
         )
     assert raised.value.code is ErrorCode.INVALID_TRACK
@@ -381,7 +390,8 @@ def test_core_rejects_mute_and_solo_on_subtitle_tracks() -> None:
         Track(
             id="track-s1",
             name="S1",
-            kind=TrackKind.SUBTITLE,
+            kind=TrackKind.CAPTION,
+            caption=make_caption_track(),
             soloed=True,
         )
     assert raised.value.code is ErrorCode.INVALID_TRACK

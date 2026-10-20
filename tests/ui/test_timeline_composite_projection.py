@@ -29,10 +29,10 @@ from movix.core._clip import (
     AudioElement,
     Clip,
     ClipCompositing,
-    SubtitleElement,
     VideoElement,
 )
 from movix.core import Project
+from tests.core.support import insert_caption_track
 from movix.ui.viewmodel import ClipKind, TimelineViewModel
 from movix.ui.viewmodel._timeline_render_projection import (
     _TimelineRenderProjection,
@@ -85,7 +85,7 @@ def _project() -> Project:
     )
     editor = project.edit_timeline("timeline-1")
     editor.add_track(track_id="track-m1", name="M1", kind=TrackKind.MEDIA)
-    editor.add_track(track_id="track-s1", name="S1", kind=TrackKind.SUBTITLE)
+    insert_caption_track(editor, track_id="track-s1", name="S1")
     editor.add_track(track_id="track-m2", name="M2", kind=TrackKind.MEDIA)
     editor.set_main_media_track("track-m1")
 
@@ -123,16 +123,7 @@ def _project() -> Project:
             compositing=ClipCompositing(),
         ),
     )
-    editor.insert_clip(
-        "track-s1",
-        Clip(
-            id="clip-subtitle",
-            name="Cue",
-            timeline_range=TimeRange(Time.zero(), Time.seconds(1)),
-            elements=(SubtitleElement("el-subtitle", "Hello", local),),
-            primary_element_id="el-subtitle",
-        ),
-    )
+
     editor.insert_clip(
         "track-m2",
         Clip(
@@ -189,7 +180,7 @@ def _plan_for_clip(projection: _TimelineRenderProjection, clip_id: str):
 
 def test_one_clip_projects_to_one_clip_view() -> None:
     view_model = _view_model()
-    assert len(view_model.clips) == 3
+    assert len(view_model.clips) == 2
 
     clip = next(item for item in view_model.clips if item.id == "clip-av")
     assert clip.kind is ClipKind.MEDIA
@@ -211,20 +202,39 @@ def test_track_kinds_and_order_follow_the_composite_graph() -> None:
         (track.id, track.index, track.kind) for track in view_model.tracks
     ] == [
         ("track-m1", 0, TrackKind.MEDIA),
-        ("track-s1", 1, TrackKind.SUBTITLE),
+        ("track-s1", 1, TrackKind.CAPTION),
         ("track-m2", 2, TrackKind.MEDIA),
     ]
     assert view_model.main_media_track_id == "track-m1"
 
 
-def test_subtitle_only_clip_is_a_text_card_without_media_identity() -> None:
-    view_model = _view_model()
-    clip = next(item for item in view_model.clips if item.id == "clip-subtitle")
-    assert clip.kind is ClipKind.TEXT
-    assert clip.has_video is False
-    assert clip.has_audio is False
-    assert clip.element_ids == ("el-subtitle",)
-    assert clip.asset_id is None
+def test_caption_track_owns_no_clip_card() -> None:
+    from movix.core import CaptionCue
+
+    project = _project()
+    editor = project.edit_timeline(project.timeline.id)
+    track = project.timeline.get_track("track-s1")
+    editor.replace_caption(
+        "track-s1",
+        track.caption.with_cues(
+            (
+                CaptionCue(
+                    "cue-1",
+                    "Hello",
+                    TimeRange(Time.zero(), Time.seconds(1)),
+                ),
+            )
+        ),
+    )
+    view_model = TimelineViewModel.from_timeline(
+        project.timeline,
+        edit_rate=project.sequence.program_settings.edit_rate,
+        track_height=64,
+        main_media_track_id="track-m1",
+    )
+    assert all(item.track_id != "track-s1" for item in view_model.clips)
+    lanes = {track.id: track for track in view_model.tracks}
+    assert lanes["track-s1"].kind is TrackKind.CAPTION
 
 
 def test_audio_only_clip_projects_its_audio_element_identity() -> None:
@@ -242,15 +252,15 @@ def test_audio_only_clip_projects_its_audio_element_identity() -> None:
 def test_each_clip_projects_to_exactly_one_visible_card() -> None:
     projection = _TimelineRenderProjection(_view_model())
     snapshot = projection.snapshot
-    assert len(snapshot.cards) == 3
+    assert len(snapshot.cards) == 2
     # A composite A/V Clip with one video and two audio elements is one card,
-    # never three member cards.
-    assert len(snapshot.clips) == 3
+    # never three member cards; a Caption Track contributes no card at all.
+    assert len(snapshot.clips) == 2
     card_clip_ids = {
         projection._resolve_clip_id(card.visual_key)
         for card in snapshot.cards
     }
-    assert card_clip_ids == {"clip-av", "clip-subtitle", "clip-audio-only"}
+    assert card_clip_ids == {"clip-av", "clip-audio-only"}
 
 
 def test_audio_only_clip_waveform_source_carries_the_audio_element_id() -> None:
@@ -288,12 +298,17 @@ def test_multi_audio_clip_plans_every_element_as_a_stable_lane() -> None:
     assert all(lane.card_visual_key == lanes[0].card_visual_key for lane in lanes)
 
 
-def test_subtitle_element_produces_no_waveform_lane() -> None:
+def test_caption_track_produces_no_waveform_lane() -> None:
     projection = _TimelineRenderProjection(_view_model())
+    caption_cards = {
+        card.visual_key
+        for card in projection.snapshot.cards
+        if projection._resolve_clip_id(card.visual_key) == "clip-subtitle"
+    }
+    assert caption_cards == set()
     assert all(
-        source.audio_clip_id != "clip-subtitle"
-        for lane_sources in projection._waveform_sources.values()
-        for source in lane_sources
+        projection._resolve_clip_id(card_key) != "clip-subtitle"
+        for card_key in projection._waveform_sources
     )
 
 
@@ -426,7 +441,6 @@ def test_card_visual_keys_resolve_to_real_track_identity() -> None:
         assert projection._resolve_visual_key(clip_id) == card.visual_key
     assert by_clip == {
         "clip-av": "track-m1",
-        "clip-subtitle": "track-s1",
         "clip-audio-only": "track-m2",
     }
 
@@ -474,8 +488,8 @@ def test_card_has_audio_flag_drives_the_filmstrip_region() -> None:
     assert has_audio["clip-av"] is True
     assert has_audio["clip-audio-only"] is True
     assert has_audio["clip-video-only"] is False
-    assert has_audio["clip-subtitle"] is False
-    # No waveform lane is planned for a video-only or subtitle-only card.
+
+    # No waveform lane is planned for a video-only card.
     assert "clip-video-only" not in {
         projection._resolve_clip_id(key)
         for key in projection._waveform_sources

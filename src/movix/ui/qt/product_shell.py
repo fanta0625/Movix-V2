@@ -42,9 +42,15 @@ except ModuleNotFoundError as error:
     raise
 
 from movix.app import (
+    AddCaptionCueCommandPayload,
+    AddCaptionTrackCommandPayload,
     AddMarkerCommandPayload,
     AddTimelineTransitionCommandPayload,
     AddTrackCommandPayload,
+    CaptionImportCommandPayload,
+    CaptionImportOwner,
+    CaptionImportRequest,
+    CaptionSidecarCommandPayload,
     CommandDialogCancelledPayload,
     CommandId,
     CommandResultStatus,
@@ -69,6 +75,7 @@ from movix.app import (
     MediaRemoveAssetConfirmation,
     MediaReplaceConfirmation,
     MediaStreamReselectConfirmation,
+    MergeCaptionCuesCommandPayload,
     MoveMarkerCommandPayload,
     NewWorkspaceProjectRequest,
     OpenWorkspaceProjectRequest,
@@ -78,12 +85,20 @@ from movix.app import (
     PlaybackStatus,
     RecordRange,
     RecolorMarkerCommandPayload,
+    RemoveCaptionCuesCommandPayload,
+    RemoveCaptionTrackCommandPayload,
     RemoveTrackCommandPayload,
     RenameMarkerCommandPayload,
     RenameTrackCommandPayload,
     ReorderTrackCommandPayload,
+    ReplaceCaptionFontCommandPayload,
     SelectionSummary,
+    SetCaptionCueCommandPayload,
+    SetCaptionLanguageCommandPayload,
+    SetCaptionStyleCommandPayload,
     SetClipMuteCommandPayload,
+    SetMainCaptionTrackCommandPayload,
+    SplitCaptionCueCommandPayload,
     SetClipBlendModeCommandPayload,
     SetClipColorCommandPayload,
     SetClipOpacityCommandPayload,
@@ -195,6 +210,7 @@ from movix.ui.viewmodel._timeline_render_projection import (
 )
 from ._timeline_quick_adapter import (
     _BladeSplitRequest,
+    _CaptionCueEditRequest,
     _TimelineQuickAdapter,
     _TrackHeaderAction,
     _TrackHeaderIntent,
@@ -222,6 +238,8 @@ from ._workspace_timeline_resource import _WorkspaceTimelineResourceRuntime
 from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._audio_mix_panel import _AudioMixPanel
+from ._caption_import_dialog import _CaptionImportDialog
+from ._caption_panel import _CaptionPanel
 from ._transition_inspection_panel import (
     _TransitionCommitRequest,
     _TransitionInspectionPanel,
@@ -371,6 +389,40 @@ def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | No
     if edit is not None and edit.error is not None:
         return edit.error.cause_code or edit.error.code.value
     return None
+
+
+def _caption_cue_rejection_code(result: WorkspaceCommandResult) -> str | None:
+    """Return the exact Core cause of one rejected caption cue edit.
+
+    A rejected caption edit carries the Core reason as the owner-error
+    ``cause_code`` detail (or as the edit result's own cause), so the Timeline
+    can show the precise reason (``caption_overlap``, ``frame_misaligned``,
+    ``track_locked``) instead of only the generic transaction code. Recovery
+    actions never parse message text, so the code is preferred.
+    """
+
+    owner_error = result.owner_error
+    for name, value in getattr(owner_error, "details", ()) or ():
+        if name == "cause_code" and isinstance(value, str) and value:
+            return value
+    edit = result.project_edit_result
+    error = None if edit is None else edit.error
+    if error is not None:
+        cause = getattr(error, "cause_code", None)
+        if isinstance(cause, str) and cause:
+            return cause
+        details = getattr(error, "details", None)
+        if details is None:
+            details = getattr(error, "_details", None)
+        try:
+            core_code = (
+                None if details is None else details.get("core_code")
+            )
+        except (AttributeError, TypeError):
+            core_code = None
+        if isinstance(core_code, str) and core_code:
+            return core_code
+    return _timeline_command_rejection_code(result)
 
 
 def _same_import_target_revision(
@@ -580,6 +632,13 @@ class _TabRuntime:
     last_content_end: Time | None = None
     audio_mix_panel: _AudioMixPanel | None = None
     transition_inspection_panel: _TransitionInspectionPanel | None = None
+    caption_panel: _CaptionPanel | None = None
+    # Per-tab session-only caption import correlation: the exact request id of
+    # the SRT candidate the Inspector is waiting for. A late result whose id no
+    # longer matches is discarded and can never reach the Project.
+    caption_import_request_id: str | None = None
+    caption_import_owner: CaptionImportOwner | None = None
+    caption_selected_cue_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -1990,6 +2049,12 @@ class WorkspaceWindow(QMainWindow):
                         self._command_router._unbind_preview_runtime(
                             runtime.preview_runtime
                         )
+                    if runtime.caption_import_owner is not None:
+                        # A closed tab can never accept a late SRT candidate.
+                        runtime.caption_import_owner.close()
+                        runtime.caption_import_owner = None
+                    runtime.caption_import_request_id = None
+                    runtime.caption_selected_cue_id = None
                     self._tabs_by_id.pop(tab_id, None)
                     self._monitor_bypass_by_tab.pop(tab_id, None)
                     self._monitor_color_bypass_by_tab.pop(tab_id, None)
@@ -2332,6 +2397,9 @@ class WorkspaceWindow(QMainWindow):
         )
         transition_panel.project(project, tab.project_revision, ())
         content_layout.insertWidget(content_layout.count() - 1, transition_panel)
+        caption_panel = _CaptionPanel(panel._scroll_content)
+        caption_panel.project(project, tab.project_revision)
+        content_layout.insertWidget(content_layout.count() - 1, caption_panel)
         export_panel = ExportPanel(page)
         export_panel.hide()
         media_panel_runtime = _WorkspaceMediaPanelRuntime(
@@ -2400,17 +2468,53 @@ class WorkspaceWindow(QMainWindow):
             last_content_end=project.timeline.duration,
             audio_mix_panel=audio_panel,
             transition_inspection_panel=transition_panel,
+            caption_panel=caption_panel,
         )
         audio_panel.apply_requested.connect(
             lambda payload: self._dispatch_clip_compositing(
                 runtime, CommandId.EDIT_SET_AUDIO_MIX, payload,
             )
         )
+        caption_panel.track_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_caption_track(
+                owned, payload
+            )
+        )
+        caption_panel.cue_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_caption_cue(
+                owned, payload
+            )
+        )
+        caption_panel.rename_requested.connect(
+            lambda track_id, name, owned=runtime: (
+                self._dispatch_caption_track_rename(owned, track_id, name)
+            )
+        )
+        caption_panel.cue_selected.connect(
+            lambda cue_id, owned=runtime: self._on_caption_cue_selected(
+                owned, cue_id
+            )
+        )
+        caption_panel.import_requested.connect(
+            lambda owned=runtime: self._open_caption_import(owned)
+        )
+        caption_panel.sidecar_requested.connect(
+            lambda owned=runtime: self._open_caption_sidecar(owned)
+        )
+        caption_panel.font_observed.connect(
+            lambda payload, owned=runtime: self._observe_caption_font(
+                owned, payload
+            )
+        )
+        self._refresh_caption_font_families(caption_panel)
         workspace_layout.audio_mix_requested.connect(
             lambda: self._show_audio_mix(runtime)
         )
         workspace_layout.transition_inspection_requested.connect(
             lambda: self._show_transition_inspection(runtime)
+        )
+        workspace_layout.captions_requested.connect(
+            lambda: self._show_captions(runtime)
         )
         transition_panel.commit_requested.connect(
             lambda request, owned=runtime: self._dispatch_transition_request(
@@ -2955,6 +3059,16 @@ class WorkspaceWindow(QMainWindow):
                 owned, clip_id
             )
         )
+        timeline.caption_cue_selected.connect(
+            lambda cue_id, owned=runtime: self._on_caption_cue_selected(
+                owned, str(cue_id)
+            )
+        )
+        timeline.caption_cue_edit_requested.connect(
+            lambda request, owned=runtime: self._dispatch_caption_cue_edit(
+                owned, request
+            )
+        )
         timeline.drag_active_changed.connect(
             lambda active, owned=runtime: self._publish_timeline_drag(owned, active)
         )
@@ -3007,6 +3121,29 @@ class WorkspaceWindow(QMainWindow):
             panel.track.setFocus(Qt.FocusReason.OtherFocusReason)
 
         QTimer.singleShot(0, focus_audio_controls)
+
+    def _show_captions(self, runtime: _TabRuntime) -> None:
+        """Reveal the caption editor without changing project state."""
+        panel = runtime.caption_panel
+        if runtime is not self._current_runtime() or panel is None:
+            return
+        layout = runtime.workspace_layout
+        if layout.panel_stack.currentWidget() is runtime.export_panel:
+            self._actions["export"].trigger()
+            if layout.panel_stack.currentWidget() is runtime.export_panel:
+                return
+        layout.expand_dock()
+        layout._set_active_rail_section("captions")
+
+        def focus_caption_controls() -> None:
+            if runtime is not self._current_runtime():
+                return
+            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
+                panel.track, 0, 48,
+            )
+            panel.track.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        QTimer.singleShot(0, focus_caption_controls)
 
     def _show_transition_inspection(self, runtime: _TabRuntime) -> None:
         """Reveal read-only cut estimates through the Workspace rail."""
@@ -3241,6 +3378,7 @@ class WorkspaceWindow(QMainWindow):
                 runtime.audio_mix_panel.project(
                     session.project, session.editing.version, selected,
                 )
+        self._refresh_caption_panel(runtime, tab)
         if len(selected) != 1:
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
@@ -4396,6 +4534,640 @@ class WorkspaceWindow(QMainWindow):
                 )
             )
         return result
+
+    # -- Captions ------------------------------------------------------
+
+    def _caption_command_id(self, payload: object) -> object | None:
+        mapping = {
+            AddCaptionTrackCommandPayload: CommandId.EDIT_ADD_CAPTION_TRACK,
+            RemoveCaptionTrackCommandPayload: (
+                CommandId.EDIT_REMOVE_CAPTION_TRACK
+            ),
+            SetMainCaptionTrackCommandPayload: (
+                CommandId.EDIT_SET_MAIN_CAPTION_TRACK
+            ),
+            SetCaptionLanguageCommandPayload: (
+                CommandId.EDIT_SET_CAPTION_LANGUAGE
+            ),
+            SetCaptionStyleCommandPayload: CommandId.EDIT_SET_CAPTION_STYLE,
+            ReplaceCaptionFontCommandPayload: (
+                CommandId.EDIT_REPLACE_CAPTION_FONT
+            ),
+            AddCaptionCueCommandPayload: CommandId.EDIT_ADD_CAPTION_CUE,
+            SetCaptionCueCommandPayload: CommandId.EDIT_SET_CAPTION_CUE,
+            RemoveCaptionCuesCommandPayload: (
+                CommandId.EDIT_REMOVE_CAPTION_CUES
+            ),
+            SplitCaptionCueCommandPayload: CommandId.EDIT_SPLIT_CAPTION_CUE,
+            MergeCaptionCuesCommandPayload: CommandId.EDIT_MERGE_CAPTION_CUES,
+            CaptionImportCommandPayload: CommandId.CAPTION_IMPORT_COMMIT,
+            CaptionSidecarCommandPayload: CommandId.EXPORT_CAPTION_SIDECAR,
+        }
+        return mapping.get(type(payload))
+
+    def _dispatch_caption_payload(
+        self,
+        runtime: _TabRuntime,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        command_id = self._caption_command_id(payload)
+        if command_id is None:
+            return None
+        panel = runtime.caption_panel
+        if command_id is CommandId.EXPORT_CAPTION_SIDECAR:
+            return self._dispatch_caption_sidecar(runtime, payload)
+        result = self._dispatch_clip_compositing(
+            runtime, command_id, payload,
+        )
+        if panel is not None and result is not None and (
+            result.status is not CommandResultStatus.EXECUTED
+        ):
+            panel.set_feedback(
+                panel.tr(
+                    "The caption change was not saved. Check the Track lock, "
+                    "cue overlap and project revision."
+                )
+            )
+        elif panel is not None:
+            panel.set_feedback("")
+        return result
+
+    def _dispatch_caption_track(
+        self,
+        runtime: _TabRuntime,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        return self._dispatch_caption_payload(runtime, payload)
+
+    def _dispatch_caption_cue(
+        self,
+        runtime: _TabRuntime,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        return self._dispatch_caption_payload(runtime, payload)
+
+    def _dispatch_caption_track_rename(
+        self,
+        runtime: _TabRuntime,
+        track_id: str,
+        name: str,
+    ) -> WorkspaceCommandResult | None:
+        return self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_RENAME_TRACK,
+            RenameTrackCommandPayload(track_id, name),
+        )
+
+    def _dispatch_caption_sidecar(
+        self,
+        runtime: _TabRuntime,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        if not isinstance(payload, CaptionSidecarCommandPayload):
+            return None
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        state = self._workspace.observe()
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == runtime.tab_id
+                and item.session_id == runtime.session_id
+                and item.runtime_id == runtime.runtime_id
+                and item.runtime_generation == runtime.runtime_generation
+            ),
+            None,
+        )
+        if tab is None or state.current_tab_id != runtime.tab_id:
+            return None
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"caption-sidecar-{uuid4().hex}",
+                CommandId.EXPORT_CAPTION_SIDECAR,
+                state.workspace_revision,
+                target=self._target_for_tab(tab),
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        panel = runtime.caption_panel
+        if panel is not None:
+            if result.status is CommandResultStatus.EXECUTED:
+                panel.set_feedback(
+                    panel.tr("SRT sidecar published to {path}").format(
+                        path=payload.target_path
+                    )
+                )
+            else:
+                panel.set_feedback(
+                    panel.tr(
+                        "The SRT sidecar was not published. Check the main "
+                        "caption track, the target and the project revision."
+                    )
+                )
+        return result
+
+    def _on_caption_cue_selected(
+        self,
+        runtime: _TabRuntime,
+        cue_id: str,
+    ) -> None:
+        """Session-only cue selection shared by the Inspector list and Timeline.
+
+        ``_TabRuntime.caption_selected_cue_id`` is the single owner of "which
+        cue is selected": the Inspector list and the Timeline cue rectangle both
+        read it, it never enters Project/history/dirty/revision, and the only
+        Program interaction is the existing discrete seek to the cue start.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        runtime.caption_selected_cue_id = cue_id
+        project = self._current_project_for(runtime)
+        if project is None:
+            return
+        try:
+            track = project.timeline.find_track_for_caption_cue(cue_id)
+        except Exception:
+            return
+        panel = runtime.caption_panel
+        if panel is not None:
+            # A Timeline cue may belong to another Caption Track than the one
+            # the Inspector currently projects; show the owning track first so
+            # the same cue is highlighted in the list.
+            panel.select_track(track.id)
+        self._publish_timeline_caption_selection(runtime)
+        tab = self._tab_for_runtime(runtime)
+        if tab is not None:
+            self._refresh_caption_panel(runtime, tab)
+        if track.caption is None:
+            return
+        for cue in track.caption.cues:
+            if cue.id == cue_id:
+                self._dispatch_preview_seek(runtime, cue.start)
+                return
+
+    def _publish_timeline_caption_selection(self, runtime: _TabRuntime) -> bool:
+        """Republish the accepted envelope so the selected cue repaints."""
+
+        tab = self._tab_for_runtime(runtime)
+        if tab is None:
+            return False
+        return self._publish_timeline_render(runtime, tab)
+
+    def _dispatch_caption_cue_edit(
+        self,
+        runtime: _TabRuntime,
+        request: object,
+    ) -> WorkspaceCommandResult | None:
+        """Commit one Timeline caption cue move/trim through the Router.
+
+        The frozen press correlation is re-validated against the current
+        runtime, tab and router revisions *before* the dispatch, so a late
+        release, a tab switch or a Project edit made elsewhere can never be
+        re-targeted at the latest state. The cue text is read from the current
+        Project here, so Qt never owns caption text.
+        """
+
+        if not isinstance(request, _CaptionCueEditRequest):
+            return None
+        correlation = request.correlation
+        state = self._workspace.observe()
+        if state.status is not WorkspaceStatus.ACTIVE:
+            return None
+        if state.current_tab_id != correlation.tab_id:
+            return None
+        tab = next(
+            (
+                item
+                for item in state.tabs
+                if item.tab_id == correlation.tab_id
+                and item.session_id == correlation.session_id
+            ),
+            None,
+        )
+        if tab is None or tab.status is not ProjectTabStatus.READY:
+            return None
+        if (
+            runtime.tab_id != correlation.tab_id
+            or runtime.session_id != correlation.session_id
+            or runtime.runtime_id != correlation.runtime_id
+            or runtime.runtime_generation != correlation.runtime_generation
+            or tab.runtime_id != correlation.runtime_id
+            or tab.runtime_generation != correlation.runtime_generation
+        ):
+            return None
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            return None
+        if projection is None or projection.interaction.timeline_drag_active:
+            return None
+        snapshot = projection.snapshot
+        if (
+            snapshot.tab_revision != correlation.tab_revision
+            or snapshot.session_revision != correlation.session_revision
+            or snapshot.project_revision != correlation.project_revision
+        ):
+            return None
+        project = self._current_project_for(runtime)
+        if project is None:
+            return None
+        try:
+            track = project.timeline.get_track(request.track_id)
+            cue = track.get_caption_cue(request.cue_id)
+        except Exception:
+            return None
+        if track.caption is None:
+            return None
+        result = self._dispatch_caption_payload(
+            runtime,
+            SetCaptionCueCommandPayload(
+                request.track_id,
+                request.cue_id,
+                cue.text,
+                request.start,
+                request.duration,
+            ),
+        )
+        if result is not None and result.status is not CommandResultStatus.EXECUTED:
+            # Rejected (locked Track, cue overlap, stale revision or frame
+            # misalignment): the accepted envelope still holds the pre-drag
+            # geometry and the Project/history/dirty/revision are unchanged.
+            runtime.timeline._set_caption_cue_rejection_feedback(
+                request.visual_key,
+                _caption_cue_rejection_code(result) or "caption_cue_rejected",
+            )
+        return result
+
+    def _current_project_for(self, runtime: _TabRuntime) -> object | None:
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=runtime.tab_id,
+                session_id=runtime.session_id,
+            ).observe()
+        except Exception:
+            return None
+        return session.project
+
+    def _refresh_caption_font_families(self, panel: _CaptionPanel) -> None:
+        """Load installed font families once per panel; degrade honestly."""
+
+        try:
+            from movix.media import caption_font_families
+
+            families = caption_font_families()
+        except Exception:
+            panel.set_font_families(())
+            panel.set_feedback(
+                panel.tr(
+                    "Caption font discovery is unavailable. Caption editing "
+                    "needs the native media build."
+                )
+            )
+            return
+        panel.set_font_families(tuple(families))
+
+    def _observe_caption_font(
+        self,
+        runtime: _TabRuntime,
+        payload: object,
+    ) -> None:
+        panel = runtime.caption_panel
+        project = self._current_project_for(runtime)
+        if panel is None or project is None or not isinstance(payload, tuple):
+            return
+        track_id, font = payload
+        text = self._caption_font_status(project, track_id, font)
+        panel.set_font_status(str(track_id), text)
+
+    def _caption_font_status(
+        self,
+        project: object,
+        track_id: object,
+        font: object,
+    ) -> str:
+        """Return one human-readable, non-mutating font reliability summary."""
+
+        try:
+            from movix.media import caption_missing_glyphs, observe_caption_font
+
+            observation = observe_caption_font(font)
+        except Exception:
+            return self.tr(
+                "Font reliability is unavailable in this build. Burn-in Export "
+                "stays blocked."
+            )
+        if not observation.available:
+            return self.tr(
+                "Font missing: {family}. Preview may only use a temporary "
+                "fallback and burn-in Export stays blocked until the font is "
+                "replaced."
+            ).format(family=font.family)
+        try:
+            track = project.timeline.get_track(track_id)
+            cues = () if track.caption is None else track.caption.cues
+            missing = caption_missing_glyphs(
+                font, [cue.text for cue in cues]
+            )
+        except Exception:
+            return self.tr(
+                "Glyph coverage could not be observed. Burn-in Export stays "
+                "blocked."
+            )
+        if missing:
+            return self.tr(
+                "Missing glyphs in {family}: {codepoints}. Burn-in Export stays "
+                "blocked until the font or the text is fixed."
+            ).format(
+                family=font.family,
+                codepoints=", ".join(f"U+{code:04X}" for code in missing[:8]),
+            )
+        return self.tr(
+            "Font available: {family} {weight}. Glyph coverage is complete for "
+            "this track."
+        ).format(
+            family=observation.resolved_family or font.family,
+            weight=observation.matched_weight,
+        )
+
+    def _refresh_caption_panel(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+    ) -> None:
+        panel = runtime.caption_panel
+        if panel is None:
+            return
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return
+        panel.project(
+            project,
+            tab.project_revision,
+            selected_cue_id=runtime.caption_selected_cue_id,
+            keep_drafts=True,
+        )
+        track_id = panel.current_track_id()
+        if track_id is None:
+            return
+        track = project.timeline.get_track(track_id)
+        if track.caption is None:
+            return
+        panel.set_font_status(
+            track_id,
+            self._caption_font_status(
+                project, track_id, track.caption.style.font
+            ),
+        )
+
+    def _open_caption_import(self, runtime: _TabRuntime) -> None:
+        panel = runtime.caption_panel
+        project = self._current_project_for(runtime)
+        if panel is None or project is None:
+            return
+        path = self._choose_caption_import_path()
+        if path is None:
+            return
+        tab = self._tab_for_runtime(runtime)
+        if tab is None:
+            return
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id, session_id=runtime.session_id,
+        ).observe()
+        target = panel.import_target(
+            new_track_id=f"caption-{uuid4().hex}",
+            name=path.stem,
+        )
+        if isinstance(target, str):
+            messages = {
+                "caption_import_language_required": panel.tr(
+                    "Set the caption language before importing SRT captions."
+                ),
+                "caption_import_language_invalid": panel.tr(
+                    "The language tag is not a valid BCP-47 tag"
+                ),
+                "caption_import_font_unavailable": panel.tr(
+                    "Caption font discovery is unavailable. SRT import needs "
+                    "the native media build."
+                ),
+            }
+            panel.set_feedback(
+                messages.get(
+                    target,
+                    panel.tr("The SRT import target is not available"),
+                )
+            )
+            return
+        existing: tuple[object, ...] = ()
+        if target.track_id is not None:
+            track = project.timeline.get_track(target.track_id)
+            existing = () if track.caption is None else track.caption.cues
+        owner = runtime.caption_import_owner
+        if owner is None:
+            owner = CaptionImportOwner()
+            runtime.caption_import_owner = owner
+        request = CaptionImportRequest(
+            request_id=f"caption-import-{uuid4().hex}",
+            tab_id=runtime.tab_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            version=session.editing.version,
+            edit_rate=project.sequence.program_settings.edit_rate,
+            target=target,
+            source_path=str(path),
+            existing_cues=existing,
+        )
+        runtime.caption_import_request_id = request.request_id
+        panel.set_feedback(panel.tr("Reading the SRT candidate\u2026"))
+        owner.submit(path, request)
+        self._poll_caption_import(runtime, owner, request)
+
+    def _poll_caption_import(
+        self,
+        runtime: _TabRuntime,
+        owner: CaptionImportOwner,
+        request: CaptionImportRequest,
+    ) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            owner.cancel()
+            return
+        if runtime.caption_import_request_id != request.request_id:
+            return
+        candidate = owner.take_completed()
+        if candidate is None:
+            QTimer.singleShot(
+                50, lambda: self._poll_caption_import(runtime, owner, request)
+            )
+            return
+        self._present_caption_import(runtime, candidate)
+
+    def _present_caption_import(
+        self,
+        runtime: _TabRuntime,
+        candidate: object,
+    ) -> None:
+        from movix.app import CaptionImportCandidate
+
+        panel = runtime.caption_panel
+        if panel is None or not isinstance(candidate, CaptionImportCandidate):
+            return
+        if runtime.caption_import_request_id != candidate.request.request_id:
+            return
+        dialog = _CaptionImportDialog(self)
+        dialog.set_candidate(candidate)
+        dialog.commit_requested.connect(
+            lambda value, owned=runtime: self._commit_caption_import(
+                owned, value, dialog
+            )
+        )
+        dialog.rejected.connect(lambda: panel.set_feedback(""))
+        dialog.exec()
+
+    def _commit_caption_import(
+        self,
+        runtime: _TabRuntime,
+        candidate: object,
+        dialog: _CaptionImportDialog,
+    ) -> None:
+        from movix.app import CaptionImportCandidate
+        from movix.app.caption_commands import validate_caption_import_binding
+
+        panel = runtime.caption_panel
+        project = self._current_project_for(runtime)
+        if panel is None or project is None:
+            return
+        if not isinstance(candidate, CaptionImportCandidate):
+            return
+        if runtime.caption_import_request_id != candidate.request.request_id:
+            dialog.reject()
+            panel.set_feedback(
+                panel.tr("The SRT candidate is no longer current")
+            )
+            return
+        session = self._workspace.get_project_session(
+            tab_id=runtime.tab_id, session_id=runtime.session_id,
+        ).observe()
+        reason = validate_caption_import_binding(
+            candidate,
+            project,
+            tab_id=runtime.tab_id,
+            session_id=runtime.session_id,
+            runtime_id=runtime.runtime_id,
+            runtime_generation=runtime.runtime_generation,
+            current=session.editing.version,
+        )
+        if reason is not None:
+            dialog.reject()
+            panel.set_feedback(
+                panel.tr(
+                    "The SRT candidate is stale. Reopen the import to review "
+                    "the current Project."
+                )
+            )
+            return
+        # The review dialog is modal and every command is blocked while it is
+        # open, so acceptance closes it before the one atomic commit.
+        dialog.accept()
+        QApplication.processEvents()
+        result = self._dispatch_caption_payload(
+            runtime, CaptionImportCommandPayload(candidate)
+        )
+        runtime.caption_import_request_id = None
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            panel.set_feedback(
+                panel.tr("Imported {count} caption cue(s)").format(
+                    count=len(candidate.cues)
+                )
+            )
+        else:
+            panel.set_feedback(
+                panel.tr(
+                    "The SRT import was not applied. The Project is unchanged."
+                )
+            )
+
+    def _open_caption_sidecar(self, runtime: _TabRuntime) -> None:
+        panel = runtime.caption_panel
+        project = self._current_project_for(runtime)
+        if panel is None or project is None:
+            return
+        path = self._choose_caption_sidecar_path(project)
+        if path is None:
+            return
+        try:
+            observation = observe_local_file(path)
+        except ExportTargetObservationError:
+            panel.set_feedback(
+                panel.tr("The SRT target could not be observed")
+            )
+            return
+        if observation.existed and not self._confirm_caption_sidecar_overwrite(
+            path
+        ):
+            panel.set_feedback("")
+            return
+        self._dispatch_caption_payload(
+            runtime, CaptionSidecarCommandPayload(str(path), observation)
+        )
+
+    def _tab_for_runtime(
+        self, runtime: _TabRuntime
+    ) -> ProjectTabState | None:
+        state = self._workspace.observe()
+        for tab in state.tabs:
+            if tab.tab_id == runtime.tab_id and (
+                tab.session_id == runtime.session_id
+            ):
+                return tab
+        return None
+
+    def _choose_caption_import_path(self) -> Path | None:
+        value, _ = QFileDialog.getOpenFileName(
+            self,
+            self.tr("Import SRT captions"),
+            "",
+            self.tr("SubRip Subtitle (*.srt)"),
+        )
+        return Path(value) if value else None
+
+    def _choose_caption_sidecar_path(self, project: object) -> Path | None:
+        default_name = ""
+        main_id = getattr(project.sequence, "main_caption_track_id", None)
+        if main_id is not None:
+            default_name = f"{main_id}.srt"
+        value, _ = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Export SRT sidecar"),
+            default_name,
+            self.tr("SubRip Subtitle (*.srt)"),
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not value:
+            return None
+        path = Path(value)
+        if path.suffix.lower() != ".srt":
+            path = path.with_suffix(".srt")
+        return Path(os.path.normpath(str(path)))
+
+    def _confirm_caption_sidecar_overwrite(self, path: Path) -> bool:
+        answer = _MessageDialog.choose(
+            self,
+            title=self.tr("Replace Existing SRT"),
+            message=self.tr(
+                "Replace this exact SRT file?\n%1\n\nThe video Export is a "
+                "separate file; no cross-file atomic guarantee is offered."
+            ).replace("%1", str(path)),
+            actions=(
+                _DialogAction("cancel", self.tr("Cancel"), accept=False),
+                _DialogAction("replace", self.tr("Replace"), primary=True),
+            ),
+            default="cancel",
+        )
+        return answer == "replace"
 
     def _dispatch_preview_command(
         self,
@@ -5598,6 +6370,7 @@ class WorkspaceWindow(QMainWindow):
             playhead=projection.playhead,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
+            caption_cue_id=runtime.caption_selected_cue_id,
         )
         if view_model is None:
             envelope = owner.publish_selection(**owner_kwargs)
@@ -5731,6 +6504,11 @@ class WorkspaceWindow(QMainWindow):
             # A razor press or a ruler/playhead scrub owns no Timeline edit
             # binding or drag state; only the Escape arbitration above is needed
             # so it stays cancellable.
+            return
+        if runtime.timeline.has_active_caption_cue_drag:
+            # A caption cue gesture is session-only and dispatches through the
+            # Caption command path, so it owns no Clip drag binding. Only the
+            # Escape arbitration above belongs to this lifecycle call.
             return
         if not active:
             self._flush_pending_program_playhead(runtime)
@@ -5889,6 +6667,7 @@ class WorkspaceWindow(QMainWindow):
                 or runtime.timeline.has_active_marker_drag
                 or runtime.timeline.has_active_playhead_scrub
                 or runtime.timeline.has_active_blade
+                or runtime.timeline.has_active_caption_cue_drag
             ):
                 self._cancel_runtime_drag(runtime)
 

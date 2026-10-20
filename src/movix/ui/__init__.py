@@ -15,6 +15,7 @@ from .intents import (
 )
 from ._color_editor import ClipColorProjection
 from .preview import (
+    PreviewCaptionRequest,
     PreviewError,
     PreviewErrorKind,
     PreviewFrame,
@@ -29,6 +30,7 @@ __all__ = [
     "DeleteClipIntent",
     "MoveClipIntent",
     "MoveMarkerIntent",
+    "PreviewCaptionRequest",
     "PreviewError",
     "PreviewErrorKind",
     "PreviewFrame",

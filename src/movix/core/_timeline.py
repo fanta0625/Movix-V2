@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from ._audio_mix import validate_audio_level
+from ._caption import CaptionCue, CaptionTrack
 from ._clip import (
     Clip,
     ClipElement,
@@ -69,12 +70,13 @@ def _require_bool(value: object, *, field_name: str, entity_id: EntityId) -> boo
 
 @dataclass(frozen=True, slots=True, init=False)
 class Track:
-    """A Media or Subtitle Track holding sorted, non-overlapping Clips."""
+    """A Media Track of Clips or a Caption Track with one caption payload."""
 
     id: EntityId
     name: str
     kind: TrackKind
     items: tuple[Clip, ...]
+    caption: CaptionTrack | None
     locked: bool
     sync_locked: bool
     muted: bool
@@ -90,6 +92,7 @@ class Track:
         items: Sequence[Clip] = (),
         metadata: Metadata | None = None,
         *,
+        caption: CaptionTrack | None = None,
         locked: bool = False,
         sync_locked: bool = True,
         muted: bool = False,
@@ -98,10 +101,10 @@ class Track:
     ) -> None:
         track_id = validate_entity_id(id)
         validate_audio_level(audio_level_db)
-        if kind is TrackKind.SUBTITLE and audio_level_db != 0:
+        if kind is TrackKind.CAPTION and audio_level_db != 0:
             raise CoreError(
                 ErrorCode.INVALID_TRACK,
-                "Subtitle Tracks cannot have an audio level",
+                "Caption Tracks cannot have an audio level",
                 entity_id=track_id,
             )
         object.__setattr__(self, "audio_level_db", audio_level_db)
@@ -127,7 +130,7 @@ class Track:
         )
         resolved_muted = _require_bool(muted, field_name="muted", entity_id=track_id)
         resolved_soloed = _require_bool(soloed, field_name="soloed", entity_id=track_id)
-        if kind is TrackKind.SUBTITLE and (resolved_muted or resolved_soloed):
+        if kind is TrackKind.CAPTION and (resolved_muted or resolved_soloed):
             raise CoreError(
                 ErrorCode.INVALID_TRACK,
                 "Track mute and solo only apply to Media Tracks",
@@ -147,6 +150,28 @@ class Track:
                 "Track items must be a sequence",
                 entity_id=track_id,
             ) from error
+        if kind is TrackKind.CAPTION:
+            if not isinstance(caption, CaptionTrack):
+                raise CoreError(
+                    ErrorCode.INVALID_TRACK,
+                    "A Caption Track must own a CaptionTrack payload",
+                    entity_id=track_id,
+                    details={"reason": "caption_payload_missing"},
+                )
+            if item_values:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "Caption Tracks cannot contain Clips",
+                    entity_id=track_id,
+                    path=f"tracks.{track_id}.items",
+                )
+        elif caption is not None:
+            raise CoreError(
+                ErrorCode.INVALID_TRACK,
+                "Only a Caption Track may own a CaptionTrack payload",
+                entity_id=track_id,
+                details={"kind": kind.value},
+            )
 
         clip_ids: set[EntityId] = set()
         element_ids: set[EntityId] = set()
@@ -167,17 +192,6 @@ class Track:
                     path=f"tracks.{track_id}.items.{item.id}",
                 )
             clip_ids.add(item.id)
-            if item.track_kind is not kind:
-                raise CoreError(
-                    ErrorCode.TRACK_TYPE_MISMATCH,
-                    "Clip content is not compatible with this Track kind",
-                    entity_id=item.id,
-                    path=f"tracks.{track_id}.items.{item.id}",
-                    details={
-                        "track_kind": kind.value,
-                        "required_kind": item.track_kind.value,
-                    },
-                )
             for element in item.elements:
                 if element.id in element_ids:
                     raise CoreError(
@@ -212,6 +226,7 @@ class Track:
         object.__setattr__(self, "sync_locked", resolved_sync_locked)
         object.__setattr__(self, "muted", resolved_muted)
         object.__setattr__(self, "soloed", resolved_soloed)
+        object.__setattr__(self, "caption", caption)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property
@@ -224,7 +239,31 @@ class Track:
         for item in self.items:
             if item.timeline_range.end > duration:
                 duration = item.timeline_range.end
+        if self.caption is not None:
+            for cue in self.caption.cues:
+                if cue.end > duration:
+                    duration = cue.end
         return duration
+
+    @property
+    def caption_cues(self) -> tuple[CaptionCue, ...]:
+        """Return the cue set of a Caption Track (empty for Media Tracks)."""
+
+        return () if self.caption is None else self.caption.cues
+
+    def get_caption_cue(self, cue_id: EntityId) -> CaptionCue:
+        requested_id = validate_entity_id(cue_id)
+        if self.caption is not None:
+            for cue in self.caption.cues:
+                if cue.id == requested_id:
+                    return cue
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Caption cue was not found in this Track",
+            entity_id=requested_id,
+            path=f"tracks.{self.id}.caption.cues.{requested_id}",
+            details={"entity_type": "caption_cue"},
+        )
 
     def get_clip(self, clip_id: EntityId) -> Clip:
         requested_id = validate_entity_id(clip_id)
@@ -325,6 +364,24 @@ class Timeline:
                         )
                     element_ids.add(element.id)
 
+        caption_cue_ids: set[EntityId] = set()
+        for track in track_values:
+            if track.caption is None:
+                continue
+            for cue in track.caption.cues:
+                if (
+                    cue.id in clip_ids
+                    or cue.id in element_ids
+                    or cue.id in caption_cue_ids
+                ):
+                    raise CoreError(
+                        ErrorCode.DUPLICATE_ID,
+                        "Caption cue ID must be unique within a Timeline",
+                        entity_id=cue.id,
+                        path=f"timelines.{timeline_id}.caption_cues.{cue.id}",
+                    )
+                caption_cue_ids.add(cue.id)
+
         try:
             transition_values = tuple(transitions)
         except TypeError as error:
@@ -377,6 +434,12 @@ class Timeline:
             clip for track in self.tracks for clip in track.items
         )
 
+    @property
+    def caption_tracks(self) -> tuple[Track, ...]:
+        """Return every Caption Track in Timeline order."""
+
+        return tuple(track for track in self.tracks if track.caption is not None)
+
     def get_track(self, track_id: EntityId) -> Track:
         requested_id = validate_entity_id(track_id)
         for track in self.tracks:
@@ -414,6 +477,34 @@ class Timeline:
             entity_id=requested_id,
             path=f"timelines.{self.id}.elements.{requested_id}",
             details={"entity_type": "clip_element"},
+        )
+
+    def get_caption_cue(self, cue_id: EntityId) -> CaptionCue:
+        requested_id = validate_entity_id(cue_id)
+        for track in self.caption_tracks:
+            for cue in track.caption_cues:
+                if cue.id == requested_id:
+                    return cue
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline caption cue was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.caption_cues.{requested_id}",
+            details={"entity_type": "caption_cue"},
+        )
+
+    def find_track_for_caption_cue(self, cue_id: EntityId) -> Track:
+        requested_id = validate_entity_id(cue_id)
+        for track in self.caption_tracks:
+            for cue in track.caption_cues:
+                if cue.id == requested_id:
+                    return track
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Caption cue owner Track was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.caption_cues.{requested_id}",
+            details={"entity_type": "caption_cue"},
         )
 
     def find_track_for_clip(self, clip_id: EntityId) -> Track:
@@ -473,6 +564,28 @@ class Timeline:
             ):
                 return transition
         return None
+
+    def validate_main_caption_track_id(self, track_id: EntityId | None) -> None:
+        """Validate Sequence.main_caption_track_id against this graph.
+
+        ``None`` is always legal (no caption track, or the user explicitly
+        chose not to show/deliver captions). A non-None value must name an
+        existing Caption Track; an unknown id or a Media Track is rejected and
+        is never silently cleared or replaced by the first caption track.
+        """
+
+        if track_id is None:
+            return
+        requested_id = validate_entity_id(track_id)
+        track = self.get_track(requested_id)
+        if track.caption is None:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Sequence main caption Track must be a Caption Track",
+                entity_id=requested_id,
+                path="sequence.main_caption_track_id",
+                details={"track_kind": track.kind.value},
+            )
 
     def validate_main_media_track_id(self, track_id: EntityId | None) -> None:
         """Validate ``Sequence.main_media_track_id`` against this graph.

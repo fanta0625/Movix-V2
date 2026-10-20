@@ -104,12 +104,6 @@ class PlacementComponent:
                 entity_id=self.element_id,
                 details={"kind": repr(self.kind)},
             )
-        if self.kind is ElementKind.SUBTITLE:
-            raise CoreError(
-                ErrorCode.INVALID_CLIP,
-                "A subtitle element carries no source range and cannot be placed from a stream",
-                entity_id=self.element_id,
-            )
         if not isinstance(self.asset_range, TimeRange):
             raise CoreError(
                 ErrorCode.INVALID_TIME_RANGE,

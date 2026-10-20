@@ -41,10 +41,7 @@ from movix.core import (
     VideoColorInterpretation,
     default_effect_params,
 )
-from movix.core._clip import (
-    AudioElement,
-    SubtitleElement,
-)
+from movix.core._clip import AudioElement
 from movix.core._project import Project
 from movix.editing import (
     AddClipEffectEdit,
@@ -125,6 +122,25 @@ from .project_storage import ProjectStorageError
 from .magnetic import MagneticPlanRejection, plan_magnetic_delete
 from .placement import PlacementRequest
 from .target_patch import MediaDropNewTrack, MediaDropPlan
+from .caption_commands import (
+    AddCaptionCueCommandPayload,
+    AddCaptionTrackCommandPayload,
+    CaptionImportCommandPayload,
+    CaptionSidecarCommandPayload,
+    MergeCaptionCuesCommandPayload,
+    RemoveCaptionCuesCommandPayload,
+    RemoveCaptionTrackCommandPayload,
+    ReplaceCaptionFontCommandPayload,
+    SetCaptionCueCommandPayload,
+    SetCaptionLanguageCommandPayload,
+    SetCaptionStyleCommandPayload,
+    SetMainCaptionTrackCommandPayload,
+    SplitCaptionCueCommandPayload,
+    build_caption_cue_request,
+    build_caption_import_edit_request,
+    build_caption_track_request,
+    validate_caption_import_binding,
+)
 from .timeline_editing import TimelineEditCoordinator, _main_track_id
 from .workspace import (
     CloseProjectTabRequest,
@@ -321,6 +337,19 @@ class CommandId(str, Enum):
     EXPORT_OPEN_OUTPUT = "export.open_output"
     HELP_ABOUT = "help.about"
     APPLICATION_SHOW_DIAGNOSTICS = "application.show_diagnostics"
+    EDIT_ADD_CAPTION_TRACK = "edit.add_caption_track"
+    EDIT_REMOVE_CAPTION_TRACK = "edit.remove_caption_track"
+    EDIT_SET_MAIN_CAPTION_TRACK = "edit.set_main_caption_track"
+    EDIT_SET_CAPTION_LANGUAGE = "edit.set_caption_language"
+    EDIT_SET_CAPTION_STYLE = "edit.set_caption_style"
+    EDIT_REPLACE_CAPTION_FONT = "edit.replace_caption_font"
+    EDIT_ADD_CAPTION_CUE = "edit.add_caption_cue"
+    EDIT_SET_CAPTION_CUE = "edit.set_caption_cue"
+    EDIT_REMOVE_CAPTION_CUES = "edit.remove_caption_cues"
+    EDIT_SPLIT_CAPTION_CUE = "edit.split_caption_cue"
+    EDIT_MERGE_CAPTION_CUES = "edit.merge_caption_cues"
+    CAPTION_IMPORT_COMMIT = "caption.import_commit"
+    EXPORT_CAPTION_SIDECAR = "export.caption_sidecar"
 
 
 class CommandReasonCode(str, Enum):
@@ -541,6 +570,10 @@ class _ExportCommandRuntime(Protocol):
     ) -> tuple[ExportCommandObservation, EntityId | None, CommandOwnerError | None]: ...
 
     def commit_export_launch(self, lease_id: EntityId, job_id: EntityId) -> None: ...
+
+    def export_caption_sidecar(
+        self, payload: CaptionSidecarCommandPayload
+    ) -> CommandOwnerError | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -2872,6 +2905,19 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EXPORT_OPEN_OUTPUT, _C, None, _LOCAL, _NONE, _NO_RESUME, "shell.open_output", (_T,), _PRODUCT, "export_output", "view", "effect"),
     _definition(CommandId.HELP_ABOUT, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.about", (), _PRODUCT, "workspace", "theme_about", "effect"),
     _definition(CommandId.APPLICATION_SHOW_DIAGNOSTICS, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.diagnostics", (), _PRODUCT, "workspace", "theme_about", "effect"),
+    _definition(CommandId.EDIT_ADD_CAPTION_TRACK, _C, None, _LOCAL, (AddCaptionTrackCommandPayload,), _NO_RESUME, "editing.add_caption_track", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_REMOVE_CAPTION_TRACK, _C, None, _LOCAL, (RemoveCaptionTrackCommandPayload,), _NO_RESUME, "editing.remove_caption_track", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_SET_MAIN_CAPTION_TRACK, _C, None, _LOCAL, (SetMainCaptionTrackCommandPayload,), _NO_RESUME, "editing.set_main_caption_track", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_SET_CAPTION_LANGUAGE, _C, None, _LOCAL, (SetCaptionLanguageCommandPayload,), _NO_RESUME, "editing.set_caption_language", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_SET_CAPTION_STYLE, _C, None, _LOCAL, (SetCaptionStyleCommandPayload,), _NO_RESUME, "editing.set_caption_style", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_REPLACE_CAPTION_FONT, _C, None, _LOCAL, (ReplaceCaptionFontCommandPayload,), _NO_RESUME, "editing.replace_caption_font", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_ADD_CAPTION_CUE, _C, None, _LOCAL, (AddCaptionCueCommandPayload,), _NO_RESUME, "editing.add_caption_cue", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_SET_CAPTION_CUE, _C, None, _LOCAL, (SetCaptionCueCommandPayload,), _NO_RESUME, "editing.set_caption_cue", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_REMOVE_CAPTION_CUES, _C, None, _LOCAL, (RemoveCaptionCuesCommandPayload,), _NO_RESUME, "editing.remove_caption_cues", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_SPLIT_CAPTION_CUE, _C, None, _LOCAL, (SplitCaptionCueCommandPayload,), _NO_RESUME, "editing.split_caption_cue", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.EDIT_MERGE_CAPTION_CUES, _C, None, _LOCAL, (MergeCaptionCuesCommandPayload,), _NO_RESUME, "editing.merge_caption_cues", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(CommandId.CAPTION_IMPORT_COMMIT, _C, None, _LOCAL, (CaptionImportCommandPayload,), _NO_RESUME, "editing.import_caption", (_T, _P), _PRODUCT, "caption_import", "edit", "project_edit"),
+    _definition(CommandId.EXPORT_CAPTION_SIDECAR, _C, None, _LOCAL, (CaptionSidecarCommandPayload,), _NO_RESUME, "export.caption_sidecar", (_T,), _PRODUCT, "caption_sidecar", "view", "effect"),
 )
 
 _COMMAND_REGISTRY = MappingProxyType(
@@ -2883,6 +2929,26 @@ if (
     or any(key is not value.command_id for key, value in _COMMAND_REGISTRY.items())
 ):
     raise RuntimeError("Workspace command registry is incomplete or unordered")
+
+_CAPTION_TRACK_COMMANDS = frozenset(
+    {
+        CommandId.EDIT_ADD_CAPTION_TRACK,
+        CommandId.EDIT_REMOVE_CAPTION_TRACK,
+        CommandId.EDIT_SET_MAIN_CAPTION_TRACK,
+        CommandId.EDIT_SET_CAPTION_LANGUAGE,
+        CommandId.EDIT_SET_CAPTION_STYLE,
+        CommandId.EDIT_REPLACE_CAPTION_FONT,
+    }
+)
+_CAPTION_CUE_COMMANDS = frozenset(
+    {
+        CommandId.EDIT_ADD_CAPTION_CUE,
+        CommandId.EDIT_SET_CAPTION_CUE,
+        CommandId.EDIT_REMOVE_CAPTION_CUES,
+        CommandId.EDIT_SPLIT_CAPTION_CUE,
+        CommandId.EDIT_MERGE_CAPTION_CUES,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -4656,6 +4722,129 @@ class WorkspaceCommandRouter:
                 )
             )
             return self._project_edit_result(origin, result)
+        if invocation.command_id in _CAPTION_TRACK_COMMANDS:
+            if b_projection is None:
+                raise AssertionError("Caption command requires a target projection")
+            request_or_reason = build_caption_track_request(
+                b_projection.session.editing.version,
+                invocation.payload,
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in _CAPTION_CUE_COMMANDS:
+            if b_projection is None:
+                raise AssertionError("Caption command requires a target projection")
+            request_or_reason = build_caption_cue_request(
+                b_projection.session.editing.version,
+                invocation.payload,
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.CAPTION_IMPORT_COMMIT:
+            if b_projection is None or origin.target is None:
+                raise AssertionError(
+                    "Caption import command requires a target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, CaptionImportCommandPayload):
+                raise AssertionError(
+                    "Caption import payload gate accepted an invalid value"
+                )
+            project = b_projection.session.project
+            if project is None:
+                return self._owner_error(
+                    origin,
+                    CommandOwnerError(
+                        "project_session",
+                        "caption_import_target_closed",
+                        "The target Project is not open.",
+                        phase="dispatch",
+                    ),
+                )
+            reason = validate_caption_import_binding(
+                payload.candidate,
+                project,
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+                runtime_id=origin.target.runtime_id,
+                runtime_generation=origin.target.runtime_generation,
+                current=b_projection.session.editing.version,
+            )
+            if reason is not None:
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", reason),),
+                )
+            request_or_reason = build_caption_import_edit_request(
+                payload.candidate
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EXPORT_CAPTION_SIDECAR:
+            if origin.target is None:
+                raise AssertionError("Caption sidecar requires an exact target")
+            payload = invocation.payload
+            if not isinstance(payload, CaptionSidecarCommandPayload):
+                raise AssertionError(
+                    "Caption sidecar payload gate accepted an invalid value"
+                )
+            runtime = self._export_runtimes.get(origin.target.tab_id)
+            if runtime is None:
+                return self._owner_error(
+                    origin,
+                    CommandOwnerError(
+                        "export",
+                        "caption_sidecar_runtime_unavailable",
+                        "The caption sidecar owner is not available.",
+                        phase="publish",
+                    ),
+                )
+            error = runtime.export_caption_sidecar(payload)
+            if error is not None:
+                return self._owner_error(origin, error)
+            return WorkspaceCommandResult(
+                CommandResultStatus.EXECUTED,
+                origin.command_id,
+                origin,
+                self.snapshot(),
+                target_snapshot=_snapshot_for_origin(self, origin),
+            )
         if invocation.command_id in {
             CommandId.EDIT_DELETE,
             CommandId.EDIT_SPLIT,
@@ -7693,14 +7882,6 @@ def _detach_target(project, selection: SelectionSummary | None):
     return clip
 
 
-def _element_track_kind(element) -> TrackKind:
-    return (
-        TrackKind.SUBTITLE
-        if isinstance(element, SubtitleElement)
-        else TrackKind.MEDIA
-    )
-
-
 def _detach_plan(
     project: Project,
     clip_id: EntityId,
@@ -7755,17 +7936,10 @@ def _detach_plan(
         )
         if inheritor is None:  # pragma: no cover - defensive invariant
             return "selection_stale"
-        inheritor_kind = _element_track_kind(inheritor)
+        inheritor_kind = TrackKind.MEDIA
         result_count = len(detached) - 1
     else:
-        inheritor_kind = (
-            TrackKind.SUBTITLE
-            if all(
-                isinstance(element, SubtitleElement)
-                for element in remaining
-            )
-            else TrackKind.MEDIA
-        )
+        inheritor_kind = TrackKind.MEDIA
         result_count = len(detached)
     track_count = (
         0 if inheritor_kind is source_track.kind else 1
