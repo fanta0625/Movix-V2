@@ -153,6 +153,7 @@ def test_clip_document_uses_closed_v06_fields_only() -> None:
         "metadata",
         "compositing",
         "effects",
+        "color",
     }
     assert document["type"] == CLIP_DOCUMENT_TYPE
     # Legacy clip level fields are gone; they live on elements now.

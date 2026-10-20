@@ -6,6 +6,7 @@ from fractions import Fraction
 from hashlib import sha256
 import json
 from pathlib import Path
+from shutil import copy2
 from threading import Event
 
 import pytest
@@ -44,7 +45,9 @@ from movix.media import (
     MediaObservationRequest,
     MediaObservationScope,
     MediaUriKind,
+    ObservedVideoStreamColor,
     ProbedVideoStream,
+    observe_video_color,
     probe_local_media,
 )
 from movix.preflight import (
@@ -81,16 +84,16 @@ PROJECT_NAMES = (
 )
 EXISTING_PROJECT_HASHES = {
     "preview_project.movix.json": (
-        "6fceea68d5ae74ad2bfc61e7c28c49ce41d1a8ed196411d344b9b3ed6f1012c4"
+        "43f0b8a0ee2d2cae37764e83546e9d1517d4088858a106ffda71ed0495246c86"
     ),
     "linked_av_project.movix.json": (
-        "83a84f862f9a79d70c7fe993d3a2baafa8262c7fd795d71112dc07d53e86c43a"
+        "d51b946cd21e879e46527e863380835b365d3a9912bfb797a6cb89d478c96884"
     ),
     "linked_av_unbound_project.movix.json": (
-        "755097f6ff1da1c6a6b10dc733537b4f1964351d62e21aa96ea91905600e3349"
+        "6bc37c4eba85cda70801af6e6584500c0651cdaa75c84e62b87d9fa965b8b74e"
     ),
     "av_sync_preview_project.movix.json": (
-        "03897210388ca6079911d2c7364b6751e2be716e5a7ee4f6d80cd7af5c69dd87"
+        "564598beba6aed9f014858e7a7dbb56fb2f4f5acc57a76982d5fe968f3312053"
     ),
 }
 
@@ -105,6 +108,8 @@ PROJECTS_WITH_ADDITIVE_CONTENT = frozenset({"linked_av_project.movix.json"})
 def test_project_fixture_generation_is_stable_and_round_trips(
     tmp_path: Path,
 ) -> None:
+    for media in FIXTURE_ROOT.glob("*.mp4"):
+        copy2(media, tmp_path / media.name)
     generated = {
         path.name: path for path in generate_projects(tmp_path)
     }
@@ -130,7 +135,7 @@ def test_project_fixture_generation_is_stable_and_round_trips(
 def test_project_fixtures_are_v06_relative_and_baseline_free() -> None:
     for name in PROJECT_NAMES:
         document = json.loads((FIXTURE_ROOT / name).read_text(encoding="utf-8"))
-        assert document["schema"] == "movix.project.v0.9"
+        assert document["schema"] == "movix.project.v0.10"
         Project.load_json(FIXTURE_ROOT / name).validate()
         if name in PROJECTS_WITH_ADDITIVE_CONTENT:
             # The additive user Asset is an absolute local path and may carry
@@ -442,14 +447,42 @@ def _synthetic_observation(
                     audio_channel_count,
                 )
             )
+    path = Path(target.normalized_absolute_path)
+    try:
+        stat = path.stat()
+        size_bytes = int(stat.st_size)
+        modified_time_ns = int(stat.st_mtime_ns)
+    except OSError:
+        size_bytes = 0
+        modified_time_ns = 0
     baseline = ExpectedMediaBaseline(
         "lightweight_file_stream.v0.1",
         None,
-        0,
-        0,
+        size_bytes,
+        modified_time_ns,
         tuple(physical_streams),
     )
-    return AssetObservedMedia(asset.id, location, baseline)
+    video_color = []
+    if path.is_file():
+        for stream in asset.streams:
+            binding = stream.binding
+            if isinstance(stream, VideoStream) and binding is not None:
+                facts = observe_video_color(
+                    path, binding.container_stream_index
+                )
+                video_color.append(
+                    ObservedVideoStreamColor(
+                        binding.container_stream_index,
+                        binding.format_stream_id,
+                        facts,
+                    )
+                )
+    return AssetObservedMedia(
+        asset.id,
+        location,
+        baseline,
+        tuple(video_color),
+    )
 
 
 def _media_batch(project: Project, *, prefix: str):

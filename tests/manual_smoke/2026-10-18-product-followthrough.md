@@ -480,3 +480,51 @@ Windows 窗口、DPI、真实声音、native dialog、严格 present 或性能�
 
 临时运行数据保留在 `tests/.tmp/effects-stack/`（pytest basetemp、日志与调试脚本），
 不属于可提交 fixture 或正式证据；清理前须复核路径仍属本仓库 `tests/.tmp/`。
+
+## 2026-10-19 基础色彩管理 / Clip 校色 / Program scopes（自动验收）
+
+采用用户授权：以下场景由真实 Workspace 控件、语义 Driver、Qt 渲染、共享 native 像素内核与真实 Export backend 自动断言，未重复等待人工观察。
+
+| 能力 | 正式入口 | fixture / 前置 | 自动证据 | 证据边界 |
+| --- | --- | --- | --- | --- |
+| 输入颜色事实与解释 | `movix tests/fixtures/media/av_sync_preview_project.movix.json` | 工程与同目录 `av_sync_preview.mp4`；BT.709 limited tagged | `tests/media/test_input_color.py`（tagged/untagged、revision、readiness、white balance） | 只覆盖当前 8-bit BT.709 limited 支持集合 |
+| 单 Clip 校色 / Reset / Bypass | 同上，选中 `video-a` | Inspector Color 面板；Check Input Color 先派生解释 | `tests/ui/test_clip_color_semantic.py`（Exposure/Temperature、单事务、Undo/Redo、Reset、Bypass 零工程副作用、Save 重读） | 正式物理窗口/DPI 仍 DEFERRED |
+| Preview 像素 | 正式 Program Monitor | `preview_25fps.mp4` | `tests/ui/test_qt_preview_color.py`（中性逐字节、Exposure、Saturation=0） | native adapter 真实解码；不宣称物理 present |
+| Export 像素与 metadata | `export_with_pyav` 真实 backend | `export_bt709_multistream.mp4` | `tests/export/test_color_export_backend.py`（冻结 plan、中间帧容差、文件 primaries/trc/colorspace/range） | 有损 H.264，容差 14 |
+| 三种 scopes | 正式 Program Monitor 设置区 | 同一真实工程，播放/暂停/seek | `tests/ui/test_clip_color_semantic.py`（Ready、三 tab、seek 后旧结果清空并重新测量）；`tests/media/test_native_color_scopes.py`（黑/白/灰/RGB 原色、vectorscope 方向） | 测量为 canvas 全帧；不含物理显示亮度/校准 |
+| Rust 算法 | `python tools/native/run_cargo.py test` | 本地 native 环境 | 142 个 Rust 测试通过（含 grade kernel 与 scopes 单元） | 不包含性能采样 |
+| i18n | 任意 Color/scopes 文案 | zh_CN catalogue | `tests/ui/test_qt_translation.py`、`pyside6-lrelease` | English fallback / 物理 locale 仍按原清单延期 |
+
+人工自选复验步骤（若需物理窗口观察）：
+
+1. `movix tests/fixtures/media/av_sync_preview_project.movix.json`；
+2. 在 Timeline 选中 `video-a`，在 Program Monitor 设置区确认 Color 面板出现；
+3. 点击 `Check Input Color`，确认状态变为已推导的 BT.709（有限范围），Exposure 等字段启用；
+4. 修改 Exposure 与 Temperature，确认画面变化、Undo/Redo 与 dirty 正确；
+5. 勾选 `Bypass (monitor only)`，确认画面恢复且工程不 dirty；取消 Bypass；
+6. 在 scopes 区切换 Luma Waveform / RGB Parade / Vectorscope，播放、暂停并 seek，确认状态与读数更新；
+7. `Reset Color` 后 Save 并重开，确认 Reset 后的参数与输入解释保留。
+
+证据边界：上述自动结果证明真实控件、真实解码、共享 native compositor、真实 Export 文件和 scopes 数值路径；不证明物理 Windows 窗口、DPI、RHI/device、物理声音、严格 present 或性能。继续 DEFERRED。
+
+临时运行数据曾保留在 `tests/.tmp/color-task/`（pytest basetemp、日志与调试脚本），不属于可提交 fixture 或正式证据；已按仓库路径核验并清理。
+
+
+## 2026-10-20 颜色 admission 收紧（自动验收）
+
+在上一批 Color 交付上补齐 fresh color facts → Program Preview / Export admission；不再存在未确认 missing 的 assumed 路径。
+
+| 场景 | 自动证据 | 断言 |
+| --- | --- | --- |
+| MediaObservationOwner 携带颜色事实 | tests/media/test_input_color.py | observe_media_target 对 tagged/untagged 真实文件产出 COMPLETE_SUPPORTED/MISSING，facts size/mtime 与 revision signature 一致 |
+| missing 确认前阻塞 | tests/preflight/test_color_admission.py、tests/export/test_program_preflight_adapter.py、tests/ui/test_color_admission_semantic.py | Preview/Export 均返回 COLOR_CONFIRMATION_REQUIRED；真实 Workspace 无 Program frame、scopes 无 reading |
+| DERIVED/部分确认覆盖不足 | tests/media/test_input_color.py、tests/preflight/test_color_admission.py、tests/export/test_program_preflight_adapter.py、tests/ui/test_color_admission_semantic.py | DERIVED+missing、partial confirmed+更多 missing 均返回 COLOR_CONFIRMATION_REQUIRED；字段保持 disabled、Project/history 不变 |
+| 完整确认/完整 metadata | 同上 | 全部 missing 显式确认后 READY/可导出；完整受支持 metadata 无解释也 READY |
+| 确认后成功 | 同上 | 持久 CONFIRMED 解释绑定 Asset/Stream/revision；Preview 恢复、scopes 测量；真实 Export backend 导出成功且 assumptions 为空 |
+| conflict/unknown/unsupported 不可确认绕过 | tests/preflight/test_color_admission.py、tests/export/test_program_preflight_adapter.py、tests/export/test_color_source_policy.py | 即使存在 CONFIRMED 解释 / V2 profile，仍 blocked/typed export_source_color_unsupported |
+| revision/binding 变化 | tests/preflight/test_color_admission.py、tests/media/test_input_color.py | facts revision 不符 → COLOR_STALE；binding format id 不符 → COLOR_BINDING_MISMATCH |
+| 旧 scopes 失效 | tests/ui/test_clip_color_semantic.py、tests/ui/test_color_admission_semantic.py | seek/阻塞后 scopes measurement 为 None，恢复后重新测量 |
+| active Export 冻结 | tests/export/test_color_export_backend.py、tests/export/test_program_preflight_adapter.py | plan 冻结 source interpretation；确认路径 assumptions 为空；输出 metadata 仍 BT.709 limited |
+| Source Monitor 受限警告 | tests/ui/test_source_monitor_panel.py | 持续显示 restricted view / not confirmed，不冒充 Program |
+
+证据边界：真实 Windows 窗口、DPI、严格 present、物理声音与性能仍 DEFERRED；本轮以真实 Workspace 控件、真实 MediaObservationOwner、共享 native compositor 和真实 Export backend 自动验证。临时数据位于 tests/.tmp/color-admission/，结束前按仓库路径核验并清理。

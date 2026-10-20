@@ -15,15 +15,15 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 70 | §2 |
+| `movix.core` | 117 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 58 | §4 |
+| `movix.editing` | 75 | §4 |
 | `movix.program` | 47 | §5 |
-| `movix.preflight` | 47 | §6 |
-| `movix.media` | 98 | §7 |
+| `movix.preflight` | 48 | §6 |
+| `movix.media` | 114 | §7 |
 | `movix.export` | 102 | §8 |
 | `movix.app` | 以 package `__all__` 为准 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
-| `movix.ui` | 18 | §10.1 |
+| `movix.ui` | 19 | §10.1 |
 | `movix.ui.viewmodel` | 7 | §10.2 |
 | `movix.ui.qt` | 16 | §10.3 |
 
@@ -45,9 +45,13 @@
 | Timeline editor / `movix.core._timeline_editor` | `DetachPlacement`, `DetachTrackResult`, `TimelineEditor`, `crossing_insert_track_ids`, `participating_track_ids` | [Sequence / Program Model §15](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_composite_track_editor.py`、`tests/core/test_composite_detach.py` |
 | 复合Clip聚合 / `movix.core._clip` | `Clip`, `ClipElement`, `MediaElement`, `VideoElement`, `AudioElement`, `SubtitleElement`, `absolute_element_range`, `validate_clip_media_bindings` | [ADR-0008](adr/0008-composite-clip-element-aggregate.md)、[Sequence / Program Model §15](core/SEQUENCE_PROGRAM_MODEL_V0_1.md)，`tests/core/test_composite_clip.py`、`tests/core/test_composite_clip_codec.py` |
 | Element / Track audio controls / `movix.core._audio_mix` | `AudioElementMix`, `AUDIO_LEVEL_MIN_DB`, `AUDIO_LEVEL_MAX_DB` | [Audio Mix Controls](media/AUDIO_MIX_CONTROLS_V0_1.md)，`tests/editing/test_audio_mix_controls.py` |
-| Clip 合成参数 / `movix.core._clip` | `ClipBlendMode`, `ClipCompositing`, `ClipTransform`, `CLIP_TRANSFORM_POSITION_LIMIT`, `CLIP_TRANSFORM_SCALE_MAX`, `CLIP_TRANSFORM_SCALE_MIN` | [Effects / Compositing Contract §3](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.9](formats/PROJECT_JSON_V0_9.md)，`tests/core/test_composite_clip_compositing.py`、`tests/core/test_clip_blend_mode.py` |
-| Clip effect stack / mask / `movix.core._effects` | `ClipEffect`, `ClipEffectKind`, `CropEffectParams`, `BlurEffectParams`, `SharpenEffectParams`, `EffectMask`, `EffectMaskShape`, `EffectParams`, `CLIP_EFFECT_BLUR_RADIUS_MAX`, `default_effect_params` | [Effects / Compositing Contract §3.6](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.9](formats/PROJECT_JSON_V0_9.md)，`tests/core/test_clip_effects.py` |
-| Clip keyframe animation / `movix.core._animation` | `AnimatableParameter`, `ClipAnimation`, `Keyframe`, `KeyframeInterpolation`, `ParameterTrack`, `PositionKeyframe`, `PositionValue`, `ScalarKeyframe`, `evaluate_track_value`, `interpolation_progress` | [Effects / Compositing Contract §3.7](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.9](formats/PROJECT_JSON_V0_9.md)，`tests/core/test_clip_animation.py`、`tests/core/test_clip_animation_structure.py` |
+| Clip 合成参数 / `movix.core._clip` | `ClipBlendMode`, `ClipCompositing`, `ClipTransform`, `CLIP_TRANSFORM_POSITION_LIMIT`, `CLIP_TRANSFORM_SCALE_MAX`, `CLIP_TRANSFORM_SCALE_MIN` | [Effects / Compositing Contract §3](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.10](formats/PROJECT_JSON_V0_10.md)，`tests/core/test_composite_clip_compositing.py`、`tests/core/test_clip_blend_mode.py` |
+| 颜色值 / `movix.core._color` | `ClipColorAdjustments`, `VideoColorInterpretation`, `ProgramColorIntent`, `ColorPrimaries`, `ColorTransfer`, `ColorMatrix`, `ColorRange`, `ColorMetadataField`, `ColorInterpretationOrigin`, `CLIP_COLOR_*` | [Color Contract §3](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)、[Project JSON v0.10](formats/PROJECT_JSON_V0_10.md)，`tests/core/test_clip_color.py` |
+| 颜色编辑事务 / `movix.editing` | `SetClipColorEdit`, `SetVideoColorInterpretationEdit`, `RemoveVideoColorInterpretationEdit` | [Color Contract §3/§10](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)、[Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/core/test_clip_color.py`、`tests/ui/test_clip_color_semantic.py` |
+| 输入颜色与 scopes / `movix.media.color`、`movix.media.scopes` | `VideoColorFacts`, `VideoColorState`, `ColorFieldState`, `ColorReadiness`, `ColorReadinessState`, `resolve_color_readiness`, `observe_video_color`, `derive_color_interpretation`, `encode_native_color_grade`, `ProgramScopeKind`, `ProgramScopeMeasurement`, `measure_program_scopes`, `PROGRAM_SCOPE_*` | [Color Contract §4/§7/§8](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/media/test_input_color.py`、`tests/media/test_native_color_scopes.py` |
+| Program 颜色消费 / `movix.program` | `ProgramVideoLayer.color`、`ProgramInstantVideo.color`、`ProgramExecutionWindowVideo.color`、`ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE` | [Color Contract §5](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/program/test_program_semantics_models.py`、`tests/ui/test_qt_preview_color.py` |
+| Clip effect stack / mask / `movix.core._effects` | `ClipEffect`, `ClipEffectKind`, `CropEffectParams`, `BlurEffectParams`, `SharpenEffectParams`, `EffectMask`, `EffectMaskShape`, `EffectParams`, `CLIP_EFFECT_BLUR_RADIUS_MAX`, `default_effect_params` | [Effects / Compositing Contract §3.6](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.10](formats/PROJECT_JSON_V0_10.md)，`tests/core/test_clip_effects.py` |
+| Clip keyframe animation / `movix.core._animation` | `AnimatableParameter`, `ClipAnimation`, `Keyframe`, `KeyframeInterpolation`, `ParameterTrack`, `PositionKeyframe`, `PositionValue`, `ScalarKeyframe`, `evaluate_track_value`, `interpolation_progress` | [Effects / Compositing Contract §3.7](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.10](formats/PROJECT_JSON_V0_10.md)，`tests/core/test_clip_animation.py`、`tests/core/test_clip_animation_structure.py` |
 | 复合placement装配 / `movix.core._placement` | `PlacementComponent`, `assemble_clip` | [Workspace Lifecycle §29.8](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/core/test_composite_placement.py` |
 | Detach / `movix.core._detach` | `DetachResult`, `OriginalIdOwner`, `detach_clip_elements` | [Timeline Requirements §26](product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md#26-复合-clip-与元素分离--open-087)，`tests/core/test_composite_detach.py` |
 | Element取样 / `movix.core._sampling` | `ResolvedElementSample`, `resolve_element_audio_sample`, `resolve_element_video_sample` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Timeline Waveform Sampling](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)，`tests/core/test_composite_sampling.py` |
@@ -97,7 +101,7 @@
 
 上述47项均已从`movix.program`根公开；构造、扫描、admission、选择、聚合及forward/corruption/consumer projection测试seam未进入`__all__`。旧`ProgramFitMode`/`ProgramVideoSpan`不在当前公共面；历史linked-only silence类型与link-derived audio字段也不在当前公共面。
 
-## 6. `movix.preflight`（47）
+## 6. `movix.preflight`（48）
 
 公共入口：`from movix.preflight import ...`。当前公共面是backend-independent的共享Program consumer preflight foundation；它只依赖`movix.core`、`movix.program`、`movix.media`公共纯值与标准库，不拥有Preview/Export最终policy、产品lifecycle或Qt/PyAV/backend接线。
 
@@ -107,13 +111,13 @@
 | --- | --- | --- |
 | correlation / `movix.preflight._correlation` | `ConsumerKind`, `ConsumerPreflightStatus`, `ConsumerPreflightCorrelation`, `ConsumerPreflightCorrelationField`, `CorrelationComponentOwnerKind`, `RevisionRelation` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py` |
 | evidence / `movix.preflight._evidence` | `CapabilityEvidenceScope`, `CapabilitySupport`, `CapabilityUnknownReason`, `ProgramCapabilityEvidence`, `ProgramCapabilityEvidenceSet`, `MediaDecodeStatus`, `ProgramStreamEvidence`, `ProgramAssetEvidence`, `ProgramAssetObservationProvenance`, `ProgramMediaEvidenceSet` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_evidence_matrix.py`、`tests/preflight/test_public_and_evaluation.py` |
-| issues / `movix.preflight._issues` | `ProgramSourceFactField`, `ProgramPreflightInvalidCode`, `ProgramPreflightStaleCode`, `ProgramPreflightBlockedCode`, `ProgramPreflightCombinationIssue`, `ProgramPreflightOriginIssue`, `ProgramPreflightRevisionIssue`, `ProgramPreflightAssetSetIssue`, `ProgramPreflightStreamSetIssue`, `ProgramPreflightCapabilitySetIssue`, `ProgramPreflightInvalidIssue`, `ProgramPreflightAssetStateIssue`, `ProgramPreflightAssetChangedIssue`, `ProgramPreflightDecodeIssue`, `ProgramPreflightBindingMissingIssue`, `ProgramPreflightBindingMismatchIssue`, `ProgramPreflightSourceFactIssue`, `ProgramPreflightCapabilityUnsupportedIssue`, `ProgramPreflightCapabilityUnknownIssue`, `ProgramPreflightBlockedIssue`, `ProgramPreflightStaleIssue`, `ProgramMediaRecoveryAction` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py`、`tests/preflight/test_evidence_matrix.py` |
+| issues / `movix.preflight._issues` | `ProgramSourceFactField`, `ProgramPreflightInvalidCode`, `ProgramPreflightStaleCode`, `ProgramPreflightBlockedCode`, `ProgramPreflightCombinationIssue`, `ProgramPreflightOriginIssue`, `ProgramPreflightRevisionIssue`, `ProgramPreflightAssetSetIssue`, `ProgramPreflightStreamSetIssue`, `ProgramPreflightCapabilitySetIssue`, `ProgramPreflightInvalidIssue`, `ProgramPreflightAssetStateIssue`, `ProgramPreflightAssetChangedIssue`, `ProgramPreflightDecodeIssue`, `ProgramPreflightBindingMissingIssue`, `ProgramPreflightBindingMismatchIssue`, `ProgramPreflightSourceFactIssue`, `ProgramPreflightCapabilityUnsupportedIssue`, `ProgramPreflightCapabilityUnknownIssue`, `ProgramPreflightColorIssue`, `ProgramPreflightBlockedIssue`, `ProgramPreflightStaleIssue`, `ProgramMediaRecoveryAction` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py`、`tests/preflight/test_evidence_matrix.py` |
 | evaluation / `movix.preflight._evaluation` | `ProgramConsumerPreflightRequest`, `ProgramPreflightReady`, `ProgramPreflightBlocked`, `ProgramPreflightStale`, `ProgramPreflightInvalid`, `ProgramConsumerPreflightResult`, `evaluate_program_consumer_preflight`, `accept_program_preflight_result` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/preflight/test_public_and_evaluation.py` |
 | request assembly / `movix.preflight._assembly` | `build_program_consumer_preflight_request` | [Program Consumer Preflight / Adapters](program/PROGRAM_CONSUMER_PREFLIGHT_ADAPTERS_V0_1.md)，`tests/app/test_preview_program_preflight_adapter.py`、`tests/export/test_program_preflight_adapter.py` |
 
-上述47项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
+上述48项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（99）
+## 7. `movix.media`（114）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -125,7 +129,7 @@
 | preview video session / `movix.media.preview_video` | `DecodedVideoFrame`, `PreviewVideoCancelToken`, `PreviewVideoDecodeCancelled`, `PreviewVideoSession`, `PreviewVideoSource`, `open_preview_video_session` | [A/V Preview §25](app/AV_PREVIEW_COORDINATION_V0_1.md)，`tests/media/test_preview_video_session.py`, `tests/ui/test_qt_real_media.py` |
 | program audio mix / `movix.media.audio_mix` | `AudioMixContribution`, `AudioMixRequest`, `MixedAudioChunk`, `bytes_per_output_frame`, `decode_and_mix_audio`, `mix_pcm_payloads` | [Audio Playback Resolution §14](media/AUDIO_PLAYBACK_RESOLUTION_V0_1.md)，`tests/media/test_audio_mix.py` |
 | probe / `movix.media.probe` | `CadenceProbeMode`, `IgnoredStream`, `MediaDiagnostic`, `MediaProbe`, `ProbedAudioStream`, `ProbedStream`, `ProbedVideoStream`, `probe_local_media` | [Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_probe_models.py` |
-| expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures`, `adapt_probe_to_expected_media_baseline` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
+| expected-media observation/comparison / `movix.media._expected_media_observation` | `MediaUriKind`, `ExpectedMediaLocation`, `MediaLocationObservation`, `ExpectedAssetMediaBaselineView`, `MediaObservationOutcome`, `MediaObservationReason`, `AssetObservedMedia`, `ObservedVideoStreamColor`, `AssetUnavailableMedia`, `AssetUnresolvedMedia`, `AssetMediaObservation`, `MediaComparisonPurpose`, `MediaBaselineMismatchCode`, `MediaBaselineUnverified`, `MediaBaselineMatch`, `MediaBaselineChanged`, `MediaBaselineComparison`, `observe_media_target`, `compare_media_revision_signatures`, `adapt_probe_to_expected_media_baseline` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_expected_media_observation.py`、`tests/media/test_probe_models.py` |
 | async observation owner / `movix.media.observation_owner` | `MediaObservationBatchDelivery`, `MediaObservationBatchRequest`, `MediaObservationBatchSubscription`, `MediaObservationDelivery`, `MediaObservationFailure`, `MediaObservationFailureReason`, `MediaObservationLifecycle`, `MediaObservationOwner`, `MediaObservationRequest`, `MediaObservationScope`, `MediaObservationWorkKey` | [Expected Media Baseline](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，[Media Probe / Import](media/MEDIA_PROBE_IMPORT_V0_1.md)，`tests/media/test_observation_owner.py` |
 | representative thumbnail artifact/owner / `movix.media.representative_thumbnail` | `REPRESENTATIVE_THUMBNAIL_IMPLEMENTATION_REVISION`, `RepresentativeThumbnailArtifact`, `RepresentativeThumbnailDelivery`, `RepresentativeThumbnailOwner`, `RepresentativeThumbnailRequest`, `RepresentativeThumbnailResult`, `RepresentativeThumbnailSubscription` | [Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
 | shared media sample state / `movix.media.sample_state` | `MediaSampleLifecycle`, `MediaSampleState` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)、[Expected Media Baseline §19.6](media/EXPECTED_MEDIA_BASELINE_V0_1.md)，`tests/media/test_representative_thumbnail.py` |
@@ -133,7 +137,7 @@
 | Timeline waveform peak sampling / `movix.media.timeline_waveform` | `TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION`, `WAVEFORM_BASE_BUCKET_SAMPLES`, `WAVEFORM_CHUNK_BUCKETS`, `WAVEFORM_CHUNK_SAMPLES`, `AudioWaveformSource`, `TimelineWaveformChunkArtifact`, `TimelineWaveformChunkDelivery`, `TimelineWaveformChunkIdentity`, `TimelineWaveformChunkRequest`, `TimelineWaveformChunkResult`, `TimelineWaveformChunkSubscription`, `TimelineWaveformOwner` | [Timeline Waveform Sampling](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)，`tests/media/test_timeline_waveform.py` |
 | 共享物理 compositor / `movix.media.compositing` | `CanvasCompositorLayer`, `compose_program_canvas_layers`, `encode_native_effect` | [Effects / Compositing Contract §6](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)，`tests/media/test_program_canvas_compositor.py`、`tests/media/test_effect_compositor.py`、`tests/export/test_shared_compositor_consumption.py`、`tests/export/test_blend_export_backend.py`、`tests/ui/test_preview_blend_pixels.py` |
 
-上述98项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state、representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner与共享物理 compositor的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
+上述114项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state、representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner与共享物理 compositor的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。
 
 ## 8. `movix.export`（102）
 
@@ -161,12 +165,13 @@
 
 ## 10. UI公共入口
 
-### 10.1 `movix.ui`（18）
+### 10.1 `movix.ui`（19）
 
 | Owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
 | `movix.ui.intents` | `DeleteClipIntent`, `MoveClipIntent`, `MoveMarkerIntent`, `RippleTrimClipEndIntent`, `RippleTrimClipStartIntent`, `RollTrimIntent`, `SlideClipIntent`, `SlipClipIntent`, `SplitClipIntent`, `TrimClipEndIntent`, `TrimClipStartIntent` | [v0.7 Plan](architecture/MOVIX_V2_V0_7_PLAN.md)，`tests/ui/` |
 | `movix.ui.preview` | `PreviewError`, `PreviewErrorKind`, `PreviewFrame`, `PreviewLayerRequest`, `PreviewRequest`, `PreviewState`, `PreviewStatus` | [v0.8 Plan](architecture/MOVIX_V2_V0_8_PLAN.md)，`tests/ui/test_qt_preview.py` |
+| `movix.ui._color_editor` | `ClipColorProjection` | [Color Contract](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/ui/test_clip_color_semantic.py` |
 
 ### 10.2 `movix.ui.viewmodel`（7）
 

@@ -32,6 +32,7 @@ from ._animation import (
     PositionValue,
     ScalarKeyframe,
 )
+from ._color import ClipColorAdjustments
 from ._clip import (
     CLIP_TRANSFORM_POSITION_LIMIT,
     CLIP_TRANSFORM_SCALE_MAX,
@@ -101,7 +102,18 @@ _CLIP_BASE_FIELDS = {
     "elements",
     "metadata",
 }
-_CLIP_EFFECTS_FIELDS = _CLIP_BASE_FIELDS | {"compositing", "effects"}
+_CLIP_EFFECTS_FIELDS = _CLIP_BASE_FIELDS | {
+    "compositing",
+    "effects",
+    "color",
+}
+_COLOR_FIELDS = {
+    "exposure_stops",
+    "contrast",
+    "temperature_kelvin",
+    "tint",
+    "saturation",
+}
 _COMPOSITING_FIELDS = {"transform", "opacity", "blend_mode", "animation"}
 _ANIMATION_FIELDS = {"position", "scale", "rotation", "opacity"}
 _TRACK_FIELDS = {"keyframes"}
@@ -198,7 +210,94 @@ def clip_document(clip: Clip) -> dict[str, JSONValue]:
         document["effects"] = [
             _effect_document(effect) for effect in clip.effects
         ]
+        document["color"] = _color_document(
+            clip.color or ClipColorAdjustments()
+        )
     return document
+
+
+def _color_document(color: ClipColorAdjustments) -> dict[str, JSONValue]:
+    return {
+        "exposure_stops": _signed_rational_document(color.exposure_stops),
+        "contrast": _signed_rational_document(color.contrast),
+        "temperature_kelvin": _signed_rational_document(
+            color.temperature_kelvin
+        ),
+        "tint": _signed_rational_document(color.tint),
+        "saturation": _signed_rational_document(color.saturation),
+    }
+
+
+def _resolve_clip_color(
+    data: Mapping[str, object],
+    path: str,
+    *,
+    elements: list[ClipElement],
+) -> ClipColorAdjustments | None:
+    """Resolve the Clip-owned grading with the same existence rule as effects.
+
+    The field is optional for video Clips and defaults to the documented
+    neutral value, so a document that predates the Color fields inside the
+    current schema still reads as neutral rather than as a different grading
+    intent. A Clip without a video element must not carry it.
+    """
+
+    if not elements:
+        # The Clip will reject the empty element list; do not mask that
+        # invariant with a color-presence mismatch derived from it.
+        value = data.get("color", _MISSING)
+        if value is _MISSING:
+            return None
+        return ClipColorAdjustments()
+    has_video = any(isinstance(element, VideoElement) for element in elements)
+    value = data.get("color", _MISSING)
+    if not has_video:
+        if value is _MISSING:
+            return None
+        raise ProjectFormatError(
+            ProjectFormatErrorCode.INVALID_FIELD,
+            "Clip without a video element must not carry color grading",
+            path=f"{path}.color",
+            details={"field": "color"},
+        )
+    if value is _MISSING:
+        return ClipColorAdjustments()
+    mapping_path = f"{path}.color"
+    mapping = _closed_mapping(value, mapping_path, None)
+    _require_closed_fields(mapping, mapping_path, _COLOR_FIELDS)
+    try:
+        return ClipColorAdjustments(
+            exposure_stops=_parse_signed_rational(
+                _required(
+                    mapping,
+                    "exposure_stops",
+                    f"{mapping_path}.exposure_stops",
+                ),
+                f"{mapping_path}.exposure_stops",
+            ),
+            contrast=_parse_signed_rational(
+                _required(mapping, "contrast", f"{mapping_path}.contrast"),
+                f"{mapping_path}.contrast",
+            ),
+            temperature_kelvin=_parse_signed_rational(
+                _required(
+                    mapping,
+                    "temperature_kelvin",
+                    f"{mapping_path}.temperature_kelvin",
+                ),
+                f"{mapping_path}.temperature_kelvin",
+            ),
+            tint=_parse_signed_rational(
+                _required(mapping, "tint", f"{mapping_path}.tint"),
+                f"{mapping_path}.tint",
+            ),
+            saturation=_parse_signed_rational(
+                _required(mapping, "saturation", f"{mapping_path}.saturation"),
+                f"{mapping_path}.saturation",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def parse_clip(
@@ -249,6 +348,7 @@ def parse_clip(
         elements=elements,
     )
     effects = _resolve_clip_effects(data, path, elements=elements)
+    color = _resolve_clip_color(data, path, elements=elements)
 
     try:
         return Clip(
@@ -276,6 +376,7 @@ def parse_clip(
             ),
             compositing=compositing,
             effects=effects,
+            color=color,
         )
     except CoreError as error:
         raise _format_from_core(error) from error

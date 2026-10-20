@@ -1,7 +1,7 @@
 """Project JSON v0.8 document codec for the composite aggregate.
 
 Owner: ``movix.core``. This module encodes and decodes the whole
-``movix.project.v0.9`` document for
+``movix.project.v0.10`` document for
 :class:`~movix.core._project.Project`, reusing every
 fragment codec that already has an owner instead of duplicating them:
 
@@ -15,7 +15,7 @@ fragment codec that already has an owner instead of duplicating them:
   shape keeps exactly one owner.
 
 Status: **production reader/writer.** ``movix.core`` writes and reads only
-``movix.project.v0.9``; v0.7 and every other schema are rejected structurally.
+``movix.project.v0.10``; v0.9 and every other schema are rejected structurally.
 
 Wiring chain: production consumer of ``_timeline_codec``,
 ``_project`` and the v0.4 asset fragment codec; its next consumer is
@@ -27,6 +27,15 @@ from __future__ import annotations
 
 import json
 
+from ._color import (
+    ColorInterpretationOrigin,
+    ColorMatrix,
+    ColorMetadataField,
+    ColorPrimaries,
+    ColorRange,
+    ColorTransfer,
+    VideoColorInterpretation,
+)
 from ._project import Project, Sequence
 from ._timeline_codec import parse_timeline, timeline_document
 from ._timeline import Timeline
@@ -36,10 +45,12 @@ from ._project_document_fields import (
     ProjectFormatError,
     ProjectFormatErrorCode,
     _array,
+    _parse_enum,
     _closed_mapping,
     _format_from_core,
     _marker_document,
     _metadata_document,
+    _non_negative_int,
     _parse_marker,
     _parse_metadata,
     _parse_program_settings,
@@ -59,7 +70,7 @@ from ._types import JSONValue
 from .errors import CoreError
 
 __all__ = (
-    "PROJECT_JSON_V09_SCHEMA",
+    "PROJECT_JSON_V10_SCHEMA",
     "project_from_bytes",
     "project_from_dict",
     "project_to_bytes",
@@ -67,9 +78,17 @@ __all__ = (
 )
 
 # Current single writer/reader schema (Contract §4).
-PROJECT_JSON_V09_SCHEMA = "movix.project.v0.9"
+PROJECT_JSON_V10_SCHEMA = "movix.project.v0.10"
 
-_ROOT_FIELDS = {"schema", "id", "name", "metadata", "assets", "sequence", "timeline"}
+_ROOT_FIELDS = {
+    "schema",
+    "id",
+    "name",
+    "metadata",
+    "assets",
+    "sequence",
+    "timeline",
+}
 _SEQUENCE_FIELDS = {
     "id",
     "name",
@@ -77,6 +96,7 @@ _SEQUENCE_FIELDS = {
     "program_settings",
     "markers",
     "main_media_track_id",
+    "color_interpretations",
 }
 
 
@@ -91,7 +111,7 @@ def project_to_dict(
         raise TypeError("project_to_dict requires a Project")
     context = _require_context(target_context, field="target_context")
     return {
-        "schema": PROJECT_JSON_V09_SCHEMA,
+        "schema": PROJECT_JSON_V10_SCHEMA,
         "id": project.id,
         "name": project.name,
         "metadata": _metadata_document(project.metadata),
@@ -110,6 +130,10 @@ def project_to_dict(
                 _marker_document(marker) for marker in project.sequence.markers
             ],
             "main_media_track_id": project.sequence.main_media_track_id,
+            "color_interpretations": [
+                _color_interpretation_document(value)
+                for value in project.sequence.color_interpretations
+            ],
         },
         "timeline": timeline_document(project.timeline),
     }
@@ -126,14 +150,14 @@ def project_from_dict(
     root = _closed_mapping(data, "", None)
     _require_closed_fields(root, "", _ROOT_FIELDS)
     schema = _string(_required(root, "schema", "schema"), "schema")
-    if schema != PROJECT_JSON_V09_SCHEMA:
+    if schema != PROJECT_JSON_V10_SCHEMA:
         raise ProjectFormatError(
             ProjectFormatErrorCode.UNSUPPORTED_SCHEMA,
             "Unsupported Project JSON schema",
             path="schema",
             details={
                 "schema": schema,
-                "supported_schemas": [PROJECT_JSON_V09_SCHEMA],
+                "supported_schemas": [PROJECT_JSON_V10_SCHEMA],
             },
         )
 
@@ -231,6 +255,17 @@ def project_from_dict(
                 _required(root, "metadata", "metadata"), "metadata"
             ),
         )
+        parsed_interpretations = tuple(
+            _parse_color_interpretation(
+                value, f"sequence.color_interpretations[{index}]"
+            )
+            for index, value in enumerate(
+                _array(
+                    sequence_data.get("color_interpretations", []),
+                    "sequence.color_interpretations",
+                )
+            )
+        )
         for index, value in enumerate(
             _array(_required(root, "assets", "assets"), "assets")
         ):
@@ -246,6 +281,17 @@ def project_from_dict(
             )
         project._replace_timeline(timeline)
         project._replace_main_media_track(main_media_track_id)
+        project._replace_sequence(
+            Sequence(
+                project.sequence.id,
+                project.sequence.name,
+                project.sequence.timeline_id,
+                project.sequence.program_settings,
+                project.sequence.markers,
+                project.sequence.main_media_track_id,
+                parsed_interpretations,
+            )
+        )
         validate_timeline_transitions(
             project.timeline,
             edit_rate=project.sequence.program_settings.edit_rate,
@@ -256,6 +302,110 @@ def project_from_dict(
     except CoreError as error:
         raise _format_from_core(error) from error
     return project
+
+
+_COLOR_INTERPRETATION_FIELDS = {
+    "asset_id",
+    "stream_id",
+    "primaries",
+    "transfer",
+    "matrix",
+    "range",
+    "origin",
+    "confirmed_fields",
+    "source_size_bytes",
+    "source_modified_time_ns",
+}
+
+
+def _color_interpretation_document(
+    value: VideoColorInterpretation,
+) -> dict[str, JSONValue]:
+    return {
+        "asset_id": value.asset_id,
+        "stream_id": value.stream_id,
+        "primaries": value.primaries.value,
+        "transfer": value.transfer.value,
+        "matrix": value.matrix.value,
+        "range": value.range.value,
+        "origin": value.origin.value,
+        "confirmed_fields": [
+            field.value for field in value.confirmed_fields
+        ],
+        "source_size_bytes": value.source_size_bytes,
+        "source_modified_time_ns": value.source_modified_time_ns,
+    }
+
+
+def _parse_color_interpretation(
+    value: object, path: str
+) -> VideoColorInterpretation:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, _COLOR_INTERPRETATION_FIELDS)
+    confirmed = _array(
+        _required(data, "confirmed_fields", f"{path}.confirmed_fields"),
+        f"{path}.confirmed_fields",
+    )
+    try:
+        return VideoColorInterpretation(
+            asset_id=_string(
+                _required(data, "asset_id", f"{path}.asset_id"),
+                f"{path}.asset_id",
+            ),
+            stream_id=_string(
+                _required(data, "stream_id", f"{path}.stream_id"),
+                f"{path}.stream_id",
+            ),
+            primaries=_parse_enum(
+                ColorPrimaries,
+                _required(data, "primaries", f"{path}.primaries"),
+                f"{path}.primaries",
+            ),
+            transfer=_parse_enum(
+                ColorTransfer,
+                _required(data, "transfer", f"{path}.transfer"),
+                f"{path}.transfer",
+            ),
+            matrix=_parse_enum(
+                ColorMatrix,
+                _required(data, "matrix", f"{path}.matrix"),
+                f"{path}.matrix",
+            ),
+            range=_parse_enum(
+                ColorRange,
+                _required(data, "range", f"{path}.range"),
+                f"{path}.range",
+            ),
+            origin=_parse_enum(
+                ColorInterpretationOrigin,
+                _required(data, "origin", f"{path}.origin"),
+                f"{path}.origin",
+            ),
+            confirmed_fields=tuple(
+                _parse_enum(
+                    ColorMetadataField,
+                    item,
+                    f"{path}.confirmed_fields[{index}]",
+                )
+                for index, item in enumerate(confirmed)
+            ),
+            source_size_bytes=_non_negative_int(
+                _required(
+                    data, "source_size_bytes", f"{path}.source_size_bytes"
+                ),
+                f"{path}.source_size_bytes",
+            ),
+            source_modified_time_ns=_non_negative_int(
+                _required(
+                    data,
+                    "source_modified_time_ns",
+                    f"{path}.source_modified_time_ns",
+                ),
+                f"{path}.source_modified_time_ns",
+            ),
+        )
+    except CoreError as error:
+        raise _format_from_core(error) from error
 
 
 def project_to_bytes(

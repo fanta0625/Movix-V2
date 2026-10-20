@@ -157,7 +157,7 @@ def _prepare(tmp_path: Path, project: str, *media: str) -> Path:
         return target
     sequence = data.get("sequence")
     if (
-        data.get("schema") == "movix.project.v0.9"
+        data.get("schema") == "movix.project.v0.10"
         and isinstance(sequence, dict)
         and sequence.get("main_media_track_id") is None
     ):

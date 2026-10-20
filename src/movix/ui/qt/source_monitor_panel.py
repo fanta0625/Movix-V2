@@ -679,10 +679,15 @@ class SourceMonitorPanel(QWidget):
                 self.tr("Next presentation frame")
             )
 
-        # Status feedback / Range rejection hint
+        # Status feedback / Range rejection hint plus the persistent
+        # restricted-source color warning.
+        warning_parts: list[str] = []
+        if projection.color_warning is not None:
+            warning_parts.append(self._color_warning_text(projection.color_warning))
         if projection.status_hint:
-            translated_hint = self._translate_hint(projection.status_hint)
-            self._hint_label.setText(translated_hint)
+            warning_parts.append(self._translate_hint(projection.status_hint))
+        if warning_parts:
+            self._hint_label.setText("\n".join(warning_parts))
             self._hint_label.setVisible(True)
         else:
             self._hint_label.setVisible(False)
@@ -837,6 +842,46 @@ class SourceMonitorPanel(QWidget):
             self._patch_hint_label.setVisible(True)
         else:
             self._patch_hint_label.setVisible(False)
+
+    def _color_warning_text(self, code: str) -> str:
+        """Localize the persistent restricted-source color warning."""
+
+        base = self.tr(
+            "Source Monitor restricted view — not a color-admitted Program "
+            "output."
+        )
+        details = {
+            "ready": self.tr(
+                "Input color is confirmed; this view does not apply Program "
+                "scopes or grading."
+            ),
+            "confirmation_required": self.tr(
+                "Input color is not confirmed; Program playback and Export are "
+                "blocked."
+            ),
+            "conflict": self.tr(
+                "The source reports conflicting color metadata; Program and "
+                "Export are blocked."
+            ),
+            "unsupported": self.tr(
+                "The source is outside the supported SDR BT.709 limited "
+                "envelope; Program and Export are blocked."
+            ),
+            "unknown": self.tr(
+                "Fresh source color evidence is unavailable; Program and Export "
+                "are blocked."
+            ),
+            "stale": self.tr(
+                "The saved input color decision is stale for this media; "
+                "Program and Export are blocked."
+            ),
+            "binding_mismatch": self.tr(
+                "Source color evidence no longer matches the bound stream; "
+                "Program and Export are blocked."
+            ),
+        }
+        detail = details.get(code)
+        return base if detail is None else f"{base} {detail}"
 
     def show_blocker(self, blocker: Any) -> None:
         """Display a structured blocker in the patch hint label."""

@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.9",
+  "schema": "movix.project.v0.10",
   "id": "project-preview-hard-cut",
   "name": "Movix dual-source hard-cut fixture",
   "metadata": {},
@@ -106,7 +106,43 @@
       }
     },
     "markers": [],
-    "main_media_track_id": "track-v1"
+    "main_media_track_id": "track-v1",
+    "color_interpretations": [
+      {
+        "asset_id": "asset-hard-cut-a",
+        "stream_id": "video-a",
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "limited",
+        "origin": "confirmed",
+        "confirmed_fields": [
+          "matrix",
+          "primaries",
+          "range",
+          "transfer"
+        ],
+        "source_size_bytes": 67986,
+        "source_modified_time_ns": 1783872024429007400
+      },
+      {
+        "asset_id": "asset-hard-cut-b",
+        "stream_id": "video-b",
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "limited",
+        "origin": "confirmed",
+        "confirmed_fields": [
+          "matrix",
+          "primaries",
+          "range",
+          "transfer"
+        ],
+        "source_size_bytes": 26651,
+        "source_modified_time_ns": 1784103028682132700
+      }
+    ]
   },
   "timeline": {
     "id": "timeline-main",

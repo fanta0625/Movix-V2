@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ._clip import validate_clip_media_bindings
+from ._color import VideoColorInterpretation
 from ._timeline import Timeline
 from ._sequence_marker import SequenceMarker
 from ._sequence_program import (
@@ -44,7 +45,7 @@ from ._sequence_program import (
 from ._types import EntityId, Metadata
 from ._validation import metadata_snapshot, validate_entity_id, validate_metadata
 from .errors import CoreError, ErrorCode
-from .models import Asset
+from .models import Asset, VideoStream
 
 if TYPE_CHECKING:
     from ._timeline_editor import TimelineEditor
@@ -65,6 +66,7 @@ class Sequence:
     program_settings: ProgramSettings
     markers: tuple[SequenceMarker, ...]
     main_media_track_id: EntityId | None
+    color_interpretations: tuple[VideoColorInterpretation, ...]
 
     def __init__(
         self,
@@ -74,6 +76,7 @@ class Sequence:
         program_settings: ProgramSettings,
         markers: Sequence[SequenceMarker] = (),
         main_media_track_id: EntityId | None = None,
+        color_interpretations: Sequence[VideoColorInterpretation] = (),
     ) -> None:
         sequence_id = validate_entity_id(id)
         resolved_timeline_id = validate_entity_id(timeline_id)
@@ -108,6 +111,11 @@ class Sequence:
                 markers=tuple(markers),
                 program_settings=program_settings,
             ),
+        )
+        object.__setattr__(
+            self,
+            "color_interpretations",
+            _validate_color_interpretations(tuple(color_interpretations)),
         )
 
 
@@ -166,6 +174,12 @@ class Project:
     @property
     def assets(self) -> tuple[Asset, ...]:
         return self._assets
+
+    @property
+    def color_interpretations(self) -> tuple[VideoColorInterpretation, ...]:
+        """The persistent input color interpretations of this Project."""
+
+        return self._sequence.color_interpretations
 
     @property
     def sequence(self) -> Sequence:
@@ -251,6 +265,130 @@ class Project:
             details={"entity_type": "asset"},
         )
 
+    def get_color_interpretation(
+        self,
+        asset_id: EntityId,
+        stream_id: EntityId,
+    ) -> VideoColorInterpretation | None:
+        """Return the interpretation for one video Stream, if one exists."""
+
+        resolved_asset = validate_entity_id(asset_id)
+        resolved_stream = validate_entity_id(stream_id)
+        for interpretation in self.color_interpretations:
+            if (
+                interpretation.asset_id == resolved_asset
+                and interpretation.stream_id == resolved_stream
+            ):
+                return interpretation
+        return None
+
+    def set_color_interpretation(
+        self, interpretation: VideoColorInterpretation
+    ) -> None:
+        """Publish one interpretation, replacing the same Stream's value.
+
+        The candidate is validated against the current Assets before any state
+        changes, so a wrong Asset/Stream pair or a non-video Stream leaves the
+        Project untouched.
+        """
+
+        if not isinstance(interpretation, VideoColorInterpretation):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "color interpretation must be a VideoColorInterpretation",
+                path="color_interpretations",
+                details={"reason": "invalid_video_color_interpretation"},
+            )
+        self._validate_color_target(interpretation)
+        previous = self._sequence
+        replaced = False
+        updated: list[VideoColorInterpretation] = []
+        for value in previous.color_interpretations:
+            if (
+                value.asset_id == interpretation.asset_id
+                and value.stream_id == interpretation.stream_id
+            ):
+                updated.append(interpretation)
+                replaced = True
+            else:
+                updated.append(value)
+        if not replaced:
+            updated.append(interpretation)
+        self._replace_sequence(
+            Sequence(
+                previous.id,
+                previous.name,
+                previous.timeline_id,
+                previous.program_settings,
+                previous.markers,
+                previous.main_media_track_id,
+                tuple(updated),
+            )
+        )
+
+    def remove_color_interpretation(
+        self,
+        asset_id: EntityId,
+        stream_id: EntityId,
+    ) -> VideoColorInterpretation:
+        """Remove one persistent interpretation and return it."""
+
+        current = self.get_color_interpretation(asset_id, stream_id)
+        if current is None:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Video color interpretation was not found",
+                entity_id=validate_entity_id(stream_id),
+                path=f"color_interpretations.{stream_id}",
+                details={"entity_type": "video_color_interpretation"},
+            )
+        previous = self._sequence
+        self._replace_sequence(
+            Sequence(
+                previous.id,
+                previous.name,
+                previous.timeline_id,
+                previous.program_settings,
+                previous.markers,
+                previous.main_media_track_id,
+                tuple(
+                    value
+                    for value in previous.color_interpretations
+                    if value is not current
+                ),
+            )
+        )
+        return current
+
+    def _validate_color_target(
+        self, interpretation: VideoColorInterpretation
+    ) -> None:
+        asset = next(
+            (
+                value
+                for value in self._assets
+                if value.id == interpretation.asset_id
+            ),
+            None,
+        )
+        if asset is None:
+            raise CoreError(
+                ErrorCode.ENTITY_NOT_FOUND,
+                "Color interpretation Asset was not found in the Project",
+                entity_id=interpretation.asset_id,
+                path=f"color_interpretations.{interpretation.stream_id}",
+                details={"entity_type": "asset"},
+            )
+        stream = asset.get_stream(interpretation.stream_id)
+        if not isinstance(stream, VideoStream):
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Color interpretation must target a video Stream",
+                entity_id=interpretation.stream_id,
+                path=f"color_interpretations.{interpretation.stream_id}",
+                details={"reason": "invalid_video_color_interpretation"},
+            )
+
     def edit_timeline(self, timeline_id: EntityId) -> "TimelineEditor":
         from ._timeline_editor import TimelineEditor
 
@@ -288,6 +426,8 @@ class Project:
                 entity_id=duplicate,
                 path=f"assets.{duplicate}",
             )
+        for interpretation in self.color_interpretations:
+            self._validate_color_target(interpretation)
         edit_rate = self._sequence.program_settings.edit_rate
         for clip in self._timeline.clips:
             validate_clip_media_bindings(
@@ -352,6 +492,7 @@ class Project:
                 program_settings,
                 self._sequence.markers,
                 self._sequence.main_media_track_id,
+                self._sequence.color_interpretations,
             )
         )
 
@@ -366,6 +507,7 @@ class Project:
                 self._sequence.program_settings,
                 tuple(markers),
                 self._sequence.main_media_track_id,
+                self._sequence.color_interpretations,
             )
         )
 
@@ -378,6 +520,7 @@ class Project:
                 self._sequence.program_settings,
                 self._sequence.markers,
                 track_id,
+                self._sequence.color_interpretations,
             )
         )
 
@@ -407,6 +550,7 @@ class Project:
             previous_sequence.program_settings,
             previous_sequence.markers,
             track_id,
+            previous_sequence.color_interpretations,
         )
         self._timeline = timeline
         self._sequence = candidate_sequence
@@ -521,6 +665,31 @@ class Project:
             source.read_bytes(),
             source_context=context,
         )
+
+
+def _validate_color_interpretations(
+    interpretations: tuple[VideoColorInterpretation, ...],
+) -> tuple[VideoColorInterpretation, ...]:
+    seen: set[tuple[EntityId, EntityId]] = set()
+    for interpretation in interpretations:
+        if not isinstance(interpretation, VideoColorInterpretation):
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "color_interpretations must contain "
+                "VideoColorInterpretation values",
+                path="color_interpretations",
+                details={"reason": "invalid_video_color_interpretation"},
+            )
+        key = (interpretation.asset_id, interpretation.stream_id)
+        if key in seen:
+            raise CoreError(
+                ErrorCode.DUPLICATE_ID,
+                "A video Stream may own at most one color interpretation",
+                entity_id=interpretation.stream_id,
+                path=f"color_interpretations.{interpretation.stream_id}",
+            )
+        seen.add(key)
+    return interpretations
 
 
 def _resolve_path(path: str):

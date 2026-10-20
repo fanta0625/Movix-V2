@@ -148,6 +148,12 @@ _EXPORT_PREFLIGHT_CODES = frozenset(
         "duplicate_capability_evidence",
         "unexpected_capability_evidence",
         "contradictory_capability_evidence",
+        "color_confirmation_required",
+        "color_conflict",
+        "color_unsupported",
+        "color_unknown",
+        "color_stale",
+        "color_binding_mismatch",
     }
 )
 _EXPORT_PHASE_CODES = {
@@ -160,6 +166,32 @@ _EXPORT_STABLE_MESSAGES = {
     **{code: "Export media admission failed." for code in _EXPORT_DELIVERY_CODES},
     **{code: "Export preflight is blocked." for code in _EXPORT_PREFLIGHT_CODES},
 }
+_EXPORT_STABLE_MESSAGES.update(
+    {
+        "color_confirmation_required": (
+            "Export blocked: confirm the input color for every video source."
+        ),
+        "color_conflict": (
+            "Export blocked: a source reports conflicting color metadata."
+        ),
+        "color_unsupported": (
+            "Export blocked: a source is outside the supported SDR BT.709 "
+            "limited envelope."
+        ),
+        "color_unknown": (
+            "Export blocked: a source color cannot be classified from fresh "
+            "evidence."
+        ),
+        "color_stale": (
+            "Export blocked: a saved input color decision is stale for the "
+            "changed media."
+        ),
+        "color_binding_mismatch": (
+            "Export blocked: source color evidence no longer matches the "
+            "bound stream."
+        ),
+    }
+)
 _EXPORT_BACKEND_CATEGORY = "export_backend_failure"
 _EXPORT_BACKEND_ORIGIN = "workspace_export_runtime"
 _EXPORT_BACKEND_CAUGHT_CODE = "export_backend_exception"

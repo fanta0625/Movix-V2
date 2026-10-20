@@ -10,6 +10,13 @@ from math import gcd, isfinite
 from types import MappingProxyType
 from typing import Any
 
+from ._color import (
+    ColorMatrix,
+    ColorPrimaries,
+    ColorRange,
+    ColorTransfer,
+    ProgramColorIntent,
+)
 from ._sequence_marker import MarkerColor, SequenceMarker
 from ._sequence_program import ProgramCanvas, ProgramSettings
 from ._types import EntityId, JSONValue, Metadata
@@ -196,7 +203,47 @@ def _program_settings_document(
     return {
         "edit_rate": _rate_document(settings.edit_rate),
         "canvas": _canvas_document(settings.canvas),
+        "color_intent": _color_intent_document(settings.color_intent),
     }
+
+
+_COLOR_INTENT_FIELDS = {"primaries", "transfer", "matrix", "output_range"}
+
+
+def _color_intent_document(intent: ProgramColorIntent) -> dict[str, JSONValue]:
+    return {
+        "primaries": intent.primaries.value,
+        "transfer": intent.transfer.value,
+        "matrix": intent.matrix.value,
+        "output_range": intent.output_range.value,
+    }
+
+
+def _parse_color_intent(value: object, path: str) -> ProgramColorIntent:
+    data = _closed_mapping(value, path, None)
+    _require_closed_fields(data, path, _COLOR_INTENT_FIELDS)
+    return ProgramColorIntent(
+        primaries=_parse_enum(
+            ColorPrimaries,
+            _required(data, "primaries", f"{path}.primaries"),
+            f"{path}.primaries",
+        ),
+        transfer=_parse_enum(
+            ColorTransfer,
+            _required(data, "transfer", f"{path}.transfer"),
+            f"{path}.transfer",
+        ),
+        matrix=_parse_enum(
+            ColorMatrix,
+            _required(data, "matrix", f"{path}.matrix"),
+            f"{path}.matrix",
+        ),
+        output_range=_parse_enum(
+            ColorRange,
+            _required(data, "output_range", f"{path}.output_range"),
+            f"{path}.output_range",
+        ),
+    )
 
 
 def _range_document(value: TimeRange) -> dict[str, JSONValue]:
@@ -220,7 +267,11 @@ def _sorted_json(value: JSONValue) -> JSONValue:
 
 def _parse_program_settings(value: object, path: str) -> ProgramSettings:
     data = _closed_mapping(value, path, None)
-    _require_closed_fields(data, path, {"edit_rate", "canvas"})
+    _require_closed_fields(
+        data,
+        path,
+        {"edit_rate", "canvas", "color_intent"},
+    )
     canvas_path = f"{path}.canvas"
     canvas = _closed_mapping(
         _required(data, "canvas", canvas_path), canvas_path, None
@@ -264,6 +315,13 @@ def _parse_program_settings(value: object, path: str) -> ProgramSettings:
                 f"{canvas_path}.height_pixels",
             ),
             Fraction(numerator, denominator),
+        ),
+        color_intent=(
+            ProgramColorIntent()
+            if "color_intent" not in data
+            else _parse_color_intent(
+                data["color_intent"], f"{path}.color_intent"
+            )
         ),
     )
 

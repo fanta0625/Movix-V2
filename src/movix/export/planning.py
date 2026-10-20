@@ -240,6 +240,10 @@ def _program_render_segment(
                 opacity=video_span.opacity,
                 blend_mode=video_span.blend_mode,
                 effects=video_span.effects,
+                color=video_span.color,
+                color_interpretation=(
+                    video_dependency.color_interpretation
+                ),
                 transition_group=(
                     None
                     if video_span.transition_id is None

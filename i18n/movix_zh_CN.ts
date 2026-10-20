@@ -356,6 +356,8 @@ No visible video; canonical silence</source>
         <source>Next program frame</source>
         <translation>下一节目帧</translation>
     </message>
+    <message><source>Scopes</source><translation>示波器</translation></message>
+    <message><source>Measure the fresh Program Monitor frame</source><translation>测量当前节目监视器画面</translation></message>
 </context>
 <context>
     <name>WorkspaceWindow</name>
@@ -2128,7 +2130,15 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Set a later record Out or a shorter source range</source><translation>请设置更靠后的记录出点或更短的源范围</translation></message>
     <message><source>The source and record ranges have different durations</source><translation>源范围与记录范围时长不同</translation></message>
     <message><source>Make both ranges the same length or clear one record In/Out</source><translation>请让两个范围等长，或清除一个记录入点/出点</translation></message>
- </context>
+     <message><source>Source Monitor restricted view — not a color-admitted Program output.</source><translation>源监视器为受限查看——不是经过颜色准入的节目输出。</translation></message>
+    <message><source>Input color is confirmed; this view does not apply Program scopes or grading.</source><translation>输入颜色已确认；此视图不应用节目示波器或校色。</translation></message>
+    <message><source>Input color is not confirmed; Program playback and Export are blocked.</source><translation>输入颜色未确认；节目播放与导出被阻塞。</translation></message>
+    <message><source>The source reports conflicting color metadata; Program and Export are blocked.</source><translation>源报告冲突的颜色元数据；节目与导出被阻塞。</translation></message>
+    <message><source>The source is outside the supported SDR BT.709 limited envelope; Program and Export are blocked.</source><translation>源超出支持的 SDR BT.709 limited 范围；节目与导出被阻塞。</translation></message>
+    <message><source>Fresh source color evidence is unavailable; Program and Export are blocked.</source><translation>缺少新的源颜色证据；节目与导出被阻塞。</translation></message>
+    <message><source>The saved input color decision is stale for this media; Program and Export are blocked.</source><translation>保存的输入颜色决定已对该媒体失效；节目与导出被阻塞。</translation></message>
+    <message><source>Source color evidence no longer matches the bound stream; Program and Export are blocked.</source><translation>源颜色证据不再匹配绑定流；节目与导出被阻塞。</translation></message>
+</context>
  <context>
     <name>ReferencePreviewPanel</name>
     <message><source>Record In</source><translation>记录入点</translation></message>
@@ -2427,5 +2437,67 @@ Declared duration limit: %3 frames</source>
   <context>
     <name>_TimelineKeyframeLane</name>
     <message><source>Keyframe lane</source><translation>关键帧轨道</translation></message>
+  </context>
+  <context>
+    <name>ClipColorPanel</name>
+    <message><source>Color</source><translation>颜色</translation></message>
+    <message><source>Input color: not checked</source><translation>输入颜色：尚未检查</translation></message>
+    <message><source>Program color target: BT.709 SDR (limited)</source><translation>节目颜色目标：BT.709 SDR（有限范围）</translation></message>
+    <message><source>Exposure</source><translation>曝光</translation></message>
+    <message><source>Contrast</source><translation>对比度</translation></message>
+    <message><source>Temperature</source><translation>色温</translation></message>
+    <message><source>Tint</source><translation>色调</translation></message>
+    <message><source>Saturation</source><translation>饱和度</translation></message>
+    <message><source>Reset Color</source><translation>重置颜色</translation></message>
+    <message><source>Bypass (monitor only)</source><translation>旁路（仅监看）</translation></message>
+    <message><source>Check Input Color</source><translation>检查输入颜色</translation></message>
+    <message><source>Confirm BT.709 (limited)</source><translation>确认 BT.709（有限范围）</translation></message>
+    <message><source>Remove Interpretation</source><translation>移除解释</translation></message>
+    <message><source>The Clip Track is locked; unlock it to grade.</source><translation>片段位于锁定轨道；请先解锁再校色。</translation></message>
+    <message><source>Check or confirm the input color before grading.</source><translation>请先检查或确认输入颜色，再进行校色。</translation></message>
+    <message><source>Enter an exact number.</source><translation>请输入精确数值。</translation></message>
+    <message><source>Value is outside the supported range.</source><translation>数值超出支持范围。</translation></message>
+  </context>
+  <context>
+    <name>ProgramScopesPanel</name>
+    <message><source>Scopes</source><translation>示波器</translation></message>
+    <message><source>Idle</source><translation>空闲</translation></message>
+    <message><source>Luma Waveform</source><translation>亮度波形</translation></message>
+    <message><source>RGB Parade</source><translation>RGB 分量</translation></message>
+    <message><source>Vectorscope</source><translation>矢量示波器</translation></message>
+    <message><source>Ready</source><translation>就绪</translation></message>
+    <message><source>Updating</source><translation>更新中</translation></message>
+    <message><source>Hidden</source><translation>已隐藏</translation></message>
+    <message><source>No fresh Program frame.</source><translation>没有新的节目画面。</translation></message>
+    <message><source>Waiting for a fresh Program frame.</source><translation>等待新的节目画面。</translation></message>
+    <message><source>Scope measurement failed.</source><translation>示波器测量失败。</translation></message>
+    <message><source>Ready at {time}{bypass}</source><translation>就绪：{time}{bypass}</translation></message>
+    <message><source> (Bypass view)</source><translation>（旁路视图）</translation></message>
+      <message><source>Scope kind</source><translation>示波器类型</translation></message>
+</context>
+  <context>
+    <name>_ScopeView</name>
+    <message><source>No fresh Program frame.</source><translation>没有新的节目画面。</translation></message>
+    <message><source>100 IRE</source><translation>100 IRE</translation></message>
+    <message><source>0 IRE</source><translation>0 IRE</translation></message>
+    <message><source>Updating</source><translation>更新中</translation></message>
+  </context>
+  <context>
+    <name>WorkspaceWindow</name>
+    <message><source>Input color: no single video Clip selected.</source><translation>输入颜色：未选择单个视频片段。</translation></message>
+    <message><source>Input color: BT.709 (limited) - supported.</source><translation>输入颜色：BT.709（有限范围）— 受支持。</translation></message>
+    <message><source>Input color: metadata missing ({fields}). Confirm BT.709 (limited) to continue.</source><translation>输入颜色：缺少元数据（{fields}）。确认 BT.709（有限范围）以继续。</translation></message>
+    <message><source>Input color: conflicting metadata ({fields}). Re-import, relink or replace the media.</source><translation>输入颜色：元数据冲突（{fields}）。请重新导入、重新链接或替换媒体。</translation></message>
+    <message><source>Input color: unsupported signal ({details}) outside SDR BT.709.</source><translation>输入颜色：信号（{details}）超出 SDR BT.709 支持范围。</translation></message>
+    <message><source>Input color: the metadata cannot be classified.</source><translation>输入颜色：元数据无法分类。</translation></message>
+    <message><source>confirmed</source><translation>已确认</translation></message>
+    <message><source>derived</source><translation>已推导</translation></message>
+    <message><source>Input color: BT.709 (limited) - {origin}.</source><translation>输入颜色：BT.709（有限范围）— {origin}。</translation></message>
+    <message><source>Input color: not checked. Check Input Color to inspect this media.</source><translation>输入颜色：尚未检查。使用“检查输入颜色”查看此媒体。</translation></message>
+    <message><source>Input color: the Stream is not bound to the media.</source><translation>输入颜色：流未绑定到媒体。</translation></message>
+    <message><source>Input color: the media could not be observed.</source><translation>输入颜色：无法观察媒体。</translation></message>
+    <message><source>Input color: the confirmation could not be built.</source><translation>输入颜色：无法构建确认。</translation></message>
+    <message><source>Input color: the saved interpretation is stale for the current media. Check Input Color again.</source><translation>输入颜色：保存的解释已对当前媒体失效。请重新检查输入颜色。</translation></message>
+    <message><source>Input color: the video Stream cannot be resolved.</source><translation>输入颜色：无法解析视频流。</translation></message>
   </context>
 </TS>

@@ -52,7 +52,19 @@ _TOP_FRAME = 25
 
 
 def _tight_rgb24(frame: object) -> bytes:
-    rgb = frame.reformat(format="rgb24")
+    # The oracle must use the same declared source-color policy as Preview and
+    # Export (explicit BT.709 limited), not libavfilter's size heuristic.
+    graph = av.filter.Graph()
+    source = graph.add_buffer(template=frame)
+    colorspace = graph.add(
+        "colorspace", "iall=bt709:irange=tv:all=bt709:range=tv"
+    )
+    pixel_format = graph.add("format", "pix_fmts=rgb24")
+    sink = graph.add("buffersink")
+    graph.link_nodes(source, colorspace, pixel_format, sink)
+    graph.configure()
+    source.push(frame)
+    rgb = sink.pull()
     width = rgb.width * 3
     plane = rgb.planes[0]
     output = bytearray()

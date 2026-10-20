@@ -37,8 +37,8 @@ use pyo3::prelude::*;
 use crate::rational::Rational;
 use crate::session::{DecodeError, VideoSourceSession};
 use crate::compositor::{
-    canvas_raster_size, compose_canvas_layers_with_scratch, CompositorLayer,
-    EffectSpec, NO_GROUP,
+    canvas_raster_size, compose_canvas_layers_with_scratch, ColorGradeSpec,
+    CompositorLayer, EffectSpec, NO_GROUP,
 };
 
 /// Base LRU session budget, extended only for the protected active work set.
@@ -75,7 +75,7 @@ const CANVAS_CANCEL_CHECK_ROWS: usize = 16;
 /// The contribution also carries the Core-issued video display transform, so
 /// the executor can produce the final display-oriented Program frame without
 /// the Qt boundary re-interpreting Program display semantics.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WindowVideoContribution {
     pub clip_id: String,
     pub asset_id: String,
@@ -114,6 +114,9 @@ pub struct WindowVideoContribution {
     /// Enabled ordered effect stack of the owning Clip, applied before the
     /// Clip Transform by the shared compositor.
     pub effects: Vec<EffectSpec>,
+    /// Optional Clip-owned basic grade, applied after color normalization and
+    /// before the effect stack by the same shared compositor.
+    pub grade: Option<ColorGradeSpec>,
 }
 
 impl WindowVideoContribution {
@@ -166,7 +169,7 @@ fn decode_context(
 }
 
 /// One exact sample demand derived from one ordered Program video layer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VideoLayerDemand {
     pub contribution: Arc<WindowVideoContribution>,
     pub source_time: Rational,
@@ -188,7 +191,7 @@ impl VideoLayerDemand {
 }
 
 /// One authoritative frame demand: the complete ordered layer stack.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VideoDemand {
     pub layers: Vec<VideoLayerDemand>,
     pub generation: i64,
@@ -1942,6 +1945,7 @@ fn decode_task(
             mix_weight: contribution.mix_weight,
             fade_color: contribution.fade_color,
             effects: contribution.effects.clone(),
+            grade: contribution.grade,
         });
     }
     let canvas = task.demand.top_contribution();
@@ -1997,6 +2001,7 @@ mod tests {
             mix_weight: Rational::new(1, 1),
             fade_color: None,
             effects: Vec::new(),
+            grade: None,
         })
     }
 

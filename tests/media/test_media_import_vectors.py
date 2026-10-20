@@ -21,6 +21,7 @@ from movix.media import (
 )
 
 from tests.core.support import local_media_target, make_empty_project
+from tests.media.support import color_facts
 
 
 VECTOR_PATH = (
@@ -97,6 +98,7 @@ def _probe(value: dict[str, object]) -> MediaProbe:
                     display_transform=VideoDisplayTransform(
                         **stream["display_transform"]
                     ),
+                    color=color_facts(),
                 )
             )
         else:

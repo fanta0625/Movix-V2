@@ -57,6 +57,7 @@ from movix.core import (
     FrameRate,
     ProgramCanvas,
     ProgramSettings,
+    StreamKind,
     Time,
     create_project_semantic_snapshot,
 )
@@ -511,17 +512,32 @@ def _field_rows(fields):
 
 def _disable_real_video_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     import movix.media.observation_owner as observation_owner
-    from movix.media import AssetObservedMedia
+    from movix.media import AssetObservedMedia, ObservedVideoStreamColor
+    from tests.media.support import color_facts
     from movix.program import ProgramExecutionWindowVideoSample
     from movix.ui import PreviewRequest
     from movix.ui.qt._workspace_preview import PyAVVideoDecoderAdapter
 
     def observe_accepted_media(asset_id, _target, *, location, **_kwargs):
         assert location is not None
+        baseline = _ten_second_expected_media_baseline()
+        video_color = tuple(
+            ObservedVideoStreamColor(
+                stream.container_stream_index,
+                stream.format_stream_id,
+                color_facts(
+                    size_bytes=baseline.size_bytes,
+                    modified_time_ns=baseline.modified_time_ns,
+                ),
+            )
+            for stream in baseline.physical_streams
+            if stream.kind is StreamKind.VIDEO
+        )
         return AssetObservedMedia(
             asset_id,
             location,
-            _ten_second_expected_media_baseline(),
+            baseline,
+            video_color,
         )
 
     def _fake_video_request(

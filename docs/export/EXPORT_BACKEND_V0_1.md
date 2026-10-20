@@ -49,7 +49,7 @@ Windows candidate provider_id       = ffmpeg.h264_mf
 Windows candidate provider_revision = 1
 ```
 
-`source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
+`source_color_policy`归属`EncoderProfileFamily`：V1为`REQUIRE_DECLARED_SUPPORTED_SDR`，V2为`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。两者自Color admission起都不授权未确认缺失字段：policy 只是profile身份与诊断值；只有声明为BT.709 limited，或由持久用户解释显式confirm的缺失字段，才通过。policy 是类型化不可变值，不公开无约束 FFmpeg options 字典。显式 provider 失败只返回结构化错误；同一 job 不切换 provider、codec、pixel format、硬件或 CLI。
 
 当前Workspace产品构造点唯一显式使用：
 
@@ -93,18 +93,17 @@ chroma subsampling  = 4:2:0
 - `ColorConversionPolicy.EXPLICIT_BT709_LIMITED`：backend 明确转换；
 - `encoder_input_pixel_format`：libx264 为 `yuv420p`，h264_mf 为 `nv12`。
 
-`STANDARD_H264_SDR_V1(profile_revision=1)`保持原严格政策`REQUIRE_DECLARED_SUPPORTED_SDR`：primaries、transfer、matrix、range全部必须明确为BT.709 limited；缺失和冲突都返回`export_source_color_unsupported`，不追溯放宽。
+`STANDARD_H264_SDR_V1(profile_revision=1)`与`STANDARD_H264_SDR_V2(profile_revision=2)`执行同一颜色确认政策：primaries、transfer、matrix、range要么全部明确为BT.709 limited，要么其中缺失的字段全部由该Asset/Stream的持久`VideoColorInterpretation`在该媒体revision上显式confirm。冲突、不支持、未知、旧revision或绑定不匹配一律返回`export_source_color_unsupported`。
 
-`STANDARD_H264_SDR_V2(profile_revision=2)`使用`ASSUME_UNSPECIFIED_HD_BT709_LIMITED`。`SourceColorObservation`以`UNSPECIFIED/TARGET/CONFLICTING`三态保存dynamic-range派生、primaries、transfer、matrix与range，并保留原始FFmpeg整数值；不得再把缺失和明确冲突都压成`None`。V2只在以下条件全部满足时补齐缺失字段：
+`SourceColorObservation`以`UNSPECIFIED/TARGET/CONFLICTING`三态保存dynamic-range派生、primaries、transfer、matrix与range，并保留原始FFmpeg整数值；不得再把缺失和明确冲突都压成`None`。缺失字段的确认必须满足：
 
-- decoded source为8-bit 4:2:0；source pixel aspect ratio可为square（1:1）或bounded anamorphic（`1/16`–`16`），anamorphic source由Program §11 fit负责归一化为square输出；
-- `max(width,height) >= 1280`且`min(width,height) >= 720`，允许横竖互换；
-- primaries/transfer/matrix/range每个字段只能是TARGET或UNSPECIFIED；已声明字段必须为目标值；
-- 至少一个字段UNSPECIFIED，补齐值固定为BT.709 primaries/transfer/matrix与limited range。
+- 确认来自`origin=confirmed`的持久解释，且`confirmed_fields`覆盖当前每个UNSPECIFIED字段；
+- 解释的Asset/Stream与render source一致，`source_size_bytes`/`source_modified_time_ns`与当前媒体revision一致；否则在render前以typed color失败拒绝；
+- decoded source仍须为8-bit 4:2:0，source PAR在`1/16`–`16`；这些物理envelope条件不可由确认覆盖。
 
-任一明确full range、BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB、超出`1/16`–`16`的source PAR或未声明颜色的SD/低分辨率素材继续结构化拒绝。source PAR是物理源事实，不覆盖Program Canvas：当前profile仍只接受square-pixel Program Canvas（非1:1 Canvas PAR在plan层以`export_preset_unsupported`拒绝），因此anamorphic parity只覆盖source侧。FFmpeg把unknown/BT.709/BT.2020/P3、PQ/HLG和limited/full表达为不同值；Movix先分类再决策，不能依赖filter/provider默认值。
+任一明确full range、BT.2020/P3/其他广色域、PQ/HLG/其他HDR transfer、10/12-bit、4:2:2/4:4:4/RGB或超出`1/16`–`16`的source PAR继续结构化拒绝。source PAR是物理源事实，不覆盖Program Canvas：当前profile仍只接受square-pixel Program Canvas（非1:1 Canvas PAR在plan层以`export_preset_unsupported`拒绝），因此anamorphic parity只覆盖source侧。FFmpeg把unknown/BT.709/BT.2020/P3、PQ/HLG和limited/full表达为不同值；Movix先分类再决策，不能依赖filter/provider默认值。
 
-成功使用V2假设时，`ExportReceipt.color_assumptions`包含结构化`SourceColorAssumption(code="assumed_bt709_limited", asset_id, core_stream_id, uri, assumed_fields, width, height)`；`receipt.source_color_policy`从完整spec公开。完全声明的BT.709 limited source不产生assumption。通过政策检查后，backend仍显式指定input/output BT.709 limited并验证输出metadata。
+admission成功后不再产生`assumed_bt709_limited`；`ExportReceipt.color_assumptions`恒为空。`receipt.source_color_policy`仍从完整spec公开，但不能作为覆盖用户确认的授权。通过政策检查后，backend仍显式指定input/output BT.709 limited并验证输出metadata。
 
 ## 4. 固定 provider revision 1
 
@@ -260,6 +259,8 @@ RGB round-trip指标受colorspace conversion主导，只作可重复回归证据
 `h264_mf hw_encoding=0` exact-canvas probe在1920×1080与1080×1920、25/30/30000/1001全部通过。quality 50/70/90的10-frame真实MP4比较均通过共同合同；横屏文件65,744/66,354/69,198 bytes，竖屏65,776/65,938/67,230 bytes，耗时约0.196–0.230秒。candidate v1固定quality 70；正式build、Windows矩阵、system-player与发布/法律审批仍须在未来独立发布阶段完成。
 
 自动证据：export/media定向`155 passed`；全量`663 passed、0 skipped`。常量状态测试覆盖20,000个decoded video frame、20,000个decoded audio frame和100,000个audio descriptor；六个backend phase的取消、verify/publish失败、发布后无I/O、旧目标保护和job temp清理均有回归。真实PyAV/libx264/h264_mf/MP4测试均实际执行。
+
+> 2026-10-20 起上述 V2 "未确认 assumption" 路径已被 Color admission 收紧：Profile 不再授权未确认缺失字段，Export 对缺失颜色在用户 Confirm 前 typed 拒绝，确认后按持久解释放行。以下为历史证据，仅保留当时行为记录。
 
 v0.11.3颜色bugfix证据：全量`705 passed、0 skipped`。V1继续拒绝无标记HD；V2接受全部/部分缺失的合格HD字段，逐项拒绝明确full/BT.2020/PQ、10-bit、4:2:2、RGB、非方形像素与未标记SD；冲突失败不发布target。`export_unspecified_hd_720p.mp4`由脚本生成并让四个颜色字段保持unspecified，libx264 v1与h264_mf software candidate v1均实际通过V2共同输出合同，provider revision未升级。重新生成的160×96 sync fixture显式声明BT.709 limited，完整30秒Project真实导出750帧且assumption为空。用户本机未入Git的2560×1440 H.264/AAC `test1.mp4`完整导出315帧，receipt记录四字段`assumed_bt709_limited`，输出重新打开验证为1920×1080 H.264/AAC、BT.709 limited、首PTS 0、faststart。
 

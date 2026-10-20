@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.9",
+  "schema": "movix.project.v0.10",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -407,7 +407,43 @@
       }
     },
     "markers": [],
-    "main_media_track_id": "track-v1"
+    "main_media_track_id": "track-v1",
+    "color_interpretations": [
+      {
+        "asset_id": "asset-main",
+        "stream_id": "video-stream-0",
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "limited",
+        "origin": "confirmed",
+        "confirmed_fields": [
+          "matrix",
+          "primaries",
+          "range",
+          "transfer"
+        ],
+        "source_size_bytes": 63902,
+        "source_modified_time_ns": 1784103028567079600
+      },
+      {
+        "asset_id": "asset-main",
+        "stream_id": "video-stream-2",
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "limited",
+        "origin": "confirmed",
+        "confirmed_fields": [
+          "matrix",
+          "primaries",
+          "range",
+          "transfer"
+        ],
+        "source_size_bytes": 63902,
+        "source_modified_time_ns": 1784103028567079600
+      }
+    ]
   },
   "timeline": {
     "id": "timeline-main",

@@ -3949,6 +3949,21 @@ class PreviewDriver(QtSemanticDriver):
             "visual_status": state.visual_status.value,
         }
 
+    def error_code(self) -> str | None:
+        state = self.root.av_state
+        if state is None or state.error is None:
+            return None
+        return state.error.code
+
+    def error_message(self) -> str | None:
+        state = self.root.av_state
+        if state is None or state.error is None:
+            return None
+        return state.error.message
+
+    def play_enabled(self) -> bool:
+        return self._button("movix-preview-play-pause").isEnabled()
+
     def click_play(self) -> None:
         self._click_widget(
             self._button("movix-preview-play-pause"),
@@ -4446,6 +4461,68 @@ class PreviewDriver(QtSemanticDriver):
 
     def effect_projection(self) -> Any | None:
         return self.root.clip_compositing_projection()
+
+    def color_projection(self) -> Any | None:
+        return self.root.clip_color_projection()
+
+    def color_input_status(self) -> str:
+        return self.root.color_input_status()
+
+    def color_confirm_enabled(self) -> bool:
+        return self.root.color_confirm_enabled()
+
+    def color_field_enabled(self, object_name: str) -> bool:
+        return self.root.color_field_enabled(object_name)
+
+    def set_color_field(
+        self, object_name: str, text: str, *, commit: bool = True
+    ) -> None:
+        self.set_compositing_field(object_name, text, commit=commit)
+
+    def color_field_text(self, object_name: str) -> str:
+        return self.compositing_field_text(object_name)
+
+    def click_color_control(self, object_name: str) -> None:
+        from PySide6.QtWidgets import QWidget
+
+        widget = self.root.findChild(QWidget, object_name)
+        if widget is None:
+            raise AssertionError(f"color panel has no control {object_name!r}")
+        self._click_widget(widget, description=f"color control {object_name}")
+
+    def color_bypass_checked(self) -> bool:
+        from PySide6.QtWidgets import QCheckBox
+
+        widget = self.root.findChild(QCheckBox, "movix-color-bypass")
+        if widget is None:
+            raise AssertionError("color panel has no bypass checkbox")
+        return widget.isChecked()
+
+    def show_scopes(self, visible: bool = True) -> None:
+        self.root.show_scopes(visible)
+        self.process_events()
+
+    def scopes_visible(self) -> bool:
+        return self.root.scopes_visible()
+
+    def scopes_status(self) -> str:
+        return self.root.scopes_panel().status_text()
+
+    def scopes_measurement(self) -> Any | None:
+        return self.root.scopes_panel().measurement()
+
+    def scopes_grid(self, kind: str) -> bytes | None:
+        from movix.media import ProgramScopeKind
+
+        return self.root.scopes_panel().measurement_grid(
+            ProgramScopeKind(kind)
+        )
+
+    def select_scope_tab(self, index: int) -> None:
+        self.root.scopes_panel().select_kind(index)
+        self.process_events()
+
+
 
     def click_effect_control(self, object_name: str) -> None:
         from PySide6.QtWidgets import QWidget

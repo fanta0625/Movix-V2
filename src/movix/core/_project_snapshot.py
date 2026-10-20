@@ -42,7 +42,7 @@ __all__ = (
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.9"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.10"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +55,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.9")
+            raise ValueError("schema must be movix.project.v0.10")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):
@@ -106,8 +106,35 @@ def _semantic_document(project: Project) -> dict[str, JSONValue]:
                 _marker_document(marker) for marker in sequence.markers
             ],
             "main_media_track_id": sequence.main_media_track_id,
+            "color_interpretations": [
+                _semantic_color_interpretation(value)
+                for value in sequence.color_interpretations
+            ],
         },
         "timeline": timeline_document(project.timeline),
+    }
+
+
+def _semantic_color_interpretation(value) -> dict[str, JSONValue]:
+    from ._color import VideoColorInterpretation
+
+    if not isinstance(value, VideoColorInterpretation):
+        raise TypeError(
+            "Project color_interpretations contains an unsupported value"
+        )
+    return {
+        "asset_id": value.asset_id,
+        "stream_id": value.stream_id,
+        "primaries": value.primaries.value,
+        "transfer": value.transfer.value,
+        "matrix": value.matrix.value,
+        "range": value.range.value,
+        "origin": value.origin.value,
+        "confirmed_fields": [
+            field.value for field in value.confirmed_fields
+        ],
+        "source_size_bytes": value.source_size_bytes,
+        "source_modified_time_ns": value.source_modified_time_ns,
     }
 
 

@@ -61,7 +61,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | Historical / Superseded：旧Timeline API；§12保留独立音频/unlink语义，当前导出以代码为准 |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
 | [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_9.md](formats/PROJECT_JSON_V0_9.md) | 当前唯一 Project JSON：v0.8 结构 + Clip-owned effect stack/static mask；无历史 reader |
+| [PROJECT_JSON_V0_10.md](formats/PROJECT_JSON_V0_10.md) | 当前唯一 Project JSON：Clip color、Sequence 输入颜色解释与 Program 颜色目标；无历史 reader |
+| [PROJECT_JSON_V0_9.md](formats/PROJECT_JSON_V0_9.md) | Historical / Superseded：v0.9 compositing/effect/transition schema，由 v0.10 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_8.md](formats/PROJECT_JSON_V0_8.md) | Historical / Superseded：v0.8 compositing/transition schema，由 v0.9 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_7.md](formats/PROJECT_JSON_V0_7.md) | Historical / Superseded：v0.7 结构，由 v0.8 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_6.md](formats/PROJECT_JSON_V0_6.md) | Historical / Superseded：Clip-owned compositing 增量，历史结构由 v0.8 引用 |
@@ -91,11 +92,12 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [EXPORT_BACKEND_V0_1.md](export/EXPORT_BACKEND_V0_1.md) | profile/spec/capability、颜色、PyAV backend、MP4验证与原子发布 |
 | [EXPORT_COORDINATION_V0_1.md](export/EXPORT_COORDINATION_V0_1.md) | job identity、state/progress、worker、cancel/retry/close与Qt导出协调 |
 
-### 3.4 Effects / Compositing
+### 3.4 Effects / Compositing 与 Color
 
 | 文档 | 什么时候读 |
 | --- | --- |
-| [EFFECTS_COMPOSITING_CONTRACT_V0_1.md](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) | 首批静态 Clip Transform + Opacity/Normal 多层合成、编辑与静态重置契约；当前验收状态见 Context |
+| [EFFECTS_COMPOSITING_CONTRACT_V0_1.md](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) | Clip Transform + Opacity/blend 多层合成、effect stack/mask、transition 与编辑/静态重置契约；当前验收状态见 Context |
+| [COLOR_MANAGEMENT_CONTRACT_V0_1.md](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) | 第一代 SDR/BT.709 输入颜色事实与解释、Clip 基础校色、Reset/Bypass、三种 Program scopes、处理顺序与 Preview/Export 一致性 |
 
 ### 3.5 App、Workspace与Preview
 
@@ -126,6 +128,7 @@ ViewModel与Qt投影见对应Architecture和测试，不进入Project真相。�
 | [MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md](architecture/MOVIX_V2_SEQUENCE_PROGRAM_ARCHITECTURE.md) | Accepted：Sequence/Program、统一history、共享evaluation与§19独立音频 |
 | [PREVIEW_RESPONSIVENESS_PLAN.md](app/PREVIEW_RESPONSIVENESS_PLAN.md) | Preview 拖动/播放响应专项：分项归因、优化顺序与分层验收（计划，非性能契约） |
 | [MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md) | Effects/Compositing 长期 owner、静态 Transform 首批范围、共享 compositor 与原子切换；当前验收状态见 Context |
+| [MOVIX_V2_COLOR_MANAGEMENT_ARCHITECTURE_V0_1.md](architecture/MOVIX_V2_COLOR_MANAGEMENT_ARCHITECTURE_V0_1.md) | Color 长期 owner、输入事实/解释、唯一处理顺序、共享 compositor 边界、scopes 生命周期与关键取舍 |
 | [MOVIX_V2_PORTABILITY_STRATEGY.md](architecture/MOVIX_V2_PORTABILITY_STRATEGY.md) | desktop-first的平台与未来移动边界 |
 | [MOVIX_V2_ARCHITECTURE_V0_2.md](architecture/MOVIX_V2_ARCHITECTURE_V0_2.md) | Historical：v0.2模块架构 |
 | [v0.3](architecture/MOVIX_V2_V0_3_PLAN.md)、[v0.4](architecture/MOVIX_V2_V0_4_PLAN.md)、[v0.5](architecture/MOVIX_V2_V0_5_PLAN.md)、[v0.6](architecture/MOVIX_V2_V0_6_PLAN.md)、[v0.7](architecture/MOVIX_V2_V0_7_PLAN.md)、[v0.8](architecture/MOVIX_V2_V0_8_PLAN.md)、[v0.9](architecture/MOVIX_V2_V0_9_PLAN.md)、[v0.10](architecture/MOVIX_V2_V0_10_PLAN.md)、[v0.11](architecture/MOVIX_V2_V0_11_PLAN.md) | 已完成阶段的设计、拆分与历史证据 |
@@ -183,4 +186,4 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | [Google Python Style Guide snapshot](references/google-python-style-guide/SOURCE.md) | Python前向风格基线；项目领域约束与既有API优先，不自动引入lint/formatter |
 | [native/README.md](../native/README.md) | Program Preview 本地 Rust session 的构建、FFmpeg provider 来源/版本/哈希与 PyAV 共存边界 |
 
-`docs/`按 `product/`、`architecture/`、`adr/`、`core/`、`program/`、`editing/`、`formats/`、`media/`、`export/`、`app/` 与 `references/`组织。仅当历史材料妨碍导航时考虑归档，不为单个功能机械拆分文档。
+`docs/`按 `product/`、`architecture/`、`adr/`、`core/`、`program/`、`editing/`、`effects/`、`color/`、`formats/`、`media/`、`export/`、`app/` 与 `references/`组织。仅当历史材料妨碍导航时考虑归档，不为单个功能机械拆分文档。

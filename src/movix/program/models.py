@@ -10,6 +10,7 @@ from movix.core._project_snapshot import (
 )
 from movix.core import (
     ClipBlendMode,
+    ClipColorAdjustments,
     ClipEffect,
     ClipTransform,
     ConformPolicy,
@@ -23,6 +24,7 @@ from movix.core import (
     Time,
     TimeRange,
     TransitionColor,
+    VideoColorInterpretation,
     VideoDisplayTransform,
     VideoFrameRateMode,
 )
@@ -89,6 +91,7 @@ class ProgramCapabilityKind(str, Enum):
     VIDEO_LAYER_COMPOSITE = "video_layer_composite"
     VIDEO_TRANSITION = "video_transition"
     VIDEO_EFFECT_STACK = "video_effect_stack"
+    VIDEO_CLIP_COLOR_GRADE = "video_clip_color_grade"
     BLACK_CANVAS_BACKGROUND = "black_canvas_background"
     VIDEO_HARD_CUT = "video_hard_cut"
     AUDIO_DECODE_EXACT_STREAM = "audio_decode_exact_stream"
@@ -423,6 +426,7 @@ class ProgramVideoLayer:
     opacity: Fraction
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments = ClipColorAdjustments()
     transition_id: EntityId | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -451,6 +455,8 @@ class ProgramVideoLayer:
             )
         _require_conform(self.conform, field_name="conform")
         _require_effects(self.effects, field_name="effects")
+        if not isinstance(self.color, ClipColorAdjustments):
+            raise TypeError("color must be a ClipColorAdjustments")
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("transform must be a ClipTransform")
         _require_opacity(self.opacity, field_name="opacity")
@@ -573,6 +579,7 @@ class ProgramInstantVideo:
     opacity: Fraction
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments = ClipColorAdjustments()
     transition_id: EntityId | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -586,6 +593,8 @@ class ProgramInstantVideo:
             field_name="source",
             kind=StreamKind.VIDEO,
         )
+        if not isinstance(self.color, ClipColorAdjustments):
+            raise TypeError("color must be a ClipColorAdjustments")
         _require_transition_fields(
             self.transition_id,
             self.mix_weight,
@@ -893,10 +902,31 @@ class ProgramSourceDependency:
     display_transform: VideoDisplayTransform | None
     media_revision_constraint: ProgramMediaRevisionConstraint
     required_facts: tuple[ProgramResourceFact, ...]
+    color_interpretation: VideoColorInterpretation | None
 
     def __post_init__(self) -> None:
         if not isinstance(self.source, ProgramSourceKey):
             raise TypeError("source must be a ProgramSourceKey")
+        if self.color_interpretation is not None:
+            if not isinstance(
+                self.color_interpretation, VideoColorInterpretation
+            ):
+                raise TypeError(
+                    "color_interpretation must be a "
+                    "VideoColorInterpretation or None"
+                )
+            if self.source.kind is not StreamKind.VIDEO:
+                raise ValueError(
+                    "audio sources cannot carry a color interpretation"
+                )
+            if (
+                self.color_interpretation.asset_id != self.source.asset_id
+                or self.color_interpretation.stream_id
+                != self.source.stream_id
+            ):
+                raise ValueError(
+                    "color_interpretation must bind the exact source Asset/Stream"
+                )
         if not isinstance(self.semantic_media_target, LocalSemanticMediaTarget):
             raise TypeError(
                 "semantic_media_target must be a LocalSemanticMediaTarget"
@@ -1056,6 +1086,7 @@ class ProgramCapabilityRequirement:
             ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
             ProgramCapabilityKind.VIDEO_TRANSITION,
             ProgramCapabilityKind.VIDEO_EFFECT_STACK,
+            ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE,
         ):
             self._require_absent(
                 "source",
@@ -1197,11 +1228,12 @@ _CAPABILITY_SORT_RANK = {
     ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE: 5,
     ProgramCapabilityKind.VIDEO_TRANSITION: 6,
     ProgramCapabilityKind.VIDEO_EFFECT_STACK: 7,
-    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 8,
-    ProgramCapabilityKind.VIDEO_HARD_CUT: 9,
-    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 10,
-    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 11,
-    ProgramCapabilityKind.CANONICAL_SILENCE: 12,
+    ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE: 8,
+    ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND: 9,
+    ProgramCapabilityKind.VIDEO_HARD_CUT: 10,
+    ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM: 11,
+    ProgramCapabilityKind.AUDIO_CONTRIBUTION_MIX: 12,
+    ProgramCapabilityKind.CANONICAL_SILENCE: 13,
 }
 
 

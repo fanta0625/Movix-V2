@@ -130,8 +130,12 @@ def test_semantic_preview_transport_survives_real_mouse_seek(
     qt_application: object,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from movix.core import Time
-    from movix.media import AssetObservedMedia
+    from movix.core import StreamKind, Time
+    from movix.media import (
+        AssetObservedMedia,
+        ObservedVideoStreamColor,
+        observe_video_color,
+    )
     from movix.ui.qt import WorkspaceWindow
     from tests.preflight.expected_media_support import expected_media_baseline
     import movix.media.observation_owner as observation_owner
@@ -153,7 +157,28 @@ def test_semantic_preview_transport_survives_real_mouse_seek(
         location: object,
         **_kwargs: object,
     ) -> AssetObservedMedia:
-        return AssetObservedMedia(asset_id, location, accepted_baseline)
+        media_facts = observe_video_color(
+            _fixture("preview_25fps.mp4"), 0
+        )
+        video_color = tuple(
+            ObservedVideoStreamColor(
+                stream.container_stream_index,
+                stream.format_stream_id,
+                media_facts,
+            )
+            for stream in accepted_baseline.physical_streams
+            if stream.kind is StreamKind.VIDEO
+        )
+        return AssetObservedMedia(
+            asset_id,
+            location,
+            replace(
+                accepted_baseline,
+                size_bytes=media_facts.media_size_bytes,
+                modified_time_ns=media_facts.media_modified_time_ns,
+            ),
+            video_color,
+        )
 
     from movix.program import ProgramExecutionWindowVideoSample
     from movix.ui import PreviewRequest

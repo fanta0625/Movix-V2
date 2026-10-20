@@ -93,6 +93,7 @@ from movix.ui._keyframe_editor import (
 )
 
 from .real_media import QtAVPreviewFrame, QtPreviewFrame
+from ._color_panel import ClipColorPanel, ClipColorProjection, ProgramScopesPanel
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from .semantic_theme import (
     _REFERENCE_PREVIEW_PLACEHOLDER_OBJECT_NAME,
@@ -2036,6 +2037,12 @@ class ReferencePreviewPanel(QWidget):
     keyframe_interpolation_committed = Signal(object, object, object, object)
     keyframe_navigate_requested = Signal(object, object, bool)
     keyframe_reset_requested = Signal(object, object)
+    color_committed = Signal(object, object)
+    color_reset_requested = Signal(object)
+    color_bypass_toggled = Signal(bool)
+    color_check_input_requested = Signal()
+    color_confirm_input_requested = Signal()
+    color_remove_interpretation_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2345,6 +2352,36 @@ class ReferencePreviewPanel(QWidget):
         self._effects_panel.mask_overlay_changed.connect(
             self._preview_label.set_mask_overlay
         )
+        self._color_panel = ClipColorPanel(self)
+        layout.addWidget(self._color_panel, 0)
+        self._color_panel.color_committed.connect(self.color_committed.emit)
+        self._color_panel.reset_requested.connect(
+            self.color_reset_requested.emit
+        )
+        self._color_panel.bypass_toggled.connect(
+            self.color_bypass_toggled.emit
+        )
+        self._color_panel.check_input_requested.connect(
+            self.color_check_input_requested.emit
+        )
+        self._color_panel.confirm_input_requested.connect(
+            self.color_confirm_input_requested.emit
+        )
+        self._color_panel.remove_interpretation_requested.connect(
+            self.color_remove_interpretation_requested.emit
+        )
+        # Scopes are opt-in so the default Program Monitor layout stays stable;
+        # the toggle below reveals the measured Program frame on demand.
+        self._scopes_toggle = QPushButton(self.tr("Scopes"), self)
+        self._scopes_toggle.setObjectName("movix-preview-scopes-toggle")
+        self._scopes_toggle.setCheckable(True)
+        self._scopes_toggle.setToolTip(
+            self.tr("Measure the fresh Program Monitor frame")
+        )
+        self._scopes_toggle.setMaximumWidth(96)
+        self._scopes_panel = ProgramScopesPanel(self)
+        self._scopes_panel.setVisible(False)
+        self._scopes_toggle.toggled.connect(self._scopes_panel.setVisible)
 
         self._preview_label.composition_committed.connect(
             self.clip_transform_committed.emit
@@ -2419,6 +2456,67 @@ class ReferencePreviewPanel(QWidget):
         self,
     ) -> ClipCompositingEditorProjection | None:
         return self._preview_label.compositing_projection()
+
+    def set_clip_color_projection(
+        self, projection: ClipColorProjection | None
+    ) -> None:
+        """Bind or clear the selected Clip's basic grading inspector."""
+
+        self._color_panel.set_projection(projection)
+
+    def clip_color_projection(self) -> ClipColorProjection | None:
+        return self._color_panel.projection()
+
+    def color_input_status(self) -> str:
+        return self._color_panel.input_status_text()
+
+    def color_confirm_enabled(self) -> bool:
+        return self._color_panel.confirm_enabled()
+
+    def color_field_enabled(self, object_name: str) -> bool:
+        return self._color_panel.field_enabled(object_name)
+
+    def set_color_input_status(
+        self,
+        text: str,
+        *,
+        can_confirm: bool,
+        has_interpretation: bool,
+        grading_ready: bool = False,
+    ) -> None:
+        self._color_panel.set_input_status(
+            text,
+            can_confirm=can_confirm,
+            has_interpretation=has_interpretation,
+            grading_ready=grading_ready,
+        )
+
+    def set_color_feedback(self, text: str) -> None:
+        self._color_panel.set_feedback(text)
+
+    def set_color_bypass(self, bypass: bool) -> None:
+        self._color_panel.set_bypass(bypass)
+        self._scopes_panel.set_bypass(bypass)
+
+    def color_panel(self) -> ClipColorPanel:
+        return self._color_panel
+
+    def scopes_panel(self) -> ProgramScopesPanel:
+        return self._scopes_panel
+
+    def scopes_toggle(self) -> QPushButton:
+        return self._scopes_toggle
+
+    def show_scopes(self, visible: bool = True) -> None:
+        """Reveal or hide the scope measurement section through its toggle."""
+
+        self._scopes_toggle.setChecked(bool(visible))
+
+    def scopes_visible(self) -> bool:
+        return self._scopes_toggle.isChecked()
+
+    def invalidate_scopes(self, status: str = "") -> None:
+        self._scopes_panel.invalidate(status)
 
     def composition_frame_points(self) -> tuple[tuple[float, float], ...]:
         return self._preview_label.composition_frame_points()
@@ -2700,6 +2798,10 @@ class ReferencePreviewPanel(QWidget):
         self._av_state = state
         self._state = None
         self._qt_frame = None
+        if state.visual_status is not VisualStatus.FRAME:
+            self._scopes_panel.invalidate(
+                self.tr("No fresh Program frame.")
+            )
         if (
             state.video_request is not None
             and state.video_request.canvas is not None
@@ -3103,6 +3205,19 @@ class ReferencePreviewPanel(QWidget):
             self._preview_scaled_key = scaled_key
         self._preview_label.setText("")
         self._preview_label.set_canvas_pixmap(self._preview_scaled_pixmap)
+        program_time = Time.zero()
+        generation = 0
+        if isinstance(frame, QtAVPreviewFrame):
+            program_time = frame.request.timeline_time
+            generation = frame.request.generation
+        elif isinstance(frame, QtPreviewFrame):
+            program_time = frame.presentation_time
+            generation = frame.generation
+        self._scopes_panel.consider_frame(
+            frame.image,
+            _format_time(program_time),
+            generation=generation,
+        )
 
 
 _PLAYBACK_ERROR_LABELS = {

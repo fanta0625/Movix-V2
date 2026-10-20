@@ -43,6 +43,7 @@ from ._animation import (
     evaluate_track_value,
 )
 from ._audio_mix import AudioElementMix
+from ._color import ClipColorAdjustments
 from ._effects import ClipEffect
 from ._types import EntityId, JSONValue, Metadata
 from ._validation import (
@@ -575,6 +576,7 @@ class Clip:
     _metadata: dict[str, JSONValue] = field(repr=False)
     compositing: ClipCompositing | None = None
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments | None = None
 
     def __init__(
         self,
@@ -587,6 +589,7 @@ class Clip:
         metadata: Metadata | None = None,
         compositing: ClipCompositing | None = None,
         effects: Sequence[ClipEffect] = (),
+        color: ClipColorAdjustments | None = None,
     ) -> None:
         clip_id = validate_entity_id(id)
         resolved_name = _require_text(
@@ -757,8 +760,39 @@ class Clip:
         object.__setattr__(self, "elements", element_values)
         object.__setattr__(self, "primary_element_id", primary_id)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
+        # Bidirectional Color existence rule (Color Contract section 3): a
+        # Clip with a video element always owns one ClipColorAdjustments
+        # (None normalizes to the documented neutral value); a Clip without a
+        # video element must never carry grading. Split/detach/placement and
+        # every other rebuild path must pass the value through explicitly.
+        if first_video_element_id is not None:
+            resolved_color = (
+                ClipColorAdjustments() if color is None else color
+            )
+            if not isinstance(resolved_color, ClipColorAdjustments):
+                raise CoreError(
+                    ErrorCode.INVALID_CLIP,
+                    "Clip color must be a ClipColorAdjustments or None",
+                    entity_id=clip_id,
+                    path=f"clips.{clip_id}.color",
+                    details={
+                        "reason": "invalid_clip_color",
+                        "color": repr(color),
+                    },
+                )
+        elif color is not None:
+            raise CoreError(
+                ErrorCode.INVALID_CLIP,
+                "Clip without a video element must not carry color grading",
+                entity_id=clip_id,
+                path=f"clips.{clip_id}.color",
+                details={"reason": "invalid_clip_color"},
+            )
+        else:
+            resolved_color = None
         object.__setattr__(self, "compositing", compositing)
         object.__setattr__(self, "effects", effect_values)
+        object.__setattr__(self, "color", resolved_color)
 
     @property
     def metadata(self) -> Metadata:

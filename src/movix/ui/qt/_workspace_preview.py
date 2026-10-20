@@ -145,6 +145,12 @@ _PREVIEW_PREFLIGHT_CODES = frozenset(
         "duplicate_capability_evidence",
         "unexpected_capability_evidence",
         "contradictory_capability_evidence",
+        "color_confirmation_required",
+        "color_conflict",
+        "color_unsupported",
+        "color_unknown",
+        "color_stale",
+        "color_binding_mismatch",
     }
 )
 _PREVIEW_ADMISSION_MESSAGES = {
@@ -160,6 +166,28 @@ _PREVIEW_ADMISSION_MESSAGES = {
         code: "Preview media preflight is blocked."
         for code in _PREVIEW_PREFLIGHT_CODES
     },
+    "color_confirmation_required": (
+        "Preview blocked: confirm the input color for this video source."
+    ),
+    "color_conflict": (
+        "Preview blocked: the source reports conflicting color metadata."
+    ),
+    "color_unsupported": (
+        "Preview blocked: the source is outside the supported SDR BT.709 "
+        "limited envelope."
+    ),
+    "color_unknown": (
+        "Preview blocked: the source color cannot be classified from fresh "
+        "evidence."
+    ),
+    "color_stale": (
+        "Preview blocked: the saved input color decision is stale for the "
+        "changed media."
+    ),
+    "color_binding_mismatch": (
+        "Preview blocked: the source color evidence no longer matches the "
+        "bound stream."
+    ),
 }
 _PREVIEW_PLAYBACK_CAUGHT_CODES = {
     "coordinator": "preview_playback_coordinator_exception",
@@ -512,6 +540,24 @@ class _WorkspacePreviewRuntime(QObject):
             return None
         try:
             state = coordinator.set_monitor_effect_bypass(frozenset(bypass))
+        except RuntimeError:
+            return None
+        if self._controller is not None:
+            self._controller.display_state(state)
+        return state
+
+    def set_monitor_color_bypass(
+        self, bypass: frozenset[str]
+    ) -> AVPreviewState | None:
+        """Apply session-only basic-grading bypass without writing Project state."""
+
+        if self._closed:
+            return None
+        coordinator = self._coordinator
+        if coordinator is None:
+            return None
+        try:
+            state = coordinator.set_monitor_color_bypass(frozenset(bypass))
         except RuntimeError:
             return None
         if self._controller is not None:

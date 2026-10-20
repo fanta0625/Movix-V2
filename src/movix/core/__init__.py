@@ -23,6 +23,23 @@ from ._animation import (
     evaluate_track_value,
     interpolation_progress,
 )
+from ._color import (
+    CLIP_COLOR_CONTRAST_MAX,
+    CLIP_COLOR_EXPOSURE_MAX_STOPS,
+    CLIP_COLOR_SATURATION_MAX,
+    CLIP_COLOR_TEMPERATURE_MAX_KELVIN,
+    CLIP_COLOR_TEMPERATURE_MIN_KELVIN,
+    CLIP_COLOR_TINT_MAX,
+    ClipColorAdjustments,
+    ColorInterpretationOrigin,
+    ColorMatrix,
+    ColorMetadataField,
+    ColorPrimaries,
+    ColorRange,
+    ColorTransfer,
+    ProgramColorIntent,
+    VideoColorInterpretation,
+)
 from ._clip import (
     CLIP_TRANSFORM_POSITION_LIMIT,
     CLIP_TRANSFORM_SCALE_MAX,
@@ -71,7 +88,7 @@ from ._media_target import (
 from ._local_file_observation import LocalFileObservation, LocalFileType
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
-from ._project_codec import PROJECT_JSON_V09_SCHEMA as PROJECT_JSON_SCHEMA
+from ._project_codec import PROJECT_JSON_V10_SCHEMA as PROJECT_JSON_SCHEMA
 from ._project_document_fields import ProjectFormatError, ProjectFormatErrorCode
 from ._project_snapshot import (
     ProjectSemanticSnapshot,
@@ -139,10 +156,23 @@ __all__ = [
     "AudioElement",
     "AudioStream",
     "BlurEffectParams",
+    "CLIP_COLOR_CONTRAST_MAX",
+    "CLIP_COLOR_EXPOSURE_MAX_STOPS",
+    "CLIP_COLOR_SATURATION_MAX",
+    "CLIP_COLOR_TEMPERATURE_MAX_KELVIN",
+    "CLIP_COLOR_TEMPERATURE_MIN_KELVIN",
+    "CLIP_COLOR_TINT_MAX",
     "Clip",
     "ClipAnimation",
     "ClipBlendMode",
+    "ClipColorAdjustments",
     "ClipCompositing",
+    "ColorInterpretationOrigin",
+    "ColorMatrix",
+    "ColorMetadataField",
+    "ColorPrimaries",
+    "ColorRange",
+    "ColorTransfer",
     "Keyframe",
     "KeyframeInterpolation",
     "ParameterTrack",
@@ -184,6 +214,7 @@ __all__ = [
     "PhysicalStreamSignature",
     "PlacementComponent",
     "ProgramCanvas",
+    "ProgramColorIntent",
     "ProgramSettings",
     "Project",
     "ProjectDocumentContext",
@@ -209,6 +240,7 @@ __all__ = [
     "TransitionIssue",
     "TransitionKind",
     "TrackKind",
+    "VideoColorInterpretation",
     "VideoDisplayTransform",
     "VideoElement",
     "VideoFrameRateMode",

@@ -4,6 +4,7 @@ from collections.abc import Sequence as SequenceCollection
 from dataclasses import dataclass
 from fractions import Fraction
 
+from ._color import ProgramColorIntent
 from ._sequence_marker import SequenceMarker
 from ._types import EntityId, JSONValue
 from .errors import CoreError, ErrorCode
@@ -70,6 +71,7 @@ class ProgramCanvas:
 class ProgramSettings:
     edit_rate: FrameRate
     canvas: ProgramCanvas
+    color_intent: ProgramColorIntent = ProgramColorIntent()
 
     def __post_init__(self) -> None:
         if not isinstance(self.edit_rate, FrameRate):
@@ -87,6 +89,14 @@ class ProgramSettings:
                 "ProgramSettings canvas must be a ProgramCanvas",
                 path="program_settings.canvas",
                 details={"canvas": repr(self.canvas)},
+            )
+        if not isinstance(self.color_intent, ProgramColorIntent):
+            raise _model_error(
+                ErrorCode.INVALID_PROJECT,
+                "invalid_program_color_intent",
+                "ProgramSettings color_intent must be a ProgramColorIntent",
+                path="program_settings.color_intent",
+                details={"color_intent": repr(self.color_intent)},
             )
 
 

@@ -39,7 +39,12 @@ from movix.app import (
     PlaybackWorkerFinished,
     PlaybackWorkerKind,
 )
-from movix.media import DecodedVideoFrame, MediaError, encode_native_effect
+from movix.media import (
+    DecodedVideoFrame,
+    MediaError,
+    encode_native_color_grade,
+    encode_native_effect,
+)
 from movix.media._native import load_native_module
 from movix.ui import PreviewFrame, PreviewLayerRequest, PreviewRequest
 
@@ -871,6 +876,7 @@ def encode_native_video_layer(
         effects=[
             encode_native_effect(module, effect) for effect in layer.effects
         ],
+        color_grade=encode_native_color_grade(module, layer.color),
     )
 
 

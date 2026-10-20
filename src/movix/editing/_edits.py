@@ -34,6 +34,7 @@ from movix.core import (
     Clip,
     ClipAnimation,
     ClipBlendMode,
+    ClipColorAdjustments,
     ClipCompositing,
     ClipEffect,
     ClipTransform,
@@ -57,6 +58,7 @@ from movix.core import (
     Timeline,
     TrackKind,
     Transition,
+    VideoColorInterpretation,
     validate_timeline_transitions,
 )
 from movix.core._project import Project
@@ -169,7 +171,10 @@ __all__ = (
     "ReorderTrackEdit",
     "ReplaceProgramSettingsEdit",
     "SetClipBlendModeEdit",
+    "SetClipColorEdit",
     "SetClipOpacityEdit",
+    "SetVideoColorInterpretationEdit",
+    "RemoveVideoColorInterpretationEdit",
     "SetAudioElementMixEdit",
     "SetTrackAudioLevelEdit",
     "SetClipTransformEdit",
@@ -807,6 +812,58 @@ class SetClipBlendModeEdit:
 
 
 @dataclass(frozen=True, slots=True)
+class SetClipColorEdit:
+    """Replace one video Clip's five static basic grading parameters.
+
+    Grading is Clip-owned static content (Color Contract section 3): one
+    explicit submission is one history transaction, a value equal to the current
+    value is a no-op, and Reset is the same operation carrying the documented
+    neutral value. Only a Clip that carries a video element is a legal target.
+    """
+
+    clip_id: EntityId
+    color: ClipColorAdjustments
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "clip_id", _require_entity_id(self.clip_id, field_name="clip_id")
+        )
+        if not isinstance(self.color, ClipColorAdjustments):
+            raise TypeError("color must be a ClipColorAdjustments")
+
+
+@dataclass(frozen=True, slots=True)
+class SetVideoColorInterpretationEdit:
+    """Confirm or derive one persistent input color interpretation."""
+
+    interpretation: VideoColorInterpretation
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.interpretation, VideoColorInterpretation):
+            raise TypeError(
+                "interpretation must be a VideoColorInterpretation"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveVideoColorInterpretationEdit:
+    """Forget one persistent input color interpretation."""
+
+    asset_id: EntityId
+    stream_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "asset_id", _require_entity_id(self.asset_id, field_name="asset_id")
+        )
+        object.__setattr__(
+            self,
+            "stream_id",
+            _require_entity_id(self.stream_id, field_name="stream_id"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class AddClipEffectEdit:
     """Append one complete Clip-owned effect entry as one history transaction."""
 
@@ -1210,6 +1267,9 @@ GraphEditOperation = (
     | SetClipTransformEdit
     | SetClipOpacityEdit
     | SetClipBlendModeEdit
+    | SetClipColorEdit
+    | SetVideoColorInterpretationEdit
+    | RemoveVideoColorInterpretationEdit
     | AddClipKeyframeEdit
     | UpdateClipKeyframeEdit
     | MoveClipKeyframeEdit
@@ -1266,6 +1326,9 @@ _DEFAULT_NAMES = {
     SetClipTransformEdit: "Set Clip Transform",
     SetClipOpacityEdit: "Set Clip Opacity",
     SetClipBlendModeEdit: "Set Clip Blend Mode",
+    SetClipColorEdit: "Set Clip Color",
+    SetVideoColorInterpretationEdit: "Set Video Color Interpretation",
+    RemoveVideoColorInterpretationEdit: "Remove Video Color Interpretation",
     AddClipKeyframeEdit: "Add Keyframe",
     UpdateClipKeyframeEdit: "Update Keyframe",
     MoveClipKeyframeEdit: "Move Keyframe",
@@ -1435,6 +1498,41 @@ def _apply_clip_compositing(
         metadata=clip.metadata,
         compositing=updated_compositing,
         effects=clip.effects,
+    )
+    editor._replace_item(track, updated)  # type: ignore[attr-defined]
+
+
+def _apply_clip_color(
+    editor: object,
+    operation: SetClipColorEdit,
+) -> None:
+    """Rewrite one video Clip's static grading in place.
+
+    The target Clip must own a video element; a locked Track is rejected by the
+    shared _locked_owner guard before any candidate is published.
+    """
+
+    track, clip = editor._locked_owner(  # type: ignore[attr-defined]
+        operation.clip_id
+    )
+    if clip.compositing is None:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "Clip color grading requires a Clip with a video Element",
+            entity_id=clip.id,
+            path=f"clips.{clip.id}.color",
+            details={"reason": "clip_has_no_video_element"},
+        )
+    updated = Clip(
+        clip.id,
+        clip.name,
+        clip.timeline_range,
+        clip.elements,
+        primary_element_id=clip.primary_element_id,
+        metadata=clip.metadata,
+        compositing=clip.compositing,
+        effects=clip.effects,
+        color=operation.color,
     )
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
@@ -2053,6 +2151,28 @@ def _apply_operation(
         _apply_clip_compositing(editor, operation)
         candidate.validate()
         return candidate
+    if isinstance(operation, SetClipColorEdit):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        _apply_clip_color(editor, operation)
+        candidate.validate()
+        return candidate
+    if isinstance(
+        operation,
+        (
+            SetVideoColorInterpretationEdit,
+            RemoveVideoColorInterpretationEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        if isinstance(operation, SetVideoColorInterpretationEdit):
+            candidate.set_color_interpretation(operation.interpretation)
+        else:
+            candidate.remove_color_interpretation(
+                operation.asset_id, operation.stream_id
+            )
+        candidate.validate()
+        return candidate
     if isinstance(
         operation,
         (
@@ -2442,6 +2562,8 @@ def _transaction_for_candidate(
         next_project.sequence.program_settings
         != project.sequence.program_settings
         or next_project.sequence.markers != project.sequence.markers
+        or next_project.sequence.color_interpretations
+        != project.sequence.color_interpretations
     ):
         changes.append(
             SequenceChange(

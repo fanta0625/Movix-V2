@@ -1,8 +1,10 @@
 # Movix v2 Project JSON v0.9
 
-## 1. 状态与范围
+> **Historical / Superseded**：v0.9 已被 [v0.10](PROJECT_JSON_V0_10.md) 原子取代；当前 reader 结构化拒绝 v0.9 文档，不存在兼容 reader 或 migration。本文只保留历史结构说明。
 
-- 当前唯一 Project JSON schema：`movix.project.v0.9`；唯一 reader/writer 由 `movix.core._project_codec` 提供。
+## 1. 状态与范围（历史）
+
+- 本历史 schema 为 `movix.project.v0.9`；当前唯一 reader/writer 见 [Project JSON v0.10](PROJECT_JSON_V0_10.md)。
 - v0.9 增加 **Clip-owned effect stack**（Crop/Blur/Sharpen + 静态 Rectangle/Ellipse mask），并在同一 schema 内以 **可选** `compositing.animation` 增加 **Clip-local 关键帧动画**（Transform.position/scale/rotation 与 Clip Opacity）；`compositing.blend_mode` 的 closed token 集合在同一 schema 内扩展为 `normal`/`multiply`/`screen`/`overlay`。其余顶层、Asset、Sequence、Timeline、Track、Element、compositing、transition 与音频结构沿用 [v0.8](PROJECT_JSON_V0_8.md) 的当前规范。
 - `animation` 是纯 additive、可选字段：既有不含动画的 v0.9 文档仍按“无动画”读取，因此不构成兼容 reader、migration、双 writer 或 fallback；reader 对未知字段、未知 interpolation、重复 local time、越界值仍然结构化拒绝。
 - 按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：不提供 v0.8 兼容 reader、migration、fallback、双 writer 或并存字段；v0.8 与更早 document 以 `project_format_unsupported_schema` 结构化拒绝。

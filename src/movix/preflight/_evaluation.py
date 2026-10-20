@@ -8,6 +8,8 @@ from typing import TypeAlias
 from movix.core import ContainerStreamBinding, PhysicalStreamSignature, StreamKind
 from movix.media import (
     AssetObservedMedia,
+    ColorReadinessState,
+    resolve_color_readiness,
     AssetUnavailableMedia,
     AssetUnresolvedMedia,
     compare_media_revision_signatures,
@@ -58,6 +60,7 @@ from ._issues import (
     ProgramPreflightCapabilitySetIssue,
     ProgramPreflightCapabilityUnknownIssue,
     ProgramPreflightCapabilityUnsupportedIssue,
+    ProgramPreflightColorIssue,
     ProgramPreflightCombinationIssue,
     ProgramPreflightDecodeIssue,
     ProgramPreflightInvalidCode,
@@ -126,6 +129,7 @@ _CAPABILITY_REQUIREMENT_RANK = (
     ProgramCapabilityKind.VIDEO_LAYER_COMPOSITE,
     ProgramCapabilityKind.VIDEO_TRANSITION,
     ProgramCapabilityKind.VIDEO_EFFECT_STACK,
+    ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE,
     ProgramCapabilityKind.BLACK_CANVAS_BACKGROUND,
     ProgramCapabilityKind.VIDEO_HARD_CUT,
     ProgramCapabilityKind.AUDIO_DECODE_EXACT_STREAM,
@@ -180,6 +184,14 @@ def _issue_key(issue: object) -> tuple[object, ...]:
         ),
     ):
         return (2, _source_key(issue.source), issue.code.value, repr(issue))
+    if isinstance(issue, ProgramPreflightColorIssue):
+        return (
+            5,
+            _source_key(issue.source),
+            issue.code.value,
+            "" if issue.state is None else issue.state.value,
+            repr(issue),
+        )
     if isinstance(issue, ProgramPreflightSourceFactIssue):
         return (
             3,
@@ -478,6 +490,102 @@ def _correlation_issues(
                 issues,
             )
 
+    return issues
+
+
+_COLOR_BLOCKED_CODES = {
+    ColorReadinessState.CONFIRMATION_REQUIRED: (
+        ProgramPreflightBlockedCode.COLOR_CONFIRMATION_REQUIRED
+    ),
+    ColorReadinessState.CONFLICT_BLOCKED: (
+        ProgramPreflightBlockedCode.COLOR_CONFLICT
+    ),
+    ColorReadinessState.UNSUPPORTED_BLOCKED: (
+        ProgramPreflightBlockedCode.COLOR_UNSUPPORTED
+    ),
+    ColorReadinessState.UNKNOWN_BLOCKED: (
+        ProgramPreflightBlockedCode.COLOR_UNKNOWN
+    ),
+    ColorReadinessState.STALE: ProgramPreflightBlockedCode.COLOR_STALE,
+}
+
+
+def _color_issues(
+    program: ProgramEvaluationSuccess,
+    media: ProgramMediaEvidenceSet,
+) -> list[ProgramPreflightBlockedIssue]:
+    """Require fresh, revision-bound color readiness for every video source."""
+
+    by_asset: dict[str, ProgramAssetEvidence] = {}
+    for evidence in media.assets:
+        by_asset.setdefault(evidence.asset_id, evidence)
+    issues: list[ProgramPreflightBlockedIssue] = []
+    for dependency in program.source_dependencies:
+        if dependency.source.kind is not StreamKind.VIDEO:
+            continue
+        evidence = by_asset.get(dependency.source.asset_id)
+        if evidence is None or not isinstance(
+            evidence.observation, AssetObservedMedia
+        ):
+            continue
+        if isinstance(evidence.comparison, MediaBaselineChanged):
+            continue
+        if dependency.binding is None:
+            continue
+        observed = next(
+            (
+                item
+                for item in evidence.observation.video_color
+                if item.container_stream_index
+                == dependency.binding.container_stream_index
+            ),
+            None,
+        )
+        if observed is None:
+            issues.append(
+                ProgramPreflightColorIssue(
+                    ProgramPreflightBlockedCode.COLOR_UNKNOWN,
+                    dependency.source,
+                    ColorReadinessState.UNKNOWN_BLOCKED,
+                )
+            )
+            continue
+        if observed.format_stream_id != dependency.binding.format_stream_id:
+            issues.append(
+                ProgramPreflightColorIssue(
+                    ProgramPreflightBlockedCode.COLOR_BINDING_MISMATCH,
+                    dependency.source,
+                    None,
+                )
+            )
+            continue
+        revision = evidence.observation.revision_signature
+        facts = observed.facts
+        if (
+            facts.media_size_bytes,
+            facts.media_modified_time_ns,
+        ) != (revision.size_bytes, revision.modified_time_ns):
+            issues.append(
+                ProgramPreflightColorIssue(
+                    ProgramPreflightBlockedCode.COLOR_STALE,
+                    dependency.source,
+                    ColorReadinessState.STALE,
+                )
+            )
+            continue
+        readiness = resolve_color_readiness(
+            facts,
+            dependency.color_interpretation,
+        )
+        code = _COLOR_BLOCKED_CODES.get(readiness.state)
+        if code is not None:
+            issues.append(
+                ProgramPreflightColorIssue(
+                    code,
+                    dependency.source,
+                    readiness.state,
+                )
+            )
     return issues
 
 
@@ -1218,6 +1326,7 @@ _BLOCKED_ISSUE_TYPES = (
     ProgramPreflightSourceFactIssue,
     ProgramPreflightCapabilityUnsupportedIssue,
     ProgramPreflightCapabilityUnknownIssue,
+    ProgramPreflightColorIssue,
 )
 
 
@@ -1253,7 +1362,9 @@ def evaluate_program_consumer_preflight(
             request.program,
             tuple(_canonical_issues(invalid)),
         )
-    blocked = media_blocked + capability_blocked
+    blocked = media_blocked + capability_blocked + _color_issues(
+        request.program, request.media_evidence
+    )
     if blocked:
         return ProgramPreflightBlocked(
             request.correlation,

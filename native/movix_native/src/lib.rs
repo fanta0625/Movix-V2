@@ -12,6 +12,7 @@ mod executor;
 mod ffmpeg_error;
 mod ffmpeg_log;
 mod rational;
+mod scopes;
 mod session;
 
 use std::ffi::c_int;
@@ -27,9 +28,9 @@ use pyo3::types::{PyBytes, PyList};
 
 use audio::{AudioSpec, BlockingIo, SampleFormat};
 use compositor::{
-    compose_canvas_layers as compose_layers_impl, CompositorLayer, EffectSpec,
-    MaskSpec, EFFECT_BLUR, EFFECT_CROP, EFFECT_SHARPEN, MASK_ELLIPSE,
-    MASK_RECTANGLE, NO_GROUP,
+    compose_canvas_layers as compose_layers_impl, ColorGradeSpec,
+    CompositorLayer, EffectSpec, MaskSpec, EFFECT_BLUR, EFFECT_CROP,
+    EFFECT_SHARPEN, MASK_ELLIPSE, MASK_RECTANGLE, NO_GROUP,
 };
 use audio_executor::{AudioDemand, AudioExecutor, WindowAudioContribution};
 use executor::{
@@ -304,6 +305,7 @@ impl NativeExecutionWindowVideo {
         fade_blue=None,
         blend_mode=None,
         effects=None,
+        color_grade=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -340,6 +342,7 @@ impl NativeExecutionWindowVideo {
         fade_blue: Option<u8>,
         blend_mode: Option<String>,
         effects: Option<Vec<Py<NativeEffect>>>,
+        color_grade: Option<&Bound<'_, NativeColorGrade>>,
     ) -> PyResult<Self> {
         if !matches!(rotation_degrees_cw, 0 | 90 | 180 | 270) {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -424,6 +427,17 @@ impl NativeExecutionWindowVideo {
                 mix_weight: Rational::new(mix_weight_num, mix_weight_den),
                 fade_color,
                 effects: effect_specs(py, effects),
+                grade: color_grade.map(|value| {
+                    let borrowed = value.borrow();
+                    ColorGradeSpec {
+                        exposure_gain: borrowed.exposure_gain,
+                        contrast: borrowed.contrast,
+                        saturation: borrowed.saturation,
+                        red_gain: borrowed.red_gain,
+                        green_gain: borrowed.green_gain,
+                        blue_gain: borrowed.blue_gain,
+                    }
+                }),
             }),
         })
     }
@@ -1911,6 +1925,130 @@ fn blend_mode_token(value: Option<String>) -> PyResult<u8> {
     }
 }
 
+/// One measured Program scope frame (three grids plus the exact luma
+/// histogram). The grids are auto-gained for display; numeric assertions use
+/// the histogram and the grid bin positions, never the display intensity.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeScopeMeasurement {
+    width: u32,
+    height: u32,
+    luma_histogram: Vec<u32>,
+    waveform: Vec<u8>,
+    parade: Vec<u8>,
+    vectorscope: Vec<u8>,
+}
+
+#[pymethods]
+impl NativeScopeMeasurement {
+    #[getter]
+    fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[getter]
+    fn height(&self) -> u32 {
+        self.height
+    }
+
+    #[getter]
+    fn luma_histogram(&self) -> Vec<u32> {
+        self.luma_histogram.clone()
+    }
+
+    #[getter]
+    fn waveform(&self, py: Python<'_>) -> Py<PyBytes> {
+        PyBytes::new(py, &self.waveform).unbind()
+    }
+
+    #[getter]
+    fn parade(&self, py: Python<'_>) -> Py<PyBytes> {
+        PyBytes::new(py, &self.parade).unbind()
+    }
+
+    #[getter]
+    fn vectorscope(&self, py: Python<'_>) -> Py<PyBytes> {
+        PyBytes::new(py, &self.vectorscope).unbind()
+    }
+}
+
+/// Measure the three first-generation scopes from one Program canvas RGB24.
+#[pyfunction]
+fn measure_program_scopes(
+    raster: Vec<u8>,
+    width: u32,
+    height: u32,
+) -> PyResult<NativeScopeMeasurement> {
+    let measurement =
+        scopes::measure_program_scopes(&raster, width, height).map_err(PyValueError::new_err)?;
+    Ok(NativeScopeMeasurement {
+        width: measurement.width,
+        height: measurement.height,
+        luma_histogram: measurement.luma_histogram,
+        waveform: measurement.waveform,
+        parade: measurement.parade,
+        vectorscope: measurement.vectorscope,
+    })
+}
+
+/// One Clip-owned basic grade resolved by the single movix.media encoder.
+///
+/// The values are the already-resolved kernel: white-balance channel gains,
+/// exposure gain, contrast exponent and saturation. They are floats because the
+/// physical stage is a deterministic IEEE-754 kernel, exactly like arbitrary
+/// angle rotation; the persistent Core values stay exact Fractions.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeColorGrade {
+    exposure_gain: f64,
+    contrast: f64,
+    saturation: f64,
+    red_gain: f64,
+    green_gain: f64,
+    blue_gain: f64,
+}
+
+#[pymethods]
+impl NativeColorGrade {
+    #[new]
+    #[pyo3(signature = (
+        exposure_gain,
+        contrast,
+        saturation,
+        red_gain,
+        green_gain,
+        blue_gain,
+    ))]
+    fn new(
+        exposure_gain: f64,
+        contrast: f64,
+        saturation: f64,
+        red_gain: f64,
+        green_gain: f64,
+        blue_gain: f64,
+    ) -> PyResult<Self> {
+        let spec = ColorGradeSpec {
+            exposure_gain,
+            contrast,
+            saturation,
+            red_gain,
+            green_gain,
+            blue_gain,
+        };
+        if !spec.is_valid() {
+            return Err(PyValueError::new_err(
+                "color grade kernel is not finite or in range",
+            ));
+        }
+        Ok(NativeColorGrade {
+            exposure_gain,
+            contrast,
+            saturation,
+            red_gain,
+            green_gain,
+            blue_gain,
+        })
+    }
+}
+
 /// One normalized RGB24 layer for the shared compositor binding.
 ///
 /// The Python `movix.media` entry constructs these from pure values; every
@@ -1943,6 +2081,13 @@ struct NativeCompositorLayer {
     fade_green: Option<u8>,
     fade_blue: Option<u8>,
     effects: Vec<EffectSpec>,
+    grade: Option<ColorGradeSpec>,
+}
+
+impl NativeCompositorLayer {
+    fn resolved_grade(&self) -> Option<ColorGradeSpec> {
+        self.grade
+    }
 }
 
 #[pymethods]
@@ -1974,6 +2119,7 @@ impl NativeCompositorLayer {
         fade_blue=None,
         blend_mode=None,
         effects=None,
+        color_grade=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -2003,6 +2149,7 @@ impl NativeCompositorLayer {
         fade_blue: Option<u8>,
         blend_mode: Option<String>,
         effects: Option<Vec<Py<NativeEffect>>>,
+        color_grade: Option<&Bound<'_, NativeColorGrade>>,
     ) -> PyResult<Self> {
         Ok(NativeCompositorLayer {
             raster,
@@ -2030,6 +2177,17 @@ impl NativeCompositorLayer {
             fade_green,
             fade_blue,
             effects: effect_specs(py, effects),
+            grade: color_grade.map(|value| {
+                let borrowed = value.borrow();
+                ColorGradeSpec {
+                    exposure_gain: borrowed.exposure_gain,
+                    contrast: borrowed.contrast,
+                    saturation: borrowed.saturation,
+                    red_gain: borrowed.red_gain,
+                    green_gain: borrowed.green_gain,
+                    blue_gain: borrowed.blue_gain,
+                }
+            }),
         })
     }
 }
@@ -2112,6 +2270,7 @@ fn compose_canvas_layers(
                 }
             },
             effects: layer.effects.clone(),
+            grade: layer.resolved_grade(),
         });
     }
     let cancel = cancel_predicate(py, &cancelled);
@@ -2158,6 +2317,9 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeDecodedFrame>()?;
     module.add_class::<NativeCancelToken>()?;
     module.add_class::<NativeExecutionWindowVideo>()?;
+    module.add_class::<NativeColorGrade>()?;
+    module.add_class::<NativeScopeMeasurement>()?;
+    module.add_function(wrap_pyfunction!(measure_program_scopes, module)?)?;
     module.add_class::<NativeVideoLayerDemand>()?;
     module.add_class::<NativeVideoDemand>()?;
     module.add_class::<NativeVideoDelivery>()?;

@@ -21,6 +21,7 @@ from typing import Any
 from uuid import uuid4
 
 from movix.core import (
+    ColorInterpretationOrigin,
     ContainerStreamBinding,
     LocalSemanticMediaTarget,
     MediaPathFlavor,
@@ -610,6 +611,7 @@ def _iter_video_frames(
                             source.blend_mode,
                             transition_group=source.transition_group,
                             effects=source.effects,
+                            color=source.color,
                             mix_weight=source.mix_weight,
                             fade_color=(
                                 None
@@ -736,6 +738,7 @@ class _VideoSegmentSession:
             ) from error
         self._source = source
         self._spec = spec
+        self._path = path
         self._color_assumption = color_assumption
         self._time_base = _positive_fraction(self._stream.time_base, "video time base")
         self._physical_first = _first_presentation_time(
@@ -773,7 +776,14 @@ class _VideoSegmentSession:
         selected = self._select_at(physical_target)
         if self._converter is None:
             observation = _source_color_observation(selected, self._stream)
-            decision = validate_source_color(observation, self._spec)
+            confirmed = _confirmed_source_color_fields(
+                self._source, self._path
+            )
+            decision = validate_source_color(
+                observation,
+                self._spec,
+                confirmed_missing_fields=confirmed,
+            )
             if decision.assumed_bt709_limited:
                 self._color_assumption(
                     _source_color_assumption(self._source, observation, decision)
@@ -1374,6 +1384,52 @@ def _validate_output(
         ) from error
     finally:
         _close_after_failure(container)
+
+
+def _confirmed_source_color_fields(
+    source: VideoRenderSource,
+    path: Path,
+) -> tuple[str, ...]:
+    """Return the explicitly confirmed missing fields for one frozen source."""
+
+    interpretation = source.color_interpretation
+    if interpretation is None:
+        return ()
+    if interpretation.origin is not ColorInterpretationOrigin.CONFIRMED:
+        return ()
+    if (
+        interpretation.asset_id != source.asset_id
+        or interpretation.stream_id != source.stream_id
+    ):
+        raise _export_backend_error(
+            ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
+            "Source color interpretation no longer binds this render source",
+            ExportPhase.RENDER,
+            path=str(path),
+        )
+    try:
+        stat = path.stat()
+    except OSError as error:
+        raise _export_backend_error(
+            ExportBackendErrorCode.MEDIA_OFFLINE,
+            "Source media became unavailable before color validation",
+            ExportPhase.RENDER,
+            path=str(path),
+            diagnostics=(str(error),),
+        ) from error
+    if (
+        interpretation.source_size_bytes != int(stat.st_size)
+        or interpretation.source_modified_time_ns != int(stat.st_mtime_ns)
+    ):
+        raise _export_backend_error(
+            ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
+            "Source color interpretation is stale for the current media revision",
+            ExportPhase.RENDER,
+            path=str(path),
+        )
+    return tuple(
+        field.value for field in interpretation.confirmed_fields
+    )
 
 
 def _source_color_observation(frame: Any, stream: Any) -> SourceColorObservation:

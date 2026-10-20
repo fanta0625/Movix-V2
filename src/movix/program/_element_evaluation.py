@@ -50,6 +50,7 @@ from movix.core import (
     AudioElement,
     Clip,
     ClipBlendMode,
+    ClipColorAdjustments,
     ClipCompositing,
     ClipEffect,
     ClipTransform,
@@ -142,6 +143,7 @@ class VisibleVideoLayer:
     opacity: Fraction
     blend_mode: ClipBlendMode
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments = ClipColorAdjustments()
 
 
 @dataclass(frozen=True, slots=True)
@@ -497,6 +499,11 @@ def select_video_layers(
                             effect
                             for effect in item.effects
                             if effect.enabled
+                        ),
+                        color=(
+                            item.color
+                            if item.color is not None
+                            else ClipColorAdjustments()
                         ),
                     )
                 )

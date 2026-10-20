@@ -36,7 +36,9 @@ from movix.media import (
     MediaObservationOutcome,
     MediaObservationReason,
     MediaUriKind,
+    ObservedVideoStreamColor,
 )
+from tests.media.support import color_facts
 from movix.program import (
     ProgramCapabilityKind,
     ProgramCapabilityRequirement,
@@ -80,6 +82,7 @@ def _program(*, binding: ContainerStreamBinding | None = None):
             ProgramResourceFact.VIDEO_CODED_RASTER,
             ProgramResourceFact.VIDEO_PIXEL_ASPECT_RATIO,
         ),
+        None,
     )
     requirement = ProgramCapabilityRequirement(
         ProgramCapabilityKind.VIDEO_DECODE_EXACT_STREAM,
@@ -163,7 +166,21 @@ def _asset(
         location_key,
     )
     if observation is None:
-        observation = AssetObservedMedia(asset_id, location, baseline)
+        observation = AssetObservedMedia(
+            asset_id,
+            location,
+            baseline,
+            (
+                ObservedVideoStreamColor(
+                    baseline.physical_streams[0].container_stream_index,
+                    baseline.physical_streams[0].format_stream_id,
+                    color_facts(
+                        size_bytes=baseline.size_bytes,
+                        modified_time_ns=baseline.modified_time_ns,
+                    ),
+                ),
+            ),
+        )
     if comparison is None and isinstance(observation, AssetObservedMedia):
         comparison = MediaBaselineMatch(asset_id, MediaComparisonPurpose.CONSUMPTION)
     expected = None

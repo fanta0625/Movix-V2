@@ -9,20 +9,21 @@ Program/Export adapter) decides the ordered layer stack and every parameter.
 
 The physical implementation is the local Rust ``movix._native`` compositor;
 Preview and Export both call this one entry, so there is no second
-implementation.  Per the Effects / Compositing Contract §6.6 the input is
-assumed already normalized to BT.709 RGB24; color normalization ownership is
-outside this batch.
+implementation.  Per the Color Management Contract the caller supplies the
+normalized BT.709 RGB24 raster and the resolved Clip grade kernel; physical
+normalization and grading happen before this sampling/compositing stage.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 from movix.core import (
     BlurEffectParams,
     ClipBlendMode,
+    ClipColorAdjustments,
     ClipEffect,
     ClipEffectKind,
     ClipTransform,
@@ -35,6 +36,7 @@ from movix.core import (
 )
 
 from ._native import load_native_module
+from .color import encode_native_color_grade
 from .errors import _media_error
 
 
@@ -61,6 +63,9 @@ class CanvasCompositorLayer:
     mix_weight: Fraction = Fraction(1)
     fade_color: tuple[int, int, int] | None = None
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments = field(
+        default_factory=ClipColorAdjustments
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.raster, bytes):
@@ -140,6 +145,10 @@ class CanvasCompositorLayer:
                 "CanvasCompositorLayer effects must be a tuple of enabled "
                 "ClipEffect values"
             )
+        if not isinstance(self.color, ClipColorAdjustments):
+            raise TypeError(
+                "CanvasCompositorLayer color must be ClipColorAdjustments"
+            )
 
 
 def compose_program_canvas_layers(
@@ -206,6 +215,7 @@ def _to_native_layer(module: object, layer: CanvasCompositorLayer) -> object:
         None if layer.fade_color is None else layer.fade_color[2],
         blend_mode=layer.blend_mode.value,
         effects=[_to_native_effect(module, effect) for effect in layer.effects],
+        color_grade=encode_native_color_grade(module, layer.color),
     )
 
 

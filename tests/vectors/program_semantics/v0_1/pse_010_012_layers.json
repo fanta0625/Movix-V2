@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "top_visible_layer_and_restore",
   "project": {
-    "schema": "movix.project.v0.9",
+    "schema": "movix.project.v0.10",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -510,6 +510,28 @@
                     "denominator": 1
                   },
                   "blend_mode": "normal",
+                  "color": {
+                    "exposure_stops": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "contrast": {
+                      "numerator": 1,
+                      "denominator": 1
+                    },
+                    "temperature_kelvin": {
+                      "numerator": 6500,
+                      "denominator": 1
+                    },
+                    "tint": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "saturation": {
+                      "numerator": 1,
+                      "denominator": 1
+                    }
+                  },
                   "transition_id": null,
                   "mix_weight": {
                     "numerator": 1,
@@ -622,6 +644,28 @@
                     "denominator": 1
                   },
                   "blend_mode": "normal",
+                  "color": {
+                    "exposure_stops": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "contrast": {
+                      "numerator": 1,
+                      "denominator": 1
+                    },
+                    "temperature_kelvin": {
+                      "numerator": 6500,
+                      "denominator": 1
+                    },
+                    "tint": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "saturation": {
+                      "numerator": 1,
+                      "denominator": 1
+                    }
+                  },
                   "transition_id": null,
                   "mix_weight": {
                     "numerator": 1,
@@ -682,6 +726,28 @@
                     "denominator": 1
                   },
                   "blend_mode": "normal",
+                  "color": {
+                    "exposure_stops": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "contrast": {
+                      "numerator": 1,
+                      "denominator": 1
+                    },
+                    "temperature_kelvin": {
+                      "numerator": 6500,
+                      "denominator": 1
+                    },
+                    "tint": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "saturation": {
+                      "numerator": 1,
+                      "denominator": 1
+                    }
+                  },
                   "transition_id": null,
                   "mix_weight": {
                     "numerator": 1,
@@ -794,6 +860,28 @@
                     "denominator": 1
                   },
                   "blend_mode": "normal",
+                  "color": {
+                    "exposure_stops": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "contrast": {
+                      "numerator": 1,
+                      "denominator": 1
+                    },
+                    "temperature_kelvin": {
+                      "numerator": 6500,
+                      "denominator": 1
+                    },
+                    "tint": {
+                      "numerator": 0,
+                      "denominator": 1
+                    },
+                    "saturation": {
+                      "numerator": 1,
+                      "denominator": 1
+                    }
+                  },
                   "transition_id": null,
                   "mix_weight": {
                     "numerator": 1,
@@ -872,7 +960,8 @@
               "exact_stream_binding",
               "stable_media_revision",
               "audio_presentation_timing"
-            ]
+            ],
+            "color_interpretation": null
           },
           {
             "source": {
@@ -911,7 +1000,8 @@
               "video_presentation_timing",
               "video_coded_raster",
               "video_pixel_aspect_ratio"
-            ]
+            ],
+            "color_interpretation": null
           },
           {
             "source": {
@@ -950,7 +1040,8 @@
               "video_presentation_timing",
               "video_coded_raster",
               "video_pixel_aspect_ratio"
-            ]
+            ],
+            "color_interpretation": null
           }
         ],
         "capability_requirements": [
@@ -1227,6 +1318,28 @@
                 "denominator": 1
               },
               "blend_mode": "normal",
+              "color": {
+                "exposure_stops": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "contrast": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "temperature_kelvin": {
+                  "numerator": 6500,
+                  "denominator": 1
+                },
+                "tint": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "saturation": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
               "transition_id": null,
               "mix_weight": {
                 "numerator": 1,
@@ -1280,6 +1393,28 @@
                 "denominator": 1
               },
               "blend_mode": "normal",
+              "color": {
+                "exposure_stops": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "contrast": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "temperature_kelvin": {
+                  "numerator": 6500,
+                  "denominator": 1
+                },
+                "tint": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "saturation": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
               "transition_id": null,
               "mix_weight": {
                 "numerator": 1,
@@ -1344,7 +1479,8 @@
               "exact_stream_binding",
               "stable_media_revision",
               "audio_presentation_timing"
-            ]
+            ],
+            "color_interpretation": null
           },
           {
             "source": {
@@ -1383,7 +1519,8 @@
               "video_presentation_timing",
               "video_coded_raster",
               "video_pixel_aspect_ratio"
-            ]
+            ],
+            "color_interpretation": null
           },
           {
             "source": {
@@ -1422,7 +1559,8 @@
               "video_presentation_timing",
               "video_coded_raster",
               "video_pixel_aspect_ratio"
-            ]
+            ],
+            "color_interpretation": null
           }
         ],
         "capability_requirements": [
@@ -1691,6 +1829,28 @@
                 "denominator": 1
               },
               "blend_mode": "normal",
+              "color": {
+                "exposure_stops": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "contrast": {
+                  "numerator": 1,
+                  "denominator": 1
+                },
+                "temperature_kelvin": {
+                  "numerator": 6500,
+                  "denominator": 1
+                },
+                "tint": {
+                  "numerator": 0,
+                  "denominator": 1
+                },
+                "saturation": {
+                  "numerator": 1,
+                  "denominator": 1
+                }
+              },
               "transition_id": null,
               "mix_weight": {
                 "numerator": 1,
@@ -1755,7 +1915,8 @@
               "exact_stream_binding",
               "stable_media_revision",
               "audio_presentation_timing"
-            ]
+            ],
+            "color_interpretation": null
           },
           {
             "source": {
@@ -1794,7 +1955,8 @@
               "video_presentation_timing",
               "video_coded_raster",
               "video_pixel_aspect_ratio"
-            ]
+            ],
+            "color_interpretation": null
           }
         ],
         "capability_requirements": [

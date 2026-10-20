@@ -26,8 +26,10 @@ from movix.core import (
     Time,
     TimeRange,
     TrackKind,
+    VideoColorInterpretation,
     VideoDisplayTransform,
     VideoFrameRateMode,
+    ColorInterpretationOrigin,
 )
 from movix.core import Project
 from movix.core._project_snapshot import (
@@ -57,6 +59,7 @@ from movix.export import (
     source_revision_signature,
 )
 
+from movix.media import observe_video_color
 from tests.core.support import insert_media_clip
 
 from .backend_support import MEDIA_ROOT, make_backend_project, make_backend_request
@@ -336,7 +339,23 @@ def test_unbound_and_unknown_color_fail_structurally(
     assert missing_file.value.code is ExportBackendErrorCode.MEDIA_OFFLINE
 
 
-def test_v1_rejects_unspecified_hd_but_v2_exports_with_structured_assumption(
+def _confirm_missing_color(project: Project) -> None:
+    name = "export_unspecified_hd_720p.mp4"
+    facts = observe_video_color(MEDIA_ROOT / name, 0)
+    assert facts.state.value == "missing"
+    project.set_color_interpretation(
+        VideoColorInterpretation(
+            asset_id="asset-selected",
+            stream_id="video-selected",
+            origin=ColorInterpretationOrigin.CONFIRMED,
+            confirmed_fields=facts.missing_fields,
+            source_size_bytes=facts.media_size_bytes,
+            source_modified_time_ns=facts.media_modified_time_ns,
+        )
+    )
+
+
+def test_v1_and_v2_reject_unspecified_hd_without_confirmation(
     tmp_path: Path,
 ) -> None:
     project, timeline_id = make_backend_project(
@@ -344,33 +363,33 @@ def test_v1_rejects_unspecified_hd_but_v2_exports_with_structured_assumption(
         audio_index=None,
         duration=Time(2, 25),
     )
-    v1_request = make_backend_request(
-        project,
-        timeline_id,
-        tmp_path / "v1-rejected.mp4",
-    )
-    with pytest.raises(ExportBackendError) as rejected:
-        export_with_pyav(v1_request)
-    assert rejected.value.code is ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
-    assert not Path(v1_request.target_path).exists()
+    for family, name in (
+        (STANDARD_H264_SDR_V1, "v1-rejected.mp4"),
+        (STANDARD_H264_SDR_V2, "v2-rejected.mp4"),
+    ):
+        request = make_backend_request(
+            project,
+            timeline_id,
+            tmp_path / name,
+            profile_family=family,
+        )
+        with pytest.raises(ExportBackendError) as rejected:
+            export_with_pyav(request)
+        assert rejected.value.code is (
+            ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED
+        )
+        assert not Path(request.target_path).exists()
 
-    v2_request = make_backend_request(
+    _confirm_missing_color(project)
+    confirmed = make_backend_request(
         project,
         timeline_id,
-        tmp_path / "v2-assumed.mp4",
+        tmp_path / "v2-confirmed.mp4",
         profile_family=STANDARD_H264_SDR_V2,
     )
-    receipt = export_with_pyav(v2_request)
-
-    assert Path(v2_request.target_path).is_file()
-    assert receipt.source_color_policy is (
-        STANDARD_H264_SDR_V2.source_color_policy
-    )
-    assert len(receipt.color_assumptions) == 1
-    assumption = receipt.color_assumptions[0]
-    assert assumption.code == "assumed_bt709_limited"
-    assert assumption.assumed_fields == ("matrix", "primaries", "range", "transfer")
-    assert (assumption.width, assumption.height) == (1_280, 720)
+    receipt = export_with_pyav(confirmed)
+    assert Path(confirmed.target_path).is_file()
+    assert receipt.color_assumptions == ()
     assert receipt.validation.color_primaries == "bt709"
     assert receipt.validation.color_range == "limited"
 
@@ -476,6 +495,7 @@ def test_v2_unspecified_hd_runs_shared_provider_output_contract(
         audio_index=None,
         duration=Time(1, 25),
     )
+    _confirm_missing_color(project)
     base = make_backend_request(
         project,
         timeline_id,
@@ -496,7 +516,7 @@ def test_v2_unspecified_hd_runs_shared_provider_output_contract(
 
     assert receipt.spec.provider_revision == 1
     assert receipt.spec.profile_revision == 2
-    assert receipt.color_assumptions[0].code == "assumed_bt709_limited"
+    assert receipt.color_assumptions == ()
     assert receipt.validation.video_codec == "h264"
     assert receipt.validation.color_primaries == "bt709"
     assert receipt.validation.color_range == "limited"

@@ -25,6 +25,7 @@ from movix.media import CadenceProbeMode, MediaError
 from movix.media import _expected_media_observation as observation
 from movix.media._pyav import _stream_header
 from movix.media.probe import MediaProbe, ProbedAudioStream, ProbedVideoStream
+from tests.media.support import color_facts
 
 
 def _video(index: int = 0) -> ProbedVideoStream:
@@ -37,6 +38,7 @@ def _video(index: int = 0) -> ProbedVideoStream:
         frame_rate_mode=VideoFrameRateMode.CONSTANT,
         frame_rate=FrameRate(30),
         display_transform=VideoDisplayTransform(90, True),
+        color=color_facts(),
         time_base=Fraction(1, 90_000),
         coded_width_pixels=1_920,
         coded_height_pixels=1_080,
@@ -207,8 +209,8 @@ def test_expected_media_public_api_is_exact_and_owner_backed() -> None:
         "MediaObservationScope",
         "MediaObservationWorkKey",
     }
-    assert len(public_media.__all__) == 99
-    assert len(set(public_media.__all__)) == 99
+    assert len(public_media.__all__) == 114
+    assert len(set(public_media.__all__)) == 114
     assert expected_names <= set(public_media.__all__)
     for name in expected_names:
         owner_value = getattr(observation_owner, name, None)

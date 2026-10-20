@@ -25,6 +25,7 @@ from movix.core import (
     VideoFrameRateMode,
 )
 
+from .color import VideoColorFacts
 from .errors import MediaError, _media_error
 from .probe import (
     CadenceProbeMode,
@@ -140,10 +141,40 @@ _OBSERVATION_REASONS_BY_OUTCOME = {
 
 
 @dataclass(frozen=True, slots=True)
+class ObservedVideoStreamColor:
+    """Fresh physical color facts for one observed video Stream.
+
+    Empty color evidence is represented by an absent item, never by assumed
+    BT.709 facts. Consumers that require reliable Program color admission treat
+    an absent item as blocked.
+    """
+
+    container_stream_index: int
+    format_stream_id: int | None
+    facts: VideoColorFacts
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.container_stream_index, bool)
+            or not isinstance(self.container_stream_index, int)
+            or self.container_stream_index < 0
+        ):
+            raise ValueError("container_stream_index must be a non-negative int")
+        if self.format_stream_id is not None and (
+            isinstance(self.format_stream_id, bool)
+            or not isinstance(self.format_stream_id, int)
+        ):
+            raise TypeError("format_stream_id must be an int or None")
+        if not isinstance(self.facts, VideoColorFacts):
+            raise TypeError("facts must be VideoColorFacts")
+
+
+@dataclass(frozen=True, slots=True)
 class AssetObservedMedia:
     asset_id: str
     location: MediaLocationObservation
     revision_signature: ExpectedMediaBaseline
+    video_color: tuple[ObservedVideoStreamColor, ...] = ()
     outcome: MediaObservationOutcome = field(
         init=False,
         default=MediaObservationOutcome.OBSERVED,
@@ -156,6 +187,18 @@ class AssetObservedMedia:
         if not isinstance(self.revision_signature, ExpectedMediaBaseline):
             raise TypeError(
                 "revision_signature must be an ExpectedMediaBaseline"
+            )
+        if not isinstance(self.video_color, tuple) or any(
+            not isinstance(item, ObservedVideoStreamColor)
+            for item in self.video_color
+        ):
+            raise TypeError(
+                "video_color must be a tuple of ObservedVideoStreamColor"
+            )
+        indexes = tuple(item.container_stream_index for item in self.video_color)
+        if indexes != tuple(sorted(indexes)) or len(indexes) != len(set(indexes)):
+            raise ValueError(
+                "video_color stream indexes must be unique and ascending"
             )
 
 
@@ -425,7 +468,22 @@ def observe_media_target(
         return _media_error_result(asset_id, location, error)
     except (TypeError, ValueError) as error:
         raise _baseline_probe_error(str(error)) from error
-    return AssetObservedMedia(asset_id, location, baseline)
+    video_color = tuple(
+        ObservedVideoStreamColor(
+            stream.container_stream_index,
+            stream.format_stream_id,
+            stream.color,
+        )
+        for stream in probe.streams
+        if isinstance(stream, ProbedVideoStream)
+    )
+    for entry in video_color:
+        if (
+            entry.facts.media_size_bytes,
+            entry.facts.media_modified_time_ns,
+        ) != (after.st_size, after.st_mtime_ns):
+            return _observation_changed_result(asset_id, location)
+    return AssetObservedMedia(asset_id, location, baseline, video_color)
 
 
 def compare_media_revision_signatures(

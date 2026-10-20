@@ -203,7 +203,7 @@ def test_source_color_requires_complete_declared_bt709_limited() -> None:
         ("matrix",),
     ),
 )
-def test_v2_assumes_only_unspecified_hd_bt709_limited_fields(
+def test_v2_does_not_authorize_unconfirmed_missing_fields(
     missing_fields: tuple[str, ...],
 ) -> None:
     spec = resolve_encoding_spec(
@@ -221,10 +221,17 @@ def test_v2_assumes_only_unspecified_hd_bt709_limited_fields(
         changes["dynamic_range"] = SourceColorFieldState.UNSPECIFIED
     observation = replace(_bt709_observation(), **changes)
 
-    decision = validate_source_color(observation, spec)
+    with pytest.raises(ExportBackendError):
+        validate_source_color(observation, spec)
 
-    assert decision.assumed_bt709_limited
-    assert decision.assumed_fields == tuple(sorted(missing_fields))
+    decision = validate_source_color(
+        observation,
+        spec,
+        confirmed_missing_fields=missing_fields,
+    )
+    assert not decision.assumed_bt709_limited
+    assert decision.assumed_fields == ()
+    assert decision.confirmed_fields == tuple(sorted(missing_fields))
     assert spec.profile_revision == 2
     assert spec.source_color_policy is (
         SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED

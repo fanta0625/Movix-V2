@@ -11,6 +11,7 @@ from typing import Any, TypeAlias
 
 from movix.core import FrameRate, Time, VideoDisplayTransform, VideoFrameRateMode
 
+from .color import VideoColorFacts
 from .errors import MediaError, _media_error
 from .probe import (
     CadenceProbeMode,
@@ -55,6 +56,7 @@ class _RawVideoProbe:
     frame_rate_mode: VideoFrameRateMode
     frame_rate: FrameRate | None
     display_transform: VideoDisplayTransform
+    color: VideoColorFacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +154,7 @@ def probe_with_pyav(
                     frame_rate_mode=raw.frame_rate_mode,
                     frame_rate=raw.frame_rate,
                     display_transform=raw.display_transform,
+                    color=raw.color,
                     time_base=raw.header.time_base,
                     coded_width_pixels=raw.header.coded_width_pixels,
                     coded_height_pixels=raw.header.coded_height_pixels,
@@ -324,6 +327,14 @@ def _probe_video(
     except Exception:
         container.close()
         raise
+    context = getattr(stream, "codec_context", None)
+    codec_color_values = {
+        "primaries": getattr(context, "color_primaries", None),
+        "transfer": getattr(context, "color_trc", None),
+        "matrix": getattr(context, "colorspace", None),
+        "range": getattr(context, "color_range", None),
+    }
+    first_frame_color_values: dict[str, int | None] | None = None
     header_start = _header_presentation_time(header)
     first_frame_time: Fraction | None = None
     matrix: bytes | None = None
@@ -337,6 +348,13 @@ def _probe_video(
             for frame in container.decode(stream):
                 _check_cancelled(cancel_event)
                 decoded_frame_count += 1
+                if first_frame_color_values is None:
+                    first_frame_color_values = {
+                        "primaries": getattr(frame, "color_primaries", None),
+                        "transfer": getattr(frame, "color_trc", None),
+                        "matrix": getattr(frame, "colorspace", None),
+                        "range": getattr(frame, "color_range", None),
+                    }
                 frame_matrix = _frame_display_matrix(frame, header.container_stream_index)
                 if frame_matrix is not None:
                     if matrix is not None and matrix != frame_matrix:
@@ -431,6 +449,7 @@ def _probe_video(
         frame_rate_mode = VideoFrameRateMode.UNKNOWN
         frame_rate = None
 
+    size_bytes, modified_time_ns = _file_revision(path)
     return (
         _RawVideoProbe(
             header=header,
@@ -439,6 +458,26 @@ def _probe_video(
             frame_rate_mode=frame_rate_mode,
             frame_rate=frame_rate,
             display_transform=display_transform,
+            color=_build_video_color_facts(
+                codec_values=codec_color_values,
+                frame_values=first_frame_color_values or {
+                    "primaries": None,
+                    "transfer": None,
+                    "matrix": None,
+                    "range": None,
+                },
+                pixel_format=(
+                    None
+                    if context is None
+                    else (
+                        getattr(context, "pix_fmt", None)
+                        if isinstance(getattr(context, "pix_fmt", None), str)
+                        else None
+                    )
+                ),
+                size_bytes=size_bytes,
+                modified_time_ns=modified_time_ns,
+            ),
         ),
         tuple(diagnostics),
     )
@@ -809,6 +848,198 @@ def _optional_positive_fraction(value: object) -> Fraction | None:
 
 def _details(**values: str) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(values.items()))
+
+
+
+# --- Fresh input color observation (Color owner consumer) -----------------
+
+_COLOR_PRIMARIES = {1: "bt709"}
+_COLOR_TRANSFER = {1: "bt709"}
+_COLOR_MATRIX = {1: "bt709"}
+_COLOR_RANGE = {1: "limited", 2: "full"}
+
+
+def observe_video_color_with_pyav(
+    path: Path,
+    container_stream_index: int,
+    *,
+    cancel_event: Event | None = None,
+):
+    """Read one fresh physical color observation for a bound video Stream.
+
+    Only the requested container Stream index is observed; the function never
+    selects another Stream. Container/codec values and the first decoded frame
+    are compared field by field: a disagreement is CONFLICTING, an absent field
+    is UNSPECIFIED, and a recognized non-BT.709 or >8-bit signal is
+    UNSUPPORTED. The media size / modified time bind the observation to the
+    physical revision.
+    """
+
+    from movix.core import ColorRange
+    from movix.media.color import ColorFieldState, VideoColorFacts
+
+    _check_cancelled(cancel_event)
+    av = _load_pyav()
+    container = _open_input(av, path, error_code="media_open_failed")
+    try:
+        stream = None
+        for candidate in container.streams:
+            if candidate.index == container_stream_index:
+                stream = candidate
+                break
+        if stream is None or stream.type != "video":
+            raise _media_error(
+                "media_probe_failed",
+                "Requested container stream is not a video stream",
+                container_stream_index=container_stream_index,
+            )
+        context = getattr(stream, "codec_context", None)
+        codec = {
+            "primaries": getattr(context, "color_primaries", None),
+            "transfer": getattr(context, "color_trc", None),
+            "matrix": getattr(context, "colorspace", None),
+            "range": getattr(context, "color_range", None),
+        }
+        frame = None
+        try:
+            for candidate in container.decode(stream):
+                _check_cancelled(cancel_event)
+                frame = candidate
+                break
+        except (OSError, av.error.FFmpegError) as error:
+            raise _media_error(
+                "media_probe_failed",
+                f"Unable to decode a video frame for color observation: {error}",
+                container_stream_index=container_stream_index,
+            ) from error
+        frame_values = {
+            "primaries": getattr(frame, "color_primaries", None),
+            "transfer": getattr(frame, "color_trc", None),
+            "matrix": getattr(frame, "colorspace", None),
+            "range": getattr(frame, "color_range", None),
+        }
+    finally:
+        container.close()
+
+    pixel_format_value = (
+        None if context is None else getattr(context, "pix_fmt", None)
+    )
+    try:
+        stat = path.stat()
+        size_bytes = int(stat.st_size)
+        modified_time_ns = int(stat.st_mtime_ns)
+    except OSError:
+        size_bytes = 0
+        modified_time_ns = 0
+    return _build_video_color_facts(
+        codec_values=codec,
+        frame_values=frame_values,
+        pixel_format=(
+            pixel_format_value
+            if isinstance(pixel_format_value, str)
+            else None
+        ),
+        size_bytes=size_bytes,
+        modified_time_ns=modified_time_ns,
+    )
+
+
+def _file_revision(path: Path) -> tuple[int, int]:
+    try:
+        stat = path.stat()
+    except OSError:
+        return 0, 0
+    return int(stat.st_size), int(stat.st_mtime_ns)
+
+
+def _build_video_color_facts(
+    *,
+    codec_values: dict[str, int | None],
+    frame_values: dict[str, int | None],
+    pixel_format: str | None,
+    size_bytes: int,
+    modified_time_ns: int,
+) -> VideoColorFacts:
+    """Classify container/first-frame values into one exact color fact set."""
+
+    from movix.core import ColorRange
+    from movix.media.color import ColorFieldState, VideoColorFacts
+
+    def classify(table, unspecified, values):
+        values = [
+            value
+            for value in values
+            if isinstance(value, int) and not isinstance(value, bool)
+        ]
+        specified = [value for value in values if value not in unspecified]
+        if not specified:
+            return None, ColorFieldState.UNSPECIFIED, None
+        if len(set(specified)) > 1:
+            return None, ColorFieldState.CONFLICTING, None
+        raw = specified[0]
+        token = table.get(raw)
+        if token is None:
+            token = f"code_{raw}"
+        return raw, ColorFieldState.TARGET, token
+
+    raw_primaries, primaries_state, primaries = classify(
+        _COLOR_PRIMARIES,
+        (0, 2),
+        (codec_values["primaries"], frame_values["primaries"]),
+    )
+    raw_transfer, transfer_state, transfer = classify(
+        _COLOR_TRANSFER,
+        (0, 2),
+        (codec_values["transfer"], frame_values["transfer"]),
+    )
+    raw_matrix, matrix_state, matrix = classify(
+        _COLOR_MATRIX,
+        (0, 2),
+        (codec_values["matrix"], frame_values["matrix"]),
+    )
+    raw_range, range_state, range_token = classify(
+        _COLOR_RANGE,
+        (0,),
+        (codec_values["range"], frame_values["range"]),
+    )
+    color_range = None
+    if range_token == "limited":
+        color_range = ColorRange.LIMITED
+    elif range_token == "full":
+        color_range = ColorRange.FULL
+    bit_depth = _pixel_format_bit_depth(pixel_format)
+    return VideoColorFacts(
+        primaries=primaries,
+        transfer=transfer,
+        matrix=matrix,
+        range=color_range,
+        primaries_state=primaries_state,
+        transfer_state=transfer_state,
+        matrix_state=matrix_state,
+        range_state=range_state,
+        bit_depth=bit_depth,
+        pixel_format=pixel_format,
+        raw_primaries=raw_primaries,
+        raw_transfer=raw_transfer,
+        raw_matrix=raw_matrix,
+        raw_range=raw_range,
+        media_size_bytes=size_bytes,
+        media_modified_time_ns=modified_time_ns,
+    )
+
+
+def _pixel_format_bit_depth(pixel_format: str | None) -> int | None:
+    if not pixel_format:
+        return None
+    for marker, depth in (
+        ("16le", 16),
+        ("12le", 12),
+        ("10le", 10),
+        ("10be", 10),
+    ):
+        if pixel_format.endswith(marker):
+            return depth
+    return 8
 
 
 def _fraction_text(value: Fraction | None) -> str:

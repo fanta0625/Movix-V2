@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from movix.app.playback import PlaybackStatus
 from movix.app.playback_fakes import FakePlaybackClock
@@ -66,6 +66,39 @@ def _audio_navigator(
         sample_rate=48_000,
     )
     return SourcePtsNavigator.from_audio_stream(stream)
+
+
+def test_source_monitor_shows_persistent_restricted_color_warning(
+    qapp: QApplication,
+) -> None:
+    panel = SourceMonitorPanel()
+    panel.resize(400, 300)
+    panel.show()
+    projection = SourceMonitorProjection(
+        is_empty=False,
+        asset_id="asset-a",
+        stream_id="video-a",
+        media_status=SourceMediaStatus.MATCH,
+        media_status_text="Match",
+        position=Time.zero(),
+        duration=Time.seconds(1),
+        source_start=Time.zero(),
+        is_playing=False,
+        is_scrubbing=False,
+        is_source_end=False,
+        can_step=True,
+        is_audio_only=False,
+        source_range=None,
+        color_warning="confirmation_required",
+    )
+    panel.display_projection(projection)
+    hint = panel.findChild(QLabel, "movix-source-hint")
+    assert hint is not None and hint.isVisible()
+    text = hint.text().lower()
+    assert "restricted view" in text
+    assert "not confirmed" in text
+    qapp.processEvents()
+    panel.close()
 
 
 def test_source_monitor_controls_use_shared_linear_icons(

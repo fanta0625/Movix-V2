@@ -3,7 +3,7 @@
 ## 1. 状态、owner 与授权边界
 
 - 契约版本：`movix.effects-compositing.v0.1`。
-- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal/Multiply/Screen/Overlay 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.9 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.9（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化统一不在本批范围（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
+- 状态：**Accepted；Clip-owned 静态 Transform（position/scale/rotation）+ Opacity/Normal/Multiply/Screen/Overlay 多层视频合成、Cross Dissolve / Fade From Color / Fade To Color 转场、有序 Crop/Blur/Sharpen effect stack 与静态 Rectangle/Ellipse mask，以及 Transform.position/scale/rotation 与 Clip Opacity 的 Clip-local keyframe 动画完整闭环（Core 模型/求值、唯一 v0.10 codec、editing 事务、app command/Router、Program 逐帧求值与 per-frame segment、Inspector 控件、Timeline 参数 lane、中文 TS/QM）已接线**。精确参数、closed 编码、Program/Preview/Export 行为与唯一像素阶段顺序已收口；当前唯一持久格式为 v0.10（见 §4）。`Accepted` 本身不表示完整 Effects 产品或发布验收完成；颜色归一化、输入颜色解释与 Clip 基础校色由 [Color Contract](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有；本契约保留共享 compositor 的归一化后 RGB24 阶段边界（见 §6.6）。以下规则除标注“既有/历史”外均为当前规范；接线、复审及验收证据见配套架构 §12 与[累计验收记录](../../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 - 长期 owner：[Effects / Compositing 长期架构 §4](../architecture/MOVIX_V2_EFFECTS_COMPOSITING_ARCHITECTURE_V0_1.md)。Persistent 模型归 `movix.core`；事务/history 归 `movix.editing`；节目语义归 `movix.program`；物理合成执行归 `movix.media` 本地执行边界的**唯一共享 compositor**（Preview 与 Export 同批消费同一编译入口；Export 只保留自身 decode/encode/mux owner，见 §6.4/§8）；consumer policy 归 `movix.app` / `movix.export`；像素阶段顺序由本契约拥有。不新增长期 owner 或第三方依赖。
 - 直接产品锚点：[Effects R1h §8](../product/EFFECTS_COMPOSITING_KEYFRAMES_REQUIREMENTS_V0_1.md) `FXK-REQ-052`–`FXK-REQ-061`、`FXK-SC-011`、`FXK-SC-011A`，以及 `FXK-REQ-001`–`FXK-REQ-012`、`FXK-REQ-129`、`FXK-REQ-132`、`FXK-REQ-135`。
 - 上位决定：[ADR-0004](../adr/0004-sequence-aggregate-and-shared-program-evaluation-ownership.md)、[ADR-0008](../adr/0008-composite-clip-element-aggregate.md)、[ADR-0011](../adr/0011-independent-contribution-program-preview-engine.md)、[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)。
@@ -215,8 +215,8 @@ Transition {
 ## 4. Project JSON 编码边界
 
 - compositing 编码引入于 [Project JSON v0.6](../formats/PROJECT_JSON_V0_6.md)，转场字段引入于 [Project JSON v0.8](../formats/PROJECT_JSON_V0_8.md)，Clip-owned effects 引入于 [Project JSON v0.9](../formats/PROJECT_JSON_V0_9.md)；完整顶层、Track/Element、timeline transitions 与音频字段由该格式 owner 拥有。
-- 当前唯一 schema 为 `movix.project.v0.9`。按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：
-  - 唯一 reader/writer；v0.8 与更早 `.movix` 结构化拒绝（`project_format_unsupported_schema`）。
+- 当前唯一 schema 为 `movix.project.v0.10`（见 [Project JSON v0.10](../formats/PROJECT_JSON_V0_10.md)）。按 [ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)：
+  - 唯一 reader/writer；v0.9 与更早 `.movix` 结构化拒绝（`project_format_unsupported_schema`）。
   - **不提供**兼容 reader、migration、fallback、双 writer 或旧 schema 并存字段。
   - fixture、example、smoke 输入使用当前格式；**不得覆盖或迁移用户工程** `test/测试用/test02.movix`。
 - `items[]` 的 Clip closed 字段集合为 `{type, id, name, primary_element_id, timeline_range, compositing, elements, metadata}`。
@@ -433,6 +433,8 @@ ao  = as' + ab * (1 - as')
 ### 6.6 跨端比较阶段与近似声明
 
 - **唯一共享归一化取样/合成阶段（真实生产消费，不是 test-only 公式）**：`movix.media` 本地边界提供一个纯值入口：`规范化有序层栅格 + 每层 display transform/ClipTransform/opacity + canvas 几何 -> 最终 Canvas RGB24`。Preview 的 native executor 与 Export 的 PyAV backend 在各自 decode 后**都调用这一个编译实现**；它同时完成 display transform、PAR 几何、enabled effect stack（含静态 mask）、Clip Transform 取样、边缘/source alpha、四种 blend 合成与单次舍入。因此“规范化输入 -> 编码前最终 Canvas RGB24”是两端可逐字节比较的真实阶段。
+> 历史说明已被取代：颜色归一化、输入解释、用户确认、Program 颜色目标与 Clip 基础校色的当前规范由 [Color Contract](../color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) 拥有。本节以下“颜色不在本批范围 / Preview 当前没有颜色策略 / 不统一解码归一化”等段落只保留共享 compositor 的像素阶段边界，不再描述当前实现。
+
 - **输入颜色规范**：共享 compositor 输入为 8-bit **RGB24**，BT.709 primaries/transfer、全范围 0..255（归一化输入栅格）。两端必须先把各自解码源归一化到该表示再进入 compositor。
 - **当前 owner 与真实边界（不得声称已实现）**：closed 策略 `REQUIRE_DECLARED_SUPPORTED_SDR` / `ASSUME_UNSPECIFIED_HD_BT709_LIMITED`、`SourceColorObservation`、`SourceColorDecision`、`validate_source_color` 目前由 `movix.export` 拥有（[`profiles.py`](../../src/movix/export/profiles.py)、[`validation.py`](../../src/movix/export/validation.py)），并作为 `EncoderProfileFamily.source_color_policy` 由 Export plan 选择与记录；**Preview 当前没有任何颜色策略**，native `VideoSourceSession::convert`（[`session.rs`](../../native/movix_native/src/session.rs)）只把解码帧经 `swscale` 转成 RGB24、不校验也不记录颜色。因此“Preview/Export 沿用两种 policy”不成立；本版不再以“Preview 沿用 Export policy”为前提。
 - **颜色政策不在本批范围（撤销先前建议，不阻塞共享 compositor）**：closed 策略与 `SourceColorObservation`/`SourceColorDecision`/`validate_source_color` 目前由 `movix.export` 拥有，并作为 `EncoderProfileFamily.source_color_policy` 由 Export plan 选择与记录；**Preview 当前没有任何颜色策略**，native `VideoSourceSession::convert` 只把解码帧经 `swscale` 转成 RGB24、不校验也不记录颜色。先前建议的“把该纯值词汇迁到 `movix.media` 并让 Preview 自动采纳 `ASSUME_UNSPECIFIED_HD_BT709_LIMITED`”**从本批撤销**：缺失颜色 metadata 由用户确认并形成持久 history 是 [Color Requirements](../product/COLOR_MANAGEMENT_REQUIREMENTS_V0_1.md) 的独立产品要求（`COLR-REQ-014`/`015`/`017`/`035`/`049`），不属于本批交付或验收声明。
@@ -686,7 +688,7 @@ Workspace 控件触发的取消、stale、重试和零工程副作用断言。
 ## 11. 关键验收
 
 1. **Core 合法性**：`ClipTransform`/`ClipCompositing` 范围、rotation 规范化、最简表示、blend closed token、compositing 与视频 Element 双向存在规则；缺失/越界/类型错误 typed 拒绝；no-op 无变化；传播规则逐项。
-2. **JSON round-trip**：当前 v0.9 参数编码/解码逐值不变（含负 position、非整 scale、非零 rotation、`None`、全部 transition 字段、effect id/kind/参数/enabled/mask 顺序）；writer 不含重复参数；v0.8 与更早 schema 结构化拒绝；compositing/transition/effects 与视频 Element、切点或边界不匹配、未知 effect kind/shape 拒绝。
+2. **JSON round-trip**：当前 v0.9 参数编码/解码逐值不变（含负 position、非整 scale、非零 rotation、`None`、全部 transition 字段、effect id/kind/参数/enabled/mask 顺序）；writer 不含重复参数；v0.9 与更早 schema 结构化拒绝；compositing/transition/effects 与视频 Element、切点或边界不匹配、未知 effect kind/shape 拒绝。
 3. **editing/history**：单 entry、revision、Undo/Redo、no-op unchanged、stale、locked、失败不入历史；dirty 与 saved baseline 一致。
 4. **Save/Reopen**：参数完整恢复；selection/frame/cache 不伪装恢复。
 5. **真实编辑入口**：构图框拖动/缩放、设置面板数值均经真实 intent→command→transaction 路径提交；释放才提交；草稿不写 Project；stale 丢弃；monitor zoom 不改 Project。

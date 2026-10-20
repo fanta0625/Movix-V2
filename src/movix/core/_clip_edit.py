@@ -32,6 +32,7 @@ from dataclasses import replace
 from ._animation import ClipAnimation, copy_animation_for_new_clip
 from ._clip import (
     Clip,
+    ClipColorAdjustments,
     ClipCompositing,
     ClipEffect,
     ClipElement,
@@ -139,6 +140,22 @@ def _retained_compositing(
     return None
 
 
+def _retained_color(
+    clip: Clip, elements: Sequence[ClipElement]
+) -> ClipColorAdjustments | None:
+    """Return the static grading a rebuilt result must carry.
+
+    Grading is Clip-owned static content: move, trim, slip, ripple, roll and
+    split keep the exact value on every result that still has a video element.
+    A result with no video element carries None so no orphan grading survives a
+    detach/overwrite-derived removal (Color Contract section 3).
+    """
+
+    if any(isinstance(element, VideoElement) for element in elements):
+        return clip.color
+    return None
+
+
 def _copy_compositing_for_result(
     compositing: ClipCompositing | None,
     *,
@@ -213,6 +230,7 @@ def _rebuild(
         metadata=clip.metadata,
         compositing=compositing,
         effects=effects,
+        color=_retained_color(clip, element_values),
     )
 
 
@@ -471,6 +489,7 @@ def slip_clip(clip: Clip, delta: Time) -> Clip:
         metadata=clip.metadata,
         compositing=clip.compositing,
         effects=clip.effects,
+        color=clip.color,
     )
 
 

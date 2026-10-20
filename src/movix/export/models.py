@@ -7,6 +7,7 @@ from typing import TypeAlias
 
 from movix.core import (
     ClipBlendMode,
+    ClipColorAdjustments,
     ClipEffect,
     ClipTransform,
     ConformPolicy,
@@ -18,6 +19,7 @@ from movix.core import (
     Time,
     TimeRange,
     TransitionColor,
+    VideoColorInterpretation,
     VideoDisplayTransform,
     VideoFrameRateMode,
 )
@@ -177,11 +179,28 @@ class VideoRenderSource:
     opacity: Fraction = Fraction(1)
     blend_mode: ClipBlendMode = ClipBlendMode.NORMAL
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments = ClipColorAdjustments()
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
+    color_interpretation: VideoColorInterpretation | None = None
 
     def __post_init__(self) -> None:
+        if self.color_interpretation is not None:
+            if not isinstance(
+                self.color_interpretation, VideoColorInterpretation
+            ):
+                raise TypeError(
+                    "color_interpretation must be a "
+                    "VideoColorInterpretation or None"
+                )
+            if (
+                self.color_interpretation.asset_id != self.asset_id
+                or self.color_interpretation.stream_id != self.stream_id
+            ):
+                raise ValueError(
+                    "color_interpretation must bind the exact render source"
+                )
         if not isinstance(self.effects, tuple) or any(
             not isinstance(effect, ClipEffect) or not effect.enabled
             for effect in self.effects
@@ -189,6 +208,10 @@ class VideoRenderSource:
             raise TypeError(
                 "VideoRenderSource effects must be a tuple of enabled "
                 "ClipEffect values"
+            )
+        if not isinstance(self.color, ClipColorAdjustments):
+            raise TypeError(
+                "VideoRenderSource color must be a ClipColorAdjustments"
             )
         if not isinstance(self.transform, ClipTransform):
             raise TypeError("VideoRenderSource transform must be a ClipTransform")

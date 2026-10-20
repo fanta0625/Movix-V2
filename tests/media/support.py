@@ -2,15 +2,50 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from movix.core import FrameRate, Time, VideoDisplayTransform, VideoFrameRateMode
+from movix.core import (
+    ColorRange,
+    FrameRate,
+    Time,
+    VideoDisplayTransform,
+    VideoFrameRateMode,
+)
 from movix.media import (
     CadenceProbeMode,
+    ColorFieldState,
     IgnoredStream,
     MediaDiagnostic,
     MediaProbe,
     ProbedAudioStream,
     ProbedVideoStream,
+    VideoColorFacts,
 )
+
+
+def color_facts(
+    *,
+    size_bytes: int = 10,
+    modified_time_ns: int = 20,
+) -> VideoColorFacts:
+    """Return one complete supported BT.709 limited fact set for model tests."""
+
+    return VideoColorFacts(
+        primaries="bt709",
+        transfer="bt709",
+        matrix="bt709",
+        range=ColorRange.LIMITED,
+        primaries_state=ColorFieldState.TARGET,
+        transfer_state=ColorFieldState.TARGET,
+        matrix_state=ColorFieldState.TARGET,
+        range_state=ColorFieldState.TARGET,
+        bit_depth=8,
+        pixel_format="yuv420p",
+        raw_primaries=1,
+        raw_transfer=1,
+        raw_matrix=1,
+        raw_range=1,
+        media_size_bytes=size_bytes,
+        media_modified_time_ns=modified_time_ns,
+    )
 
 
 def make_probe(
@@ -37,6 +72,7 @@ def make_probe(
                     else None
                 ),
                 display_transform=VideoDisplayTransform(90, True),
+                color=color_facts(),
                 time_base=Fraction(1, 90_000),
                 coded_width_pixels=1_920,
                 coded_height_pixels=1_080,

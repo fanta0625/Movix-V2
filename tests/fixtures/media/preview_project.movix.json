@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.9",
+  "schema": "movix.project.v0.10",
   "id": "project-real-preview",
   "name": "Movix v0.8.3 Real Preview Fixture",
   "metadata": {},
@@ -62,10 +62,35 @@
           "numerator": 1,
           "denominator": 1
         }
+      },
+      "color_intent": {
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "output_range": "limited"
       }
     },
     "markers": [],
-    "main_media_track_id": null
+    "main_media_track_id": null,
+    "color_interpretations": [
+      {
+        "asset_id": "asset-preview",
+        "stream_id": "video-preview",
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "limited",
+        "origin": "confirmed",
+        "confirmed_fields": [
+          "matrix",
+          "primaries",
+          "range",
+          "transfer"
+        ],
+        "source_size_bytes": 67986,
+        "source_modified_time_ns": 1783872024429007400
+      }
+    ]
   },
   "timeline": {
     "id": "timeline-main",
@@ -156,7 +181,29 @@
               },
               "blend_mode": "normal"
             },
-            "effects": []
+            "effects": [],
+            "color": {
+              "exposure_stops": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "contrast": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "temperature_kelvin": {
+                "numerator": 6500,
+                "denominator": 1
+              },
+              "tint": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "saturation": {
+                "numerator": 1,
+                "denominator": 1
+              }
+            }
           },
           {
             "type": "clip",
@@ -228,7 +275,29 @@
               },
               "blend_mode": "normal"
             },
-            "effects": []
+            "effects": [],
+            "color": {
+              "exposure_stops": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "contrast": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "temperature_kelvin": {
+                "numerator": 6500,
+                "denominator": 1
+              },
+              "tint": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "saturation": {
+                "numerator": 1,
+                "denominator": 1
+              }
+            }
           },
           {
             "type": "clip",
@@ -300,7 +369,29 @@
               },
               "blend_mode": "normal"
             },
-            "effects": []
+            "effects": [],
+            "color": {
+              "exposure_stops": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "contrast": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "temperature_kelvin": {
+                "numerator": 6500,
+                "denominator": 1
+              },
+              "tint": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "saturation": {
+                "numerator": 1,
+                "denominator": 1
+              }
+            }
           }
         ]
       },
@@ -388,7 +479,29 @@
               },
               "blend_mode": "normal"
             },
-            "effects": []
+            "effects": [],
+            "color": {
+              "exposure_stops": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "contrast": {
+                "numerator": 1,
+                "denominator": 1
+              },
+              "temperature_kelvin": {
+                "numerator": 6500,
+                "denominator": 1
+              },
+              "tint": {
+                "numerator": 0,
+                "denominator": 1
+              },
+              "saturation": {
+                "numerator": 1,
+                "denominator": 1
+              }
+            }
           }
         ]
       }

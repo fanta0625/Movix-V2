@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from movix.core import ProgramSettings, Time, create_project_semantic_snapshot
+from movix.core import (
+    ProgramSettings,
+    StreamKind,
+    Time,
+    create_project_semantic_snapshot,
+)
 from tests.core.support import project_document_context
 from tests.preflight.expected_media_support import expected_media_baseline
 
@@ -415,14 +420,29 @@ def _confirm_default_program_settings(monkeypatch: pytest.MonkeyPatch):
         _ConfirmedLandscapeDialog,
     )
     import movix.media.observation_owner as observation_owner
-    from movix.media import AssetObservedMedia
+    from movix.media import AssetObservedMedia, ObservedVideoStreamColor
+    from tests.media.support import color_facts
 
     def observe_accepted_media(asset_id, _target, *, location, **_kwargs):
         assert location is not None
+        baseline = _ten_second_expected_media_baseline()
+        video_color = tuple(
+            ObservedVideoStreamColor(
+                stream.container_stream_index,
+                stream.format_stream_id,
+                color_facts(
+                    size_bytes=baseline.size_bytes,
+                    modified_time_ns=baseline.modified_time_ns,
+                ),
+            )
+            for stream in baseline.physical_streams
+            if stream.kind is StreamKind.VIDEO
+        )
         return AssetObservedMedia(
             asset_id,
             location,
-            _ten_second_expected_media_baseline(),
+            baseline,
+            video_color,
         )
 
     monkeypatch.setattr(

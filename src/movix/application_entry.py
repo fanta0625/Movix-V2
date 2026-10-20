@@ -1303,6 +1303,12 @@ _PREVIEW_PREFLIGHT_CODES = {
     b"duplicate_capability_evidence",
     b"unexpected_capability_evidence",
     b"contradictory_capability_evidence",
+    b"color_confirmation_required",
+    b"color_conflict",
+    b"color_unsupported",
+    b"color_unknown",
+    b"color_stale",
+    b"color_binding_mismatch",
 }
 _PREVIEW_PHASE_CODES = {
     b"plan": _PREVIEW_PLAN_CODES,

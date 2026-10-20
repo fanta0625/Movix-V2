@@ -80,6 +80,8 @@ from movix.core import (
 )
 from movix.media import (
     AssetMediaObservation,
+    AssetObservedMedia,
+    ColorReadinessState,
     MediaLocationObservation,
     MediaObservationBatchDelivery,
     MediaObservationBatchRequest,
@@ -90,6 +92,7 @@ from movix.media import (
     MediaObservationRequest,
     MediaObservationScope,
     MediaUriKind,
+    resolve_color_readiness,
 )
 from movix.media.source_pts import SourcePtsNavigator
 
@@ -1550,6 +1553,55 @@ class _WorkspaceSourceRuntime(QObject):
             failure=failure,
         )
 
+    def _color_warning_code(self) -> str | None:
+        """Return a stable restricted-source color warning code, if any."""
+
+        asset = self._current_asset
+        stream = self._current_stream
+        observation = self._current_observation
+        if not isinstance(stream, VideoStream) or asset is None:
+            return None
+        if not isinstance(observation, AssetObservedMedia):
+            return "unknown"
+        binding = stream.binding
+        if binding is None:
+            return "unknown"
+        entry = next(
+            (
+                item
+                for item in observation.video_color
+                if item.container_stream_index
+                == binding.container_stream_index
+            ),
+            None,
+        )
+        if entry is None:
+            return "unknown"
+        if entry.format_stream_id != binding.format_stream_id:
+            return "binding_mismatch"
+        revision = observation.revision_signature
+        facts = entry.facts
+        if (
+            facts.media_size_bytes,
+            facts.media_modified_time_ns,
+        ) != (revision.size_bytes, revision.modified_time_ns):
+            return "stale"
+        readiness = resolve_color_readiness(
+            facts,
+            self._project.get_color_interpretation(asset.id, stream.id),
+        )
+        codes = {
+            ColorReadinessState.READY: "ready",
+            ColorReadinessState.CONFIRMATION_REQUIRED: (
+                "confirmation_required"
+            ),
+            ColorReadinessState.CONFLICT_BLOCKED: "conflict",
+            ColorReadinessState.UNSUPPORTED_BLOCKED: "unsupported",
+            ColorReadinessState.UNKNOWN_BLOCKED: "unknown",
+            ColorReadinessState.STALE: "stale",
+        }
+        return codes.get(readiness.state)
+
     def _request_observation(self, asset: Asset) -> bool:
         """Subscribe to owner-issued observation; returns whether I/O started."""
         self._observation_generation += 1
@@ -1569,6 +1621,7 @@ class _WorkspaceSourceRuntime(QObject):
         self._current_observation = None
         self._current_observation_failure = None
         self._current_observation_checking = True
+        self._adapter.set_color_warning(None)
 
         target = asset.semantic_media_target
         if not isinstance(target, LocalSemanticMediaTarget):
@@ -1631,6 +1684,7 @@ class _WorkspaceSourceRuntime(QObject):
         if self._current_asset is not None:
             status = self._evaluate_media_status(self._current_asset)
             self._adapter.set_media_status(status)
+            self._adapter.set_color_warning(self._color_warning_code())
             self.refresh_target_patch()
             self._ensure_initial_frame()
 

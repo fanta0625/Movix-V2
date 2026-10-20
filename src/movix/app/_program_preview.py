@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from fractions import Fraction
 
 from movix.core import (
+    ClipColorAdjustments,
     CoreError,
     ErrorCode,
     FrameRate,
@@ -59,6 +60,7 @@ class _ProgramPreviewProjection:
         source_pixel_aspect_ratios: Mapping[tuple[str, int], Fraction]
         | None = None,
         monitor_bypass: frozenset[tuple[str, str]] = frozenset(),
+        monitor_color_bypass: frozenset[str] = frozenset(),
     ) -> None:
         if type(program) is not ProgramEvaluationSuccess:
             raise TypeError("program must be an exact ProgramEvaluationSuccess")
@@ -70,6 +72,7 @@ class _ProgramPreviewProjection:
             source_pixel_aspect_ratios or {}
         )
         self._monitor_bypass = frozenset(monitor_bypass)
+        self._monitor_color_bypass = frozenset(monitor_color_bypass)
 
     @property
     def program(self) -> ProgramEvaluationSuccess:
@@ -162,6 +165,11 @@ class _ProgramPreviewProjection:
                 effect
                 for effect in video.effects
                 if (video.clip_id, effect.id) not in self._monitor_bypass
+            ),
+            color=(
+                ClipColorAdjustments()
+                if video.clip_id in self._monitor_color_bypass
+                else video.color
             ),
         )
 

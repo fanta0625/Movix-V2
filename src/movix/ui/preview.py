@@ -6,6 +6,7 @@ from fractions import Fraction
 
 from movix.core import (
     ClipBlendMode,
+    ClipColorAdjustments,
     ClipEffect,
     ClipTransform,
     ContainerStreamBinding,
@@ -65,6 +66,7 @@ class PreviewLayerRequest:
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments = ClipColorAdjustments()
 
     def __post_init__(self) -> None:
         for name in ("track_id", "clip_id", "element_id", "asset_id", "stream_id"):

@@ -165,6 +165,7 @@ class AVPreviewCoordinator:
             source_pixel_aspect_ratios or {}
         )
         self._monitor_bypass: frozenset[tuple[str, str]] = frozenset()
+        self._monitor_color_bypass: frozenset[str] = frozenset()
         self._duration = program.semantics.header.eos
         self._edit_rate = program.semantics.header.edit_rate
         self._window_position = initial_position
@@ -313,6 +314,7 @@ class AVPreviewCoordinator:
             window,
             source_pixel_aspect_ratios=self._source_pixel_aspect_ratios,
             monitor_bypass=self._monitor_bypass,
+            monitor_color_bypass=self._monitor_color_bypass,
         )
 
     @staticmethod
@@ -458,6 +460,26 @@ class AVPreviewCoordinator:
         if resolved == self._monitor_bypass:
             return self._state
         self._monitor_bypass = resolved
+        self._program_projection = None
+        self._ensure_window()
+        return self.refresh()
+
+    def set_monitor_color_bypass(
+        self,
+        bypass: frozenset[str],
+    ) -> AVPreviewState:
+        """Apply one session-only basic-grading monitor bypass.
+
+        Only the listed Clip IDs skip their Clip-owned color grade in the
+        Program Preview demand. Project, history, dirty, revision, selection and
+        Export are untouched; Export never reads this state.
+        """
+
+        self._ensure_open()
+        resolved = frozenset(bypass)
+        if resolved == self._monitor_color_bypass:
+            return self._state
+        self._monitor_color_bypass = resolved
         self._program_projection = None
         self._ensure_window()
         return self.refresh()

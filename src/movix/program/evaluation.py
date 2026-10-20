@@ -435,6 +435,7 @@ def _program_video_layer(
         opacity=layer.opacity,
         blend_mode=layer.blend_mode,
         effects=layer.effects,
+        color=layer.color,
     )
 
 
@@ -476,6 +477,11 @@ def _transition_video_layer(
         transform=compositing.transform,
         opacity=compositing.opacity,
         blend_mode=compositing.blend_mode,
+        color=(
+            clip.color
+            if clip.color is not None
+            else ClipColorAdjustments()
+        ),
         effects=tuple(
             effect for effect in clip.effects if effect.enabled
         ),
@@ -1066,6 +1072,7 @@ def _select_instant_video_layers(
                 opacity=layer.opacity,
                 blend_mode=layer.blend_mode,
                 effects=layer.effects,
+                color=layer.color,
                 transition_id=layer.transition_id,
                 mix_weight=layer.mix_weight,
                 fade_color=layer.fade_color,
@@ -1126,6 +1133,22 @@ def _semantics_contains_effect_stack(
         return any(layer.effects for layer in semantics.video_layers)
     return any(
         layer.effects
+        for segment in semantics.segments
+        for layer in segment.video_layers
+    )
+
+
+def _semantics_contains_color_grade(
+    semantics: _ProgramFullSemantics
+    | ProgramInstantSemantics
+    | _ProgramRangeSemantics,
+) -> bool:
+    """Whether any Program video layer carries a non-neutral Clip grade."""
+
+    if isinstance(semantics, ProgramInstantSemantics):
+        return any(not layer.color.is_neutral for layer in semantics.video_layers)
+    return any(
+        not layer.color.is_neutral
         for segment in semantics.segments
         for layer in segment.video_layers
     )
@@ -1257,6 +1280,9 @@ def _build_source_dependency(
                 ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE
             ),
             required_facts=_VIDEO_REQUIRED_FACTS,
+            color_interpretation=project.get_color_interpretation(
+                source.asset_id, source.stream_id
+            ),
         )
     return ProgramSourceDependency(
         source=source,
@@ -1272,6 +1298,7 @@ def _build_source_dependency(
             ProgramMediaRevisionConstraint.MATCH_EXPECTED_MEDIA_BASELINE
         ),
         required_facts=_AUDIO_REQUIRED_FACTS,
+        color_interpretation=None,
     )
 
 
@@ -1351,6 +1378,12 @@ def _collect_capability_requirements(
         requirements.append(
             ProgramCapabilityRequirement(
                 kind=ProgramCapabilityKind.VIDEO_EFFECT_STACK,
+            )
+        )
+    if _semantics_contains_color_grade(semantics):
+        requirements.append(
+            ProgramCapabilityRequirement(
+                kind=ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE,
             )
         )
 

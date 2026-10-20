@@ -25,6 +25,30 @@ use crate::rational::Rational;
 
 const AVSEEK_FLAG_BACKWARD: c_int = 1;
 
+/// Configure one scaler with the first-generation source color policy.
+///
+/// Limited-range BT.709 YUV enters and full-range RGB24 leaves. libswscale in
+/// this FFmpeg provider uses 0 for limited input and 1 for full input (the
+/// opposite of the older public documentation); the unit test below locks that
+/// convention so a future provider change cannot silently invert white/black.
+fn configure_bt709_limited_scaler(
+    scaler: &mut ffmpeg::software::scaling::Context,
+) {
+    unsafe {
+        let coefficients = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709 as c_int);
+        ffi::sws_setColorspaceDetails(
+            scaler.as_mut_ptr(),
+            coefficients,
+            0,
+            coefficients,
+            0,
+            0,
+            1 << 16,
+            1 << 16,
+        );
+    }
+}
+
 static FFMPEG_INIT: Once = Once::new();
 
 pub(crate) fn ensure_ffmpeg_initialized() -> Result<(), DecodeError> {
@@ -732,20 +756,20 @@ impl VideoSourceSession {
         let width = frame.width();
         let height = frame.height();
         if self.scaler_key != Some((format, width, height)) {
-            self.scaler = Some(
-                ffmpeg::software::scaling::Context::get(
-                    format,
-                    width,
-                    height,
-                    ffmpeg::format::Pixel::RGB24,
-                    width,
-                    height,
-                    ffmpeg::software::scaling::Flags::BILINEAR,
-                )
-                .map_err(|error| DecodeError::ImageConversionFailed {
-                    detail: format!("Unable to create a video scaler: {error}"),
-                })?,
-            );
+            let mut scaler = ffmpeg::software::scaling::Context::get(
+                format,
+                width,
+                height,
+                ffmpeg::format::Pixel::RGB24,
+                width,
+                height,
+                ffmpeg::software::scaling::Flags::BILINEAR,
+            )
+            .map_err(|error| DecodeError::ImageConversionFailed {
+                detail: format!("Unable to create a video scaler: {error}"),
+            })?;
+            configure_bt709_limited_scaler(&mut scaler);
+            self.scaler = Some(scaler);
             self.scaler_key = Some((format, width, height));
         }
         let mut rgb = ffmpeg::frame::Video::new(ffmpeg::format::Pixel::RGB24, width, height);
@@ -924,4 +948,27 @@ mod tests {
         let _ = std::fs::remove_dir(&directory);
         assert_eq!(error.code(), "media_access_denied");
     }
+
+    #[test]
+    fn bt709_limited_scaler_expands_limited_white() {
+        use ffmpeg::format::Pixel;
+        use ffmpeg::software::scaling::{Context, Flags};
+        let mut input = ffmpeg::frame::Video::new(Pixel::YUV420P, 2, 2);
+        for value in input.data_mut(0).iter_mut() {
+            *value = 218;
+        }
+        for value in input.data_mut(1).iter_mut() {
+            *value = 128;
+        }
+        for value in input.data_mut(2).iter_mut() {
+            *value = 128;
+        }
+        let mut scaler = Context::get(Pixel::YUV420P, 2, 2, Pixel::RGB24, 2, 2, Flags::BILINEAR)
+            .expect("scaler");
+        configure_bt709_limited_scaler(&mut scaler);
+        let mut output = ffmpeg::frame::Video::new(Pixel::RGB24, 2, 2);
+        scaler.run(&input, &mut output).expect("scale");
+        assert_eq!(&output.data(0)[0..3], &[235, 235, 235]);
+    }
+
 }

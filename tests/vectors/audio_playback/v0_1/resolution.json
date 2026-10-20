@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.9",
+    "schema": "movix.project.v0.10",
     "id": "project-audio-resolution",
     "name": "Audio resolution vectors",
     "metadata": {},

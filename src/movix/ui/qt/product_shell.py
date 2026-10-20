@@ -85,8 +85,10 @@ from movix.app import (
     SelectionSummary,
     SetClipMuteCommandPayload,
     SetClipBlendModeCommandPayload,
+    SetClipColorCommandPayload,
     SetClipOpacityCommandPayload,
     SetClipTransformCommandPayload,
+    SetVideoColorInterpretationCommandPayload,
     AddClipKeyframeCommandPayload,
     UpdateClipKeyframeCommandPayload,
     MoveClipKeyframeCommandPayload,
@@ -96,6 +98,7 @@ from movix.app import (
     AddClipEffectCommandPayload,
     MoveClipEffectCommandPayload,
     RemoveClipEffectCommandPayload,
+    RemoveVideoColorInterpretationCommandPayload,
     RemoveClipEffectMaskCommandPayload,
     ResetClipEffectCommandPayload,
     ResetClipEffectMaskCommandPayload,
@@ -149,18 +152,29 @@ from movix.core import (
     AudioStream,
     CoreError,
     FrameRate,
+    ClipColorAdjustments,
+    ColorInterpretationOrigin,
     KeyframeInterpolation,
     MarkerColor,
     PositionValue,
     Time,
     TimeRange,
     TrackKind,
+    VideoColorInterpretation,
     VideoStream,
 )
 from movix.export import ExportTargetObservationError, observe_local_file
-from movix.media import MediaObservationScope
+from movix.media import (
+    ColorReadinessState,
+    MediaObservationScope,
+    VideoColorState,
+    derive_color_interpretation,
+    observe_video_color,
+    resolve_color_readiness,
+)
 from movix.ui import SplitClipIntent
 from movix.app.clip_compositing import build_clip_compositing_projection
+from movix.app.clip_color import ClipColorTarget, build_clip_color_target
 from movix.app.clip_keyframes import build_clip_keyframe_projection_for_clip
 from movix.ui._keyframe_editor import ANIMATABLE_PARAMETERS
 
@@ -619,6 +633,8 @@ class WorkspaceWindow(QMainWindow):
         # Session-only monitor comparison state: at most one (clip, effect)
         # bypass per tab. It never enters Project/history/dirty or Export.
         self._monitor_bypass_by_tab: dict[str, tuple[str, str]] = {}
+        self._monitor_color_bypass_by_tab: dict[str, str] = {}
+        self._color_check_by_tab: dict[str, tuple[str, int, object]] = {}
         # Session-only keyframe editor state per tab: which animatable
         # parameter the Inspector shows, and which lane point is selected.
         # Never persistent, never in history/dirty/revision.
@@ -1976,6 +1992,9 @@ class WorkspaceWindow(QMainWindow):
                         )
                     self._tabs_by_id.pop(tab_id, None)
                     self._monitor_bypass_by_tab.pop(tab_id, None)
+                    self._monitor_color_bypass_by_tab.pop(tab_id, None)
+                    self._color_check_by_tab.pop(tab_id, None)
+                    runtime.preview_panel.scopes_panel().shutdown()
                     self._keyframe_parameter_by_tab.pop(tab_id, None)
                     self._keyframe_selection_by_tab.pop(tab_id, None)
                     self._keyframe_navigation_pending.pop(tab_id, None)
@@ -2151,12 +2170,19 @@ class WorkspaceWindow(QMainWindow):
             ):
                 previous_runtime.workspace_layout._stop_and_reset_handle_motion()
                 self._monitor_bypass_by_tab.pop(previous_runtime.tab_id, None)
+                self._monitor_color_bypass_by_tab.pop(
+                    previous_runtime.tab_id, None
+                )
+                self._color_check_by_tab.pop(previous_runtime.tab_id, None)
+                previous_runtime.preview_panel.scopes_panel().invalidate()
+                previous_runtime.preview_panel.set_color_bypass(False)
                 previous_preview = previous_runtime.preview_runtime
                 if (
                     previous_preview is not None
                     and not previous_preview.is_closed
                 ):
                     previous_preview.set_monitor_effect_bypass(frozenset())
+                    previous_preview.set_monitor_color_bypass(frozenset())
                 self._cancel_runtime_drag(previous_runtime)
                 if previous_runtime.source_runtime is not None:
                     previous_runtime.source_runtime.handle_tab_switch_away()
@@ -2290,6 +2316,12 @@ class WorkspaceWindow(QMainWindow):
         audio_panel.project(project, session.editing.version)
         content_layout = panel._scroll_content.layout()
         content_layout.insertWidget(content_layout.count() - 1, audio_panel)
+        content_layout.insertWidget(
+            content_layout.count() - 1, preview_panel.scopes_toggle()
+        )
+        content_layout.insertWidget(
+            content_layout.count() - 1, preview_panel.scopes_panel()
+        )
         transition_panel = _TransitionInspectionPanel(
             panel._scroll_content,
             observation_owner=self._workspace.media_observation_owner,
@@ -2749,6 +2781,30 @@ class WorkspaceWindow(QMainWindow):
                 )
             )
         )
+        preview_panel.color_committed.connect(
+            lambda clip_id, color, owned=runtime: self._dispatch_clip_color(
+                owned, clip_id, color
+            )
+        )
+        preview_panel.color_reset_requested.connect(
+            lambda clip_id, owned=runtime: self._dispatch_clip_color(
+                owned, clip_id, ClipColorAdjustments()
+            )
+        )
+        preview_panel.color_bypass_toggled.connect(
+            lambda bypassed, owned=runtime: self._toggle_color_bypass(
+                owned, bypassed
+            )
+        )
+        preview_panel.color_check_input_requested.connect(
+            lambda owned=runtime: self._check_clip_input_color(owned)
+        )
+        preview_panel.color_confirm_input_requested.connect(
+            lambda owned=runtime: self._confirm_clip_input_color(owned)
+        )
+        preview_panel.color_remove_interpretation_requested.connect(
+            lambda owned=runtime: self._remove_clip_input_color(owned)
+        )
         preview_panel.composition_drag_state_changed.connect(
             lambda active: self._set_timeline_escape_shortcut_enabled(not active)
         )
@@ -3167,6 +3223,7 @@ class WorkspaceWindow(QMainWindow):
         except (RuntimeError, ValueError):
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
+            self._clear_clip_color_editor(runtime)
             return
         selection = (
             None if tab_projection is None else tab_projection.interaction.selection
@@ -3187,12 +3244,14 @@ class WorkspaceWindow(QMainWindow):
         if len(selected) != 1:
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
+            self._clear_clip_color_editor(runtime)
             return
         try:
             project = self._project_for_tab(tab)
         except RuntimeError:
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
+            self._clear_clip_color_editor(runtime)
             return
         projection = build_clip_compositing_projection(
             project,
@@ -3214,6 +3273,402 @@ class WorkspaceWindow(QMainWindow):
             )
         runtime.preview_panel.set_clip_compositing_projection(projection)
         self._refresh_clip_keyframe_editor(runtime, tab, selected[0])
+        self._project_clip_color_editor(runtime, tab, project, selected[0])
+
+    def _clear_clip_color_editor(self, runtime: _TabRuntime) -> None:
+        runtime.preview_panel.set_clip_color_projection(None)
+        runtime.preview_panel.set_color_input_status(
+            self.tr("Input color: no single video Clip selected."),
+            can_confirm=False,
+            has_interpretation=False,
+        )
+        runtime.preview_panel.set_color_feedback("")
+        self._color_check_by_tab.pop(runtime.tab_id, None)
+        if self._monitor_color_bypass_by_tab.pop(runtime.tab_id, None) is not None:
+            preview_runtime = runtime.preview_runtime
+            if preview_runtime is not None and not preview_runtime.is_closed:
+                preview_runtime.set_monitor_color_bypass(frozenset())
+            runtime.preview_panel.set_color_bypass(False)
+
+    def _project_clip_color_editor(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+        project: object,
+        clip_id: str,
+    ) -> None:
+        """Bind the selected Clip's grading and input-color decision."""
+
+        target = build_clip_color_target(
+            project, clip_id, tab.project_revision
+        )
+        if target is None:
+            self._clear_clip_color_editor(runtime)
+            return
+        bypass_clip = self._monitor_color_bypass_by_tab.get(runtime.tab_id)
+        if bypass_clip is not None and bypass_clip != target.clip_id:
+            self._monitor_color_bypass_by_tab.pop(runtime.tab_id, None)
+            preview_runtime = runtime.preview_runtime
+            if preview_runtime is not None and not preview_runtime.is_closed:
+                preview_runtime.set_monitor_color_bypass(frozenset())
+            bypass_clip = None
+        runtime.preview_panel.set_clip_color_projection(target.projection)
+        runtime.preview_panel.set_color_bypass(bypass_clip == target.clip_id)
+        text, can_confirm, has_interpretation = self._color_input_status(
+            runtime, project, target
+        )
+        runtime.preview_panel.set_color_input_status(
+            text,
+            can_confirm=can_confirm,
+            has_interpretation=has_interpretation,
+            grading_ready=self._color_grading_ready(
+                runtime, project, target
+            ),
+        )
+
+    def _color_grading_ready(
+        self,
+        runtime: _TabRuntime,
+        project: object,
+        target: ClipColorTarget,
+    ) -> bool:
+        """Whether the fresh color evidence admits grading this Clip.
+
+        Grading is a Program color operation, so it uses the same readiness as
+        Preview/Export. A persisted interpretation alone is never enough: the
+        fresh facts must be revision-bound and any missing field must be
+        explicitly confirmed by that interpretation.
+        """
+
+        checked = self._color_check_by_tab.get(runtime.tab_id)
+        if checked is None or (
+            checked[0] != target.clip_id
+            or checked[1] != runtime.project_revision
+        ):
+            return False
+        readiness = resolve_color_readiness(
+            checked[2],
+            project.get_color_interpretation(
+                target.asset_id, target.stream_id
+            ),
+        )
+        return readiness.state is ColorReadinessState.READY
+
+    def _sync_color_check_revision(self, runtime: _TabRuntime) -> None:
+        """Rebind a valid check to the new revision after a color-only edit."""
+
+        checked = self._color_check_by_tab.get(runtime.tab_id)
+        if checked is not None:
+            self._color_check_by_tab[runtime.tab_id] = (
+                checked[0],
+                runtime.project_revision,
+                checked[2],
+            )
+
+    def _clip_color_target(
+        self, runtime: _TabRuntime
+    ) -> tuple[object, ClipColorTarget] | None:
+        """Resolve the selected Clip and its app-owned Color target."""
+
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not runtime:
+            return None
+        clip_id = self._current_single_clip_id(runtime)
+        if clip_id is None:
+            return None
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return None
+        target = build_clip_color_target(
+            project, clip_id, tab.project_revision
+        )
+        if target is None:
+            return None
+        return project, target
+
+    def _color_input_status(
+        self,
+        runtime: _TabRuntime,
+        project: object,
+        target: ClipColorTarget,
+    ) -> tuple[str, bool, bool]:
+        """Describe the current input color decision and its fix entry."""
+
+        interpretation = project.get_color_interpretation(
+            target.asset_id, target.stream_id
+        )
+        checked = self._color_check_by_tab.get(runtime.tab_id)
+        facts = None
+        if checked is not None and (
+            checked[0] == target.clip_id
+            and checked[1] == runtime.project_revision
+        ):
+            facts = checked[2]
+        if facts is not None:
+            readiness = resolve_color_readiness(facts, interpretation)
+            state = readiness.state
+            if state is ColorReadinessState.STALE:
+                return (
+                    self.tr(
+                        "Input color: the saved interpretation is stale for "
+                        "the current media. Check Input Color again."
+                    ),
+                    False,
+                    interpretation is not None,
+                )
+            if state is ColorReadinessState.CONFLICT_BLOCKED:
+                fields = ", ".join(
+                    field.value for field in facts.conflicting_fields
+                )
+                return (
+                    self.tr(
+                        "Input color: conflicting metadata ({fields}). "
+                        "Re-import, relink or replace the media."
+                    ).format(fields=fields),
+                    False,
+                    interpretation is not None,
+                )
+            if state is ColorReadinessState.UNSUPPORTED_BLOCKED:
+                details = ", ".join(facts.unsupported_fields)
+                return (
+                    self.tr(
+                        "Input color: unsupported signal ({details}) outside "
+                        "SDR BT.709."
+                    ).format(details=details),
+                    False,
+                    interpretation is not None,
+                )
+            if state is ColorReadinessState.UNKNOWN_BLOCKED:
+                return (
+                    self.tr("Input color: the metadata cannot be classified."),
+                    False,
+                    interpretation is not None,
+                )
+            if state is ColorReadinessState.CONFIRMATION_REQUIRED:
+                fields = ", ".join(
+                    field.value for field in facts.missing_fields
+                )
+                return (
+                    self.tr(
+                        "Input color: metadata missing ({fields}). Confirm "
+                        "BT.709 (limited) to continue."
+                    ).format(fields=fields),
+                    True,
+                    interpretation is not None,
+                )
+            origin = (
+                self.tr("confirmed")
+                if interpretation is not None
+                and interpretation.origin
+                is ColorInterpretationOrigin.CONFIRMED
+                else self.tr("derived")
+            )
+            if interpretation is None:
+                return (
+                    self.tr("Input color: BT.709 (limited) - supported."),
+                    False,
+                    False,
+                )
+            return (
+                self.tr("Input color: BT.709 (limited) - {origin}.").format(
+                    origin=origin
+                ),
+                False,
+                True,
+            )
+        return (
+            self.tr("Input color: not checked"),
+            False,
+            interpretation is not None,
+        )
+
+    def _check_clip_input_color(self, runtime: _TabRuntime) -> None:
+        """Observe fresh color facts without mutating the Project."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        resolved = self._clip_color_target(runtime)
+        if resolved is None:
+            return
+        project, target = resolved
+        if target.container_stream_index is None:
+            runtime.preview_panel.set_color_feedback(
+                self.tr("Input color: the Stream is not bound to the media.")
+            )
+            return
+        try:
+            facts = observe_video_color(
+                Path(target.media_path), target.container_stream_index
+            )
+        except Exception:
+            runtime.preview_panel.set_color_feedback(
+                self.tr("Input color: the media could not be observed.")
+            )
+            return
+        self._color_check_by_tab[runtime.tab_id] = (
+            target.clip_id,
+            runtime.project_revision,
+            facts,
+        )
+        if facts.state is VideoColorState.COMPLETE_SUPPORTED:
+            interpretation = derive_color_interpretation(
+                target.asset_id, target.stream_id, facts
+            )
+            if interpretation is not None:
+                self._dispatch_color_interpretation(
+                    runtime,
+                    interpretation,
+                    "Derive video color interpretation",
+                )
+        tab = self._tabs_by_id.get(runtime.tab_id)
+        if tab is not None:
+            self._refresh_clip_compositing_editor(runtime, tab)
+
+    def _confirm_clip_input_color(self, runtime: _TabRuntime) -> None:
+        """Persist the explicit confirmation for missing metadata only."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        resolved = self._clip_color_target(runtime)
+        if resolved is None:
+            return
+        _project, target = resolved
+        checked = self._color_check_by_tab.get(runtime.tab_id)
+        if checked is None:
+            return
+        checked_clip, checked_revision, facts = checked
+        if (
+            checked_clip != target.clip_id
+            or checked_revision != runtime.project_revision
+            or facts.state is not VideoColorState.MISSING
+        ):
+            return
+        try:
+            interpretation = VideoColorInterpretation(
+                asset_id=target.asset_id,
+                stream_id=target.stream_id,
+                origin=ColorInterpretationOrigin.CONFIRMED,
+                confirmed_fields=facts.missing_fields,
+                source_size_bytes=facts.media_size_bytes,
+                source_modified_time_ns=facts.media_modified_time_ns,
+            )
+        except (TypeError, ValueError):
+            runtime.preview_panel.set_color_feedback(
+                self.tr("Input color: the confirmation could not be built.")
+            )
+            return
+        self._dispatch_color_interpretation(
+            runtime,
+            interpretation,
+            "Confirm video color interpretation",
+        )
+
+    def _remove_clip_input_color(self, runtime: _TabRuntime) -> None:
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        resolved = self._clip_color_target(runtime)
+        if resolved is None:
+            return
+        _project, target = resolved
+        self._color_check_by_tab.pop(runtime.tab_id, None)
+        self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_REMOVE_VIDEO_COLOR_INTERPRETATION,
+            RemoveVideoColorInterpretationCommandPayload(
+                target.asset_id, target.stream_id
+            ),
+        )
+        tabs = self._workspace.observe().tabs
+        tab = next(
+            (item for item in tabs if item.tab_id == runtime.tab_id), None
+        )
+        if tab is not None:
+            self._refresh_clip_compositing_editor(runtime, tab)
+
+    def _dispatch_color_interpretation(
+        self,
+        runtime: _TabRuntime,
+        interpretation: VideoColorInterpretation,
+        label: str,
+    ) -> None:
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_VIDEO_COLOR_INTERPRETATION,
+            SetVideoColorInterpretationCommandPayload(interpretation),
+        )
+        if (
+            result is not None
+            and result.status is CommandResultStatus.EXECUTED
+        ):
+            self._sync_color_check_revision(runtime)
+        tabs = self._workspace.observe().tabs
+        tab = next(
+            (item for item in tabs if item.tab_id == runtime.tab_id), None
+        )
+        if tab is not None:
+            self._refresh_clip_compositing_editor(runtime, tab)
+
+    def _dispatch_clip_color(
+        self,
+        runtime: _TabRuntime,
+        clip_id: object,
+        color: object,
+    ) -> WorkspaceCommandResult | None:
+        if color != ClipColorAdjustments():
+            resolved = self._clip_color_target(runtime)
+            if resolved is None:
+                return None
+            project, target = resolved
+            if target.clip_id != str(clip_id) or not self._color_grading_ready(
+                runtime, project, target
+            ):
+                runtime.preview_panel.set_color_feedback(
+                    self.tr(
+                        "Check and confirm the input color before grading."
+                    )
+                )
+                return None
+        result = self._dispatch_clip_compositing(
+            runtime,
+            CommandId.EDIT_SET_CLIP_COLOR,
+            SetClipColorCommandPayload(str(clip_id), color),
+        )
+        if (
+            result is not None
+            and result.status is CommandResultStatus.EXECUTED
+        ):
+            self._sync_color_check_revision(runtime)
+        return result
+
+    def _toggle_color_bypass(
+        self, runtime: _TabRuntime, bypassed: object
+    ) -> None:
+        """Toggle the session-only basic-grading monitor bypass."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        resolved = self._clip_color_target(runtime)
+        if resolved is None:
+            return
+        _project, target = resolved
+        bypassed = bool(bypassed)
+        if bypassed:
+            self._monitor_color_bypass_by_tab[runtime.tab_id] = target.clip_id
+        else:
+            self._monitor_color_bypass_by_tab.pop(runtime.tab_id, None)
+        preview_runtime = runtime.preview_runtime
+        if preview_runtime is not None and not preview_runtime.is_closed:
+            preview_runtime.set_monitor_color_bypass(
+                frozenset({target.clip_id}) if bypassed else frozenset()
+            )
+        runtime.preview_panel.set_color_bypass(bypassed)
+        tabs = self._workspace.observe().tabs
+        tab = next(
+            (item for item in tabs if item.tab_id == runtime.tab_id), None
+        )
+        if tab is not None:
+            self._refresh_clip_compositing_editor(runtime, tab)
 
     def _refresh_clip_keyframe_editor(
         self,

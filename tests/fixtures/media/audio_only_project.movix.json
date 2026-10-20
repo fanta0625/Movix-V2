@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.9",
+  "schema": "movix.project.v0.10",
   "id": "audio-only-project",
   "name": "Movix Audio-only Acceptance",
   "metadata": {},
@@ -54,10 +54,17 @@
           "numerator": 1,
           "denominator": 1
         }
+      },
+      "color_intent": {
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "output_range": "limited"
       }
     },
     "markers": [],
-    "main_media_track_id": null
+    "main_media_track_id": null,
+    "color_interpretations": []
   },
   "timeline": {
     "id": "audio-only-timeline",

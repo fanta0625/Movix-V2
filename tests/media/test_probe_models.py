@@ -32,6 +32,7 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "MediaErrorDetails",
         "MediaProbe",
         "MixedAudioChunk",
+        "ObservedVideoStreamColor",
         "ProbedAudioStream",
         "ProbedStream",
         "ProbedVideoStream",
@@ -116,11 +117,25 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "CanvasCompositorLayer",
         "compose_program_canvas_layers",
         "encode_native_effect",
+        "ColorFieldState",
+        "ColorReadiness",
+        "ColorReadinessState",
+        "VideoColorFacts",
+        "VideoColorState",
+        "derive_color_interpretation",
+        "encode_native_color_grade",
+        "observe_video_color",
+        "resolve_color_readiness",
+        "PROGRAM_SCOPE_GRID_SIZE",
+        "PROGRAM_SCOPE_PARADE_WIDTH",
+        "ProgramScopeKind",
+        "ProgramScopeMeasurement",
+        "measure_program_scopes",
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 99
-    assert len(set(media.__all__)) == 99
+    assert len(media.__all__) == 114
+    assert len(set(media.__all__)) == 114
     for name in expected:
         assert getattr(media, name) is not None
 
@@ -188,6 +203,7 @@ def test_probed_video_rejects_invalid_domain_values(values: dict[str, object]) -
         "frame_rate_mode": source.frame_rate_mode,
         "frame_rate": source.frame_rate,
         "display_transform": source.display_transform,
+        "color": source.color,
     }
     arguments.update(values)
 

@@ -30,9 +30,11 @@ from movix.media import (
     MediaObservationRequest,
     MediaObservationScope,
     MediaUriKind,
+    ObservedVideoStreamColor,
 )
 
 from tests.core.support import local_media_target
+from tests.media.support import color_facts
 
 
 def expected_media_baseline() -> ExpectedMediaBaseline:
@@ -125,6 +127,29 @@ def observed(
     signature: ExpectedMediaBaseline | None = None,
 ) -> AssetObservedMedia:
     target = asset.semantic_media_target
+    baseline = expected_media_baseline() if signature is None else signature
+    video = next(
+        (
+            stream
+            for stream in baseline.physical_streams
+            if stream.kind is StreamKind.VIDEO
+        ),
+        None,
+    )
+    video_color = (
+        ()
+        if video is None
+        else (
+            ObservedVideoStreamColor(
+                video.container_stream_index,
+                video.format_stream_id,
+                color_facts(
+                    size_bytes=baseline.size_bytes,
+                    modified_time_ns=baseline.modified_time_ns,
+                ),
+            ),
+        )
+    )
     return AssetObservedMedia(
         asset.id,
         MediaLocationObservation(
@@ -132,7 +157,8 @@ def observed(
             MediaUriKind.ABSOLUTE_LOCAL,
             target.resolved_location_key,
         ),
-        expected_media_baseline() if signature is None else signature,
+        baseline,
+        video_color,
     )
 
 

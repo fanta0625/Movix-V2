@@ -29,6 +29,7 @@ from movix.media import (
 )
 
 from tests.core.support import make_empty_project
+from tests.media.support import color_facts
 
 
 def physical_table() -> MediaProbe:
@@ -46,6 +47,7 @@ def physical_table() -> MediaProbe:
                 frame_rate_mode=VideoFrameRateMode.UNKNOWN,
                 frame_rate=None,
                 display_transform=VideoDisplayTransform(),
+                color=color_facts(),
                 **common,
             ),
             ProbedAudioStream(
@@ -60,6 +62,7 @@ def physical_table() -> MediaProbe:
                 frame_rate_mode=VideoFrameRateMode.UNKNOWN,
                 frame_rate=None,
                 display_transform=VideoDisplayTransform(),
+                color=color_facts(),
                 **common,
             ),
         ),

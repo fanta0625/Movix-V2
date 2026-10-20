@@ -25,6 +25,7 @@ from movix.core import (
     EntityId,
     Keyframe,
     KeyframeInterpolation,
+    ClipColorAdjustments,
     LocalFileObservation,
     MarkerColor,
     PositionKeyframe,
@@ -37,6 +38,7 @@ from movix.core import (
     TimeRange,
     TrackKind,
     Transition,
+    VideoColorInterpretation,
     default_effect_params,
 )
 from movix.core._clip import (
@@ -73,9 +75,12 @@ from movix.editing import (
     ReplaceProgramSettingsEdit,
     SetAudioElementMixEdit,
     SetClipBlendModeEdit,
+    SetClipColorEdit,
     SetTrackAudioLevelEdit,
     SetClipOpacityEdit,
     SetClipTransformEdit,
+    SetVideoColorInterpretationEdit,
+    RemoveVideoColorInterpretationEdit,
     SplitClipEdit,
     UpdateClipKeyframeEdit,
     UpdateTimelineTransitionEdit,
@@ -263,6 +268,11 @@ class CommandId(str, Enum):
     EDIT_SET_CLIP_TRANSFORM = "edit.set_clip_transform"
     EDIT_SET_CLIP_OPACITY = "edit.set_clip_opacity"
     EDIT_SET_CLIP_BLEND_MODE = "edit.set_clip_blend_mode"
+    EDIT_SET_CLIP_COLOR = "edit.set_clip_color"
+    EDIT_SET_VIDEO_COLOR_INTERPRETATION = "edit.set_video_color_interpretation"
+    EDIT_REMOVE_VIDEO_COLOR_INTERPRETATION = (
+        "edit.remove_video_color_interpretation"
+    )
     EDIT_ADD_CLIP_KEYFRAME = "edit.add_clip_keyframe"
     EDIT_UPDATE_CLIP_KEYFRAME = "edit.update_clip_keyframe"
     EDIT_MOVE_CLIP_KEYFRAME = "edit.move_clip_keyframe"
@@ -938,6 +948,49 @@ class SetClipBlendModeCommandPayload:
         _identity(self.clip_id, "clip_id")
         if not isinstance(self.blend_mode, ClipBlendMode):
             raise TypeError("blend_mode must be a ClipBlendMode")
+
+
+@dataclass(frozen=True, slots=True)
+class SetClipColorCommandPayload:
+    """Replace one video Clip's five static basic grading parameters.
+
+    The target Clip is explicit; a UI selection is never used in its place. The
+    Core value object rejects non-exact or out-of-range parameters before
+    dispatch, so Preview/Export never clamp a durable value.
+    """
+
+    clip_id: EntityId
+    color: ClipColorAdjustments
+
+    def __post_init__(self) -> None:
+        _identity(self.clip_id, "clip_id")
+        if not isinstance(self.color, ClipColorAdjustments):
+            raise TypeError("color must be a ClipColorAdjustments")
+
+
+@dataclass(frozen=True, slots=True)
+class SetVideoColorInterpretationCommandPayload:
+    """Persist one input color interpretation bound to a media revision."""
+
+    interpretation: VideoColorInterpretation
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.interpretation, VideoColorInterpretation):
+            raise TypeError(
+                "interpretation must be a VideoColorInterpretation"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveVideoColorInterpretationCommandPayload:
+    """Forget one persistent input color interpretation."""
+
+    asset_id: EntityId
+    stream_id: EntityId
+
+    def __post_init__(self) -> None:
+        _identity(self.asset_id, "asset_id")
+        _identity(self.stream_id, "stream_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2307,6 +2360,48 @@ _COMMAND_DEFINITIONS = (
         (SetClipBlendModeCommandPayload,),
         _NO_RESUME,
         "editing.set_clip_blend_mode",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_CLIP_COLOR,
+        _C,
+        None,
+        _LOCAL,
+        (SetClipColorCommandPayload,),
+        _NO_RESUME,
+        "editing.set_clip_color",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_VIDEO_COLOR_INTERPRETATION,
+        _C,
+        None,
+        _LOCAL,
+        (SetVideoColorInterpretationCommandPayload,),
+        _NO_RESUME,
+        "editing.set_video_color_interpretation",
+        (_T, _P),
+        _PRODUCT,
+        "preview_clip",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REMOVE_VIDEO_COLOR_INTERPRETATION,
+        _C,
+        None,
+        _LOCAL,
+        (RemoveVideoColorInterpretationCommandPayload,),
+        _NO_RESUME,
+        "editing.remove_video_color_interpretation",
         (_T, _P),
         _PRODUCT,
         "preview_clip",
@@ -4681,6 +4776,79 @@ class WorkspaceCommandRouter:
                 tab_id=origin.target.tab_id,
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_SET_CLIP_COLOR:
+            if b_projection is None:
+                raise AssertionError(
+                    "Clip color command requires a target projection"
+                )
+            payload = invocation.payload
+            if not isinstance(payload, SetClipColorCommandPayload):
+                raise AssertionError("Clip color payload gate accepted invalid data")
+            request_or_reason = _clip_color_edit_request(b_projection, payload)
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in {
+            CommandId.EDIT_SET_VIDEO_COLOR_INTERPRETATION,
+            CommandId.EDIT_REMOVE_VIDEO_COLOR_INTERPRETATION,
+        }:
+            payload = invocation.payload
+            if invocation.command_id is (
+                CommandId.EDIT_SET_VIDEO_COLOR_INTERPRETATION
+            ):
+                if not isinstance(
+                    payload, SetVideoColorInterpretationCommandPayload
+                ):
+                    raise AssertionError(
+                        "Video color interpretation payload gate accepted "
+                        "invalid data"
+                    )
+                operation: (
+                    SetVideoColorInterpretationEdit
+                    | RemoveVideoColorInterpretationEdit
+                ) = SetVideoColorInterpretationEdit(payload.interpretation)
+                name = "Set video color interpretation"
+            else:
+                if not isinstance(
+                    payload, RemoveVideoColorInterpretationCommandPayload
+                ):
+                    raise AssertionError(
+                        "Video color interpretation payload gate accepted "
+                        "invalid data"
+                    )
+                operation = RemoveVideoColorInterpretationEdit(
+                    payload.asset_id, payload.stream_id
+                )
+                name = "Remove video color interpretation"
+            if b_projection is None:
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", "target_project_closed"),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(
+                ProjectEditRequest(
+                    b_projection.session.editing.version,
+                    (operation,),
+                    name,
+                )
+            )
             return self._project_edit_result(origin, result)
         if invocation.command_id in {
             CommandId.EDIT_ADD_CLIP_KEYFRAME,
@@ -7244,6 +7412,35 @@ def _clip_compositing_edit_request(
         projection.session.editing.version,
         (operation,),
         name,
+        impact_summary=(payload.clip_id,),
+    )
+
+
+def _clip_color_edit_request(
+    projection: _TabProjection,
+    payload: SetClipColorCommandPayload,
+) -> ProjectEditRequest | str:
+    """Resolve one explicit Clip basic-grading submission.
+
+    The target is the payload's explicit clip_id; a UI selection is never used
+    in its place. A missing Clip, a locked Track or a Clip without a video
+    element is rejected with a stable code and zero side effects. A value equal
+    to the current value is a no-op in the shared history engine.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    try:
+        clip = project.timeline.get_clip(payload.clip_id)
+    except CoreError:
+        return "clip_target_invalid"
+    if clip.compositing is None or clip.color is None:
+        return "clip_color_target_invalid"
+    return ProjectEditRequest(
+        projection.session.editing.version,
+        (SetClipColorEdit(clip_id=payload.clip_id, color=payload.color),),
+        "Set clip color",
         impact_summary=(payload.clip_id,),
     )
 

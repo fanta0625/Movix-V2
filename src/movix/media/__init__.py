@@ -28,10 +28,28 @@ from .playback_audio import (
     decode_audio_with_pyav,
     select_bound_pyav_stream,
 )
+from .color import (
+    ColorFieldState,
+    ColorReadiness,
+    ColorReadinessState,
+    VideoColorFacts,
+    VideoColorState,
+    derive_color_interpretation,
+    encode_native_color_grade,
+    observe_video_color,
+    resolve_color_readiness,
+)
 from .compositing import (
     CanvasCompositorLayer,
     compose_program_canvas_layers,
     encode_native_effect,
+)
+from .scopes import (
+    PROGRAM_SCOPE_GRID_SIZE,
+    PROGRAM_SCOPE_PARADE_WIDTH,
+    ProgramScopeKind,
+    ProgramScopeMeasurement,
+    measure_program_scopes,
 )
 from .preview_video import (
     DecodedVideoFrame,
@@ -55,6 +73,7 @@ from ._expected_media_observation import (
     AssetMediaObservation,
     AssetObservedMedia,
     AssetUnavailableMedia,
+    ObservedVideoStreamColor,
     AssetUnresolvedMedia,
     ExpectedAssetMediaBaselineView,
     ExpectedMediaLocation,
@@ -162,6 +181,7 @@ __all__ = [
     "MediaObservationOutcome",
     "MediaObservationReason",
     "AssetObservedMedia",
+    "ObservedVideoStreamColor",
     "AssetUnavailableMedia",
     "AssetUnresolvedMedia",
     "AssetMediaObservation",
@@ -223,4 +243,18 @@ __all__ = [
     "CanvasCompositorLayer",
     "compose_program_canvas_layers",
     "encode_native_effect",
+    "ColorFieldState",
+    "ColorReadiness",
+    "ColorReadinessState",
+    "VideoColorFacts",
+    "VideoColorState",
+    "derive_color_interpretation",
+    "encode_native_color_grade",
+    "observe_video_color",
+    "resolve_color_readiness",
+    "PROGRAM_SCOPE_GRID_SIZE",
+    "PROGRAM_SCOPE_PARADE_WIDTH",
+    "ProgramScopeKind",
+    "ProgramScopeMeasurement",
+    "measure_program_scopes",
 ]

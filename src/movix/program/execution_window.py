@@ -21,6 +21,7 @@ from fractions import Fraction
 
 from movix.core import (
     ClipBlendMode,
+    ClipColorAdjustments,
     ClipEffect,
     ClipTransform,
     ConformPolicy,
@@ -150,6 +151,7 @@ class ProgramExecutionWindowVideo:
     binding: ContainerStreamBinding | None
     media_revision: int | None
     effects: tuple[ClipEffect, ...] = ()
+    color: ClipColorAdjustments = ClipColorAdjustments()
     transition_group: int | None = None
     mix_weight: Fraction = Fraction(1)
     fade_color: TransitionColor | None = None
@@ -178,6 +180,8 @@ class ProgramExecutionWindowVideo:
             raise TypeError(
                 "effects must be a tuple of enabled ClipEffect values"
             )
+        if not isinstance(self.color, ClipColorAdjustments):
+            raise TypeError("color must be a ClipColorAdjustments")
         if not isinstance(self.conform, ConformPolicy) or self.conform not in (
             ConformPolicy.NONE,
             ConformPolicy.NEAREST_FRAME,
@@ -569,6 +573,7 @@ def _video_contribution(
     opacity: Fraction,
     blend_mode: ClipBlendMode,
     effects: tuple[ClipEffect, ...],
+    color: ClipColorAdjustments,
     transition_group: int | None,
     mix_weight: Fraction,
     fade_color: TransitionColor | None,
@@ -598,6 +603,7 @@ def _video_contribution(
         opacity=opacity,
         blend_mode=blend_mode,
         effects=effects,
+        color=color,
         media_target=dependency.semantic_media_target,
         binding=dependency.binding,
         media_revision=revisions.get(source.asset_id),
@@ -715,6 +721,7 @@ def compile_program_execution_window(
                     opacity=span.opacity,
                     blend_mode=span.blend_mode,
                     effects=span.effects,
+                    color=span.color,
                     transition_group=transition_group,
                     mix_weight=span.mix_weight,
                     fade_color=span.fade_color,

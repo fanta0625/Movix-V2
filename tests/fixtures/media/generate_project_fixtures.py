@@ -1,4 +1,4 @@
-"""Generate the current v0.9 media Project fixtures without encoding media."""
+"""Generate the current v0.10 media Project fixtures without encoding media."""
 
 from __future__ import annotations
 from tests.core.support import insert_av_clip, insert_media_clip
@@ -13,6 +13,8 @@ from pathlib import Path
 from movix.core import (
     AudioElementMix,
     AudioStream,
+    ColorInterpretationOrigin,
+    VideoColorInterpretation,
     ContainerStreamBinding,
     FrameRate,
     LocalSemanticMediaTarget,
@@ -28,6 +30,7 @@ from movix.core import (
 from movix.core._clip import AudioElement, Clip, VideoElement
 from movix.core import Project
 from movix.core.enums import ConformPolicy
+from movix.media import observe_video_color
 
 
 DEFAULT_OUTPUT_DIRECTORY = Path(__file__).parent
@@ -96,6 +99,37 @@ def _project(
         sequence_id=sequence_id,
         timeline_id=timeline_id,
     )
+
+
+def _confirm_missing_colors(project: Project) -> None:
+    """Persist the explicit confirmation a user must give for untagged media.
+
+    Fixture Projects represent saved user state; untagged video without a
+    confirmed interpretation would now be rejected by Program admission.
+    """
+
+    for asset in project.assets:
+        for stream in asset.streams:
+            if stream.kind is not StreamKind.VIDEO or stream.binding is None:
+                continue
+            path = Path(asset.semantic_media_target.normalized_absolute_path)
+            if not path.is_file():
+                continue
+            facts = observe_video_color(
+                path, stream.binding.container_stream_index
+            )
+            if facts.state.value != "missing":
+                continue
+            project.set_color_interpretation(
+                VideoColorInterpretation(
+                    asset.id,
+                    stream.id,
+                    origin=ColorInterpretationOrigin.CONFIRMED,
+                    confirmed_fields=facts.missing_fields,
+                    source_size_bytes=facts.media_size_bytes,
+                    source_modified_time_ns=facts.media_modified_time_ns,
+                )
+            )
 
 
 def build_preview_project(media_path: Path) -> Project:
@@ -234,6 +268,7 @@ def build_linked_av_project(media_path: Path) -> Project:
             video_name="Bound multistream A/V",
             audio_name="Bound multistream A/V audio",
         )
+    _confirm_missing_colors(project)
     return project
 
 
@@ -649,6 +684,7 @@ def generate_projects(output_directory: Path) -> tuple[Path, ...]:
     paths = []
     for name, project in fixtures:
         path = output_directory / name
+        _confirm_missing_colors(project)
         project.save_json(path)
         paths.append(path)
     return tuple(paths)

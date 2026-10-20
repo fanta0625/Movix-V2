@@ -6,7 +6,7 @@ Owner: ``movix.core``. This module is the production consumer of
 entry to ``parse_clip`` / ``clip_document`` so the Clip document shape has
 exactly one owner.
 
-Status: **production reader/writer.** ``movix.project.v0.9`` is the only writer
+Status: **production reader/writer.** ``movix.project.v0.10`` is the only writer
 format; the reader accepts only v0.9. v0.4 and v0.5 documents are
 rejected structurally.
 

@@ -9,11 +9,19 @@ from movix.core import ClipBlendMode
 from movix.core._project_snapshot import (
     create_project_semantic_snapshot,
 )
+from movix.core import (
+    ColorInterpretationOrigin,
+    ColorMetadataField,
+    VideoColorInterpretation,
+)
 from movix.media import (
     AssetUnavailableMedia,
     AssetUnresolvedMedia,
+    ColorFieldState,
     MediaObservationOutcome,
     MediaObservationReason,
+    ObservedVideoStreamColor,
+    VideoColorFacts,
 )
 from movix.preflight import (
     ProgramPreflightBlocked,
@@ -29,6 +37,141 @@ from tests.preflight.expected_media_support import (
     observed,
     project_with_video,
 )
+
+
+def _missing_facts() -> VideoColorFacts:
+    return VideoColorFacts(
+        primaries=None,
+        transfer=None,
+        matrix=None,
+        range=None,
+        primaries_state=ColorFieldState.UNSPECIFIED,
+        transfer_state=ColorFieldState.UNSPECIFIED,
+        matrix_state=ColorFieldState.UNSPECIFIED,
+        range_state=ColorFieldState.UNSPECIFIED,
+        bit_depth=8,
+        pixel_format="yuv420p",
+        raw_primaries=2,
+        raw_transfer=2,
+        raw_matrix=2,
+        raw_range=0,
+        media_size_bytes=10,
+        media_modified_time_ns=20,
+    )
+
+
+def _with_facts(observation, facts):
+    return replace(
+        observation,
+        video_color=(ObservedVideoStreamColor(0, 11, facts),),
+    )
+
+
+def _confirmed(asset) -> VideoColorInterpretation:
+    return VideoColorInterpretation(
+        asset.id,
+        "video-1",
+        origin=ColorInterpretationOrigin.CONFIRMED,
+        confirmed_fields=(
+            ColorMetadataField.PRIMARIES,
+            ColorMetadataField.TRANSFER,
+            ColorMetadataField.MATRIX,
+            ColorMetadataField.RANGE,
+        ),
+        source_size_bytes=10,
+        source_modified_time_ns=20,
+    )
+
+
+def _derived(asset) -> VideoColorInterpretation:
+    return VideoColorInterpretation(
+        asset.id,
+        "video-1",
+        origin=ColorInterpretationOrigin.DERIVED,
+        source_size_bytes=10,
+        source_modified_time_ns=20,
+    )
+
+
+def _partial(asset) -> VideoColorInterpretation:
+    return VideoColorInterpretation(
+        asset.id,
+        "video-1",
+        origin=ColorInterpretationOrigin.CONFIRMED,
+        confirmed_fields=(ColorMetadataField.PRIMARIES,),
+        source_size_bytes=10,
+        source_modified_time_ns=20,
+    )
+
+
+def test_derived_and_partial_interpretations_cannot_authorize_export() -> None:
+    project, asset = project_with_video(
+        project_id="project-export-color-coverage",
+        expected_baseline=expected_media_baseline(),
+    )
+    missing = _with_facts(observed(asset), _missing_facts())
+    for interpretation in (_derived(asset), _partial(asset)):
+        project.set_color_interpretation(interpretation)
+        blocked = _evaluate(project, missing)
+        assert isinstance(blocked.result, ProgramPreflightBlocked)
+        assert blocked.result.issues[0].code is (
+            ProgramPreflightBlockedCode.COLOR_CONFIRMATION_REQUIRED
+        )
+
+    project.set_color_interpretation(_confirmed(asset))
+    ready = _evaluate(project, missing)
+    assert isinstance(ready.result, ProgramPreflightReady)
+
+
+def test_missing_color_blocks_export_until_confirmation() -> None:
+    project, asset = project_with_video(
+        project_id="project-export-color",
+        expected_baseline=expected_media_baseline(),
+    )
+    missing = _with_facts(observed(asset), _missing_facts())
+
+    blocked = _evaluate(project, missing)
+    assert isinstance(blocked.result, ProgramPreflightBlocked)
+    assert blocked.result.issues[0].code is (
+        ProgramPreflightBlockedCode.COLOR_CONFIRMATION_REQUIRED
+    )
+
+    project.set_color_interpretation(_confirmed(asset))
+    ready = _evaluate(project, missing)
+    assert isinstance(ready.result, ProgramPreflightReady)
+
+
+def test_confirmation_cannot_override_conflict_or_unsupported_export() -> None:
+    project, asset = project_with_video(
+        project_id="project-export-color-invalid",
+        expected_baseline=expected_media_baseline(),
+    )
+    project.set_color_interpretation(_confirmed(asset))
+    base = _with_facts(observed(asset), _missing_facts())
+
+    conflict_facts = replace(
+        _missing_facts(),
+        primaries_state=ColorFieldState.CONFLICTING,
+    )
+    conflict = _evaluate(project, replace(
+        base, video_color=(ObservedVideoStreamColor(0, 11, conflict_facts),)
+    ))
+    assert isinstance(conflict.result, ProgramPreflightBlocked)
+    assert conflict.result.issues[0].code is ProgramPreflightBlockedCode.COLOR_CONFLICT
+
+    unsupported_facts = replace(
+        _missing_facts(),
+        primaries="bt2020",
+        primaries_state=ColorFieldState.TARGET,
+        raw_primaries=9,
+    )
+    unsupported = _evaluate(project, replace(
+        base, video_color=(ObservedVideoStreamColor(0, 11, unsupported_facts),)
+    ))
+    assert isinstance(unsupported.result, ProgramPreflightBlocked)
+    assert unsupported.result.issues[0].code is (
+        ProgramPreflightBlockedCode.COLOR_UNSUPPORTED
+    )
 
 
 def _evaluate(project, observation):

@@ -6,8 +6,12 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TypeAlias
 
-from movix.core import ContainerStreamBinding, PhysicalStreamSignature
-from movix.media import MediaBaselineChanged
+from movix.core import (
+    ContainerStreamBinding,
+    PhysicalStreamSignature,
+    StreamKind,
+)
+from movix.media import ColorReadinessState, MediaBaselineChanged
 from movix.program import (
     ProgramCapabilityRequirement,
     ProgramSourceDependency,
@@ -96,6 +100,12 @@ class ProgramPreflightBlockedCode(str, Enum):
     MEDIA_AUDIO_LAYOUT_UNKNOWN = "media_audio_layout_unknown"
     CAPABILITY_UNSUPPORTED = "capability_unsupported"
     CAPABILITY_UNKNOWN = "capability_unknown"
+    COLOR_CONFIRMATION_REQUIRED = "color_confirmation_required"
+    COLOR_CONFLICT = "color_conflict"
+    COLOR_UNSUPPORTED = "color_unsupported"
+    COLOR_UNKNOWN = "color_unknown"
+    COLOR_STALE = "color_stale"
+    COLOR_BINDING_MISMATCH = "color_binding_mismatch"
 
 
 class ProgramMediaRecoveryAction(str, Enum):
@@ -105,6 +115,7 @@ class ProgramMediaRecoveryAction(str, Enum):
     REPLACE = "replace"
     RESELECT_STREAM = "reselect_stream"
     SHOW_MEDIA_DETAILS = "show_media_details"
+    CHECK_INPUT_COLOR = "check_input_color"
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,6 +313,52 @@ class ProgramPreflightDecodeIssue:
         )
         if self.decode_status is not expected:
             raise ValueError("decode_status does not match issue code")
+
+    @property
+    def recovery_actions(self) -> tuple[ProgramMediaRecoveryAction, ...]:
+        return _recovery_actions_for_code(self.code)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramPreflightColorIssue:
+    """One video source whose fresh color decision is not reliable."""
+
+    code: ProgramPreflightBlockedCode
+    source: ProgramSourceKey
+    state: ColorReadinessState | None
+
+    def __post_init__(self) -> None:
+        expected_state = {
+            ProgramPreflightBlockedCode.COLOR_CONFIRMATION_REQUIRED: (
+                ColorReadinessState.CONFIRMATION_REQUIRED
+            ),
+            ProgramPreflightBlockedCode.COLOR_CONFLICT: (
+                ColorReadinessState.CONFLICT_BLOCKED
+            ),
+            ProgramPreflightBlockedCode.COLOR_UNSUPPORTED: (
+                ColorReadinessState.UNSUPPORTED_BLOCKED
+            ),
+            ProgramPreflightBlockedCode.COLOR_UNKNOWN: (
+                ColorReadinessState.UNKNOWN_BLOCKED
+            ),
+            ProgramPreflightBlockedCode.COLOR_STALE: ColorReadinessState.STALE,
+            ProgramPreflightBlockedCode.COLOR_BINDING_MISMATCH: None,
+        }.get(self.code)
+        if self.code not in {
+            ProgramPreflightBlockedCode.COLOR_CONFIRMATION_REQUIRED,
+            ProgramPreflightBlockedCode.COLOR_CONFLICT,
+            ProgramPreflightBlockedCode.COLOR_UNSUPPORTED,
+            ProgramPreflightBlockedCode.COLOR_UNKNOWN,
+            ProgramPreflightBlockedCode.COLOR_STALE,
+            ProgramPreflightBlockedCode.COLOR_BINDING_MISMATCH,
+        }:
+            raise ValueError("invalid code for ProgramPreflightColorIssue")
+        if not isinstance(self.source, ProgramSourceKey):
+            raise TypeError("source must be a ProgramSourceKey")
+        if self.source.kind is not StreamKind.VIDEO:
+            raise ValueError("color issues apply only to video sources")
+        if self.state is not expected_state:
+            raise ValueError("color issue state must match its code")
 
     @property
     def recovery_actions(self) -> tuple[ProgramMediaRecoveryAction, ...]:
@@ -564,6 +621,31 @@ def _recovery_actions_for_code(
         return (
             ProgramMediaRecoveryAction.RECHECK_MEDIA,
             ProgramMediaRecoveryAction.RELINK,
+            ProgramMediaRecoveryAction.RESELECT_STREAM,
+            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
+        )
+    if code is ProgramPreflightBlockedCode.COLOR_CONFIRMATION_REQUIRED:
+        return (
+            ProgramMediaRecoveryAction.CHECK_INPUT_COLOR,
+            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
+        )
+    if code in (
+        ProgramPreflightBlockedCode.COLOR_STALE,
+        ProgramPreflightBlockedCode.COLOR_UNKNOWN,
+    ):
+        return (
+            ProgramMediaRecoveryAction.CHECK_INPUT_COLOR,
+            ProgramMediaRecoveryAction.RECHECK_MEDIA,
+            ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
+        )
+    if code in (
+        ProgramPreflightBlockedCode.COLOR_CONFLICT,
+        ProgramPreflightBlockedCode.COLOR_UNSUPPORTED,
+        ProgramPreflightBlockedCode.COLOR_BINDING_MISMATCH,
+    ):
+        return (
+            ProgramMediaRecoveryAction.RELINK,
+            ProgramMediaRecoveryAction.REPLACE,
             ProgramMediaRecoveryAction.RESELECT_STREAM,
             ProgramMediaRecoveryAction.SHOW_MEDIA_DETAILS,
         )

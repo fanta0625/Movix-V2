@@ -51,6 +51,7 @@ from dataclasses import dataclass
 from ._clip import (
     AudioElement,
     Clip,
+    ClipColorAdjustments,
     ClipCompositing,
     ClipElement,
     VideoElement,
@@ -308,4 +309,7 @@ def assemble_clip(
         metadata=metadata,
         compositing=compositing,
         effects=(),
+        color=(
+            ClipColorAdjustments() if compositing is not None else None
+        ),
     )

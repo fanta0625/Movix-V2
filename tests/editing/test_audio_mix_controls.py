@@ -53,7 +53,7 @@ def test_mix_atomic_history_noop_stale_undo_and_roundtrip() -> None:
         MediaPathFlavor.POSIX, "/edit/project.movix",
     )
     saved = project.to_dict(target_context=context)
-    assert saved["schema"] == "movix.project.v0.9"
+    assert saved["schema"] == "movix.project.v0.10"
     reopened = Project.from_dict(saved, source_context=context)
     track = reopened.timeline.get_track("track-a1")
     assert track.audio_level_db == Fraction(-3, 2)
@@ -166,7 +166,7 @@ def test_audio_codec_is_closed_and_previous_schema_is_rejected() -> None:
     document["schema"] = "movix.project.v0.6"
     with pytest.raises(ProjectFormatError):
         Project.from_dict(document, source_context=context)
-    document["schema"] = "movix.project.v0.9"
+    document["schema"] = "movix.project.v0.10"
     mix = document["timeline"]["tracks"][0]["items"][0]["elements"][0]["mix"]
     mix["unknown"] = 1
     with pytest.raises(ProjectFormatError):

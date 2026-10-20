@@ -17,6 +17,7 @@ from movix.core import (
     VideoFrameRateMode,
 )
 
+from .color import VideoColorFacts
 from .errors import MediaError, MediaErrorDetails, _media_error
 
 
@@ -97,6 +98,7 @@ class ProbedVideoStream:
     frame_rate_mode: VideoFrameRateMode
     frame_rate: FrameRate | None
     display_transform: VideoDisplayTransform
+    color: VideoColorFacts
     time_base: Fraction | None = None
     coded_width_pixels: int | None = None
     coded_height_pixels: int | None = None
@@ -135,6 +137,11 @@ class ProbedVideoStream:
             raise _stream_model_error(
                 self.container_stream_index,
                 "Video display transform must be a VideoDisplayTransform",
+            )
+        if not isinstance(self.color, VideoColorFacts):
+            raise _stream_model_error(
+                self.container_stream_index,
+                "Video color facts must be VideoColorFacts",
             )
         _validate_optional_positive_fraction(
             self.time_base,

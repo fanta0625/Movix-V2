@@ -33,6 +33,136 @@ pub const BLEND_MULTIPLY: u8 = 1;
 pub const BLEND_SCREEN: u8 = 2;
 pub const BLEND_OVERLAY: u8 = 3;
 
+/// One Clip-owned basic grade resolved to the shared compositor kernel.
+///
+/// The kernel is produced by the single `movix.media` encoder from the exact
+/// Core `ClipColorAdjustments`; it never carries a second copy of the
+/// persistent values. White-balance gains, exposure gain, contrast exponent and
+/// saturation are applied in BT.709 linear light and re-encoded exactly once.
+/// A neutral kernel must not be sent at all, so neutral parameters keep the
+/// pre-existing byte-exact path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorGradeSpec {
+    pub exposure_gain: f64,
+    pub contrast: f64,
+    pub saturation: f64,
+    pub red_gain: f64,
+    pub green_gain: f64,
+    pub blue_gain: f64,
+}
+
+const GRADE_PIVOT: f64 = 0.18;
+
+impl ColorGradeSpec {
+    pub fn is_valid(&self) -> bool {
+        [
+            self.exposure_gain,
+            self.contrast,
+            self.saturation,
+            self.red_gain,
+            self.green_gain,
+            self.blue_gain,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
+            && self.exposure_gain > 0.0
+            && self.contrast >= 0.0
+            && self.saturation >= 0.0
+            && self.red_gain > 0.0
+            && self.green_gain > 0.0
+            && self.blue_gain > 0.0
+    }
+
+    fn is_neutral(&self) -> bool {
+        (self.exposure_gain - 1.0).abs() < 1e-12
+            && (self.contrast - 1.0).abs() < 1e-12
+            && (self.saturation - 1.0).abs() < 1e-12
+            && (self.red_gain - 1.0).abs() < 1e-12
+            && (self.green_gain - 1.0).abs() < 1e-12
+            && (self.blue_gain - 1.0).abs() < 1e-12
+    }
+}
+
+/// BT.709 EOTF: full-range encoded value in [0, 1] to linear light.
+#[inline]
+fn bt709_to_linear(value: f64) -> f64 {
+    if value <= 0.0 {
+        0.0
+    } else if value < 0.081 {
+        value / 4.5
+    } else {
+        ((value + 0.099) / 1.099).powf(1.0 / 0.45)
+    }
+}
+
+/// BT.709 inverse EOTF: linear light to a full-range encoded value.
+#[inline]
+fn linear_to_bt709(value: f64) -> f64 {
+    if value <= 0.0 {
+        0.0
+    } else if value < 0.018 {
+        4.5 * value
+    } else {
+        1.099 * value.powf(0.45) - 0.099
+    }
+}
+
+/// Apply the Clip grade to one display-oriented RGB24 raster.
+///
+/// Contract order is decode -> color normalization -> Clip grade -> effect
+/// stack -> Clip Transform -> opacity/blend. Grading therefore runs on the
+/// layer raster before any effect and never changes geometry or alpha.
+fn apply_color_grade(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    grade: &ColorGradeSpec,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, DecodeError> {
+    if rgb.len() != width * height * 3 {
+        return Err(compositor_error("Grading input is not packed RGB24"));
+    }
+    let mut output = vec![0u8; rgb.len()];
+    for y in 0..height {
+        if y as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+            return Err(DecodeError::Cancelled);
+        }
+        for x in 0..width {
+            let offset = (y * width + x) * 3;
+            let mut linear = [
+                bt709_to_linear(rgb[offset] as f64 / 255.0)
+                    * grade.red_gain
+                    * grade.exposure_gain,
+                bt709_to_linear(rgb[offset + 1] as f64 / 255.0)
+                    * grade.green_gain
+                    * grade.exposure_gain,
+                bt709_to_linear(rgb[offset + 2] as f64 / 255.0)
+                    * grade.blue_gain
+                    * grade.exposure_gain,
+            ];
+            for channel in 0..3 {
+                let value = linear[channel];
+                linear[channel] = if value <= 0.0 {
+                    0.0
+                } else if (grade.contrast - 1.0).abs() < 1e-12 {
+                    value
+                } else {
+                    GRADE_PIVOT * (value / GRADE_PIVOT).powf(grade.contrast)
+                };
+            }
+            let luma = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+            for channel in 0..3 {
+                let value =
+                    luma + (linear[channel] - luma) * grade.saturation;
+                let encoded = linear_to_bt709(value.clamp(0.0, 1.0));
+                output[offset + channel] =
+                    (encoded * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Ok(output)
+}
+
 /// One normalized RGB24 source layer with its exact compositing parameters.
 ///
 /// `raster` is tightly packed RGB24 (`width * height * 3` bytes).
@@ -74,6 +204,9 @@ pub struct CompositorLayer {
     /// Enabled effect entries, in stack order (index 0 applied first). Each
     /// entry runs on the display-oriented raster before the Clip Transform.
     pub effects: Vec<EffectSpec>,
+    /// Optional Clip-owned basic grade. It runs after color normalization and
+    /// before the effect stack; a neutral grade is not sent at all.
+    pub grade: Option<ColorGradeSpec>,
 }
 
 /// Closed static mask shape of one effect entry (Contract section 3.6).
@@ -170,6 +303,13 @@ fn prepare_layer(
     if layer.effects.len() > 0 && !layer.effects.iter().all(EffectSpec::kind_is_valid) {
         return Err(compositor_error("Effect kind must be crop, blur or sharpen"));
     }
+    if let Some(grade) = &layer.grade {
+        if !grade.is_valid() {
+            return Err(compositor_error(
+                "Clip color grade kernel is not finite or in range",
+            ));
+        }
+    }
     let opacity = rational_to_f64(layer.opacity);
     let transformed;
     let (display_width, display_height, payload) =
@@ -230,11 +370,25 @@ fn prepare_layer(
         return Err(compositor_error("Clip rotation must be finite"));
     }
     let (cos, sin) = clip_rotation(rotation);
+    let graded;
+    let graded_payload: &[u8] = match &layer.grade {
+        Some(grade) if !grade.is_neutral() => {
+            graded = apply_color_grade(
+                &payload,
+                display_width,
+                display_height,
+                grade,
+                cancel,
+            )?;
+            &graded
+        }
+        _ => &payload,
+    };
     let rgba = if layer.effects.is_empty() {
         None
     } else {
         Some(apply_effects(
-            &payload,
+            graded_payload,
             display_width,
             display_height,
             &layer.effects,
@@ -242,7 +396,7 @@ fn prepare_layer(
         )?)
     };
     Ok(PreparedLayer {
-        payload,
+        payload: graded_payload.to_vec(),
         rgba,
         width: display_width,
         height: display_height,
@@ -1292,6 +1446,7 @@ mod tests {
             mix_weight: one(),
             fade_color: None,
             effects: Vec::new(),
+            grade: None,
         }
     }
 
@@ -1523,6 +1678,7 @@ mod tests {
             mix_weight: one(),
             fade_color: None,
             effects: Vec::new(),
+            grade: None,
         };
         let output = compose_canvas_layers(2, 1, one(), &[layer], &never_cancel())
             .expect("display rotation compose");

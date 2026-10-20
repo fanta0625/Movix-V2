@@ -218,6 +218,14 @@ def detach_clip_elements(
         primary_element_id=remaining_primary,
         metadata=clip.metadata,
         compositing=remaining_compositing,
+        color=(
+            clip.color
+            if any(
+                isinstance(element, VideoElement)
+                for element in remaining_elements
+            )
+            else None
+        ),
         effects=(
             clip.effects
             if any(
@@ -270,6 +278,7 @@ def _single_element_clip(
         primary_element_id=element.id,
         metadata=clip.metadata,
         compositing=compositing,
+        color=clip.color if isinstance(element, VideoElement) else None,
         effects=(
             _copy_effects_for_new_clip(clip.effects, clip_id)
             if isinstance(element, VideoElement)

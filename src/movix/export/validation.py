@@ -93,13 +93,22 @@ class SourceColorObservation:
 @dataclass(frozen=True, slots=True)
 class SourceColorDecision:
     assumed_fields: tuple[str, ...] = ()
+    confirmed_fields: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        fields = tuple(self.assumed_fields)
         allowed = {"primaries", "transfer", "matrix", "range"}
-        if any(field not in allowed for field in fields):
+        assumed = tuple(self.assumed_fields)
+        confirmed = tuple(self.confirmed_fields)
+        if any(field not in allowed for field in assumed + confirmed):
             raise ValueError("SourceColorDecision contains an unsupported field")
-        object.__setattr__(self, "assumed_fields", tuple(sorted(set(fields))))
+        if set(assumed) & set(confirmed):
+            raise ValueError(
+                "SourceColorDecision cannot assume and confirm the same field"
+            )
+        object.__setattr__(self, "assumed_fields", tuple(sorted(set(assumed))))
+        object.__setattr__(
+            self, "confirmed_fields", tuple(sorted(set(confirmed)))
+        )
 
     @property
     def assumed_bt709_limited(self) -> bool:
@@ -233,11 +242,26 @@ def _source_pixel_aspect_supported(observation: SourceColorObservation) -> bool:
 def validate_source_color(
     observation: SourceColorObservation,
     spec: ResolvedEncodingSpec,
+    *,
+    confirmed_missing_fields: tuple[str, ...] = (),
 ) -> SourceColorDecision:
+    """Validate one source against declared or explicitly confirmed facts.
+
+    The encoding profile never authorizes an unconfirmed missing field. A
+    missing field is accepted only when the user's persisted interpretation
+    confirms it; conflict and unsupported signals always fail.
+    """
+
     if not isinstance(observation, SourceColorObservation):
         raise TypeError("observation must be a SourceColorObservation")
     if not isinstance(spec, ResolvedEncodingSpec):
         raise TypeError("spec must be a ResolvedEncodingSpec")
+    confirmed = frozenset(confirmed_missing_fields)
+    if any(not isinstance(field, str) for field in confirmed):
+        raise TypeError("confirmed_missing_fields must contain strings")
+    allowed = {"primaries", "transfer", "matrix", "range"}
+    if confirmed - allowed:
+        raise ValueError("confirmed_missing_fields contains an unknown field")
     envelope_supported = (
         _source_pixel_aspect_supported(observation)
         and observation.bit_depth == 8
@@ -253,7 +277,7 @@ def validate_source_color(
         observation.dynamic_range is SourceColorFieldState.CONFLICTING
         or any(value is SourceColorFieldState.CONFLICTING for value in fields.values())
     )
-    assumed_fields = tuple(
+    missing_fields = tuple(
         field
         for field, value in fields.items()
         if value is SourceColorFieldState.UNSPECIFIED
@@ -262,20 +286,29 @@ def validate_source_color(
         observation.dynamic_range is SourceColorFieldState.TARGET
         and all(value is SourceColorFieldState.TARGET for value in fields.values())
     )
-    allowed_assumption = (
-        spec.source_color_policy
-        is SourceColorPolicy.ASSUME_UNSPECIFIED_HD_BT709_LIMITED
-        and not has_conflict
-        and bool(assumed_fields)
-        and all(
-            value in (SourceColorFieldState.TARGET, SourceColorFieldState.UNSPECIFIED)
-            for value in fields.values()
+    dynamic_range_resolved = (
+        observation.dynamic_range is SourceColorFieldState.TARGET
+        or (
+            observation.dynamic_range is SourceColorFieldState.UNSPECIFIED
+            and (
+                observation.transfer is SourceColorFieldState.TARGET
+                or "transfer" in confirmed
+            )
         )
-        and max(observation.width, observation.height) >= 1_280
-        and min(observation.width, observation.height) >= 720
     )
-    if envelope_supported and (fully_declared_target or allowed_assumption):
-        return SourceColorDecision(assumed_fields if allowed_assumption else ())
+    all_missing_confirmed = (
+        not has_conflict
+        and dynamic_range_resolved
+        and all(field in confirmed for field in missing_fields)
+    )
+    if envelope_supported and (
+        (fully_declared_target and dynamic_range_resolved)
+        or all_missing_confirmed
+    ):
+        return SourceColorDecision(
+            assumed_fields=(),
+            confirmed_fields=tuple(sorted(missing_fields)),
+        )
     raise _export_backend_error(
         ExportBackendErrorCode.SOURCE_COLOR_UNSUPPORTED,
         "Source color metadata is outside the explicit profile policy",

@@ -93,6 +93,7 @@ class SourceMonitorProjection:
     status_hint: str | None = None
     diagnostics: tuple[str, ...] = ()
     target_patch: "SourcePatchProjection | None" = None
+    color_warning: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.is_empty, bool):
@@ -367,6 +368,7 @@ class SourceMonitorAdapter(QObject):
         self._current_range: SourceRange | None = None
         self._current_frame: Any | None = None
         self._status_hint: str | None = None
+        self._color_warning: str | None = None
         self._is_closed = False
 
         self._timer = QTimer(self)
@@ -1067,6 +1069,7 @@ class SourceMonitorAdapter(QObject):
                 source_range=None,
                 status_hint=self._status_hint,
                 diagnostics=(),
+                color_warning=self._color_warning,
             )
 
         c_state = self._coordinator.state
@@ -1091,7 +1094,23 @@ class SourceMonitorAdapter(QObject):
             status_hint=self._status_hint,
             diagnostics=c_state.diagnostics,
             target_patch=self._compute_patch_projection(),
+            color_warning=self._color_warning,
         )
+
+    def set_color_warning(self, code: str | None) -> None:
+        """Publish the persistent restricted-source color warning code.
+
+        The Source Monitor is never a reliable Program color output. The code is
+        `None` for no media/audio-only, otherwise a stable readiness code the
+        panel localizes. It never changes playback admission.
+        """
+
+        if code is not None and (not isinstance(code, str) or not code):
+            raise TypeError("color warning must be a non-empty str or None")
+        if self._color_warning == code:
+            return
+        self._color_warning = code
+        self._publish_projection()
 
     def _publish_projection(self) -> SourceMonitorProjection:
         self._projection = self._compute_projection()
