@@ -584,6 +584,84 @@ def _paint_caption(
     return painted
 
 
+def _graphics_paint(target: object) -> object | None:
+    """Build the shared graphics paint DTO for one frozen frame target.
+
+    Every visible object keeps the Fade alpha resolved by the one Core policy for
+    this exact output frame, so Export and Preview paint the same per-frame
+    result. Burn-in never allows a fallback face.
+    """
+
+    layers = getattr(target, "graphics_layers", ())
+    if not layers:
+        return None
+    from movix.media.graphics_rendering import GraphicsObjectPaint, GraphicsPaint
+
+    timeline_time = target.timeline_time
+    return GraphicsPaint(
+        objects=tuple(
+            GraphicsObjectPaint(
+                graphic=layer.graphics,
+                opacity=layer.alpha_at(timeline_time),
+            )
+            for layer in layers
+        ),
+        allow_fallback=False,
+    )
+
+
+def _paint_graphics(
+    canvas_rgb24: bytes,
+    canvas: ProgramCanvas,
+    paint: object,
+    target: object,
+) -> bytes:
+    """Paint the frozen Title/Graphics objects with the single shared stage.
+
+    A reliable burn-in requires every font family to be installed and every
+    character to be covered by the selected face; anything else fails the job
+    instead of silently painting a substituted face.
+    """
+
+    from movix.media.graphics_rendering import (
+        graphics_font_reliability,
+        paint_graphics_on_canvas,
+    )
+
+    for resolution in graphics_font_reliability(paint):
+        if resolution.available and not resolution.missing_glyphs:
+            continue
+        raise _export_backend_error(
+            ExportBackendErrorCode.GRAPHICS_FONT_UNAVAILABLE,
+            "Reliable burn-in requires an available font and glyph coverage",
+            ExportPhase.RENDER,
+            entity_id=resolution.object_id,
+            details={
+                "reason": "graphics_font_unavailable",
+                "object_id": resolution.object_id,
+                "font_family": resolution.requested.family,
+                "available": resolution.available,
+                "missing_glyphs": ",".join(
+                    str(value) for value in resolution.missing_glyphs
+                ),
+            },
+        )
+    painted, report = paint_graphics_on_canvas(canvas_rgb24, canvas, paint)
+    if report.used_fallback or report.missing_glyphs:
+        raise _export_backend_error(
+            ExportBackendErrorCode.GRAPHICS_FONT_UNAVAILABLE,
+            "Reliable burn-in requires an available font and glyph coverage",
+            ExportPhase.RENDER,
+            details={
+                "reason": "graphics_font_unavailable",
+                "missing_glyphs": ",".join(
+                    str(value) for value in report.missing_glyphs
+                ),
+            },
+        )
+    return painted
+
+
 def _iter_video_frames(
     request: ExportBackendRequest,
     observer: PyAVSourceRevisionObserver,
@@ -606,17 +684,26 @@ def _iter_video_frames(
             target = resolve_export_video_frame(request.plan, frame_index)
             descriptor = VideoFrameDescriptor(frame_index, frame_index, 1)
             caption = _caption_paint(target.caption_layer)
+            graphics = _graphics_paint(target)
             if target.kind is ExportVideoFrameKind.BLACK:
-                if caption is None:
+                if caption is None and graphics is None:
                     payload = _black_video_frame(av, request.spec, descriptor)
                 else:
                     canvas_rgb24 = compose_program_canvas_layers(canvas, ())
-                    canvas_rgb24 = _paint_caption(
-                        canvas_rgb24,
-                        canvas,
-                        caption,
-                        target.caption_layer,
-                    )
+                    if graphics is not None:
+                        canvas_rgb24 = _paint_graphics(
+                            canvas_rgb24,
+                            canvas,
+                            graphics,
+                            target,
+                        )
+                    if caption is not None:
+                        canvas_rgb24 = _paint_caption(
+                            canvas_rgb24,
+                            canvas,
+                            caption,
+                            target.caption_layer,
+                        )
                     payload = encoder.convert(
                         canvas_rgb24, descriptor, request.spec
                     )
@@ -685,6 +772,13 @@ def _iter_video_frames(
                         )
                     )
                 canvas_rgb24 = compose_program_canvas_layers(canvas, layers)
+                if graphics is not None:
+                    canvas_rgb24 = _paint_graphics(
+                        canvas_rgb24,
+                        canvas,
+                        graphics,
+                        target,
+                    )
                 if caption is not None:
                     canvas_rgb24 = _paint_caption(
                         canvas_rgb24,

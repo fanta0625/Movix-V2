@@ -170,6 +170,57 @@ CAPTION_REASON_PAINT_FAILED = "paint_failed"
 """The shared stage rejected this cue; the Program frame stays unpainted."""
 
 
+GRAPHICS_REASON_FONT_UNAVAILABLE = "graphics_font_unavailable"
+"""A requested Title/Lower Third family is not installed."""
+
+GRAPHICS_REASON_MISSING_GLYPHS = "graphics_missing_glyphs"
+"""A selected face cannot draw every requested Title/Lower Third character."""
+
+GRAPHICS_REASON_PAINT_FAILED = "graphics_paint_failed"
+"""The shared graphics stage rejected this frame."""
+
+
+@dataclass(frozen=True, slots=True)
+class QtPreviewGraphicsPaint:
+    """Reliability record of the Title/Graphics painted into one Program frame.
+
+    The pixels were produced by the single shared native graphics stage; this
+    record only says whether they are a reliable graphics result. ``reason`` is
+    empty exactly when the paint is reliable, and a ``restricted`` record must
+    never be presented as a reliable Program frame.
+    """
+
+    object_ids: tuple[EntityId, ...]
+    requested_families: tuple[str, ...]
+    painted_families: tuple[str, ...]
+    missing_glyphs: tuple[int, ...]
+    restricted: bool
+    painted: bool
+    reason: str
+
+    def __post_init__(self) -> None:
+        for name in (
+            "object_ids",
+            "requested_families",
+            "painted_families",
+            "missing_glyphs",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, tuple):
+                raise TypeError(f"{name} must be a tuple")
+        if not isinstance(self.restricted, bool) or not isinstance(
+            self.painted, bool
+        ):
+            raise TypeError("restricted and painted must be booleans")
+        if not isinstance(self.reason, str):
+            raise TypeError("reason must be a string")
+        if self.restricted == (self.reason == ""):
+            raise ValueError(
+                "a restricted graphics record must carry a reason and a "
+                "reliable record must not"
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class QtAVPreviewFrame:
     """One decoded Qt image paired with its app Timeline presentation value."""
@@ -183,6 +234,7 @@ class QtAVPreviewFrame:
     # no media source at all and stays `None`.
     media_path: Path | None
     caption: QtPreviewCaptionPaint | None = None
+    graphics: QtPreviewGraphicsPaint | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1009,9 +1061,52 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
     # The Rust executor already applied the Core video display transform and
     # owns the final composite Program frame; this bridge only performs the Qt
     # image format conversion and pairing it with the accepted frame identity.
-    caption = _paint_request_caption(request, delivery)
+    # Title/Graphics objects paint over the composited raster in Track order and
+    # the main Caption Track paints last, exactly like Export.
+    try:
+        graphics_layer = _prepare_graphics_paint(request)
+    except Exception:
+        graphics_layer = None
+    graphics_record = None if graphics_layer is None else graphics_layer[1]
+    graphics_paint = None if graphics_layer is None else graphics_layer[0]
+    graphics_payload: bytes | None = None
+    if graphics_paint is not None:
+        canvas = request.canvas
+        width, height = caption_display_raster_size(canvas)
+        try:
+            base = _tight_rgb24(
+                delivery.payload,
+                width,
+                height,
+                delivery.line_size,
+            )
+            graphics_payload = _paint_graphics_on_raster(
+                base,
+                canvas,
+                graphics_paint,
+            )
+        except Exception:
+            graphics_record = QtPreviewGraphicsPaint(
+                object_ids=graphics_record.object_ids,
+                requested_families=graphics_record.requested_families,
+                painted_families=(),
+                missing_glyphs=graphics_record.missing_glyphs,
+                restricted=True,
+                painted=False,
+                reason=GRAPHICS_REASON_PAINT_FAILED,
+            )
+    caption = _paint_request_caption(
+        request,
+        delivery,
+        payload=graphics_payload,
+    )
     painted = None if caption is None else caption[0]
-    if painted is None:
+    # The accepted frame raster is the composited Program raster after every
+    # shared overlay stage: Title/Graphics first (in Track order) and then the
+    # main Caption Track. When no caption is visible the graphics raster *is*
+    # the accepted raster, so it must not be replaced by the raw decoded bytes.
+    overlay = painted if painted is not None else graphics_payload
+    if overlay is None:
         image = QImage(
             bytes(delivery.payload),
             delivery.width,
@@ -1024,7 +1119,7 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
         # cue composited on top; Qt only displays what the native stage
         # produced and never owns caption pixels.
         image = QImage(
-            painted,
+            overlay,
             delivery.width,
             delivery.height,
             delivery.width * 3,
@@ -1057,12 +1152,108 @@ def _build_qt_frame(request: PreviewRequest, delivery: object) -> QtAVPreviewFra
         source_frame=top.source_frame,
         media_path=media_path,
         caption=None if caption is None else caption[1],
+        graphics=graphics_record,
     )
+
+
+def _prepare_graphics_paint(
+    request: PreviewRequest,
+) -> tuple[object | None, QtPreviewGraphicsPaint] | None:
+    """Decide which Title/Graphics objects one monitor frame may paint.
+
+    The requested font identities always stay in the Project; the substitution
+    policy is owned by ``movix.media`` and a restricted result is always
+    reported back. A frame without graphics objects costs nothing.
+    """
+
+    objects = request.graphics
+    if not objects:
+        return None
+    from movix.media.graphics_rendering import (
+        GraphicsObjectPaint,
+        GraphicsPaint,
+        resolve_graphics_fonts_for_preview,
+    )
+
+    paint = GraphicsPaint(
+        objects=tuple(
+            GraphicsObjectPaint(graphic=item.graphic, opacity=item.opacity)
+            for item in objects
+            if item.fallback_allowed
+        ),
+        allow_fallback=True,
+    )
+    if not paint.objects:
+        return None
+    try:
+        preview = resolve_graphics_fonts_for_preview(paint)
+    except MediaError:
+        return (
+            None,
+            QtPreviewGraphicsPaint(
+                object_ids=tuple(item.object_id for item in objects),
+                requested_families=tuple(
+                    item.graphic.text_blocks[0][1].style.font.family
+                    for item in objects
+                    if item.graphic.text_blocks
+                ),
+                painted_families=(),
+                missing_glyphs=(),
+                restricted=True,
+                painted=False,
+                reason=GRAPHICS_REASON_PAINT_FAILED,
+            ),
+        )
+    requested = tuple(
+        resolution.requested.family for resolution in preview.resolutions
+    )
+    painted = tuple(
+        resolution.effective.family for resolution in preview.resolutions
+    )
+    missing: list[int] = []
+    for resolution in preview.resolutions:
+        missing.extend(resolution.missing_glyphs)
+    reason = ""
+    if any(resolution.substituted for resolution in preview.resolutions):
+        reason = GRAPHICS_REASON_FONT_UNAVAILABLE
+    elif missing:
+        reason = GRAPHICS_REASON_MISSING_GLYPHS
+    record = QtPreviewGraphicsPaint(
+        object_ids=tuple(item.object_id for item in objects),
+        requested_families=requested,
+        painted_families=painted,
+        missing_glyphs=tuple(sorted(set(missing))),
+        restricted=bool(reason),
+        painted=True,
+        reason=reason,
+    )
+    return preview, record
+
+
+def _paint_graphics_on_raster(
+    canvas_rgb24: bytes,
+    canvas: ProgramCanvas,
+    preview: object,
+) -> bytes:
+    """Paint one restricted graphics frame through the shared stage."""
+
+    from movix.media.graphics_rendering import (
+        paint_graphics_preview_on_canvas,
+    )
+
+    painted, _report = paint_graphics_preview_on_canvas(
+        canvas_rgb24,
+        canvas,
+        preview,  # type: ignore[arg-type]
+    )
+    return painted
 
 
 def _paint_request_caption(
     request: PreviewRequest,
     delivery: object,
+    *,
+    payload: bytes | None = None,
 ) -> tuple[bytes | None, QtPreviewCaptionPaint] | None:
     """Burn the visible main-Caption-Track cue into the Program raster.
 
@@ -1082,7 +1273,9 @@ def _paint_request_caption(
     canvas = request.canvas
     width, height = caption_display_raster_size(canvas)
     canvas_rgb24: bytes | None = None
-    if (delivery.width, delivery.height) == (width, height):
+    if payload is not None:
+        canvas_rgb24 = payload
+    elif (delivery.width, delivery.height) == (width, height):
         try:
             canvas_rgb24 = _tight_rgb24(
                 delivery.payload,
@@ -1319,13 +1512,45 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
     caption = request.caption
     caption_record: QtPreviewCaptionPaint | None = None
     paint: CaptionPaint | None = None
+    try:
+        graphics_layer = _prepare_graphics_paint(request)
+    except Exception:
+        graphics_layer = None
+    graphics_record = None if graphics_layer is None else graphics_layer[1]
+    graphics_paint = None if graphics_layer is None else graphics_layer[0]
+    if graphics_paint is not None:
+        try:
+            payload = compose_program_canvas_layers(canvas, ())
+            payload = _paint_graphics_on_raster(
+                payload,
+                canvas,
+                graphics_paint,
+            )
+        except MediaError:
+            graphics_record = QtPreviewGraphicsPaint(
+                object_ids=graphics_record.object_ids,
+                requested_families=graphics_record.requested_families,
+                painted_families=(),
+                missing_glyphs=graphics_record.missing_glyphs,
+                restricted=True,
+                painted=False,
+                reason=GRAPHICS_REASON_PAINT_FAILED,
+            )
+            payload = compose_program_canvas_layers(canvas, ())
+    else:
+        payload = compose_program_canvas_layers(canvas, ())
     if caption is not None:
         paint, caption_record = _prepare_caption_paint(caption)
-    payload = compose_program_canvas_layers(
-        canvas,
-        (),
-        caption=paint,
-    )
+        if paint is not None:
+            from movix.media.caption_rendering import (
+                paint_caption_on_canvas,
+            )
+
+            payload, _report = paint_caption_on_canvas(
+                payload,
+                canvas,
+                paint,
+            )
     image = QImage(
         payload,
         width,
@@ -1351,6 +1576,7 @@ def build_program_canvas_frame(request: PreviewRequest) -> QtAVPreviewFrame:
         source_frame=None,
         media_path=None,
         caption=caption_record,
+        graphics=graphics_record,
     )
 
 

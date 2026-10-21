@@ -154,6 +154,32 @@ class CaptionCueView:
 
 
 @dataclass(frozen=True, slots=True)
+class GraphicsObjectView:
+    """One Title/Graphics object projected into its lane's pixel geometry.
+
+    Graphics objects are Track-held values exactly like caption cues: a
+    ``GRAPHICS`` Track owns a ``GraphicsTrack`` with a non-overlapping object
+    tuple, so this view is the one place an object becomes Timeline geometry.
+    The ``x``/``width`` fractions follow the same exact time-to-pixel
+    convention as ``ClipView`` and ``CaptionCueView``, and ``y``/``height``
+    stay inside the owning lane so the leaf never computes time.
+    """
+
+    id: EntityId
+    track_id: EntityId
+    track_index: int
+    kind: str
+    label: str
+    start: Time
+    duration: Time
+    x: Fraction
+    y: Fraction
+    width: Fraction
+    height: int
+    locked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class TimeTick:
     time: Time
     x: Fraction
@@ -179,6 +205,7 @@ class TimelineViewModel:
     main_media_track_id: EntityId | None = None
     main_caption_track_id: EntityId | None = None
     caption_cues: tuple[CaptionCueView, ...] = ()
+    graphics_objects: tuple[GraphicsObjectView, ...] = ()
 
     @classmethod
     def from_timeline(
@@ -219,6 +246,7 @@ class TimelineViewModel:
         tracks: list[TrackView] = []
         clips: list[ClipView] = []
         caption_cues: list[CaptionCueView] = []
+        graphics_objects: list[GraphicsObjectView] = []
         track_y = resolved.ruler_height
         for track_index, track in enumerate(timeline.tracks):
             track_height = track_heights[track_index]
@@ -260,6 +288,18 @@ class TimelineViewModel:
                         parameters=resolved,
                     )
                 )
+            for graphic in track.graphics_objects:
+                graphics_objects.append(
+                    _graphics_object_view(
+                        graphic,
+                        track_id=track.id,
+                        track_index=track_index,
+                        track_y=Fraction(track_y, 1),
+                        track_height=track_height,
+                        locked=track.locked,
+                        parameters=resolved,
+                    )
+                )
             track_y += track_height + resolved.track_gap
 
         return cls._assemble(
@@ -270,6 +310,7 @@ class TimelineViewModel:
             tracks=tracks,
             clips=clips,
             caption_cues=caption_cues,
+            graphics_objects=graphics_objects,
             parameters=resolved,
             main_media_track_id=main_media_track_id,
             main_caption_track_id=main_caption_track_id,
@@ -289,6 +330,7 @@ class TimelineViewModel:
         main_media_track_id: EntityId | None,
         main_caption_track_id: EntityId | None = None,
         caption_cues: list[CaptionCueView] | None = None,
+        graphics_objects: list[GraphicsObjectView] | None = None,
     ) -> TimelineViewModel:
         return cls(
             timeline_id=timeline_id,
@@ -316,6 +358,7 @@ class TimelineViewModel:
             main_media_track_id=main_media_track_id,
             main_caption_track_id=main_caption_track_id,
             caption_cues=tuple(caption_cues or ()),
+            graphics_objects=tuple(graphics_objects or ()),
         )
 
 
@@ -438,6 +481,41 @@ def _caption_cue_view(
         x=_time_to_pixels(cue.start, parameters.pixels_per_second),
         y=track_y + Fraction(inset),
         width=_time_to_pixels(cue.duration, parameters.pixels_per_second),
+        height=max(1, track_height - 2 * inset),
+        locked=locked,
+    )
+
+
+def _graphics_object_view(
+    graphic: object,
+    *,
+    track_id: EntityId,
+    track_index: int,
+    track_y: Fraction,
+    track_height: int,
+    locked: bool,
+    parameters: _ProjectionParameters,
+) -> GraphicsObjectView:
+    """Project one Title/Graphics object into its lane's pixel geometry."""
+
+    inset = min(_CAPTION_CUE_VERTICAL_INSET, max(0, (track_height - 1) // 2))
+    timeline_range = graphic.timeline_range
+    text = ""
+    blocks = graphic.text_blocks
+    if blocks:
+        text = blocks[0][1].text.splitlines()[0][:32]
+    label = f"{graphic.kind.value} {text}".strip()
+    return GraphicsObjectView(
+        id=graphic.id,
+        track_id=track_id,
+        track_index=track_index,
+        kind=graphic.kind.value,
+        label=label,
+        start=timeline_range.start,
+        duration=timeline_range.duration,
+        x=_time_to_pixels(timeline_range.start, parameters.pixels_per_second),
+        y=track_y + Fraction(inset),
+        width=_time_to_pixels(timeline_range.duration, parameters.pixels_per_second),
         height=max(1, track_height - 2 * inset),
         locked=locked,
     )

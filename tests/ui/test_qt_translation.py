@@ -975,3 +975,45 @@ def test_export_panel_publication_strings_use_zh_catalogue_and_fallback(
         ) == "A temporary artifact remains."
     finally:
         fallback.close()
+
+def test_zh_cn_titles_graphics_inspector_strings_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        expected = {
+            "Titles & Graphics": "标题与图形",
+            "Add graphics track": "添加图文轨",
+            "Add title": "添加标题",
+            "Add lower third": "添加姓名条",
+            "Add graphic": "添加图形",
+            "No graphics object selected": "未选择图文对象",
+            "Primary line": "主文字",
+            "Secondary line (optional)": "副文字（可选）",
+            "Line spacing": "行距",
+            "Letter spacing": "字距",
+            "Wrap width": "换行宽度",
+            "Outline": "描边",
+            "Shadow": "阴影",
+            "Opacity": "透明度",
+            "Fade in": "淡入",
+            "Fade out": "淡出",
+            "Apply fade": "应用淡入淡出",
+            "Lower Third": "姓名条",
+            "Graphic": "图形",
+            "A lower third needs a non-empty primary line.": (
+                "姓名条需要非空的主文字。"
+            ),
+        }
+        for source, translation in expected.items():
+            assert (
+                QCoreApplication.translate("_GraphicsPanel", source)
+                == translation
+            ), source
+        assert QCoreApplication.translate("_GraphicsPanel", "Not a catalogued string") == (
+            "Not a catalogued string"
+        )
+    finally:
+        owner.close()

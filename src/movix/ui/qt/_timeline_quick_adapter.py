@@ -448,6 +448,7 @@ class _CaptionCueEditRequest:
     duration: Time
     mode: str
     correlation: _CaptionCuePressCorrelation
+    kind: str = "caption_cue"
 
 
 @dataclass(slots=True)
@@ -465,6 +466,7 @@ class _CaptionCuePointerState:
     base_start: Time
     base_duration: Time
     correlation: _CaptionCuePressCorrelation
+    kind: str = "caption_cue"
     feedback_active: bool = False
     drag_geometry: _PixelGeometry | None = None
     pending_start: Time | None = None
@@ -481,6 +483,7 @@ class _CaptionCueHit:
     mode: str
     geometry: _PixelGeometry
     locked: bool
+    kind: str = "caption_cue"
 
 
 @dataclass(slots=True)
@@ -733,6 +736,7 @@ class _TimelineQuickAdapter(QWidget):
     move_marker_intent_created = Signal(object)
     marker_action_requested = Signal(object, object, object)
     caption_cue_selected = Signal(object)
+    graphics_object_selected = Signal(object)
     caption_cue_edit_requested = Signal(object)
     drag_active_changed = Signal(bool)
     viewport_proposal = Signal(object)
@@ -3904,7 +3908,15 @@ class _TimelineQuickAdapter(QWidget):
         ):
             return False
         hit = self._hit_test_at(position, envelope)
-        return hit is None or hit.edge is None
+        if hit is not None and hit.edge is not None:
+            return False
+        # Track objects (Caption cues and Title/Graphics objects) are drawn on
+        # their own lane rectangles and are interactive in their own right: a
+        # press inside such a rectangle belongs to that object, never to the
+        # thin playhead line that happens to cross it. Without this the playhead
+        # line silently stole every press on an object whose rectangle starts at
+        # (or near) the current playhead time.
+        return self._caption_cue_hit_at(position, envelope) is None
 
     def _playhead_window_x(self, envelope: _TimelineRenderEnvelope) -> Fraction:
         """Return the exact playhead center in logical window coordinates."""
@@ -5401,6 +5413,7 @@ class _TimelineQuickAdapter(QWidget):
                 mode=mode,
                 geometry=cue.geometry,
                 locked=cue.locked,
+                kind=getattr(target, "kind", "caption_cue"),
             )
         return None
 
@@ -5455,7 +5468,10 @@ class _TimelineQuickAdapter(QWidget):
             return False
         self._hover_hit = None
         self._hover_caption_cue_key = hit.visual_key
-        self.caption_cue_selected.emit(hit.cue_id)
+        if hit.kind == "graphics_object":
+            self.graphics_object_selected.emit(hit.cue_id)
+        else:
+            self.caption_cue_selected.emit(hit.cue_id)
         if hit.locked:
             # A locked Caption Track keeps showing its cues and can still be
             # selected read-only, but never arms a gesture and never dispatches.
@@ -5483,6 +5499,7 @@ class _TimelineQuickAdapter(QWidget):
             visual_key=cue.visual_key,
             track_id=hit.track_id,
             cue_id=hit.cue_id,
+            kind=hit.kind,
             mode=hit.mode,
             press_window_x=_fraction_from_float(position.x()),
             press_window_y=_fraction_from_float(position.y()),
@@ -5647,6 +5664,7 @@ class _TimelineQuickAdapter(QWidget):
                     duration=duration,
                     mode=state.mode,
                     correlation=state.correlation,
+                    kind=state.kind,
                 )
         self._finish_caption_cue_gesture()
         if request is not None:
@@ -9685,6 +9703,7 @@ def _qml_caption_cues(
             "selected": cue.visual_key == selected_visual_key,
             "themeToken": cue.theme_token,
             "layerZ": cue.z_order,
+            "kind": cue.kind,
         }
         for cue in cues
     ]

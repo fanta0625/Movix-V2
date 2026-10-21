@@ -114,6 +114,7 @@ def _empty_media_track(
         "metadata": {},
         "items": [],
         "caption": None,
+        "graphics": None,
     }
 
 

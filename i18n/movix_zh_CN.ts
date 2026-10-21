@@ -3095,4 +3095,227 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>SRT 导入目标不可用</translation>
     </message>
 </context>
+    <context>
+        <name>_GraphicsPanel</name>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Titles &amp; Graphics</source>
+        <translation>标题与图形</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Add graphics track</source>
+        <translation>添加图文轨</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Add title</source>
+        <translation>添加标题</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Add lower third</source>
+        <translation>添加姓名条</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Add graphic</source>
+        <translation>添加图形</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Object</source>
+        <translation>对象</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>No graphics object selected</source>
+        <translation>未选择图文对象</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Primary line</source>
+        <translation>主文字</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Secondary line (optional)</source>
+        <translation>副文字（可选）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Font</source>
+        <translation>字体</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Weight</source>
+        <translation>字重</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Size</source>
+        <translation>字号</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Alignment</source>
+        <translation>对齐</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Line spacing</source>
+        <translation>行距</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Letter spacing</source>
+        <translation>字距</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Text color</source>
+        <translation>文字颜色</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Position X</source>
+        <translation>位置 X</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Position Y</source>
+        <translation>位置 Y</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Wrap width</source>
+        <translation>换行宽度</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Outline</source>
+        <translation>描边</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Shadow</source>
+        <translation>阴影</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Shape</source>
+        <translation>形状</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Color</source>
+        <translation>颜色</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Opacity</source>
+        <translation>透明度</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>X</source>
+        <translation>X</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Y</source>
+        <translation>Y</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Width</source>
+        <translation>宽度</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Height</source>
+        <translation>高度</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source> frames</source>
+        <translation> 帧</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Fade in</source>
+        <translation>淡入</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Fade out</source>
+        <translation>淡出</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Apply</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Reset</source>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Apply fade</source>
+        <translation>应用淡入淡出</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Title</source>
+        <translation>标题</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Lower Third</source>
+        <translation>姓名条</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Graphic</source>
+        <translation>图形</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>{kind} · {start} + {duration}</source>
+        <translation>{kind} · {start} + {duration}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Add a graphics track before creating an object.</source>
+        <translation>请先添加图文轨再创建对象。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>A title needs non-empty text, or delete it.</source>
+        <translation>标题需要非空文字，否则请删除该对象。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>A lower third needs a non-empty primary line.</source>
+        <translation>姓名条需要非空的主文字。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>The graphics change was not saved. Check the Track lock, the object overlap, the Fade length and the project revision.</source>
+        <translation>图文修改未保存。请检查轨道锁定、对象重叠、淡入淡出时长与工程修订。</translation>
+    </message>
+    </context>
 </TS>

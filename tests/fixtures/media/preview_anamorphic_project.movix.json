@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.11",
+  "schema": "movix.project.v0.12",
   "id": "project-real-preview-anamorphic",
   "name": "Movix Anamorphic 2:1 Preview Fixture",
   "metadata": {},
@@ -88,6 +88,7 @@
         },
         "metadata": {},
         "caption": null,
+        "graphics": null,
         "items": [
           {
             "type": "clip",
@@ -318,6 +319,7 @@
         },
         "metadata": {},
         "caption": null,
+        "graphics": null,
         "items": [
           {
             "type": "clip",

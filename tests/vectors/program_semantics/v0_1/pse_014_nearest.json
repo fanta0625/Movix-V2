@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "nearest_rounding_and_end_clamp",
   "project": {
-    "schema": "movix.project.v0.11",
+    "schema": "movix.project.v0.12",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -82,6 +82,7 @@
           "soloed": false,
           "metadata": {},
           "caption": null,
+          "graphics": null,
           "items": [
             {
               "type": "clip",
@@ -382,7 +383,8 @@
             }
           ],
           "audio_contributions": [],
-          "caption_layer": null
+          "caption_layer": null,
+          "graphics_layers": []
         },
         "source_dependencies": [
           {
@@ -648,7 +650,8 @@
             }
           ],
           "audio_contributions": [],
-          "caption_layer": null
+          "caption_layer": null,
+          "graphics_layers": []
         },
         "source_dependencies": [
           {
@@ -914,7 +917,8 @@
             }
           ],
           "audio_contributions": [],
-          "caption_layer": null
+          "caption_layer": null,
+          "graphics_layers": []
         },
         "source_dependencies": [
           {
@@ -1180,7 +1184,8 @@
             }
           ],
           "audio_contributions": [],
-          "caption_layer": null
+          "caption_layer": null,
+          "graphics_layers": []
         },
         "source_dependencies": [
           {

@@ -19,7 +19,13 @@ from movix.core import (
     ContainerStreamBinding,
     EntityId,
     FrameRate,
+    GraphicObject,
+    GraphicsFade,
+    GraphicsItem,
+    GraphicsKind,
     LocalSemanticMediaTarget,
+    LowerThirdObject,
+    TitleObject,
     ProgramCanvas,
     ProjectSemanticSnapshot,
     StreamKind,
@@ -27,6 +33,7 @@ from movix.core import (
     TimeRange,
     TransitionColor,
     VideoColorInterpretation,
+    graphics_fade_alpha,
     VideoDisplayTransform,
     VideoFrameRateMode,
 )
@@ -502,6 +509,62 @@ class ProgramCaptionLayer:
 
 
 @dataclass(frozen=True, slots=True)
+class ProgramGraphicsLayer:
+    """One Title / Lower Third / Graphic visible over a Program frame.
+
+    Program owns the object time and the stacking position; the layer carries the
+    persistent Core object (text, style, background and own Fade) exactly as Core
+    owns it and no glyph, layout or pixel result. Preview and Export must resolve
+    the same frame through the one shared graphics stage and the same
+    :func:`movix.core.graphics_fade_alpha` policy.
+
+    ``timeline_range`` is always the object's own persistent range -- never a
+    clipped span -- so the Fade ramp is measured from the real object edges. A
+    range/full layer only promises that the range overlaps the observed interval.
+    ``track_index`` is the visible Timeline order: lower index paints first.
+    """
+
+    track_id: EntityId
+    track_index: int
+    object_id: EntityId
+    kind: GraphicsKind
+    timeline_range: TimeRange
+    graphics: GraphicsItem
+    frame_time: Time | None = None
+
+    def __post_init__(self) -> None:
+        _require_entity_id(self.track_id, field_name="track_id")
+        if (
+            isinstance(self.track_index, bool)
+            or not isinstance(self.track_index, int)
+            or self.track_index < 0
+        ):
+            raise ValueError("track_index must be a non-negative integer")
+        _require_entity_id(self.object_id, field_name="object_id")
+        if not isinstance(self.kind, GraphicsKind):
+            raise TypeError("kind must be a GraphicsKind")
+        _require_time_range(self.timeline_range, field_name="timeline_range")
+        if not isinstance(
+            self.graphics, (TitleObject, LowerThirdObject, GraphicObject)
+        ):
+            raise TypeError("graphics must be a graphics object value")
+        if self.graphics.id != self.object_id:
+            raise ValueError("graphics object identity must match object_id")
+        if self.graphics.kind is not self.kind:
+            raise ValueError("kind must match the graphics object kind")
+        if self.graphics.timeline_range != self.timeline_range:
+            raise ValueError(
+                "timeline_range must equal the graphics object range"
+            )
+        _require_optional_time(self.frame_time, field_name="frame_time")
+
+    def alpha_at(self, at: Time) -> Fraction:
+        """Return the exact Fade alpha of this object at one program time."""
+
+        return graphics_fade_alpha(self.timeline_range, self.graphics.fade, at)
+
+
+@dataclass(frozen=True, slots=True)
 class ProgramAudioSpan:
     track_id: EntityId
     clip_id: EntityId
@@ -706,6 +769,7 @@ class ProgramInstantSemantics:
     video_layers: tuple[ProgramInstantVideo, ...]
     audio_contributions: tuple[ProgramInstantAudio, ...]
     caption_layer: ProgramCaptionLayer | None = None
+    graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.header, ProgramHeader):
@@ -743,6 +807,13 @@ class ProgramInstantSemantics:
                 raise ValueError(
                     "instant audio contribution program_time must equal at"
                 )
+        if not isinstance(self.graphics_layers, tuple) or any(
+            not isinstance(layer, ProgramGraphicsLayer)
+            for layer in self.graphics_layers
+        ):
+            raise TypeError(
+                "graphics_layers must contain ProgramGraphicsLayer values"
+            )
 
         self._validate_time_state(at)
         self._validate_content_combination(at)
@@ -779,6 +850,7 @@ class ProgramInstantSemantics:
                 or self.video_layers
                 or self.audio_contributions
                 or self.caption_layer is not None
+                or self.graphics_layers
             ):
                 raise ValueError(
                     "EMPTY/EOS/AFTER_EOS must not retain Program content"
@@ -832,6 +904,81 @@ class ProgramInstantSemantics:
                 raise ValueError(
                     "instant caption cue must contain the queried Program time"
                 )
+        _validate_instant_graphics_layers(
+            self.graphics_layers,
+            at=at,
+            expected_frame_time=expected_frame_time,
+        )
+
+
+def _validate_instant_graphics_layers(
+    value: tuple["ProgramGraphicsLayer", ...],
+    *,
+    at: Time,
+    expected_frame_time: Time,
+) -> None:
+    if not isinstance(value, tuple) or any(
+        not isinstance(layer, ProgramGraphicsLayer) for layer in value
+    ):
+        raise TypeError(
+            "graphics_layers must contain ProgramGraphicsLayer values"
+        )
+    previous_index = -1
+    for layer in value:
+        if layer.frame_time != expected_frame_time:
+            raise ValueError(
+                "instant graphics frame_time must be floor(at * edit_rate) / "
+                "edit_rate"
+            )
+        if not layer.timeline_range.contains(at):
+            raise ValueError(
+                "instant graphics object must contain the queried Program time"
+            )
+        if layer.track_index < previous_index:
+            raise ValueError(
+                "instant graphics layers must follow the visible Track order"
+            )
+        previous_index = layer.track_index
+
+
+def _require_graphics_layers(
+    value: object,
+    *,
+    interval: TimeRange,
+) -> tuple["ProgramGraphicsLayer", ...]:
+    """Validate interval graphics layers without clipping their own ranges."""
+
+    if not isinstance(value, tuple) or any(
+        not isinstance(layer, ProgramGraphicsLayer) for layer in value
+    ):
+        raise TypeError(
+            "graphics_layers must contain ProgramGraphicsLayer values"
+        )
+    previous_index = -1
+    previous_key: tuple[int, Fraction, str] | None = None
+    for layer in value:
+        if not layer.timeline_range.overlaps(interval):
+            raise ValueError(
+                "graphics layer range must overlap the Program interval"
+            )
+        if layer.frame_time is not None:
+            raise ValueError("interval graphics layers carry no frame_time")
+        if layer.track_index < previous_index:
+            raise ValueError(
+                "graphics layers must follow the visible Track order"
+            )
+        previous_index = layer.track_index
+        key = (
+            layer.track_index,
+            layer.timeline_range.start.to_fraction(),
+            layer.object_id,
+        )
+        if previous_key is not None and key < previous_key:
+            raise ValueError(
+                "graphics layers must be ordered by Track and program time"
+            )
+        previous_key = key
+    return value
 
 
 def _require_caption_layers(
@@ -893,6 +1040,7 @@ class ProgramFullSemantics:
     is_empty: bool
     segments: tuple[ProgramSegment, ...]
     caption_layers: tuple[ProgramCaptionLayer, ...] = ()
+    graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.header, ProgramHeader):
@@ -908,6 +1056,8 @@ class ProgramFullSemantics:
                 )
             if self.caption_layers:
                 raise ValueError("empty full semantics cannot carry captions")
+            if self.graphics_layers:
+                raise ValueError("empty full semantics cannot carry graphics")
             return
 
         if self.is_empty:
@@ -926,6 +1076,14 @@ class ProgramFullSemantics:
                 end=self.header.eos,
             ),
         )
+        object.__setattr__(
+            self,
+            "graphics_layers",
+            _require_graphics_layers(
+                self.graphics_layers,
+                interval=TimeRange(Time.zero(), self.header.eos),
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -934,6 +1092,7 @@ class ProgramRangeSemantics:
     requested_range: TimeRange
     segments: tuple[ProgramSegment, ...]
     caption_layers: tuple[ProgramCaptionLayer, ...] = ()
+    graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.header, ProgramHeader):
@@ -959,6 +1118,14 @@ class ProgramRangeSemantics:
                 self.caption_layers,
                 start=requested_range.start,
                 end=requested_range.end,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "graphics_layers",
+            _require_graphics_layers(
+                self.graphics_layers,
+                interval=requested_range,
             ),
         )
 

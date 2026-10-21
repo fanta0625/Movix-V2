@@ -1,0 +1,108 @@
+# Project JSON v0.12
+
+状态：**current 唯一持久格式**。writer 只写 `movix.project.v0.12`，reader 只接受该 schema；v0.11 及更早文档被结构化拒绝（`ProjectFormatErrorCode.UNSUPPORTED_SCHEMA`）。历史形状见 [v0.11](PROJECT_JSON_V0_11.md)，不再被读取（[ADR-0006](../adr/0006-pre-release-breaking-cutover-compatibility-policy.md)）。
+
+v0.12 = v0.11 + Title/Graphics Track payload。其余字段与 v0.11 完全一致，语义由各自 Contract 拥有。
+
+## 1. 增量：`tracks[].graphics`
+
+v0.11 的每个 Track 文档新增一个必填字段 `graphics`：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `graphics` | object 或 null | **必填**。只有 `kind: "graphics"` 的 Track 非 null |
+
+- `kind: "graphics"`（新 Track kind token）的 Track **必须**携带 `graphics` 对象，且 `caption` 为 null、`items` 为空、`muted`/`soloed` 为 false、`audio_level_db` 为 0。
+- `kind: "media"` 与 `kind: "caption"` 的 Track 必须写 `"graphics": null`。
+- 旧文档缺少 `graphics` 字段即为 `project_format_missing_field`，不提供默认值、迁移或兼容 reader。
+
+`tracks[].kind` 的闭合 token 集合现在是 `media` / `caption` / `graphics`；`video`、`audio`、`subtitle` 仍然被拒绝。
+
+## 2. graphics 文档
+
+`@json
+{
+  "graphics": {
+    "objects": [
+      {
+        "id": "object-id",
+        "kind": "title" | "lower_third" | "graphic",
+        "timeline_range": {"start": {"value": 0, "timescale": 25}, "duration": {"value": 50, "timescale": 25}},
+        "fade": {
+          "fade_in": {"value": 0, "timescale": 1},
+          "fade_out": {"value": 0, "timescale": 1}
+        },
+        "text": null | {"text": "...", "style": {...}},
+        "primary": null | {"text": "...", "style": {...}},
+        "secondary": null | {"text": "...", "style": {...}},
+        "background": null | {shape},
+        "shape": null | {shape}
+      }
+    ]
+  }
+}
+`@
+
+对象文档是**闭合**的：`id`/`kind`/`timeline_range`/`fade`/`text`/`primary`/`secondary`/`background`/`shape` 九个字段必须全部出现，未知字段被拒绝。
+
+按 `kind` 的字段矩阵（其余字段必须为 null）：
+
+| kind | 必须非 null | 可以为非 null | 必须为 null |
+| --- | --- | --- | --- |
+| `title` | `text` | `background` | `primary`、`secondary`、`shape` |
+| `lower_third` | `primary` | `secondary`、`background` | `text`、`shape` |
+| `graphic` | `shape` | — | `text`、`primary`、`secondary`、`background` |
+
+`objects` 按 `(timeline_range.start, id)` 排序；同轨对象不重叠；`id` 在 Track 与整个 Timeline 内唯一，且不与 Clip / Element / Caption cue 冲突。
+
+## 3. text 块与 style
+
+`@json
+{
+  "text": "多行\n文本",
+  "style": {
+    "font": {"family": "Segoe UI", "weight": 400},
+    "size_fraction": {"num": 8, "den": 100},
+    "color": {"red": 255, "green": 255, "blue": 255, "alpha": 255},
+    "alignment": "left" | "center" | "right",
+    "line_spacing": {"num": 6, "den": 5},
+    "letter_spacing": {"num": 0, "den": 1},
+    "outline": {"enabled": false, "width_fraction": {...}, "color": {...}},
+    "shadow": {"enabled": false, "offset_x_fraction": {...}, "offset_y_fraction": {...}, "color": {...}},
+    "x_fraction": {"num": 1, "den": 2},
+    "y_fraction": {"num": 1, "den": 2},
+    "max_width_fraction": {"num": 4, "den": 5}
+  }
+}
+`@
+
+有理数字段与 v0.11 一样使用既有的 signed-rational 文档形状。取值范围与不变量见 [Titles / Graphics Contract §2](../titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)。
+
+## 4. shape 文档
+
+`@json
+{
+  "shape": "rectangle" | "ellipse" | "solid",
+  "x_fraction": {...},
+  "y_fraction": {...},
+  "width_fraction": {...},
+  "height_fraction": {...},
+  "color": {"red": 0, "green": 0, "blue": 0, "alpha": 255},
+  "opacity": {"num": 1, "den": 1}
+}
+`@
+
+`solid` 的几何必须精确为 `(0, 0, 1, 1)`。
+
+## 5. 校验与错误
+
+解码在单一 Core 边界内把 `CoreError` 转成 `ProjectFormatError`；缺失 `graphics` 字段、未知 Track kind、未知对象 kind、未知/闭合外字段、非法形状、Fade 超出对象时长、同轨对象重叠、重复 identity 都被结构化拒绝，且不产生部分 Project。
+
+## 6. 相关 owner
+
+| 事实 | owner |
+| --- | --- |
+| 文档整体与 schema token | `movix.core._project_codec` |
+| `tracks[]` 与 `graphics` 片段 | `movix.core._timeline_codec` |
+| graphics 对象文档 | `movix.core._graphics_codec` |
+| 语义快照 | `movix.core._project_snapshot`（`movix.project.v0.12`） |

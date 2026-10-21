@@ -56,6 +56,7 @@ from ._clip_edit import (
     trim_clip_start as trim_clip_start_elements,
 )
 from ._detach import detach_clip_elements
+from ._graphics import GraphicsTrack
 from ._timeline import Timeline, Track
 from ._types import EntityId, Metadata
 from ._validation import validate_entity_id
@@ -230,6 +231,7 @@ class TimelineEditor:
         soloed: bool = False,
         metadata: Metadata | None = None,
         caption: CaptionTrack | None = None,
+        graphics: GraphicsTrack | None = None,
     ) -> Track:
         """Append one empty Track (``TE-REQ-016`` / Track Add default order)."""
 
@@ -241,6 +243,7 @@ class TimelineEditor:
             (),
             metadata,
             caption=caption,
+            graphics=graphics,
             locked=locked,
             sync_locked=sync_locked,
             muted=muted,
@@ -408,6 +411,61 @@ class TimelineEditor:
 
     def set_main_caption_track(self, track_id: EntityId | None) -> None:
         self._project._replace_main_caption_track(track_id)
+
+    def replace_graphics(
+        self,
+        track_id: EntityId,
+        graphics: GraphicsTrack,
+    ) -> Track:
+        """Publish the full object set of one Title/Graphics Track.
+
+        The object set is one value object, so one primitive publishes it and
+        the Track is rebuilt once. A locked Track rejects the change before
+        anything is modified, and the payload invariants (non-overlap, Fade
+        capacity) are revalidated by the value objects themselves.
+        """
+
+        if not isinstance(graphics, GraphicsTrack):
+            raise CoreError(
+                ErrorCode.INVALID_GRAPHICS,
+                "graphics must be a GraphicsTrack",
+                details={"value_type": type(graphics).__name__},
+            )
+        timeline = self.timeline
+        track = timeline.get_track(track_id)
+        if track.graphics is None:
+            raise CoreError(
+                ErrorCode.TRACK_TYPE_MISMATCH,
+                "Only a Title/Graphics Track can own graphics content",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+                details={"track_kind": track.kind.value},
+            )
+        if track.locked:
+            raise CoreError(
+                ErrorCode.TRACK_LOCKED,
+                "Track is locked",
+                entity_id=track.id,
+                path=f"timelines.{timeline.id}.tracks.{track.id}",
+            )
+        updated = Track(
+            track.id,
+            track.name,
+            track.kind,
+            (),
+            track.metadata,
+            graphics=graphics,
+            locked=track.locked,
+            sync_locked=track.sync_locked,
+            audio_level_db=track.audio_level_db,
+        )
+        self._commit_tracks(
+            tuple(
+                updated if item.id == track.id else item
+                for item in timeline.tracks
+            )
+        )
+        return updated
 
     def rename_track(self, track_id: EntityId, name: str) -> Track:
         """Rename one Track; identity, items and control state are unchanged."""
@@ -617,6 +675,7 @@ class TimelineEditor:
             track.items,
             track.metadata,
             caption=track.caption,
+            graphics=track.graphics,
             locked=track.locked if locked is None else locked,
             sync_locked=(
                 track.sync_locked if sync_locked is None else sync_locked
@@ -1480,6 +1539,7 @@ def _copy_track(
         items,
         track.metadata,
         caption=track.caption,
+        graphics=track.graphics,
         locked=track.locked,
         sync_locked=track.sync_locked,
         muted=track.muted,

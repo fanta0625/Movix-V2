@@ -27,6 +27,7 @@ from movix.core import (
     validate_timeline_transitions,
 )
 from movix.core._caption import CaptionCue
+from movix.core._graphics import GraphicsItem
 from movix.core._clip import (
     AudioElement,
     Clip,
@@ -70,6 +71,7 @@ from .models import (
     ProgramEvaluationSuccess,
     ProgramEvaluationUnknown,
     ProgramCaptionLayer,
+    ProgramGraphicsLayer,
     ProgramFullSemantics as _ProgramFullSemantics,
     ProgramHeader,
     ProgramInputCorrelation,
@@ -207,6 +209,7 @@ _V0_1_VIDEO_FRAME_RATE_MODES: Final = (
 _V0_1_TRACK_KINDS: Final = (
     TrackKind.MEDIA,
     TrackKind.CAPTION,
+    TrackKind.GRAPHICS,
 )
 _V0_1_CONFORM_POLICIES: Final = (
     ConformPolicy.NONE,
@@ -997,6 +1000,82 @@ def _caption_layers_for_range(
     return tuple(layers)
 
 
+def _graphics_layers_at(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    at: Time,
+) -> tuple[ProgramGraphicsLayer, ...]:
+    """Resolve every visible Title/Graphic object at one Program frame.
+
+    The result follows the visible Timeline Track order (lower index first), so it
+    is also the program stacking order painted by the shared graphics stage.
+    Graphics Tracks are independent of the media content and of the main Caption
+    Track: a gap frame, a black canvas and a fully covered frame all resolve the
+    same objects.
+    """
+
+    timeline = admission.project.timeline
+    edit_rate = admission.project.sequence.program_settings.edit_rate
+    frame_time = _frame_time_at(at, edit_rate)
+    layers: list[ProgramGraphicsLayer] = []
+    for track_index, track in enumerate(timeline.tracks):
+        if track.graphics is None:
+            continue
+        for item in track.graphics.objects_at(at):
+            layers.append(
+                _program_graphics_layer(
+                    track,
+                    item,
+                    track_index=track_index,
+                    frame_time=frame_time,
+                )
+            )
+    return tuple(layers)
+
+
+def _graphics_layers_for_range(
+    admission: _ProgramEvaluationAdmission,
+    *,
+    timeline_range: TimeRange,
+) -> tuple[ProgramGraphicsLayer, ...]:
+    """Resolve every Title/Graphic object overlapping one observed interval."""
+
+    timeline = admission.project.timeline
+    layers: list[ProgramGraphicsLayer] = []
+    for track_index, track in enumerate(timeline.tracks):
+        if track.graphics is None:
+            continue
+        for item in track.graphics.objects:
+            if not item.timeline_range.overlaps(timeline_range):
+                continue
+            layers.append(
+                _program_graphics_layer(
+                    track,
+                    item,
+                    track_index=track_index,
+                )
+            )
+    return tuple(layers)
+
+
+def _program_graphics_layer(
+    track: Track,
+    item: GraphicsItem,
+    *,
+    track_index: int,
+    frame_time: Time | None = None,
+) -> ProgramGraphicsLayer:
+    return ProgramGraphicsLayer(
+        track_id=track.id,
+        track_index=track_index,
+        object_id=item.id,
+        kind=item.kind,
+        timeline_range=item.timeline_range,
+        graphics=item,
+        frame_time=frame_time,
+    )
+
+
 def _build_full_program_semantics(
     admission: _ProgramEvaluationAdmission,
 ) -> _ProgramFullSemantics:
@@ -1012,6 +1091,17 @@ def _build_full_program_semantics(
             ()
             if admission.content_end == Time.zero()
             else _caption_layers_for_range(
+                admission,
+                timeline_range=TimeRange(
+                    Time.zero(),
+                    admission.content_end,
+                ),
+            )
+        ),
+        graphics_layers=(
+            ()
+            if admission.content_end == Time.zero()
+            else _graphics_layers_for_range(
                 admission,
                 timeline_range=TimeRange(
                     Time.zero(),
@@ -1037,6 +1127,10 @@ def _build_range_program_semantics(
         requested_range=admission.requested_range,
         segments=segments,
         caption_layers=_caption_layers_for_range(
+            admission,
+            timeline_range=admission.requested_range,
+        ),
+        graphics_layers=_graphics_layers_for_range(
             admission,
             timeline_range=admission.requested_range,
         ),
@@ -1088,6 +1182,7 @@ def _build_instant_program_semantics(
     video_layers = _select_instant_video_layers(admission, at=at)
     audio_contributions = _select_instant_audio(admission, at=at)
     caption_layer = _caption_layer_at(admission, at=at)
+    graphics_layers = _graphics_layers_at(admission, at=at)
     if not video_layers and not audio_contributions:
         return ProgramInstantSemantics(
             header=header,
@@ -1097,6 +1192,7 @@ def _build_instant_program_semantics(
             video_layers=(),
             audio_contributions=(),
             caption_layer=caption_layer,
+            graphics_layers=graphics_layers,
         )
 
     if audio_contributions and video_layers:
@@ -1113,6 +1209,7 @@ def _build_instant_program_semantics(
         video_layers=video_layers,
         audio_contributions=audio_contributions,
         caption_layer=caption_layer,
+        graphics_layers=graphics_layers,
     )
 
 

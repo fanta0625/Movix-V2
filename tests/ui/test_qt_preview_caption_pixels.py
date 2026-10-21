@@ -174,6 +174,7 @@ def captured(qt_application: object, tmp_path_factory: Any) -> dict[str, Any]:
     return {
         "control": control,
         "caption": caption,
+        "graphics": None,
         "revisit": caption[INSIDE_FIRST_CUE],
         "first": caption[INSIDE_FIRST_CUE],
     }

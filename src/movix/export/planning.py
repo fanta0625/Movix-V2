@@ -21,6 +21,7 @@ from movix.media import (
 from movix.program import (
     ProgramAudioSpan,
     ProgramCaptionLayer,
+    ProgramGraphicsLayer,
     ProgramEvaluationSuccess,
     ProgramFullSemantics,
     ProgramSegment,
@@ -204,6 +205,7 @@ def build_export_plan(
         ),
         source_revision_requests=_source_revision_requests(segments),
         caption_layers=tuple(semantics.caption_layers),
+        graphics_layers=tuple(semantics.graphics_layers),
     )
 
 
@@ -355,6 +357,7 @@ def resolve_export_video_frame(
     timeline_time = Time.frames(frame_index, plan.preset.video.frame_rate)
     segment_index, segment = _segment_at(plan, timeline_time)
     caption_layer = _caption_at(plan, timeline_time)
+    graphics_layers = _graphics_at(plan, timeline_time)
     if not segment.video_layers:
         return ExportVideoFrameTarget(
             frame_index=frame_index,
@@ -362,6 +365,7 @@ def resolve_export_video_frame(
             segment_index=segment_index,
             kind=ExportVideoFrameKind.BLACK,
             caption_layer=caption_layer,
+            graphics_layers=graphics_layers,
         )
 
     layer_targets = tuple(
@@ -375,6 +379,20 @@ def resolve_export_video_frame(
         kind=ExportVideoFrameKind.CONTENT,
         layer_targets=layer_targets,
         caption_layer=caption_layer,
+        graphics_layers=graphics_layers,
+    )
+
+
+def _graphics_at(
+    plan: ExportPlan,
+    timeline_time: Time,
+) -> tuple[ProgramGraphicsLayer, ...]:
+    """Return the frozen Title/Graphics objects visible at one frame time."""
+
+    return tuple(
+        layer
+        for layer in plan.graphics_layers
+        if layer.timeline_range.contains(timeline_time)
     )
 
 

@@ -539,6 +539,7 @@ def test_reader_rejects_a_caption_track_as_the_main_media_track() -> None:
             "audio_level_db": {"numerator": 0, "denominator": 1},
             "metadata": {},
             "caption": caption_document(_caption()),
+        "graphics": None,
             "items": [],
         }
     )

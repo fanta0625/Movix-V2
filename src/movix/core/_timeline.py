@@ -35,6 +35,7 @@ from fractions import Fraction
 
 from ._audio_mix import validate_audio_level
 from ._caption import CaptionCue, CaptionTrack
+from ._graphics import GraphicsItem, GraphicsTrack
 from ._clip import (
     Clip,
     ClipElement,
@@ -70,13 +71,20 @@ def _require_bool(value: object, *, field_name: str, entity_id: EntityId) -> boo
 
 @dataclass(frozen=True, slots=True, init=False)
 class Track:
-    """A Media Track of Clips or a Caption Track with one caption payload."""
+    """A Media Track, a Caption Track or a Title/Graphics Track.
+
+    Exactly one payload family belongs to a Track: a Media Track owns Clips, a
+    Caption Track owns one ``CaptionTrack`` and a Title/Graphics Track owns one
+    ``GraphicsTrack``. The three are distinct product objects and none of them
+    is expressed as another (there is no Clip-as-title adapter).
+    """
 
     id: EntityId
     name: str
     kind: TrackKind
     items: tuple[Clip, ...]
     caption: CaptionTrack | None
+    graphics: GraphicsTrack | None
     locked: bool
     sync_locked: bool
     muted: bool
@@ -93,6 +101,7 @@ class Track:
         metadata: Metadata | None = None,
         *,
         caption: CaptionTrack | None = None,
+        graphics: GraphicsTrack | None = None,
         locked: bool = False,
         sync_locked: bool = True,
         muted: bool = False,
@@ -101,10 +110,12 @@ class Track:
     ) -> None:
         track_id = validate_entity_id(id)
         validate_audio_level(audio_level_db)
-        if kind is TrackKind.CAPTION and audio_level_db != 0:
+        if kind in (TrackKind.CAPTION, TrackKind.GRAPHICS) and (
+            audio_level_db != 0
+        ):
             raise CoreError(
                 ErrorCode.INVALID_TRACK,
-                "Caption Tracks cannot have an audio level",
+                "Caption and Title/Graphics Tracks cannot have an audio level",
                 entity_id=track_id,
             )
         object.__setattr__(self, "audio_level_db", audio_level_db)
@@ -130,7 +141,9 @@ class Track:
         )
         resolved_muted = _require_bool(muted, field_name="muted", entity_id=track_id)
         resolved_soloed = _require_bool(soloed, field_name="soloed", entity_id=track_id)
-        if kind is TrackKind.CAPTION and (resolved_muted or resolved_soloed):
+        if kind in (TrackKind.CAPTION, TrackKind.GRAPHICS) and (
+            resolved_muted or resolved_soloed
+        ):
             raise CoreError(
                 ErrorCode.INVALID_TRACK,
                 "Track mute and solo only apply to Media Tracks",
@@ -165,10 +178,41 @@ class Track:
                     entity_id=track_id,
                     path=f"tracks.{track_id}.items",
                 )
-        elif caption is not None:
+            if graphics is not None:
+                raise CoreError(
+                    ErrorCode.INVALID_TRACK,
+                    "Only a Title/Graphics Track may own a GraphicsTrack "
+                    "payload",
+                    entity_id=track_id,
+                    details={"kind": kind.value},
+                )
+        elif kind is TrackKind.GRAPHICS:
+            if not isinstance(graphics, GraphicsTrack):
+                raise CoreError(
+                    ErrorCode.INVALID_TRACK,
+                    "A Title/Graphics Track must own a GraphicsTrack payload",
+                    entity_id=track_id,
+                    details={"reason": "graphics_payload_missing"},
+                )
+            if item_values:
+                raise CoreError(
+                    ErrorCode.TRACK_TYPE_MISMATCH,
+                    "Title/Graphics Tracks cannot contain Clips",
+                    entity_id=track_id,
+                    path=f"tracks.{track_id}.items",
+                )
+            if caption is not None:
+                raise CoreError(
+                    ErrorCode.INVALID_TRACK,
+                    "Only a Caption Track may own a CaptionTrack payload",
+                    entity_id=track_id,
+                    details={"kind": kind.value},
+                )
+        elif caption is not None or graphics is not None:
             raise CoreError(
                 ErrorCode.INVALID_TRACK,
-                "Only a Caption Track may own a CaptionTrack payload",
+                "Only a Caption Track or a Title/Graphics Track may own a "
+                "track payload",
                 entity_id=track_id,
                 details={"kind": kind.value},
             )
@@ -227,6 +271,7 @@ class Track:
         object.__setattr__(self, "muted", resolved_muted)
         object.__setattr__(self, "soloed", resolved_soloed)
         object.__setattr__(self, "caption", caption)
+        object.__setattr__(self, "graphics", graphics)
         object.__setattr__(self, "_metadata", validate_metadata(metadata))
 
     @property
@@ -243,13 +288,37 @@ class Track:
             for cue in self.caption.cues:
                 if cue.end > duration:
                     duration = cue.end
+        if self.graphics is not None:
+            for item in self.graphics.objects:
+                if item.timeline_range.end > duration:
+                    duration = item.timeline_range.end
         return duration
 
     @property
     def caption_cues(self) -> tuple[CaptionCue, ...]:
-        """Return the cue set of a Caption Track (empty for Media Tracks)."""
+        """Return the cue set of a Caption Track (empty for other Tracks)."""
 
         return () if self.caption is None else self.caption.cues
+
+    @property
+    def graphics_objects(self) -> tuple[GraphicsItem, ...]:
+        """Return the object set of a Title/Graphics Track (else empty)."""
+
+        return () if self.graphics is None else self.graphics.objects
+
+    def get_graphics_object(self, object_id: EntityId) -> GraphicsItem:
+        requested_id = validate_entity_id(object_id)
+        if self.graphics is not None:
+            for item in self.graphics.objects:
+                if item.id == requested_id:
+                    return item
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Graphics object was not found in this Track",
+            entity_id=requested_id,
+            path=f"tracks.{self.id}.graphics.objects.{requested_id}",
+            details={"entity_type": "graphics_object"},
+        )
 
     def get_caption_cue(self, cue_id: EntityId) -> CaptionCue:
         requested_id = validate_entity_id(cue_id)
@@ -382,6 +451,27 @@ class Timeline:
                     )
                 caption_cue_ids.add(cue.id)
 
+        graphics_object_ids: set[EntityId] = set()
+        for track in track_values:
+            if track.graphics is None:
+                continue
+            for item in track.graphics.objects:
+                if (
+                    item.id in clip_ids
+                    or item.id in element_ids
+                    or item.id in caption_cue_ids
+                    or item.id in graphics_object_ids
+                ):
+                    raise CoreError(
+                        ErrorCode.DUPLICATE_ID,
+                        "Graphics object ID must be unique within a Timeline",
+                        entity_id=item.id,
+                        path=(
+                            f"timelines.{timeline_id}.graphics_objects.{item.id}"
+                        ),
+                    )
+                graphics_object_ids.add(item.id)
+
         try:
             transition_values = tuple(transitions)
         except TypeError as error:
@@ -439,6 +529,18 @@ class Timeline:
         """Return every Caption Track in Timeline order."""
 
         return tuple(track for track in self.tracks if track.caption is not None)
+
+    @property
+    def graphics_tracks(self) -> tuple[Track, ...]:
+        """Return every Title/Graphics Track in Timeline order.
+
+        Timeline order is the visible stacking order, so this tuple is also the
+        Program graphics stacking order (first entry painted first).
+        """
+
+        return tuple(
+            track for track in self.tracks if track.graphics is not None
+        )
 
     def get_track(self, track_id: EntityId) -> Track:
         requested_id = validate_entity_id(track_id)
@@ -505,6 +607,34 @@ class Timeline:
             entity_id=requested_id,
             path=f"timelines.{self.id}.caption_cues.{requested_id}",
             details={"entity_type": "caption_cue"},
+        )
+
+    def get_graphics_object(self, object_id: EntityId) -> GraphicsItem:
+        requested_id = validate_entity_id(object_id)
+        for track in self.graphics_tracks:
+            for item in track.graphics_objects:
+                if item.id == requested_id:
+                    return item
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Timeline graphics object was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.graphics_objects.{requested_id}",
+            details={"entity_type": "graphics_object"},
+        )
+
+    def find_track_for_graphics_object(self, object_id: EntityId) -> Track:
+        requested_id = validate_entity_id(object_id)
+        for track in self.graphics_tracks:
+            for item in track.graphics_objects:
+                if item.id == requested_id:
+                    return track
+        raise CoreError(
+            ErrorCode.ENTITY_NOT_FOUND,
+            "Graphics object owner Track was not found",
+            entity_id=requested_id,
+            path=f"timelines.{self.id}.graphics_objects.{requested_id}",
+            details={"entity_type": "graphics_object"},
         )
 
     def find_track_for_clip(self, clip_id: EntityId) -> Track:

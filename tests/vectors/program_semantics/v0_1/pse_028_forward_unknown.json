@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "forward_unknown_seams",
   "project": {
-    "schema": "movix.project.v0.11",
+    "schema": "movix.project.v0.12",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -82,6 +82,7 @@
           "soloed": false,
           "metadata": {},
           "caption": null,
+          "graphics": null,
           "items": [
             {
               "type": "clip",
@@ -170,6 +171,7 @@
           "soloed": false,
           "metadata": {},
           "caption": null,
+          "graphics": null,
           "items": [],
           "audio_level_db": {
             "numerator": 0,

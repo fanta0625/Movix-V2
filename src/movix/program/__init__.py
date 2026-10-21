@@ -51,6 +51,7 @@ from .models import (
     ProgramUnknownCode,
     ProgramVideoLayer,
     ProgramCaptionLayer,
+    ProgramGraphicsLayer,
 )
 
 __all__ = (
@@ -80,6 +81,7 @@ __all__ = (
     "ProgramSourceKey",
     "ProgramVideoLayer",
     "ProgramCaptionLayer",
+    "ProgramGraphicsLayer",
     "ProgramAudioSpan",
     "ProgramSegment",
     "ProgramInstantVideo",

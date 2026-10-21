@@ -160,6 +160,22 @@ pub struct CaptionRenderRequest {
     pub style: CaptionStyleSpec,
 }
 
+/// One resolved text block painted by the shared text rasterizer.
+///
+/// Both the Caption stage and the Title/Lower Third stage reach the same
+/// cosmic-text layout and glyph rasterizer through `paint_text_block`. The style
+/// carries the already-validated Core fractions; `line_spacing` and
+/// `letter_spacing` are rendering-only multipliers resolved by the caller from
+/// its own exact persistent values (captions use a fixed line height and no
+/// letter spacing, Titles/Lower Thirds use their own Core fractions).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TextBlockSpec {
+    pub text: String,
+    pub style: CaptionStyleSpec,
+    pub line_spacing: f64,
+    pub letter_spacing: f64,
+}
+
 /// Font observation used by reliability gating before a burn-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionFontObservation {
@@ -236,14 +252,14 @@ impl CaptionError {
     }
 }
 
-struct SelectedFace {
-    id: fontdb::ID,
-    canonical_family: String,
-    matched_weight: u16,
-    matched_italic: bool,
+pub(crate) struct SelectedFace {
+    pub id: fontdb::ID,
+    pub canonical_family: String,
+    pub matched_weight: u16,
+    pub matched_italic: bool,
 }
 
-struct FontRuntime {
+pub(crate) struct FontRuntime {
     font_system: FontSystem,
     swash_cache: SwashCache,
 }
@@ -259,7 +275,7 @@ impl FontRuntime {
 
 static FONT_RUNTIME: OnceLock<Mutex<FontRuntime>> = OnceLock::new();
 
-fn with_runtime<T>(f: impl FnOnce(&mut FontRuntime) -> T) -> T {
+pub(crate) fn with_runtime<T>(f: impl FnOnce(&mut FontRuntime) -> T) -> T {
     let runtime = FONT_RUNTIME.get_or_init(|| Mutex::new(FontRuntime::new()));
     let mut guard = match runtime.lock() {
         Ok(guard) => guard,
@@ -277,7 +293,10 @@ fn style_distance(italic: bool, style: Style) -> u32 {
     }
 }
 
-fn select_face(db: &fontdb::Database, font: &CaptionFontSpec) -> Option<SelectedFace> {
+pub(crate) fn select_face(
+    db: &fontdb::Database,
+    font: &CaptionFontSpec,
+) -> Option<SelectedFace> {
     let requested = font.family.trim().to_lowercase();
     if requested.is_empty() {
         return None;
@@ -316,7 +335,7 @@ fn select_face(db: &fontdb::Database, font: &CaptionFontSpec) -> Option<Selected
     })
 }
 
-fn face_missing_codepoints(
+pub(crate) fn face_missing_codepoints(
     db: &fontdb::Database,
     id: fontdb::ID,
     codepoints: &BTreeSet<u32>,
@@ -346,7 +365,7 @@ fn face_missing_codepoints(
     missing
 }
 
-fn wanted_codepoints(texts: &[String]) -> BTreeSet<u32> {
+pub(crate) fn wanted_codepoints(texts: &[String]) -> BTreeSet<u32> {
     let mut codepoints = BTreeSet::new();
     for text in texts {
         for character in text.chars() {
@@ -423,7 +442,11 @@ pub fn missing_glyphs(font: &CaptionFontSpec, texts: &[String]) -> Vec<u32> {
     .unwrap_or_default()
 }
 
-fn rounded_scale(value: &Rational, scale: u32, field: &str) -> Result<i64, CaptionError> {
+pub(crate) fn rounded_scale(
+    value: &Rational,
+    scale: u32,
+    field: &str,
+) -> Result<i64, CaptionError> {
     let product = Rational::from_i64(scale as i64)
         .checked_mul(value)
         .ok_or_else(|| CaptionError::invalid_style(format!("{field} is not representable")))?;
@@ -498,8 +521,16 @@ pub fn paint_rgb24(
     if request.text.trim().is_empty() {
         return Err(CaptionError::text_empty());
     }
+    let block = TextBlockSpec {
+        text: request.text.clone(),
+        style: request.style.clone(),
+        line_spacing: CAPTION_LINE_HEIGHT_SCALE,
+        letter_spacing: 0.0,
+    };
     catch_unwind(AssertUnwindSafe(|| {
-        with_runtime(|runtime| paint_with_runtime(runtime, rgb, width, height, request, allow_fallback))
+        with_runtime(|runtime| {
+            paint_text_block(runtime, rgb, width, height, &block, allow_fallback)
+        })
     }))
     .unwrap_or_else(|_| {
         Err(CaptionError::layout_failed(
@@ -508,19 +539,25 @@ pub fn paint_rgb24(
     })
 }
 
-fn paint_with_runtime(
+/// Paint one resolved text block over an existing tightly packed RGB24 canvas.
+///
+/// This is the one text layout and glyph rasterization entry: the Caption stage
+/// and the Title/Lower Third stage both call it, so Preview and Export can never
+/// disagree about font selection, line breaking, line/letter spacing, outline,
+/// shadow, background, alpha compositing or canvas-normalised placement.
+pub(crate) fn paint_text_block(
     runtime: &mut FontRuntime,
     rgb: &mut [u8],
     width: u32,
     height: u32,
-    request: &CaptionRenderRequest,
+    block: &TextBlockSpec,
     allow_fallback: bool,
 ) -> Result<CaptionRenderReport, CaptionError> {
-    let style = &request.style;
+    let style = &block.style;
     let face = select_face(runtime.font_system.db(), &style.font)
         .ok_or_else(|| CaptionError::font_missing(&style.font.family))?;
 
-    let codepoints = wanted_codepoints(std::slice::from_ref(&request.text));
+    let codepoints = wanted_codepoints(std::slice::from_ref(&block.text));
     let missing = face_missing_codepoints(runtime.font_system.db(), face.id, &codepoints);
     let missing_glyphs: Vec<u32> = missing.iter().copied().collect();
 
@@ -532,7 +569,8 @@ fn paint_with_runtime(
     }
     let font_size = u32::try_from(font_size_i)
         .map_err(|_| CaptionError::invalid_style("Caption font size is not representable"))?;
-    let line_height = (CAPTION_LINE_HEIGHT_SCALE * font_size as f64).max(1.0);
+    let line_height = (block.line_spacing * font_size as f64).max(1.0);
+    let letter_spacing_px = (block.letter_spacing * font_size as f64) as f32;
 
     let max_width_i = rounded_scale(&style.max_width_fraction, width, "max_width_fraction")?;
     let max_width = max_width_i.max(1) as f32;
@@ -549,7 +587,7 @@ fn paint_with_runtime(
     let mut buffer = Buffer::new(&mut runtime.font_system, metrics);
     buffer.set_size(Some(max_width), None);
     buffer.set_wrap(Wrap::WordOrGlyph);
-    buffer.set_text(&request.text, &attrs, Shaping::Advanced, None);
+    buffer.set_text(&block.text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut runtime.font_system, false);
 
     let runs: Vec<RunLayout> = buffer
@@ -629,7 +667,7 @@ fn paint_with_runtime(
             CaptionAlignment::Center => ((layout_width_f - run.line_w) / 2.0).max(0.0),
             CaptionAlignment::Right => (layout_width_f - run.line_w).max(0.0),
         };
-        let origin_x = (block_left + line_offset as f64) as f32;
+        let mut origin_x = (block_left + line_offset as f64) as f32;
         for glyph in &run.glyphs {
             let start = glyph.start.min(run.text.len());
             let end = glyph.end.min(run.text.len()).max(start);
@@ -644,6 +682,9 @@ fn paint_with_runtime(
                 missing: missing_glyph,
                 fallback,
             });
+            if letter_spacing_px != 0.0 && run.text[start..end].chars().next().is_some() {
+                origin_x += letter_spacing_px;
+            }
         }
     }
 
@@ -821,7 +862,7 @@ fn paint_with_runtime(
 }
 
 #[inline]
-fn blend_pixel(accumulator: &mut [f32], index: usize, color: CaptionColor, coverage: u8) {
+pub(crate) fn blend_pixel(accumulator: &mut [f32], index: usize, color: CaptionColor, coverage: u8) {
     if coverage == 0 || color.alpha == 0 {
         return;
     }
@@ -838,7 +879,7 @@ fn blend_pixel(accumulator: &mut [f32], index: usize, color: CaptionColor, cover
 }
 
 #[inline]
-fn round_half_up(value: f32) -> u8 {
+pub(crate) fn round_half_up(value: f32) -> u8 {
     let rounded = (value + 0.5).floor();
     if rounded <= 0.0 {
         0

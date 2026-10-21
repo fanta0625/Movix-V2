@@ -2,6 +2,16 @@
 
 from .project_edits import (
     AddCaptionTrackEdit,
+    AddGraphicsTrackEdit,
+    DuplicateGraphicsObjectEdit,
+    InsertGraphicsObjectsEdit,
+    MoveGraphicsObjectEdit,
+    RemoveGraphicsObjectsEdit,
+    SetGraphicsFadeEdit,
+    SetGraphicsObjectEdit,
+    SplitGraphicsObjectEdit,
+    TrimGraphicsObjectEndEdit,
+    TrimGraphicsObjectStartEdit,
     AddClipKeyframeEdit,
     AddSequenceMarkerEdit,
     AddTimelineTransitionEdit,
@@ -97,6 +107,16 @@ from .project_session import (
 
 __all__ = [
     "AddCaptionTrackEdit",
+    "AddGraphicsTrackEdit",
+    "DuplicateGraphicsObjectEdit",
+    "InsertGraphicsObjectsEdit",
+    "MoveGraphicsObjectEdit",
+    "RemoveGraphicsObjectsEdit",
+    "SetGraphicsFadeEdit",
+    "SetGraphicsObjectEdit",
+    "SplitGraphicsObjectEdit",
+    "TrimGraphicsObjectEndEdit",
+    "TrimGraphicsObjectStartEdit",
     "AddClipKeyframeEdit",
     "AddSequenceMarkerEdit",
     "AddTimelineTransitionEdit",

@@ -373,6 +373,7 @@ def _subtitle_only_project(
             "metadata": {},
             "items": [],
             "caption": _caption_payload(),
+            "graphics": None,
         }
     ]
     with open(target, "w", encoding="utf-8") as handle:
@@ -3380,6 +3381,7 @@ def _multi_track_project(
             "metadata": {},
             "items": [],
             "caption": _caption_payload() if kind == "caption" else None,
+            "graphics": None,
         }
         for track_id, name, kind, locked in tracks
     ]
@@ -3906,6 +3908,7 @@ def _main_track_project(
                 "metadata": {},
                 "items": [],
                 "caption": None,
+                "graphics": None,
             },
         )
     if clear_audio_items:

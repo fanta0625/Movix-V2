@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.export_plan.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.11",
+    "schema": "movix.project.v0.12",
     "id": "export-vector-project",
     "name": "Export vector",
     "metadata": {},
@@ -114,6 +114,7 @@
           },
           "metadata": {},
           "caption": null,
+          "graphics": null,
           "items": [
             {
               "type": "clip",

@@ -24,7 +24,7 @@ from movix.core import (
     VideoFrameRateMode,
 )
 from movix.media import AudioSampleWindow, audio_sample_index_at_or_after
-from movix.program import ProgramCaptionLayer
+from movix.program import ProgramCaptionLayer, ProgramGraphicsLayer
 
 from .errors import ExportPlanErrorCode, _export_plan_error
 
@@ -418,6 +418,7 @@ class ExportVideoFrameTarget:
     kind: ExportVideoFrameKind
     layer_targets: tuple[ExportLayerFrameTarget, ...] = ()
     caption_layer: ProgramCaptionLayer | None = None
+    graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.layer_targets, tuple):
@@ -440,6 +441,14 @@ class ExportVideoFrameTarget:
             raise TypeError(
                 "ExportVideoFrameTarget caption_layer must be a "
                 "ProgramCaptionLayer or None"
+            )
+        if not isinstance(self.graphics_layers, tuple) or any(
+            not isinstance(value, ProgramGraphicsLayer)
+            for value in self.graphics_layers
+        ):
+            raise TypeError(
+                "ExportVideoFrameTarget graphics_layers must contain "
+                "ProgramGraphicsLayer values"
             )
 
 
@@ -599,6 +608,7 @@ class ExportPlan:
     audio_padding_window: AudioOutputWindow | None
     source_revision_requests: tuple[SourceRevisionRequest, ...]
     caption_layers: tuple[ProgramCaptionLayer, ...] = ()
+    graphics_layers: tuple[ProgramGraphicsLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if self.plan_version != EXPORT_PLAN_VERSION:
@@ -626,6 +636,14 @@ class ExportPlan:
         ):
             raise TypeError(
                 "ExportPlan caption_layers must contain ProgramCaptionLayer "
+                "values"
+            )
+        if not isinstance(self.graphics_layers, tuple) or any(
+            not isinstance(value, ProgramGraphicsLayer)
+            for value in self.graphics_layers
+        ):
+            raise TypeError(
+                "ExportPlan graphics_layers must contain ProgramGraphicsLayer "
                 "values"
             )
         object.__setattr__(self, "segments", segments)

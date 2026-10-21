@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from ._caption import CaptionTrack
 from ._caption_codec import caption_document, parse_caption
+from ._graphics import GraphicsTrack
+from ._graphics_codec import graphics_document, parse_graphics
 from ._clip import Clip
 from ._clip_codec import (
     clip_document,
@@ -66,6 +68,7 @@ __all__ = (
     "TIMELINE_DOCUMENT_FIELDS",
     "TRACK_DOCUMENT_FIELDS",
     "TRACK_KIND_CAPTION_TOKEN",
+    "TRACK_KIND_GRAPHICS_TOKEN",
     "TRACK_KIND_MEDIA_TOKEN",
     "parse_timeline",
     "parse_track",
@@ -76,6 +79,7 @@ __all__ = (
 
 TRACK_KIND_MEDIA_TOKEN = TrackKind.MEDIA.value
 TRACK_KIND_CAPTION_TOKEN = TrackKind.CAPTION.value
+TRACK_KIND_GRAPHICS_TOKEN = TrackKind.GRAPHICS.value
 
 
 def parse_track_kind(value: object, path: str) -> TrackKind:
@@ -85,10 +89,11 @@ def parse_track_kind(value: object, path: str) -> TrackKind:
     if token not in {
         TrackKind.MEDIA.value,
         TrackKind.CAPTION.value,
+        TrackKind.GRAPHICS.value,
     }:
         raise ProjectFormatError(
             ProjectFormatErrorCode.INVALID_FIELD,
-            "Track kind must be media or caption",
+            "Track kind must be media, caption or graphics",
             path=path,
             details={"value": token},
         )
@@ -106,6 +111,7 @@ TRACK_DOCUMENT_FIELDS = frozenset(
         "audio_level_db",
         "metadata",
         "caption",
+        "graphics",
         "items",
     }
 )
@@ -145,6 +151,11 @@ def track_document(track: Track) -> dict[str, JSONValue]:
         "caption": (
             None if track.caption is None else caption_document(track.caption)
         ),
+        "graphics": (
+            None
+            if track.graphics is None
+            else graphics_document(track.graphics)
+        ),
         "items": [clip_document(item) for item in track.items],
     }
 
@@ -175,6 +186,13 @@ def parse_track(
         else parse_caption(caption_value, f"{path}.caption")
     )
 
+    graphics_value = _required(data, "graphics", f"{path}.graphics")
+    graphics: GraphicsTrack | None = (
+        None
+        if graphics_value is None
+        else parse_graphics(graphics_value, f"{path}.graphics")
+    )
+
     items: list[Clip] = []
     for index, item in enumerate(
         _array(_required(data, "items", f"{path}.items"), f"{path}.items")
@@ -195,6 +213,7 @@ def parse_track(
             ),
             kind=kind,
             caption=caption,
+            graphics=graphics,
             audio_level_db=_parse_signed_rational(
                 _required(data, "audio_level_db", f"{path}.audio_level_db"),
                 f"{path}.audio_level_db",

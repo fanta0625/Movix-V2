@@ -28,7 +28,7 @@ from movix.core import (
 from movix.core._media_locator_codec import ProjectDocumentContext
 from movix.core._media_target import MediaPathFlavor
 from movix.core._project_codec import (
-    PROJECT_JSON_V11_SCHEMA,
+    PROJECT_JSON_SCHEMA,
     project_from_dict,
     project_to_dict,
 )
@@ -174,7 +174,7 @@ def test_frame_misaligned_cue_is_rejected_by_the_project() -> None:
 def test_codec_roundtrip_preserves_caption_language_style_and_cues() -> None:
     project = _project()
     document = project_to_dict(project, target_context=_context())
-    assert document["schema"] == PROJECT_JSON_V11_SCHEMA
+    assert document["schema"] == PROJECT_JSON_SCHEMA
     assert document["sequence"]["main_caption_track_id"] == "track-caption"
     restored = project_from_dict(document, source_context=_context())
     assert restored.timeline == project.timeline

@@ -61,7 +61,8 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [TIMELINE_CORE_PYTHON_API_V0_2.md](core/TIMELINE_CORE_PYTHON_API_V0_2.md) | Historical / Superseded：旧Timeline API；§12保留独立音频/unlink语义，当前导出以代码为准 |
 | [SEQUENCE_PROGRAM_MODEL_V0_1.md](core/SEQUENCE_PROGRAM_MODEL_V0_1.md) | 单Sequence/单graph、ProgramSettings与Core Project模型 |
 | [PROJECT_JSON_V0_4.md](formats/PROJECT_JSON_V0_4.md) | Historical / Superseded：旧 Project JSON、reader/writer 与 `av_clip_links` 模型；已被 v0.5/v0.6 取代，不再被当前 reader/writer 接受 |
-| [PROJECT_JSON_V0_11.md](formats/PROJECT_JSON_V0_11.md) | 当前唯一 Project JSON：v0.11 Caption Track（`kind: "caption"` + `caption` payload + `sequence.main_caption_track_id`），删除 SUBTITLE 轨/元素；无历史 reader |
+| [PROJECT_JSON_V0_12.md](formats/PROJECT_JSON_V0_12.md) | 当前唯一 Project JSON：v0.12 = v0.11 + `tracks[].graphics`（Title/Lower Third/Graphic 对象、样式、背景与 Fade）；旧文档被结构化拒绝 |
+| [PROJECT_JSON_V0_11.md](formats/PROJECT_JSON_V0_11.md) | Historical / Superseded：v0.11 Caption Track（`kind: "caption"` + `caption` payload + `main_caption_track_id`）；由 v0.12 取代，当前 reader 拒绝 | 当前唯一 Project JSON：v0.11 Caption Track（`kind: "caption"` + `caption` payload + `sequence.main_caption_track_id`），删除 SUBTITLE 轨/元素；无历史 reader |
 | [PROJECT_JSON_V0_10.md](formats/PROJECT_JSON_V0_10.md) | Historical / Superseded：v0.10 颜色 schema，由 v0.11 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_9.md](formats/PROJECT_JSON_V0_9.md) | Historical / Superseded：v0.9 compositing/effect/transition schema，由 v0.10 取代，当前 reader 拒绝 |
 | [PROJECT_JSON_V0_8.md](formats/PROJECT_JSON_V0_8.md) | Historical / Superseded：v0.8 compositing/transition schema，由 v0.9 取代，当前 reader 拒绝 |
@@ -99,6 +100,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | --- | --- |
 | [EFFECTS_COMPOSITING_CONTRACT_V0_1.md](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md) | Clip Transform + Opacity/blend 多层合成、effect stack/mask、transition 与编辑/静态重置契约；当前验收状态见 Context |
 | [COLOR_MANAGEMENT_CONTRACT_V0_1.md](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md) | 第一代 SDR/BT.709 输入颜色事实与解释、Clip 基础校色、Reset/Bypass、三种 Program scopes、处理顺序与 Preview/Export 一致性 |
+| [TITLES_GRAPHICS_CONTRACT_V0_1.md](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md) | Title/Lower Third/Graphic 持久模型、Fade 政策、Program 图层、共享 Rust 图文光栅化、字体可靠性与 Burn-in 阻塞语义 |
 | [CAPTION_EDITING_SRT_CONTRACT_V0_1.md](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md) | Caption Track/cue/统一样式/主要轨、SRT 毫秒↔帧政策、导入候选、字体可靠性、共享光栅化、Burn-in 与 SRT sidecar 语义与错误码 |
 
 ### 3.5 App、Workspace与Preview
@@ -165,6 +167,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 
 | 文档 | 用途 |
 | --- | --- |
+| [2026-10-22 Titles / Graphics 首次 P1](../tests/manual_smoke/2026-10-22-titles-graphics.md) | Title/Lower Third/Graphic 的 Core/codec/editing/Program/共享渲染/Export 自动证据范围与未覆盖边界 |
 | [2026-10-18 产品后续工作人工 smoke](../tests/manual_smoke/2026-10-18-product-followthrough.md) | Transform/Opacity/Preview 复审、媒体组合筛选、导出常规覆盖与 Element/Track 音频控制及 meter 的累计正式入口验收 |
 | [2026-10-20 字幕编辑与 SRT 交付](../tests/manual_smoke/2026-10-20-caption-srt.md) | Caption 自动验收范围（真实 Workspace 控件、Preview 像素、Export 真实 backend、SRT sidecar）与未覆盖的物理 GUI 边界 |
 | [2026-09-07 人工 smoke](../test/人工smoke/2026-09-07.md) | SSH 工作后的本地 Windows 操作步骤、结果填写与累计延期项 |

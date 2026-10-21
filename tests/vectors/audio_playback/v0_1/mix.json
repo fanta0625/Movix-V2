@@ -1,7 +1,7 @@
 {
   "vector_schema": "movix.audio_playback.vector.v0.1",
   "project": {
-    "schema": "movix.project.v0.11",
+    "schema": "movix.project.v0.12",
     "id": "multi-audio-project",
     "name": "Movix Multi-audio Acceptance",
     "metadata": {},
@@ -78,6 +78,7 @@
           "soloed": false,
           "metadata": {},
           "caption": null,
+          "graphics": null,
           "items": [
             {
               "type": "clip",
@@ -149,6 +150,7 @@
           "soloed": false,
           "metadata": {},
           "caption": null,
+          "graphics": null,
           "items": [
             {
               "type": "clip",

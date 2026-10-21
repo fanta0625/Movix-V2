@@ -1,5 +1,5 @@
 {
-  "schema": "movix.project.v0.11",
+  "schema": "movix.project.v0.12",
   "id": "project-main",
   "name": "Movix Linked A/V Bound Sample",
   "metadata": {},
@@ -465,6 +465,7 @@
         },
         "metadata": {},
         "caption": null,
+        "graphics": null,
         "items": [
           {
             "type": "clip",
@@ -910,6 +911,7 @@
         },
         "metadata": {},
         "caption": null,
+        "graphics": null,
         "items": [
           {
             "type": "clip",

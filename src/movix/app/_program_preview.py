@@ -20,7 +20,12 @@ from movix.program import (
     ProgramExecutionWindowVideoSample,
     compile_program_execution_window,
 )
-from movix.ui import PreviewCaptionRequest, PreviewLayerRequest, PreviewRequest
+from movix.ui import (
+    PreviewCaptionRequest,
+    PreviewGraphicsObject,
+    PreviewLayerRequest,
+    PreviewRequest,
+)
 
 from .preview_audio import (
     PreviewAudioResolution,
@@ -133,7 +138,8 @@ class _ProgramPreviewProjection:
             # a cue stays a gap.
             frame_time = self._frame_time(at)
             caption = self._caption_request(frame_time)
-            if caption is None:
+            graphics = self._graphics_request(frame_time)
+            if caption is None and not graphics:
                 return None
             return PreviewRequest(
                 generation=generation,
@@ -142,6 +148,7 @@ class _ProgramPreviewProjection:
                 canvas=canvas,
                 layers=(),
                 caption=caption,
+                graphics=graphics,
             )
         frame_time = samples[0].program_time
         return PreviewRequest(
@@ -151,6 +158,7 @@ class _ProgramPreviewProjection:
             canvas=canvas,
             layers=tuple(self._layer_request(sample) for sample in samples),
             caption=self._caption_request(frame_time),
+            graphics=self._graphics_request(frame_time),
         )
 
     def _frame_time(self, at: Time) -> Time:
@@ -190,6 +198,31 @@ class _ProgramPreviewProjection:
             timeline_range=layer.timeline_range,
             frame_time=at if layer.frame_time is None else layer.frame_time,
             fallback_allowed=True,
+        )
+
+    def _graphics_request(
+        self,
+        at: Time,
+    ) -> tuple[PreviewGraphicsObject, ...]:
+        """Project the visible Title/Graphics objects of one Program time.
+
+        Visibility, Track order and the persistent object values are owned by
+        the Program execution window; the per-frame Fade alpha is resolved here
+        by the one Core policy (``ProgramGraphicsLayer.alpha_at``), so Preview
+        and Export cannot diverge. Preview is a monitor, so a restricted
+        (fallback) paint is allowed here whereas Export refuses it.
+        """
+
+        layers = self._window.graphics_at(at)
+        return tuple(
+            PreviewGraphicsObject(
+                track_id=layer.track_id,
+                object_id=layer.object_id,
+                graphic=layer.graphics,
+                opacity=layer.alpha_at(at),
+                fallback_allowed=True,
+            )
+            for layer in layers
         )
 
     def _layer_request(

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import TypeVar
 
 from movix.core import (
     AudioStream,
@@ -176,6 +179,30 @@ def make_export_scenario(
         video_track_id=media_track.id,
         audio_track_id=media_track.id,
     )
+
+
+_T = TypeVar("_T")
+
+
+def run_on_export_worker_thread(work: Callable[[], _T]) -> _T:
+    """Run `work` on the worker thread the product exports on.
+
+    `ExportCoordinator` submits every real PyAV job to its own
+    `ThreadPoolExecutor`, so the backend never runs on the thread that owns the
+    GUI.  A fresh thread also starts without a COM apartment, which the explicit
+    Media Foundation provider (`ffmpeg.h264_mf`) needs: the Media Foundation
+    transform it creates requires a multithreaded apartment, and
+    `avcodec_open2` fails with `EINVAL` when the calling thread is already a
+    single-threaded apartment.  Qt Multimedia audio turns the thread that starts
+    it into an STA for the rest of the process, so a suite that ran real Qt
+    audio earlier leaves the pytest main thread unable to open this provider.  A
+    backend test that must prove the provider's output contract therefore uses
+    the same thread boundary as the product instead of inheriting the main
+    thread's apartment.
+    """
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(work).result()
 
 
 def insert_linked_av_composite(

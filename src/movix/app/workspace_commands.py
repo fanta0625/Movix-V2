@@ -141,6 +141,19 @@ from .caption_commands import (
     build_caption_track_request,
     validate_caption_import_binding,
 )
+from .graphics_commands import (
+    AddGraphicsObjectCommandPayload,
+    AddGraphicsTrackCommandPayload,
+    DuplicateGraphicsObjectCommandPayload,
+    MoveGraphicsObjectCommandPayload,
+    RemoveGraphicsObjectsCommandPayload,
+    SetGraphicsFadeCommandPayload,
+    SetGraphicsObjectCommandPayload,
+    SplitGraphicsObjectCommandPayload,
+    TrimGraphicsObjectCommandPayload,
+    build_graphics_object_request,
+    build_graphics_track_request,
+)
 from .timeline_editing import TimelineEditCoordinator, _main_track_id
 from .workspace import (
     CloseProjectTabRequest,
@@ -348,6 +361,15 @@ class CommandId(str, Enum):
     EDIT_REMOVE_CAPTION_CUES = "edit.remove_caption_cues"
     EDIT_SPLIT_CAPTION_CUE = "edit.split_caption_cue"
     EDIT_MERGE_CAPTION_CUES = "edit.merge_caption_cues"
+    EDIT_ADD_GRAPHICS_TRACK = "edit.add_graphics_track"
+    EDIT_ADD_GRAPHICS_OBJECT = "edit.add_graphics_object"
+    EDIT_SET_GRAPHICS_OBJECT = "edit.set_graphics_object"
+    EDIT_SET_GRAPHICS_FADE = "edit.set_graphics_fade"
+    EDIT_MOVE_GRAPHICS_OBJECT = "edit.move_graphics_object"
+    EDIT_TRIM_GRAPHICS_OBJECT = "edit.trim_graphics_object"
+    EDIT_SPLIT_GRAPHICS_OBJECT = "edit.split_graphics_object"
+    EDIT_DUPLICATE_GRAPHICS_OBJECT = "edit.duplicate_graphics_object"
+    EDIT_REMOVE_GRAPHICS_OBJECTS = "edit.remove_graphics_objects"
     CAPTION_IMPORT_COMMIT = "caption.import_commit"
     EXPORT_CAPTION_SIDECAR = "export.caption_sidecar"
 
@@ -2916,6 +2938,132 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EDIT_REMOVE_CAPTION_CUES, _C, None, _LOCAL, (RemoveCaptionCuesCommandPayload,), _NO_RESUME, "editing.remove_caption_cues", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
     _definition(CommandId.EDIT_SPLIT_CAPTION_CUE, _C, None, _LOCAL, (SplitCaptionCueCommandPayload,), _NO_RESUME, "editing.split_caption_cue", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
     _definition(CommandId.EDIT_MERGE_CAPTION_CUES, _C, None, _LOCAL, (MergeCaptionCuesCommandPayload,), _NO_RESUME, "editing.merge_caption_cues", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
+    _definition(
+        CommandId.EDIT_ADD_GRAPHICS_TRACK,
+        _C,
+        None,
+        _LOCAL,
+        (AddGraphicsTrackCommandPayload,),
+        _NO_RESUME,
+        "editing.add_graphics_track",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_track",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_ADD_GRAPHICS_OBJECT,
+        _C,
+        None,
+        _LOCAL,
+        (AddGraphicsObjectCommandPayload,),
+        _NO_RESUME,
+        "editing.add_graphics_object",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_object",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_GRAPHICS_OBJECT,
+        _C,
+        None,
+        _LOCAL,
+        (SetGraphicsObjectCommandPayload,),
+        _NO_RESUME,
+        "editing.set_graphics_object",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_object",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SET_GRAPHICS_FADE,
+        _C,
+        None,
+        _LOCAL,
+        (SetGraphicsFadeCommandPayload,),
+        _NO_RESUME,
+        "editing.set_graphics_fade",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_fade",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_MOVE_GRAPHICS_OBJECT,
+        _C,
+        None,
+        _LOCAL,
+        (MoveGraphicsObjectCommandPayload,),
+        _NO_RESUME,
+        "editing.move_graphics_object",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_object",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_TRIM_GRAPHICS_OBJECT,
+        _C,
+        None,
+        _LOCAL,
+        (TrimGraphicsObjectCommandPayload,),
+        _NO_RESUME,
+        "editing.trim_graphics_object",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_object",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_SPLIT_GRAPHICS_OBJECT,
+        _C,
+        None,
+        _LOCAL,
+        (SplitGraphicsObjectCommandPayload,),
+        _NO_RESUME,
+        "editing.split_graphics_object",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_object",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_DUPLICATE_GRAPHICS_OBJECT,
+        _C,
+        None,
+        _LOCAL,
+        (DuplicateGraphicsObjectCommandPayload,),
+        _NO_RESUME,
+        "editing.duplicate_graphics_object",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_object",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_REMOVE_GRAPHICS_OBJECTS,
+        _C,
+        None,
+        _LOCAL,
+        (RemoveGraphicsObjectsCommandPayload,),
+        _NO_RESUME,
+        "editing.remove_graphics_objects",
+        (_T, _P),
+        _PRODUCT,
+        "graphics_object",
+        "edit",
+        "project_edit",
+    ),
     _definition(CommandId.CAPTION_IMPORT_COMMIT, _C, None, _LOCAL, (CaptionImportCommandPayload,), _NO_RESUME, "editing.import_caption", (_T, _P), _PRODUCT, "caption_import", "edit", "project_edit"),
     _definition(CommandId.EXPORT_CAPTION_SIDECAR, _C, None, _LOCAL, (CaptionSidecarCommandPayload,), _NO_RESUME, "export.caption_sidecar", (_T,), _PRODUCT, "caption_sidecar", "view", "effect"),
 )
@@ -2938,6 +3086,23 @@ _CAPTION_TRACK_COMMANDS = frozenset(
         CommandId.EDIT_SET_CAPTION_LANGUAGE,
         CommandId.EDIT_SET_CAPTION_STYLE,
         CommandId.EDIT_REPLACE_CAPTION_FONT,
+    }
+)
+_GRAPHICS_TRACK_COMMANDS = frozenset(
+    {
+        CommandId.EDIT_ADD_GRAPHICS_TRACK,
+    }
+)
+_GRAPHICS_OBJECT_COMMANDS = frozenset(
+    {
+        CommandId.EDIT_ADD_GRAPHICS_OBJECT,
+        CommandId.EDIT_SET_GRAPHICS_OBJECT,
+        CommandId.EDIT_SET_GRAPHICS_FADE,
+        CommandId.EDIT_MOVE_GRAPHICS_OBJECT,
+        CommandId.EDIT_TRIM_GRAPHICS_OBJECT,
+        CommandId.EDIT_SPLIT_GRAPHICS_OBJECT,
+        CommandId.EDIT_DUPLICATE_GRAPHICS_OBJECT,
+        CommandId.EDIT_REMOVE_GRAPHICS_OBJECTS,
     }
 )
 _CAPTION_CUE_COMMANDS = frozenset(
@@ -4746,6 +4911,50 @@ class WorkspaceCommandRouter:
             if b_projection is None:
                 raise AssertionError("Caption command requires a target projection")
             request_or_reason = build_caption_cue_request(
+                b_projection.session.editing.version,
+                invocation.payload,
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in _GRAPHICS_TRACK_COMMANDS:
+            if b_projection is None:
+                raise AssertionError(
+                    "Graphics command requires a target projection"
+                )
+            request_or_reason = build_graphics_track_request(
+                b_projection.session.editing.version,
+                invocation.payload,
+            )
+            if isinstance(request_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", request_or_reason),),
+                )
+            result = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id in _GRAPHICS_OBJECT_COMMANDS:
+            if b_projection is None:
+                raise AssertionError(
+                    "Graphics command requires a target projection"
+                )
+            request_or_reason = build_graphics_object_request(
                 b_projection.session.editing.version,
                 invocation.payload,
             )

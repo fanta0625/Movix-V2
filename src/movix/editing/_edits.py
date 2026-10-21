@@ -28,6 +28,12 @@ from uuid import uuid4
 
 from movix.core import (
     AnimatableParameter,
+    GraphicObject,
+    GraphicsFade,
+    GraphicsItem,
+    GraphicsTrack,
+    LowerThirdObject,
+    TitleObject,
     Asset,
     CaptionCue,
     CaptionFont,
@@ -143,6 +149,16 @@ def _require_keyframe_value(
 
 __all__ = (
     "AddCaptionTrackEdit",
+    "AddGraphicsTrackEdit",
+    "DuplicateGraphicsObjectEdit",
+    "InsertGraphicsObjectsEdit",
+    "MoveGraphicsObjectEdit",
+    "RemoveGraphicsObjectsEdit",
+    "SetGraphicsFadeEdit",
+    "SetGraphicsObjectEdit",
+    "SplitGraphicsObjectEdit",
+    "TrimGraphicsObjectEndEdit",
+    "TrimGraphicsObjectStartEdit",
     "AddClipEffectEdit",
     "AddClipKeyframeEdit",
     "AddTimelineTransitionEdit",
@@ -1527,6 +1543,274 @@ class MergeCaptionCuesEdit:
         if not isinstance(self.text, str) or not self.text.strip():
             raise ValueError("merged caption text must be non-empty")
 
+
+def _require_graphics_objects(
+    value: object,
+    *,
+    field_name: str = "objects",
+) -> tuple[object, ...]:
+    if not isinstance(value, tuple):
+        raise TypeError(f"{field_name} must be a tuple")
+    if not value:
+        raise ValueError(f"{field_name} must not be empty")
+    ids = [getattr(item, "id", None) for item in value]
+    if any(item_id is None for item_id in ids):
+        raise TypeError(
+            f"{field_name} must contain graphics object values"
+        )
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"{field_name} ids must be unique")
+    return value
+
+
+def _require_graphics_object(value: object, *, field_name: str) -> object:
+    if not isinstance(value, (TitleObject, LowerThirdObject, GraphicObject)):
+        raise TypeError(f"{field_name} must be a graphics object")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class AddGraphicsTrackEdit:
+    """Append one Title/Graphics Track with its initial object set."""
+
+    track_id: EntityId
+    name: str
+    objects: tuple[GraphicsItem, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.name, str):
+            raise TypeError("name must be a string")
+        if not isinstance(self.objects, tuple):
+            raise TypeError("objects must be a tuple")
+        for item in self.objects:
+            _require_graphics_object(item, field_name="objects")
+
+
+@dataclass(frozen=True, slots=True)
+class InsertGraphicsObjectsEdit:
+    """Add graphics objects to one Title/Graphics Track."""
+
+    track_id: EntityId
+    objects: tuple[GraphicsItem, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "objects",
+            _require_graphics_objects(self.objects),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SetGraphicsObjectEdit:
+    """Replace the whole value of one graphics object (content, style, time)."""
+
+    track_id: EntityId
+    object: GraphicsItem
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        _require_graphics_object(self.object, field_name="object")
+
+
+@dataclass(frozen=True, slots=True)
+class SetGraphicsFadeEdit:
+    """Set, clear or reset the own Fade In / Fade Out of one object."""
+
+    track_id: EntityId
+    object_id: EntityId
+    fade: GraphicsFade
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_id",
+            _require_entity_id(self.object_id, field_name="object_id"),
+        )
+        if not isinstance(self.fade, GraphicsFade):
+            raise TypeError("fade must be a GraphicsFade")
+
+
+@dataclass(frozen=True, slots=True)
+class MoveGraphicsObjectEdit:
+    """Move one graphics object in program time, keeping content and Fade."""
+
+    track_id: EntityId
+    object_id: EntityId
+    at: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_id",
+            _require_entity_id(self.object_id, field_name="object_id"),
+        )
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+
+
+@dataclass(frozen=True, slots=True)
+class TrimGraphicsObjectStartEdit:
+    """Trim one graphics object's start; the Fade must still fit."""
+
+    track_id: EntityId
+    object_id: EntityId
+    at: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_id",
+            _require_entity_id(self.object_id, field_name="object_id"),
+        )
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+
+
+@dataclass(frozen=True, slots=True)
+class TrimGraphicsObjectEndEdit:
+    """Trim one graphics object's end; the Fade must still fit."""
+
+    track_id: EntityId
+    object_id: EntityId
+    at: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_id",
+            _require_entity_id(self.object_id, field_name="object_id"),
+        )
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+
+
+@dataclass(frozen=True, slots=True)
+class SplitGraphicsObjectEdit:
+    """Split one graphics object at an exact frame boundary.
+
+    The left half keeps the original identity and its Fade In, and the right half
+    gets the caller-provided new identity and the original Fade Out. Splitting
+    inside an active Fade window is rejected, because no fixed-duration pair can
+    reproduce the original per-frame alpha on both sides.
+    """
+
+    track_id: EntityId
+    object_id: EntityId
+    at: Time
+    right_object_id: EntityId
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_id",
+            _require_entity_id(self.object_id, field_name="object_id"),
+        )
+        object.__setattr__(
+            self,
+            "right_object_id",
+            _require_entity_id(
+                self.right_object_id, field_name="right_object_id"
+            ),
+        )
+        if self.object_id == self.right_object_id:
+            raise ValueError("split requires a new right object id")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+
+
+@dataclass(frozen=True, slots=True)
+class DuplicateGraphicsObjectEdit:
+    """Copy one graphics object to a new identity at one program time."""
+
+    track_id: EntityId
+    object_id: EntityId
+    new_object_id: EntityId
+    at: Time
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_id",
+            _require_entity_id(self.object_id, field_name="object_id"),
+        )
+        object.__setattr__(
+            self,
+            "new_object_id",
+            _require_entity_id(
+                self.new_object_id, field_name="new_object_id"
+            ),
+        )
+        if self.object_id == self.new_object_id:
+            raise ValueError("duplicate requires a new object id")
+        if not isinstance(self.at, Time):
+            raise TypeError("at must be a Time")
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveGraphicsObjectsEdit:
+    """Remove one or more graphics objects from one Title/Graphics Track."""
+
+    track_id: EntityId
+    object_ids: tuple[EntityId, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        object.__setattr__(
+            self,
+            "object_ids",
+            _require_track_ids(self.object_ids, field_name="object_ids"),
+        )
+
+
 GraphEditOperation = (
     AppendClipsEdit
     | PlaceClipsEdit
@@ -1589,6 +1873,16 @@ GraphEditOperation = (
     | RemoveCaptionCuesEdit
     | SplitCaptionCueEdit
     | MergeCaptionCuesEdit
+    | AddGraphicsTrackEdit
+    | InsertGraphicsObjectsEdit
+    | SetGraphicsObjectEdit
+    | SetGraphicsFadeEdit
+    | MoveGraphicsObjectEdit
+    | TrimGraphicsObjectStartEdit
+    | TrimGraphicsObjectEndEdit
+    | SplitGraphicsObjectEdit
+    | DuplicateGraphicsObjectEdit
+    | RemoveGraphicsObjectsEdit
     | ReplaceProgramSettingsEdit
     | AddSequenceMarkerEdit
     | MoveSequenceMarkerEdit
@@ -1659,6 +1953,16 @@ _DEFAULT_NAMES = {
     RemoveCaptionCuesEdit: "Remove Caption Cues",
     SplitCaptionCueEdit: "Split Caption Cue",
     MergeCaptionCuesEdit: "Merge Caption Cues",
+    AddGraphicsTrackEdit: "Add Title/Graphics Track",
+    InsertGraphicsObjectsEdit: "Add Graphics Object",
+    SetGraphicsObjectEdit: "Update Graphics Object",
+    SetGraphicsFadeEdit: "Set Graphics Fade",
+    MoveGraphicsObjectEdit: "Move Graphics Object",
+    TrimGraphicsObjectStartEdit: "Trim Graphics Object Start",
+    TrimGraphicsObjectEndEdit: "Trim Graphics Object End",
+    SplitGraphicsObjectEdit: "Split Graphics Object",
+    DuplicateGraphicsObjectEdit: "Duplicate Graphics Object",
+    RemoveGraphicsObjectsEdit: "Delete Graphics Object",
     ReplaceProgramSettingsEdit: "Replace Program Settings",
     AddSequenceMarkerEdit: "Add Sequence Marker",
     MoveSequenceMarkerEdit: "Move Sequence Marker",
@@ -2366,6 +2670,37 @@ def _apply_operation(
     if isinstance(
         operation,
         (
+            AddGraphicsTrackEdit,
+            InsertGraphicsObjectsEdit,
+            SetGraphicsObjectEdit,
+            SetGraphicsFadeEdit,
+            MoveGraphicsObjectEdit,
+            TrimGraphicsObjectStartEdit,
+            TrimGraphicsObjectEndEdit,
+            SplitGraphicsObjectEdit,
+            DuplicateGraphicsObjectEdit,
+            RemoveGraphicsObjectsEdit,
+        ),
+    ):
+        candidate = project._clone_for_edit()
+        editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+        if isinstance(operation, AddGraphicsTrackEdit):
+            editor.add_track(
+                track_id=operation.track_id,
+                name=operation.name,
+                kind=TrackKind.GRAPHICS,
+                graphics=GraphicsTrack(operation.objects),
+            )
+        else:
+            track = candidate.timeline.get_track(operation.track_id)
+            graphics = _require_graphics_payload(track)
+            updated = _apply_graphics_operation(graphics, operation)
+            editor.replace_graphics(operation.track_id, updated)
+        candidate.validate()
+        return candidate
+    if isinstance(
+        operation,
+        (
             RenameTrackEdit,
             ReorderTrackEdit,
             SetTrackLockEdit,
@@ -2762,6 +3097,151 @@ def _apply_operation(
     raise CoreError(
         ErrorCode.INVALID_OPERATION,
         "Unsupported composite edit operation",
+        details={"value_type": type(operation).__name__},
+    )
+
+
+
+
+def _require_graphics_payload(track: Track) -> GraphicsTrack:
+    if track.graphics is None:
+        raise CoreError(
+            ErrorCode.TRACK_TYPE_MISMATCH,
+            "Graphics edit requires a Title/Graphics Track",
+            entity_id=track.id,
+            details={"track_kind": track.kind.value},
+        )
+    return track.graphics
+
+
+def _apply_graphics_operation(
+    graphics: GraphicsTrack,
+    operation: GraphEditOperation,
+) -> GraphicsTrack:
+    """Return the object set one graphics operation publishes.
+
+    Every branch resolves the target object by identity first, so an unknown id
+    is a typed rejection and nothing is partially applied. The payload value
+    objects revalidate non-overlap, Fade capacity and kind-specific structure, so
+    an illegal result never reaches the Timeline.
+    """
+
+    if isinstance(operation, InsertGraphicsObjectsEdit):
+        return graphics.with_objects((*graphics.objects, *operation.objects))
+    if isinstance(operation, SetGraphicsObjectEdit):
+        return graphics.replace_object(operation.object)
+    if isinstance(operation, RemoveGraphicsObjectsEdit):
+        remaining = graphics
+        for object_id in operation.object_ids:
+            remaining = remaining.remove_object(object_id)
+        return remaining
+    if isinstance(operation, SetGraphicsFadeEdit):
+        item = graphics.object(operation.object_id)
+        return graphics.replace_object(item.with_fade(operation.fade))
+    if isinstance(operation, MoveGraphicsObjectEdit):
+        item = graphics.object(operation.object_id)
+        return graphics.replace_object(
+            item.with_timeline_range(
+                TimeRange(operation.at, item.timeline_range.duration)
+            )
+        )
+    if isinstance(operation, DuplicateGraphicsObjectEdit):
+        item = graphics.object(operation.object_id)
+        copy = item.with_identity(operation.new_object_id).with_timeline_range(
+            TimeRange(operation.at, item.timeline_range.duration)
+        )
+        return graphics.with_objects((*graphics.objects, copy))
+    if isinstance(operation, TrimGraphicsObjectStartEdit):
+        item = graphics.object(operation.object_id)
+        # A graphics object has no source window, so its start may be trimmed
+        # inwards or extended outwards; only a non-empty range is required.
+        if not (Time.zero() <= operation.at < item.timeline_range.end):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Graphics trim start must stay before the object end",
+                entity_id=item.id,
+                path=f"graphics.objects.{item.id}.timeline_range.start",
+                details={"reason": "graphics_trim_outside_object"},
+            )
+        return graphics.replace_object(
+            item.with_timeline_range(
+                TimeRange.from_start_end(
+                    operation.at, item.timeline_range.end
+                )
+            )
+        )
+    if isinstance(operation, TrimGraphicsObjectEndEdit):
+        item = graphics.object(operation.object_id)
+        if not (operation.at > item.timeline_range.start):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Graphics trim end must stay after the object start",
+                entity_id=item.id,
+                path=f"graphics.objects.{item.id}.timeline_range.end",
+                details={"reason": "graphics_trim_outside_object"},
+            )
+        return graphics.replace_object(
+            item.with_timeline_range(
+                TimeRange.from_start_end(
+                    item.timeline_range.start, operation.at
+                )
+            )
+        )
+    if isinstance(operation, SplitGraphicsObjectEdit):
+        item = graphics.object(operation.object_id)
+        if not (
+            item.timeline_range.start
+            < operation.at
+            < item.timeline_range.end
+        ):
+            raise CoreError(
+                ErrorCode.INVALID_TIME_RANGE,
+                "Graphics split point must fall inside the object",
+                entity_id=item.id,
+                path=f"graphics.objects.{item.id}",
+                details={"reason": "graphics_split_outside_object"},
+            )
+        fade = item.fade
+        inside_fade_in = (
+            fade.fade_in > Time.zero()
+            and operation.at < item.timeline_range.start + fade.fade_in
+        )
+        inside_fade_out = (
+            fade.fade_out > Time.zero()
+            and operation.at > item.timeline_range.end - fade.fade_out
+        )
+        if inside_fade_in or inside_fade_out:
+            raise CoreError(
+                ErrorCode.INVALID_OPERATION,
+                "Splitting inside a Fade window cannot preserve the per-frame "
+                "Fade result",
+                entity_id=item.id,
+                path=f"graphics.objects.{item.id}.fade",
+                details={
+                    "reason": "graphics_split_inside_fade",
+                    "at": repr(operation.at),
+                },
+            )
+        left = item.with_timeline_range(
+            TimeRange.from_start_end(item.timeline_range.start, operation.at)
+        ).with_fade(GraphicsFade(fade.fade_in, Time.zero()))
+        right = (
+            item.with_identity(operation.right_object_id)
+            .with_timeline_range(
+                TimeRange.from_start_end(operation.at, item.timeline_range.end)
+            )
+            .with_fade(GraphicsFade(Time.zero(), fade.fade_out))
+        )
+        return graphics.with_objects(
+            (
+                *(value for value in graphics.objects if value.id != item.id),
+                left,
+                right,
+            )
+        )
+    raise CoreError(
+        ErrorCode.INVALID_OPERATION,
+        "Unsupported graphics edit operation",
         details={"value_type": type(operation).__name__},
     )
 

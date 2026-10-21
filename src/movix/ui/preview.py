@@ -13,8 +13,12 @@ from movix.core import (
     ClipTransform,
     ContainerStreamBinding,
     EntityId,
+    GraphicObject,
+    GraphicsItem,
     LocalSemanticMediaTarget,
+    LowerThirdObject,
     ProgramCanvas,
+    TitleObject,
     Time,
     TimeRange,
     TransitionColor,
@@ -202,6 +206,43 @@ class PreviewCaptionRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class PreviewGraphicsObject:
+    """One Title/Lower Third/Graphic object visible over one Program frame.
+
+    Every value comes from the exact ``movix.program.ProgramGraphicsLayer``
+    value the Program execution window resolved for this frame: the owning Track
+    and object identity, the Core-owned object value with its own Fade, and the
+    Fade alpha already resolved for this frame by the one Core policy.  It
+    carries no glyph, layout or pixel result, so the shared native graphics stage
+    stays the only owner of graphics pixels.
+    """
+
+    track_id: EntityId
+    object_id: EntityId
+    graphic: GraphicsItem
+    opacity: Fraction
+    fallback_allowed: bool = True
+
+    def __post_init__(self) -> None:
+        for name in ("track_id", "object_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{name} must be a non-empty EntityId")
+        if not isinstance(
+            self.graphic, (TitleObject, LowerThirdObject, GraphicObject)
+        ):
+            raise TypeError("graphic must be a Title/Lower Third/Graphic value")
+        if isinstance(self.opacity, bool) or not isinstance(
+            self.opacity, Fraction
+        ):
+            raise TypeError("opacity must be an exact Fraction")
+        if not (Fraction(0) <= self.opacity <= Fraction(1)):
+            raise ValueError("opacity must stay inside 0..1")
+        if not isinstance(self.fallback_allowed, bool):
+            raise TypeError("fallback_allowed must be a boolean")
+
+
+@dataclass(frozen=True, slots=True)
 class PreviewRequest:
     """One authoritative Program Preview frame demand.
 
@@ -215,12 +256,19 @@ class PreviewRequest:
     layer: captions are painted over the composited Program raster by the
     shared native caption stage, exactly as Export burns them in.
 
-    A demand carries either at least one video layer, or no layer at all and a
-    caption.  The second form is the Program canvas frame: the shared
-    compositor produces the canonical black canvas of ``canvas`` and the shared
+    ``graphics`` is the ordered (bottom-to-top) set of Title/Graphics objects
+    visible over the same Program frame, or an empty tuple.  They never become
+    layers either: the shared graphics stage paints them over the composited
+    Program raster in Track order, before the main Caption Track, exactly as
+    Export burns them in.
+
+    A demand carries at least one video layer, or no layer at all with a caption
+    and/or graphics objects.  The second form is the Program canvas frame: the
+    shared compositor produces the canonical black canvas of ``canvas``, the
+    shared graphics stage paints the objects in Track order and the shared
     caption stage paints the cue on top, with no video source, no media
-    admission and no decoder involved.  An empty demand without a caption is
-    not a frame and stays rejected.
+    admission and no decoder involved.  A demand without any of the three is not
+    a frame and stays rejected.
     """
 
     generation: int
@@ -229,6 +277,7 @@ class PreviewRequest:
     canvas: ProgramCanvas
     layers: tuple[PreviewLayerRequest, ...]
     caption: PreviewCaptionRequest | None = None
+    graphics: tuple[PreviewGraphicsObject, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -253,9 +302,17 @@ class PreviewRequest:
             self.caption, PreviewCaptionRequest
         ):
             raise TypeError("caption must be a PreviewCaptionRequest or None")
-        if not self.layers and self.caption is None:
+        if not isinstance(self.graphics, tuple) or any(
+            not isinstance(value, PreviewGraphicsObject)
+            for value in self.graphics
+        ):
+            raise TypeError(
+                "graphics must contain PreviewGraphicsObject values"
+            )
+        if not self.layers and self.caption is None and not self.graphics:
             raise ValueError(
-                "a frame request must carry at least one layer or a caption"
+                "a frame request must carry at least one layer, a caption or "
+                "graphics objects"
             )
 
     @property
@@ -319,6 +376,7 @@ class PreviewState:
 
 __all__ = [
     "PreviewCaptionRequest",
+    "PreviewGraphicsObject",
     "PreviewError",
     "PreviewErrorKind",
     "PreviewFrame",

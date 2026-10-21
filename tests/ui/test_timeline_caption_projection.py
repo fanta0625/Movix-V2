@@ -428,9 +428,14 @@ def test_qml_caption_cue_payload_is_leaf_safe() -> None:
         "selected",
         "themeToken",
         "layerZ",
+        # The shared leaf rectangle channel now carries an explicit object kind
+        # so a graphics object and a caption cue stay distinguishable.
+        "kind",
     }
     assert payload[0]["selected"] is False
     assert payload[1]["selected"] is True
+    # Caption lane payloads identify themselves as caption cues.
+    assert {entry["kind"] for entry in payload} == {"caption_cue"}
     # Only opaque keys, geometry and closed tokens reach QML.
     for entry in payload:
         assert "cue-a" not in repr(entry)

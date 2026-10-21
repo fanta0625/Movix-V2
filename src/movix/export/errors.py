@@ -61,6 +61,7 @@ class ExportBackendErrorCode(str, Enum):
     ATOMIC_PUBLISH_UNSUPPORTED = "export_atomic_publish_unsupported"
     CANCELLED = "export_cancelled"
     CAPTION_FONT_UNAVAILABLE = "export_caption_font_unavailable"
+    GRAPHICS_FONT_UNAVAILABLE = "export_graphics_font_unavailable"
     CAPTION_SIDECAR_UNREPRESENTABLE = "export_caption_sidecar_unrepresentable"
     CAPTION_NO_MAIN_TRACK = "export_caption_no_main_track"
     CAPTION_NO_CUES = "export_caption_no_cues"

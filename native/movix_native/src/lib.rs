@@ -12,6 +12,7 @@ mod compositor;
 mod executor;
 mod ffmpeg_error;
 mod ffmpeg_log;
+mod graphics;
 mod rational;
 mod scopes;
 mod session;
@@ -2228,6 +2229,200 @@ impl NativeCaptionLayer {
     }
 }
 
+/// One static shape of a Title / Lower Third background or of a Graphic.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeGraphicsShape {
+    spec: crate::graphics::GraphicsShapeSpec,
+}
+
+#[pymethods]
+impl NativeGraphicsShape {
+    #[new]
+    #[pyo3(signature = (
+        shape_kind,
+        x_num,
+        x_den,
+        y_num,
+        y_den,
+        width_num,
+        width_den,
+        height_num,
+        height_den,
+        rgba_u32,
+        opacity_num,
+        opacity_den,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        shape_kind: String,
+        x_num: i64,
+        x_den: i64,
+        y_num: i64,
+        y_den: i64,
+        width_num: i64,
+        width_den: i64,
+        height_num: i64,
+        height_den: i64,
+        rgba_u32: u32,
+        opacity_num: i64,
+        opacity_den: i64,
+    ) -> PyResult<Self> {
+        let kind = crate::graphics::GraphicsShapeKind::parse(&shape_kind)
+            .ok_or_else(|| {
+                NativeMediaError::new_err((
+                    caption::CAPTION_INVALID_STYLE,
+                    format!(
+                        "Graphics shape kind '{shape_kind}' is not rectangle, \
+                         ellipse or solid"
+                    ),
+                    None::<i64>,
+                ))
+            })?;
+        Ok(NativeGraphicsShape {
+            spec: crate::graphics::GraphicsShapeSpec {
+                kind,
+                x_fraction: caption_rational(x_num, x_den, "x_fraction")?,
+                y_fraction: caption_rational(y_num, y_den, "y_fraction")?,
+                width_fraction: caption_rational(
+                    width_num,
+                    width_den,
+                    "width_fraction",
+                )?,
+                height_fraction: caption_rational(
+                    height_num,
+                    height_den,
+                    "height_fraction",
+                )?,
+                color: CaptionColor::from_rgba_u32(rgba_u32),
+                opacity: caption_rational(opacity_num, opacity_den, "opacity")?,
+            },
+        })
+    }
+}
+
+/// One graphics object: Fade alpha, static shapes and text blocks.
+///
+/// Text blocks reuse `NativeCaptionLayer` for the already-validated text and
+/// style, and add the two rendering-only spacing multipliers.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeGraphicsObject {
+    opacity: Rational,
+    shapes: Vec<crate::graphics::GraphicsShapeSpec>,
+    texts: Vec<caption::TextBlockSpec>,
+}
+
+#[pymethods]
+impl NativeGraphicsObject {
+    #[new]
+    #[pyo3(signature = (opacity_num, opacity_den, shapes, texts))]
+    fn new(
+        opacity_num: i64,
+        opacity_den: i64,
+        shapes: Vec<PyRef<'_, NativeGraphicsShape>>,
+        texts: Vec<(PyRef<'_, NativeCaptionLayer>, i64, i64, i64, i64)>,
+    ) -> PyResult<Self> {
+        let mut resolved_texts = Vec::with_capacity(texts.len());
+        for (layer, line_num, line_den, letter_num, letter_den) in texts {
+            let line_spacing = caption_rational(line_num, line_den, "line_spacing")?;
+            let letter_spacing =
+                caption_rational(letter_num, letter_den, "letter_spacing")?;
+            let mut style = layer.request.style.clone();
+            // The graphics object owns its explicit background shapes, so the
+            // per-text-block caption background stays disabled here.
+            style.background.enabled = false;
+            resolved_texts.push(caption::TextBlockSpec {
+                text: layer.request.text.clone(),
+                style,
+                line_spacing: line_spacing.num as f64 / line_spacing.den as f64,
+                letter_spacing: letter_spacing.num as f64
+                    / letter_spacing.den as f64,
+            });
+        }
+        Ok(NativeGraphicsObject {
+            opacity: caption_rational(opacity_num, opacity_den, "opacity")?,
+            shapes: shapes.iter().map(|shape| shape.spec).collect(),
+            texts: resolved_texts,
+        })
+    }
+}
+
+/// One resolved graphics layer for the shared compositor binding.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeGraphicsLayer {
+    request: crate::graphics::GraphicsRenderRequest,
+    allow_fallback: bool,
+}
+
+impl NativeGraphicsLayer {
+    fn request(&self) -> crate::graphics::GraphicsRenderRequest {
+        self.request.clone()
+    }
+
+    fn allow_fallback(&self) -> bool {
+        self.allow_fallback
+    }
+}
+
+#[pymethods]
+impl NativeGraphicsLayer {
+    #[new]
+    #[pyo3(signature = (objects, allow_fallback=false))]
+    fn new(
+        objects: Vec<PyRef<'_, NativeGraphicsObject>>,
+        allow_fallback: bool,
+    ) -> Self {
+        NativeGraphicsLayer {
+            request: crate::graphics::GraphicsRenderRequest {
+                objects: objects
+                    .iter()
+                    .map(|object| crate::graphics::GraphicsObjectSpec {
+                        opacity: object.opacity,
+                        shapes: object.shapes.clone(),
+                        texts: object.texts.clone(),
+                    })
+                    .collect(),
+            },
+            allow_fallback,
+        }
+    }
+}
+
+/// The report returned by one native graphics paint.
+#[pyclass(module = "movix._native", frozen)]
+struct NativeGraphicsPaintReport {
+    painted_objects: u32,
+    used_fallback: bool,
+    missing_glyphs: Vec<u32>,
+}
+
+impl From<crate::graphics::GraphicsRenderReport> for NativeGraphicsPaintReport {
+    fn from(report: crate::graphics::GraphicsRenderReport) -> Self {
+        NativeGraphicsPaintReport {
+            painted_objects: report.painted_objects,
+            used_fallback: report.used_fallback,
+            missing_glyphs: report.missing_glyphs,
+        }
+    }
+}
+
+#[pymethods]
+impl NativeGraphicsPaintReport {
+    #[getter]
+    fn painted_objects(&self) -> u32 {
+        self.painted_objects
+    }
+
+    #[getter]
+    fn used_fallback(&self) -> bool {
+        self.used_fallback
+    }
+
+    #[getter]
+    fn missing_glyphs(&self) -> Vec<u32> {
+        self.missing_glyphs.clone()
+    }
+}
+
 /// The report returned by one native caption paint.
 #[pyclass(module = "movix._native", frozen)]
 struct NativeCaptionPaintReport {
@@ -2439,6 +2634,7 @@ fn exact_rational(num: i64, den: i64, field: &str) -> PyResult<Rational> {
     layers,
     cancelled=None,
     caption=None,
+    graphics=None,
 ))]
 fn compose_canvas_layers(
     py: Python<'_>,
@@ -2449,6 +2645,7 @@ fn compose_canvas_layers(
     layers: &Bound<'_, PyList>,
     cancelled: Option<Py<PyAny>>,
     caption: Option<&Bound<'_, NativeCaptionLayer>>,
+    graphics: Option<&Bound<'_, NativeGraphicsLayer>>,
 ) -> PyResult<Py<PyBytes>> {
     let canvas_pixel_aspect = exact_rational(
         canvas_pixel_aspect_num,
@@ -2511,6 +2708,25 @@ fn compose_canvas_layers(
         }
         None => None,
     };
+    let graphics_paint = match graphics {
+        Some(value) => {
+            let borrowed = value.borrow();
+            Some((borrowed.request(), borrowed.allow_fallback()))
+        }
+        None => None,
+    };
+    let graphics_extent = if graphics_paint.is_some() || caption_paint.is_some() {
+        Some(
+            compositor::canvas_raster_size(
+                canvas_width_pixels,
+                canvas_height_pixels,
+                canvas_pixel_aspect,
+            )
+            .map_err(to_pyerr)?,
+        )
+    } else {
+        None
+    };
     let caption_size = if caption_paint.is_some() {
         Some(
             compositor::canvas_raster_size(
@@ -2532,6 +2748,20 @@ fn compose_canvas_layers(
         &cancel,
     )
     .map_err(to_pyerr)?;
+    if let (Some((request, allow_fallback)), Some((graphics_width, graphics_height))) =
+        (graphics_paint, graphics_extent)
+    {
+        py.detach(|| {
+            crate::graphics::paint_rgb24(
+                &mut output,
+                graphics_width,
+                graphics_height,
+                &request,
+                allow_fallback,
+            )
+        })
+        .map_err(caption_pyerr)?;
+    }
     if let (Some((request, allow_fallback)), Some((caption_width, caption_height))) =
         (caption_paint, caption_size)
     {
@@ -2568,6 +2798,36 @@ fn paint_caption_rgb24(
     Ok((
         PyBytes::new(py, &payload).unbind(),
         NativeCaptionPaintReport::from(report),
+    ))
+}
+
+/// Paint every Title / Lower Third / Graphic object over one Program canvas.
+#[pyfunction]
+fn paint_graphics_rgb24(
+    py: Python<'_>,
+    width: u32,
+    height: u32,
+    mut payload: Vec<u8>,
+    graphics: &Bound<'_, NativeGraphicsLayer>,
+) -> PyResult<(Py<PyBytes>, NativeGraphicsPaintReport)> {
+    let (request, allow_fallback) = {
+        let borrowed = graphics.borrow();
+        (borrowed.request(), borrowed.allow_fallback())
+    };
+    let report = py
+        .detach(|| {
+            crate::graphics::paint_rgb24(
+                &mut payload,
+                width,
+                height,
+                &request,
+                allow_fallback,
+            )
+        })
+        .map_err(caption_pyerr)?;
+    Ok((
+        PyBytes::new(py, &payload).unbind(),
+        NativeGraphicsPaintReport::from(report),
     ))
 }
 
@@ -2676,8 +2936,13 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeEffectMask>()?;
     module.add_class::<NativeEffect>()?;
     module.add_class::<NativeCaptionLayer>()?;
+    module.add_class::<NativeGraphicsShape>()?;
+    module.add_class::<NativeGraphicsObject>()?;
+    module.add_class::<NativeGraphicsLayer>()?;
+    module.add_class::<NativeGraphicsPaintReport>()?;
     module.add_class::<NativeCaptionPaintReport>()?;
     module.add_function(wrap_pyfunction!(paint_caption_rgb24, module)?)?;
+    module.add_function(wrap_pyfunction!(paint_graphics_rgb24, module)?)?;
     module.add_function(wrap_pyfunction!(caption_font_families, module)?)?;
     module.add_function(wrap_pyfunction!(caption_observe_font, module)?)?;
     module.add_function(wrap_pyfunction!(caption_missing_glyphs, module)?)?;

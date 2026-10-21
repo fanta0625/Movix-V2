@@ -42,6 +42,7 @@ from .errors import _media_error
 
 if TYPE_CHECKING:  # pragma: no cover - typing-only import
     from .caption_rendering import CaptionPaint
+    from .graphics_rendering import GraphicsPaint
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +161,7 @@ def compose_program_canvas_layers(
     layers: Sequence[CanvasCompositorLayer],
     *,
     caption: CaptionPaint | None = None,
+    graphics: GraphicsPaint | None = None,
 ) -> bytes:
     """Compose ordered layers (bottom-to-top) into the final Canvas RGB24.
 
@@ -167,7 +169,10 @@ def compose_program_canvas_layers(
     layer must already be normalized RGB24; this function does not decode,
     interpret color, re-select layers or re-order them.  An optional caption is
     painted by the same native caption stage used by
-    ``paint_caption_on_canvas`` after the video layers are composed.
+    ``paint_caption_on_canvas``, and optional Title/Graphics objects by the same
+    native graphics stage used by ``paint_graphics_on_canvas``, both after the
+    video layers are composed (video first, then Title/Graphics in Track order,
+    then the main Caption Track).
     """
 
     if not isinstance(canvas, ProgramCanvas):
@@ -187,6 +192,18 @@ def compose_program_canvas_layers(
         if not isinstance(caption, CaptionPaint):
             raise TypeError("caption must be a CaptionPaint")
         native_caption = _to_native_caption(module, caption)
+    native_graphics = None
+    if graphics is not None:
+        from .graphics_rendering import GraphicsPaint, _to_native_graphics
+
+        if not isinstance(graphics, GraphicsPaint):
+            raise TypeError("graphics must be a GraphicsPaint")
+        fonts = getattr(graphics, "fonts", None)
+        native_graphics = _to_native_graphics(
+            module,
+            graphics,
+            fonts if isinstance(fonts, tuple) else None,
+        )
     aspect = canvas.pixel_aspect_ratio
     try:
         payload = module.compose_canvas_layers(
@@ -196,6 +213,7 @@ def compose_program_canvas_layers(
             aspect.denominator,
             native_layers,
             caption=native_caption,
+            graphics=native_graphics,
         )
     except module.NativeMediaError as error:
         code, message, index = _native_error_parts(error)

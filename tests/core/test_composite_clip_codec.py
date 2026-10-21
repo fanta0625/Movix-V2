@@ -175,12 +175,16 @@ def test_element_documents_are_kind_exact() -> None:
     assert set(audio) == set(video) | {"muted", "mix"}
 
 
-def test_track_kind_tokens_are_media_and_caption_only() -> None:
+def test_track_kind_tokens_are_media_caption_and_graphics() -> None:
     assert TRACK_KIND_MEDIA_TOKEN == TrackKind.MEDIA.value
     assert TRACK_KIND_CAPTION_TOKEN == TrackKind.CAPTION.value
-    assert tuple(kind.value for kind in TrackKind) == ("media", "caption")
+    assert (
+        tuple(kind.value for kind in TrackKind)
+        == ("media", "caption", "graphics")
+    )
     assert parse_track_kind("media", "kind") is TrackKind.MEDIA
     assert parse_track_kind("caption", "kind") is TrackKind.CAPTION
+    assert parse_track_kind("graphics", "kind") is TrackKind.GRAPHICS
 
 
 def test_track_kind_parser_rejects_legacy_and_retired_values() -> None:

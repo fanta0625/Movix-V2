@@ -33,6 +33,13 @@ _CLIP_Z_ORDER: Final[int] = 10
 # interactive card/drag layers; they never overlap a Media card.
 _CAPTION_CUE_Z_ORDER: Final[int] = _CLIP_Z_ORDER + 2
 _CAPTION_CUE_THEME_TOKEN: Final[str] = "brand_violet"
+_GRAPHICS_OBJECT_THEME_TOKEN: Final[str] = "brand_violet"
+_CAPTION_CUE_KIND: Final[str] = "caption_cue"
+_GRAPHICS_OBJECT_KIND: Final[str] = "graphics_object"
+_TRACK_OBJECT_KINDS: Final[tuple[str, ...]] = (
+    _CAPTION_CUE_KIND,
+    _GRAPHICS_OBJECT_KIND,
+)
 _LABEL_LIMIT: Final[int] = 80
 _RULER_TARGET_TICK_PIXELS: Final[int] = 96
 _RULER_MAX_TICK_COUNT: Final[int] = 512
@@ -979,6 +986,11 @@ class _TimelineRenderCaptionCue:
     locked: bool
     theme_token: str
     z_order: int
+    # ``caption_cue`` for a Caption Track cue and ``graphics_object`` for a
+    # Title/Lower Third/Graphic object. Both are Track-held program objects
+    # rendered by the same leaf rectangle, but they stay distinguishable all the
+    # way down to the adapter so each one dispatches its own edit.
+    kind: str = _CAPTION_CUE_KIND
 
     def __post_init__(self) -> None:
         _identity(self.visual_key, "caption cue visual_key")
@@ -1002,6 +1014,8 @@ class _TimelineRenderCaptionCue:
         _identity(self.theme_token, "caption cue theme_token")
         if type(self.z_order) is not int or self.z_order < 0:
             raise ValueError("caption cue z_order must be a non-negative integer")
+        if self.kind not in _TRACK_OBJECT_KINDS:
+            raise ValueError("timeline track object kind is not supported")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1020,6 +1034,7 @@ class _TimelineCaptionCueTarget:
     start: Time
     duration: Time
     locked: bool
+    kind: str = _CAPTION_CUE_KIND
 
 
 @dataclass(frozen=True, slots=True)
@@ -1776,6 +1791,55 @@ class _TimelineRenderProjection:
                     locked=cue.locked,
                     theme_token=_CAPTION_CUE_THEME_TOKEN,
                     z_order=_CAPTION_CUE_Z_ORDER,
+                )
+            )
+        for index, graphic in enumerate(view_model.graphics_objects):
+            if graphic.id in self._caption_cue_keys_by_id:
+                raise ValueError(
+                    f"Timeline graphics object id is not unique: {graphic.id}"
+                )
+            visual_key = (
+                f"graphics-{index:08d}"
+                if cue_key_registry is None
+                else cue_key_registry.key_for(graphic.id)
+            )
+            track_visual_key = track_visual_keys.get(graphic.track_index)
+            if track_visual_key is None:
+                continue
+            self._caption_cue_keys_by_id[graphic.id] = visual_key
+            self._caption_cue_targets_by_visual_key[visual_key] = (
+                _TimelineCaptionCueTarget(
+                    visual_key=visual_key,
+                    track_id=graphic.track_id,
+                    track_visual_key=track_visual_key,
+                    cue_id=graphic.id,
+                    start=graphic.start,
+                    duration=graphic.duration,
+                    locked=graphic.locked,
+                    kind=_GRAPHICS_OBJECT_KIND,
+                )
+            )
+            cues.append(
+                _TimelineRenderCaptionCue(
+                    visual_key=visual_key,
+                    track_visual_key=track_visual_key,
+                    label=_render_label(
+                        graphic.label,
+                        fallback="Graphics",
+                        forbidden=(graphic.id,),
+                    ),
+                    start=graphic.start,
+                    duration=graphic.duration,
+                    geometry=_PixelGeometry(
+                        x=graphic.x,
+                        y=graphic.y,
+                        width=graphic.width,
+                        height=Fraction(graphic.height),
+                    ),
+                    locked=graphic.locked,
+                    theme_token=_GRAPHICS_OBJECT_THEME_TOKEN,
+                    z_order=_CAPTION_CUE_Z_ORDER,
+                    kind=_GRAPHICS_OBJECT_KIND,
                 )
             )
         return tuple(cues)

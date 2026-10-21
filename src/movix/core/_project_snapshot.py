@@ -42,7 +42,7 @@ __all__ = (
     "create_project_semantic_snapshot",
 )
 
-PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.11"
+PROJECT_SEMANTIC_SNAPSHOT_SCHEMA = "movix.project.v0.12"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +55,7 @@ class ProjectSemanticSnapshot:
 
     def __post_init__(self) -> None:
         if self.schema != PROJECT_SEMANTIC_SNAPSHOT_SCHEMA:
-            raise ValueError("schema must be movix.project.v0.11")
+            raise ValueError("schema must be movix.project.v0.12")
         if not isinstance(self.normalized_bytes, bytes):
             raise TypeError("normalized_bytes must be bytes")
         if not isinstance(self.sha256, str):

@@ -2,7 +2,7 @@
   "vector_schema": "movix.program_semantic_evaluation.vector.v0.1",
   "name": "fit_center_black_formula",
   "project": {
-    "schema": "movix.project.v0.11",
+    "schema": "movix.project.v0.12",
     "id": "project-1",
     "name": "Program evaluation",
     "metadata": {},
@@ -94,7 +94,8 @@
           },
           "is_empty": true,
           "segments": [],
-          "caption_layers": []
+          "caption_layers": [],
+          "graphics_layers": []
         },
         "source_dependencies": [],
         "capability_requirements": [

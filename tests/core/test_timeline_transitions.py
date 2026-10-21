@@ -24,7 +24,7 @@ from movix.core import (
     transition_required_handles,
 )
 from movix.core._project_codec import (
-    PROJECT_JSON_V11_SCHEMA,
+    PROJECT_JSON_SCHEMA,
     project_from_bytes,
     project_to_bytes,
 )
@@ -166,11 +166,11 @@ def test_v08_round_trip_preserves_transitions_and_old_schema_is_rejected() -> No
         __import__("pathlib").Path("E:/projects/transition.movix")
     )
     document = project_to_bytes(project, target_context=context)
-    assert PROJECT_JSON_V11_SCHEMA.encode() in document
+    assert PROJECT_JSON_SCHEMA.encode() in document
     reopened = project_from_bytes(document, source_context=context)
     assert reopened.timeline.transitions == project.timeline.transitions
     changed = document.replace(
-        b"movix.project.v0.11", b"movix.project.v0.7"
+        PROJECT_JSON_SCHEMA.encode(), b"movix.project.v0.7"
     )
     with pytest.raises(Exception):
         project_from_bytes(changed, source_context=context)

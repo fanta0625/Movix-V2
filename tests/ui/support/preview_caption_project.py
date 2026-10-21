@@ -119,6 +119,7 @@ def caption_track_document(
         "soloed": False,
         "audio_level_db": _rational(Fraction(0)),
         "metadata": {},
+        "graphics": None,
         "caption": {
             "language": "en-US",
             "style": caption_style_document(family),

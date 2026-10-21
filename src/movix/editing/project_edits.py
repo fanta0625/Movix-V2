@@ -24,6 +24,16 @@ from movix.core import (
 
 from ._edits import (
     AddCaptionTrackEdit,
+    AddGraphicsTrackEdit,
+    DuplicateGraphicsObjectEdit,
+    InsertGraphicsObjectsEdit,
+    MoveGraphicsObjectEdit,
+    RemoveGraphicsObjectsEdit,
+    SetGraphicsFadeEdit,
+    SetGraphicsObjectEdit,
+    SplitGraphicsObjectEdit,
+    TrimGraphicsObjectEndEdit,
+    TrimGraphicsObjectStartEdit,
     AddClipKeyframeEdit,
     AddSequenceMarkerEdit,
     AddTimelineTransitionEdit,

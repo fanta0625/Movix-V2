@@ -40,6 +40,7 @@ from movix.core import (
 from .models import (
     ProgramCanvasIntent,
     ProgramCaptionLayer,
+    ProgramGraphicsLayer,
     ProgramEvaluationSuccess,
     ProgramFullSemantics,
     ProgramInputCorrelation,
@@ -423,6 +424,7 @@ class ProgramExecutionWindow:
     audio: tuple[ProgramExecutionWindowAudioSegment, ...]
     has_audio_after_range: bool
     captions: tuple[ProgramCaptionLayer, ...] = ()
+    graphics: tuple[ProgramGraphicsLayer, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.correlation, ProgramInputCorrelation):
@@ -441,6 +443,13 @@ class ProgramExecutionWindow:
             for value in self.captions
         ):
             raise TypeError("captions must be a tuple of ProgramCaptionLayer")
+        if not isinstance(self.graphics, tuple) or any(
+            not isinstance(value, ProgramGraphicsLayer)
+            for value in self.graphics
+        ):
+            raise TypeError(
+                "graphics must be a tuple of ProgramGraphicsLayer"
+            )
         if not isinstance(self.video, tuple):
             raise TypeError("video must be a tuple")
         if any(
@@ -462,7 +471,7 @@ class ProgramExecutionWindow:
         if self.range is None:
             if duration != Time.zero():
                 raise ValueError("a window without a range must be empty")
-            if self.video or self.audio or self.captions:
+            if self.video or self.audio or self.captions or self.graphics:
                 raise ValueError("a window without a range has no contributions")
             if self.has_audio_after_range:
                 raise ValueError(
@@ -515,6 +524,48 @@ class ProgramExecutionWindow:
                     "caption layers must be ordered by timeline start"
                 )
             previous_caption_start = caption.timeline_range.start
+        # Title/Graphics object ranges stay unclipped: the Fade ramp is always
+        # measured from the object's own edges, so a window layer only has to
+        # overlap the window.
+        for graphics in self.graphics:
+            if not graphics.timeline_range.overlaps(window_range):
+                raise ValueError("graphics layer must overlap the window")
+
+    def graphics_at(self, at: Time) -> tuple[ProgramGraphicsLayer, ...]:
+        """Return every Title/Graphics object visible at one Program frame.
+
+        The result keeps the visible Timeline Track order (lower index first), so
+        it is exactly the program stacking order the shared graphics stage
+        paints. Object ranges are never clipped, which keeps the per-frame Fade
+        alpha identical to Export.
+        """
+
+        if not isinstance(at, Time):
+            raise TypeError("at must be a Time")
+        if self.range is None or not self.range.contains(at):
+            return ()
+        frame_position = at.to_fraction() * Fraction(
+            self.edit_rate.numerator,
+            self.edit_rate.denominator,
+        )
+        frame_index = frame_position.numerator // frame_position.denominator
+        frame_time = Time.frames(frame_index, self.edit_rate)
+        layers: list[ProgramGraphicsLayer] = []
+        for layer in self.graphics:
+            if not layer.timeline_range.contains(at):
+                continue
+            layers.append(
+                ProgramGraphicsLayer(
+                    track_id=layer.track_id,
+                    track_index=layer.track_index,
+                    object_id=layer.object_id,
+                    kind=layer.kind,
+                    timeline_range=layer.timeline_range,
+                    graphics=layer.graphics,
+                    frame_time=frame_time,
+                )
+            )
+        return tuple(layers)
 
     def caption_at(self, at: Time) -> ProgramCaptionLayer | None:
         """Return the main-Track cue visible at one Program frame, if any."""
@@ -826,6 +877,11 @@ def compile_program_execution_window(
                 ),
             )
         )
+    graphics: list[ProgramGraphicsLayer] = [
+        layer
+        for layer in semantics.graphics_layers
+        if layer.timeline_range.overlaps(window_range)
+    ]
     return ProgramExecutionWindow(
         correlation=program.correlation,
         range=window_range,
@@ -836,6 +892,7 @@ def compile_program_execution_window(
         audio=tuple(audio),
         has_audio_after_range=has_audio_after_range,
         captions=tuple(captions),
+        graphics=tuple(graphics),
     )
 
 

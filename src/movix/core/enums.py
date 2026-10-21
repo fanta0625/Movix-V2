@@ -24,6 +24,7 @@ class TrackKind(str, Enum):
 
     MEDIA = "media"
     CAPTION = "caption"
+    GRAPHICS = "graphics"
 
 
 class ElementKind(str, Enum):

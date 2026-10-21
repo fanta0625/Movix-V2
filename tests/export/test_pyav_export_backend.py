@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import ctypes
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from os import utime
 from pathlib import Path
 from shutil import copy2
@@ -63,7 +65,7 @@ from movix.media import observe_video_color
 from tests.core.support import insert_media_clip
 
 from .backend_support import MEDIA_ROOT, make_backend_project, make_backend_request
-from .support import insert_linked_av_composite
+from .support import insert_linked_av_composite, run_on_export_worker_thread
 
 
 @pytest.mark.parametrize(
@@ -512,7 +514,7 @@ def test_v2_unspecified_hd_runs_shared_provider_output_contract(
         target_observation=observe_local_file(target),
     )
 
-    receipt = export_with_pyav(request)
+    receipt = run_on_export_worker_thread(lambda: export_with_pyav(request))
 
     assert receipt.spec.provider_revision == 1
     assert receipt.spec.profile_revision == 2
@@ -1359,7 +1361,7 @@ def test_h264_mf_software_candidate_runs_shared_output_contract(
         target_observation=observe_local_file(target),
     )
 
-    receipt = export_with_pyav(request)
+    receipt = run_on_export_worker_thread(lambda: export_with_pyav(request))
 
     assert receipt.spec.hardware_encoding is False
     assert receipt.validation.video_codec == "h264"
@@ -1367,6 +1369,111 @@ def test_h264_mf_software_candidate_runs_shared_output_contract(
     assert receipt.validation.color_primaries == "bt709"
     assert receipt.validation.first_video_pts == 0
     assert receipt.validation.faststart
+
+
+_COINIT_MULTITHREADED = 0x0
+_COINIT_APARTMENTTHREADED = 0x2
+
+
+def _thread_accepts_multithreaded_apartment() -> bool:
+    """True when this thread can still be initialized as one MTA."""
+
+    ole32 = ctypes.WinDLL("ole32")
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    result = ole32.CoInitializeEx(None, _COINIT_MULTITHREADED)
+    if result >= 0:
+        ole32.CoUninitialize()
+    return result >= 0
+
+
+@contextmanager
+def _single_threaded_apartment() -> Iterator[None]:
+    """Hold the calling thread in an STA for the duration of the block."""
+
+    ole32 = ctypes.WinDLL("ole32")
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    result = ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
+    if result < 0:
+        raise RuntimeError(
+            "CoInitializeEx(APARTMENTTHREADED) failed: "
+            f"0x{result & 0xFFFFFFFF:08x}"
+        )
+    try:
+        yield
+    finally:
+        ole32.CoUninitialize()
+
+
+@pytest.mark.skipif(
+    platform != "win32",
+    reason="h264_mf is a Windows release candidate",
+)
+def test_h264_mf_opens_on_the_export_worker_boundary_not_on_an_sta_thread(
+    tmp_path: Path,
+) -> None:
+    """Pin the apartment requirement of the explicit Media Foundation provider.
+
+    Media Foundation cannot prepare the `h264_mf` encoder on a thread that is a
+    single-threaded apartment, and Qt Multimedia audio converts the thread that
+    starts it into an STA for the rest of the process.  The product therefore
+    never encodes on the GUI thread: `ExportCoordinator` submits every job to
+    its own `ThreadPoolExecutor`, whose fresh thread can host the MTA the
+    provider needs.  This test holds a deliberate STA and asserts both halves,
+    so the dependency stays visible instead of depending on suite order or on
+    when unrelated Qt objects happen to be garbage collected.
+    """
+
+    project, timeline_id = make_backend_project(
+        media_name="export_unspecified_hd_720p.mp4",
+        audio_index=None,
+        duration=Time(1, 25),
+    )
+    _confirm_missing_color(project)
+    base = make_backend_request(
+        project,
+        timeline_id,
+        tmp_path / "unused.mp4",
+        profile_family=STANDARD_H264_SDR_V2,
+    )
+    spec = resolve_encoding_spec(
+        base.plan,
+        STANDARD_H264_SDR_V2,
+        H264_MF_SOFTWARE_CANDIDATE_V1,
+    )
+    target = tmp_path / "h264-mf-sta.mp4"
+    request = replace(
+        base,
+        job_id="v2-ffmpeg.h264_mf-sta",
+        spec=spec,
+        target_path=str(target),
+        target_observation=observe_local_file(target),
+    )
+    main_thread_was_mta = _thread_accepts_multithreaded_apartment()
+
+    with _single_threaded_apartment():
+        assert _thread_accepts_multithreaded_apartment() is False
+        report = inspect_pyav_capability(spec)
+        prepared = [
+            issue for issue in report.issues if issue.field == "prepared_session"
+        ]
+        assert report.supported is False
+        assert prepared, report.issues
+        assert prepared[0].code == "context_open_failed"
+        assert any("h264_mf" in text for text in report.diagnostics)
+
+        receipt = run_on_export_worker_thread(lambda: export_with_pyav(request))
+
+    assert receipt.validation.video_codec == "h264"
+    assert receipt.validation.color_primaries == "bt709"
+    assert receipt.validation.color_range == "limited"
+    assert Path(request.target_path).is_file()
+    if main_thread_was_mta:
+        # The test owns its STA and must hand the thread back unchanged.
+        assert _thread_accepts_multithreaded_apartment() is True
 
 
 def _center_rgb(frame: object) -> tuple[int, int, int]:

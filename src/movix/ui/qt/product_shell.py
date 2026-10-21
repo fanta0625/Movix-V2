@@ -43,6 +43,8 @@ except ModuleNotFoundError as error:
 
 from movix.app import (
     AddCaptionCueCommandPayload,
+    MoveGraphicsObjectCommandPayload,
+    TrimGraphicsObjectCommandPayload,
     AddCaptionTrackCommandPayload,
     AddMarkerCommandPayload,
     AddTimelineTransitionCommandPayload,
@@ -239,6 +241,7 @@ from ._workspace_command_effect_executor import _WorkspaceCommandEffectExecutor
 from ._workspace_command_interaction import _WorkspaceCommandInteraction
 from ._audio_mix_panel import _AudioMixPanel
 from ._caption_import_dialog import _CaptionImportDialog
+from ._graphics_panel import _GraphicsPanel
 from ._caption_panel import _CaptionPanel
 from ._transition_inspection_panel import (
     _TransitionCommitRequest,
@@ -633,6 +636,11 @@ class _TabRuntime:
     audio_mix_panel: _AudioMixPanel | None = None
     transition_inspection_panel: _TransitionInspectionPanel | None = None
     caption_panel: _CaptionPanel | None = None
+    graphics_panel: _GraphicsPanel | None = None
+    # Session-only "which graphics object is selected": the Inspector list owns
+    # it and the Timeline highlight reads it. It never enters Project/history/
+    # dirty/revision.
+    graphics_selected_object_id: str = ""
     # Per-tab session-only caption import correlation: the exact request id of
     # the SRT candidate the Inspector is waiting for. A late result whose id no
     # longer matches is discarded and can never reach the Project.
@@ -2400,6 +2408,9 @@ class WorkspaceWindow(QMainWindow):
         caption_panel = _CaptionPanel(panel._scroll_content)
         caption_panel.project(project, tab.project_revision)
         content_layout.insertWidget(content_layout.count() - 1, caption_panel)
+        graphics_panel = _GraphicsPanel(panel._scroll_content)
+        graphics_panel.project(project, tab.project_revision)
+        content_layout.insertWidget(content_layout.count() - 1, graphics_panel)
         export_panel = ExportPanel(page)
         export_panel.hide()
         media_panel_runtime = _WorkspaceMediaPanelRuntime(
@@ -2469,6 +2480,7 @@ class WorkspaceWindow(QMainWindow):
             audio_mix_panel=audio_panel,
             transition_inspection_panel=transition_panel,
             caption_panel=caption_panel,
+            graphics_panel=graphics_panel,
         )
         audio_panel.apply_requested.connect(
             lambda payload: self._dispatch_clip_compositing(
@@ -2507,6 +2519,36 @@ class WorkspaceWindow(QMainWindow):
             )
         )
         self._refresh_caption_font_families(caption_panel)
+        graphics_panel.track_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_graphics(
+                owned, payload
+            )
+        )
+        graphics_panel.object_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_graphics(
+                owned, payload
+            )
+        )
+        graphics_panel.edit_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_graphics(
+                owned, payload
+            )
+        )
+        graphics_panel.fade_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_graphics(
+                owned, payload
+            )
+        )
+        graphics_panel.delete_requested.connect(
+            lambda payload, owned=runtime: self._dispatch_graphics(
+                owned, payload
+            )
+        )
+        graphics_panel.object_selected.connect(
+            lambda object_id, owned=runtime: setattr(
+                owned, "graphics_selected_object_id", object_id
+            )
+        )
         workspace_layout.audio_mix_requested.connect(
             lambda: self._show_audio_mix(runtime)
         )
@@ -3059,6 +3101,11 @@ class WorkspaceWindow(QMainWindow):
                 owned, clip_id
             )
         )
+        timeline.graphics_object_selected.connect(
+            lambda object_id, owned=runtime: self._on_graphics_object_selected(
+                owned, object_id
+            )
+        )
         timeline.caption_cue_selected.connect(
             lambda cue_id, owned=runtime: self._on_caption_cue_selected(
                 owned, str(cue_id)
@@ -3379,6 +3426,7 @@ class WorkspaceWindow(QMainWindow):
                     session.project, session.editing.version, selected,
                 )
         self._refresh_caption_panel(runtime, tab)
+        self._refresh_graphics_panel(runtime, tab)
         if len(selected) != 1:
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
@@ -4565,6 +4613,52 @@ class WorkspaceWindow(QMainWindow):
         }
         return mapping.get(type(payload))
 
+    _GRAPHICS_COMMAND_IDS = {
+        "AddGraphicsTrackCommandPayload": "EDIT_ADD_GRAPHICS_TRACK",
+        "AddGraphicsObjectCommandPayload": "EDIT_ADD_GRAPHICS_OBJECT",
+        "SetGraphicsObjectCommandPayload": "EDIT_SET_GRAPHICS_OBJECT",
+        "SetGraphicsFadeCommandPayload": "EDIT_SET_GRAPHICS_FADE",
+        "MoveGraphicsObjectCommandPayload": "EDIT_MOVE_GRAPHICS_OBJECT",
+        "TrimGraphicsObjectCommandPayload": "EDIT_TRIM_GRAPHICS_OBJECT",
+        "SplitGraphicsObjectCommandPayload": "EDIT_SPLIT_GRAPHICS_OBJECT",
+        "DuplicateGraphicsObjectCommandPayload": (
+            "EDIT_DUPLICATE_GRAPHICS_OBJECT"
+        ),
+        "RemoveGraphicsObjectsCommandPayload": "EDIT_REMOVE_GRAPHICS_OBJECTS",
+    }
+
+    def _dispatch_graphics(
+        self,
+        runtime: _TabRuntime,
+        payload: object,
+    ) -> WorkspaceCommandResult | None:
+        """Dispatch one Title/Graphics payload through the single command router.
+
+        The payload type selects the command id, so one helper serves creation,
+        editing, Fade, selection-driven structure edits and deletion without a
+        second dispatch route. A rejected command keeps the Project untouched and
+        reports the structured reason to the panel.
+        """
+
+        command_name = self._GRAPHICS_COMMAND_IDS.get(type(payload).__name__)
+        if command_name is None:
+            return None
+        command_id = getattr(CommandId, command_name)
+        panel = runtime.graphics_panel
+        result = self._dispatch_clip_compositing(runtime, command_id, payload)
+        if panel is not None and result is not None:
+            if result.status is CommandResultStatus.EXECUTED:
+                panel.set_feedback("")
+            else:
+                panel.set_feedback(
+                    panel.tr(
+                        "The graphics change was not saved. Check the Track "
+                        "lock, the object overlap, the Fade length and the "
+                        "project revision."
+                    )
+                )
+        return result
+
     def _dispatch_caption_payload(
         self,
         runtime: _TabRuntime,
@@ -4701,6 +4795,7 @@ class WorkspaceWindow(QMainWindow):
         tab = self._tab_for_runtime(runtime)
         if tab is not None:
             self._refresh_caption_panel(runtime, tab)
+        self._refresh_graphics_panel(runtime, tab)
         if track.caption is None:
             return
         for cue in track.caption.cues:
@@ -4775,6 +4870,8 @@ class WorkspaceWindow(QMainWindow):
         project = self._current_project_for(runtime)
         if project is None:
             return None
+        if getattr(request, "kind", "caption_cue") == "graphics_object":
+            return self._dispatch_graphics_object_edit(runtime, request)
         try:
             track = project.timeline.get_track(request.track_id)
             cue = track.get_caption_cue(request.cue_id)
@@ -4801,6 +4898,82 @@ class WorkspaceWindow(QMainWindow):
                 _caption_cue_rejection_code(result) or "caption_cue_rejected",
             )
         return result
+
+    def _dispatch_graphics_object_edit(
+        self,
+        runtime: _TabRuntime,
+        request: object,
+    ) -> WorkspaceCommandResult | None:
+        """Commit one Timeline graphics object move/trim through the Router.
+
+        The Timeline gesture and the Inspector share the same graphics editing
+        commands, so a drag produces exactly one transaction, one history entry
+        and the same structured rejection (locked Track, object overlap, Fade
+        capacity, stale revision) as the Inspector path. The correlation was
+        already re-validated by the caller before this branch.
+        """
+
+        project = self._current_project_for(runtime)
+        if project is None:
+            return None
+        try:
+            item = project.timeline.get_graphics_object(request.cue_id)
+        except Exception:
+            return None
+        if request.mode == "move":
+            if item.timeline_range.start == request.start:
+                return None
+            payload: object = MoveGraphicsObjectCommandPayload(
+                request.track_id,
+                request.cue_id,
+                request.start,
+            )
+        elif request.mode == "trim_start":
+            if item.timeline_range.start == request.start:
+                return None
+            payload = TrimGraphicsObjectCommandPayload(
+                request.track_id,
+                request.cue_id,
+                request.start,
+                True,
+            )
+        else:
+            new_end = request.start + request.duration
+            if item.timeline_range.end == new_end:
+                return None
+            payload = TrimGraphicsObjectCommandPayload(
+                request.track_id,
+                request.cue_id,
+                new_end,
+                False,
+            )
+        result = self._dispatch_graphics(runtime, payload)
+        if result is not None and result.status is not CommandResultStatus.EXECUTED:
+            runtime.timeline._set_caption_cue_rejection_feedback(
+                request.visual_key,
+                "graphics_object_rejected",
+            )
+        return result
+
+    def _on_graphics_object_selected(
+        self,
+        runtime: _TabRuntime,
+        object_id: str,
+    ) -> None:
+        """Session-only graphics object selection published by the Timeline."""
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return
+        runtime.graphics_selected_object_id = object_id
+        panel = runtime.graphics_panel
+        if panel is not None:
+            panel.select_object(object_id)
+        tab = self._tab_for_runtime(runtime)
+        if tab is not None:
+            self._refresh_graphics_panel(runtime, tab)
+        # Republish the accepted envelope so the selected object rectangle
+        # repaints, exactly like the Caption cue selection channel.
+        self._publish_timeline_caption_selection(runtime)
 
     def _current_project_for(self, runtime: _TabRuntime) -> object | None:
         try:
@@ -4923,6 +5096,28 @@ class WorkspaceWindow(QMainWindow):
                 project, track_id, track.caption.style.font
             ),
         )
+
+    def _refresh_graphics_panel(
+        self,
+        runtime: _TabRuntime,
+        tab: ProjectTabState,
+    ) -> None:
+        panel = runtime.graphics_panel
+        if panel is None:
+            return
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            return
+        panel.project(project, tab.project_revision)
+        if runtime.graphics_selected_object_id:
+            panel.select_object(runtime.graphics_selected_object_id)
+        try:
+            from movix.media import caption_font_families
+
+            panel.set_font_families(caption_font_families())
+        except MediaError:
+            pass
 
     def _open_caption_import(self, runtime: _TabRuntime) -> None:
         panel = runtime.caption_panel
@@ -6370,7 +6565,10 @@ class WorkspaceWindow(QMainWindow):
             playhead=projection.playhead,
             expected_renderer_epoch=expected_renderer_epoch,
             expected_render_generation=expected_render_generation,
-            caption_cue_id=runtime.caption_selected_cue_id,
+            caption_cue_id=(
+                runtime.caption_selected_cue_id
+                or runtime.graphics_selected_object_id
+            ),
         )
         if view_model is None:
             envelope = owner.publish_selection(**owner_kwargs)

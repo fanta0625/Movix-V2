@@ -1,0 +1,871 @@
+"""The Title / Lower Third / Graphic Inspector panel.
+
+Owner: movix.ui.qt. The panel is a pure view of the Core Project plus a source of
+typed command payloads: it never edits the Project, never keeps a second graphics
+model and never owns pixels. Every committed change is emitted as the payload of
+one ``movix.app`` command, so the Workspace Command Router stays the only writer
+and each user action is exactly one history transaction.
+
+Drafts are session-only: text/parameter edits stay in the widgets until Apply,
+Cancel restores the current Project values, and a Project revision change,
+selection change, tab switch or rejection discards them without touching the
+Project.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from fractions import Fraction
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from movix.core import (
+    GRAPHICS_MAX_WIDTH_FRACTION_MAX,
+    GRAPHICS_MAX_WIDTH_FRACTION_MIN,
+    GRAPHICS_OUTLINE_WIDTH_FRACTION_MAX,
+    GRAPHICS_SHADOW_OFFSET_FRACTION_MAX,
+    GRAPHICS_SIZE_FRACTION_MAX,
+    GRAPHICS_SIZE_FRACTION_MIN,
+    GRAPHICS_WEIGHTS,
+    FrameRate,
+    GraphicObject,
+    GraphicsAlignment,
+    GraphicsColor,
+    GraphicsFade,
+    GraphicsFont,
+    GraphicsItem,
+    GraphicsOutline,
+    GraphicsShadow,
+    GraphicsShape,
+    GraphicsShapeStyle,
+    GraphicsTextBlock,
+    GraphicsTextStyle,
+    LowerThirdObject,
+    Project,
+    Time,
+    TimeRange,
+    TitleObject,
+)
+from movix.app import (
+    AddGraphicsObjectCommandPayload,
+    AddGraphicsTrackCommandPayload,
+    RemoveGraphicsObjectsCommandPayload,
+    SetGraphicsFadeCommandPayload,
+    SetGraphicsObjectCommandPayload,
+)
+
+__all__ = ("_GraphicsPanel",)
+
+_FRACTION_SCALE = 1000
+"""Widget step resolution: every edited fraction is an exact multiple of 1/1000."""
+
+
+def _to_fraction(value: float) -> Fraction:
+    return Fraction(round(value * _FRACTION_SCALE), _FRACTION_SCALE)
+
+
+def _from_fraction(value: Fraction) -> float:
+    return float(value)
+
+
+def _color_text(color: GraphicsColor) -> str:
+    return f"{color.red:02X}{color.green:02X}{color.blue:02X}{color.alpha:02X}"
+
+
+def _parse_color(text: str, fallback: GraphicsColor) -> GraphicsColor:
+    cleaned = text.strip().lstrip("#")
+    if len(cleaned) not in (6, 8):
+        return fallback
+    try:
+        red = int(cleaned[0:2], 16)
+        green = int(cleaned[2:4], 16)
+        blue = int(cleaned[4:6], 16)
+        alpha = int(cleaned[6:8], 16) if len(cleaned) == 8 else 255
+    except ValueError:
+        return fallback
+    return GraphicsColor(red, green, blue, alpha)
+
+
+@dataclass(frozen=True, slots=True)
+class _ObjectRow:
+    track_id: str
+    object_id: str
+    label: str
+    kind: str
+
+
+class _GraphicsPanel(QGroupBox):
+    """Title / Lower Third / Graphic creation, editing and Fade."""
+
+    track_requested = Signal(object)
+    object_requested = Signal(object)
+    edit_requested = Signal(object)
+    fade_requested = Signal(object)
+    delete_requested = Signal(object)
+    object_selected = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-graphics-panel")
+        self.setTitle(self.tr("Titles & Graphics"))
+        self._project: Project | None = None
+        self._revision: int = -1
+        self._rows: tuple[_ObjectRow, ...] = ()
+        self._selected_object_id: str = ""
+        self._edit_rate: FrameRate = FrameRate(25)
+        self._feedback = QLabel("", self)
+        self._feedback.setObjectName("movix-graphics-feedback")
+        self._feedback.setWordWrap(True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        actions = QHBoxLayout()
+        self._add_track = QPushButton(self.tr("Add graphics track"), self)
+        self._add_track.setObjectName("movix-graphics-add-track")
+        self._add_title = QPushButton(self.tr("Add title"), self)
+        self._add_title.setObjectName("movix-graphics-add-title")
+        self._add_lower_third = QPushButton(
+            self.tr("Add lower third"), self
+        )
+        self._add_lower_third.setObjectName("movix-graphics-add-lower-third")
+        self._add_graphic = QPushButton(self.tr("Add graphic"), self)
+        self._add_graphic.setObjectName("movix-graphics-add-graphic")
+        for button in (
+            self._add_track,
+            self._add_title,
+            self._add_lower_third,
+            self._add_graphic,
+        ):
+            actions.addWidget(button)
+        layout.addLayout(actions)
+
+        self._objects = QListWidget(self)
+        self._objects.setObjectName("movix-graphics-objects")
+        self._objects.setMaximumHeight(96)
+        layout.addWidget(self._objects)
+
+        self._editor = QGroupBox(self.tr("Object"), self)
+        self._editor.setObjectName("movix-graphics-editor")
+        editor_layout = QVBoxLayout(self._editor)
+        editor_layout.setContentsMargins(6, 6, 6, 6)
+        editor_layout.setSpacing(6)
+
+        self._kind_label = QLabel(self.tr("No graphics object selected"), self)
+        self._kind_label.setObjectName("movix-graphics-kind")
+        editor_layout.addWidget(self._kind_label)
+
+        self._title_text = QPlainTextEdit(self)
+        self._title_text.setObjectName("movix-graphics-title-text")
+        self._title_text.setFixedHeight(56)
+        editor_layout.addWidget(self._title_text)
+
+        self._primary_text = QLineEdit(self)
+        self._primary_text.setObjectName("movix-graphics-primary-text")
+        self._primary_text.setPlaceholderText(self.tr("Primary line"))
+        editor_layout.addWidget(self._primary_text)
+
+        self._secondary_text = QLineEdit(self)
+        self._secondary_text.setObjectName("movix-graphics-secondary-text")
+        self._secondary_text.setPlaceholderText(
+            self.tr("Secondary line (optional)")
+        )
+        editor_layout.addWidget(self._secondary_text)
+
+        style_form = QFormLayout()
+        style_form.setContentsMargins(0, 0, 0, 0)
+        self._font_family = QComboBox(self)
+        self._font_family.setObjectName("movix-graphics-font-family")
+        self._font_family.setEditable(True)
+        self._font_weight = QComboBox(self)
+        self._font_weight.setObjectName("movix-graphics-font-weight")
+        for weight in GRAPHICS_WEIGHTS:
+            self._font_weight.addItem(str(weight), weight)
+        self._size = self._fraction_spin(
+            "movix-graphics-size",
+            GRAPHICS_SIZE_FRACTION_MIN,
+            GRAPHICS_SIZE_FRACTION_MAX,
+            4,
+        )
+        self._alignment = QComboBox(self)
+        self._alignment.setObjectName("movix-graphics-alignment")
+        for alignment in GraphicsAlignment:
+            self._alignment.addItem(alignment.value, alignment)
+        self._line_spacing = self._fraction_spin(
+            "movix-graphics-line-spacing", Fraction(1, 2), Fraction(3), 3
+        )
+        self._letter_spacing = self._fraction_spin(
+            "movix-graphics-letter-spacing",
+            Fraction(-1, 4),
+            Fraction(1, 2),
+            3,
+        )
+        self._color = QLineEdit(self)
+        self._color.setObjectName("movix-graphics-color")
+        self._color.setPlaceholderText("FFFFFFFF")
+        self._position_x = self._fraction_spin(
+            "movix-graphics-position-x", Fraction(0), Fraction(1), 3
+        )
+        self._position_y = self._fraction_spin(
+            "movix-graphics-position-y", Fraction(0), Fraction(1), 3
+        )
+        self._max_width = self._fraction_spin(
+            "movix-graphics-max-width",
+            GRAPHICS_MAX_WIDTH_FRACTION_MIN,
+            GRAPHICS_MAX_WIDTH_FRACTION_MAX,
+            3,
+        )
+        style_form.addRow(self.tr("Font"), self._font_family)
+        style_form.addRow(self.tr("Weight"), self._font_weight)
+        style_form.addRow(self.tr("Size"), self._size)
+        style_form.addRow(self.tr("Alignment"), self._alignment)
+        style_form.addRow(self.tr("Line spacing"), self._line_spacing)
+        style_form.addRow(self.tr("Letter spacing"), self._letter_spacing)
+        style_form.addRow(self.tr("Text color"), self._color)
+        style_form.addRow(self.tr("Position X"), self._position_x)
+        style_form.addRow(self.tr("Position Y"), self._position_y)
+        style_form.addRow(self.tr("Wrap width"), self._max_width)
+        editor_layout.addLayout(style_form)
+
+        effects = QGridLayout()
+        self._outline_enabled = QCheckBox(self.tr("Outline"), self)
+        self._outline_enabled.setObjectName("movix-graphics-outline-enabled")
+        self._outline_width = self._fraction_spin(
+            "movix-graphics-outline-width",
+            Fraction(0),
+            GRAPHICS_OUTLINE_WIDTH_FRACTION_MAX,
+            4,
+        )
+        self._outline_color = QLineEdit(self)
+        self._outline_color.setObjectName("movix-graphics-outline-color")
+        self._shadow_enabled = QCheckBox(self.tr("Shadow"), self)
+        self._shadow_enabled.setObjectName("movix-graphics-shadow-enabled")
+        self._shadow_x = self._fraction_spin(
+            "movix-graphics-shadow-x",
+            -GRAPHICS_SHADOW_OFFSET_FRACTION_MAX,
+            GRAPHICS_SHADOW_OFFSET_FRACTION_MAX,
+            3,
+        )
+        self._shadow_y = self._fraction_spin(
+            "movix-graphics-shadow-y",
+            -GRAPHICS_SHADOW_OFFSET_FRACTION_MAX,
+            GRAPHICS_SHADOW_OFFSET_FRACTION_MAX,
+            3,
+        )
+        self._shadow_color = QLineEdit(self)
+        self._shadow_color.setObjectName("movix-graphics-shadow-color")
+        effects.addWidget(self._outline_enabled, 0, 0)
+        effects.addWidget(self._outline_width, 0, 1)
+        effects.addWidget(self._outline_color, 0, 2)
+        effects.addWidget(self._shadow_enabled, 1, 0)
+        effects.addWidget(self._shadow_x, 1, 1)
+        effects.addWidget(self._shadow_y, 1, 2)
+        effects.addWidget(self._shadow_color, 1, 3)
+        editor_layout.addLayout(effects)
+
+        background_form = QFormLayout()
+        background_form.setContentsMargins(0, 0, 0, 0)
+        self._background_shape = QComboBox(self)
+        self._background_shape.setObjectName("movix-graphics-background-shape")
+        for shape in GraphicsShape:
+            self._background_shape.addItem(shape.value, shape)
+        self._background_color = QLineEdit(self)
+        self._background_color.setObjectName("movix-graphics-background-color")
+        self._background_opacity = self._fraction_spin(
+            "movix-graphics-background-opacity", Fraction(0), Fraction(1), 3
+        )
+        self._background_x = self._fraction_spin(
+            "movix-graphics-background-x", Fraction(0), Fraction(1), 3
+        )
+        self._background_y = self._fraction_spin(
+            "movix-graphics-background-y", Fraction(0), Fraction(1), 3
+        )
+        self._background_width = self._fraction_spin(
+            "movix-graphics-background-width",
+            Fraction(1, 1000),
+            Fraction(1),
+            3,
+        )
+        self._background_height = self._fraction_spin(
+            "movix-graphics-background-height",
+            Fraction(1, 1000),
+            Fraction(1),
+            3,
+        )
+        background_form.addRow(self.tr("Shape"), self._background_shape)
+        background_form.addRow(self.tr("Color"), self._background_color)
+        background_form.addRow(self.tr("Opacity"), self._background_opacity)
+        background_form.addRow(self.tr("X"), self._background_x)
+        background_form.addRow(self.tr("Y"), self._background_y)
+        background_form.addRow(self.tr("Width"), self._background_width)
+        background_form.addRow(self.tr("Height"), self._background_height)
+        editor_layout.addLayout(background_form)
+
+        fade_form = QFormLayout()
+        fade_form.setContentsMargins(0, 0, 0, 0)
+        self._fade_in = QSpinBox(self)
+        self._fade_in.setObjectName("movix-graphics-fade-in")
+        self._fade_in.setRange(0, 100000)
+        self._fade_in.setSuffix(self.tr(" frames"))
+        self._fade_out = QSpinBox(self)
+        self._fade_out.setObjectName("movix-graphics-fade-out")
+        self._fade_out.setRange(0, 100000)
+        self._fade_out.setSuffix(self.tr(" frames"))
+        fade_form.addRow(self.tr("Fade in"), self._fade_in)
+        fade_form.addRow(self.tr("Fade out"), self._fade_out)
+        editor_layout.addLayout(fade_form)
+
+        buttons = QHBoxLayout()
+        self._apply = QPushButton(self.tr("Apply"), self)
+        self._apply.setObjectName("movix-graphics-apply")
+        self._cancel = QPushButton(self.tr("Cancel"), self)
+        self._cancel.setObjectName("movix-graphics-cancel")
+        self._reset = QPushButton(self.tr("Reset"), self)
+        self._reset.setObjectName("movix-graphics-reset")
+        self._delete = QPushButton(self.tr("Delete"), self)
+        self._delete.setObjectName("movix-graphics-delete")
+        for button in (self._apply, self._cancel, self._reset, self._delete):
+            buttons.addWidget(button)
+        editor_layout.addLayout(buttons)
+        layout.addWidget(self._editor)
+        layout.addWidget(self._feedback)
+
+        self._apply_fade = QPushButton(self.tr("Apply fade"), self)
+        self._apply_fade.setObjectName("movix-graphics-apply-fade")
+        layout.addWidget(self._apply_fade)
+
+        self._add_track.clicked.connect(self._on_add_track)
+        self._add_title.clicked.connect(
+            lambda: self._on_create("title")
+        )
+        self._add_lower_third.clicked.connect(
+            lambda: self._on_create("lower_third")
+        )
+        self._add_graphic.clicked.connect(lambda: self._on_create("graphic"))
+        self._objects.currentRowChanged.connect(self._on_row_changed)
+        self._apply.clicked.connect(self._on_apply)
+        self._cancel.clicked.connect(self._on_cancel)
+        self._reset.clicked.connect(self._on_cancel)
+        self._delete.clicked.connect(self._on_delete)
+        self._apply_fade.clicked.connect(self._on_apply_fade)
+        self._set_editor_enabled(False)
+
+    # -- construction helpers -------------------------------------------
+
+    def _fraction_spin(
+        self,
+        object_name: str,
+        minimum: Fraction,
+        maximum: Fraction,
+        decimals: int,
+    ) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox(self)
+        spin.setObjectName(object_name)
+        spin.setDecimals(decimals)
+        spin.setRange(float(minimum), float(maximum))
+        spin.setSingleStep(float(Fraction(1, 100)))
+        return spin
+
+    def _set_editor_enabled(self, enabled: bool) -> None:
+        for widget in self._editor.findChildren(QWidget):
+            widget.setEnabled(enabled)
+        self._delete.setEnabled(enabled)
+        self._apply_fade.setEnabled(enabled)
+
+    # -- projection -----------------------------------------------------
+
+    def project(self, project: Project, revision: int) -> None:
+        """Publish one fresh Project projection of the graphics Tracks."""
+
+        self._project = project
+        self._revision = revision
+        self._edit_rate = project.sequence.program_settings.edit_rate
+        rows: list[_ObjectRow] = []
+        for track in project.timeline.graphics_tracks:
+            for item in track.graphics_objects:
+                rows.append(
+                    _ObjectRow(
+                        track_id=track.id,
+                        object_id=item.id,
+                        label=self._row_label(track.name, item),
+                        kind=item.kind.value,
+                    )
+                )
+        self._rows = tuple(rows)
+        current = self._selected_object_id
+        self._objects.blockSignals(True)
+        self._objects.clear()
+        for row in self._rows:
+            item = QListWidgetItem(row.label, self._objects)
+            item.setData(Qt.ItemDataRole.UserRole, row.object_id)
+        self._objects.blockSignals(False)
+        index = self._index_of(current)
+        if index is None:
+            if self._rows:
+                self._objects.setCurrentRow(0)
+                self._on_row_changed(0)
+            else:
+                self._selected_object_id = ""
+                self._kind_label.setText(
+                    self.tr("No graphics object selected")
+                )
+                self._set_editor_enabled(False)
+        else:
+            self._objects.setCurrentRow(index)
+
+    def select_object(self, object_id: str) -> None:
+        """Session-only selection published by the Timeline or the list."""
+
+        index = self._index_of(object_id)
+        if index is None:
+            return
+        self._objects.setCurrentRow(index)
+        self._on_row_changed(index)
+
+    def selected_object_id(self) -> str:
+        return self._selected_object_id
+
+    def set_feedback(self, message: str) -> None:
+        self._feedback.setText(message)
+
+    def set_font_families(self, families: tuple[str, ...]) -> None:
+        current = self._font_family.currentText()
+        self._font_family.clear()
+        self._font_family.addItems(list(families))
+        if current:
+            self._font_family.setCurrentText(current)
+
+    # -- internals ------------------------------------------------------
+
+    def _row_label(self, track_name: str, item: GraphicsItem) -> str:
+        kind = self.tr(
+            {
+                "title": "Title",
+                "lower_third": "Lower Third",
+                "graphic": "Graphic",
+            }[item.kind.value]
+        )
+        start = item.timeline_range.start
+        duration = item.timeline_range.duration
+        text = ""
+        blocks = item.text_blocks
+        if blocks:
+            text = blocks[0][1].text.splitlines()[0][:24]
+        return f"{track_name} · {kind} · {self._timecode(start)}+{self._timecode(duration)} {text}"
+
+    def _timecode(self, value: Time) -> str:
+        rate = self._edit_rate
+        position = value.to_fraction() * Fraction(
+            rate.numerator, rate.denominator
+        )
+        frames = position.numerator // position.denominator
+        return f"{frames}f"
+
+    def _index_of(self, object_id: str) -> int | None:
+        for index, row in enumerate(self._rows):
+            if row.object_id == object_id:
+                return index
+        return None
+
+    def _row_for(self, object_id: str) -> _ObjectRow | None:
+        for row in self._rows:
+            if row.object_id == object_id:
+                return row
+        return None
+
+    def _selected_item(self) -> GraphicsItem | None:
+        if self._project is None or not self._selected_object_id:
+            return None
+        try:
+            return self._project.timeline.get_graphics_object(
+                self._selected_object_id
+            )
+        except Exception:
+            return None
+
+    def _playhead(self) -> Time:
+        return Time.zero()
+
+    # -- object creation ------------------------------------------------
+
+    def _on_add_track(self) -> None:
+        count = (
+            0
+            if self._project is None
+            else len(self._project.timeline.graphics_tracks)
+        )
+        self.track_requested.emit(
+            AddGraphicsTrackCommandPayload(f"Graphics {count + 1}")
+        )
+
+    def _on_create(self, kind: str) -> None:
+        from movix.app import (
+            graphics_default_graphic,
+            graphics_default_lower_third,
+            graphics_default_title,
+        )
+
+        if self._project is None:
+            return
+        tracks = self._project.timeline.graphics_tracks
+        if not tracks:
+            self.set_feedback(
+                self.tr("Add a graphics track before creating an object.")
+            )
+            return
+        track = tracks[-1]
+        family = self._font_family.currentText() or "Segoe UI"
+        if kind == "title":
+            item = graphics_default_title(font_family=family)
+        elif kind == "lower_third":
+            item = graphics_default_lower_third(font_family=family)
+        else:
+            item = graphics_default_graphic()
+        start = self._playhead()
+        self.object_requested.emit(
+            AddGraphicsObjectCommandPayload(
+                track_id=track.id,
+                object=item,
+                start=start,
+                duration=item.timeline_range.duration,
+            )
+        )
+
+    # -- editing --------------------------------------------------------
+
+    def _on_row_changed(self, index: int) -> None:
+        if index < 0 or index >= len(self._rows):
+            self._selected_object_id = ""
+            self._set_editor_enabled(False)
+            return
+        row = self._rows[index]
+        item = self._selected_item_for(row.object_id)
+        if item is None:
+            return
+        self._selected_object_id = row.object_id
+        self._load_object(item)
+        self._set_editor_enabled(True)
+        self.object_selected.emit(row.object_id)
+
+    def _selected_item_for(self, object_id: str) -> GraphicsItem | None:
+        if self._project is None:
+            return None
+        try:
+            return self._project.timeline.get_graphics_object(object_id)
+        except Exception:
+            return None
+
+    def _load_object(self, item: GraphicsItem) -> None:
+        kind_name = self.tr(
+            {
+                "title": "Title",
+                "lower_third": "Lower Third",
+                "graphic": "Graphic",
+            }[item.kind.value]
+        )
+        self._kind_label.setText(
+            self.tr("{kind} · {start} + {duration}").format(
+                kind=kind_name,
+                start=self._timecode(item.timeline_range.start),
+                duration=self._timecode(item.timeline_range.duration),
+            )
+        )
+        blocks = item.text_blocks
+        title_block = blocks[0][1] if item.kind.value == "title" else None
+        primary = blocks[0][1] if item.kind.value == "lower_third" else None
+        secondary = (
+            blocks[1][1]
+            if item.kind.value == "lower_third" and len(blocks) > 1
+            else None
+        )
+        self._title_text.setPlainText("" if title_block is None else title_block.text)
+        self._title_text.setVisible(title_block is not None)
+        self._primary_text.setText("" if primary is None else primary.text)
+        self._primary_text.setVisible(primary is not None)
+        self._secondary_text.setText(
+            "" if secondary is None else secondary.text
+        )
+        self._secondary_text.setVisible(primary is not None)
+        style = (
+            title_block.style
+            if title_block is not None
+            else primary.style
+            if primary is not None
+            else None
+        )
+        if style is not None:
+            self._font_family.setCurrentText(style.font.family)
+            index = self._font_weight.findData(style.font.weight)
+            if index >= 0:
+                self._font_weight.setCurrentIndex(index)
+            self._size.setValue(_from_fraction(style.size_fraction))
+            self._alignment.setCurrentIndex(
+                self._alignment.findData(style.alignment)
+            )
+            self._line_spacing.setValue(_from_fraction(style.line_spacing))
+            self._letter_spacing.setValue(_from_fraction(style.letter_spacing))
+            self._color.setText(_color_text(style.color))
+            self._position_x.setValue(_from_fraction(style.x_fraction))
+            self._position_y.setValue(_from_fraction(style.y_fraction))
+            self._max_width.setValue(_from_fraction(style.max_width_fraction))
+            self._outline_enabled.setChecked(style.outline.enabled)
+            self._outline_width.setValue(
+                _from_fraction(style.outline.width_fraction)
+            )
+            self._outline_color.setText(_color_text(style.outline.color))
+            self._shadow_enabled.setChecked(style.shadow.enabled)
+            self._shadow_x.setValue(
+                _from_fraction(style.shadow.offset_x_fraction)
+            )
+            self._shadow_y.setValue(
+                _from_fraction(style.shadow.offset_y_fraction)
+            )
+            self._shadow_color.setText(_color_text(style.shadow.color))
+        background = self._background_of(item)
+        shape = (
+            background.shape
+            if background is not None
+            else GraphicsShape.RECTANGLE
+        )
+        self._background_shape.setCurrentIndex(
+            self._background_shape.findData(shape)
+        )
+        self._background_color.setText(
+            _color_text(
+                GraphicsColor(0, 0, 0, 180)
+                if background is None
+                else background.color
+            )
+        )
+        self._background_opacity.setValue(
+            _from_fraction(
+                Fraction(1) if background is None else background.opacity
+            )
+        )
+        self._background_x.setValue(
+            _from_fraction(
+                Fraction(1, 10) if background is None else background.x_fraction
+            )
+        )
+        self._background_y.setValue(
+            _from_fraction(
+                Fraction(1, 10) if background is None else background.y_fraction
+            )
+        )
+        self._background_width.setValue(
+            _from_fraction(
+                Fraction(1, 2)
+                if background is None
+                else background.width_fraction
+            )
+        )
+        self._background_height.setValue(
+            _from_fraction(
+                Fraction(1, 5)
+                if background is None
+                else background.height_fraction
+            )
+        )
+        self._fade_in.setValue(self._frames(item.fade.fade_in))
+        self._fade_out.setValue(self._frames(item.fade.fade_out))
+        self._fade_in.setMaximum(max(0, self._frames(item.timeline_range.duration)))
+        self._fade_out.setMaximum(
+            max(0, self._frames(item.timeline_range.duration))
+        )
+
+    def _frames(self, value: Time) -> int:
+        rate = self._edit_rate
+        position = value.to_fraction() * Fraction(
+            rate.numerator, rate.denominator
+        )
+        return int(position.numerator // position.denominator)
+
+    def _fade_time(self, frames: int) -> Time:
+        return Time.frames(frames, self._edit_rate)
+
+    @staticmethod
+    def _background_of(item: GraphicsItem) -> GraphicsShapeStyle | None:
+        if isinstance(item, GraphicObject):
+            return item.shape
+        return item.background
+
+    def _build_style(self, origin: GraphicsTextStyle) -> GraphicsTextStyle:
+        return replace(
+            origin,
+            font=GraphicsFont(
+                self._font_family.currentText(),
+                int(self._font_weight.currentData()),
+            ),
+            size_fraction=_to_fraction(self._size.value()),
+            color=_parse_color(self._color.text(), origin.color),
+            alignment=self._alignment.currentData(),
+            line_spacing=_to_fraction(self._line_spacing.value()),
+            letter_spacing=_to_fraction(self._letter_spacing.value()),
+            outline=GraphicsOutline(
+                enabled=self._outline_enabled.isChecked(),
+                width_fraction=_to_fraction(self._outline_width.value()),
+                color=_parse_color(
+                    self._outline_color.text(), origin.outline.color
+                ),
+            ),
+            shadow=GraphicsShadow(
+                enabled=self._shadow_enabled.isChecked(),
+                offset_x_fraction=_to_fraction(self._shadow_x.value()),
+                offset_y_fraction=_to_fraction(self._shadow_y.value()),
+                color=_parse_color(
+                    self._shadow_color.text(), origin.shadow.color
+                ),
+            ),
+            x_fraction=_to_fraction(self._position_x.value()),
+            y_fraction=_to_fraction(self._position_y.value()),
+            max_width_fraction=_to_fraction(self._max_width.value()),
+        )
+
+    def _build_background(
+        self,
+        origin: GraphicsShapeStyle | None,
+    ) -> GraphicsShapeStyle | None:
+        if origin is None:
+            return None
+        shape = self._background_shape.currentData()
+        fallback = origin.color
+        color = _parse_color(self._background_color.text(), fallback)
+        if shape is GraphicsShape.SOLID:
+            return GraphicsShapeStyle.solid(
+                color,
+                _to_fraction(self._background_opacity.value()),
+            )
+        return replace(
+            origin,
+            shape=shape,
+            x_fraction=_to_fraction(self._background_x.value()),
+            y_fraction=_to_fraction(self._background_y.value()),
+            width_fraction=_to_fraction(self._background_width.value()),
+            height_fraction=_to_fraction(self._background_height.value()),
+            color=color,
+            opacity=_to_fraction(self._background_opacity.value()),
+        )
+
+    def _edited_object(self, item: GraphicsItem) -> GraphicsItem | None:
+        """Return the full edited object value, or None for an invalid draft."""
+
+        if isinstance(item, TitleObject):
+            text = self._title_text.toPlainText()
+            if not text.strip():
+                self.set_feedback(
+                    self.tr("A title needs non-empty text, or delete it.")
+                )
+                return None
+            return replace(
+                item,
+                text=GraphicsTextBlock(
+                    text, self._build_style(item.text.style)
+                ),
+                background=self._build_background(item.background),
+            )
+        if isinstance(item, LowerThirdObject):
+            primary = self._primary_text.text()
+            if not primary.strip():
+                self.set_feedback(
+                    self.tr("A lower third needs a non-empty primary line.")
+                )
+                return None
+            secondary_text = self._secondary_text.text()
+            secondary = (
+                None
+                if not secondary_text.strip()
+                else GraphicsTextBlock(
+                    secondary_text,
+                    self._build_style(
+                        item.secondary.style
+                        if item.secondary is not None
+                        else item.primary.style
+                    ),
+                )
+            )
+            return replace(
+                item,
+                primary=GraphicsTextBlock(
+                    primary, self._build_style(item.primary.style)
+                ),
+                secondary=secondary,
+                background=self._build_background(item.background),
+            )
+        if isinstance(item, GraphicObject):
+            background = self._build_background(item.shape)
+            if background is None:  # pragma: no cover - always present
+                return None
+            return replace(item, shape=background)
+        return None
+
+    def _on_apply(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        row = self._row_for(item.id)
+        if row is None:
+            return
+        edited = self._edited_object(item)
+        if edited is None:
+            return
+        self.edit_requested.emit(
+            SetGraphicsObjectCommandPayload(
+                track_id=row.track_id,
+                origin_id=item.id,
+                object=edited,
+            )
+        )
+
+    def _on_cancel(self) -> None:
+        item = self._selected_item()
+        self.set_feedback("")
+        if item is not None:
+            self._load_object(item)
+
+    def _on_delete(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        row = self._row_for(item.id)
+        if row is None:
+            return
+        self.delete_requested.emit(
+            RemoveGraphicsObjectsCommandPayload(row.track_id, (item.id,))
+        )
+
+    def _on_apply_fade(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        row = self._row_for(item.id)
+        if row is None:
+            return
+        self.fade_requested.emit(
+            SetGraphicsFadeCommandPayload(
+                row.track_id,
+                item.id,
+                GraphicsFade(
+                    self._fade_time(self._fade_in.value()),
+                    self._fade_time(self._fade_out.value()),
+                ),
+            )
+        )

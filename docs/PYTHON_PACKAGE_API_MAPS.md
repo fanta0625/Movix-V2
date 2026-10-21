@@ -15,21 +15,21 @@
 
 | Package | 当前唯一名称数 | 详细导航 |
 | --- | ---: | --- |
-| `movix.core` | 117 | §2 |
+| `movix.core` | 173 | §2 |
 | `movix.compiler` | 2 | §3 |
-| `movix.editing` | 75 | §4 |
+| `movix.editing` | 96 | §4 |
 | `movix.program` | 47 | §5 |
 | `movix.preflight` | 48 | §6 |
-| `movix.media` | 114 | §7 |
+| `movix.media` | 135 | §7 |
 | `movix.export` | 102 | §8 |
-| `movix.app` | 以 package `__all__` 为准 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
-| `movix.ui` | 19 | §10.1 |
+| `movix.app` | 265 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.ui` | 21 | §10.1 |
 | `movix.ui.viewmodel` | 7 | §10.2 |
 | `movix.ui.qt` | 16 | §10.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
 
-## 2. `movix.core`（92）
+## 2. `movix.core`（173）
 
 公共入口：`from movix.core import ...`。
 
@@ -51,6 +51,7 @@
 | 输入颜色与 scopes / `movix.media.color`、`movix.media.scopes` | `VideoColorFacts`, `VideoColorState`, `ColorFieldState`, `ColorReadiness`, `ColorReadinessState`, `resolve_color_readiness`, `observe_video_color`, `derive_color_interpretation`, `encode_native_color_grade`, `ProgramScopeKind`, `ProgramScopeMeasurement`, `measure_program_scopes`, `PROGRAM_SCOPE_*` | [Color Contract §4/§7/§8](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/media/test_input_color.py`、`tests/media/test_native_color_scopes.py` |
 | Program 颜色消费 / `movix.program` | `ProgramVideoLayer.color`、`ProgramInstantVideo.color`、`ProgramExecutionWindowVideo.color`、`ProgramCapabilityKind.VIDEO_CLIP_COLOR_GRADE` | [Color Contract §5](color/COLOR_MANAGEMENT_CONTRACT_V0_1.md)，`tests/program/test_program_semantics_models.py`、`tests/ui/test_qt_preview_color.py` |
 | Clip effect stack / mask / `movix.core._effects` | `ClipEffect`, `ClipEffectKind`, `CropEffectParams`, `BlurEffectParams`, `SharpenEffectParams`, `EffectMask`, `EffectMaskShape`, `EffectParams`, `CLIP_EFFECT_BLUR_RADIUS_MAX`, `default_effect_params` | [Effects / Compositing Contract §3.6](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_clip_effects.py` |
+| Title / Lower Third / Graphic 对象、样式、背景与 Fade / `movix.core._graphics` | `GRAPHICS_SIZE_FRACTION_MIN`, `GRAPHICS_SIZE_FRACTION_MAX`, `GRAPHICS_OUTLINE_WIDTH_FRACTION_MAX`, `GRAPHICS_SHADOW_OFFSET_FRACTION_MAX`, `GRAPHICS_MAX_WIDTH_FRACTION_MIN`, `GRAPHICS_MAX_WIDTH_FRACTION_MAX`, `GRAPHICS_LINE_SPACING_MIN`, `GRAPHICS_LINE_SPACING_MAX`, `GRAPHICS_LETTER_SPACING_MIN`, `GRAPHICS_LETTER_SPACING_MAX`, `GRAPHICS_SHAPE_SIZE_FRACTION_MIN`, `GRAPHICS_TEXT_MAX_CHARACTERS`, `GRAPHICS_WEIGHTS`, `GRAPHICS_FADE_PARTS`, `TitleObject`, `LowerThirdObject`, `GraphicObject`, `GraphicsItem`, `GraphicsKind`, `GraphicsTrack`, `GraphicsTextBlock`, `GraphicsTextStyle`, `GraphicsFont`, `GraphicsColor`, `GraphicsAlignment`, `GraphicsOutline`, `GraphicsShadow`, `GraphicsShape`, `GraphicsShapeStyle`, `GraphicsFade`, `graphics_fade_alpha`, `validate_graphics_objects_against_program`, `PROJECT_JSON_V11_SCHEMA` | [Titles / Graphics Contract](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)、[Project JSON v0.12](formats/PROJECT_JSON_V0_12.md)，`tests/core/test_graphics_model.py` |
 | Caption Track / cue / 样式 / `movix.core._caption` | `CaptionTrack`, `CaptionCue`, `CaptionStyle`, `CaptionFont`, `CaptionLanguage`, `CaptionColor`, `CaptionAlignment`, `CaptionOutline`, `CaptionShadow`, `CaptionBackground`, `CaptionPosition`, `CAPTION_SIZE_FRACTION_MIN`, `CAPTION_SIZE_FRACTION_MAX`, `CAPTION_OUTLINE_WIDTH_FRACTION_MAX`, `CAPTION_SHADOW_OFFSET_FRACTION_MAX`, `CAPTION_BACKGROUND_PADDING_FRACTION_MAX`, `CAPTION_MAX_WIDTH_FRACTION_MIN`, `CAPTION_MAX_WIDTH_FRACTION_MAX`, `CAPTION_TEXT_MAX_CHARACTERS`, `CAPTION_WEIGHTS`, `caption_frame_for_milliseconds`, `caption_time_for_frame`, `caption_milliseconds_for_time`, `validate_caption_cues_against_program` | [Caption Contract](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)、[ADR-0012](adr/0012-caption-text-layout-and-shared-rasterizer.md)，`tests/core/test_caption_model.py` |
 | Clip keyframe animation / `movix.core._animation` | `AnimatableParameter`, `ClipAnimation`, `Keyframe`, `KeyframeInterpolation`, `ParameterTrack`, `PositionKeyframe`, `PositionValue`, `ScalarKeyframe`, `evaluate_track_value`, `interpolation_progress` | [Effects / Compositing Contract §3.7](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)、[Project JSON v0.11](formats/PROJECT_JSON_V0_11.md)，`tests/core/test_clip_animation.py`、`tests/core/test_clip_animation_structure.py` |
 | 复合placement装配 / `movix.core._placement` | `PlacementComponent`, `assemble_clip` | [Workspace Lifecycle §29.8](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/core/test_composite_placement.py` |
@@ -73,7 +74,7 @@
 | --- | --- | --- |
 | `movix.compiler.simple_plan` | `SIMPLE_PLAN_SCHEMA`, `compile_simple_plan` | [Simple Plan JSON v0.1](formats/SIMPLE_PLAN_JSON_V0_1.md)，`tests/compiler/test_simple_plan.py` |
 
-## 4. `movix.editing`（72）
+## 4. `movix.editing`（96）
 
 公共入口：`from movix.editing import ...`。当前公共面是原生Project统一history与typed editing边界。
 
@@ -83,6 +84,8 @@
 | typed result / `movix.editing.project_result` | `ProjectEditingError`, `ProjectEditingErrorCode`, `ProjectEditResult`, `ProjectEditStatus` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_operations.py` |
 | bound editing façade / `movix.editing.project_session` | `ProjectEditObservation`, `ProjectEditSession`, `ProjectEditVersion` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_history.py` |
 | history observation / `movix.editing.project_history` | `ProjectHistoryItemMetadata`, `ProjectHistoryObservation`, `ProjectMutationOrigin` | [Project-level Unified History](editing/PROJECT_UNIFIED_HISTORY_V0_1.md)，`tests/editing/test_composite_history.py` |
+
+| Title/Graphics 编辑操作 / `movix.editing._edits` | `AddGraphicsTrackEdit`, `DuplicateGraphicsObjectEdit`, `InsertGraphicsObjectsEdit`, `MoveGraphicsObjectEdit`, `RemoveGraphicsObjectsEdit`, `SetGraphicsFadeEdit`, `SetGraphicsObjectEdit`, `SplitGraphicsObjectEdit`, `TrimGraphicsObjectEndEdit`, `TrimGraphicsObjectStartEdit` | [Titles / Graphics Contract](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)，`tests/editing/test_graphics_edits.py` |
 
 旧`TimelineEditSession`、`EditHistory`及legacy command/snapshot名称已经不在当前`movix.editing.__all__`；本地图不保留兼容清单、fallback或计划API。
 
@@ -94,6 +97,7 @@
 | --- | --- | --- |
 | evaluator / `movix.program.evaluation` | `evaluate_full_program`, `evaluate_program_at`, `evaluate_program_range` | [Program Semantic Evaluation](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_public_evaluators.py`、`tests/program/test_program_evaluation_audio_selection.py` |
 | execution window / `movix.program.execution_window` | `compile_program_execution_window`, `ProgramExecutionWindow`, `ProgramExecutionWindowVideo`, `ProgramExecutionWindowVideoSample`, `ProgramExecutionWindowAudio`, `ProgramExecutionWindowAudioSegment` | [Program Semantic Evaluation §28](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)、[AV Preview §27](app/AV_PREVIEW_COORDINATION_V0_1.md)、[Caption Contract §8](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/program/test_program_execution_window.py`、`tests/program/test_program_captions.py` |
+| Title/Graphics 节目层 / `movix.program.models`, `movix.program.evaluation` | `ProgramGraphicsLayer`（`ProgramInstantSemantics.graphics_layers`、`ProgramFullSemantics.graphics_layers`、`ProgramRangeSemantics.graphics_layers`、`alpha_at`） | [Titles / Graphics Contract](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)，`tests/program/test_program_graphics.py` |
 | Caption 节目层 / `movix.program.models`, `movix.program.execution_window` | `ProgramCaptionLayer`（`ProgramExecutionWindow.captions` / `caption_at`） | [Caption Contract §8](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)，`tests/program/test_program_captions.py` |
 | version、query与correlation / `movix.program.models` | `PROGRAM_SEMANTICS_VERSION`, `ProgramInputCorrelation`, `FullProgramQuery`, `ProgramTimeQuery`, `ProgramRangeRequest`, `ProgramEvaluationQuery` | [Program Semantic Evaluation §5–§6](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_models_foundation.py` |
 | closed semantic enum / `movix.program.models` | `ProgramEvaluationMode`, `ProgramEvaluationStatus`, `ProgramTimeState`, `ProgramContentKind`, `ProgramAlignment`, `ProgramBackground` | [Program Semantic Evaluation §10–§12](program/PROGRAM_SEMANTIC_EVALUATION_V0_1.md)，`tests/program/test_program_models_foundation.py` |
@@ -119,7 +123,7 @@
 
 上述48项已经从`movix.preflight`根公开；名称、数量和可导入性以`src/movix/preflight/__init__.py`的`__all__`为代码真相。Preview/Export adapter分别由app/export拥有，共享package不拥有产品lifecycle或backend。
 
-## 7. `movix.media`（114）
+## 7. `movix.media`（135）
 
 | 能力族 / owner module | 当前公共名称 | 详细Contract与测试 |
 | --- | --- | --- |
@@ -138,6 +142,7 @@
 | Timeline filmstrip sampling / `movix.media.timeline_filmstrip` | `TIMELINE_FILMSTRIP_IMPLEMENTATION_REVISION`, `TimelineFilmstripOwner`, `TimelineFilmstripSampleArtifact`, `TimelineFilmstripSampleDelivery`, `TimelineFilmstripSampleIdentity`, `TimelineFilmstripSampleRequest`, `TimelineFilmstripSampleResult`, `TimelineFilmstripSampleSubscription` | [Timeline Filmstrip Sampling](media/TIMELINE_FILMSTRIP_SAMPLING_V0_1.md)，`tests/media/test_timeline_filmstrip.py` |
 | Timeline waveform peak sampling / `movix.media.timeline_waveform` | `TIMELINE_WAVEFORM_IMPLEMENTATION_REVISION`, `WAVEFORM_BASE_BUCKET_SAMPLES`, `WAVEFORM_CHUNK_BUCKETS`, `WAVEFORM_CHUNK_SAMPLES`, `AudioWaveformSource`, `TimelineWaveformChunkArtifact`, `TimelineWaveformChunkDelivery`, `TimelineWaveformChunkIdentity`, `TimelineWaveformChunkRequest`, `TimelineWaveformChunkResult`, `TimelineWaveformChunkSubscription`, `TimelineWaveformOwner` | [Timeline Waveform Sampling](media/TIMELINE_WAVEFORM_SAMPLING_V0_1.md)，`tests/media/test_timeline_waveform.py` |
 | 共享物理 compositor / `movix.media.compositing` | `CanvasCompositorLayer`, `compose_program_canvas_layers`, `encode_native_effect` | [Effects / Compositing Contract §6](effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)，`tests/media/test_program_canvas_compositor.py`、`tests/media/test_effect_compositor.py`、`tests/export/test_shared_compositor_consumption.py`、`tests/export/test_blend_export_backend.py`、`tests/ui/test_preview_blend_pixels.py` |
+| 共享图文光栅化 / `movix.media.graphics_rendering` | `GraphicsPaint`, `GraphicsPaintReport`, `GraphicsObjectPaint`, `GraphicsPreviewPaint`, `GraphicsFontResolution`, `graphics_display_raster_size`, `graphics_font_reliability`, `graphics_text_length_ok`, `paint_graphics_on_canvas`, `paint_graphics_preview_on_canvas`, `resolve_graphics_fonts_for_preview` | [Titles / Graphics Contract](titles/TITLES_GRAPHICS_CONTRACT_V0_1.md)，`tests/media/test_graphics_rendering.py` |
 | 共享字幕光栅化 / `movix.media.caption_rendering` | `CaptionPaint`, `CaptionPaintReport`, `CaptionFontObservation`, `CaptionFontResolution`, `caption_font_families`, `observe_caption_font`, `caption_missing_glyphs`, `caption_display_raster_size`, `resolve_caption_font_for_preview`, `paint_caption_on_canvas` | [Caption Contract §7/§9](captions/CAPTION_EDITING_SRT_CONTRACT_V0_1.md)、[ADR-0012](adr/0012-caption-text-layout-and-shared-rasterizer.md)，`tests/media/test_caption_rendering.py`、`tests/ui/test_qt_preview_caption_pixels.py` |
 
 上述114项已经从`movix.media`根公开；expected-media observation/comparison、异步owner、shared sample state、representative thumbnail/Timeline filmstrip/Timeline waveform artifact owner与共享物理 compositor的实现分别由对应owner module持有，真实consumer只使用各自的 immutable request/delivery 入口。Core的`ExpectedMediaBaseline`与`PhysicalStreamSignature`不从`movix.media`重新导出；其他probe/import/binding/audio public API保持不变。

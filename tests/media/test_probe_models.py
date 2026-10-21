@@ -127,6 +127,17 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
         "observe_caption_font",
         "paint_caption_on_canvas",
         "resolve_caption_font_for_preview",
+        "GraphicsFontResolution",
+        "GraphicsObjectPaint",
+        "GraphicsPaint",
+        "GraphicsPaintReport",
+        "GraphicsPreviewPaint",
+        "graphics_display_raster_size",
+        "graphics_font_reliability",
+        "graphics_text_length_ok",
+        "paint_graphics_on_canvas",
+        "paint_graphics_preview_on_canvas",
+        "resolve_graphics_fonts_for_preview",
         "ColorFieldState",
         "ColorReadiness",
         "ColorReadinessState",
@@ -144,8 +155,8 @@ def test_media_public_api_exports_probe_import_binding_and_audio_time() -> None:
     }
 
     assert set(media.__all__) == expected
-    assert len(media.__all__) == 124
-    assert len(set(media.__all__)) == 124
+    assert len(media.__all__) == 135
+    assert len(set(media.__all__)) == 135
     for name in expected:
         assert getattr(media, name) is not None
 
