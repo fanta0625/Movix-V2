@@ -49,6 +49,7 @@ from ._workspace_layout_preferences import (
 )
 from ._workspace_icons import _WorkspaceIcon, workspace_icon
 from ._timeline_keyframe_lane import _TimelineKeyframeLane
+from ._workspace_library import _WorkspaceLibrary
 
 
 class _WorkspaceSizeClass(Enum):
@@ -113,6 +114,7 @@ class _WorkspaceLayout(QObject):
     audio_mix_requested = Signal()
     transition_inspection_requested = Signal()
     captions_requested = Signal()
+    library_tool_requested = Signal(str, str)
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -126,10 +128,6 @@ class _WorkspaceLayout(QObject):
     _AI_DEFAULT_WIDTH = 300
     _AI_EXPANDED_MAXIMUM_WIDTH = 320
     _PANEL_TITLE_HEIGHT = 24
-    _RAIL_WIDTH = 56
-    _RAIL_COMPACT_WIDTH = 36
-    _RAIL_ENTRY_HEIGHT = 54
-    _RAIL_ENTRY_ICON_SIZE = 18
     _SPLITTER_HANDLE_WIDTH = 8
     _HANDLE_MOTION_DURATION_MS = 120
     _HANDLE_BASE_OPACITY = 0.72
@@ -336,7 +334,6 @@ class _WorkspaceLayout(QObject):
             self.media_reserved_shell,
         )
         self.media_body = media_panel
-        self.media_body.setParent(self.media_reserved_shell)
         self.media_body.setObjectName("movix-media-reserved-body")
         self.media_body.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -345,14 +342,15 @@ class _WorkspaceLayout(QObject):
         media_layout = QGridLayout(self.media_reserved_shell)
         media_layout.setContentsMargins(0, 0, 0, 0)
         media_layout.setSpacing(0)
-        self.workspace_rail = self._make_workspace_rail(
-            self.media_reserved_shell
-        )
-        media_layout.addWidget(self.workspace_rail, 0, 0, 2, 1)
-        media_layout.addWidget(self.media_title, 0, 1)
-        media_layout.addWidget(self.media_body, 1, 1)
-        media_layout.setColumnStretch(1, 1)
-        media_layout.setRowStretch(1, 1)
+        self.library = _WorkspaceLibrary(media_panel, self.media_reserved_shell)
+        self.workspace_rail = self.library.rail
+        self._rail_buttons = self.library.buttons
+        self.library.section_changed.connect(self._on_library_section_changed)
+        self.library.tool_requested.connect(self.library_tool_requested.emit)
+        self.media_title.hide()
+        media_layout.addWidget(self.library, 0, 0)
+        media_layout.setColumnStretch(0, 1)
+        media_layout.setRowStretch(0, 1)
 
         self.secondary_dock = QWidget(self.upper_splitter)
         self.secondary_dock.setObjectName("movix-secondary-tool-dock")
@@ -854,120 +852,19 @@ class _WorkspaceLayout(QObject):
         title.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         return title
 
-    def _make_workspace_rail(self, parent: QWidget) -> QWidget:
-        """Build the private left activity rail over the real workspace sections."""
-
-        rail = QWidget(parent)
-        rail.setObjectName("movix-workspace-rail")
-        rail.setFixedWidth(self._RAIL_WIDTH)
-        rail.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        layout = QVBoxLayout(rail)
-        layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(2)
-        for section, label, icon_kind in (
-            ("media", self.tr("Media"), _WorkspaceIcon.MEDIA_LIBRARY),
-            (
-                "source",
-                self.tr("Source Monitor"),
-                _WorkspaceIcon.MONITOR_SOURCE,
-            ),
-            (
-                "program",
-                self.tr("Program Monitor"),
-                _WorkspaceIcon.MONITOR_PROGRAM,
-            ),
-            ("audio", self.tr("Audio mix"), _WorkspaceIcon.MEDIA_AUDIO),
-            ("transitions", self.tr("Handles"), _WorkspaceIcon.INFO),
-            ("captions", self.tr("Captions"), _WorkspaceIcon.INFO),
-        ):
-            button = self._make_rail_entry(rail, section, label, icon_kind)
-            self._rail_buttons[section] = button
-            layout.addWidget(button)
-        layout.addStretch(1)
-        self._set_active_rail_section("media")
-        self._rail_buttons["audio"].setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self._rail_buttons["transitions"].setFocusPolicy(
-            Qt.FocusPolicy.StrongFocus
-        )
-        self._rail_buttons["captions"].setFocusPolicy(
-            Qt.FocusPolicy.StrongFocus
-        )
-        self._rail_buttons["captions"].setToolTip(
-            self.tr("Edit captions and SRT")
-        )
-        self._rail_buttons["captions"].setAccessibleName(
-            self.tr("Edit captions and SRT")
-        )
-        self._rail_buttons["transitions"].setToolTip(
-            self.tr("Inspect transition handles")
-        )
-        self._rail_buttons["transitions"].setAccessibleName(
-            self.tr("Inspect transition handles")
-        )
-        return rail
-
-    def _make_rail_entry(
-        self,
-        parent: QWidget,
-        section: str,
-        label: str,
-        icon_kind: _WorkspaceIcon,
-    ) -> QToolButton:
-        button = QToolButton(parent)
-        button.setObjectName(f"movix-rail-entry-{section}")
-        button.setCheckable(True)
-        button.setAutoExclusive(True)
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        button.setIcon(
-            workspace_icon(
-                icon_kind,
-                self._page.palette(),
-                icon_size=self._RAIL_ENTRY_ICON_SIZE,
-            )
-        )
-        button.setIconSize(
-            QSize(self._RAIL_ENTRY_ICON_SIZE, self._RAIL_ENTRY_ICON_SIZE)
-        )
-        button.setFixedHeight(self._RAIL_ENTRY_HEIGHT)
-        button.setSizePolicy(
-            QSizePolicy.Policy.Preferred,
-            QSizePolicy.Policy.Fixed,
-        )
-        button.setText(label)
-        button.setToolTip(label)
-        button.setStatusTip(label)
-        button.setAccessibleName(label)
-        button.clicked.connect(
-            lambda _checked=False, name=section: self._on_rail_entry_clicked(
-                name
-            )
-        )
-        return button
-
-    def _on_rail_entry_clicked(self, section: str) -> None:
-        if section == "transitions":
-            self.transition_inspection_requested.emit()
-            return
-        if section == "audio":
-            self.audio_mix_requested.emit()
-            return
-        if section == "captions":
-            self.captions_requested.emit()
-            return
-        if section == "source":
-            self.show_source_monitor()
-            return
-        if section == "program":
-            self.show_program_monitor()
-            return
-        self._set_active_rail_section("media")
-
     def _set_active_rail_section(self, section: str) -> None:
+        if section not in self._rail_buttons:
+            return
         self._active_rail_section = section
         button = self._rail_buttons.get(section)
         if button is not None:
             button.setChecked(True)
+            self.library.select_section(section)
+
+    def _on_library_section_changed(self, section: str) -> None:
+        self._active_rail_section = section
+        # Switching discovery categories is presentation-only. A card asks
+        # the shell to reveal the existing parameter/admission editor.
 
     def active_rail_section(self) -> str:
         """Return the last rail section the user selected (presentation only)."""
@@ -1664,15 +1561,8 @@ class _WorkspaceLayout(QObject):
         return self._PROGRAM_MINIMUM_WIDTH + self._SOURCE_MINIMUM_WIDTH
 
     def _monitors_fit_side_by_side(self) -> bool:
-        if self._size_class is not _WorkspaceSizeClass.WIDE:
-            return False
-        sizes = self._layout_sizes()
-        if len(sizes) != self._LAYOUT_PANE_COUNT:
-            return False
-        return (
-            sizes[self._PROGRAM_INDEX]
-            >= self._side_by_side_monitors_width()
-        )
+        # One central player, with an explicit Source / Program switch.
+        return False
 
     def _apply_rail_layout_state(
         self,
@@ -1680,17 +1570,12 @@ class _WorkspaceLayout(QObject):
     ) -> None:
         """Keep the rail labels readable and the Media lane usable when narrow."""
 
-        compact = size_class is _WorkspaceSizeClass.COMPACT
-        self.workspace_rail.setFixedWidth(
-            self._RAIL_COMPACT_WIDTH if compact else self._RAIL_WIDTH
+        # The horizontal library navigation scrolls when the pane is narrow;
+        # labels remain visible at every supported window width.
+        self.library.navigation.ensureWidgetVisible(
+            self._rail_buttons.get(self._active_rail_section,
+                                   self._rail_buttons["media"])
         )
-        style = (
-            Qt.ToolButtonStyle.ToolButtonIconOnly
-            if compact
-            else Qt.ToolButtonStyle.ToolButtonTextUnderIcon
-        )
-        for button in self._rail_buttons.values():
-            button.setToolButtonStyle(style)
 
     def _refresh_monitor_layout(self) -> None:
         """Project the monitor composition for the real Program pane width.

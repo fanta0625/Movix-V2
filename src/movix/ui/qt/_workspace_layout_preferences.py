@@ -15,7 +15,7 @@ _ORGANIZATION_NAME = "Movix"
 _APPLICATION_NAME = "Movix"
 _SETTINGS_KEY = "workspace/layout_preferences"
 _SCHEMA_VERSION = 3
-_DEFAULT_MEDIA_RATIO = 0.20
+_DEFAULT_MEDIA_RATIO = 0.28
 _MISSING = object()
 
 

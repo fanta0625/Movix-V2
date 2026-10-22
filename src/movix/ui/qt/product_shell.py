@@ -30,6 +30,7 @@ try:
         QLineEdit,
         QMainWindow,
         QMenu,
+        QPushButton,
         QStackedWidget,
         QStatusBar,
         QTabWidget,
@@ -2680,6 +2681,15 @@ class WorkspaceWindow(QMainWindow):
         audio_panel = _AudioMixPanel(panel._scroll_content)
         audio_panel.project(project, session.editing.version)
         content_layout = panel._scroll_content.layout()
+        # The monitor owns preview state/signals, but its parameter widgets
+        # live in the single Inspector so the central player stays uncluttered.
+        for clip_editor in (
+            preview_panel.compositing_panel(),
+            preview_panel.keyframe_panel(),
+            preview_panel.effects_panel(),
+            preview_panel.color_panel(),
+        ):
+            content_layout.insertWidget(0, clip_editor)
         content_layout.insertWidget(content_layout.count() - 1, audio_panel)
         content_layout.insertWidget(
             content_layout.count() - 1, preview_panel.scopes_toggle()
@@ -2855,6 +2865,11 @@ class WorkspaceWindow(QMainWindow):
         )
         workspace_layout.captions_requested.connect(
             lambda: self._show_captions(runtime)
+        )
+        workspace_layout.library_tool_requested.connect(
+            lambda section, tool, owned=runtime: self._show_library_tool(
+                owned, section, tool
+            )
         )
         transition_panel.commit_requested.connect(
             lambda request, owned=runtime: self._dispatch_transition_request(
@@ -3443,6 +3458,85 @@ class WorkspaceWindow(QMainWindow):
             parent=page,
         )
         return runtime
+
+    def _show_library_tool(
+        self, runtime: _TabRuntime, section: str, tool: str,
+    ) -> None:
+        """Route discovery to existing editors, never directly mutate Project."""
+        if runtime is not self._current_runtime():
+            return
+        if section == "audio":
+            if tool == "import":
+                self._actions["import_media"].trigger()
+            else:
+                self._show_audio_mix(runtime)
+            return
+        if section == "transitions":
+            self._show_transition_inspection(runtime)
+            editor = runtime.transition_inspection_panel
+            index = editor.kind.findData(tool)
+            if index >= 0:
+                editor.kind.setCurrentIndex(index)
+            return
+        if section == "captions":
+            self._show_captions(runtime)
+            if tool == "srt" and runtime.caption_panel is not None:
+                def focus_srt_import() -> None:
+                    if runtime is self._current_runtime():
+                        runtime.caption_panel.import_srt.setFocus(
+                            Qt.FocusReason.OtherFocusReason
+                        )
+
+                QTimer.singleShot(0, focus_srt_import)
+            return
+        layout = runtime.workspace_layout
+        if layout.panel_stack.currentWidget() is runtime.export_panel:
+            self._actions["export"].trigger()
+            if layout.panel_stack.currentWidget() is runtime.export_panel:
+                return
+        layout.expand_dock()
+        preview = runtime.preview_panel
+        if (
+            section in ("effects", "color") and tool != "scopes"
+            and preview.clip_compositing_projection() is None
+        ):
+            layout.library.show_clip_required()
+            return
+        target: QWidget | None = None
+        focus: QWidget | None = None
+        if section == "effects":
+            target = preview.effects_panel()
+            focus = target.findChild(
+                QPushButton, f"movix-effect-add-{tool}"
+            )
+        elif section == "text":
+            target = runtime.graphics_panel
+            name = {
+                "title": "title", "lower_third": "lower-third",
+                "graphic": "graphic",
+            }.get(tool)
+            if target is not None and name is not None:
+                focus = target.findChild(
+                    QPushButton, f"movix-graphics-add-{name}"
+                )
+        elif section == "color":
+            target = preview.color_panel()
+            if tool == "scopes":
+                preview.show_scopes()
+                target = preview.scopes_panel()
+        if target is None:
+            return
+
+        def reveal_editor() -> None:
+            if runtime is not self._current_runtime():
+                return
+            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
+                target, 0, 24,
+            )
+            if focus is not None and focus.isEnabled():
+                focus.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        QTimer.singleShot(0, reveal_editor)
 
     def _show_audio_mix(self, runtime: _TabRuntime) -> None:
         """Reveal the existing controls without changing project state."""

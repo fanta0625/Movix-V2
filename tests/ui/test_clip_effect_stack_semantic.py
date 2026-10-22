@@ -53,6 +53,11 @@ def test_effect_stack_and_mask_acceptance(
         assert preview.effect_projection() is not None
 
         baseline = session.observe()
+        workspace.open_library_tool("effects", "blur")
+        discovered = session.observe()
+        assert discovered.semantic_snapshot == baseline.semantic_snapshot
+        assert discovered.state == baseline.state
+        assert discovered.editing == baseline.editing
         preview.click_effect_add("blur")
         workspace.wait_for(
             lambda: len(_clip(session).effects) == 1,

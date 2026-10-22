@@ -659,7 +659,7 @@ def test_workspace_layout_preference_codec_migrates_v2_without_write() -> None:
     migrated = adapter.read()
     assert migrated is not None
     assert migrated.version == 3
-    assert migrated.media_ratio == 0.20
+    assert migrated.media_ratio == 0.28
     assert settings.write_calls == []
     assert settings.values[_SETTINGS_KEY] == v2
 

@@ -3352,4 +3352,191 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>图文修改未保存。请检查轨道锁定、对象重叠、淡入淡出时长与工程修订。</translation>
     </message>
     </context>
+<context>
+    <name>_WorkspaceLibrary</name>
+    <message>
+        <source>All</source>
+        <translation>全部</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>音频</translation>
+    </message>
+    <message>
+        <source>Audio mix</source>
+        <translation>音频混合</translation>
+    </message>
+    <message>
+        <source>Available tools</source>
+        <translation>可用功能</translation>
+    </message>
+    <message>
+        <source>Basic</source>
+        <translation>基础</translation>
+    </message>
+    <message>
+        <source>Basic color</source>
+        <translation>基础校色</translation>
+    </message>
+    <message>
+        <source>Blend two adjacent video clips.</source>
+        <translation>混合两个相邻视频片段。</translation>
+    </message>
+    <message>
+        <source>Blur</source>
+        <translation>模糊</translation>
+    </message>
+    <message>
+        <source>Caption editor</source>
+        <translation>字幕编辑</translation>
+    </message>
+    <message>
+        <source>Captions</source>
+        <translation>字幕</translation>
+    </message>
+    <message>
+        <source>Choose a card, then edit and apply its settings on the right.</source>
+        <translation>选择卡片后，在右侧编辑参数并应用。</translation>
+    </message>
+    <message>
+        <source>Color</source>
+        <translation>调色</translation>
+    </message>
+    <message>
+        <source>Create a multi-line title.</source>
+        <translation>创建多行标题。</translation>
+    </message>
+    <message>
+        <source>Create a rectangle, ellipse or solid.</source>
+        <translation>创建矩形、椭圆或纯色图形。</translation>
+    </message>
+    <message>
+        <source>Create a two-line lower third.</source>
+        <translation>创建双行下三分之一字幕。</translation>
+    </message>
+    <message>
+        <source>Create and edit timed captions.</source>
+        <translation>创建和编辑时间轴字幕。</translation>
+    </message>
+    <message>
+        <source>Crop</source>
+        <translation>裁剪</translation>
+    </message>
+    <message>
+        <source>Crop the clip edges.</source>
+        <translation>裁剪画面边缘。</translation>
+    </message>
+    <message>
+        <source>Cross Dissolve</source>
+        <translation>交叉叠化</translation>
+    </message>
+    <message>
+        <source>Edit element and track levels and channels.</source>
+        <translation>调整元素和轨道的电平与声道。</translation>
+    </message>
+    <message>
+        <source>Effects</source>
+        <translation>特效</translation>
+    </message>
+    <message>
+        <source>Enhance local image contrast.</source>
+        <translation>增强画面局部对比度。</translation>
+    </message>
+    <message>
+        <source>Exposure, contrast, white balance and saturation.</source>
+        <translation>调整曝光、对比度、白平衡与饱和度。</translation>
+    </message>
+    <message>
+        <source>Fade From Color</source>
+        <translation>从纯色淡入</translation>
+    </message>
+    <message>
+        <source>Fade To Color</source>
+        <translation>淡出至纯色</translation>
+    </message>
+    <message>
+        <source>Fade a clip into a solid color.</source>
+        <translation>将片段逐渐淡出至纯色。</translation>
+    </message>
+    <message>
+        <source>Import SRT</source>
+        <translation>导入 SRT</translation>
+    </message>
+    <message>
+        <source>Import audio</source>
+        <translation>导入音频</translation>
+    </message>
+    <message>
+        <source>Import your audio files.</source>
+        <translation>导入本地音频文件。</translation>
+    </message>
+    <message>
+        <source>Local</source>
+        <translation>本地</translation>
+    </message>
+    <message>
+        <source>Lower Third</source>
+        <translation>下三分之一字幕</translation>
+    </message>
+    <message>
+        <source>Media</source>
+        <translation>素材</translation>
+    </message>
+    <message>
+        <source>No matching tools</source>
+        <translation>没有匹配的功能</translation>
+    </message>
+    <message>
+        <source>Program scopes</source>
+        <translation>节目示波器</translation>
+    </message>
+    <message>
+        <source>Reveal a clip from a solid color.</source>
+        <translation>从纯色逐渐显示片段。</translation>
+    </message>
+    <message>
+        <source>Review and import an SRT file.</source>
+        <translation>检查并导入 SRT 文件。</translation>
+    </message>
+    <message>
+        <source>Search tools</source>
+        <translation>搜索功能</translation>
+    </message>
+    <message>
+        <source>Shape</source>
+        <translation>形状</translation>
+    </message>
+    <message>
+        <source>Sharpen</source>
+        <translation>锐化</translation>
+    </message>
+    <message>
+        <source>Soften image detail.</source>
+        <translation>柔化画面细节。</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>文本</translation>
+    </message>
+    <message>
+        <source>Title</source>
+        <translation>标题</translation>
+    </message>
+    <message>
+        <source>Tool categories</source>
+        <translation>功能分类</translation>
+    </message>
+    <message>
+        <source>Transitions</source>
+        <translation>转场</translation>
+    </message>
+    <message>
+        <source>Waveform, RGB parade and vectorscope.</source>
+        <translation>查看亮度波形、RGB 分量与矢量示波器。</translation>
+    </message>
+    <message>
+        <source>Select a video clip on the Timeline first.</source>
+        <translation>请先在时间线上选择一个视频片段。</translation>
+    </message>
+</context>
 </TS>

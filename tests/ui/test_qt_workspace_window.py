@@ -703,7 +703,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert upper.widget(2) is layout.ai_reserved_shell
     assert layout.media_title.text() == "Media"
     assert layout.media_title.parent() is layout.media_reserved_shell
-    assert layout.media_body.parent() is layout.media_reserved_shell
+    assert layout.media_body.parent() is layout.library.stack
     assert layout.media_body is runtime.media_panel_runtime
     assert layout.media_body.findChild(
         QWidget, "movix-media-panel-empty"
@@ -839,7 +839,8 @@ def test_workspace_splitter_topology_defaults_and_visibility(
         # panel title row is collapsed to avoid a duplicated line.
         assert not layout.program_title.isVisible()
         assert not layout.source_title.isVisible()
-    assert layout.media_title.isVisible()
+    assert not layout.media_title.isVisible()
+    assert layout.library.navigation.isVisible()
     assert layout.media_body.isVisible()
     assert layout.timeline_title.isVisible()
     assert runtime.preview_panel.isVisible()
@@ -886,7 +887,7 @@ def _assert_monitor_regions_stay_inside_their_pane(window, runtime) -> None:
 def test_workspace_activity_rail_switches_real_sections(tmp_path: Path) -> None:
     app = _app()
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QToolButton
+    from tests.ui.support.semantic import WorkspaceDriver
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -894,55 +895,22 @@ def test_workspace_activity_rail_switches_real_sections(tmp_path: Path) -> None:
     _new_named_project(window, tmp_path / "activity-rail.movix", "Rail")
     window.show()
     _settle_layout(window)
+    driver = WorkspaceDriver(window, application=app)
     try:
-        runtime = window._current_runtime()
-        assert runtime is not None
-        layout = runtime.workspace_layout
-        rail = layout.workspace_rail
-        assert rail.objectName() == "movix-workspace-rail"
-        # The rail is an internal column of the single left Media container.
-        assert rail.parent() is layout.media_reserved_shell
-        assert layout.media_title.parent() is layout.media_reserved_shell
-        assert layout.media_body.parent() is layout.media_reserved_shell
-        assert layout.workspace_splitter.count() == 2
-        assert layout.workspace_splitter.widget(0) is (
-            layout.media_reserved_shell
-        )
-        assert layout.media_reserved_shell.parent() is (
-            layout.workspace_splitter
-        )
-
-        entries = {
-            name: rail.findChild(QToolButton, f"movix-rail-entry-{name}")
-            for name in ("media", "source", "program")
-        }
-        assert all(entry is not None for entry in entries.values())
-        for entry in entries.values():
-            assert entry.isCheckable()
-            assert entry.focusPolicy() is Qt.FocusPolicy.NoFocus
-            assert entry.toolButtonStyle() is (
-                Qt.ToolButtonStyle.ToolButtonTextUnderIcon
-            )
-        assert entries["media"].isChecked()
-        assert layout.active_rail_section() == "media"
-
-        entries["source"].click()
-        app.processEvents()
-        assert layout.active_monitor_segment() in {"source", "both"}
-        assert layout.active_rail_section() == "source"
-        assert entries["source"].isChecked()
-        assert not entries["media"].isChecked()
-
-        entries["program"].click()
-        app.processEvents()
-        assert layout.active_monitor_segment() in {"program", "both"}
-        assert layout.active_rail_section() == "program"
-        assert entries["program"].isChecked()
-
-        entries["media"].click()
-        app.processEvents()
-        assert layout.active_rail_section() == "media"
-        assert entries["media"].isChecked()
+        layout = window._current_runtime().workspace_layout
+        assert layout.workspace_rail.objectName() == "movix-workspace-rail"
+        assert layout.workspace_splitter.widget(0) is layout.media_reserved_shell
+        assert layout.library.stack.widget(0) is layout.media_body
+        for section in ("media", "audio", "text", "captions", "transitions",
+                        "effects", "color"):
+            button = layout.library.buttons[section]
+            assert button.focusPolicy() & Qt.FocusPolicy.ClickFocus
+            driver.open_library_section(section)
+            assert layout.active_rail_section() == section
+            assert button.isChecked()
+            assert layout.active_monitor_segment() == "program"
+        driver.open_library_section("media")
+        assert layout.library.stack.currentWidget() is layout.media_body
     finally:
         _dispose_window(window, app)
 
@@ -1020,7 +988,7 @@ def test_media_splitter_pressure_switches_monitors_instead_of_clipping(
     assert runtime is not None
     layout = runtime.workspace_layout
     required = layout._side_by_side_monitors_width()
-    assert layout._monitors_side_by_side
+    assert not layout._monitors_side_by_side
     _assert_monitor_regions_stay_inside_their_pane(window, runtime)
 
     # Widen Media until the Program pane can no longer host both monitors.
@@ -1038,10 +1006,10 @@ def test_media_splitter_pressure_switches_monitors_instead_of_clipping(
     assert layout._monitor_segmented_control.isVisible()
     _assert_monitor_regions_stay_inside_their_pane(window, runtime)
 
-    # Narrowing Media again restores the side-by-side monitor row.
+    # Narrowing Media keeps the central player and explicit switch.
     _drag_media_to_width(layout, media_width)
     app.processEvents()
-    assert layout._monitors_side_by_side
+    assert not layout._monitors_side_by_side
     _assert_monitor_regions_stay_inside_their_pane(window, runtime)
     _dispose_window(window, app)
 
@@ -3788,7 +3756,7 @@ def test_splitter_release_persists_current_ratios(
         dock_sizes[2] / sum(dock_sizes),
         abs=1e-6,
     )
-    assert saved.media_ratio == pytest.approx(0.20)
+    assert saved.media_ratio == pytest.approx(0.28)
     _dispose_window(window, app)
 
 

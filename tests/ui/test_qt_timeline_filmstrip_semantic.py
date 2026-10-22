@@ -220,6 +220,9 @@ def _open_workspace(qt_application: object, project_path: Path):
     from tests.ui.support import WorkspaceDriver
 
     window = WorkspaceWindow()
+    # Six zoom steps must still leave the fixture's start visible. Library
+    # width is deliberately independent of this filmstrip continuity test.
+    window.resize(1920, 1080)
     assert window.open_project(project_path) is not None
     window.show()
     qt_application.processEvents()

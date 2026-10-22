@@ -528,3 +528,30 @@ Windows 窗口、DPI、真实声音、native dialog、严格 present 或性能�
 | Source Monitor 受限警告 | tests/ui/test_source_monitor_panel.py | 持续显示 restricted view / not confirmed，不冒充 Program |
 
 证据边界：真实 Windows 窗口、DPI、严格 present、物理声音与性能仍 DEFERRED；本轮以真实 Workspace 控件、真实 MediaObservationOwner、共享 native compositor 和真实 Export backend 自动验证。临时数据位于 tests/.tmp/color-admission/，结束前按仓库路径核验并清理。
+
+## 2026-10-22 功能库与编辑布局（自动与人工验收）
+
+按用户提供的剪映布局参考，将左侧导航改为素材区域上方的横向标签；非素材页显示搜索、分类和换行卡片网格。
+中央只显示一个播放器，由 Source/Program 切换；Clip 参数控件集中到既有右侧 Inspector。
+仅列出已实现的能力，选卡只定位编辑器，应用继续走原命令、history 与 admission。
+
+| 场景 | 自动证据 | 断言 |
+| --- | --- | --- |
+| 横向标签与功能卡片 | tests/ui/test_qt_workspace_library.py | 1024/1280/1920 宽度下真实按钮切换、分类卡片、布局包含关系、原素材 owner 复用 |
+| 搜索与中文 | 同上 | 真实键盘搜索与清空、无匹配状态、中文标签与卡片、Qt 整窗渲染 |
+| 只读导航 | 同上 | 切标签、选卡、定位 Inspector 不改变 semantic snapshot/history/dirty/revision |
+| 正式效果入口 | tests/ui/test_clip_effect_stack_semantic.py | 特效页选 Blur → 既有 Add 控件提交，完整 mask/Undo/Redo/保存回归 |
+| 正式转场/混音/字幕入口 | 既有 tests/ui 语义 Driver 套件 | 卡片定位既有控件，保留原 admission、编辑、失败与恢复路径 |
+| 单播放器切换 | tests/ui/test_program_monitor_p0.py、test_program_monitor_refresh.py | 真实 Source/Program 切换后操作，播放互斥与刷新语义保持 |
+
+验证结果：完整 `tests/ui` 运行 1707 passed、4 failed；四项分别是旧的宽屏双监看断言、固定放大导致素材移出窄视口的两项缩略图用例、滑块像素不足以表达精确帧的 seek 用例。
+调整测试视口与当前布局 oracle，并让语义 Driver 以真实键盘单帧操作完成滑块精确定位后，对所有 `seek_to_time` 调用方、整组 filmstrip、Source Monitor wiring 与新功能库用例复验：163 passed、0 failed。
+四项已关闭，其余完整运行证据复用；未重新宣称一次全目录全绿。warning 为既有 Qt signal disconnect 提示。
+
+可选物理复验：`movix tests/fixtures/media/av_sync_preview_project.movix.json`。
+点击左上素材/音频/文本/字幕/转场/特效/调色；在转场页搜索并清空，改变左侧面板宽度，确认卡片换行及滚动。
+选中视频 Clip，从特效卡片定位右侧编辑器，添加 Blur、Undo/Redo；切换 Source/Program 后播放，检查控制台无 traceback。
+
+用户已确认本轮「布局人工测试通过」。该确认覆盖本轮布局体验，不扩大为上述每个可选操作或设备矩阵均已人工执行。
+自动证据使用真实 Workspace 控件与 offscreen Qt 渲染，PySide6 测试实际执行；DPI、声音、native dialog、严格 present 与性能等未明确执行的范围仍 DEFERRED。
+本任务的截图和验证日志保留在 `tests/.tmp/workspace-library/`，用于当前 UI 复审，复审结束后只清理该任务目录。

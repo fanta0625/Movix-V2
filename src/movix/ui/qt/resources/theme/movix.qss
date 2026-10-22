@@ -395,41 +395,68 @@ QLabel#movix-program-monitor-title {
 QWidget#movix-workspace-rail {
     background: {{surface}};
     border: none;
-    border-right: 1px solid {{divider}};
+    border-bottom: 1px solid {{divider}};
 }
 
-QToolButton#movix-rail-entry-media,
-QToolButton#movix-rail-entry-source,
-QToolButton#movix-rail-entry-program {
+QScrollArea#movix-library-navigation {
+    border: none;
+    background: {{surface}};
+}
+
+QToolButton[libraryTab="true"] {
     background: transparent;
     border: none;
-    border-left: 2px solid transparent;
+    border-bottom: 2px solid transparent;
     border-radius: 0;
     color: {{text_secondary}};
-    font-size: 10px;
-    padding: 4px 0 2px 0;
+    padding: 3px 4px;
 }
 
-QToolButton#movix-rail-entry-media:hover,
-QToolButton#movix-rail-entry-source:hover,
-QToolButton#movix-rail-entry-program:hover {
+QToolButton[libraryTab="true"]:hover {
     background: {{hover_overlay}};
     color: {{text_primary}};
 }
 
-QToolButton#movix-rail-entry-media:pressed,
-QToolButton#movix-rail-entry-source:pressed,
-QToolButton#movix-rail-entry-program:pressed {
-    background: {{pressed_overlay}};
+QToolButton[libraryTab="true"]:checked {
+    background: {{checked_overlay}};
+    border-bottom: 2px solid {{accent}};
+    color: {{text_primary}};
 }
 
-QToolButton#movix-rail-entry-media:checked,
-QToolButton#movix-rail-entry-source:checked,
-QToolButton#movix-rail-entry-program:checked {
+QListWidget#movix-library-cards {
+    border: none;
+    background: {{panel}};
+    padding: 2px;
+}
+
+QListWidget#movix-library-cards::item {
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px;
+}
+
+QListWidget#movix-library-cards::item:hover {
+    background: {{hover_overlay}};
+    border-color: {{divider}};
+}
+
+QListWidget#movix-library-cards::item:selected {
     background: {{checked_overlay}};
-    border-left: 2px solid {{accent}};
-    color: {{text_primary}};
-    font-weight: 700;
+    border-color: {{accent}};
+}
+
+QListWidget#movix-library-categories {
+    background: {{surface}};
+    border: none;
+}
+
+QListWidget#movix-library-categories::item {
+    padding: 8px 4px;
+}
+
+QLabel#movix-library-hint {
+    color: {{text_secondary}};
+    padding: 4px 0;
 }
 
 QWidget#movix-timeline-tools {

@@ -176,6 +176,25 @@ class QtSemanticDriver:
             application=self.application,
         )
 
+    def _reveal_monitor(self) -> None:
+        """Reach a hidden monitor through the real Source/Program switch."""
+        from PySide6.QtWidgets import QToolButton
+
+        segment = getattr(self, "_monitor_segment", None)
+        if segment is None or self.root.isVisible():
+            return
+        parent = self.root.parentWidget()
+        while parent is not None:
+            button = parent.findChild(
+                QToolButton, f"movix-monitor-segment-{segment}"
+            )
+            if button is not None and button.isVisible():
+                self._click_widget(
+                    button, description=f"{segment} monitor switch"
+                )
+                return
+            parent = parent.parentWidget()
+
     def _click_widget(
         self,
         widget: Any,
@@ -186,6 +205,16 @@ class QtSemanticDriver:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
+        if not widget.isVisible():
+            # A monitor action includes navigating to that monitor. Inspector
+            # controls already visible outside it do not change the player.
+            from PySide6.QtWidgets import QToolButton
+
+            if not (
+                isinstance(widget, QToolButton)
+                and widget.objectName().startswith("movix-monitor-segment-")
+            ):
+                self._reveal_monitor()
         if not widget.isVisible():
             raise AssertionError(f"{description} is not visible")
         if not widget.isEnabled():
@@ -317,6 +346,41 @@ class WorkspaceDriver(QtSemanticDriver):
         )
         self.process_events()
 
+    def open_library_section(self, section: str) -> None:
+        """Choose one feature tab through the real horizontal navigation."""
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._tabs.currentWidget().findChild(
+            QToolButton, f"movix-rail-entry-{section}"
+        )
+        if button is None:
+            raise AssertionError(f"missing library section: {section}")
+        self._click_widget(button, description=f"{section} library tab")
+        self.wait_for(button.isChecked, description="library tab selected")
+
+    def open_library_tool(self, section: str, tool: str) -> None:
+        """Select a discovery card using its stable tool identity."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QListWidget
+
+        self.open_library_section(section)
+        grid = self._tabs.currentWidget().findChild(
+            QListWidget, "movix-library-cards"
+        )
+        for index in range(grid.count()):
+            item = grid.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == tool:
+                grid.scrollToItem(item)
+                self.process_events()
+                QTest.mouseClick(
+                    grid.viewport(), Qt.MouseButton.LeftButton,
+                    pos=grid.visualItemRect(item).center(),
+                )
+                self.process_events()
+                return
+        raise AssertionError(f"missing library tool: {section}/{tool}")
+
     def open_transition_inspection(self) -> None:
         """Reveal the read-only inspector through its real navigation entry."""
         from PySide6.QtWidgets import QComboBox, QToolButton
@@ -325,7 +389,7 @@ class WorkspaceDriver(QtSemanticDriver):
         button = page.findChild(QToolButton, "movix-rail-entry-transitions")
         if button is None:
             raise AssertionError("missing transition handles navigation entry")
-        self._click_widget(button, description="Transition handles navigation")
+        self.open_library_tool("transitions", "cross_dissolve")
         editor = page.findChild(QComboBox, "transitionInspectionAlignment")
         self.wait_for(
             lambda: editor is not None and editor.hasFocus(),
@@ -507,7 +571,7 @@ class WorkspaceDriver(QtSemanticDriver):
         button = page.findChild(QToolButton, "movix-rail-entry-audio")
         if button is None:
             raise AssertionError("missing Audio mix navigation entry")
-        self._click_widget(button, description="Audio mix navigation")
+        self.open_library_tool("audio", "mix")
         editor = page.findChild(QComboBox, "audioMixTrack")
         self.wait_for(
             lambda: editor is not None and editor.hasFocus(),
@@ -589,7 +653,7 @@ class WorkspaceDriver(QtSemanticDriver):
         button = page.findChild(QToolButton, "movix-rail-entry-captions")
         if button is None:
             raise AssertionError("missing Captions navigation entry")
-        self._click_widget(button, description="Captions navigation")
+        self.open_library_tool("captions", "edit")
         editor = page.findChild(QComboBox, "captionTrackSelect")
         self.wait_for(
             lambda: editor is not None and editor.hasFocus(),
@@ -4421,6 +4485,8 @@ class TimelineDriver(QtSemanticDriver):
 class PreviewDriver(QtSemanticDriver):
     """Drive Preview transport controls and expose its published state."""
 
+    _monitor_segment = "program"
+
     def _button(self, object_name: str) -> Any:
         from PySide6.QtWidgets import QPushButton, QToolButton
 
@@ -4492,6 +4558,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtWidgets import QSlider
 
         slider = self.find_child(QSlider, "movix-preview-playhead")
+        self._reveal_monitor()
         if not slider.isVisible() or not slider.isEnabled():
             raise AssertionError("Preview playhead slider is not interactive")
         slider.setFocus()
@@ -4506,6 +4573,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtWidgets import QSlider
 
         slider = self.find_child(QSlider, "movix-preview-playhead")
+        self._reveal_monitor()
         if not slider.isVisible() or not slider.isEnabled():
             raise AssertionError("Preview playhead slider is not interactive")
         edit_rate = self.root._edit_rate
@@ -4558,6 +4626,19 @@ class PreviewDriver(QtSemanticDriver):
         self.process_events()
         QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=target_point)
         self.process_events()
+
+        # A narrow player can map several edit frames to a single pixel.
+        # Complete the exact intent with the slider's real keyboard step.
+        target_frame = max(slider.minimum(), min(slider.maximum(), target_frame))
+        remaining = target_frame - slider.value()
+        if remaining:
+            if slider.singleStep() != 1:
+                raise AssertionError("Preview slider must step one edit frame")
+            slider.setFocus(Qt.FocusReason.OtherFocusReason)
+            key = Qt.Key.Key_Right if remaining > 0 else Qt.Key.Key_Left
+            for _ in range(abs(remaining)):
+                QTest.keyClick(slider, key)
+            self.process_events()
 
     def timecode_text(self) -> str:
         from PySide6.QtWidgets import QLabel
@@ -4671,6 +4752,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtWidgets import QSlider
 
         slider = self.find_child(QSlider, "movix-preview-playhead")
+        self._reveal_monitor()
         if not slider.isVisible() or not slider.isEnabled():
             raise AssertionError("Preview playhead slider is not interactive")
         handle, groove, available = self._slider_geometry(slider)
@@ -4731,6 +4813,7 @@ class PreviewDriver(QtSemanticDriver):
         slider = self.root.findChild(QSlider, "movix-preview-playhead")
         if slider is None:
             raise AssertionError("Preview has no playhead slider")
+        self._reveal_monitor()
         if not slider.isVisible() or not slider.isEnabled():
             raise AssertionError("Preview playhead slider is not interactive")
         option = QStyleOptionSlider()
@@ -4914,6 +4997,17 @@ class PreviewDriver(QtSemanticDriver):
         QTest.keyClick(label, Qt.Key.Key_Escape)
         self.process_events()
 
+    def _inspector_child(self, object_type: Any, object_name: str) -> Any:
+        """Locate the monitor-owned editors in their actual Inspector host."""
+        for panel in (
+            self.root.compositing_panel(), self.root.keyframe_panel(),
+            self.root.effects_panel(), self.root.color_panel(),
+        ):
+            widget = panel.findChild(object_type, object_name)
+            if widget is not None:
+                return widget
+        return None
+
     def reset_compositing(
         self, *, opacity: bool = False, blend: bool = False
     ) -> None:
@@ -4926,7 +5020,7 @@ class PreviewDriver(QtSemanticDriver):
             name = "movix-preview-reset-opacity"
         else:
             name = "movix-preview-reset-transform"
-        button = self.root.findChild(QPushButton, name)
+        button = self._inspector_child(QPushButton, name)
         if button is None:
             raise AssertionError(f"missing composition reset button: {name}")
         self._click_widget(button, description=name)
@@ -4938,7 +5032,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QLineEdit
 
-        editor = self.root.findChild(QLineEdit, object_name)
+        editor = self._inspector_child(QLineEdit, object_name)
         if editor is None:
             raise AssertionError(
                 f"composition editor has no field {object_name!r}"
@@ -4978,7 +5072,7 @@ class PreviewDriver(QtSemanticDriver):
     def click_color_control(self, object_name: str) -> None:
         from PySide6.QtWidgets import QWidget
 
-        widget = self.root.findChild(QWidget, object_name)
+        widget = self._inspector_child(QWidget, object_name)
         if widget is None:
             raise AssertionError(f"color panel has no control {object_name!r}")
         self._click_widget(widget, description=f"color control {object_name}")
@@ -4986,7 +5080,7 @@ class PreviewDriver(QtSemanticDriver):
     def color_bypass_checked(self) -> bool:
         from PySide6.QtWidgets import QCheckBox
 
-        widget = self.root.findChild(QCheckBox, "movix-color-bypass")
+        widget = self._inspector_child(QCheckBox, "movix-color-bypass")
         if widget is None:
             raise AssertionError("color panel has no bypass checkbox")
         return widget.isChecked()
@@ -5020,7 +5114,7 @@ class PreviewDriver(QtSemanticDriver):
     def click_effect_control(self, object_name: str) -> None:
         from PySide6.QtWidgets import QWidget
 
-        widget = self.root.findChild(QWidget, object_name)
+        widget = self._inspector_child(QWidget, object_name)
         if widget is None:
             raise AssertionError(f"effect editor has no control {object_name!r}")
         self._click_widget(widget, description=f"effect control {object_name}")
@@ -5046,7 +5140,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QListWidget
 
-        widget = self.root.findChild(QListWidget, "movix-effects-list")
+        widget = self._inspector_child(QListWidget, "movix-effects-list")
         if widget is None:
             raise AssertionError("effect editor has no stack list")
         item = widget.item(row)
@@ -5066,7 +5160,7 @@ class PreviewDriver(QtSemanticDriver):
     def effect_row_count(self) -> int:
         from PySide6.QtWidgets import QListWidget
 
-        widget = self.root.findChild(QListWidget, "movix-effects-list")
+        widget = self._inspector_child(QListWidget, "movix-effects-list")
         if widget is None:
             return 0
         return widget.count()
@@ -5077,7 +5171,7 @@ class PreviewDriver(QtSemanticDriver):
     def compositing_field_enabled(self, object_name: str) -> bool:
         from PySide6.QtWidgets import QLineEdit
 
-        editor = self.root.findChild(QLineEdit, object_name)
+        editor = self._inspector_child(QLineEdit, object_name)
         if editor is None:
             raise AssertionError(
                 f"composition editor has no field {object_name!r}"
@@ -5087,7 +5181,7 @@ class PreviewDriver(QtSemanticDriver):
     def compositing_field_text(self, object_name: str) -> str:
         from PySide6.QtWidgets import QLineEdit
 
-        editor = self.root.findChild(QLineEdit, object_name)
+        editor = self._inspector_child(QLineEdit, object_name)
         if editor is None:
             raise AssertionError(
                 f"composition editor has no field {object_name!r}"
@@ -5101,7 +5195,7 @@ class PreviewDriver(QtSemanticDriver):
 
         from movix.core import ClipBlendMode
 
-        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        combo = self._inspector_child(QComboBox, "movix-preview-blend-mode")
         if combo is None:
             raise AssertionError("composition editor has no blend mode control")
         value = combo.currentData()
@@ -5110,7 +5204,7 @@ class PreviewDriver(QtSemanticDriver):
     def blend_mode_enabled(self) -> bool:
         from PySide6.QtWidgets import QComboBox
 
-        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        combo = self._inspector_child(QComboBox, "movix-preview-blend-mode")
         if combo is None:
             raise AssertionError("composition editor has no blend mode control")
         return combo.isEnabled()
@@ -5118,7 +5212,7 @@ class PreviewDriver(QtSemanticDriver):
     def blend_mode_text(self) -> str:
         from PySide6.QtWidgets import QComboBox
 
-        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        combo = self._inspector_child(QComboBox, "movix-preview-blend-mode")
         if combo is None:
             raise AssertionError("composition editor has no blend mode control")
         return combo.currentText()
@@ -5126,7 +5220,7 @@ class PreviewDriver(QtSemanticDriver):
     def blend_feedback_text(self) -> str:
         from PySide6.QtWidgets import QLabel
 
-        label = self.root.findChild(QLabel, "movix-preview-blend-feedback")
+        label = self._inspector_child(QLabel, "movix-preview-blend-feedback")
         if label is None:
             raise AssertionError("composition editor has no blend feedback")
         return label.text()
@@ -5139,7 +5233,7 @@ class PreviewDriver(QtSemanticDriver):
         from movix.core import ClipBlendMode
 
         expected = mode if isinstance(mode, ClipBlendMode) else ClipBlendMode(mode)
-        combo = self.root.findChild(QComboBox, "movix-preview-blend-mode")
+        combo = self._inspector_child(QComboBox, "movix-preview-blend-mode")
         if combo is None:
             raise AssertionError("composition editor has no blend mode control")
         index = next(
@@ -5165,7 +5259,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QDoubleSpinBox
 
-        spin = self.root.findChild(QDoubleSpinBox, "movix-preview-monitor-zoom")
+        spin = self._inspector_child(QDoubleSpinBox, "movix-preview-monitor-zoom")
         if spin is None:
             raise AssertionError("composition editor has no monitor zoom control")
         spin.setFocus()
@@ -5216,7 +5310,7 @@ class PreviewDriver(QtSemanticDriver):
     def select_keyframe_parameter(self, parameter: Any) -> None:
         from PySide6.QtWidgets import QComboBox
 
-        combo = self.root.findChild(QComboBox, "movix-keyframe-parameter")
+        combo = self._inspector_child(QComboBox, "movix-keyframe-parameter")
         if combo is None:
             raise AssertionError("keyframe panel has no parameter selector")
         index = next(
@@ -5237,7 +5331,7 @@ class PreviewDriver(QtSemanticDriver):
     def keyframe_parameter_label(self) -> str:
         from PySide6.QtWidgets import QComboBox
 
-        combo = self.root.findChild(QComboBox, "movix-keyframe-parameter")
+        combo = self._inspector_child(QComboBox, "movix-keyframe-parameter")
         if combo is None:
             raise AssertionError("keyframe panel has no parameter selector")
         return combo.currentText()
@@ -5245,7 +5339,7 @@ class PreviewDriver(QtSemanticDriver):
     def keyframe_state_text(self) -> str:
         from PySide6.QtWidgets import QLabel
 
-        label = self.root.findChild(QLabel, "movix-keyframe-state")
+        label = self._inspector_child(QLabel, "movix-keyframe-state")
         if label is None:
             raise AssertionError("keyframe panel has no state label")
         return label.text()
@@ -5253,7 +5347,7 @@ class PreviewDriver(QtSemanticDriver):
     def keyframe_value_text(self) -> str:
         from PySide6.QtWidgets import QLineEdit
 
-        field = self.root.findChild(QLineEdit, "movix-keyframe-value")
+        field = self._inspector_child(QLineEdit, "movix-keyframe-value")
         if field is None:
             raise AssertionError("keyframe panel has no value field")
         return field.text()
@@ -5263,7 +5357,7 @@ class PreviewDriver(QtSemanticDriver):
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QLineEdit
 
-        field = self.root.findChild(QLineEdit, "movix-keyframe-value")
+        field = self._inspector_child(QLineEdit, "movix-keyframe-value")
         if field is None:
             raise AssertionError("keyframe panel has no value field")
         field.setFocus()
@@ -5276,7 +5370,7 @@ class PreviewDriver(QtSemanticDriver):
     def click_keyframe_control(self, object_name: str) -> None:
         from PySide6.QtWidgets import QWidget
 
-        widget = self.root.findChild(QWidget, object_name)
+        widget = self._inspector_child(QWidget, object_name)
         if widget is None:
             raise AssertionError(f"keyframe panel has no control {object_name!r}")
         self._click_widget(widget, description=f"keyframe control {object_name}")
@@ -5284,7 +5378,7 @@ class PreviewDriver(QtSemanticDriver):
     def keyframe_control_enabled(self, object_name: str) -> bool:
         from PySide6.QtWidgets import QWidget
 
-        widget = self.root.findChild(QWidget, object_name)
+        widget = self._inspector_child(QWidget, object_name)
         if widget is None:
             raise AssertionError(f"keyframe panel has no control {object_name!r}")
         return widget.isEnabled()
@@ -5292,7 +5386,7 @@ class PreviewDriver(QtSemanticDriver):
     def set_keyframe_interpolation(self, interpolation: Any) -> None:
         from PySide6.QtWidgets import QComboBox
 
-        combo = self.root.findChild(QComboBox, "movix-keyframe-interpolation")
+        combo = self._inspector_child(QComboBox, "movix-keyframe-interpolation")
         if combo is None:
             raise AssertionError("keyframe panel has no interpolation selector")
         index = next(
@@ -5313,7 +5407,7 @@ class PreviewDriver(QtSemanticDriver):
 
         from movix.core import KeyframeInterpolation
 
-        combo = self.root.findChild(QComboBox, "movix-keyframe-interpolation")
+        combo = self._inspector_child(QComboBox, "movix-keyframe-interpolation")
         if combo is None:
             raise AssertionError("keyframe panel has no interpolation selector")
         value = combo.currentData()
@@ -5326,7 +5420,7 @@ class PreviewDriver(QtSemanticDriver):
     def keyframe_feedback_text(self) -> str:
         from PySide6.QtWidgets import QLabel
 
-        label = self.root.findChild(QLabel, "movix-keyframe-feedback")
+        label = self._inspector_child(QLabel, "movix-keyframe-feedback")
         if label is None:
             raise AssertionError("keyframe panel has no feedback label")
         return label.text()
@@ -5941,6 +6035,8 @@ class MediaPanelDriver(QtSemanticDriver):
 class SourceMonitorDriver(QtSemanticDriver):
     """Drive Source Monitor transport and inspect its published projections."""
 
+    _monitor_segment = "source"
+
     def _button(self, object_name: str) -> Any:
         from PySide6.QtWidgets import QPushButton, QToolButton
 
@@ -6032,6 +6128,7 @@ class SourceMonitorDriver(QtSemanticDriver):
         from PySide6.QtWidgets import QSlider
 
         slider = self.find_child(QSlider, "movix-source-scrub-bar")
+        self._reveal_monitor()
         if not slider.isVisible() or not slider.isEnabled():
             raise AssertionError("Source scrub bar slider is not interactive")
         slider.setFocus()
@@ -6142,6 +6239,7 @@ class SourceMonitorDriver(QtSemanticDriver):
         if fraction < 0.0 or fraction > 1.0:
             raise ValueError("scrub fraction must be between 0 and 1")
         slider = self.find_child(QSlider, "movix-source-scrub-bar")
+        self._reveal_monitor()
         if not slider.isVisible() or not slider.isEnabled():
             raise AssertionError("Source scrub bar slider is not interactive")
         option = QStyleOptionSlider()

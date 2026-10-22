@@ -282,6 +282,10 @@ def test_multi_selection_hides_blend_control_without_batch_write(
         )
         frozen = session.observe()
 
+        # A short clip can be narrower than the playhead hit lane in the
+        # reference layout. Use the real zoom control before its body intent.
+        timeline.focus_timeline()
+        timeline.zoom_in_until_scale_at_least(0.5)
         timeline.toggle_clip_selection("clip-v1")
         workspace.wait_for(
             lambda: len(timeline.selected_clip_ids()) == 2,

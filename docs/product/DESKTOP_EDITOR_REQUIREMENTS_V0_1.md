@@ -232,6 +232,12 @@ Program Settings不取消active Export；Export期间AI处于临时rail且AI tog
 | DOC-011 | active Export 期间切换、关闭标签或退出 | 第一代全应用最多一个 active Export，精确属于发起标签且切换后继续；关闭所属标签提供等待完成后关闭、协作取消后关闭、返回编辑，不得强杀或丢失状态 | P0 | LOCKED | A 导出时切到 B，A 继续且状态仍归属 A；关闭 A 时三种动作可预测，真实 terminal 前不谎报关闭或取消完成，B 不受影响 | 本矩阵 | 现有单工程 Close 只返回 `export_active`，只有 Exit 提供 WAIT/CANCEL；不得绕过 DocumentSession 关闭权。锁定结果见 OPEN-022、OPEN-026 |
 | DOC-012 | 关闭含多个工程标签的主窗口 | Exit 使用 dirty 标签汇总列表并允许逐标签 Save/Discard，整体可以 Cancel；任一标签 Save 失败时该标签保持打开，不得错误关闭其他标签 | P0 | LOCKED | A、B 均 dirty 时汇总列表分别显示两者；整体取消不丢工程，保存失败标签保持打开，完成全部处置后才退出 | 本矩阵 | 锁定结果见 OPEN-019；不得绕过现有单工程 child lifecycle 权限，多标签组合方式未定 |
 
+NAV-003 当前布局（用户 2026-10-22 参考）：素材区域上方横排素材、音频、文本、字幕、转场、特效和调色标签；
+下方切换当前功能的真实素材或搜索/分类/卡片网格，卡片随宽度换行并可纵向滚动。
+中间为单播放器，右侧为既有参数 Inspector，下方为 Timeline。选择功能或浏览卡片不修改工程；
+实际应用继续经过各功能现有的确认、准入和统一 history。未实现的在线素材、效果或音频库不显示为可用资源。
+布局与 owner 见 [Desktop UI Foundation §4.1](../architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#41-主窗口线框)。
+
 ### 4.2 导入、识别与恢复本地媒体
 
 | ID | 用户场景 / 目标 | 可观察产品要求 | 优先级 | 决策 | 可验收结果 | 详细需求归属 | 依赖 / 冲突 |

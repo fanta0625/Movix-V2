@@ -79,6 +79,10 @@ class _WorkspaceIcon(Enum):
     MEDIA_LIBRARY = "media_library"
     MONITOR_SOURCE = "monitor_source"
     MONITOR_PROGRAM = "monitor_program"
+    TEXT = "text"
+    CAPTIONS = "captions"
+    EFFECTS = "effects"
+    COLOR = "color"
 
 
 def workspace_icon(
@@ -147,6 +151,30 @@ def _raster(kind: _WorkspaceIcon, color: QColor, icon_size: int) -> QPixmap:
 
 
 def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
+    if kind is _WorkspaceIcon.TEXT:
+        painter.drawLine(QPointF(3, 3), QPointF(15, 3))
+        painter.drawLine(QPointF(9, 3), QPointF(9, 15))
+        painter.drawLine(QPointF(6, 15), QPointF(12, 15))
+        return
+    if kind is _WorkspaceIcon.CAPTIONS:
+        painter.drawRoundedRect(QRectF(2, 3, 14, 12), 2, 2)
+        painter.drawLine(QPointF(5, 8), QPointF(13, 8))
+        painter.drawLine(QPointF(5, 11), QPointF(10, 11))
+        return
+    if kind is _WorkspaceIcon.EFFECTS:
+        painter.drawPolygon(QPolygonF([
+            QPointF(9, 2), QPointF(11, 7), QPointF(16, 9),
+            QPointF(11, 11), QPointF(9, 16), QPointF(7, 11),
+            QPointF(2, 9), QPointF(7, 7),
+        ]))
+        return
+    if kind is _WorkspaceIcon.COLOR:
+        painter.drawEllipse(QRectF(2, 2, 14, 14))
+        painter.drawEllipse(QRectF(6, 6, 6, 6))
+        painter.drawLine(QPointF(9, 2), QPointF(9, 6))
+        painter.drawLine(QPointF(12, 10), QPointF(15, 12))
+        painter.drawLine(QPointF(6, 10), QPointF(3, 12))
+        return
     # The shared geometry always fills the 2..16 band of the 18px grid, which
     # keeps one optical centre, one left/right padding and one baseline.
     if kind in {_WorkspaceIcon.UNDO, _WorkspaceIcon.REDO}:

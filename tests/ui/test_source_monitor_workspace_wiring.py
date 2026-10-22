@@ -123,9 +123,9 @@ def test_upper_splitter_wide_and_narrow_mode_switch(
     assert opened is not None
     driver.process_events()
 
-    # In wide mode, both Source Monitor and Program Monitor are visible side-by-side
-    assert driver.active_monitor_segment() == "both"
-    assert driver.source_monitor().root.isVisible()
+    # The reference layout uses one player at every supported window width.
+    assert driver.active_monitor_segment() == "program"
+    assert not driver.source_monitor().root.isVisible()
     assert driver.preview().root.isVisible()
 
     # Activate asset

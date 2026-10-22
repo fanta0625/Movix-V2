@@ -1061,8 +1061,13 @@ def test_cross_track_drag_crosses_occupied_ranges_to_distant_gap(
                 v2_clips=(("clip-x", 3), ("clip-y", 7)),
             ),
         )
+        # Keep the distant destination inside the narrower editing canvas.
+        timeline.click_zoom_out()
         key = timeline.card_key_for_clip("clip-src")
         v2_index = timeline.track_index("track-v2")
+        assert timeline.lane_window_point(
+            v2_index, Time.seconds(10)
+        ).x() < timeline.quick_view.width()
         timeline.press_clip_body("clip-src")
 
         # The pointer first passes the occupied range [4,6) and then reaches

@@ -142,42 +142,33 @@ Diagnostics runtime 建立后，唯一 Qt composition 在首个窗口 `show()` �
 
 ### 4.1 主窗口线框
 
-1920-class logical viewport：
+当前布局按用户 2026-10-22 提供的剪映参考收敛为「左侧功能库 + 中央播放器 + 右侧属性 + 下方时间线」：
 
 ```text
-+-----------------------------------------------------------------------+
-| [Movix Logo][菜单] | [工程标题 / 明确拖动区域] | [最小化][最大化/还原][关闭] |
-+-----------------------------------------------------------------------+
-| Project tabs: [A*] [B] [C]                                  overflow  |
-+-----------------------------------------------------------------------+
-| Media       | Source Monitor       | Program Monitor | Secondary Dock |
-| 260-300 px  | transport / range   | canvas / transport | Inspector     |
-|             |                     |                  | or Export tab |
-+-------------+---------------------+------------------+----------------+
-| Timeline: central lower work surface, default 45%-55% height          |
-+-----------------------------------------------------------------------+
-| Status / warning / pending summary                                      |
-+-----------------------------------------------------------------------+
+WorkspaceWindow
+├── Window Chrome / Project tabs
+├── Horizontal splitter
+│   ├── Feature Library（全高）
+│   │   ├── 横排素材 / 音频 / 文本 / 字幕 / 转场 / 特效 / 调色
+│   │   └── 当前素材面板，或搜索 + 分类 + 自适应卡片网格
+│   └── Vertical splitter
+│       ├── Central player + 单一 Inspector/Export Dock + 既有 AI rail
+│       └── Timeline
+└── StatusBar
 ```
 
-1280-class logical viewport：
+所有尺寸档默认只显示一个中央监看画面；Source/Program 由显式切换控件切换，不再在宽窗口自动并排。
+功能库默认宽度比例为 28%，已有有效的用户 splitter 偏好仍优先；窄面板横向滚动标签、隐藏分类侧栏并保留完整卡片，
+不缩小字体。卡片网格按当前宽度换行并纵向滚动。
 
-```text
-+-----------------------------------------------------------------------+
-| [Movix Logo][菜单] | [工程标题 / 明确拖动区域] | [_][□][X]              |
-+-----------------------------------------------------------------------+
-| Project tabs: [A*] [B] [C]                                  overflow  |
-+-----------------------------------------------------------------------+
-| Media 220 px | Source Monitor / Program Monitor switch view | Dock    |
-|              | one monitor visible at a time                | visible |
-+--------------+-----------------------------------------------+----------+
-| Timeline: primary work surface, never displaced by Inspector/Export   |
-+-----------------------------------------------------------------------+
-| Status / warning / pending summary                                      |
-+-----------------------------------------------------------------------+
-```
+`_WorkspaceLibrary` 只拥有每标签的导航、搜索、分类与卡片选择，是 Qt presentation；卡片仅描述已经实现的能力。
+素材页继续嵌入唯一的 `_WorkspaceMediaPanelRuntime`；音频页提供真实导入和混音入口，不展示不存在的在线音频目录。
+点击转场、特效、字幕、文本或调色卡片，定位既有 Inspector；选卡不自动写入 Project。转场仍经原有 fresh admission 与 Apply。
+Transform/Opacity、关键帧、效果与校色控件由 Preview 保留信号/投影所有权，但物理布局移至唯一的右侧 Inspector。
+切换功能标签、搜索、选择卡片不改变 Project/history/dirty/revision，不增加 Project 字段、公共 API 或第二命令路线。
 
-推荐的中央 Qt 结构是一个纵向 `QSplitter`：上方工作区与下方 Timeline。1920-class 上方再用横向 `QSplitter` 分为 Media、Source Monitor、Program Monitor 和唯一的 Secondary Tool Dock。Inspector 与 Export 共享该右侧 dock，通过 tab/工具域切换，第一代不同时展开。1280-class 的 Source/Program 使用切换视图，右侧 dock 仍默认可见并由既有入口切换页面；Inspector 不得作为横跨 Monitor 与 Timeline 的整行。Export 隐藏/重开只改变 dock 页面投影，保持同一任务和 owner。
+本节的当前布局替代 §20 中历史批次的「左侧竖栏」和「宽窗口 Source/Program 并排」几何要求；其他 owner、splitter 偏好、
+Inspector/Export 互斥、最小尺寸与安全边界保持有效。对应产品结果见 Desktop Requirements 的 NAV-003。
 
 标题栏不占用一个 Main global toolbar 行。Product Menu 是标题栏左侧 Logo 右侧的唯一产品菜单入口；它复用包括 `EXPORT_OPEN_PANEL` 在内的既有 File/Edit `QAction`，其中 Export 只经当前 Router 打开当前前台工程的既有 Export Panel，不直接启动 Export、不建立新 owner 或第二 QAction。Save、Undo 等动作只在产品实际存在的菜单、快捷键、Panel 或局部入口之间保持同一 identity、state 和 result，不要求每个动作同时拥有所有入口表面。System Window Menu 只由 `Alt+Space` 或标题栏非交互区域右键触发。002A 已移除可见 Qt window menu、传统 File/Edit menu bar 和 Main global toolbar；Welcome 与 Editor 复用同一 shared Window Chrome。
 

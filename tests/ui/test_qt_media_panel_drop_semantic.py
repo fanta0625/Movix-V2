@@ -1646,6 +1646,8 @@ def test_rejected_drop_reports_structured_blocker_and_recovery(
         assert timeline.placement_ghost().get("valid") is False
         driver.release_media_drag_at(first)
         driver.process_events()
+        assert "overlap" in window.statusBar().currentMessage().lower()
+        driver.switch_monitor_segment("source")
         collision_hint = source.patch_hint_text()
         assert "overlap" in collision_hint.lower()
         assert "blank" in collision_hint.lower()
@@ -1698,6 +1700,10 @@ def test_drop_on_incompatible_lane_reports_blocker(
         assert timeline.placement_ghost().get("valid") is False
         media.release_asset_drag(caption_lane)
         driver.process_events()
+        assert "no component for this track type" in (
+            window.statusBar().currentMessage().lower()
+        )
+        driver.switch_monitor_segment("source")
         hint = source.patch_hint_text()
         assert "no component for this track type" in hint.lower()
         assert "compatible video or audio track" in hint.lower()
