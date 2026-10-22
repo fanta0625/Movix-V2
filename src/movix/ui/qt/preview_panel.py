@@ -1059,7 +1059,7 @@ class _ClipEffectsPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("movix-preview-effects")
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self._projection: ClipCompositingEditorProjection | None = None
         self._selected_id: str | None = None
         self._updating = False
@@ -1068,11 +1068,11 @@ class _ClipEffectsPanel(QWidget):
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+        layout.setSizeConstraint(QGridLayout.SizeConstraint.SetMinimumSize)
 
         caption = QLabel(self.tr("Effects"), self)
-        layout.addWidget(caption, 0, 0)
-        add_row = QHBoxLayout()
+        layout.addWidget(caption, 0, 0, 1, 4)
+        add_row = QGridLayout()
         self._add_buttons: dict[ClipEffectKind, QPushButton] = {}
         for kind, label, name in (
             (ClipEffectKind.CROP, self.tr("Add Crop"), "movix-effect-add-crop"),
@@ -1087,16 +1087,16 @@ class _ClipEffectsPanel(QWidget):
             button.setObjectName(name)
             button.setMinimumWidth(0)
             button.setSizePolicy(
-                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
             )
             button.clicked.connect(
                 lambda _checked=False, value=kind: (
                     self.effect_add_requested.emit(value)
                 )
             )
-            add_row.addWidget(button, 1)
+            add_row.addWidget(button, len(self._add_buttons), 0)
             self._add_buttons[kind] = button
-        layout.addLayout(add_row, 0, 1, 1, 3)
+        layout.addLayout(add_row, 1, 0, 1, 4)
 
         self._list = QListWidget(self)
         self._list.setObjectName("movix-effects-list")
@@ -1104,7 +1104,7 @@ class _ClipEffectsPanel(QWidget):
         self._list.setMinimumWidth(0)
         self._list.setMaximumHeight(84)
         self._list.currentRowChanged.connect(self._on_row_changed)
-        layout.addWidget(self._list, 1, 0, 1, 4)
+        layout.addWidget(self._list, 2, 0, 1, 4)
 
         controls = QGridLayout()
         self._move_up = QPushButton(self.tr("Up"), self)
@@ -1146,45 +1146,53 @@ class _ClipEffectsPanel(QWidget):
             )
         ):
             widget.setMinimumWidth(0)
-            controls.addWidget(widget, 0, column)
+            if column in (1, 2):
+                controls.addWidget(widget, 1, column - 1)
+            else:
+                row = 0 if column == 0 else column - 1
+                controls.addWidget(widget, row, 0, 1, 2)
+            if isinstance(widget, QCheckBox):
+                controls.setAlignment(widget, Qt.AlignmentFlag.AlignLeft)
             self._effect_widgets.append(widget)
-        layout.addLayout(controls, 2, 0, 1, 4)
+        layout.addLayout(controls, 3, 0, 1, 4)
 
         params = QGridLayout()
         params.setContentsMargins(0, 0, 0, 0)
         params.setSpacing(4)
-        params.addWidget(QLabel(self.tr("Crop L/T/R/B"), self), 0, 0)
+        self._crop_label = QLabel(self.tr("Crop L/T/R/B"), self)
+        params.addWidget(self._crop_label, 0, 0, 1, 4)
         self._crop_editors: dict[str, QLineEdit] = {}
         for index, (field_name, object_name) in enumerate(self._CROP_FIELDS):
             editor = QLineEdit(self)
             editor.setObjectName(object_name)
             editor.setAccessibleName(self.tr("Crop ") + field_name)
-            editor.setMaximumWidth(56)
-            editor.setMinimumWidth(0)
+            editor.setMinimumWidth(56)
             editor.setAlignment(Qt.AlignmentFlag.AlignRight)
             editor.editingFinished.connect(self._commit_params)
-            params.addWidget(editor, 0, index + 1)
+            params.addWidget(editor, 1 + index // 2, (index % 2) * 2, 1, 2)
             self._crop_editors[field_name] = editor
             self._effect_widgets.append(editor)
-        params.addWidget(QLabel(self.tr("Blur radius"), self), 0, 5)
+        self._blur_label = QLabel(self.tr("Blur radius"), self)
+        params.addWidget(self._blur_label, 3, 0, 1, 2)
         self._blur_editor = QLineEdit(self)
         self._blur_editor.setObjectName("movix-effect-blur-radius")
         self._blur_editor.setAccessibleName(self.tr("Blur radius"))
-        self._blur_editor.setMaximumWidth(56)
+        self._blur_editor.setMinimumWidth(56)
         self._blur_editor.setAlignment(Qt.AlignmentFlag.AlignRight)
         self._blur_editor.editingFinished.connect(self._commit_params)
-        params.addWidget(self._blur_editor, 0, 6)
+        params.addWidget(self._blur_editor, 3, 2, 1, 2)
         self._effect_widgets.append(self._blur_editor)
-        params.addWidget(QLabel(self.tr("Sharpen amount"), self), 0, 7)
+        self._sharpen_label = QLabel(self.tr("Sharpen amount"), self)
+        params.addWidget(self._sharpen_label, 4, 0, 1, 2)
         self._sharpen_editor = QLineEdit(self)
         self._sharpen_editor.setObjectName("movix-effect-sharpen-amount")
         self._sharpen_editor.setAccessibleName(self.tr("Sharpen amount"))
-        self._sharpen_editor.setMaximumWidth(56)
+        self._sharpen_editor.setMinimumWidth(56)
         self._sharpen_editor.setAlignment(Qt.AlignmentFlag.AlignRight)
         self._sharpen_editor.editingFinished.connect(self._commit_params)
-        params.addWidget(self._sharpen_editor, 0, 8)
+        params.addWidget(self._sharpen_editor, 4, 2, 1, 2)
         self._effect_widgets.append(self._sharpen_editor)
-        layout.addLayout(params, 3, 0, 1, 4)
+        layout.addLayout(params, 4, 0, 1, 4)
 
         mask = QGridLayout()
         mask.setContentsMargins(0, 0, 0, 0)
@@ -1200,18 +1208,27 @@ class _ClipEffectsPanel(QWidget):
             self._mask_shape.addItem(label, shape)
         mask.addWidget(self._mask_shape, 0, 1)
         self._mask_editors: dict[str, QLineEdit] = {}
+        mask_labels = (
+            self.tr("Center X"), self.tr("Center Y"), self.tr("Width"),
+            self.tr("Height"), self.tr("Feather"),
+        )
         for index, (field_name, object_name) in enumerate(self._MASK_FIELDS):
             editor = QLineEdit(self)
             editor.setObjectName(object_name)
             editor.setAccessibleName(self.tr("Mask ") + field_name)
-            editor.setMaximumWidth(56)
+            editor.setMinimumWidth(56)
             editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-            mask.addWidget(editor, 0, index + 2)
+            label = QLabel(mask_labels[index], self)
+            label.setBuddy(editor)
+            mask.addWidget(label, index + 1, 0)
+            mask.addWidget(editor, index + 1, 1)
             self._mask_editors[field_name] = editor
             self._effect_widgets.append(editor)
         self._mask_invert = QCheckBox(self.tr("Invert"), self)
         self._mask_invert.setObjectName("movix-effect-mask-invert")
-        mask.addWidget(self._mask_invert, 0, 7)
+        mask.addWidget(
+            self._mask_invert, 6, 0, 1, 2, Qt.AlignmentFlag.AlignLeft
+        )
         self._mask_set = QPushButton(self.tr("Set Mask"), self)
         self._mask_set.setObjectName("movix-effect-mask-set")
         self._mask_reset = QPushButton(self.tr("Reset Mask"), self)
@@ -1227,9 +1244,9 @@ class _ClipEffectsPanel(QWidget):
         self._mask_set.clicked.connect(self._commit_mask)
         self._mask_reset.clicked.connect(self._reset_mask)
         self._mask_delete.clicked.connect(self._delete_mask)
-        mask.addWidget(self._mask_set, 1, 0, 1, 2)
-        mask.addWidget(self._mask_reset, 1, 2, 1, 2)
-        mask.addWidget(self._mask_delete, 1, 4, 1, 2)
+        mask.addWidget(self._mask_set, 7, 0, 1, 2)
+        mask.addWidget(self._mask_reset, 8, 0, 1, 2)
+        mask.addWidget(self._mask_delete, 9, 0, 1, 2)
         for widget in (
             self._mask_shape,
             self._mask_invert,
@@ -1238,12 +1255,12 @@ class _ClipEffectsPanel(QWidget):
             self._mask_delete,
         ):
             self._effect_widgets.append(widget)
-        layout.addLayout(mask, 4, 0, 1, 4)
+        layout.addLayout(mask, 5, 0, 1, 4)
 
         self._bypass_label = QLabel("", self)
         self._bypass_label.setObjectName("movix-effect-bypass-range")
         self._bypass_label.setWordWrap(True)
-        layout.addWidget(self._bypass_label, 5, 0, 1, 4)
+        layout.addWidget(self._bypass_label, 6, 0, 1, 4)
         self.setVisible(False)
 
     def projection(self) -> ClipCompositingEditorProjection | None:
@@ -1342,6 +1359,12 @@ class _ClipEffectsPanel(QWidget):
         try:
             for widget in self._effect_widgets:
                 widget.setEnabled(effect is not None)
+            for label, kind in (
+                (self._crop_label, ClipEffectKind.CROP),
+                (self._blur_label, ClipEffectKind.BLUR),
+                (self._sharpen_label, ClipEffectKind.SHARPEN),
+            ):
+                label.setVisible(effect is not None and effect.kind == kind)
             if projection is None or effect is None:
                 self._bypass_label.clear()
                 self._mask_set.setVisible(False)

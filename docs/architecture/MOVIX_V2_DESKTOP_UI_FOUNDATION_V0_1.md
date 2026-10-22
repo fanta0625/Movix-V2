@@ -242,6 +242,14 @@ dock/AI handle 仍属 upper splitter。左侧列在每个 size class 都保留�
 
 ### 4.4 控件布局、收缩与内容可达性
 
+当前尺寸下限（2026-10-22）：按用户授权，主窗口最小为 `1200×720` logical px，
+展开的属性 Dock 最小宽度为 `360`，默认宽度为 `380`。本条取代本文旧批次中的
+`1024×680` 窗口与 `280` Dock 下限；旧尺寸的人工记录只描述当时验证范围。
+Media `196`、Program `480`、AI rail `36` 及 splitter 的 owner 和折叠规则不变。
+特效属性采用分行操作、按当前效果显示参数标签、带标签的遮罩表单和纵向滚动，
+不以忽略按钮最小宽度来容纳文字。中英文与放大字体的控件可达性由
+`tests/ui/test_qt_context_inspector.py` 经真实 Workspace 控件验证。
+
 所有当前 Qt 面板、工具栏和对话框遵守以下共同规则。其目标是满足
 `VIS-003` 与 `PM-REQ-007` 的可用性，不改变 Region、命令、Theme、布局偏好或
 Project owner；尺寸档与明确折叠行为继续由 `_WorkspaceLayout` 拥有。

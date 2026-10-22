@@ -1115,8 +1115,8 @@ def test_workspace_default_first_ai_toggle_consumes_pending_layout_refresh(
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
-    window.resize(1_280, 820)
-    assert window.size().width() == 1_280
+    window.resize(1_440, 820)
+    assert window.size().width() == 1_440
     assert window.size().height() == 820
     _new_named_project(
         window,
@@ -1178,7 +1178,7 @@ def test_ai_toggle_reprojects_and_restores_nonmanual_dock_geometry(
 
     app = _app()
     window = WorkspaceWindow()
-    window.resize(1_280, 820)
+    window.resize(1_440, 820)
     _new_named_project(
         window,
         tmp_path / "ai-dock-reprojection.movix",
@@ -2241,12 +2241,12 @@ def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
 @pytest.mark.parametrize(
     ("width", "height", "ai_mode", "manual_dock"),
     (
-        (1_280, 820, "rail", False),
-        (1_280, 820, "expanded", False),
+        (1_440, 820, "rail", False),
+        (1_440, 820, "expanded", False),
         (1_024, 680, "rail", False),
-        (1_280, 820, "rail", True),
+        (1_440, 820, "rail", True),
     ),
-    ids=("1280-rail", "1280-expanded", "1024-rail", "1280-manual-dock"),
+    ids=("1440-rail", "1440-expanded", "1024-rail", "1440-manual-dock"),
 )
 def test_export_title_return_button_round_trips_through_existing_action(
     tmp_path: Path,
@@ -2400,7 +2400,7 @@ def test_export_title_return_button_round_trips_through_existing_action(
     assert after.state.is_dirty is before.state.is_dirty
     assert _workspace_layout_preferences_scope.read() == before_preferences
 
-    if width == 1_280:
+    if width == 1_440:
         layout.ai_toggle.click()
         app.processEvents()
         _spin_qt_events(layout._AI_MOTION_DURATION_MS + 30)
@@ -2892,7 +2892,8 @@ def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
         layout._collapse_ai(automatic=False, temporary=True)
     splitter = layout.upper_splitter
     start_width = layout._layout_sizes()[handle_index]
-    targets = (200, 100, 50, 300)
+    return_width = 400 if handle_index == 2 else 300
+    targets = (200, 100, 50, return_width)
     deltas = tuple(start_width - target for target in targets)
     widget_handle_index = 1 if handle_index == 2 else 2
     live_sizes, final_sizes = _run_splitter_drag(
@@ -2909,17 +2910,17 @@ def test_workspace_upper_splitter_hard_stop_returns_to_pointer_tracking(
             layout._DOCK_MINIMUM_WIDTH,
             0,
             0,
-            300,
+            return_width,
         ]
-        assert final_sizes[2] == 300
+        assert final_sizes[2] == return_width
     else:
         assert [sizes[3] for sizes in live_sizes] == [
             layout._AI_EXPANDED_MINIMUM_WIDTH,
             layout._AI_RAIL_WIDTH,
             layout._AI_RAIL_WIDTH,
-            300,
+            return_width,
         ]
-        assert final_sizes[3] == 300
+        assert final_sizes[3] == return_width
     _dispose_window(window, app)
 
 

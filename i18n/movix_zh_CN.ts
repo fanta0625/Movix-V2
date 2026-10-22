@@ -2401,6 +2401,11 @@ Declared duration limit: %3 frames</source>
   </context>
   <context>
     <name>_ClipEffectsPanel</name>
+    <message><source>Center X</source><translation>中心 X</translation></message>
+    <message><source>Center Y</source><translation>中心 Y</translation></message>
+    <message><source>Width</source><translation>宽度</translation></message>
+    <message><source>Height</source><translation>高度</translation></message>
+    <message><source>Feather</source><translation>羽化</translation></message>
     <message><source>Effects</source><translation>效果</translation></message>
     <message><source>Add Crop</source><translation>添加裁剪</translation></message>
     <message><source>Add Blur</source><translation>添加模糊</translation></message>

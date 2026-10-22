@@ -1046,7 +1046,7 @@ class WorkspaceWindow(QMainWindow):
         self._track_rename_dialog_factory = QInputDialog
         self._export_runtime_factory = _WorkspaceExportRuntime
         self.setWindowTitle("Movix")
-        self.setMinimumSize(1_024, 680)
+        self.setMinimumSize(1_200, 720)
         self.resize(1_200, 820)
 
         self._tabs = QTabWidget(self)
