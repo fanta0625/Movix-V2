@@ -62,8 +62,8 @@ Core 是工程内容真相；Qt/PyAV 对象不进入 Project JSON 或 editing hi
 复合 Clip 集成的自动门已通过，用户已授权合入 `main` 并采用后续开发中发现问题即回报、修复的滚动人工验证方式。正式 Windows GUI 与物理声音验收仍为 `DEFERRED`；本次合入不代表完整产品验收或发布资格。
 
 当前 Workspace 使用参考式功能库布局：左侧横排功能标签与自适应卡片网格，中央单播放器（Source/Program 切换），
-右侧集中参数 Inspector，下方 Timeline；卡片定位既有编辑器，浏览不修改工程。布局规则见
-[Desktop UI Foundation §4.1](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#41-主窗口线框)。用户已确认本轮布局人工测试通过；
+右侧按对象/功能切换的独立属性页 Inspector，下方 Timeline；卡片定位既有编辑器，浏览不修改工程。布局规则见
+[Desktop UI Foundation §4.1](architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md#41-主窗口线框)。用户已确认此前功能库布局人工测试通过；独立属性页切换采用真实 Workspace 控件自动验收；
 自动与人工证据边界见[累计验收记录](../tests/manual_smoke/2026-10-18-product-followthrough.md)。
 
 ## 4. 后续产品缺口

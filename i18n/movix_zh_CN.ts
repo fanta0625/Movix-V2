@@ -920,7 +920,11 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>The copied transition source is offline.</source><translation>已复制转场的源素材离线。</translation></message>
     <message><source>The source stream changed during verification.</source><translation>校验过程中源码流已改变。</translation></message>
     <message><source>Verifying copied transition media and handles…</source><translation>正在校验已复制的转场素材与余量…</translation></message>
-</context>
+    <message>
+      <source>Back to Properties</source>
+      <translation>返回属性</translation>
+    </message>
+  </context>
 <context>
     <name>MediaImportReviewDialog</name>
     <message>
@@ -1383,7 +1387,15 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
         <source>Expand Movix AI reserved shell</source>
         <translation>展开 Movix AI 保留面板</translation>
     </message>
-</context>
+    <message>
+      <source>Properties</source>
+      <translation>属性</translation>
+    </message>
+      <message>
+      <source>Back to Properties</source>
+      <translation>返回属性</translation>
+    </message>
+  </context>
 <context>
     <name>timeline_leaf</name>
     <message>
@@ -3539,4 +3551,55 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
         <translation>请先在时间线上选择一个视频片段。</translation>
     </message>
 </context>
+  <context>
+    <name>_WorkspaceInspector</name>
+    <message>
+      <source>Properties</source>
+      <translation>属性</translation>
+    </message>
+    <message>
+      <source>Program</source>
+      <translation>节目设置</translation>
+    </message>
+    <message>
+      <source>Video · Transform and opacity</source>
+      <translation>视频 · 变换与不透明度</translation>
+    </message>
+    <message>
+      <source>Keyframes</source>
+      <translation>关键帧</translation>
+    </message>
+    <message>
+      <source>Video effects</source>
+      <translation>视频特效</translation>
+    </message>
+    <message>
+      <source>Color</source>
+      <translation>调色</translation>
+    </message>
+    <message>
+      <source>Audio mix</source>
+      <translation>音频混合</translation>
+    </message>
+    <message>
+      <source>Transition</source>
+      <translation>转场</translation>
+    </message>
+    <message>
+      <source>Captions</source>
+      <translation>字幕</translation>
+    </message>
+    <message>
+      <source>Titles and graphics</source>
+      <translation>文本与图形</translation>
+    </message>
+    <message>
+      <source>Scopes</source>
+      <translation>示波器</translation>
+    </message>
+    <message>
+      <source>Select one video Clip in the Timeline.</source>
+      <translation>请在时间线上选择一个视频片段。</translation>
+    </message>
+  </context>
 </TS>

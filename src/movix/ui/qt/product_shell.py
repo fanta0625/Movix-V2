@@ -2680,23 +2680,6 @@ class WorkspaceWindow(QMainWindow):
         )
         audio_panel = _AudioMixPanel(panel._scroll_content)
         audio_panel.project(project, session.editing.version)
-        content_layout = panel._scroll_content.layout()
-        # The monitor owns preview state/signals, but its parameter widgets
-        # live in the single Inspector so the central player stays uncluttered.
-        for clip_editor in (
-            preview_panel.compositing_panel(),
-            preview_panel.keyframe_panel(),
-            preview_panel.effects_panel(),
-            preview_panel.color_panel(),
-        ):
-            content_layout.insertWidget(0, clip_editor)
-        content_layout.insertWidget(content_layout.count() - 1, audio_panel)
-        content_layout.insertWidget(
-            content_layout.count() - 1, preview_panel.scopes_toggle()
-        )
-        content_layout.insertWidget(
-            content_layout.count() - 1, preview_panel.scopes_panel()
-        )
         transition_panel = _TransitionInspectionPanel(
             panel._scroll_content,
             observation_owner=self._workspace.media_observation_owner,
@@ -2706,13 +2689,23 @@ class WorkspaceWindow(QMainWindow):
                       tab.runtime_generation),
         )
         transition_panel.project(project, tab.project_revision, ())
-        content_layout.insertWidget(content_layout.count() - 1, transition_panel)
         caption_panel = _CaptionPanel(panel._scroll_content)
         caption_panel.project(project, tab.project_revision)
-        content_layout.insertWidget(content_layout.count() - 1, caption_panel)
         graphics_panel = _GraphicsPanel(panel._scroll_content)
         graphics_panel.project(project, tab.project_revision)
-        content_layout.insertWidget(content_layout.count() - 1, graphics_panel)
+        panel.install_inspector({
+            "video": (preview_panel.compositing_panel(),),
+            "keyframes": (preview_panel.keyframe_panel(),),
+            "effects": (preview_panel.effects_panel(),),
+            "color": (preview_panel.color_panel(),),
+            "audio": (audio_panel,),
+            "transitions": (transition_panel,),
+            "captions": (caption_panel,),
+            "text": (graphics_panel,),
+            "scopes": (
+                preview_panel.scopes_toggle(), preview_panel.scopes_panel(),
+            ),
+        })
         export_panel = ExportPanel(page)
         export_panel.hide()
         media_panel_runtime = _WorkspaceMediaPanelRuntime(
@@ -2865,6 +2858,11 @@ class WorkspaceWindow(QMainWindow):
         )
         workspace_layout.captions_requested.connect(
             lambda: self._show_captions(runtime)
+        )
+        workspace_layout.library.section_changed.connect(
+            lambda section, owned=runtime: self._show_inspector_section(
+                owned, section
+            )
         )
         workspace_layout.library_tool_requested.connect(
             lambda section, tool, owned=runtime: self._show_library_tool(
@@ -3459,6 +3457,15 @@ class WorkspaceWindow(QMainWindow):
         )
         return runtime
 
+    def _show_inspector_section(
+        self, runtime: _TabRuntime, section: str,
+    ) -> None:
+        """Library navigation changes only the per-tab property context."""
+        if runtime is not self._current_runtime():
+            return
+        key = "program" if section == "media" else section
+        runtime.program_settings_panel.inspector.show_page(key)
+
     def _show_library_tool(
         self, runtime: _TabRuntime, section: str, tool: str,
     ) -> None:
@@ -3530,9 +3537,7 @@ class WorkspaceWindow(QMainWindow):
         def reveal_editor() -> None:
             if runtime is not self._current_runtime():
                 return
-            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
-                target, 0, 24,
-            )
+            runtime.program_settings_panel.inspector.reveal(target)
             if focus is not None and focus.isEnabled():
                 focus.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -3554,9 +3559,7 @@ class WorkspaceWindow(QMainWindow):
         def focus_audio_controls() -> None:
             if runtime is not self._current_runtime():
                 return
-            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
-                panel.track, 0, 48,
-            )
+            runtime.program_settings_panel.inspector.reveal(panel.track)
             panel.track.setFocus(Qt.FocusReason.OtherFocusReason)
 
         QTimer.singleShot(0, focus_audio_controls)
@@ -3577,9 +3580,7 @@ class WorkspaceWindow(QMainWindow):
         def focus_caption_controls() -> None:
             if runtime is not self._current_runtime():
                 return
-            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
-                panel.track, 0, 48,
-            )
+            runtime.program_settings_panel.inspector.reveal(panel.track)
             panel.track.setFocus(Qt.FocusReason.OtherFocusReason)
 
         QTimer.singleShot(0, focus_caption_controls)
@@ -3600,9 +3601,7 @@ class WorkspaceWindow(QMainWindow):
         def focus_inspection() -> None:
             if runtime is not self._current_runtime():
                 return
-            runtime.program_settings_panel._scroll_area.ensureWidgetVisible(
-                panel.alignment, 0, 48,
-            )
+            runtime.program_settings_panel.inspector.reveal(panel.alignment)
             panel.alignment.setFocus(Qt.FocusReason.OtherFocusReason)
 
         QTimer.singleShot(0, focus_inspection)
@@ -5170,6 +5169,7 @@ class WorkspaceWindow(QMainWindow):
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         runtime.caption_selected_cue_id = cue_id
+        runtime.program_settings_panel.inspector.show_page("captions")
         project = self._current_project_for(runtime)
         if project is None:
             return
@@ -5357,6 +5357,7 @@ class WorkspaceWindow(QMainWindow):
         if self._tabs_by_id.get(runtime.tab_id) is not runtime:
             return
         runtime.graphics_selected_object_id = object_id
+        runtime.program_settings_panel.inspector.show_page("text")
         panel = runtime.graphics_panel
         if panel is not None:
             panel.select_object(object_id)
@@ -6806,10 +6807,10 @@ class WorkspaceWindow(QMainWindow):
                 if runtime.export_runtime is not None:
                     runtime.export_runtime.project_command_snapshot(local)
                 runtime.workspace_layout.export_return_button.setToolTip(
-                    self.tr("Back to Program Settings")
+                    self.tr("Back to Properties")
                 )
                 runtime.workspace_layout.export_return_button.setStatusTip(
-                    self.tr("Back to Program Settings")
+                    self.tr("Back to Properties")
                 )
 
     def _target_for_tab(self, tab: ProjectTabState) -> WorkspaceCommandTarget:
@@ -7092,6 +7093,16 @@ class WorkspaceWindow(QMainWindow):
             expected_render_generation=expected_render_generation,
         )
         self._refresh_clip_compositing_editor(runtime, tab)
+        inspector = runtime.program_settings_panel.inspector
+        if runtime.preview_panel.clip_compositing_projection() is not None:
+            if inspector.current_page() not in (
+                "video", "keyframes", "effects", "color",
+            ):
+                inspector.show_page("video")
+        elif len(selected) == 1:
+            inspector.show_page("audio")
+        else:
+            inspector.show_page("program")
         self._project_actions(self._command_router.snapshot())
 
     def _publish_timeline_drag(self, runtime: _TabRuntime, active: bool) -> None:

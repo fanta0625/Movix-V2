@@ -39,9 +39,9 @@ def test_library_tabs_cards_and_inspector_are_presentation_only(
         )
         before = session.observe()
         assert layout.active_monitor_segment() == 'program'
-        assert runtime.preview_panel.effects_panel().parent() is (
-            runtime.program_settings_panel._scroll_content
-        )
+        inspector = runtime.program_settings_panel.inspector
+        assert inspector.stack.count() == 10
+        assert not runtime.preview_panel.effects_panel().isVisible()
         tabs = list(library.buttons.values())
         assert len({button.y() for button in tabs}) == 1
         assert [button.x() for button in tabs] == sorted(
@@ -52,6 +52,7 @@ def test_library_tabs_cards_and_inspector_are_presentation_only(
             ('text', 3), ('captions', 2), ('color', 2),
         ):
             driver.open_library_section(section)
+            assert inspector.current_page() == section
             assert library.grid.count() == count
             assert library.stack.currentWidget() is library.tools
             assert driver.layout_violations() == ()
@@ -128,6 +129,9 @@ def test_library_chinese_catalogue_and_card_navigation(
         assert [library.grid.item(i).text() for i in range(3)] == [
             '交叉叠化', '从纯色淡入', '淡出至纯色',
         ]
+        inspector = window._current_runtime().program_settings_panel.inspector
+        assert inspector.selector.currentText() == '转场'
+        assert window._current_runtime().workspace_layout.dock_title.text() == '属性'
         assert window.grab().save(str(tmp_path / 'library-zh.png'))
         driver.open_library_tool('effects', 'blur')
         assert library.hint.text() == '请先在时间线上选择一个视频片段。'

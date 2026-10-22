@@ -32,6 +32,8 @@ except ModuleNotFoundError as error:
 from movix.app import CommandState
 from movix.core import FrameRate, ProgramCanvas, ProgramSettings
 
+from ._workspace_inspector import _WorkspaceInspector
+
 
 @dataclass(frozen=True, slots=True)
 class _ProgramSettingsParseError(ValueError):
@@ -227,6 +229,16 @@ class _ProgramSettingsPanel(QGroupBox):
         for editor in self.fields.editors:
             editor.textEdited.connect(self._draft_changed)
         self.project(settings, project_revision)
+
+    def install_inspector(
+        self, editors: dict[str, tuple[QWidget, ...]],
+    ) -> None:
+        """Keep Program drafts intact while separating the property pages."""
+        self.layout().removeWidget(self._scroll_area)
+        self.inspector = _WorkspaceInspector(
+            self._scroll_area, editors, self,
+        )
+        self.layout().addWidget(self.inspector)
 
     @property
     def base_project_revision(self) -> int:

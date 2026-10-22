@@ -165,6 +165,7 @@ WorkspaceWindow
 素材页继续嵌入唯一的 `_WorkspaceMediaPanelRuntime`；音频页提供真实导入和混音入口，不展示不存在的在线音频目录。
 点击转场、特效、字幕、文本或调色卡片，定位既有 Inspector；选卡不自动写入 Project。转场仍经原有 fresh admission 与 Apply。
 Transform/Opacity、关键帧、效果与校色控件由 Preview 保留信号/投影所有权，但物理布局移至唯一的右侧 Inspector。
+Inspector 内按节目设置、视频变换、不透明度、关键帧、特效、调色、音频、转场、字幕、图文与示波器职责分为独立属性页；视频变换与不透明度共用一页。任一时刻只展示一页，分别滚动，不再把全部编辑器串在同一表单内。功能库导航与 Timeline Clip/cue/图文选择定位对应页，也可使用属性页选择器切换。每标签只保存页面导航状态；不新增 selection、draft、command 或 history owner，普通数据刷新不抢走当前属性页。
 切换功能标签、搜索、选择卡片不改变 Project/history/dirty/revision，不增加 Project 字段、公共 API 或第二命令路线。
 
 本节的当前布局替代 §20 中历史批次的「左侧竖栏」和「宽窗口 Source/Program 并排」几何要求；其他 owner、splitter 偏好、

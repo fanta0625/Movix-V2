@@ -205,6 +205,7 @@ class QtSemanticDriver:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
 
+        self._reveal_inspector(widget)
         if not widget.isVisible():
             # A monitor action includes navigating to that monitor. Inspector
             # controls already visible outside it do not change the player.
@@ -230,6 +231,32 @@ class QtSemanticDriver:
                 position,
             )
         self.process_events()
+
+    def _reveal_inspector(self, widget: Any) -> None:
+        """Navigate a property page using its real, keyboard-driven chooser."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        ancestor = widget
+        key = None
+        while ancestor is not None:
+            key = key or ancestor.property("inspectorPage")
+            if ancestor.objectName() == "movix-context-inspector":
+                selector = ancestor.findChild(
+                    QComboBox, "movix-inspector-page-selector"
+                )
+                index = selector.findData(key)
+                if index >= 0 and selector.currentIndex() != index:
+                    QTest.mouseClick(selector, Qt.MouseButton.LeftButton)
+                    view = selector.view()
+                    QTest.keyClick(view, Qt.Key.Key_Home)
+                    for _ in range(index):
+                        QTest.keyClick(view, Qt.Key.Key_Down)
+                    QTest.keyClick(view, Qt.Key.Key_Return)
+                    self.process_events()
+                return
+            ancestor = ancestor.parentWidget()
 
     def layout_violations(self) -> tuple[str, ...]:
         """Observe containment and separation of native layout children.
@@ -357,6 +384,32 @@ class WorkspaceDriver(QtSemanticDriver):
             raise AssertionError(f"missing library section: {section}")
         self._click_widget(button, description=f"{section} library tab")
         self.wait_for(button.isChecked, description="library tab selected")
+
+    def open_inspector_page(self, key: str) -> None:
+        """Choose an independent properties page through the visible chooser."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        selector = self._tabs.currentWidget().findChild(
+            QComboBox, "movix-inspector-page-selector"
+        )
+        if selector is None:
+            raise AssertionError("missing Inspector page selector")
+        index = selector.findData(key)
+        if index < 0:
+            raise AssertionError(f"unknown Inspector page: {key}")
+        self._click_widget(selector, description="properties page selector")
+        view = selector.view()
+        QTest.keyClick(view, Qt.Key.Key_Home)
+        for _ in range(index):
+            QTest.keyClick(view, Qt.Key.Key_Down)
+        QTest.keyClick(view, Qt.Key.Key_Return)
+        self.process_events()
+        self.wait_for(
+            lambda: selector.currentData() == key,
+            description=f"{key} properties page",
+        )
 
     def open_library_tool(self, section: str, tool: str) -> None:
         """Select a discovery card using its stable tool identity."""
@@ -5039,7 +5092,7 @@ class PreviewDriver(QtSemanticDriver):
             )
         if not editor.isEnabled():
             raise AssertionError(f"composition field {object_name!r} is disabled")
-        editor.setFocus()
+        self._click_widget(editor, description=object_name)
         QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
         QTest.keyClicks(editor, text)
         if commit:
@@ -5086,7 +5139,10 @@ class PreviewDriver(QtSemanticDriver):
         return widget.isChecked()
 
     def show_scopes(self, visible: bool = True) -> None:
-        self.root.show_scopes(visible)
+        toggle = self.root.scopes_toggle()
+        self._reveal_inspector(toggle)
+        if toggle.isChecked() != visible:
+            self._click_widget(toggle, description="Program scopes toggle")
         self.process_events()
 
     def scopes_visible(self) -> bool:
@@ -5323,6 +5379,7 @@ class PreviewDriver(QtSemanticDriver):
         )
         if index < 0:
             raise AssertionError("keyframe parameter is not offered")
+        self._reveal_inspector(combo)
         combo.setCurrentIndex(index)
         if combo.currentIndex() != index:  # pragma: no cover - defensive
             raise AssertionError("keyframe parameter selector did not apply")
@@ -5360,7 +5417,7 @@ class PreviewDriver(QtSemanticDriver):
         field = self._inspector_child(QLineEdit, "movix-keyframe-value")
         if field is None:
             raise AssertionError("keyframe panel has no value field")
-        field.setFocus()
+        self._click_widget(field, description="keyframe value")
         QTest.keyClick(field, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
         QTest.keyClicks(field, text)
         if commit:

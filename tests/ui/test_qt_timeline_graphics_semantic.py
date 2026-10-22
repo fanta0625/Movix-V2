@@ -245,6 +245,9 @@ def test_timeline_click_selects_the_graphics_object_in_the_inspector(
         timeline.click_caption_cue(key)
         assert timeline.selected_caption_cue_visual_key() == key
         runtime = next(iter(window._tabs_by_id.values()))
+        assert runtime.program_settings_panel.inspector.current_page() == "text"
+        assert runtime.graphics_panel.isVisible()
+        assert not runtime.caption_panel.isVisible()
         assert runtime.graphics_selected_object_id == GRAPHIC_ID
         panel = runtime.graphics_panel
         assert panel is not None

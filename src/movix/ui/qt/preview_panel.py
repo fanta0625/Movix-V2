@@ -707,7 +707,7 @@ class _ClipCompositingPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
-        for column, (field_name, label) in enumerate(
+        for row, (field_name, label) in enumerate(
             (
                 ("position_x", "X"),
                 ("position_y", "Y"),
@@ -717,38 +717,38 @@ class _ClipCompositingPanel(QWidget):
         ):
             caption = QLabel(label, self)
             caption.setMinimumWidth(0)
-            layout.addWidget(caption, 0, column * 2)
+            layout.addWidget(caption, row, 0)
             editor = QLineEdit(self)
             editor.setObjectName(self._FIELD_OBJECT_NAMES[field_name])
             editor.setAccessibleName(label)
             editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-            editor.setMinimumWidth(0)
-            editor.setMaximumWidth(64)
+            editor.setMinimumWidth(96)
+            editor.setMaximumWidth(160)
             editor.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
             )
             editor.editingFinished.connect(
                 lambda name=field_name: self._commit_transform_field(name)
             )
-            layout.addWidget(editor, 0, column * 2 + 1)
+            layout.addWidget(editor, row, 1)
             self._fields[field_name] = editor
         opacity_caption = QLabel(self.tr("Opacity"), self)
         opacity_caption.setMinimumWidth(0)
-        layout.addWidget(opacity_caption, 0, 8)
+        layout.addWidget(opacity_caption, 4, 0)
         self._opacity_field = QLineEdit(self)
         self._opacity_field.setObjectName("movix-preview-opacity")
         self._opacity_field.setAccessibleName(self.tr("Opacity"))
         self._opacity_field.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self._opacity_field.setMinimumWidth(0)
-        self._opacity_field.setMaximumWidth(64)
+        self._opacity_field.setMinimumWidth(96)
+        self._opacity_field.setMaximumWidth(160)
         self._opacity_field.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
         self._opacity_field.editingFinished.connect(self._commit_opacity_field)
-        layout.addWidget(self._opacity_field, 0, 9)
+        layout.addWidget(self._opacity_field, 4, 1)
         zoom_caption = QLabel(self.tr("Zoom"), self)
         zoom_caption.setMinimumWidth(0)
-        layout.addWidget(zoom_caption, 0, 10)
+        layout.addWidget(zoom_caption, 5, 0)
         self._zoom_spin = QDoubleSpinBox(self)
         self._zoom_spin.setObjectName("movix-preview-monitor-zoom")
         self._zoom_spin.setAccessibleName(self.tr("Monitor zoom"))
@@ -756,22 +756,22 @@ class _ClipCompositingPanel(QWidget):
         self._zoom_spin.setSingleStep(0.1)
         self._zoom_spin.setDecimals(2)
         self._zoom_spin.setValue(1.0)
-        self._zoom_spin.setMinimumWidth(0)
-        self._zoom_spin.setMaximumWidth(72)
+        self._zoom_spin.setMinimumWidth(96)
+        self._zoom_spin.setMaximumWidth(160)
         self._zoom_spin.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
         self._zoom_spin.valueChanged.connect(self.monitor_zoom_changed.emit)
-        layout.addWidget(self._zoom_spin, 0, 11)
+        layout.addWidget(self._zoom_spin, 5, 1)
 
         blend_caption = QLabel(self.tr("Blend mode"), self)
         blend_caption.setMinimumWidth(0)
-        layout.addWidget(blend_caption, 1, 0)
+        layout.addWidget(blend_caption, 6, 0)
         self._blend_combo = QComboBox(self)
         self._blend_combo.setObjectName("movix-preview-blend-mode")
         self._blend_combo.setAccessibleName(self.tr("Blend mode"))
-        self._blend_combo.setMinimumWidth(0)
-        self._blend_combo.setMaximumWidth(120)
+        self._blend_combo.setMinimumWidth(96)
+        self._blend_combo.setMaximumWidth(160)
         self._blend_combo.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
@@ -787,7 +787,7 @@ class _ClipCompositingPanel(QWidget):
         self._blend_combo.currentIndexChanged.connect(
             self._commit_blend_mode
         )
-        layout.addWidget(self._blend_combo, 1, 1, 1, 2)
+        layout.addWidget(self._blend_combo, 6, 1)
         self._blend_feedback = QLabel("", self)
         self._blend_feedback.setObjectName("movix-preview-blend-feedback")
         self._blend_feedback.setAccessibleName(
@@ -796,7 +796,7 @@ class _ClipCompositingPanel(QWidget):
         self._blend_feedback.setWordWrap(True)
         self._blend_feedback.setMinimumWidth(0)
         self._blend_feedback.setVisible(False)
-        layout.addWidget(self._blend_feedback, 1, 3, 1, 9)
+        layout.addWidget(self._blend_feedback, 7, 0, 1, 2)
 
         self._reset_transform_button = QPushButton(
             self.tr("Reset Transform"), self
@@ -808,7 +808,7 @@ class _ClipCompositingPanel(QWidget):
             "Restore position, scale and rotation; keep opacity."
         ))
         self._reset_transform_button.clicked.connect(self._reset_transform)
-        reset_layout = QHBoxLayout()
+        reset_layout = QVBoxLayout()
         reset_layout.addWidget(self._reset_transform_button, 1)
         self._reset_opacity_button = QPushButton(
             self.tr("Reset Clip Opacity"), self
@@ -830,7 +830,7 @@ class _ClipCompositingPanel(QWidget):
         ))
         self._reset_blend_button.clicked.connect(self._reset_blend_mode)
         reset_layout.addWidget(self._reset_blend_button, 1)
-        layout.addLayout(reset_layout, 2, 0, 1, 12)
+        layout.addLayout(reset_layout, 8, 0, 1, 2)
         for button in (
             self._reset_transform_button,
             self._reset_opacity_button,

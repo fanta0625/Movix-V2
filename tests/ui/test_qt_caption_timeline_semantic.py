@@ -239,6 +239,10 @@ def test_clicking_a_cue_selects_it_in_the_timeline_and_the_inspector(
         # Timeline -> Inspector: clicking the second cue rectangle highlights
         # the same row in the caption Inspector list.
         timeline.click_caption_cue(_cue_key(timeline, "cue-b"))
+        runtime = window._current_runtime()
+        assert runtime.program_settings_panel.inspector.current_page() == "captions"
+        assert runtime.caption_panel.isVisible()
+        assert not runtime.graphics_panel.isVisible()
         assert timeline.selected_caption_cue_visual_key() == _cue_key(
             timeline, "cue-b"
         )

@@ -292,7 +292,7 @@ def test_audio_mix_entry_reveals_collapsed_controls_without_project_changes(
         assert not layout.is_dock_collapsed
         assert layout.active_rail_section() == "audio"
         editor = runtime.page.findChild(QComboBox, "audioMixTrack")
-        viewport = runtime.program_settings_panel._scroll_area.viewport()
+        viewport = runtime.program_settings_panel.inspector.stack.currentWidget().viewport()
         assert viewport.rect().contains(
             editor.mapTo(viewport, editor.rect().center()),
         )
@@ -753,7 +753,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.timeline_tool_buttons[1].defaultAction() is window._actions[
         "redo"
     ]
-    assert layout.dock_title.text() == "Program Settings"
+    assert layout.dock_title.text() == "Properties"
     assert layout.dock_title.parent() is layout.secondary_dock
     assert layout.program_title.height() == 24
     assert layout.dock_title.height() == 24
@@ -2210,7 +2210,7 @@ def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
 
     assert not layout.is_dock_collapsed
     assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
-    assert layout.dock_title.text() == "Program Settings"
+    assert layout.dock_title.text() == "Properties"
     assert not runtime.program_settings_panel.isHidden()
     assert runtime.export_panel.isHidden()
     assert not runtime.page.findChildren(QTabBar)
@@ -2229,7 +2229,7 @@ def test_workspace_dock_switches_panels_without_tabs_and_restores_collapse(
     window._actions["export"].trigger()
     app.processEvents()
     assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
-    assert layout.dock_title.text() == "Program Settings"
+    assert layout.dock_title.text() == "Properties"
     assert runtime.export_panel.isHidden()
     assert not runtime.program_settings_panel.isHidden()
     assert not layout.is_dock_collapsed
@@ -2322,7 +2322,7 @@ def test_export_title_return_button_round_trips_through_existing_action(
     assert not layout.export_return_button.isChecked()
     assert layout.export_return_button.isHidden()
     assert layout.panel_stack.currentWidget() is runtime.program_settings_panel
-    assert layout.dock_title.text() == "Program Settings"
+    assert layout.dock_title.text() == "Properties"
     assert runtime.program_settings_panel.isVisible()
     assert runtime.export_panel.isHidden()
 
@@ -2350,7 +2350,7 @@ def test_export_title_return_button_round_trips_through_existing_action(
         )
         assert layout.export_return_button.arrowType() is Qt.ArrowType.LeftArrow
         assert layout.export_return_button.toolTip() == (
-            "Back to Program Settings"
+            "Back to Properties"
         )
         assert export_action.isChecked()
         assert layout.export_return_button.isChecked()
@@ -2380,7 +2380,7 @@ def test_export_title_return_button_round_trips_through_existing_action(
         assert layout.panel_stack.currentWidget() is (
             runtime.program_settings_panel
         )
-        assert layout.dock_title.text() == "Program Settings"
+        assert layout.dock_title.text() == "Properties"
         assert runtime.export_panel.isHidden()
         assert runtime.program_settings_panel.isVisible()
         assert layout.export_return_button.isHidden()

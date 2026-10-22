@@ -9,6 +9,8 @@ import shutil
 
 import pytest
 
+from tests.ui.test_qt_workspace_window import _dispose_window
+
 pytestmark = pytest.mark.skipif(
     importlib.util.find_spec("PySide6") is None,
     reason="PySide6 is not installed",
@@ -187,4 +189,4 @@ def test_color_grading_scopes_and_input_confirmation_in_workspace(
             observe=preview.scopes_measurement,
         )
     finally:
-        window.close()
+        _dispose_window(window, qt_application)

@@ -555,3 +555,41 @@ Windows 窗口、DPI、真实声音、native dialog、严格 present 或性能�
 用户已确认本轮「布局人工测试通过」。该确认覆盖本轮布局体验，不扩大为上述每个可选操作或设备矩阵均已人工执行。
 自动证据使用真实 Workspace 控件与 offscreen Qt 渲染，PySide6 测试实际执行；DPI、声音、native dialog、严格 present 与性能等未明确执行的范围仍 DEFERRED。
 本任务的截图和验证日志保留在 `tests/.tmp/workspace-library/`，用于当前 UI 复审，复审结束后只清理该任务目录。
+
+## 2026-10-22 独立属性页（自动验收）
+
+右侧每次只展示一个属性页，各页独立滚动。功能库标签/卡片定位对应页；
+Timeline 选择 Clip、Caption cue 或 Graphics object 时定位视频/音频、字幕或图文页。
+视频变换与不透明度共用一页，关键帧、效果、校色、音频、转场、字幕、图文、示波器、节目设置分开呈现。
+上方属性选择器允许主动切换；没有单个视频选择时，相关页显示选择提示。
+复用原编辑器、selection、命令、admission 和 history，页面导航状态仅属于当前标签的 Qt 布局。
+
+| 场景 | 自动证据 | 结果 |
+| --- | --- | --- |
+| 页互斥、只读导航、节目设置草稿保留、多标签页面隔离、Clip 选择回流 | tests/ui/test_qt_context_inspector.py | 真实鼠标/键盘操作属性选择器；Project/history/dirty/revision 不变 |
+| 字幕/图文选择联动 | test_qt_caption_timeline_semantic.py、test_qt_timeline_graphics_semantic.py | 真实 Timeline 点击定位对应属性页，其他页隐藏 |
+| 功能库与窄窗口 | test_qt_workspace_library.py | 1024/1280/1920 宽度下页切换、布局包含关系、中文与整窗渲染 |
+| Export/折叠/恢复与编辑语义 | test_qt_workspace_window.py、test_clip_blend_mode_semantic.py、test_clip_effect_stack_semantic.py、test_transition_conflict_semantic.py、test_transition_stale_semantic.py | 原命令、Undo/Redo、保存重开、stale/取消/锁轨语义保持 |
+| 关键帧、颜色准入、校色、字幕、变换与转场 | 对应 tests/ui 语义 Driver 套件 | 编辑/保存/确认恢复通过；示波器切回独立页后测量 fresh Program 帧 |
+| 混音、转场媒体证明与主题 | test_audio_mix_controls_semantic.py、test_transition_inspection_semantic.py、test_transition_media_inspection_semantic.py、test_qt_semantic_theme.py | 控件、迟到结果丢弃与页面样式回归通过 |
+
+分批验证：场景集 39 passed，布局/窗口/编辑/翻译集 255 passed，混音/转场/主题集 52 passed；
+最终背景和分组标题样式调整后，主题/功能库/独立属性页集 41 passed。
+集合间有重复，不相加为唯一测试数；未运行全仓 pytest。PySide6 实际执行，无本轮 skip/xfail；中文 TS/QM 已重建。
+
+可选正式入口复验：`movix tests/fixtures/media/av_sync_preview_project.movix.json`。
+切左上转场/音频/字幕/文本，再选视频 Clip，确认右侧只显示对应属性页；
+用属性选择器切关键帧/特效/调色/节目设置，检查滚动互不串页，Export 返回保留原页。
+含 Caption/Graphics 的工程可点击 Timeline cue/图文对象，确认自动定位对应页。
+证据采用真实 Workspace 控件、offscreen Qt 与整窗截图检查，不把此前布局的人工通过扩大到本轮；
+物理 Windows 窗口、混合 DPI、native dialog、物理声音、严格 present 与性能未重新验收。
+
+### 属性区最小宽度补强（2026-10-22，自动验收）
+
+展开的右侧属性/Export 共用容器落实既有 `280` logical-px 最小宽度；手动完整折叠仍允许零宽，恢复时重设下限。
+视频变换、不透明度、缩放与混合模式改为逐行表单，输入框保留可读宽度，Reset 操作纵向排列。
+真实 Workspace 回归覆盖 1024/1280/1920 下分隔条缩窄、全部属性页切换、折叠后从转场入口恢复，以及 Project/history/dirty/revision 不变。
+最终属性页/功能库集 10 passed；视频变换/关键帧/混合模式/几何与属性页集 30 passed；窗口布局回归 205 passed。先前组合中新增宽屏折叠测试未等待 AI 动画，补齐有界等待后已在最终集通过。
+`git diff --check` 通过。PySide6/offscreen 实际执行；物理 DPI、声音、native dialog、严格 present 与性能不由上述结果推出。
+可选正式复验：`movix tests/fixtures/media/av_sync_preview_project.movix.json`，拖窄右侧边界，切视频/转场/字幕页，检查标签与输入框，再折叠并恢复。
+临时目录 `tests/.tmp/inspector-min-width/` 保留：自动审批拒绝递归清理，日志与 pytest 现场不属于可提交内容；复审结束后可清理本目录。

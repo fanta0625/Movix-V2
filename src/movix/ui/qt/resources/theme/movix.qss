@@ -1175,9 +1175,26 @@ QProgressBar::chunk {
 
 QGroupBox#movix-program-settings-panel,
 QScrollArea#program-settings-scroll-area,
-QWidget#program-settings-scroll-content {
+QWidget#program-settings-scroll-content,
+QWidget#movix-context-inspector,
+QStackedWidget#movix-inspector-pages,
+QScrollArea[inspectorPage],
+QWidget#movix-inspector-page-content {
     background: {{panel}};
     border: none;
+}
+
+QWidget#movix-context-inspector QGroupBox {
+    background: {{panel}};
+    border: none;
+    margin-top: 16px;
+    padding-top: 6px;
+}
+
+QWidget#movix-context-inspector QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    padding: 0;
 }
 
 QGroupBox#movix-program-settings-panel {

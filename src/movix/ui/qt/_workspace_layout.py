@@ -354,13 +354,15 @@ class _WorkspaceLayout(QObject):
 
         self.secondary_dock = QWidget(self.upper_splitter)
         self.secondary_dock.setObjectName("movix-secondary-tool-dock")
-        self.secondary_dock.setMinimumWidth(0)
+        # QSplitter may collapse this pane completely, but an expanded
+        # properties page must not squeeze its labels and input controls.
+        self.secondary_dock.setMinimumWidth(self._DOCK_MINIMUM_WIDTH)
         self.secondary_dock.setSizePolicy(
             QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Expanding,
         )
         self.dock_title = self._make_panel_title(
-            self.tr("Program Settings"),
+            self.tr("Properties"),
             "movix-secondary-tool-title",
             self.secondary_dock,
         )
@@ -379,13 +381,13 @@ class _WorkspaceLayout(QObject):
         self.export_return_button.setAutoRaise(True)
         self.export_return_button.setFixedSize(24, 24)
         self.export_return_button.setToolTip(
-            self.tr("Back to Program Settings")
+            self.tr("Back to Properties")
         )
         self.export_return_button.setStatusTip(
-            self.tr("Back to Program Settings")
+            self.tr("Back to Properties")
         )
         self.export_return_button.setAccessibleName(
-            self.tr("Back to Program Settings")
+            self.tr("Back to Properties")
         )
         self.export_return_button.setVisible(False)
         self.panel_stack = QStackedWidget(self.secondary_dock)
@@ -1415,7 +1417,7 @@ class _WorkspaceLayout(QObject):
         was_export_visible = self.panel_stack.currentWidget() is self._export
         self.export_return_button.setVisible(False)
         self.panel_stack.setCurrentWidget(self._program_settings)
-        self.dock_title.setText(self.tr("Program Settings"))
+        self.dock_title.setText(self.tr("Properties"))
         self.ai_toggle.setEnabled(True)
         if not was_export_visible:
             self._dock_was_collapsed_for_export = False
@@ -1770,6 +1772,9 @@ class _WorkspaceLayout(QObject):
         if len(sizes) != self._LAYOUT_PANE_COUNT:
             return
         media, program, dock, ai = sizes
+        self.secondary_dock.setMinimumWidth(
+            self._DOCK_MINIMUM_WIDTH if dock > 0 else 0
+        )
         self._set_upper_boundary(dock=dock, ai=ai)
         program = self._available_upper_width() - media - dock - ai
         main_width = max(

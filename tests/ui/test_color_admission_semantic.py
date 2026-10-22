@@ -15,6 +15,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 from movix.core import ColorInterpretationOrigin  # noqa: E402
+from tests.ui.test_qt_workspace_window import _dispose_window
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "media"
 _FIXTURE = _FIXTURES / "preview_project.movix.json"
@@ -90,6 +91,7 @@ def test_missing_input_color_blocks_program_until_explicit_confirmation(
             timeout_ms=15_000,
         )
         assert preview.play_enabled()
+        preview.show_scopes()
         workspace.wait_for(
             lambda: preview.scopes_measurement() is not None,
             description="scopes to measure the fresh admitted Program frame",
@@ -107,7 +109,7 @@ def test_missing_input_color_blocks_program_until_explicit_confirmation(
         assert interpretations[0].origin is ColorInterpretationOrigin.CONFIRMED
         workspace.save_current_project()
     finally:
-        window.close()
+        _dispose_window(window, qt_application)
 
 def _write_forged_interpretation_project(
     tmp_path: Path,
@@ -235,4 +237,4 @@ def test_derived_or_partial_interpretation_cannot_authorize_grading(
         }
         workspace.save_current_project()
     finally:
-        window.close()
+        _dispose_window(window, qt_application)
