@@ -421,6 +421,7 @@ fn prepare_layer(
 /// Returns (coverage, color) where coverage is the exact four-tap in-bounds
 /// weight sum and color is the coverage-normalized RGB value. The tap order and
 /// out-of-bounds/zero-weight rules match Contract section 6.5.
+#[inline]
 fn sample_prepared(
     prepared: &PreparedLayer,
     canvas_center_x: f64,
@@ -436,6 +437,22 @@ fn sample_prepared(
     let source_y = prepared.source_center_y + rotated_y / prepared.scale;
     let raster_x = (source_x / prepared.par_x) - 0.5;
     let raster_y = (source_y / prepared.par_y) - 0.5;
+    sample_raster(prepared, raster_x, raster_y)
+}
+
+#[inline]
+fn sample_raster(
+    prepared: &PreparedLayer,
+    raster_x: f64,
+    raster_y: f64,
+) -> Option<(f64, [f64; 3])> {
+    if raster_x <= -1.0
+        || raster_y <= -1.0
+        || raster_x >= prepared.width as f64
+        || raster_y >= prepared.height as f64
+    {
+        return None;
+    }
     let x0 = raster_x.floor();
     let y0 = raster_y.floor();
     let fx = raster_x - x0;
@@ -444,6 +461,20 @@ fn sample_prepared(
     let y0i = y0 as i64;
     let x1i = x0i + 1;
     let y1i = y0i + 1;
+    if x0i >= 0 && y0i >= 0 && x1i < prepared.width as i64 && y1i < prepared.height as i64 {
+        return match &prepared.rgba {
+            Some(rgba) => {
+                sample_rgba_interior(rgba, prepared.width, x0i as usize, y0i as usize, fx, fy)
+            }
+            None => Some(sample_rgb_interior(
+                prepared,
+                x0i as usize,
+                y0i as usize,
+                fx,
+                fy,
+            )),
+        };
+    }
     let w00 = (1.0 - fx) * (1.0 - fy);
     let w10 = fx * (1.0 - fy);
     let w01 = (1.0 - fx) * fy;
@@ -517,79 +548,171 @@ impl PreparedLayer {
     }
 }
 
+/// Bounded CPU parallelism within one frame, never a second frame scheduler.
+/// The caller alone polls its cancellation callback (which may own Python's
+/// GIL); row workers see only an atomic cancellation flag and disjoint output.
+fn render_row_bands<T: Send, F>(
+    output: &mut [T],
+    row_stride: usize,
+    cancel: &dyn Fn() -> bool,
+    render: F,
+) -> Result<(), DecodeError>
+where
+    F: Fn(usize, &mut [T], &dyn Fn() -> bool) -> Result<(), DecodeError> + Sync,
+{
+    let rows = output.len() / row_stride;
+    let workers = std::thread::available_parallelism()
+        .map(|value| value.get().min(4))
+        .unwrap_or(1);
+    if output.len() < 256 * 1024 * 3 || rows < 64 || workers == 1 {
+        return render(0, output, cancel);
+    }
+    if cancel() {
+        return Err(DecodeError::Cancelled);
+    }
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let band_rows = rows.div_ceil(workers);
+    std::thread::scope(|scope| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut handles = Vec::new();
+        for (index, band) in output.chunks_mut(band_rows * row_stride).enumerate() {
+            let sender = sender.clone();
+            let render = &render;
+            let stop = &stop;
+            let handle = std::thread::Builder::new()
+                .name("movix-compositor-row".into())
+                .spawn_scoped(scope, move || {
+                    let result = render(index * band_rows, band, &|| {
+                        stop.load(std::sync::atomic::Ordering::Relaxed)
+                    });
+                    let _ = sender.send(result);
+                })
+                .map_err(|_| {
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                    compositor_error("Could not start compositor row worker")
+                })?;
+            handles.push(handle);
+        }
+        drop(sender);
+        let mut remaining = handles.len();
+        let mut failure = None;
+        while remaining > 0 {
+            if cancel() {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                failure.get_or_insert(DecodeError::Cancelled);
+            }
+            match receiver.recv_timeout(std::time::Duration::from_millis(1)) {
+                Ok(result) => {
+                    remaining -= 1;
+                    if let Err(error) = result {
+                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        failure.get_or_insert(error);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        for handle in handles {
+            if handle.join().is_err() {
+                failure.get_or_insert_with(|| compositor_error("Compositor row worker failed"));
+            }
+        }
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    })
+}
+
 fn compose_group(
     members: &[CompositorLayer],
     prepared: &[PreparedLayer],
     output_width: i64,
-    output_height: i64,
+    _output_height: i64,
     canvas_center_x: f64,
     canvas_center_y: f64,
     accumulator: &mut [f64],
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), DecodeError> {
-    for row in 0..output_height {
-        if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
-            return Err(DecodeError::Cancelled);
-        }
-        let pixel_y = row as f64 + 0.5;
-        let row_start = row as usize * output_width as usize * 4;
-        for column in 0..output_width {
-            let pixel_x = column as f64 + 0.5;
-            let mut rgb = [0.0f64; 3];
-            let mut alpha = 0.0f64;
-            let backdrop_index = row_start + column as usize * 4;
-            let backdrop_alpha = accumulator[backdrop_index + 3];
-            let backdrop = straight_backdrop(
-                accumulator,
-                backdrop_index,
-                backdrop_alpha,
-            );
-            for (layer, prepared_layer) in members.iter().zip(prepared.iter()) {
-                let weight = rational_to_f64(layer.mix_weight);
-                if let Some(color) = layer.fade_color {
-                    let solid_weight = 1.0 - weight;
-                    if solid_weight > 0.0 {
-                        rgb[0] += color[0] as f64 * solid_weight;
-                        rgb[1] += color[1] as f64 * solid_weight;
-                        rgb[2] += color[2] as f64 * solid_weight;
-                        alpha += solid_weight;
+    let weights: Vec<f64> = members
+        .iter()
+        .map(|layer| rational_to_f64(layer.mix_weight))
+        .collect();
+    let needs_backdrop = prepared
+        .iter()
+        .any(|layer| layer.blend_mode != BLEND_NORMAL);
+    render_row_bands(
+        accumulator,
+        output_width as usize * 4,
+        cancel,
+        |first_row, accumulator, cancel| {
+            for local_row in 0..accumulator.len() / (output_width as usize * 4) {
+                let row = (first_row + local_row) as i64;
+                if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                let pixel_y = row as f64 + 0.5;
+                let row_start = local_row * output_width as usize * 4;
+                for column in 0..output_width {
+                    let pixel_x = column as f64 + 0.5;
+                    let mut rgb = [0.0f64; 3];
+                    let mut alpha = 0.0f64;
+                    let backdrop_index = row_start + column as usize * 4;
+                    let backdrop_alpha = accumulator[backdrop_index + 3];
+                    let backdrop = if needs_backdrop {
+                        straight_backdrop(accumulator, backdrop_index, backdrop_alpha)
+                    } else {
+                        [0.0; 3]
+                    };
+                    for ((layer, prepared_layer), &weight) in
+                        members.iter().zip(prepared.iter()).zip(weights.iter())
+                    {
+                        if let Some(color) = layer.fade_color {
+                            let solid_weight = 1.0 - weight;
+                            if solid_weight > 0.0 {
+                                rgb[0] += color[0] as f64 * solid_weight;
+                                rgb[1] += color[1] as f64 * solid_weight;
+                                rgb[2] += color[2] as f64 * solid_weight;
+                                alpha += solid_weight;
+                            }
+                        }
+                        if weight == 0.0 {
+                            continue;
+                        }
+                        if let Some((coverage, color)) = sample_prepared(
+                            prepared_layer,
+                            canvas_center_x,
+                            canvas_center_y,
+                            pixel_x,
+                            pixel_y,
+                        ) {
+                            let a = coverage * prepared_layer.opacity;
+                            let contribution = blended_source(
+                                prepared_layer.blend_mode,
+                                backdrop,
+                                backdrop_alpha,
+                                color,
+                            );
+                            rgb[0] += contribution[0] * a * weight;
+                            rgb[1] += contribution[1] * a * weight;
+                            rgb[2] += contribution[2] * a * weight;
+                            alpha += a * weight;
+                        }
+                    }
+                    if alpha > 0.0 {
+                        let index = row_start + column as usize * 4;
+                        for channel in 0..3 {
+                            accumulator[index + channel] =
+                                accumulator[index + channel] * (1.0 - alpha) + rgb[channel];
+                        }
+                        accumulator[index + 3] = backdrop_alpha + alpha * (1.0 - backdrop_alpha);
                     }
                 }
-                if weight == 0.0 {
-                    continue;
-                }
-                if let Some((coverage, color)) = sample_prepared(
-                    prepared_layer,
-                    canvas_center_x,
-                    canvas_center_y,
-                    pixel_x,
-                    pixel_y,
-                ) {
-                    let a = coverage * prepared_layer.opacity;
-                    let contribution = blended_source(
-                        prepared_layer.blend_mode,
-                        backdrop,
-                        backdrop_alpha,
-                        color,
-                    );
-                    rgb[0] += contribution[0] * a * weight;
-                    rgb[1] += contribution[1] * a * weight;
-                    rgb[2] += contribution[2] * a * weight;
-                    alpha += a * weight;
-                }
             }
-            if alpha > 0.0 {
-                let index = row_start + column as usize * 4;
-                for channel in 0..3 {
-                    accumulator[index + channel] =
-                        accumulator[index + channel] * (1.0 - alpha) + rgb[channel];
-                }
-                accumulator[index + 3] =
-                    backdrop_alpha + alpha * (1.0 - backdrop_alpha);
-            }
-        }
-    }
-    Ok(())
+            Ok(())
+        },
+    )
 }
 
 fn compositor_error(detail: impl Into<String>) -> DecodeError {
@@ -762,10 +885,14 @@ pub(crate) fn compose_canvas_layers_with_scratch(
     accumulator: &mut Vec<f64>,
 ) -> Result<Vec<u8>, DecodeError> {
     if canvas_width_pixels <= 0 || canvas_height_pixels <= 0 {
-        return Err(compositor_error("Program canvas dimensions must be positive"));
+        return Err(compositor_error(
+            "Program canvas dimensions must be positive",
+        ));
     }
     if !canvas_pixel_aspect.is_positive() {
-        return Err(compositor_error("Canvas pixel aspect ratio must be positive"));
+        return Err(compositor_error(
+            "Canvas pixel aspect ratio must be positive",
+        ));
     }
     let canvas_display_w = Rational::from_i64(canvas_width_pixels)
         .checked_mul(&canvas_pixel_aspect)
@@ -801,6 +928,26 @@ pub(crate) fn compose_canvas_layers_with_scratch(
         return Err(compositor_error(
             "Canvas pixel aspect ratio must be finite and positive",
         ));
+    }
+    if layers.is_empty() {
+        return Ok(vec![0; output_bytes]);
+    }
+    // A single layer over a transparent backdrop needs no full-canvas f64
+    // accumulator. Keep the same sampler, tap order and final quantization.
+    if layers.len() == 1
+        && layers[0].group == NO_GROUP
+        && layers[0].fade_color.is_none()
+        && layers[0].mix_weight == Rational::from_i64(1)
+    {
+        let prepared = prepare_layer(&layers[0], cancel)?;
+        return compose_single_layer(
+            &prepared,
+            output_width as usize,
+            output_height as usize,
+            canvas_center_x,
+            canvas_center_y,
+            cancel,
+        );
     }
     // Accumulator stores premultiplied RGB plus alpha per pixel as `f64`; it
     // is rounded only once at the end. Alpha is required by the non-Normal blend
@@ -874,20 +1021,29 @@ pub(crate) fn compose_canvas_layers_with_scratch(
     }
     let mut output = vec![0u8; output_bytes];
     let row_bytes = output_width as usize * 3;
-    for row in 0..output_height as usize {
-        if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
-            return Err(DecodeError::Cancelled);
-        }
-        let row_start = row * row_bytes;
-        for column in 0..output_width as usize {
-            let source = (row * output_width as usize + column) * 4;
-            let target = row_start + column * 3;
-            for channel in 0..3 {
-                output[target + channel] =
-                    clamp_round_half_up(accumulator[source + channel]);
+    render_row_bands(
+        &mut output,
+        row_bytes,
+        cancel,
+        |first_row, output, cancel| {
+            for local_row in 0..output.len() / row_bytes {
+                let row = first_row + local_row;
+                if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                let row_start = local_row * row_bytes;
+                for column in 0..output_width as usize {
+                    let source = (row * output_width as usize + column) * 4;
+                    let target = row_start + column * 3;
+                    for channel in 0..3 {
+                        output[target + channel] =
+                            clamp_round_half_up(accumulator[source + channel]);
+                    }
+                }
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     Ok(output)
 }
 
@@ -1285,6 +1441,172 @@ fn clamp_round_half_up(value: f64) -> u8 {
     }
 }
 
+fn compose_single_layer(
+    prepared: &PreparedLayer,
+    width: usize,
+    height: usize,
+    center_x: f64,
+    center_y: f64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, DecodeError> {
+    let mut output = vec![0; width * height * 3];
+    if prepared.opacity == 0.0 {
+        return Ok(output);
+    }
+    if prepared.sin != 0.0 || prepared.cos != 1.0 {
+        render_row_bands(&mut output, width * 3, cancel, |first_row, band, cancel| {
+            for local_row in 0..band.len() / (width * 3) {
+                let row = first_row + local_row;
+                if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                for column in 0..width {
+                    let Some((coverage, color)) = sample_prepared(
+                        prepared,
+                        center_x,
+                        center_y,
+                        column as f64 + 0.5,
+                        row as f64 + 0.5,
+                    ) else {
+                        continue;
+                    };
+                    let alpha = coverage * prepared.opacity;
+                    let offset = (local_row * width + column) * 3;
+                    for channel in 0..3 {
+                        band[offset + channel] = clamp_round_half_up(color[channel] * alpha);
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        return Ok(output);
+    }
+    // Axis-aligned geometry is separable. Reuse column coordinates without
+    // changing the floating-point operation order used by sample_prepared.
+    let columns: Vec<(f64, i64, f64)> = (0..width)
+        .map(|x| {
+            let delta = x as f64 + 0.5 - center_x - prepared.position_x;
+            let coordinate =
+                (prepared.source_center_x + delta / prepared.scale) / prepared.par_x - 0.5;
+            let floor = coordinate.floor();
+            (coordinate, floor as i64, coordinate - floor)
+        })
+        .collect();
+    render_row_bands(&mut output, width * 3, cancel, |first_row, band, cancel| {
+        for local_row in 0..band.len() / (width * 3) {
+            let row = first_row + local_row;
+            if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                return Err(DecodeError::Cancelled);
+            }
+            let delta = row as f64 + 0.5 - center_y - prepared.position_y;
+            let y = (prepared.source_center_y + delta / prepared.scale) / prepared.par_y - 0.5;
+            if y <= -1.0 || y >= prepared.height as f64 {
+                continue;
+            }
+            let y0 = y.floor() as i64;
+            let fy = y - y.floor();
+            for (column, &(x, x0, fx)) in columns.iter().enumerate() {
+                if x <= -1.0 || x >= prepared.width as f64 {
+                    continue;
+                }
+                let sample = if x0 >= 0
+                    && y0 >= 0
+                    && x0 + 1 < prepared.width as i64
+                    && y0 + 1 < prepared.height as i64
+                {
+                    match &prepared.rgba {
+                        Some(rgba) => sample_rgba_interior(
+                            rgba,
+                            prepared.width,
+                            x0 as usize,
+                            y0 as usize,
+                            fx,
+                            fy,
+                        ),
+                        None => Some(sample_rgb_interior(
+                            prepared,
+                            x0 as usize,
+                            y0 as usize,
+                            fx,
+                            fy,
+                        )),
+                    }
+                } else {
+                    sample_raster(prepared, x, y)
+                };
+                let Some((coverage, color)) = sample else {
+                    continue;
+                };
+                let alpha = coverage * prepared.opacity;
+                let offset = (local_row * width + column) * 3;
+                for channel in 0..3 {
+                    band[offset + channel] = clamp_round_half_up(color[channel] * alpha);
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(output)
+}
+
+/// Four fully in-bounds opaque RGB taps, in the canonical accumulation order.
+#[inline]
+fn sample_rgb_interior(
+    prepared: &PreparedLayer,
+    x: usize,
+    y: usize,
+    fx: f64,
+    fy: f64,
+) -> (f64, [f64; 3]) {
+    let w00 = (1.0 - fx) * (1.0 - fy);
+    let w10 = fx * (1.0 - fy);
+    let w01 = (1.0 - fx) * fy;
+    let w11 = fx * fy;
+    let coverage = ((w00 + w10) + w01) + w11;
+    let top = (y * prepared.width + x) * 3;
+    let bottom = top + prepared.width * 3;
+    let a = &prepared.payload[top..top + 6];
+    let b = &prepared.payload[bottom..bottom + 6];
+    let mut color = [0.0; 3];
+    for channel in 0..3 {
+        let sum = w00 * a[channel] as f64 + w10 * a[channel + 3] as f64;
+        let sum = sum + w01 * b[channel] as f64;
+        color[channel] = (sum + w11 * b[channel + 3] as f64) / coverage;
+    }
+    (coverage, color)
+}
+
+/// Effect output carries straight alpha; preserve its weighted coverage.
+#[inline]
+fn sample_rgba_interior(
+    rgba: &[u8],
+    width: usize,
+    x: usize,
+    y: usize,
+    fx: f64,
+    fy: f64,
+) -> Option<(f64, [f64; 3])> {
+    let top = (y * width + x) * 4;
+    let bottom = top + width * 4;
+    let a = &rgba[top..top + 8];
+    let b = &rgba[bottom..bottom + 8];
+    let w00 = (1.0 - fx) * (1.0 - fy) * (a[3] as f64 / 255.0);
+    let w10 = fx * (1.0 - fy) * (a[7] as f64 / 255.0);
+    let w01 = (1.0 - fx) * fy * (b[3] as f64 / 255.0);
+    let w11 = fx * fy * (b[7] as f64 / 255.0);
+    let coverage = ((w00 + w10) + w01) + w11;
+    if coverage == 0.0 {
+        return None;
+    }
+    let mut color = [0.0; 3];
+    for channel in 0..3 {
+        let sum = w00 * a[channel] as f64 + w10 * a[channel + 4] as f64;
+        let sum = sum + w01 * b[channel] as f64;
+        color[channel] = (sum + w11 * b[channel + 4] as f64) / coverage;
+    }
+    Some((coverage, color))
+}
+
 fn compose_layer(
     layer: &CompositorLayer,
     output_width: i64,
@@ -1333,75 +1655,93 @@ fn compose_layer(
     let right = ((center_x + radius_x + 0.5).ceil() as i64).clamp(0, output_width);
     let top = ((center_y - radius_y - 0.5).floor() as i64).clamp(0, output_height);
     let bottom = ((center_y + radius_y + 0.5).ceil() as i64).clamp(0, output_height);
-    for row in top..bottom {
-        if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
-            return Err(DecodeError::Cancelled);
-        }
-        let pixel_y = row as f64 + 0.5;
-        for column in left..right {
-            let pixel_x = column as f64 + 0.5;
-            let Some((coverage, color)) = sample_prepared(
-                &prepared,
-                canvas_center_x,
-                canvas_center_y,
-                pixel_x,
-                pixel_y,
-            ) else {
-                continue;
-            };
-            let alpha = coverage * prepared.opacity;
-            if alpha <= 0.0 {
-                continue;
+    render_row_bands(
+        accumulator,
+        output_width as usize * 4,
+        cancel,
+        |first_row, accumulator, cancel| {
+            let band_rows = accumulator.len() / (output_width as usize * 4);
+            for row in top.max(first_row as i64)..bottom.min((first_row + band_rows) as i64) {
+                if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                let pixel_y = row as f64 + 0.5;
+                for column in left..right {
+                    let pixel_x = column as f64 + 0.5;
+                    let Some((coverage, color)) = sample_prepared(
+                        &prepared,
+                        canvas_center_x,
+                        canvas_center_y,
+                        pixel_x,
+                        pixel_y,
+                    ) else {
+                        continue;
+                    };
+                    let alpha = coverage * prepared.opacity;
+                    if alpha <= 0.0 {
+                        continue;
+                    }
+                    let index =
+                        ((row as usize - first_row) * output_width as usize + column as usize) * 4;
+                    let backdrop_alpha = accumulator[index + 3];
+                    let contribution = blended_source(
+                        prepared.blend_mode,
+                        if prepared.blend_mode == BLEND_NORMAL {
+                            [0.0; 3]
+                        } else {
+                            straight_backdrop(accumulator, index, backdrop_alpha)
+                        },
+                        backdrop_alpha,
+                        color,
+                    );
+                    for channel in 0..3 {
+                        accumulator[index + channel] = accumulator[index + channel] * (1.0 - alpha)
+                            + contribution[channel] * alpha;
+                    }
+                    accumulator[index + 3] = backdrop_alpha + alpha * (1.0 - backdrop_alpha);
+                }
             }
-            let index = (row as usize * output_width as usize + column as usize) * 4;
-            let backdrop_alpha = accumulator[index + 3];
-            let contribution = blended_source(
-                prepared.blend_mode,
-                straight_backdrop(accumulator, index, backdrop_alpha),
-                backdrop_alpha,
-                color,
-            );
-            for channel in 0..3 {
-                accumulator[index + channel] = accumulator[index + channel]
-                    * (1.0 - alpha)
-                    + contribution[channel] * alpha;
-            }
-            accumulator[index + 3] =
-                backdrop_alpha + alpha * (1.0 - backdrop_alpha);
-        }
-    }
-    Ok(())
+            Ok(())
+        },
+    )
 }
 
 #[inline]
 fn compose_identity_layer(
     payload: &[u8],
     output_width: i64,
-    output_height: i64,
+    _output_height: i64,
     opacity: f64,
     accumulator: &mut [f64],
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), DecodeError> {
     let width = output_width as usize;
-    for row in 0..output_height as usize {
-        if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
-            return Err(DecodeError::Cancelled);
-        }
-        let row_start = row * width;
-        for column in 0..width {
-            let index = (row_start + column) * 4;
-            let source_base = (row_start + column) * 3;
-            for channel in 0..3 {
-                let source = payload[source_base + channel] as f64;
-                accumulator[index + channel] =
-                    accumulator[index + channel] * (1.0 - opacity) + source * opacity;
+    render_row_bands(
+        accumulator,
+        width * 4,
+        cancel,
+        |first_row, accumulator, cancel| {
+            for local_row in 0..accumulator.len() / (width * 4) {
+                let row = first_row + local_row;
+                if row as u64 % CANVAS_CANCEL_CHECK_ROWS == 0 && cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                let row_start = row * width;
+                for column in 0..width {
+                    let index = (local_row * width + column) * 4;
+                    let source_base = (row_start + column) * 3;
+                    for channel in 0..3 {
+                        let source = payload[source_base + channel] as f64;
+                        accumulator[index + channel] =
+                            accumulator[index + channel] * (1.0 - opacity) + source * opacity;
+                    }
+                    let backdrop_alpha = accumulator[index + 3];
+                    accumulator[index + 3] = backdrop_alpha + opacity * (1.0 - backdrop_alpha);
+                }
             }
-            let backdrop_alpha = accumulator[index + 3];
-            accumulator[index + 3] =
-                backdrop_alpha + opacity * (1.0 - backdrop_alpha);
-        }
-    }
-    Ok(())
+            Ok(())
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1460,6 +1800,207 @@ mod tests {
             }
         }
         payload
+    }
+
+    #[test]
+    fn single_axis_matches_accumulated_composition_byte_for_byte() {
+        let raster: Vec<u8> = (0..17 * 11 * 3)
+            .map(|i| ((i * 73 + i / 7) % 256) as u8)
+            .collect();
+        for scale in [one(), Rational::new(3454561, 897645), Rational::new(2, 5)] {
+            for opacity in [zero(), one(), Rational::new(7, 13)] {
+                for par in [one(), Rational::new(4, 3)] {
+                    for rotation in [0, 90, 180, 270] {
+                        for position in [zero(), Rational::new(-19, 7), Rational::new(40, 1)] {
+                            let mut layer = identity_layer(raster.clone(), 17, 11);
+                            layer.scale = scale;
+                            layer.opacity = opacity;
+                            layer.source_pixel_aspect = par;
+                            layer.position_x = position;
+                            layer.position_y = Rational::new(3, 7);
+                            layer.display_rotation_degrees_cw = rotation;
+                            layer.mirrored_horizontally = true;
+                            let optimized = compose_canvas_layers(
+                                31, 27, par, &[layer.clone()], &never_cancel(),
+                            ).unwrap();
+                            // A one-member transition group uses the general
+                            // accumulator with the same weight and pixels.
+                            layer.group = 0;
+                            let reference = compose_canvas_layers(
+                                31, 27, par, &[layer], &never_cancel(),
+                            ).unwrap();
+                            assert_eq!(optimized, reference,
+                                "scale={scale:?}, opacity={opacity:?}, par={par:?}, rotation={rotation}, position={position:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_axis_polls_cancellation_during_output() {
+        let layer = identity_layer(solid(8, 8, [71, 129, 255]), 8, 8);
+        let polls = std::cell::Cell::new(0);
+        let result = compose_canvas_layers(128, 128, one(), &[layer], &|| {
+            polls.set(polls.get() + 1);
+            polls.get() > 4
+        });
+        assert!(matches!(result, Err(DecodeError::Cancelled)));
+    }
+
+    #[test]
+    fn single_axis_effects_match_accumulated_composition() {
+        let crop = EffectSpec {
+            kind: EFFECT_CROP,
+            crop_left: Rational::new(1, 4),
+            crop_top: Rational::new(1, 5),
+            crop_right: zero(),
+            crop_bottom: zero(),
+            blur_radius: zero(),
+            sharpen_amount: zero(),
+            mask: None,
+        };
+        let blur = EffectSpec {
+            kind: EFFECT_BLUR,
+            blur_radius: Rational::new(2, 1),
+            ..crop.clone()
+        };
+        let sharpen = EffectSpec {
+            kind: EFFECT_SHARPEN,
+            sharpen_amount: Rational::new(3, 2),
+            ..crop.clone()
+        };
+        let masked = EffectSpec {
+            mask: Some(MaskSpec {
+                shape: MASK_ELLIPSE,
+                center_x: Rational::new(1, 2),
+                center_y: Rational::new(1, 2),
+                width: Rational::new(3, 4),
+                height: Rational::new(3, 4),
+                feather: Rational::new(1, 5),
+                invert: true,
+            }),
+            ..blur.clone()
+        };
+        for effects in [
+            vec![crop.clone()], vec![blur.clone()], vec![sharpen.clone()],
+            vec![crop.clone(), blur.clone()], vec![blur, crop.clone()],
+            vec![crop, masked, sharpen],
+        ] {
+            for scale in [one(), Rational::new(3454561, 897645)] {
+                for opacity in [one(), Rational::new(7, 13)] {
+                    let raster = (0..17 * 11 * 3)
+                        .map(|i| ((i * 73 + i / 7) % 256) as u8).collect();
+                    let mut layer = identity_layer(raster, 17, 11);
+                    layer.effects = effects.clone();
+                    layer.scale = scale;
+                    layer.opacity = opacity;
+                    layer.position_x = Rational::new(-19, 7);
+                    layer.position_y = Rational::new(3, 7);
+                    let optimized = compose_canvas_layers(
+                        47, 39, one(), &[layer.clone()], &never_cancel(),
+                    ).unwrap();
+                    layer.group = 0;
+                    let reference = compose_canvas_layers(
+                        47, 39, one(), &[layer], &never_cancel(),
+                    ).unwrap();
+                    assert_eq!(optimized, reference,
+                        "effects={effects:?}, scale={scale:?}, opacity={opacity:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_axis_far_outside_canvas_stays_black() {
+        let mut layer = identity_layer(solid(1, 1, [255, 255, 255]), 1, 1);
+        layer.scale = Rational::new(1, i64::MAX);
+        layer.position_x = Rational::from_i64(i64::MIN);
+        let output = compose_canvas_layers(
+            8, 8, one(), &[layer], &never_cancel(),
+        ).unwrap();
+        assert_eq!(output, vec![0; 8 * 8 * 3]);
+    }
+
+    #[test]
+    fn row_bands_preserve_absolute_rows_and_join_before_returning() {
+        let stride = 769 * 3;
+        let mut output = vec![usize::MAX; stride * 389];
+        render_row_bands(&mut output, stride, &never_cancel(),
+            |first_row, band, _| {
+                for (local_row, row) in band.chunks_mut(stride).enumerate() {
+                    row.fill(first_row + local_row);
+                }
+                Ok(())
+            },
+        ).unwrap();
+        for (row, pixels) in output.chunks(stride).enumerate() {
+            assert!(pixels.iter().all(|&value| value == row));
+        }
+    }
+
+    #[test]
+    fn row_workers_never_poll_the_callers_thread_affine_callback() {
+        let caller = std::thread::current().id();
+        let polls = std::cell::Cell::new(0);
+        let mut output = vec![0u8; 1024 * 256 * 4];
+        let result = render_row_bands(&mut output, 1024 * 4, &|| {
+            assert_eq!(std::thread::current().id(), caller);
+            polls.set(polls.get() + 1);
+            polls.get() >= 2
+        }, |_, band, cancel| {
+            for row in band.chunks_mut(1024 * 4) {
+                if cancel() {
+                    return Err(DecodeError::Cancelled);
+                }
+                row.fill(7);
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(DecodeError::Cancelled)));
+    }
+
+    #[test]
+    fn large_rotated_single_layer_matches_general_accumulation() {
+        let raster = (0..17 * 11 * 3)
+            .map(|i| ((i * 73 + i / 7) % 256) as u8).collect();
+        let mut layer = identity_layer(raster, 17, 11);
+        layer.scale = Rational::new(31, 1);
+        layer.rotation_degrees_cw = Rational::new(13, 7);
+        layer.opacity = Rational::new(7, 13);
+        for mode in [BLEND_NORMAL, BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY] {
+            layer.blend_mode = mode;
+            layer.group = NO_GROUP;
+            let direct = compose_canvas_layers(
+                769, 389, one(), &[layer.clone()], &never_cancel(),
+            ).unwrap();
+            layer.group = 0;
+            let accumulated = compose_canvas_layers(
+                769, 389, one(), &[layer.clone()], &never_cancel(),
+            ).unwrap();
+            assert_eq!(direct, accumulated);
+        }
+    }
+
+    #[test]
+    fn row_worker_failure_is_returned_after_all_workers_finish() {
+        let finished = std::sync::atomic::AtomicUsize::new(0);
+        let mut output = vec![0u8; 1024 * 256 * 4];
+        let result = render_row_bands(
+            &mut output, 1024 * 4, &never_cancel(), |first_row, _, _| {
+                finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if first_row == 0 {
+                    Err(compositor_error("test row failure"))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(matches!(result, Err(DecodeError::ImageConversionFailed { .. })));
+        let workers = std::thread::available_parallelism()
+            .map(|value| value.get().min(4)).unwrap_or(1);
+        assert_eq!(finished.load(std::sync::atomic::Ordering::SeqCst), workers);
     }
 
     #[test]
@@ -1561,6 +2102,7 @@ mod tests {
     fn reused_accumulator_matches_fresh_composition_and_clears_old_pixels() {
         let mut scratch = Vec::new();
         let mut layer = identity_layer(solid(4, 4, [200, 100, 40]), 4, 4);
+        layer.group = 0;
         for opacity in [Rational::new(1, 1), Rational::new(3, 4), Rational::new(0, 1)] {
             layer.opacity = opacity;
             let expected = compose_canvas_layers(4, 4, one(), &[layer.clone()], &never_cancel())
@@ -1574,7 +2116,12 @@ mod tests {
             2, 2, one(), &[], &never_cancel(), &mut scratch,
         ).unwrap();
         assert_eq!(empty, vec![0; 12]);
-        // The reusable accumulator now stores premultiplied RGB plus alpha.
+        // Empty canvases need no accumulator. A later general composition
+        // must still resize and clear the retained storage.
+        let transparent = compose_canvas_layers_with_scratch(
+            2, 2, one(), &[layer], &never_cancel(), &mut scratch,
+        ).unwrap();
+        assert_eq!(transparent, vec![0; 12]);
         assert_eq!(scratch.len(), 16);
         assert!(scratch.iter().all(|value| *value == 0.0));
     }
