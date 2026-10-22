@@ -145,6 +145,7 @@ from ._media_target import (
     SemanticMediaTarget,
 )
 from ._local_file_observation import LocalFileObservation, LocalFileType
+from ._clip_edit import copy_clip
 from ._placement import PlacementComponent, assemble_clip
 from ._project import Project, Sequence
 from ._project_codec import (
@@ -362,6 +363,7 @@ __all__ = [
     "absolute_element_range",
     "assemble_clip",
     "caption_frame_for_milliseconds",
+    "copy_clip",
     "caption_milliseconds_for_time",
     "caption_time_for_frame",
     "create_project_semantic_snapshot",

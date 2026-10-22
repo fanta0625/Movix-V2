@@ -306,6 +306,7 @@ Media、Timeline、Source、Program、AI、Titles/Captions文本编辑、Export 
 | 文档 | New、Open、Close Current Tab、Save、Save As、Exit、下一/上一标签 | 每个dirty分支独立全局键 |
 | 历史 | 当前标签单一线性Undo、Redo | 按Panel分栈或焦点敏感Undo |
 | Timeline工具 | Selection、Blade/Split、Delete、基础Move/Trim提交或精确调整 | 高级ripple/roll/slip/slide若尚未交付 |
+| Clip 复制 | 当前标签 Timeline 内的 Copy、Paste、Duplicate（`Ctrl+C` / `Ctrl+V` / `Ctrl+D`，仅在 Timeline 焦点且非文本输入时生效） | 跨标签/跨工程粘贴、系统剪贴板交换、Paste Attributes |
 | Source到Timeline | Source Set In/Out、Append、Insert、Overwrite | 自动猜range、target或patch |
 | Playback | 明确目标Monitor的Play/Pause、Go to Start、Previous/Next Frame、受控seek | 目标不明时默认Program；未交付的J/K/L变速或audio jog |
 | Timeline导航 | zoom in/out、Fit Sequence、Fit Selection、snapping toggle、marker add | 通过普通滚轮无提示劫持zoom |

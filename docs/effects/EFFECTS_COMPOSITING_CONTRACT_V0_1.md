@@ -180,7 +180,7 @@ Transition {
 - **处理顺序**：tuple index 0 先执行，其后依次；顺序变化必须改变物理像素结果。固定阶段为 effect stack → Clip Transform → Opacity/blend compositing（§6.4）。
 - **算法 pin（物理语义由共享 compositor 拥有）**：crop 将区域外像素 alpha 置 0 且不改变几何；blur 是 premultiplied RGBA 的可分整数 box filter，radius 为显示像素并四舍五入；sharpen 是固定 3x3 unsharp mask，amount 为强度；mask 以归一化覆盖率把“该 effect 的结果”与“该 effect 之前的层状态”混合（矩形用 max 归一距离，椭圆用欧氏距离，feather 从 1 线性降到 0，invert 取反）。全部用确定性整数/浮点运算，最后一次 8-bit 舍入仍由 §6.5 统一完成。
 - **disable / bypass / reset / delete 区分**：disable 是持久 enabled=false，保留参数、mask、identity 与顺序并进入 history/dirty；bypass 是 **session-only** 选中 entry 的 Preview 比较状态，不进入 Project/history/dirty/Export；Reset Effect 只重置该 entry 参数并保留 mask；Reset Mask 只恢复 mask 参数并保留 mask 类型/identity 和 effect；Delete Mask 只移除 mask；Delete Effect 在同一事务删除 entry 及其 mask，Undo 完整恢复两者。
-- **结构编辑传播**：move/trim/slip/ripple/roll 原值随 Clip 保留；split 两侧都复制 stack（含 mask），但**右侧使用新的 entry identity**；overwrite residue / detach 中含视频的结果复制 stack（新 Clip 使用新 identity），无视频结果为空；placement/insert/overwrite/append/compiler 新 Clip 默认为空 stack；Delete Clip 随 Clip 删除并由 Undo 恢复。
+- **结构编辑传播**：move/trim/slip/ripple/roll 原值随 Clip 保留；split 两侧都复制 stack（含 mask），但**右侧使用新的 entry identity**；copy/duplicate 把整条 stack（顺序、enabled、参数、mask）与全部 Clip-local keyframe 复制到新 Clip，效果 entry 与 keyframe 均使用独立 identity 且 local time 不重定基；overwrite residue / detach 中含视频的结果复制 stack（新 Clip 使用新 identity），无视频结果为空；placement/insert/overwrite/append/compiler 新 Clip 默认为空 stack；Delete Clip 随 Clip 删除并由 Undo 恢复。
 - **非法值**：Core 构造/codec 在任何 mutation 前结构化拒绝，reason token 为 invalid_clip_effect / invalid_clip_effect_mask；不静默钳制、不猜 kind、不降级 mask。
 
 ### 3.7 Clip-local keyframe 动画

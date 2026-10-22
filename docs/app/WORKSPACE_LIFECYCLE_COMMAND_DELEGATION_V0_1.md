@@ -3559,3 +3559,46 @@ Element.source_range  = local_source_range(S_c, presentation_offset = offset_c,
 `movix.app.magnetic.plan_magnetic_insert(*, timeline, track_id, at, duration)` 返回目标轨尾部连续排列的 MoveClipEdit 元组：从 `at + duration` 开始，按原顺序排列 start >= at 的 Clip；其他轨不动。at 必须非负、duration 必须正、target 必须 MEDIA，否则 ValueError；目标不存在沿用 CoreError。目标锁定及最终碰撞由统一 editing candidate 原子拒绝。它与 Move 的边界/排列 helper 共用，并由 Qt adapter 经 app callback 消费同一计划投影 hover 卡片位置，不在 Qt 复制位移规则。磁性 Move 从开启磁性的源轨移出时闭合被移走区间，关闭磁性的源轨保留空隙；同轨重排只移除源区间一次，落回原位置无历史副作用。
 
 产品规则见 [Timeline Editing Requirements §24](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)。回归：`tests/app/test_composite_magnetic_and_trim.py`、`tests/ui/test_qt_main_track_magnetic_semantic.py`、`tests/ui/test_qt_media_panel_drop_semantic.py`。
+
+## 30. Clip Copy / Paste / Duplicate（`OPEN-055`，2026-10-21）
+
+产品结果见 [Timeline / Editing §14.4](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)，事务与 identity 规则见 [Unified History §19](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)。本节拥有 app 侧的 copy cache、命令登记、目标解析与反馈。
+
+### 30.1 命令与作用域
+
+| CommandId | handler family | scope / focus | gates |
+| --- | --- | --- | --- |
+| `edit.copy` | `editing.copy_clips`（session cache） | `FOCUS_LOCAL` / `TIMELINE` | `TARGET_COMMAND_ACCEPTING` |
+| `edit.paste` | `editing.paste_clips`（`PasteClipsCommandPayload` 可选） | `FOCUS_LOCAL` / `TIMELINE` | `TARGET_COMMAND_ACCEPTING` + `TARGET_PERSISTENT_MUTATION_OPEN` |
+| `edit.duplicate` | `editing.duplicate_clips`（`PasteClipsCommandPayload` 可选） | `FOCUS_LOCAL` / `TIMELINE` | `TARGET_COMMAND_ACCEPTING` + `TARGET_PERSISTENT_MUTATION_OPEN` |
+
+三者都经唯一 `WorkspaceCommandRouter`；没有第二套 shortcut owner、clipboard owner 或事务路径。Copy 不要求持久 mutation gate（tab 正在保存时仍可复制），Paste/Duplicate 与其它持久编辑同等门禁。
+
+命令启用态：无 Timeline 选择时 Copy/Duplicate 为 `no_selection`；本标签没有可用 copy cache（或 cache 来源 session/Project 与当前标签不一致）时 Paste 为 `clipboard_empty`；文本输入、IME 组合、modal、Timeline 拖动与焦点移出 Timeline 时三者按既有 focus-local 规则拒绝，因此文本框获得焦点时 Ctrl+C / Ctrl+V 仍由原生控件处理。
+
+### 30.2 copy cache（session-only）
+
+- `movix.app.clip_copy.capture_clip_copy` 把当前选择封装为不可变 `ClipCopyCapture`：完整 `Clip` 值（复制时刻的内容快照）、其来源 Track ID、以及**全部绑定 Clip 都在选择内**的 Timeline 转场。
+- 快照记录 `session_id` / `project_id` / `sequence_id` / `timeline_id`；Paste 前重新核对四者，跨标签、跨工程（即使同一路径在两个标签打开）、跨 Sequence 或旧 Timeline 图一律 `clipboard_source_mismatch`。
+- cache 属于每个 Workspace 标签的 session 状态（`WorkspaceCommandProjectionOwner`），不进入 Project/history/dirty/revision 或 media observation；标签关闭或同一标签 New/Open 后随 session 身份一起丢弃。
+- 不向系统剪贴板发布任何内容；Copy 不产生 Project mutation。
+
+### 30.3 Paste 与 Duplicate 映射
+
+- **时间**：快照的 anchor（复制时的 primary Clip）起点映射到 Paste 时刻，Paste 时刻为当前 Program 播放头按 Sequence edit rate 向下的编辑帧；其余成员保持与 anchor 的精确相对时间。Duplicate 用同一映射，但把整组平移 anchor Clip 的 duration，副本紧随原对象之后。
+- **轨道（Paste 消费明确目标轨）**：Paste 的落地轨是本标签既有的 Media Track target（`TargetPatchSession.track_target_ids` 投影到 command interaction 的 `target_media_track_ids`），anchor 落在该轨；其余成员按其来源轨与 anchor 来源轨之间的 Media 轨序差平移同样的距离，多轨相对关系因此可解释、可复核。没有目标轨（`paste_target_missing`）、多于一个（`paste_target_ambiguous`）、目标轨不存在/不是 Media 轨/已锁定（`paste_target_missing` / `paste_target_incompatible` / `paste_target_locked`）或某个成员算不出合法目标轨（`paste_target_track_missing`）时整组拒绝：Paste 不回退到来源轨、不猜测 ordinal、不新建轨道。Copy 的来源身份与 Paste 的目标身份是两件事，分别记录、分别校验。
+- **Duplicate**：保持自己的独立落地策略——每个副本回到它自己的来源轨，整组平移 anchor duration；同样不建轨、不覆盖。
+- **转场**：整组绑定的 Cross Dissolve / Fade 随内容一起复制，使用新 identity、重绑定新 Clip，并改绑到副本实际落地的 Track（跨轨 Paste 不会留下指向来源轨的转场）；只绑定选择外 Clip 的边界转场不复制，不产生孤儿引用。切点、时长、对齐与颜色逐值保持。
+- **转场必须先通过 fresh admission**：只要计划里含转场，直接路径就以 `transition_admission_required` 拒绝。app 侧 `prepare_clip_paste_admission` 冻结计划与 `build_paste_candidate` 候选图，`begin_clip_paste_admission` 复用唯一 `MediaObservationOwner`（fresh FULL_SCAN batch）与唯一 `TransitionHandleOwner`（可取消后台解码）逐个证明每个转场切点，产出 `ClipPasteAdmission`（请求 digest、期望 edit version、observation scope、每个转场的 `TransitionAdmissionIdentity` 与媒体 revision）。Router 在唯一事务前复核 kind / session / 来源身份 / 目标轨一致（`paste_target_changed`）/ observation scope 与 `transition_admission_is_current`，任一项不符即拒绝且零副作用。Qt 只负责编排该 admission，随后以 `PasteClipsCommandPayload` 派发同一条命令；解码失败、文件变化、取消、stale、迟到结果一律不提交。无转场的 Paste/Duplicate 仍走同步直接路径。
+- **同步失败也不能丢**：既有 owner 可能在 `subscribe_batch` / `submit` 返回 subscription 之前同步回调（例如 native cancel token 无法创建，或 observation owner 已关闭）。admission 编排把这类回调排到 subscription 登记之后再重放，保证仍是恰好一次终态（FAILED / CANCELLED / STALE），既不重试也不吞掉 typed failure；Qt 侧同样以 queued delivery 接收结果，先登记 pending runner 再消费，因此失败会被显示且 pending 槽位随之清空。
+- 成功后 selection 变为新副本集合、primary 为 anchor 副本；播放头、zoom 与 viewport 不变。失败（含 collision、locked、缺轨、越界、非帧对齐、目标变化、admission stale、来源不符）不产生部分副本，也不改 Project/history/dirty/revision。
+
+### 30.4 呈现与文案
+
+Product > Edit 提供 `Copy Clips` / `Paste Clips` / `Duplicate Clips`；快捷键为 `Ctrl+C` / `Ctrl+V` / `Ctrl+D`（`Ctrl+C`/`Ctrl+V` 使用平台标准序）。Copy 成功后在状态栏反馈复制数量与帧范围；Paste/Duplicate 反馈副本数量；含转场的 Paste/Duplicate 先反馈「正在校验已复制的转场素材与余量…」。失败反馈使用 typed code（`clipboard_empty`、`clipboard_source_mismatch`、`paste_track_missing`、`paste_before_zero`、`paste_time_misaligned`、`paste_target_missing`、`paste_target_ambiguous`、`paste_target_track_missing`、`paste_target_locked`、`paste_target_incompatible`、`paste_target_changed`、`track_locked`、`track_type_mismatch`、`clip_overlap`、`transition_conflict`、`transition_admission_required`、`transition_admission_stale`、`paste_admission_observation_failed`、`paste_admission_handle_failed`、`paste_admission_worker_unavailable`、`selection_stale`）与既有中文 TS/QM 文案，不解析英文异常文本。
+
+Paste 的启用态由命令状态 owner 给出：无 copy cache → `clipboard_empty`；无目标轨 → `paste_target_missing`；多于一个目标轨 → `paste_target_ambiguous`；目标轨不存在/非 Media/锁定 → 相应 typed code。Source Monitor 的 track target 变化会重新发布 command interaction，启用态与提示始终描述当前目标；三者都是 focus-local Timeline 命令，焦点在 Source Monitor（例如刚改完 track target）或文本框时按既有规则禁用，用户回到 Timeline 后才可用。
+
+### 30.5 当前实现证据
+
+`tests/app/test_clip_copy_paste.py`（含显式目标轨、目标缺失/歧义/不存在/锁定、计划转场随落地轨改绑）、`tests/app/test_clip_copy_admission.py`（经真实 `WorkspaceCommandRouter` 的成功、媒体变化、decode 失败、取消、迟到结果、stale 与整组零副作用）、`tests/ui/test_qt_clip_clipboard_semantic.py`（真实 Workspace 的 copy→target→paste→undo/redo→save/reopen、Product 菜单、快捷键、文本焦点例外，以及含转场 Paste 的真实 admission 成功与 decode 失败零副作用）、`tests/export/test_clip_copy_export_backend.py`，以及 [Unified History §19](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md) 列出的 Core/editing 测试。

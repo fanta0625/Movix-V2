@@ -19,6 +19,7 @@ try:
         QT_TRANSLATE_NOOP,
         QTimer,
         Qt,
+        Signal,
     )
     from PySide6.QtGui import QAction, QCloseEvent, QCursor, QKeySequence
     from PySide6.QtWidgets import (
@@ -43,6 +44,16 @@ except ModuleNotFoundError as error:
 
 from movix.app import (
     AddCaptionCueCommandPayload,
+    ClipCopyCapture,
+    ClipPasteAdmissionDelivery,
+    ClipPasteAdmissionLifecycle,
+    ClipPasteAdmissionRunner,
+    ClipPasteKind,
+    PasteClipsCommandPayload,
+    begin_clip_paste_admission,
+    capture_clip_copy,
+    clip_paste_observation_scope,
+    prepare_clip_paste_admission,
     MoveGraphicsObjectCommandPayload,
     TrimGraphicsObjectCommandPayload,
     AddCaptionTrackCommandPayload,
@@ -379,6 +390,199 @@ def _media_drop_dispatch_failure_reason(result: WorkspaceCommandResult) -> str:
     return "dispatch_failed"
 
 
+_CLIP_COMMAND_IDS = frozenset(
+    {
+        CommandId.EDIT_COPY,
+        CommandId.EDIT_PASTE,
+        CommandId.EDIT_DUPLICATE,
+    }
+)
+
+_CLIP_COMMAND_REASON_TEXT: dict[str, str] = {
+    "clipboard_empty": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Copy a Timeline clip first.",
+    ),
+    "clipboard_source_mismatch": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied clips belong to another tab or project.",
+    ),
+    "paste_track_missing": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track no longer exists.",
+    ),
+    "paste_before_zero": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The paste would start before the beginning of the Timeline.",
+    ),
+    "paste_time_misaligned": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The paste does not land on an edit frame.",
+    ),
+    "selection_stale": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Select at least one Timeline clip first.",
+    ),
+    "track_locked": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track is locked.",
+    ),
+    "track_type_mismatch": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track cannot hold this clip.",
+    ),
+    "clip_overlap": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The clips would overlap existing Timeline clips.",
+    ),
+    "transition_conflict": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition cannot bind its clips.",
+    ),
+    "target_project_closed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Open the project again first.",
+    ),
+    "paste_target_missing": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Set one target Media track first.",
+    ),
+    "paste_target_ambiguous": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Select exactly one target Media track.",
+    ),
+    "paste_target_track_missing": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track cannot hold this paste group.",
+    ),
+    "paste_target_locked": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track is locked.",
+    ),
+    "paste_target_incompatible": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track cannot hold this clip.",
+    ),
+    "paste_target_changed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track changed. Paste again.",
+    ),
+    "transition_admission_required": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Verify the copied transition media first.",
+    ),
+    "transition_admission_stale": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The transition verification is stale. Paste again.",
+    ),
+    "command_state_stale": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The project changed. Paste again.",
+    ),
+    "media_revision_changed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The source media changed during verification.",
+    ),
+    "transition_decode_failed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The transition handle frames could not be decoded.",
+    ),
+    "transition_handle_out_of_range": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition exceeds the available handles.",
+    ),
+    "insufficient_handles": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition exceeds the available handles.",
+    ),
+    "paste_admission_observation_failed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition media could not be verified.",
+    ),
+    "paste_admission_handle_failed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition handles could not be verified.",
+    ),
+    "paste_admission_worker_unavailable": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Transition verification is unavailable. Retry the paste.",
+    ),
+    "cancelled": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Transition verification was cancelled.",
+    ),
+    "stale": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Transition verification was cancelled.",
+    ),
+    "closed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Transition verification was cancelled.",
+    ),
+    "media_file_missing": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition source is missing.",
+    ),
+    "media_offline": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition source is offline.",
+    ),
+    "stream_facts_changed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The source stream changed during verification.",
+    ),
+    "observation_failed": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The copied transition media could not be verified.",
+    ),
+}
+
+
+def _clip_command_reason(details: object) -> str | None:
+    """Return the typed reason detail of one Clip command rejection."""
+
+    try:
+        pairs = tuple(details)  # type: ignore[arg-type]
+    except TypeError:
+        return None
+    for name, value in pairs:
+        # The router command-state gate reports "reason_code" while the Clip
+        # planner reports "reason"; both use the same closed vocabulary.
+        if name in ("reason", "reason_code") and isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _clip_admission_failure_text(delivery: object) -> str:
+    """Localized user text for one failed or cancelled paste admission."""
+
+    failure = getattr(delivery, "failure", None)
+    detail = getattr(delivery, "failure_detail", None)
+    candidates = []
+    if isinstance(detail, str) and detail:
+        candidates.append(detail)
+    value = getattr(failure, "value", None)
+    if isinstance(value, str) and value:
+        candidates.append(value)
+    for candidate in candidates:
+        text = _CLIP_COMMAND_REASON_TEXT.get(candidate)
+        if text is not None:
+            return QCoreApplication.translate("WorkspaceWindow", text)
+    return QCoreApplication.translate(
+        "WorkspaceWindow",
+        "The copied transition media could not be verified.",
+    )
+
+
+def _clip_command_reason_text(reason: str) -> str:
+    """Localized user text for one typed Clip command reason code."""
+
+    text = _CLIP_COMMAND_REASON_TEXT.get(reason)
+    if text is None:
+        return reason
+    return QCoreApplication.translate("WorkspaceWindow", text)
+
+
 def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | None:
     """Return the existing typed command code for Timeline card feedback."""
 
@@ -392,6 +596,33 @@ def _timeline_command_rejection_code(result: WorkspaceCommandResult) -> str | No
     if edit is not None and edit.error is not None:
         return edit.error.cause_code or edit.error.code.value
     return None
+
+
+def _clip_copy_span_text(
+    capture: ClipCopyCapture,
+    edit_rate: object,
+) -> str:
+    """Observer-facing time span of one copy cache, in Sequence edit frames."""
+
+    starts = [entry.clip.timeline_range.start for entry in capture.entries]
+    ends = [entry.clip.timeline_range.end for entry in capture.entries]
+    start = min(starts)
+    end = max(ends)
+    if edit_rate is None:
+        return f"{start.to_fraction()} - {end.to_fraction()}"
+    return (
+        f"{_edit_frame_count(start, edit_rate)}f - "
+        f"{_edit_frame_count(end, edit_rate)}f"
+    )
+
+
+def _edit_frame_count(value: object, edit_rate: object) -> int:
+    position = value.to_fraction() * Fraction(  # type: ignore[attr-defined]
+        edit_rate.numerator,  # type: ignore[attr-defined]
+        edit_rate.denominator,  # type: ignore[attr-defined]
+    )
+    frames = position.numerator // position.denominator
+    return max(0, frames)
 
 
 def _caption_cue_rejection_code(result: WorkspaceCommandResult) -> str | None:
@@ -506,6 +737,26 @@ _COMMAND_REASON_USER_TEXT: dict[CommandReasonCode, str] = {
     CommandReasonCode.NO_SELECTION: QT_TRANSLATE_NOOP(
         "WorkspaceWindow",
         "Select at least one Timeline clip first.",
+    ),
+    CommandReasonCode.CLIPBOARD_EMPTY: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Copy a Timeline clip first.",
+    ),
+    CommandReasonCode.PASTE_TARGET_MISSING: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Set one target Media track first.",
+    ),
+    CommandReasonCode.PASTE_TARGET_AMBIGUOUS: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "Select exactly one target Media track.",
+    ),
+    CommandReasonCode.PASTE_TARGET_LOCKED: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track is locked.",
+    ),
+    CommandReasonCode.PASTE_TARGET_INCOMPATIBLE: QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The target track cannot hold this clip.",
     ),
     CommandReasonCode.NOT_LINKED: QT_TRANSLATE_NOOP(
         "WorkspaceWindow",
@@ -675,6 +926,10 @@ class _LifecycleFlow:
 class WorkspaceWindow(QMainWindow):
     """Real Qt product window backed only by Workspace/ProjectSession owners."""
 
+    # One queued delivery channel for paste admissions: the app admission owner
+    # delivers on a worker thread, the window consumes on the GUI thread.
+    _clip_paste_admission_delivery = Signal(object)
+
     def __init__(
         self,
         workspace: Workspace | None = None,
@@ -697,6 +952,18 @@ class WorkspaceWindow(QMainWindow):
             self._command_router,
         )
         self._tabs_by_id: dict[str, _TabRuntime] = {}
+        # In-flight paste admission per tab (session-only; never Project state).
+        self._pending_paste_admissions: dict[str, ClipPasteAdmissionRunner] = {}
+        # Queued on purpose: the app admission owner can deliver a terminal
+        # result synchronously from inside begin_clip_paste_admission (a failed
+        # native cancel token does), which is still before the runner is
+        # registered here. Queueing keeps the single delivery on the GUI event
+        # loop, so registration always finished first and the outcome is never
+        # discarded as unknown/late. Same rule as the transition inspector.
+        self._clip_paste_admission_delivery.connect(
+            self._on_clip_paste_admission_delivery,
+            Qt.ConnectionType.QueuedConnection,
+        )
         # Session-only monitor comparison state: at most one (clip, effect)
         # bypass per tab. It never enters Project/history/dirty or Export.
         self._monitor_bypass_by_tab: dict[str, tuple[str, str]] = {}
@@ -1905,6 +2172,27 @@ class WorkspaceWindow(QMainWindow):
                 self._split_current_at_playhead,
             ),
             (
+                "copy",
+                CommandId.EDIT_COPY,
+                self.tr("&Copy Clips"),
+                QKeySequence.StandardKey.Copy,
+                self._copy_current,
+            ),
+            (
+                "paste",
+                CommandId.EDIT_PASTE,
+                self.tr("&Paste Clips"),
+                QKeySequence.StandardKey.Paste,
+                self._paste_current,
+            ),
+            (
+                "duplicate",
+                CommandId.EDIT_DUPLICATE,
+                self.tr("D&uplicate Clips"),
+                QKeySequence("Ctrl+D"),
+                self._duplicate_current,
+            ),
+            (
                 "detach",
                 CommandId.EDIT_DETACH,
                 self.tr("Detach &All Elements"),
@@ -1993,6 +2281,9 @@ class WorkspaceWindow(QMainWindow):
                 CommandId.EDIT_SPLIT,
                 CommandId.EDIT_DETACH,
                 CommandId.EDIT_SET_CLIP_MUTE,
+                CommandId.EDIT_COPY,
+                CommandId.EDIT_PASTE,
+                CommandId.EDIT_DUPLICATE,
             }:
                 action.setAutoRepeat(False)
             action.setProperty("movixCommandId", command_id.value)
@@ -2071,6 +2362,7 @@ class WorkspaceWindow(QMainWindow):
                     self._keyframe_parameter_by_tab.pop(tab_id, None)
                     self._keyframe_selection_by_tab.pop(tab_id, None)
                     self._keyframe_navigation_pending.pop(tab_id, None)
+                    self._cancel_clip_paste_admission(tab_id)
                     self._pending_append_tokens.pop(tab_id, None)
                     self._pending_insert_tokens.pop(tab_id, None)
                     self._pending_overwrite_tokens.pop(tab_id, None)
@@ -2440,6 +2732,12 @@ class WorkspaceWindow(QMainWindow):
             observation_owner=self._workspace.media_observation_owner,
             session=session_owner,
             parent=page,
+        )
+        # The Media Track target is commanded session state: republish the
+        # command interaction after the adapter applied the toggle so the Paste
+        # enable state and its target always describe the current owner value.
+        source_panel.track_target_toggled.connect(
+            lambda *_args: self._publish_qt_interaction()
         )
         workspace_layout = _WorkspaceLayout(
             page,
@@ -6346,6 +6644,12 @@ class WorkspaceWindow(QMainWindow):
                     break
 
         message = result.status.value
+        clip_rejection = (
+            None
+            if result.command_rejection is None
+            else result.command_rejection.details
+        )
+        clip_reason = _clip_command_reason(clip_rejection)
         if (
             result.origin.command_id is CommandId.EDIT_REMOVE_TRACK
             and cause_code == "entity_in_use"
@@ -6353,6 +6657,17 @@ class WorkspaceWindow(QMainWindow):
             message = self.tr("Non-empty track cannot be deleted")
         elif cause_code == "track_locked":
             message = self.tr("The track is locked")
+        elif (
+            result.origin.command_id in _CLIP_COMMAND_IDS
+            and clip_reason is not None
+        ):
+            message = _clip_command_reason_text(clip_reason)
+        elif (
+            result.origin.command_id in _CLIP_COMMAND_IDS
+            and isinstance(cause_code, str)
+            and cause_code in _CLIP_COMMAND_REASON_TEXT
+        ):
+            message = _clip_command_reason_text(cause_code)
         elif result.command_rejection is not None:
             message = result.command_rejection.code.value
         elif (
@@ -6460,6 +6775,11 @@ class WorkspaceWindow(QMainWindow):
                         None
                         if runtime is None
                         else runtime.timeline.magnetic_enabled_track_ids()
+                    ),
+                    target_media_track_ids=(
+                        None
+                        if runtime is None
+                        else self._target_media_track_ids(runtime)
                     ),
                 )
             except ValueError:
@@ -8971,6 +9291,365 @@ class WorkspaceWindow(QMainWindow):
         at = Time.zero() if projection is None else projection._playhead
         return self._dispatch_timeline_command(runtime, CommandId.EDIT_SPLIT, at)
 
+    def _dispatch_clip_clipboard_command(
+        self,
+        runtime: _TabRuntime,
+        command_id: CommandId,
+        *,
+        payload: object = None,
+    ) -> WorkspaceCommandResult | None:
+        """Dispatch Copy / Paste / Duplicate against the fresh tab target.
+
+        All three are FOCUS_LOCAL Timeline commands: the Router's own command
+        state decides whether the Timeline is the live target, so a text field
+        keeps its native copy/paste and a stale tab target is rejected by the
+        owner instead of being retargeted here.
+        """
+
+        if command_id not in {
+            CommandId.EDIT_COPY,
+            CommandId.EDIT_PASTE,
+            CommandId.EDIT_DUPLICATE,
+        }:
+            raise ValueError(
+                "Clip command is not Copy, Paste or Duplicate"
+            )
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+        snapshot = self._command_router.snapshot()
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"timeline-clipboard-{uuid4().hex}",
+                command_id,
+                snapshot.workspace_revision,
+                target=target,
+                payload=payload,
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _copy_current(self) -> WorkspaceCommandResult | None:
+        runtime = self._current_runtime()
+        if runtime is None:
+            return None
+        result = self._dispatch_clip_clipboard_command(
+            runtime, CommandId.EDIT_COPY
+        )
+        if result is None or result.status is not CommandResultStatus.EXECUTED:
+            return result
+        capture = self._command_router.clip_copy(tab_id=runtime.tab_id)
+        if capture is None:
+            return result
+        self.statusBar().showMessage(
+            self.tr("Copied {count} clips ({span})").format(
+                count=capture.clip_count,
+                span=_clip_copy_span_text(capture, self._tab_edit_rate(runtime)),
+            ),
+            5_000,
+        )
+        return result
+
+    def _paste_current(self) -> WorkspaceCommandResult | None:
+        runtime = self._current_runtime()
+        if runtime is None:
+            return None
+        capture = self._command_router.clip_copy(tab_id=runtime.tab_id)
+        if capture is not None and capture.transitions:
+            self._begin_clip_paste_admission(
+                runtime, ClipPasteKind.PASTE, capture
+            )
+            return None
+        count = 0 if capture is None else capture.clip_count
+        result = self._dispatch_clip_clipboard_command(
+            runtime, CommandId.EDIT_PASTE
+        )
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            self.statusBar().showMessage(
+                self.tr("Pasted {count} clips").format(count=count),
+                5_000,
+            )
+        return result
+
+    def _duplicate_current(self) -> WorkspaceCommandResult | None:
+        runtime = self._current_runtime()
+        if runtime is None:
+            return None
+        count = self._selected_clip_count(runtime)
+        capture = self._selected_clip_copy(runtime)
+        if capture is not None and capture.transitions:
+            self._begin_clip_paste_admission(
+                runtime, ClipPasteKind.DUPLICATE, capture
+            )
+            return None
+        result = self._dispatch_clip_clipboard_command(
+            runtime, CommandId.EDIT_DUPLICATE
+        )
+        if result is not None and result.status is CommandResultStatus.EXECUTED:
+            self.statusBar().showMessage(
+                self.tr("Duplicated {count} clips").format(count=count),
+                5_000,
+            )
+        return result
+
+    def _selected_clip_copy(self, runtime: _TabRuntime):
+        """Capture the current selection to learn whether it copies transitions."""
+
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+            )
+            observation = session.observe()
+        except Exception:
+            return None
+        project = observation.project
+        if project is None:
+            return None
+        target = self._target_for_tab(tab)
+        try:
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            return None
+        if projection is None or projection.interaction.selection is None:
+            return None
+        selection = projection.interaction.selection
+        captured = capture_clip_copy(
+            project=project,
+            session_id=observation.editing.version.session_id,
+            selected_clip_ids=selection.selected_clip_ids,
+            primary_clip_id=selection.primary_clip_id,
+        )
+        return None if isinstance(captured, str) else captured
+
+    def _begin_clip_paste_admission(
+        self,
+        runtime: _TabRuntime,
+        kind: ClipPasteKind,
+        capture: ClipCopyCapture,
+    ) -> None:
+        """Start the fresh-media + handle admission for one transition paste.
+
+        The window only sequences the app owners and presents the outcome; the
+        frozen plan, the candidate graph and every admission identity stay in
+        the app layer, and the Router rechecks them before the single
+        transaction.
+        """
+
+        self._cancel_clip_paste_admission(runtime.tab_id)
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+            )
+            observation = session.observe()
+        except Exception:
+            return
+        project = observation.project
+        if project is None:
+            return
+        version = observation.editing.version
+        scope = clip_paste_observation_scope(
+            session,
+            tab_id=tab.tab_id,
+            session_id=tab.session_id,
+            runtime_id=tab.runtime_id,
+            runtime_generation=tab.runtime_generation,
+        )
+        if scope is None:
+            self.statusBar().showMessage(
+                self.tr("The project changed. Paste again."),
+                5_000,
+            )
+            return
+        self._publish_qt_interaction()
+        target = self._target_for_tab(tab)
+        try:
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            projection = None
+        playhead = None if projection is None else projection.playhead
+        published = (
+            ()
+            if projection is None
+            else projection.interaction.target_media_track_ids
+        )
+        target_track_id = published[0] if len(published) == 1 else None
+        request = prepare_clip_paste_admission(
+            project=project,
+            capture=capture,
+            session_id=version.session_id,
+            kind=kind,
+            at=playhead,
+            target_track_id=target_track_id,
+            expected=version,
+            scope=scope,
+        )
+        if isinstance(request, str):
+            self.statusBar().showMessage(
+                _clip_command_reason_text(request),
+                5_000,
+            )
+            return
+        try:
+            runner = begin_clip_paste_admission(
+                observation_owner=self._workspace.media_observation_owner,
+                handle_owner=self._workspace.transition_handle_owner,
+                request=request,
+                continuation=self._clip_paste_admission_delivery.emit,
+            )
+        except (RuntimeError, TypeError, ValueError):
+            self.statusBar().showMessage(
+                self.tr("Transition verification is unavailable. Retry the paste."),
+                5_000,
+            )
+            return
+        self._pending_paste_admissions[runtime.tab_id] = runner
+        self.statusBar().showMessage(
+            self.tr("Verifying copied transition media and handles…"),
+            5_000,
+        )
+
+    def _cancel_clip_paste_admission(self, tab_id: str) -> None:
+        runner = self._pending_paste_admissions.pop(tab_id, None)
+        if runner is None:
+            return
+        try:
+            runner.cancel()
+        except (RuntimeError, ValueError):
+            pass
+
+    def _on_clip_paste_admission_delivery(self, delivery: object) -> None:
+        """Consume one admission delivery on the GUI thread."""
+
+        if not isinstance(delivery, ClipPasteAdmissionDelivery):
+            return
+        tab_id = delivery.request.scope.tab_id
+        runner = self._pending_paste_admissions.get(tab_id)
+        if runner is None or runner.subscription_id != delivery.subscription_id:
+            # Cancelled, superseded or late: the outcome is discarded.
+            return
+        self._pending_paste_admissions.pop(tab_id, None)
+        if delivery.lifecycle is not ClipPasteAdmissionLifecycle.READY:
+            self.statusBar().showMessage(
+                _clip_admission_failure_text(delivery),
+                5_000,
+            )
+            return
+        admission = delivery.admission
+        if admission is None:  # pragma: no cover - DTO invariant
+            return
+        runtime = self._tabs_by_id.get(tab_id)
+        if runtime is None:
+            return
+        command_id = (
+            CommandId.EDIT_PASTE
+            if admission.kind is ClipPasteKind.PASTE
+            else CommandId.EDIT_DUPLICATE
+        )
+        result = self._dispatch_clip_clipboard_command(
+            runtime,
+            command_id,
+            payload=PasteClipsCommandPayload(admission),
+        )
+        if result is None:
+            return
+        if result.status is CommandResultStatus.EXECUTED:
+            count = len(admission.plan.clip_ids)
+            text = (
+                self.tr("Pasted {count} clips")
+                if command_id is CommandId.EDIT_PASTE
+                else self.tr("Duplicated {count} clips")
+            )
+            self.statusBar().showMessage(text.format(count=count), 5_000)
+
+    def _target_media_track_ids(self, runtime: _TabRuntime) -> tuple[str, ...]:
+        """Read the tab's Media Track target from its existing owner."""
+
+        source_runtime = runtime.source_runtime
+        if source_runtime is None:
+            return ()
+        try:
+            return tuple(
+                source_runtime.target_patch.targets.media_track_ids
+            )
+        except (RuntimeError, ValueError):
+            return ()
+
+    def _tab_edit_rate(self, runtime: _TabRuntime) -> object:
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None:
+            return None
+        try:
+            session = self._workspace.get_project_session(
+                tab_id=tab.tab_id,
+                session_id=tab.session_id,
+            )
+        except Exception:
+            return None
+        project = session.observe().project
+        if project is None:
+            return None
+        return project.sequence.program_settings.edit_rate
+
+    def _selected_clip_count(self, runtime: _TabRuntime) -> int:
+        tab = next(
+            (
+                item
+                for item in self._workspace.observe().tabs
+                if item.tab_id == runtime.tab_id
+            ),
+            None,
+        )
+        if tab is None or runtime.session_id != tab.session_id:
+            return 0
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(target)
+        except (RuntimeError, ValueError):
+            return 0
+        if projection is None:
+            return 0
+        selection = projection.interaction.selection
+        return 0 if selection is None else len(selection.selected_clip_ids)
+
     def _execute_panel_effect(self, effect: CommandShellEffect) -> bool:
         if effect.kind is not CommandShellEffectKind.SET_EXPORT_PANEL_VISIBLE:
             return False
@@ -10464,6 +11143,8 @@ class WorkspaceWindow(QMainWindow):
         if current_runtime is not None:
             current_runtime.viewport_acceptance_open = False
         self._cancel_all_runtime_drags()
+        for pending_tab_id in tuple(self._pending_paste_admissions):
+            self._cancel_clip_paste_admission(pending_tab_id)
         for drag_runtime in tuple(self._tabs_by_id.values()):
             if drag_runtime.timeline.media_drag_active:
                 # ``TE-REQ-052A``: switching tabs cancels an armed Media drag

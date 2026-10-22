@@ -1017,3 +1017,62 @@ def test_zh_cn_titles_graphics_inspector_strings_use_runtime_catalogue(
         )
     finally:
         owner.close()
+
+
+def test_zh_cn_clip_clipboard_strings_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    from movix.app.workspace_commands import CommandReasonCode
+    from movix.ui.qt.product_shell import (
+        _CLIP_COMMAND_REASON_TEXT,
+        _COMMAND_REASON_USER_TEXT,
+        _clip_command_reason_text,
+    )
+
+    owner = _make_owner(qt_application, 'zh_CN', _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            'WorkspaceWindow', '&Copy Clips'
+        ) == '复制片段(&C)'
+        assert QCoreApplication.translate(
+            'WorkspaceWindow', '&Paste Clips'
+        ) == '粘贴片段(&P)'
+        assert QCoreApplication.translate(
+            'WorkspaceWindow', 'D&uplicate Clips'
+        ) == '创建片段副本(&U)'
+        assert QCoreApplication.translate(
+            'WorkspaceWindow', 'Copied {count} clips ({span})'
+        ) == '已复制 {count} 个片段（{span}）'
+        assert (
+            _clip_command_reason_text('clipboard_empty') == '请先复制时间线片段。'
+        )
+        assert (
+            _clip_command_reason_text('clip_overlap')
+            == '片段会与时间线上已有片段重叠。'
+        )
+        assert _clip_command_reason_text('track_locked') == '目标轨道已锁定。'
+        assert (
+            _clip_command_reason_text('paste_target_missing')
+            == '请先指定一个目标媒体轨道。'
+        )
+        assert (
+            _clip_command_reason_text('paste_target_ambiguous')
+            == '只能选择一个目标媒体轨道。'
+        )
+        assert (
+            _clip_command_reason_text('paste_admission_handle_failed')
+            == '无法校验已复制的转场素材余量。'
+        )
+        assert QCoreApplication.translate(
+            'WorkspaceWindow', 'Verifying copied transition media and handles…'
+        ) == '正在校验已复制的转场素材与余量…'
+        assert (
+            _COMMAND_REASON_USER_TEXT[CommandReasonCode.CLIPBOARD_EMPTY]
+            == 'Copy a Timeline clip first.'
+        )
+        for reason in _CLIP_COMMAND_REASON_TEXT:
+            assert _clip_command_reason_text(reason) != reason
+    finally:
+        owner.close()

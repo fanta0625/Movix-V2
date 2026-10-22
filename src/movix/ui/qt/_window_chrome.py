@@ -210,6 +210,9 @@ class _WindowTitleBar(QFrame):
         for key in (
             "undo",
             "redo",
+            "copy",
+            "paste",
+            "duplicate",
             "delete",
             "split",
             "detach",

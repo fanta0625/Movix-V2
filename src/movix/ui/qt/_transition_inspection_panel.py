@@ -33,6 +33,7 @@ from movix.app._transition_inspection import (
 from movix.app._transition_media_inspection import (
     _inspect_transition_media, _transition_media_request,
 )
+from movix.app.clip_copy_admission import transition_media_revisions
 from movix.core import (
     Project, Transition, TransitionAlignment, TransitionColor, TransitionKind,
 )
@@ -691,7 +692,7 @@ class _TransitionInspectionPanel(QGroupBox):
             ))
             self._refresh()
             return
-        media = _transition_media_revisions(delivery)
+        media = transition_media_revisions(delivery)
         if media is None:
             self.media_status.setText(self.tr(
                 "Current media evidence is incomplete. Retry the check."
@@ -899,25 +900,6 @@ class _TransitionInspectionPanel(QGroupBox):
             "Transition verification failed. Retry with current media."
         ))
 
-
-def _transition_media_revisions(
-    delivery: MediaObservationBatchDelivery,
-) -> tuple[TransitionMediaRevision, ...] | None:
-    revisions: list[TransitionMediaRevision] = []
-    for member in delivery.members:
-        result = member.result
-        if not isinstance(result, AssetObservedMedia):
-            return None
-        revisions.append(
-            TransitionMediaRevision(
-                member.request.asset_id,
-                member.revision,
-                member.evidence_id,
-                member.evidence_set_id,
-                result.revision_signature,
-            )
-        )
-    return tuple(sorted(revisions, key=lambda value: value.asset_id))
 
 
 def _alignment_for(transition: Transition) -> object:

@@ -1056,3 +1056,38 @@ Move、Trim、Split、Slip、Slide、Delete 与全部放置/覆盖/追加 primit
 **保存证据范围（准确登记）**：上述 Save/Save As 验证覆盖的是 session 保存流程（`_prepare_save`/`_prepare_save_as`/`_complete_save`）+ `ProjectStorage` 发布 + 私有 v0.5 codec round-trip；**正式 Workspace 的 Open/Reopen 入口尚未接通 v0.5**，因此它不是完整的产品打开/重开证据。最终切换时补真实打开入口验证。
 
 **仍未完成**：`movix.program` element_id DTO/求值、`movix.ui` 单卡投影/Qt、`movix.media` Element 取样、`movix.compiler`，以及 app `WorkspaceCommandRouter`/拖放/Q1-A 控件/`magnetic` 仍走 v0.4 图；产品 reader/writer 仍为 v0.4；selection 成功投影（§18.4）与 `TE-SC-061` 的 UI/人工部分未完成。`_composite_operations`/`_composite_edits` 仍为私有模块。“正式 session 已证明”仅指上段实际证据，不代表完整产品切换或全仓通过。
+
+## 19. Clip 复制快照、Paste 与 Duplicate（`OPEN-055`，2026-10-21）
+
+本节是 Copy / Paste / Duplicate 在统一 history 内的当前规范；产品结果见 [Timeline / Editing §14.4](../product/TIMELINE_EDITING_REQUIREMENTS_V0_1.md)，app 侧缓存与命令边界见 [Workspace Lifecycle §30](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)。
+
+### 19.1 operation 与 owner
+
+- Copy 不是编辑：它不进入本 owner，不产生 history entry、revision 推进或 dirty 变化。路由层把当前 Timeline 选择封装成 app 侧不可变快照（§30）。
+- Paste 与 Duplicate 各是一个 `ProjectEditRequest`，由同一 `ProjectMutationTransaction` 提交，不存在第二套事务或 history：
+  - `PasteClipsEdit` 携带已经构造好的完整 `Clip` 值与其目标 Track（`PasteClipPlacement`）以及复制出的 Timeline 转场，由一个 operation 把 Clips 与转场落在同一事务里；
+  - `build_paste_candidate` 是该 operation 的公开纯函数形态：admission 用它构造并校验候选图，提交路径用同一 operation 落地，因此“被证明的切点”与“被提交的图”永远是同一个；
+  - 候选图（含转场）由共享 `validate_timeline_transitions`（edit rate + assets）校验；
+  - 一次 Paste/Duplicate 恰好一个 history entry、一次 revision 推进和正常 dirty 更新。
+
+### 19.2 identity 与内容保留
+
+- app identity owner 为每个复制结果分配新 `Clip.id` 与逐 Element 新 ID；Core `copy_clip` 校验其唯一性，并保持 `elements` 稳定顺序与原 primary 的对应关系。
+- 复制结果保留：`timeline_range.duration`、每个 Element 的 `clip_range` / `source_range` / `conform`、Audio Element 的 `muted` 与 `mix`、Clip-owned `compositing`（含 `animation`）、有序 effect stack（含 `enabled` 与静态 mask）、`color`、name 与 metadata。
+- 新 Clip 的 effect entry 与 keyframe 使用独立 identity，keyframe local time 不重定基（隐藏点保持隐藏）；值与顺序逐值相同，原对象与副本后续编辑互不影响。
+- 复用既有 Asset/Stream 引用；不复制媒体文件、不创建伪 Asset、不新增 schema 字段或兼容字段。
+
+### 19.3 失败、取消与 stale
+
+- 任一目标 Track 缺失、锁定、类型不兼容、粘贴起点为负、视频 Element 未落在 Sequence edit frame、最终 collision 或转场无法绑定时整组拒绝；Project/history/dirty/revision/selection 不变，不留下部分副本、孤儿转场或占位轨。
+- 无 copy cache、跨标签/跨工程/跨 Sequence 来源、revision stale 与取消都在同一提交边界结构化拒绝；Core `CLIP_OVERLAP` / `TRACK_LOCKED` 以 typed cause 上报，调用方不解析英文异常文本。
+- 含转场的计划不经 direct 路径提交：它必须带着 app admission 证明（fresh media observation + 可取消 handle 解码产出的 `TransitionAdmissionIdentity`）才允许进入本事务，否则为 `transition_admission_required`；admission 与提交之间的 revision、目标轨或媒体变化一律拒绝（`transition_admission_stale` / `paste_target_changed`），整组零副作用。
+
+### 19.4 selection、播放头与回放
+
+- 成功后 selection 变为本次新建的全部副本，primary 为 anchor 副本；播放头、zoom 与 viewport 不变（粘贴时间本身就来自用户到达的播放头）。
+- Undo 删除整组副本以及同事务新增的转场；Redo 恢复相同 ID 与内容；Save/Reopen 后副本身份与内容保持。
+
+### 19.5 当前实现证据
+
+`tests/core/test_clip_copy.py`、`tests/editing/test_paste_clips_edit.py`、`tests/app/test_clip_copy_paste.py`、`tests/app/test_clip_copy_admission.py`、`tests/ui/test_qt_clip_clipboard_semantic.py`、`tests/export/test_clip_copy_export_backend.py`。

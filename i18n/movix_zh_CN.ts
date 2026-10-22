@@ -886,6 +886,40 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Clip opacity</source><translation>片段不透明度</translation></message>
     <message><source>The Project changed before the blend mode could be applied. Review the current mode.</source><translation>工程在应用混合模式前已发生变化。请查看当前模式。</translation></message>
     <message><source>Blend mode could not be applied. Check the track lock and project revision.</source><translation>无法应用混合模式。请检查轨道锁定和工程修订状态。</translation></message>
+    <message><source>&amp;Copy Clips</source><translation>复制片段(&amp;C)</translation></message>
+    <message><source>&amp;Paste Clips</source><translation>粘贴片段(&amp;P)</translation></message>
+    <message><source>D&amp;uplicate Clips</source><translation>创建片段副本(&amp;U)</translation></message>
+    <message><source>Copied {count} clips ({span})</source><translation>已复制 {count} 个片段（{span}）</translation></message>
+    <message><source>Pasted {count} clips</source><translation>已粘贴 {count} 个片段</translation></message>
+    <message><source>Duplicated {count} clips</source><translation>已创建 {count} 个片段副本</translation></message>
+    <message><source>Copy a Timeline clip first.</source><translation>请先复制时间线片段。</translation></message>
+    <message><source>The copied clips belong to another tab or project.</source><translation>已复制的片段属于其他标签或工程。</translation></message>
+    <message><source>The target track no longer exists.</source><translation>目标轨道已不存在。</translation></message>
+    <message><source>The paste would start before the beginning of the Timeline.</source><translation>粘贴会早于时间线起点开始。</translation></message>
+    <message><source>The paste does not land on an edit frame.</source><translation>粘贴位置未落在编辑帧上。</translation></message>
+    <message><source>The target track is locked.</source><translation>目标轨道已锁定。</translation></message>
+    <message><source>The target track cannot hold this clip.</source><translation>目标轨道无法容纳该片段。</translation></message>
+    <message><source>The clips would overlap existing Timeline clips.</source><translation>片段会与时间线上已有片段重叠。</translation></message>
+    <message><source>The copied transition cannot bind its clips.</source><translation>复制的转场无法绑定其片段。</translation></message>
+    <message><source>Open the project again first.</source><translation>请先重新打开工程。</translation></message>
+    <message><source>Set one target Media track first.</source><translation>请先指定一个目标媒体轨道。</translation></message>
+    <message><source>Select exactly one target Media track.</source><translation>只能选择一个目标媒体轨道。</translation></message>
+    <message><source>The target track cannot hold this paste group.</source><translation>目标轨道无法容纳这组粘贴片段。</translation></message>
+    <message><source>The target track changed. Paste again.</source><translation>目标轨道已改变，请重新粘贴。</translation></message>
+    <message><source>Verify the copied transition media first.</source><translation>请先校验已复制的转场素材。</translation></message>
+    <message><source>The transition verification is stale. Paste again.</source><translation>转场校验已过期，请重新粘贴。</translation></message>
+    <message><source>The project changed. Paste again.</source><translation>工程已改变，请重新粘贴。</translation></message>
+    <message><source>The source media changed during verification.</source><translation>校验过程中源素材已改变。</translation></message>
+    <message><source>The transition handle frames could not be decoded.</source><translation>无法解码转场素材余量帧。</translation></message>
+    <message><source>The copied transition exceeds the available handles.</source><translation>复制的转场超出了可用素材余量。</translation></message>
+    <message><source>The copied transition media could not be verified.</source><translation>无法校验已复制的转场素材。</translation></message>
+    <message><source>The copied transition handles could not be verified.</source><translation>无法校验已复制的转场素材余量。</translation></message>
+    <message><source>Transition verification is unavailable. Retry the paste.</source><translation>转场校验暂不可用，请重试粘贴。</translation></message>
+    <message><source>Transition verification was cancelled.</source><translation>转场校验已取消。</translation></message>
+    <message><source>The copied transition source is missing.</source><translation>已复制转场的源素材缺失。</translation></message>
+    <message><source>The copied transition source is offline.</source><translation>已复制转场的源素材离线。</translation></message>
+    <message><source>The source stream changed during verification.</source><translation>校验过程中源码流已改变。</translation></message>
+    <message><source>Verifying copied transition media and handles…</source><translation>正在校验已复制的转场素材与余量…</translation></message>
 </context>
 <context>
     <name>MediaImportReviewDialog</name>

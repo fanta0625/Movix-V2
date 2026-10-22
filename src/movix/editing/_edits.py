@@ -83,6 +83,7 @@ from ._operations import (
     detach_clip,
     insert_clip,
     overwrite_clip,
+    paste_clips,
     place_clip,
 )
 from ._project_history import (
@@ -188,6 +189,9 @@ __all__ = (
     "MoveClipEdit",
     "MoveClipsEdit",
     "OverwriteClipsEdit",
+    "PasteClipPlacement",
+    "PasteClipsEdit",
+    "build_paste_candidate",
     "PlaceClipsEdit",
     "MoveSequenceMarkerEdit",
     "RecolorSequenceMarkerEdit",
@@ -482,6 +486,65 @@ class DetachClipEdit:
             if any(not isinstance(name, str) for name in names):
                 raise TypeError("new_track_names must contain strings")
             object.__setattr__(self, "new_track_names", names)
+
+
+@dataclass(frozen=True, slots=True)
+class PasteClipPlacement:
+    """One already-built Clip copy and the Track it is pasted onto.
+
+    ``clip`` is a complete content copy (new Clip/Element/effect/keyframe
+    identities, exact source mapping and Clip-owned content) produced by Core
+    ``copy_clip``, carrying its final Timeline start. ``track_id`` is the
+    Track the copy lands on (the explicit Paste target, or the source Track
+    for Duplicate), revalidated at paste time.
+    """
+
+    track_id: EntityId
+    clip: Clip
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "track_id",
+            _require_entity_id(self.track_id, field_name="track_id"),
+        )
+        if not isinstance(self.clip, Clip):
+            raise TypeError("clip must be a Clip")
+
+
+@dataclass(frozen=True, slots=True)
+class PasteClipsEdit:
+    """Place copied Clips and their copied transitions as one atomic candidate.
+
+    Every placement carries the final Clip value the app identity owner built
+    from the captured snapshot, so this operation never re-derives content and
+    never invents identity. A single rejected Track or Clip rejects the whole
+    group; nothing is displaced, trimmed or overwritten. Copied Timeline
+    transitions travel inside the same operation so the clips and the
+    transitions they bind are committed by one transaction and one history
+    entry.
+    """
+
+    placements: tuple[PasteClipPlacement, ...]
+    transitions: tuple[Transition, ...] = ()
+
+    def __post_init__(self) -> None:
+        values = tuple(self.placements)
+        if not values:
+            raise ValueError("placements must be non-empty")
+        if any(not isinstance(item, PasteClipPlacement) for item in values):
+            raise TypeError("placements must contain PasteClipPlacement values")
+        clip_ids = [item.clip.id for item in values]
+        if len(set(clip_ids)) != len(clip_ids):
+            raise ValueError("paste placements must not repeat a Clip ID")
+        object.__setattr__(self, "placements", values)
+        copied = tuple(self.transitions)
+        if any(not isinstance(item, Transition) for item in copied):
+            raise TypeError("transitions must contain Transition values")
+        transition_ids = [item.id for item in copied]
+        if len(set(transition_ids)) != len(transition_ids):
+            raise ValueError("paste transitions must not repeat a Transition ID")
+        object.__setattr__(self, "transitions", copied)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1813,6 +1876,7 @@ class RemoveGraphicsObjectsEdit:
 
 GraphEditOperation = (
     AppendClipsEdit
+    | PasteClipsEdit
     | PlaceClipsEdit
     | InsertClipsEdit
     | OverwriteClipsEdit
@@ -1896,6 +1960,7 @@ _DEFAULT_NAMES = {
     PlaceClipsEdit: "Place Clip",
     InsertClipsEdit: "Insert Clip",
     OverwriteClipsEdit: "Overwrite Clip",
+    PasteClipsEdit: "Paste Clips",
     DetachClipEdit: "Detach Clip Elements",
     MoveClipEdit: "Move Clip",
     MoveClipsEdit: "Move Clips",
@@ -2440,6 +2505,27 @@ def _replace_clip_with_compositing(
     editor._replace_item(track, updated)  # type: ignore[attr-defined]
 
 
+def build_paste_candidate(project: Project, edit: PasteClipsEdit) -> Project:
+    """Build the exact candidate graph one PasteClipsEdit will commit.
+
+    This is the single paste-candidate owner: the commit path applies it and
+    the transition admission resolves its source mappings from the same
+    candidate, so the decoded handle proof and the committed graph cannot
+    describe different cuts. It never publishes, mutates the input Project or
+    records history.
+    """
+
+    if not isinstance(project, Project):
+        raise TypeError("project must be a Project")
+    if not isinstance(edit, PasteClipsEdit):
+        raise TypeError("edit must be a PasteClipsEdit")
+    return paste_clips(
+        project=project,
+        placements=edit.placements,
+        transitions=edit.transitions,
+    ).project
+
+
 def _apply_operation(
     project: Project,
     operation: GraphEditOperation,
@@ -2536,6 +2622,8 @@ def _apply_operation(
             track_id=operation.track_id,
             primary_element_id=operation.primary_element_id,
         ).project
+    if isinstance(operation, PasteClipsEdit):
+        return build_paste_candidate(project, operation)
     if isinstance(operation, PlaceClipsEdit):
         return place_clip(
             project=project,

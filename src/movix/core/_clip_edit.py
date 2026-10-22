@@ -45,6 +45,7 @@ from .errors import CoreError, ErrorCode
 from .time import Time, TimeRange
 
 __all__ = (
+    "copy_clip",
     "ripple_head_trim",
     "slip_clip",
     "split_clip",
@@ -775,3 +776,122 @@ def split_clip_residues(
             local_time_shift=right_local,
         )
     return left, right
+
+
+def copy_clip(
+    clip: Clip,
+    *,
+    new_clip_id: EntityId,
+    new_element_ids: Sequence[EntityId],
+    start: Time,
+) -> Clip:
+    """Copy a whole Clip onto a new identity at ``start`` (copy / paste).
+
+    The copy is a complete content snapshot of the composite Clip:
+
+    * every Element is copied in its stable order with a caller-supplied new
+      ID, keeping its exact ``clip_range`` and ``source_range`` (including
+      internal gaps and hidden extents), its ``conform`` policy, and the Audio
+      Element's ``muted`` state and mix;
+    * the primary Element keeps its position in the order (the copy's primary
+      names the copied Element the source primary maps to, never a positional
+      or type guess);
+    * Clip-owned compositing / opacity / blend mode / color / name / metadata
+      are copied value for value;
+    * the effect stack is copied in order with independent entry identities and
+      the Clip-local keyframes are copied with independent keyframe identities
+      at unchanged local times, so hidden points stay hidden and a later edit
+      of either Clip never aliases the other (``FXK-REQ-110``).
+
+    Identity is supplied by the caller (the app identity owner) exactly like
+    Split/Detach; this Core primitive never invents an ID. The new Clip and
+    Element IDs must be new, otherwise the copy would alias the source Clip.
+    """
+
+    if not isinstance(clip, Clip):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "copy_clip requires a Clip",
+            details={"clip_type": type(clip).__name__},
+        )
+    resolved_clip_id = validate_entity_id(new_clip_id)
+    if resolved_clip_id == clip.id:
+        raise CoreError(
+            ErrorCode.DUPLICATE_ID,
+            "Copied Clip must not reuse the source Clip ID",
+            entity_id=clip.id,
+        )
+    try:
+        resolved_element_ids = tuple(
+            validate_entity_id(value) for value in new_element_ids
+        )
+    except TypeError as error:
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "new_element_ids must be a sequence of Entity IDs",
+        ) from error
+    if len(resolved_element_ids) != len(clip.elements):
+        raise CoreError(
+            ErrorCode.INVALID_CLIP,
+            "new_element_ids must cover every source Element exactly once",
+            entity_id=clip.id,
+            details={
+                "expected": len(clip.elements),
+                "provided": len(resolved_element_ids),
+            },
+        )
+    if len(set(resolved_element_ids)) != len(resolved_element_ids):
+        raise CoreError(
+            ErrorCode.DUPLICATE_ID,
+            "new_element_ids must be unique",
+            details={"new_element_ids": sorted(resolved_element_ids)},
+        )
+    source_ids = {element.id for element in clip.elements}
+    if any(
+        element_id in source_ids or element_id == clip.id
+        for element_id in resolved_element_ids
+    ):
+        raise CoreError(
+            ErrorCode.DUPLICATE_ID,
+            "new_element_ids must not reuse a source Clip or Element ID",
+            entity_id=clip.id,
+        )
+    resolved_start = _require_time(start, field_name="start", clip_id=clip.id)
+    if resolved_start < _ZERO:
+        raise CoreError(
+            ErrorCode.INVALID_TIME,
+            "copy_clip start must not be negative",
+            entity_id=clip.id,
+            details={"start": repr(resolved_start)},
+        )
+
+    elements: list[ClipElement] = []
+    primary_element_id = resolved_element_ids[0]
+    for element, element_id in zip(clip.elements, resolved_element_ids):
+        elements.append(replace(element, id=element_id))
+        if element.id == clip.primary_element_id:
+            primary_element_id = element_id
+    compositing = _retained_compositing(clip, elements)
+    if compositing is not None:
+        compositing = _copy_compositing_for_result(
+            compositing,
+            clip_id=resolved_clip_id,
+            time_shift=_ZERO,
+        )
+    effects = _retained_effects(clip, elements)
+    if effects:
+        effects = _copy_effects_for_new_clip(effects, resolved_clip_id)
+    return Clip(
+        id=resolved_clip_id,
+        name=clip.name,
+        timeline_range=TimeRange(
+            start=resolved_start,
+            duration=clip.timeline_range.duration,
+        ),
+        elements=tuple(elements),
+        primary_element_id=primary_element_id,
+        metadata=clip.metadata,
+        compositing=compositing,
+        effects=effects,
+        color=_retained_color(clip, elements),
+    )

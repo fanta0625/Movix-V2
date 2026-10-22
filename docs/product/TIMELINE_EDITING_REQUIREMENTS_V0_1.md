@@ -448,6 +448,8 @@ nearest-legal-boundary hard stop during pointer movement and an equivalent clamp
 
 **已锁定 A。** P1 只在当前工程、当前 Sequence 内复制明确 Clip selection 及其 linked companion；paste 使用当前合法 target/playhead 并为结果分配新 identity。每次 paste 或 duplicate 都是一个原子、可撤销事务。sequence marker、track、group、effect 与跨 Sequence 复制不自动纳入首次范围，`OPEN-025` 的跨标签禁令保持不变。B/C 仅保留为历史取舍；该层次不授权当前实现。
 
+**已交付（2026-10-21，方案 A 的第一代产品闭环）**：当前复合 Clip 是唯一复制单位（Video/Audio Element 不拆散），Copy 捕获复制时刻的完整内容快照并在本标签内保持。Paste 把 anchor 映射到播放头所在编辑帧并落在用户显式指定的目标 Media Track（多轨选择按 Media 轨序差保持相对关系；没有目标轨、多于一个目标轨、目标轨不合法或某个成员算不出合法目标轨时整组拒绝，不回退来源轨、不新建轨道），Duplicate 保持自己的来源轨落地策略并把副本紧随原对象之后放下。含转场的整组在提交前必须先通过真实媒体与 handle 校验（fresh observation + 可取消后台解码），校验失败、源素材变化、取消或过期一律零副作用；每次 Paste/Duplicate 一个原子可撤销事务，成功后选择新副本，Undo/Redo 与 Save/Reopen 精确恢复。跨标签、跨工程（含同一文件被两个标签打开）与跨 Sequence 粘贴始终拒绝，系统剪贴板不参与。复制/粘贴与副本的当前实现契约见 [Workspace Lifecycle §30](../app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) 与 [Unified History §19](../editing/PROJECT_UNIFIED_HISTORY_V0_1.md)。
+
 ## 15. 跨模块产品责任矩阵
 
 | 领域 | 提供/拥有的产品语义 | Timeline / Editing 的消费或责任 | 明确不属于 Timeline |

@@ -286,6 +286,9 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
             for key in (
                 "undo",
                 "redo",
+                "copy",
+                "paste",
+                "duplicate",
                 "delete",
                 "split",
                 "detach",
@@ -306,7 +309,10 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
                     "exit",
                 ),
             ),
-            (chrome.edit_menu, ("undo", "redo", "delete", "split")),
+            (
+                chrome.edit_menu,
+                ("undo", "redo", "copy", "paste", "duplicate", "delete"),
+            ),
         ):
             for action, key in zip(menu.actions(), keys):
                 assert action is window._actions[key]

@@ -167,6 +167,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 
 | 文档 | 用途 |
 | --- | --- |
+| [2026-10-21 Clip 复制 / 粘贴 / 副本](../tests/manual_smoke/2026-10-21-clip-copy-paste.md) | Timeline Clip Copy / Paste / Duplicate 的自动证据范围（Core/editing/Router/真实 Workspace/真实 Export/i18n）、未覆盖边界与正式入口人工验收清单 |
 | [2026-10-22 Titles / Graphics 首次 P1](../tests/manual_smoke/2026-10-22-titles-graphics.md) | Title/Lower Third/Graphic 的 Core/codec/editing/Program/共享渲染/Export 自动证据范围与未覆盖边界 |
 | [2026-10-18 产品后续工作人工 smoke](../tests/manual_smoke/2026-10-18-product-followthrough.md) | Transform/Opacity/Preview 复审、媒体组合筛选、导出常规覆盖与 Element/Track 音频控制及 meter 的累计正式入口验收 |
 | [2026-10-20 字幕编辑与 SRT 交付](../tests/manual_smoke/2026-10-20-caption-srt.md) | Caption 自动验收范围（真实 Workspace 控件、Preview 像素、Export 真实 backend、SRT sidecar）与未覆盖的物理 GUI 边界 |

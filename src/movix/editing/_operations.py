@@ -32,7 +32,10 @@ from movix.core import (
     EntityId,
     ErrorCode,
     Time,
+    Timeline,
+    Transition,
     VideoStream,
+    validate_timeline_transitions,
 )
 from movix.core._clip import Clip
 from movix.core._placement import PlacementComponent, assemble_clip
@@ -46,12 +49,14 @@ from movix.core._timeline_editor import (
 
 __all__ = (
     "DetachResult",
+    "PasteResult",
     "PlacementResult",
     "SplitIdentity",
     "append_clip",
     "detach_clip",
     "insert_clip",
     "overwrite_clip",
+    "paste_clips",
     "place_clip",
 )
 
@@ -456,6 +461,116 @@ def overwrite_clip(
     editor.insert_clip(track_id, clip)
     candidate.validate()
     return PlacementResult(project=candidate, clip=clip)
+
+
+# ---------------------------------------------------------------------------
+# Paste: place already-built Clip copies on their target Tracks
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PasteResult:
+    """The new Project plus the Clip copies that were pasted."""
+
+    project: Project
+    clips: tuple[Clip, ...]
+
+
+def paste_clips(
+    *,
+    project: Project,
+    placements: Sequence["PasteClipPlacement"],
+    transitions: Sequence[Transition] = (),
+) -> PasteResult:
+    """Insert copied Clips and copied transitions as one candidate.
+
+    A copied Clip already carries its full content (Elements, Clip-owned
+    compositing / effects / color) and its final Timeline start, because Core
+    ``copy_clip`` built it from the captured source snapshot. This candidate
+    therefore does **not** assemble anything from an Asset window; it only
+    lands the copies:
+
+    * each copy is inserted on its target Track through the same Core
+      ``TimelineEditor.insert_clip`` used by Place, so Track locking, Track
+      kind and the Clip overlap rule keep their single existing owner;
+    * copied Timeline transitions are added to the same candidate and rebound
+      to the new Clip identities, then checked by the shared Core transition
+      owner, so a broken cut/handle structure rejects the whole candidate;
+    * one rejected Track or transition rejects the whole group before anything
+      is published, so a paste is all-or-nothing and never leaves a partial
+      copy or an orphan transition;
+    * nothing is displaced, trimmed or overwritten: an overlap is a structured
+      refusal (see ``TE-REQ-060``), never a silent move of downstream content.
+    """
+
+    from ._edits import PasteClipPlacement
+
+    if not isinstance(project, Project):
+        raise CoreError(
+            ErrorCode.INVALID_PROJECT,
+            "Paste requires a Project",
+        )
+    values = tuple(placements)
+    if not values:
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "Paste requires at least one Clip placement",
+        )
+    if any(not isinstance(item, PasteClipPlacement) for item in values):
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "Paste placements must be PasteClipPlacement values",
+        )
+    copied_transitions = tuple(transitions)
+    if any(not isinstance(item, Transition) for item in copied_transitions):
+        raise CoreError(
+            ErrorCode.INVALID_OPERATION,
+            "Paste transitions must be Transition values",
+        )
+    candidate = _candidate(project)
+    editor = candidate.edit_timeline(candidate.sequence.timeline_id)
+    for placement in values:
+        editor.insert_clip(placement.track_id, placement.clip)
+    if copied_transitions:
+        timeline = candidate.timeline
+        existing = {item.id for item in timeline.transitions}
+        for item in copied_transitions:
+            if item.id in existing:
+                raise CoreError(
+                    ErrorCode.DUPLICATE_ID,
+                    "Transition ID already exists in this Timeline",
+                    entity_id=item.id,
+                    path=f"transitions.{item.id}",
+                )
+            existing.add(item.id)
+            if timeline.get_track(item.track_id).locked:
+                raise CoreError(
+                    ErrorCode.TRACK_LOCKED,
+                    "Locked Track cannot receive a pasted transition",
+                    entity_id=item.track_id,
+                    path=(
+                        f"timelines.{timeline.id}.tracks.{item.track_id}"
+                    ),
+                )
+        candidate._replace_timeline(
+            Timeline(
+                timeline.id,
+                timeline.name,
+                timeline.tracks,
+                timeline.metadata,
+                transitions=(*timeline.transitions, *copied_transitions),
+            )
+        )
+        validate_timeline_transitions(
+            candidate.timeline,
+            edit_rate=candidate.sequence.program_settings.edit_rate,
+            assets={asset.id: asset for asset in candidate.assets},
+        )
+    candidate.validate()
+    return PasteResult(
+        project=candidate,
+        clips=tuple(placement.clip for placement in values),
+    )
 
 
 # ---------------------------------------------------------------------------

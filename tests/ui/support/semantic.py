@@ -3171,6 +3171,67 @@ class TimelineDriver(QtSemanticDriver):
         self.click_detach_menu_action()
         self.dismiss_product_menu()
 
+    def copy_clips_from_product_menu(self) -> None:
+        """Open the real Product > Edit menu and click Copy Clips."""
+
+        self.open_product_edit_menu()
+        self.click_edit_menu_action("copy")
+        self.dismiss_product_menu()
+
+    def paste_clips_from_product_menu(self) -> None:
+        """Open the real Product > Edit menu and click Paste Clips."""
+
+        self.open_product_edit_menu()
+        self.click_edit_menu_action("paste")
+        self.dismiss_product_menu()
+
+    def duplicate_clips_from_product_menu(self) -> None:
+        """Open the real Product > Edit menu and click Duplicate Clips."""
+
+        self.open_product_edit_menu()
+        self.click_edit_menu_action("duplicate")
+        self.dismiss_product_menu()
+
+    def edit_action(self, key: str):
+        """Return one real Product > Edit action by key."""
+
+        window = self.root.window()
+        action = window._actions[key]
+        edit_menu = window._window_chrome.edit_menu
+        assert action in edit_menu.actions()
+        return action
+
+    def edit_action_status_tip(self, key: str) -> str:
+        return str(self.edit_action(key).statusTip())
+
+    def press_clipboard_shortcut(self, key: str) -> None:
+        """Send the real window shortcut for copy / paste / duplicate."""
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        if key == "copy":
+            QTest.keyClick(
+                self.root.window(),
+                Qt.Key.Key_C,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+        elif key == "paste":
+            QTest.keyClick(
+                self.root.window(),
+                Qt.Key.Key_V,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+        elif key == "duplicate":
+            QTest.keyClick(
+                self.root.window(),
+                Qt.Key.Key_D,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+        else:
+            raise AssertionError(f"unknown clipboard shortcut: {key}")
+        self.process_events()
+
     def press_clip_body(self, clip_id: str) -> None:
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
@@ -3305,6 +3366,17 @@ class TimelineDriver(QtSemanticDriver):
             QPoint(round(point.x()), round(point.y())),
         )
         self.process_events()
+
+    def focus_timeline(self) -> None:
+        """Return keyboard command focus to the Timeline panel.
+
+        The Time ruler belongs to the Timeline, so clicking it at the current
+        Program position keeps the playhead and hands command focus back after
+        the user worked in another panel (for example a Source Monitor track
+        target).
+        """
+
+        self.click_ruler(self.playhead())
 
     def press_ruler(self, time: Any) -> None:
         """Press the real ruler band at one exact time."""

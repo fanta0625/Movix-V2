@@ -86,9 +86,12 @@ from movix.editing._edits import (
     DeleteClipEdit,
     DetachClipEdit,
     MoveClipEdit,
+    PasteClipPlacement,
+    PasteClipsEdit,
     ReplaceProgramSettingsEdit,
     SetElementMuteEdit,
     SplitClipEdit,
+    build_paste_candidate,
 )
 from movix.media import MediaObservationScope
 
@@ -120,6 +123,19 @@ from .project_session import (
 )
 from .project_storage import ProjectStorageError
 from .magnetic import MagneticPlanRejection, plan_magnetic_delete
+from .clip_copy import (
+    ClipCopyCapture,
+    ClipPasteKind,
+    ClipPastePlan,
+    capture_clip_copy,
+    paste_edit_for_plan,
+    plan_clip_duplicate,
+    plan_clip_paste,
+)
+from .clip_copy_admission import (
+    ClipPasteAdmission,
+    clip_paste_observation_scope,
+)
 from .placement import PlacementRequest
 from .target_patch import MediaDropNewTrack, MediaDropPlan
 from .caption_commands import (
@@ -372,6 +388,9 @@ class CommandId(str, Enum):
     EDIT_REMOVE_GRAPHICS_OBJECTS = "edit.remove_graphics_objects"
     CAPTION_IMPORT_COMMIT = "caption.import_commit"
     EXPORT_CAPTION_SIDECAR = "export.caption_sidecar"
+    EDIT_COPY = "edit.copy"
+    EDIT_PASTE = "edit.paste"
+    EDIT_DUPLICATE = "edit.duplicate"
 
 
 class CommandReasonCode(str, Enum):
@@ -390,6 +409,11 @@ class CommandReasonCode(str, Enum):
     TIMELINE_DRAG_ACTIVE = "timeline_drag_active"
     FOCUS_OUTSIDE_SCOPE = "focus_outside_scope"
     NO_SELECTION = "no_selection"
+    CLIPBOARD_EMPTY = "clipboard_empty"
+    PASTE_TARGET_MISSING = "paste_target_missing"
+    PASTE_TARGET_AMBIGUOUS = "paste_target_ambiguous"
+    PASTE_TARGET_LOCKED = "paste_target_locked"
+    PASTE_TARGET_INCOMPATIBLE = "paste_target_incompatible"
     NOT_LINKED = "not_linked"
     NOT_DETACHABLE = "not_detachable"
     NOTHING_TO_UNDO = "nothing_to_undo"
@@ -498,6 +522,7 @@ class CommandInteractionContext:
     theme_light_active: bool
     magnetic_enabled: bool = True
     magnetic_track_ids: frozenset[str] = frozenset()
+    target_media_track_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _identity(self.workspace_id, "workspace_id")
@@ -519,6 +544,17 @@ class CommandInteractionContext:
             raise TypeError(
                 "magnetic_track_ids must be a frozenset of non-empty strings"
             )
+        if not isinstance(self.target_media_track_ids, tuple) or any(
+            not isinstance(track_id, str) or not track_id
+            for track_id in self.target_media_track_ids
+        ):
+            raise TypeError(
+                "target_media_track_ids must be a tuple of non-empty strings"
+            )
+        if len(set(self.target_media_track_ids)) != len(
+            self.target_media_track_ids
+        ):
+            raise ValueError("target_media_track_ids must not repeat a Track")
         target_values = (
             self.tab_id,
             self.session_id,
@@ -1412,6 +1448,24 @@ class DetachClipCommandPayload:
         if len(set(resolved)) != len(resolved):
             raise ValueError("element_ids must not repeat an Element ID")
         object.__setattr__(self, "element_ids", resolved)
+
+
+@dataclass(frozen=True, slots=True)
+class PasteClipsCommandPayload:
+    """Admitted evidence for one Paste or Duplicate commit.
+
+    The payload carries the immutable admission produced by the app admission
+    owner (frozen plan, fresh media identity and one TransitionAdmissionIdentity
+    per copied transition). The Router rechecks it against the fresh Project
+    immediately before the single transaction, so a stale admission can never
+    publish copies or transitions.
+    """
+
+    admission: ClipPasteAdmission
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.admission, ClipPasteAdmission):
+            raise TypeError("admission must be a ClipPasteAdmission")
 
 
 @dataclass(frozen=True, slots=True)
@@ -3066,6 +3120,48 @@ _COMMAND_DEFINITIONS = (
     ),
     _definition(CommandId.CAPTION_IMPORT_COMMIT, _C, None, _LOCAL, (CaptionImportCommandPayload,), _NO_RESUME, "editing.import_caption", (_T, _P), _PRODUCT, "caption_import", "edit", "project_edit"),
     _definition(CommandId.EXPORT_CAPTION_SIDECAR, _C, None, _LOCAL, (CaptionSidecarCommandPayload,), _NO_RESUME, "export.caption_sidecar", (_T,), _PRODUCT, "caption_sidecar", "view", "effect"),
+    _definition(
+        CommandId.EDIT_COPY,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        _NONE,
+        _NO_RESUME,
+        "editing.copy_clips",
+        (_T,),
+        _PRODUCT,
+        "timeline_copy",
+        "edit",
+        "clipboard",
+    ),
+    _definition(
+        CommandId.EDIT_PASTE,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        (type(None), PasteClipsCommandPayload),
+        _NO_RESUME,
+        "editing.paste_clips",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_paste",
+        "edit",
+        "project_edit",
+    ),
+    _definition(
+        CommandId.EDIT_DUPLICATE,
+        _F,
+        FocusScope.TIMELINE,
+        _LOCAL,
+        (type(None), PasteClipsCommandPayload),
+        _NO_RESUME,
+        "editing.duplicate_clips",
+        (_T, _P),
+        _PRODUCT,
+        "timeline_duplicate",
+        "edit",
+        "project_edit",
+    ),
 )
 
 _COMMAND_REGISTRY = MappingProxyType(
@@ -3185,6 +3281,7 @@ class _WorkspaceCommandProjectionOwner:
         self._workspace = workspace
         self._lock = RLock()
         self._interactions: dict[EntityId, _InteractionRecord] = {}
+        self._clip_copies: dict[EntityId, ClipCopyCapture] = {}
         self._previews: dict[EntityId, PreviewCommandObservation] = {}
         self._exports: dict[EntityId, ExportCommandObservation] = {}
         self._published_tabs: dict[EntityId, _PublishedTabProjection] = {}
@@ -3375,6 +3472,33 @@ class _WorkspaceCommandProjectionOwner:
                 callback=callback,
             )
 
+    def store_clip_copy(
+        self,
+        *,
+        target: WorkspaceCommandTarget,
+        capture: ClipCopyCapture,
+    ) -> None:
+        """Publish one tab's frozen copy cache (session state, no mutation)."""
+
+        if not isinstance(target, WorkspaceCommandTarget):
+            raise TypeError("target must be a WorkspaceCommandTarget")
+        if not isinstance(capture, ClipCopyCapture):
+            raise TypeError("capture must be a ClipCopyCapture")
+        if capture.session_id != target.session_id:
+            raise ValueError("copy capture must come from the exact target session")
+        with self._lock:
+            self._coherent_workspace()
+            record = self._interactions.get(target.tab_id)
+            if record is None or not _context_matches_target(record.context, target):
+                raise ValueError("copy target is stale")
+            self._clip_copies[target.tab_id] = capture
+
+    def clip_copy(self, tab_id: EntityId) -> ClipCopyCapture | None:
+        """Read one tab's copy cache; it is never shared across tabs."""
+
+        with self._lock:
+            return self._clip_copies.get(tab_id)
+
     def update_interaction(
         self,
         *,
@@ -3389,6 +3513,7 @@ class _WorkspaceCommandProjectionOwner:
         export_panel_visible: bool | None = None,
         magnetic_enabled: bool | None = None,
         magnetic_track_ids: frozenset[str] | None = None,
+        target_media_track_ids: tuple[str, ...] | None = None,
     ) -> CommandInteractionContext:
         if not isinstance(target, WorkspaceCommandTarget):
             raise TypeError("target must be a WorkspaceCommandTarget")
@@ -3471,10 +3596,27 @@ class _WorkspaceCommandProjectionOwner:
                 raise TypeError(
                     "magnetic_track_ids must be a frozenset of non-empty strings"
                 )
+            next_target_tracks = (
+                old.target_media_track_ids
+                if target_media_track_ids is None
+                else target_media_track_ids
+            )
+            if not isinstance(next_target_tracks, tuple) or any(
+                not isinstance(track_id, str) or not track_id
+                for track_id in next_target_tracks
+            ):
+                raise TypeError(
+                    "target_media_track_ids must be a tuple of non-empty strings"
+                )
+            if len(set(next_target_tracks)) != len(next_target_tracks):
+                raise ValueError(
+                    "target_media_track_ids must not repeat a Track"
+                )
             runtime_changed = (
                 selection_changed
                 or next_playhead != record.playhead
                 or next_export != old.export_panel_visible
+                or next_target_tracks != old.target_media_track_ids
             )
             runtime_revision = old.runtime_revision
             if runtime_changed:
@@ -3502,6 +3644,7 @@ class _WorkspaceCommandProjectionOwner:
                 self._theme_light_active,
                 next_magnetic,
                 next_magnetic_track_ids,
+                next_target_tracks,
             )
             self._interactions[target.tab_id] = _InteractionRecord(
                 context,
@@ -3641,6 +3784,9 @@ class _WorkspaceCommandProjectionOwner:
             and record.context.runtime_revision == tab.runtime_revision
         ):
             return record
+        # A new session identity in the same tab (New/Open) invalidates the
+        # session-only copy cache together with the interaction record.
+        self._clip_copies.pop(tab.tab_id, None)
         selection = SelectionSummary(_new_id("selection"), (), None)
         context = CommandInteractionContext(
             state.workspace_id,
@@ -3658,6 +3804,8 @@ class _WorkspaceCommandProjectionOwner:
             False,
             self._theme_light_active,
             True,
+            frozenset(),
+            (),
         )
         record = _InteractionRecord(context, Time.zero())
         self._interactions[tab.tab_id] = record
@@ -3741,6 +3889,7 @@ class _WorkspaceCommandProjectionOwner:
             self._interactions,
             self._previews,
             self._exports,
+            self._clip_copies,
             self._published_tabs,
         ):
             for tab_id in tuple(mapping):
@@ -3848,6 +3997,37 @@ class _WorkspaceCommandProjectionOwner:
                 # The primary must resolve to a multi-element, unlocked
                 # composite Clip; a single-element Clip has nothing to detach.
                 reason = CommandReasonCode.NOT_DETACHABLE
+            elif command_id in {
+                CommandId.EDIT_COPY,
+                CommandId.EDIT_DUPLICATE,
+            } and (selection is None or not selection.selected_clip_ids):
+                reason = CommandReasonCode.NO_SELECTION
+            elif command_id is CommandId.EDIT_PASTE:
+                # Paste stays disabled while this tab holds no usable copy
+                # cache or has no single explicit Media Track target. The
+                # cache is per-tab session state, so a capture from another tab
+                # can never enable it here (OPEN-025).
+                available = self._clip_copies.get(tab.tab_id)
+                if (
+                    available is None
+                    or available.session_id != tab.session_id
+                    or (
+                        session.project is not None
+                        and available.project_id != session.project.id
+                    )
+                ):
+                    reason = CommandReasonCode.CLIPBOARD_EMPTY
+                elif not interaction.target_media_track_ids:
+                    reason = CommandReasonCode.PASTE_TARGET_MISSING
+                elif len(interaction.target_media_track_ids) > 1:
+                    reason = CommandReasonCode.PASTE_TARGET_AMBIGUOUS
+                elif session.project is not None:
+                    target_track = _clip_paste_target_track(
+                        session.project,
+                        interaction.target_media_track_ids[0],
+                    )
+                    if target_track is not None:
+                        reason = target_track
             elif command_id is CommandId.EDIT_SET_CLIP_MUTE and (
                 selection is None or not selection.selected_clip_ids
             ):
@@ -4349,6 +4529,7 @@ class WorkspaceCommandRouter:
         export_panel_visible: bool | None = None,
         magnetic_enabled: bool | None = None,
         magnetic_track_ids: frozenset[str] | None = None,
+        target_media_track_ids: tuple[str, ...] | None = None,
     ) -> CommandInteractionContext:
         return self._projection.update_interaction(
             target=target,
@@ -4362,7 +4543,13 @@ class WorkspaceCommandRouter:
             export_panel_visible=export_panel_visible,
             magnetic_enabled=magnetic_enabled,
             magnetic_track_ids=magnetic_track_ids,
+            target_media_track_ids=target_media_track_ids,
         )
+
+    def clip_copy(self, *, tab_id: EntityId) -> ClipCopyCapture | None:
+        """Read one tab's copy cache for UI feedback (read-only)."""
+
+        return self._projection.clip_copy(tab_id)
 
     def update_application_interaction(
         self,
@@ -5103,6 +5290,70 @@ class WorkspaceCommandRouter:
                 tab_id=origin.target.tab_id,
                 session_id=origin.target.session_id,
             ).editing.execute(request_or_reason)
+            return self._project_edit_result(origin, result)
+        if invocation.command_id is CommandId.EDIT_COPY:
+            if b_projection is None:
+                raise AssertionError("Copy requires a target projection")
+            capture_or_reason = _clip_copy_capture(b_projection)
+            if isinstance(capture_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", capture_or_reason),),
+                )
+            self._projection.store_clip_copy(
+                target=origin.target,
+                capture=capture_or_reason,
+            )
+            # Copy is a session-only snapshot: no Project, history, dirty or
+            # revision change, and no ProjectEditResult to publish.
+            return WorkspaceCommandResult(
+                CommandResultStatus.EXECUTED,
+                origin.command_id,
+                origin,
+                self.snapshot(),
+                target_snapshot=_snapshot_for_origin(self, origin),
+            )
+        if invocation.command_id in {
+            CommandId.EDIT_PASTE,
+            CommandId.EDIT_DUPLICATE,
+        }:
+            if b_projection is None:
+                raise AssertionError(
+                    "Paste/Duplicate requires a target projection"
+                )
+            payload = invocation.payload
+            if payload is not None and not isinstance(
+                payload, PasteClipsCommandPayload
+            ):
+                raise AssertionError(
+                    "Paste/Duplicate payload gate accepted an invalid value"
+                )
+            session = self._workspace.get_project_session(
+                tab_id=origin.target.tab_id,
+                session_id=origin.target.session_id,
+            )
+            commit_or_reason = _clip_paste_commit(
+                invocation.command_id,
+                b_projection,
+                session,
+                origin.target,
+                self._projection.clip_copy(origin.target.tab_id),
+                payload,
+            )
+            if isinstance(commit_or_reason, str):
+                return self._command_rejected(
+                    origin,
+                    WorkspaceCommandRejectionCode.POLICY_BLOCKED,
+                    workspace_snapshot=a,
+                    target_snapshot=b,
+                    details=(("reason", commit_or_reason),),
+                )
+            result = session.editing.execute(commit_or_reason.request)
+            if result.status is ProjectEditStatus.COMMITTED:
+                self._publish_clip_paste_selection(origin, commit_or_reason)
             return self._project_edit_result(origin, result)
         if invocation.command_id is CommandId.EDIT_SET_CLIP_MUTE:
             if b_projection is None:
@@ -6074,6 +6325,25 @@ class WorkspaceCommandRouter:
             target=origin.target,
             selected_clip_ids=selected_clip_ids,
             primary_clip_id=primary_clip_id,
+        )
+
+    def _publish_clip_paste_selection(
+        self,
+        origin: WorkspaceCommandOrigin,
+        commit: _ClipPasteCommit,
+    ) -> None:
+        """Select the new copies after a successful Paste/Duplicate.
+
+        TE-REQ-051: the committed result is selected so the user can edit the
+        copy immediately; the copied primary stays primary. Playhead and
+        viewport are untouched because the paste time already came from the
+        reached playhead.
+        """
+
+        self._projection.update_interaction(
+            target=origin.target,
+            selected_clip_ids=commit.clip_ids,
+            primary_clip_id=commit.primary_clip_id,
         )
 
     def _normalize_interaction_selection(
@@ -8066,6 +8336,267 @@ def _clip_effect_edit_request(
     )
 
 
+def _clip_copy_capture(projection: _TabProjection) -> ClipCopyCapture | str:
+    """Capture the current Timeline selection for the per-tab copy cache.
+
+    Copy is pure session state: it never touches the Project, history, dirty or
+    the revision, so this helper returns the frozen capture or a typed reason.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    selection = projection.interaction.selection
+    if selection is None or not selection.selected_clip_ids:
+        return "selection_stale"
+    return capture_clip_copy(
+        project=project,
+        session_id=projection.session.editing.version.session_id,
+        selected_clip_ids=selection.selected_clip_ids,
+        primary_clip_id=selection.primary_clip_id,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ClipPasteCommit:
+    """One accepted paste edit: its request and the copies to select."""
+
+    request: ProjectEditRequest
+    clip_ids: tuple[EntityId, ...]
+    primary_clip_id: EntityId
+
+
+@dataclass(frozen=True, slots=True)
+class _ClipPasteTarget:
+    """The accepted Paste target Track, or the typed reason it is unusable."""
+
+    track_id: EntityId | None = None
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.track_id is None) is (self.reason is None):
+            raise ValueError("exactly one of track_id or reason is required")
+
+
+def _clip_paste_target_track(
+    project: Project,
+    track_id: EntityId,
+) -> CommandReasonCode | None:
+    """Reject a target Track that Paste cannot legally use (state + dispatch)."""
+
+    try:
+        track = project.timeline.get_track(track_id)
+    except CoreError:
+        return CommandReasonCode.PASTE_TARGET_MISSING
+    if track.kind is not TrackKind.MEDIA:
+        return CommandReasonCode.PASTE_TARGET_INCOMPATIBLE
+    if track.locked:
+        return CommandReasonCode.PASTE_TARGET_LOCKED
+    return None
+
+
+def _clip_paste_target(projection: _TabProjection) -> _ClipPasteTarget:
+    """Resolve the explicit Paste target Track published for this tab.
+
+    The current tab owns the Media Track target through the existing
+    TargetPatchSession; the interaction projection publishes it. Paste never
+    resolves a target itself and never falls back to a source Track.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return _ClipPasteTarget(reason="target_project_closed")
+    targets = projection.interaction.target_media_track_ids
+    if not targets:
+        return _ClipPasteTarget(reason="paste_target_missing")
+    if len(targets) > 1:
+        return _ClipPasteTarget(reason="paste_target_ambiguous")
+    target = targets[0]
+    rejection = _clip_paste_target_track(project, target)
+    if rejection is not None:
+        return _ClipPasteTarget(reason=rejection.value)
+    return _ClipPasteTarget(track_id=target)
+
+
+def _clip_paste_plan(
+    command_id: CommandId,
+    projection: _TabProjection,
+    capture: ClipCopyCapture | None,
+) -> ClipPastePlan | str:
+    """Resolve the placement plan for one direct Paste or Duplicate intent."""
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    session_id = projection.session.editing.version.session_id
+    if command_id is CommandId.EDIT_DUPLICATE:
+        selection = projection.interaction.selection
+        if selection is None or not selection.selected_clip_ids:
+            return "selection_stale"
+        duplicate_source = capture_clip_copy(
+            project=project,
+            session_id=session_id,
+            selected_clip_ids=selection.selected_clip_ids,
+            primary_clip_id=selection.primary_clip_id,
+        )
+        if isinstance(duplicate_source, str):
+            return duplicate_source
+        return plan_clip_duplicate(
+            project=project,
+            capture=duplicate_source,
+            session_id=session_id,
+        )
+    if capture is None:
+        return "clipboard_empty"
+    resolved = _clip_paste_target(projection)
+    if resolved.track_id is None:
+        return resolved.reason or "paste_target_missing"
+    return plan_clip_paste(
+        project=project,
+        capture=capture,
+        session_id=session_id,
+        at=projection.playhead,
+        target_track_id=resolved.track_id,
+    )
+
+
+def _clip_paste_request(
+    command_id: CommandId,
+    projection: _TabProjection,
+    plan: ClipPastePlan,
+) -> _ClipPasteCommit:
+    """Build the one atomic edit request for an accepted paste plan.
+
+    The copies and every copied Timeline transition travel inside one
+    PasteClipsEdit, so one transaction and one history entry publish both.
+    """
+
+    operation = paste_edit_for_plan(plan)
+    request = ProjectEditRequest(
+        projection.session.editing.version,
+        (operation,),
+        (
+            "Paste Clips"
+            if command_id is CommandId.EDIT_PASTE
+            else "Duplicate Clips"
+        ),
+        impact_summary=plan.clip_ids,
+    )
+    return _ClipPasteCommit(
+        request,
+        plan.clip_ids,
+        plan.primary_clip_id,
+    )
+
+
+def _clip_admission_scope(
+    target: WorkspaceCommandTarget,
+    session: object,
+) -> MediaObservationScope | None:
+    """Fresh observation scope of the current tab (same owner as Relink)."""
+
+    return clip_paste_observation_scope(
+        session,
+        tab_id=target.tab_id,
+        session_id=target.session_id,
+        runtime_id=target.runtime_id,
+        runtime_generation=target.runtime_generation,
+    )
+
+
+def _admitted_clip_paste_commit(
+    command_id: CommandId,
+    projection: _TabProjection,
+    session: object,
+    target: WorkspaceCommandTarget,
+    payload: PasteClipsCommandPayload,
+) -> _ClipPasteCommit | str:
+    """Validate one admitted Paste/Duplicate before its single transaction.
+
+    The frozen plan, its source identity, the observation scope, the media
+    baselines and every TransitionAdmissionIdentity are rechecked against the
+    fresh Project. Any drift rejects the whole paste with no transaction.
+    """
+
+    project = projection.session.project
+    if project is None:
+        return "target_project_closed"
+    version = projection.session.editing.version
+    admission = payload.admission
+    plan = admission.plan
+    expected_kind = (
+        ClipPasteKind.PASTE
+        if command_id is CommandId.EDIT_PASTE
+        else ClipPasteKind.DUPLICATE
+    )
+    if admission.kind is not expected_kind or plan.kind is not expected_kind:
+        return "selection_stale"
+    if (
+        admission.expected != version
+        or admission.session_id != version.session_id
+    ):
+        return "command_state_stale"
+    if (
+        plan.session_id != version.session_id
+        or plan.project_id != version.project_id
+        or plan.sequence_id != version.sequence_id
+        or plan.timeline_id != version.graph_id
+    ):
+        return "clipboard_source_mismatch"
+    if plan.kind is ClipPasteKind.PASTE:
+        resolved = _clip_paste_target(projection)
+        if resolved.track_id is None:
+            return resolved.reason or "paste_target_missing"
+        if plan.target_track_id != resolved.track_id:
+            return "paste_target_changed"
+    scope = _clip_admission_scope(target, session)
+    if scope is None or admission.scope != scope:
+        return "transition_admission_stale"
+    try:
+        candidate = build_paste_candidate(
+            project,
+            paste_edit_for_plan(plan),
+        )
+    except CoreError as error:
+        return error.code.value
+    for identity in admission.transitions:
+        if identity.scope != admission.scope:
+            return "transition_admission_stale"
+        if identity.project_revision != version.project_revision:
+            return "transition_admission_stale"
+        if not transition_admission_is_current(candidate, identity):
+            return "transition_admission_stale"
+    return _clip_paste_request(command_id, projection, plan)
+
+
+def _clip_paste_commit(
+    command_id: CommandId,
+    projection: _TabProjection,
+    session: object,
+    target: WorkspaceCommandTarget,
+    capture: ClipCopyCapture | None,
+    payload: PasteClipsCommandPayload | None,
+) -> _ClipPasteCommit | str:
+    """Resolve the single commit for one Paste or Duplicate intent.
+
+    Without an admitted payload the command keeps the direct synchronous path
+    and only accepts a plan that copies no transition. A plan that copies a
+    Timeline transition requires the fresh-media + handle admission evidence
+    produced by the app admission owner, and is rechecked here.
+    """
+
+    if payload is not None:
+        return _admitted_clip_paste_commit(
+            command_id, projection, session, target, payload
+        )
+    plan_or_reason = _clip_paste_plan(command_id, projection, capture)
+    if isinstance(plan_or_reason, str):
+        return plan_or_reason
+    if plan_or_reason.transitions:
+        return "transition_admission_required"
+    return _clip_paste_request(command_id, projection, plan_or_reason)
+
+
 def _detach_target(project, selection: SelectionSummary | None):
     """Resolve the exact composite Clip a Detach command may act on.
 
@@ -8290,6 +8821,7 @@ __all__ = [
     "RenameTrackCommandPayload",
     "ReorderTrackCommandPayload",
     "DetachClipCommandPayload",
+    "PasteClipsCommandPayload",
     "SetClipMuteCommandPayload",
     "AddClipEffectCommandPayload",
     "SetClipEffectParamsCommandPayload",

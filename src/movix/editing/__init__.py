@@ -2,6 +2,7 @@
 
 from .project_edits import (
     AddCaptionTrackEdit,
+    build_paste_candidate,
     AddGraphicsTrackEdit,
     DuplicateGraphicsObjectEdit,
     InsertGraphicsObjectsEdit,
@@ -31,6 +32,8 @@ from .project_edits import (
     MoveClipsEdit,
     MoveSequenceMarkerEdit,
     OverwriteClipsEdit,
+    PasteClipPlacement,
+    PasteClipsEdit,
     PlaceClipsEdit,
     ProjectEditOperation,
     ProjectEditRequest,
@@ -135,6 +138,9 @@ __all__ = [
     "MoveClipsEdit",
     "MoveSequenceMarkerEdit",
     "OverwriteClipsEdit",
+    "PasteClipPlacement",
+    "PasteClipsEdit",
+    "build_paste_candidate",
     "PlaceClipsEdit",
     "ProjectEditingError",
     "ProjectEditingErrorCode",
