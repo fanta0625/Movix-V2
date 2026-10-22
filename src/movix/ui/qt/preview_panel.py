@@ -1659,7 +1659,7 @@ class _ClipKeyframePanel(QWidget):
         self.setObjectName("movix-preview-keyframes")
         self.setMinimumWidth(0)
         self.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self._projection: ClipKeyframeProjection | None = None
         self._selected: AnimatableParameter | None = None
@@ -1667,14 +1667,14 @@ class _ClipKeyframePanel(QWidget):
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        layout.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+        layout.setSizeConstraint(QGridLayout.SizeConstraint.SetMinimumSize)
 
         self._parameter_combo = QComboBox(self)
         self._parameter_combo.setObjectName("movix-keyframe-parameter")
         self._parameter_combo.setAccessibleName(self.tr("Keyframe parameter"))
         self._parameter_combo.setMinimumWidth(0)
         self._parameter_combo.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         for parameter in ANIMATABLE_PARAMETERS:
             self._parameter_combo.addItem(
@@ -1690,24 +1690,24 @@ class _ClipKeyframePanel(QWidget):
         self._state_label.setAccessibleName(self.tr("Keyframe state"))
         self._state_label.setMinimumWidth(0)
         self._state_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
-        layout.addWidget(self._state_label, 0, 2, 1, 4)
+        self._state_label.setWordWrap(True)
+        layout.addWidget(self._state_label, 1, 0, 1, 2)
 
         value_caption = QLabel(self.tr("Value"), self)
         value_caption.setMinimumWidth(0)
-        layout.addWidget(value_caption, 0, 6)
+        layout.addWidget(value_caption, 2, 0)
         self._value_field = QLineEdit(self)
         self._value_field.setObjectName("movix-keyframe-value")
         self._value_field.setAccessibleName(self.tr("Keyframe value"))
         self._value_field.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self._value_field.setMinimumWidth(0)
-        self._value_field.setMaximumWidth(72)
+        self._value_field.setMinimumWidth(96)
         self._value_field.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self._value_field.editingFinished.connect(self._commit_value)
-        layout.addWidget(self._value_field, 0, 7)
+        layout.addWidget(self._value_field, 2, 1)
 
         self._interpolation_combo = QComboBox(self)
         self._interpolation_combo.setObjectName("movix-keyframe-interpolation")
@@ -1716,7 +1716,7 @@ class _ClipKeyframePanel(QWidget):
         )
         self._interpolation_combo.setMinimumWidth(0)
         self._interpolation_combo.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         for interpolation in KeyframeInterpolation:
             self._interpolation_combo.addItem(
@@ -1726,7 +1726,7 @@ class _ClipKeyframePanel(QWidget):
         self._interpolation_combo.currentIndexChanged.connect(
             self._on_interpolation_changed
         )
-        layout.addWidget(self._interpolation_combo, 0, 8, 1, 2)
+        layout.addWidget(self._interpolation_combo, 3, 0, 1, 2)
 
         self._previous_button = QPushButton(self.tr("Previous"), self)
         self._previous_button.setObjectName("movix-keyframe-previous")
@@ -1753,9 +1753,9 @@ class _ClipKeyframePanel(QWidget):
         self._feedback_label.setWordWrap(True)
         self._feedback_label.setMinimumWidth(0)
         self._feedback_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
-        action_layout = QHBoxLayout()
+        action_layout = QVBoxLayout()
         for button in (
             self._previous_button,
             self._next_button,
@@ -1765,11 +1765,11 @@ class _ClipKeyframePanel(QWidget):
         ):
             button.setMinimumWidth(0)
             button.setSizePolicy(
-                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
             )
             action_layout.addWidget(button, 1)
-        layout.addLayout(action_layout, 1, 0, 1, 10)
-        layout.addWidget(self._feedback_label, 2, 0, 1, 10)
+        layout.addLayout(action_layout, 4, 0, 1, 2)
+        layout.addWidget(self._feedback_label, 5, 0, 1, 2)
 
         self._set_enabled(False)
         self.setVisible(False)

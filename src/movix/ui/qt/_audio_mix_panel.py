@@ -42,6 +42,7 @@ class _AudioMixPanel(QGroupBox):
         self._meter_bars: dict[str, tuple[QProgressBar, ...]] = {}
         layout = QVBoxLayout(self)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.track = QComboBox(self)
         self.track.setObjectName("audioMixTrack")
         self.element = QComboBox(self)
@@ -86,6 +87,7 @@ class _AudioMixPanel(QGroupBox):
         self.meter_status.setObjectName("audioMeterStatus")
         layout.addWidget(self.meter_status)
         self.meters = QFormLayout()
+        self.meters.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addLayout(self.meters)
         clear = QPushButton(self.tr("Clear overload indicators"), self)
         clear.setObjectName("audioMeterClear")

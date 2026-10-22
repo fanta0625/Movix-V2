@@ -23,9 +23,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
-    QGridLayout,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -139,7 +137,7 @@ class _GraphicsPanel(QGroupBox):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
 
-        actions = QHBoxLayout()
+        actions = QVBoxLayout()
         self._add_track = QPushButton(self.tr("Add graphics track"), self)
         self._add_track.setObjectName("movix-graphics-add-track")
         self._add_title = QPushButton(self.tr("Add title"), self)
@@ -192,6 +190,7 @@ class _GraphicsPanel(QGroupBox):
         editor_layout.addWidget(self._secondary_text)
 
         style_form = QFormLayout()
+        style_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         style_form.setContentsMargins(0, 0, 0, 0)
         self._font_family = QComboBox(self)
         self._font_family.setObjectName("movix-graphics-font-family")
@@ -246,7 +245,8 @@ class _GraphicsPanel(QGroupBox):
         style_form.addRow(self.tr("Wrap width"), self._max_width)
         editor_layout.addLayout(style_form)
 
-        effects = QGridLayout()
+        effects = QFormLayout()
+        effects.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._outline_enabled = QCheckBox(self.tr("Outline"), self)
         self._outline_enabled.setObjectName("movix-graphics-outline-enabled")
         self._outline_width = self._fraction_spin(
@@ -273,16 +273,19 @@ class _GraphicsPanel(QGroupBox):
         )
         self._shadow_color = QLineEdit(self)
         self._shadow_color.setObjectName("movix-graphics-shadow-color")
-        effects.addWidget(self._outline_enabled, 0, 0)
-        effects.addWidget(self._outline_width, 0, 1)
-        effects.addWidget(self._outline_color, 0, 2)
-        effects.addWidget(self._shadow_enabled, 1, 0)
-        effects.addWidget(self._shadow_x, 1, 1)
-        effects.addWidget(self._shadow_y, 1, 2)
-        effects.addWidget(self._shadow_color, 1, 3)
+        effects.addRow(self._outline_enabled)
+        effects.setAlignment(self._outline_enabled, Qt.AlignmentFlag.AlignLeft)
+        effects.addRow(self.tr("Width"), self._outline_width)
+        effects.addRow(self.tr("Color"), self._outline_color)
+        effects.addRow(self._shadow_enabled)
+        effects.setAlignment(self._shadow_enabled, Qt.AlignmentFlag.AlignLeft)
+        effects.addRow(self.tr("X"), self._shadow_x)
+        effects.addRow(self.tr("Y"), self._shadow_y)
+        effects.addRow(self.tr("Color"), self._shadow_color)
         editor_layout.addLayout(effects)
 
         background_form = QFormLayout()
+        background_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         background_form.setContentsMargins(0, 0, 0, 0)
         self._background_shape = QComboBox(self)
         self._background_shape.setObjectName("movix-graphics-background-shape")
@@ -321,6 +324,7 @@ class _GraphicsPanel(QGroupBox):
         editor_layout.addLayout(background_form)
 
         fade_form = QFormLayout()
+        fade_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         fade_form.setContentsMargins(0, 0, 0, 0)
         self._fade_in = QSpinBox(self)
         self._fade_in.setObjectName("movix-graphics-fade-in")
@@ -334,7 +338,7 @@ class _GraphicsPanel(QGroupBox):
         fade_form.addRow(self.tr("Fade out"), self._fade_out)
         editor_layout.addLayout(fade_form)
 
-        buttons = QHBoxLayout()
+        buttons = QVBoxLayout()
         self._apply = QPushButton(self.tr("Apply"), self)
         self._apply.setObjectName("movix-graphics-apply")
         self._cancel = QPushButton(self.tr("Cancel"), self)
@@ -717,7 +721,7 @@ class _GraphicsPanel(QGroupBox):
             ),
             size_fraction=_to_fraction(self._size.value()),
             color=_parse_color(self._color.text(), origin.color),
-            alignment=self._alignment.currentData(),
+            alignment=GraphicsAlignment(self._alignment.currentData()),
             line_spacing=_to_fraction(self._line_spacing.value()),
             letter_spacing=_to_fraction(self._letter_spacing.value()),
             outline=GraphicsOutline(
@@ -746,7 +750,7 @@ class _GraphicsPanel(QGroupBox):
     ) -> GraphicsShapeStyle | None:
         if origin is None:
             return None
-        shape = self._background_shape.currentData()
+        shape = GraphicsShape(self._background_shape.currentData())
         fallback = origin.color
         color = _parse_color(self._background_color.text(), fallback)
         if shape is GraphicsShape.SOLID:

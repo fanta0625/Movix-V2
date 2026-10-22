@@ -220,3 +220,148 @@ def test_effect_controls_fit_narrow_inspector(
         _dispose_window(window, qt_application)
         qt_application.setFont(original_font)
         translation.close()
+
+
+@pytest.mark.parametrize("page_key", [
+    "video", "keyframes", "color", "audio", "transitions", "captions", "text",
+])
+@pytest.mark.parametrize("locale", ["en", "zh_CN"])
+@pytest.mark.parametrize("font_scale", [1.0, 1.25])
+def test_other_property_pages_fit_narrow_inspector(
+    qt_application, qt_render_font, tmp_path: Path,
+    page_key: str, locale: str, font_scale: float,
+) -> None:
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import (
+        QAbstractButton, QComboBox, QLabel, QLineEdit, QPushButton, QWidget,
+    )
+
+    from movix.ui.qt._translation import _QtTranslationOwner
+    from movix.ui.qt.semantic_theme import _QtSemanticThemeOwner
+
+    theme = _QtSemanticThemeOwner(application=qt_application)
+    translation = _QtTranslationOwner(
+        application=qt_application, _locale_name=locale
+    )
+    original_font = QFont(qt_application.font())
+    font = QFont(qt_render_font)
+    font.setPointSizeF(font.pointSizeF() * font_scale)
+    qt_application.setFont(font)
+    window = WorkspaceWindow()
+    try:
+        _, driver, timeline, session, _ = _select(
+            window, qt_application, _project(tmp_path / "properties.movix")
+        )
+        window.resize(1200, 720)
+        driver.open_inspector_page(page_key)
+        if page_key == "text":
+            button = driver.find_child(
+                QPushButton, "movix-graphics-add-track"
+            )
+            driver._click_widget(button, description="add graphics track")
+        if page_key in ("text", "captions"):
+            name = ("movix-graphics-add-title" if page_key == "text"
+                    else "captionTrackAdd")
+            button = driver.find_child(QPushButton, name)
+            driver._click_widget(button, description="create editable object")
+        runtime = window._current_runtime()
+        if page_key == "text":
+            assert runtime.graphics_panel._objects.count() == 1
+            assert runtime.graphics_panel._apply.isEnabled()
+            panel = runtime.graphics_panel
+            previous_text = panel._title_text.toPlainText()
+            before = session.observe().editing.history.entry_count
+            driver._click_widget(panel._title_text, description="edit title")
+            QTest.keyClick(
+                panel._title_text, Qt.Key.Key_A,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+            QTest.keyClicks(panel._title_text, "Layout title")
+            driver._click_widget(panel._apply, description="apply title")
+            driver.wait_for(
+                lambda: session.observe().editing.history.entry_count
+                == before + 1,
+                description="title edit committed once",
+            )
+            timeline.click_undo()
+            assert panel._title_text.toPlainText() == previous_text
+            timeline.click_redo()
+            assert panel._title_text.toPlainText() == "Layout title"
+        elif page_key == "captions":
+            assert runtime.caption_panel.track.count() == 1
+            driver.add_caption_cue(text="Caption", start=0, end=10)
+            assert driver.caption_cue_count() == 1
+        layout = runtime.workspace_layout
+        delta = layout.upper_splitter.sizes()[1] - 360
+        _run_splitter_drag(
+            layout.upper_splitter, 1, (delta,), delta, layout=layout,
+        )
+        for _ in range(8):
+            driver.process_events()
+        scroll = runtime.program_settings_panel.inspector.stack.currentWidget()
+        content = scroll.widget()
+        failures = []
+        if content.width() > scroll.viewport().width():
+            failures.append(("page overflow", content.width(),
+                             scroll.viewport().width()))
+        for widget in content.findChildren(QWidget):
+            if not widget.isVisibleTo(content):
+                continue
+            if isinstance(widget, (QAbstractButton, QComboBox, QLabel,
+                                   QLineEdit)):
+                if widget.width() < widget.minimumSizeHint().width():
+                    failures.append((widget.objectName(),
+                                     getattr(widget, "text", lambda: "")(),
+                                     widget.width(),
+                                     widget.minimumSizeHint().width()))
+        for button in content.findChildren(QPushButton):
+            if button.isVisibleTo(content) and button.isEnabled():
+                driver._scroll_to_widget(button, description=button.objectName())
+                assert scroll.viewport().rect().contains(
+                    button.mapTo(scroll.viewport(), button.rect().center())
+                )
+        rendered = content.grab()
+        assert not rendered.isNull()
+        assert rendered.save(str(tmp_path / f"{page_key}.png"))
+        if page_key == "text":
+            # A separate track avoids overlapping the title at the playhead.
+            for name in ("movix-graphics-add-track", "movix-graphics-add-graphic"):
+                button = driver.find_child(QPushButton, name)
+                driver._click_widget(button, description=name)
+            panel = runtime.graphics_panel
+            assert panel._objects.count() == 2
+            index = next(i for i, row in enumerate(panel._rows)
+                         if row.kind == "graphic")
+            driver._scroll_to_widget(
+                panel._objects, description="graphics object list"
+            )
+            item = panel._objects.item(index)
+            panel._objects.scrollToItem(item)
+            QTest.mouseClick(
+                panel._objects.viewport(), Qt.MouseButton.LeftButton,
+                pos=panel._objects.visualItemRect(item).center(),
+            )
+            driver.process_events()
+            driver._click_widget(
+                panel._background_shape, description="choose solid shape"
+            )
+            QTest.keyClick(panel._background_shape, Qt.Key.Key_End)
+            QTest.keyClick(panel._background_shape, Qt.Key.Key_Return)
+            driver._click_widget(panel._apply, description="apply shape")
+            driver.wait_for(
+                lambda: panel._selected_item().shape.shape.value == "solid",
+                description="solid graphic committed",
+            )
+            timeline.click_undo()
+            assert panel._selected_item().shape.shape.value == "rectangle"
+            timeline.click_redo()
+            assert panel._selected_item().shape.shape.value == "solid"
+        assert not failures, (failures, sorted(
+            ((w.minimumSizeHint().width(), w.objectName(),
+              type(w).__name__) for w in content.findChildren(QWidget)
+             if w.isVisibleTo(content)), reverse=True,
+        )[:12])
+    finally:
+        _dispose_window(window, qt_application)
+        qt_application.setFont(original_font)
+        translation.close()

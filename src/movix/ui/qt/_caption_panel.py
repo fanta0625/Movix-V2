@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -124,7 +123,8 @@ class _CaptionColorEditor(QGroupBox):
 
     def __init__(self, title: str, prefix: str, parent: QWidget) -> None:
         super().__init__(title, parent)
-        layout = QHBoxLayout(self)
+        layout = QFormLayout(self)
+        layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.setContentsMargins(0, 0, 0, 0)
         self._channels: dict[str, QSpinBox] = {}
         for name in ("Red", "Green", "Blue", "Alpha"):
@@ -132,8 +132,7 @@ class _CaptionColorEditor(QGroupBox):
             editor.setObjectName(prefix + name)
             editor.setRange(0, 255)
             editor.setAccessibleName(self.tr(name))
-            layout.addWidget(QLabel(self.tr(name), self))
-            layout.addWidget(editor)
+            layout.addRow(self.tr(name), editor)
             self._channels[name.lower()] = editor
 
     def value(self) -> CaptionColor:
@@ -181,6 +180,7 @@ class _CaptionCuePanel(QGroupBox):
         )
         layout.addWidget(self.list)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.start = QSpinBox(self)
         self.start.setObjectName("captionCueStart")
         self.start.setRange(0, 2_147_483_647)
@@ -198,7 +198,7 @@ class _CaptionCuePanel(QGroupBox):
         form.addRow(self.tr("End frame"), self.end)
         form.addRow(self.tr("Text"), self.text)
         layout.addLayout(form)
-        buttons = QHBoxLayout()
+        buttons = QVBoxLayout()
         self.add = QPushButton(self.tr("Add cue"), self)
         self.add.setObjectName("captionCueAdd")
         self.apply = QPushButton(self.tr("Apply cue"), self)
@@ -463,7 +463,12 @@ class _CaptionStylePanel(QGroupBox):
         self._locked = False
         layout = QVBoxLayout(self)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.family = QComboBox(self)
+        self.family.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.family.setMinimumContentsLength(12)
         self.family.setObjectName("captionFontFamily")
         self.family.setEditable(False)
         self.weight = QComboBox(self)
@@ -533,22 +538,28 @@ class _CaptionStylePanel(QGroupBox):
         )
         for widget in (self.color,):
             layout.addWidget(widget)
-        outline_row = QHBoxLayout()
-        outline_row.addWidget(self.outline_enabled)
+        outline_row = QVBoxLayout()
+        outline_row.addWidget(
+            self.outline_enabled, 0, Qt.AlignmentFlag.AlignLeft
+        )
         outline_row.addWidget(QLabel(self.tr("Width (\u2030)"), self))
         outline_row.addWidget(self.outline_width)
         layout.addLayout(outline_row)
         layout.addWidget(self.outline_color)
-        shadow_row = QHBoxLayout()
-        shadow_row.addWidget(self.shadow_enabled)
+        shadow_row = QVBoxLayout()
+        shadow_row.addWidget(
+            self.shadow_enabled, 0, Qt.AlignmentFlag.AlignLeft
+        )
         shadow_row.addWidget(QLabel(self.tr("Offset X (\u2030)"), self))
         shadow_row.addWidget(self.shadow_x)
         shadow_row.addWidget(QLabel(self.tr("Offset Y (\u2030)"), self))
         shadow_row.addWidget(self.shadow_y)
         layout.addLayout(shadow_row)
         layout.addWidget(self.shadow_color)
-        background_row = QHBoxLayout()
-        background_row.addWidget(self.background_enabled)
+        background_row = QVBoxLayout()
+        background_row.addWidget(
+            self.background_enabled, 0, Qt.AlignmentFlag.AlignLeft
+        )
         background_row.addWidget(QLabel(self.tr("Padding (\u2030)"), self))
         background_row.addWidget(self.background_padding)
         layout.addLayout(background_row)
@@ -564,8 +575,12 @@ class _CaptionStylePanel(QGroupBox):
         self.font_status.setObjectName("captionFontStatus")
         self.font_status.setWordWrap(True)
         layout.addWidget(self.font_status)
-        replace_row = QHBoxLayout()
+        replace_row = QVBoxLayout()
         self.replacement_family = QComboBox(self)
+        self.replacement_family.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.replacement_family.setMinimumContentsLength(12)
         self.replacement_family.setObjectName("captionReplacementFamily")
         self.replacement_summary = QLabel(self)
         self.replacement_summary.setObjectName("captionReplacementSummary")
@@ -774,6 +789,7 @@ class _CaptionPanel(QGroupBox):
         self._font_status: dict[str, str] = {}
         layout = QVBoxLayout(self)
         track_form = QFormLayout()
+        track_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.track = QComboBox(self)
         self.track.setObjectName("captionTrackSelect")
         self.language = QLineEdit(self)
@@ -786,7 +802,7 @@ class _CaptionPanel(QGroupBox):
         track_form.addRow(self.tr("Language (BCP-47)"), self.language)
         track_form.addRow(self.tr("Track name"), self.name)
         layout.addLayout(track_form)
-        track_buttons = QHBoxLayout()
+        track_buttons = QVBoxLayout()
         self.add_track = QPushButton(self.tr("Add caption track"), self)
         self.add_track.setObjectName("captionTrackAdd")
         self.rename_track = QPushButton(self.tr("Rename track"), self)
@@ -799,7 +815,7 @@ class _CaptionPanel(QGroupBox):
                        self.apply_language):
             track_buttons.addWidget(button)
         layout.addLayout(track_buttons)
-        main_row = QHBoxLayout()
+        main_row = QVBoxLayout()
         self.set_main = QPushButton(self.tr("Set as main captions"), self)
         self.set_main.setObjectName("captionMainSet")
         self.clear_main = QPushButton(self.tr("Clear main captions"), self)
@@ -820,6 +836,7 @@ class _CaptionPanel(QGroupBox):
         self.style = _CaptionStylePanel(self)
         layout.addWidget(self.style)
         delivery_form = QFormLayout()
+        delivery_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.burn_in_status = QLabel(self)
         self.burn_in_status.setObjectName("captionBurnInStatus")
         self.burn_in_status.setWordWrap(True)
@@ -829,7 +846,7 @@ class _CaptionPanel(QGroupBox):
         delivery_form.addRow(self.tr("Burn-in"), self.burn_in_status)
         delivery_form.addRow(self.tr("SRT sidecar"), self.sidecar_status)
         layout.addLayout(delivery_form)
-        delivery_buttons = QHBoxLayout()
+        delivery_buttons = QVBoxLayout()
         self.import_srt = QPushButton(self.tr("Import SRT\u2026"), self)
         self.import_srt.setObjectName("captionImportSrt")
         self.export_sidecar = QPushButton(self.tr("Export SRT sidecar\u2026"),

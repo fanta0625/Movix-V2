@@ -80,7 +80,7 @@ class ClipColorPanel(QWidget):
         self.setObjectName("movix-preview-color")
         self.setMinimumWidth(0)
         self.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self._projection: ClipColorProjection | None = None
         self._fields: dict[str, QLineEdit] = {}
@@ -110,31 +110,30 @@ class ClipColorPanel(QWidget):
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(4)
-        grid.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
+        grid.setSizeConstraint(QGridLayout.SizeConstraint.SetMinimumSize)
         for index, (name, label, object_name, suffix) in enumerate(_COLOR_FIELDS):
             caption = QLabel(
                 f"{self.tr(label)}{(' (' + suffix + ')') if suffix else ''}",
                 self,
             )
             caption.setMinimumWidth(0)
-            grid.addWidget(caption, index // 3, (index % 3) * 2)
+            grid.addWidget(caption, index, 0)
             editor = QLineEdit(self)
             editor.setObjectName(object_name)
             editor.setAccessibleName(self.tr(label))
             editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-            editor.setMinimumWidth(0)
-            editor.setMaximumWidth(72)
+            editor.setMinimumWidth(96)
             editor.setSizePolicy(
-                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
             )
             editor.editingFinished.connect(
                 lambda field=name: self._commit_field(field)
             )
-            grid.addWidget(editor, index // 3, (index % 3) * 2 + 1)
+            grid.addWidget(editor, index, 1)
             self._fields[name] = editor
         layout.addLayout(grid)
 
-        actions = QHBoxLayout()
+        actions = QVBoxLayout()
         self._reset_button = QPushButton(self.tr("Reset Color"), self)
         self._reset_button.setObjectName("movix-color-reset")
         self._reset_button.clicked.connect(self._reset)
@@ -142,10 +141,12 @@ class ClipColorPanel(QWidget):
         self._bypass_check = QCheckBox(self.tr("Bypass (monitor only)"), self)
         self._bypass_check.setObjectName("movix-color-bypass")
         self._bypass_check.toggled.connect(self._on_bypass_toggled)
-        actions.addWidget(self._bypass_check, 1)
+        actions.addWidget(
+            self._bypass_check, 0, Qt.AlignmentFlag.AlignLeft
+        )
         layout.addLayout(actions)
 
-        interpretation_actions = QHBoxLayout()
+        interpretation_actions = QVBoxLayout()
         self._check_button = QPushButton(self.tr("Check Input Color"), self)
         self._check_button.setObjectName("movix-color-check-input")
         self._check_button.clicked.connect(self.check_input_requested.emit)
