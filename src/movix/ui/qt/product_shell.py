@@ -6397,22 +6397,25 @@ class WorkspaceWindow(QMainWindow):
     ) -> None:
         if not isinstance(action, str):
             return
-        tab = next(
-            (
-                item
-                for item in self._workspace.observe().tabs
-                if item.tab_id == runtime.tab_id
-            ),
-            None,
-        )
-        if tab is None:
+        if self._live_command_tab(runtime) is None:
             return
         projection_owner = runtime.render_owner.projection
         if projection_owner is None:
             return
-        target = self._target_for_tab(tab)
 
         def dispatch(command_id: CommandId, payload: object) -> None:
+            # Rename opens a modal prompt. Its nested event loop can publish
+            # interactions and rebuild the tab runtime, so the command target is
+            # re-derived here, right before dispatch - the same rule the
+            # Track-header dispatch follows after its own modal prompt. The
+            # authored identity stays frozen: the tab runtime the menu belongs
+            # to and the marker id. A tab that closed, switched away or was
+            # rebuilt is rejected with zero side effects instead of writing the
+            # rename into another context.
+            tab = self._live_command_tab(runtime)
+            if tab is None:
+                return
+            target = self._target_for_tab(tab)
             snapshot = self._command_router.snapshot()
             result = self._command_router.dispatch(
                 WorkspaceCommandInvocation(
@@ -6448,6 +6451,11 @@ class WorkspaceWindow(QMainWindow):
             if current_name is None:
                 return
             renamed = self._prompt_marker_name(current_name)
+            # The prompt's nested loop publishes the modal interaction state.
+            # Republish it now so the router's command gate reflects the closed
+            # dialog before the rename is dispatched (the Track-header rename
+            # prompt does the same).
+            self._publish_qt_interaction()
             if renamed is None:
                 return
             if not renamed.strip():
@@ -6750,7 +6758,7 @@ class WorkspaceWindow(QMainWindow):
             # for every executed command and not only for the deleting ones.
             target = result.origin.target
             runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
-            tab = None if runtime is None else self._track_header_tab(runtime)
+            tab = None if runtime is None else self._live_command_tab(runtime)
             if runtime is not None and tab is not None:
                 self._prune_deleted_selection(runtime, tab)
         self._sync_from_workspace()
@@ -9044,7 +9052,7 @@ class WorkspaceWindow(QMainWindow):
         else:
             return None
         self._publish_qt_interaction()
-        tab = self._track_header_tab(runtime)
+        tab = self._live_command_tab(runtime)
         if tab is None:
             return None
         target = self._target_for_tab(tab)
@@ -9158,7 +9166,7 @@ class WorkspaceWindow(QMainWindow):
         else:
             return None
 
-        tab = self._track_header_tab(runtime)
+        tab = self._live_command_tab(runtime)
         if tab is None:
             return None
         target = self._target_for_tab(tab)
@@ -9248,10 +9256,17 @@ class WorkspaceWindow(QMainWindow):
                     pass
         return result
 
-    def _track_header_tab(
+    def _live_command_tab(
         self,
         runtime: _TabRuntime,
     ) -> ProjectTabState | None:
+        """The tab this runtime still owns, or ``None`` when it is gone.
+
+        A command that can return from a modal prompt re-checks this twice: when
+        the intent arrives and again right before dispatch, so a closed,
+        switched-away or rebuilt tab can never receive the edit.
+        """
+
         state = self._workspace.observe()
         if state.current_tab_id != runtime.tab_id:
             return None

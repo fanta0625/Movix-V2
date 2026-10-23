@@ -40,6 +40,373 @@ def _observed_value(observe: Callable[[], Any] | None) -> Any:
         return f"<observe failed: {type(error).__name__}: {error}>"
 
 
+_MODAL_DIALOG_TIMEOUT_MS = 15_000
+# The caller's own wait must outlive the answerer, so a dialog that never
+# appears reports the answerer's diagnostic (and the dialogs it did observe)
+# instead of a bare outer timeout.
+_MODAL_DIALOG_WAIT_MS = _MODAL_DIALOG_TIMEOUT_MS + 2_000
+_MODAL_DIALOG_POLL_MS = 5
+
+
+class _ModalDialogAnswer:
+    """Answer the one real modal dialog this user gesture is about to open.
+
+    ``arm`` must run before the gesture. The answer is polled on a wall-clock
+    timer rather than an attempt budget: a gesture pumps unrelated Qt events
+    between arming and the dialog appearing, and an attempt budget spent on
+    those turns leaves ``QDialog.exec()`` running its nested loop forever - a
+    hang with no test failure.
+
+    Ownership is decided before anything is clicked, typed or rejected:
+
+    * a dialog that already existed when ``arm`` ran is not this gesture's
+      dialog and is never answered;
+    * the dialog must belong to the window that owns the gesture (``owner``
+      or one of its ancestors), so another window's prompt is left alone;
+    * only a positively identified dialog is ever rejected, which is what
+      ends the nested loop after a failed answer. A target that never appears,
+      or an unrelated dialog, is never closed to "unlock" the caller: the
+      bounded wait keeps polling until its deadline and then fails.
+
+    The per-test process watchdog in ``tests/ui/conftest.py`` stays the final
+    protection for a nested loop this class never owned.
+    """
+
+    def __init__(
+        self,
+        *,
+        description: str,
+        find: Callable[[], Any],
+        answer: Callable[[Any], None],
+        owner: Any | None = None,
+        timeout_ms: int = _MODAL_DIALOG_TIMEOUT_MS,
+    ) -> None:
+        if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int):
+            raise TypeError("timeout_ms must be an integer")
+        if timeout_ms <= 0:
+            raise ValueError("timeout_ms must be positive")
+        self.description = description
+        self._find = find
+        self._answer = answer
+        self._owner = owner
+        self._timeout_ms = timeout_ms
+        self.finished = False
+        self.error: BaseException | None = None
+        self.poll_attempts = 0
+        self.empty_polls = 0
+        self._armed = False
+        self._deadline = 0.0
+        self._dialogs_at_arm: list[Any] = []
+        self._owned_dialog: Any | None = None
+
+    def arm(self) -> None:
+        from PySide6.QtCore import QTimer
+
+        if self._armed:
+            raise AssertionError(
+                f"{self.description} answerer is already armed"
+            )
+        self._armed = True
+        # Hold the wrappers so identity comparison keeps working: a dialog
+        # that is already visible belongs to an earlier interaction.
+        self._dialogs_at_arm = _visible_dialogs()
+        self._deadline = time.monotonic() + self._timeout_ms / 1_000
+        QTimer.singleShot(0, self._poll)
+
+    def observe(self) -> str:
+        if self.error is not None:
+            return str(self.error)
+        if self.finished:
+            return "answered"
+        return f"waiting ({self.poll_attempts} polls)"
+
+    def raise_error(self) -> None:
+        if self.error is not None:
+            raise self.error
+
+    def stop(self) -> None:
+        """Stop polling without answering anything.
+
+        The caller uses this on every exit path, including a gesture that
+        raised: a poller left behind would answer a prompt that belongs to a
+        later operation, and nothing here is rejected (an unrelated dialog must
+        never be closed to unblock a caller).
+        """
+
+        self.finished = True
+
+    def _poll(self) -> None:
+        from PySide6.QtCore import QTimer
+
+        if self.finished:
+            return
+        self.poll_attempts += 1
+        dialog = self._candidate()
+        if dialog is not None:
+            self._answer_dialog(dialog)
+            return
+        self.empty_polls += 1
+        if time.monotonic() >= self._deadline:
+            self._fail(f"{self.description} did not appear")
+            return
+        QTimer.singleShot(_MODAL_DIALOG_POLL_MS, self._poll)
+
+    def _candidate(self) -> Any | None:
+        """The visible dialog this gesture owns, or ``None``."""
+
+        try:
+            dialog = self._find()
+        except RuntimeError as error:
+            # A wrapper whose C++ object is already gone is not a candidate;
+            # anything else is a real error.
+            if not _is_deleted_qt_object_error(error):
+                raise
+            return None
+        if dialog is None:
+            return None
+        if any(dialog is existing for existing in self._dialogs_at_arm):
+            return None
+        if not _dialog_belongs_to(dialog, self._owner):
+            return None
+        return dialog
+
+    def _answer_dialog(self, dialog: Any) -> None:
+        self._owned_dialog = dialog
+        try:
+            self._answer(dialog)
+        except AssertionError as error:
+            self._close_with_failure(
+                AssertionError(f"{self.description}: {error}")
+            )
+            return
+        except Exception as error:  # noqa: BLE001 - must still close the loop
+            # A real error ends the nested loop too, and `raise_error` re-raises
+            # it with its original type instead of hiding it in a timeout.
+            self._close_with_failure(error)
+            return
+        if _dialog_is_shown(dialog):
+            self._close_with_failure(
+                AssertionError(
+                    f"{self.description} is still open after the answer"
+                )
+            )
+            return
+        self.finished = True
+
+    def _fail(self, message: str) -> None:
+        self._close_with_failure(AssertionError(message))
+
+    def _close_with_failure(self, error: BaseException) -> None:
+        if isinstance(error, AssertionError):
+            self.error = AssertionError(f"{error} ({self._observed()})")
+        else:
+            self.error = error
+        self.finished = True
+        dialog = self._owned_dialog
+        if dialog is None:
+            # No dialog was ever identified as this gesture's, so nothing may
+            # be rejected: an unrelated prompt must not be closed to unblock
+            # the caller.
+            return
+        if _dialog_is_shown(dialog):
+            # The gesture is blocked inside this dialog's nested loop, so
+            # rejecting the identified dialog is the only way to return.
+            _reject_dialog(dialog)
+
+    def _observed(self) -> str:
+        from PySide6.QtWidgets import QApplication
+
+        application = QApplication.instance()
+        if application is None:
+            return "no QApplication"
+        visible = [
+            _widget_label(widget)
+            for widget in application.topLevelWidgets()
+            if _is_visible_dialog(widget)
+        ]
+        return (
+            f"active modal: {_widget_label(application.activeModalWidget())}; "
+            f"visible dialogs: {visible}; polls: {self.poll_attempts} "
+            f"({self.empty_polls} without a candidate)"
+        )
+
+
+def _widget_label(widget: Any) -> str:
+    """A short diagnostic label for a widget, tolerating a deleted object."""
+
+    if widget is None:
+        return "None"
+    try:
+        return f"{type(widget).__name__}/{widget.objectName()}"
+    except RuntimeError as error:
+        if not _is_deleted_qt_object_error(error):
+            raise
+        return f"{type(widget).__name__}/<deleted>"
+
+
+def _visible_dialogs() -> list[Any]:
+    from PySide6.QtWidgets import QApplication
+
+    return [
+        widget
+        for widget in QApplication.topLevelWidgets()
+        if _is_visible_dialog(widget)
+    ]
+
+
+def _is_visible_dialog(widget: Any) -> bool:
+    """Whether a top-level widget is a shown ``QDialog``.
+
+    A Python wrapper whose C++ object is already gone must not raise here:
+    late callbacks run during teardown.
+    """
+
+    from PySide6.QtWidgets import QDialog
+
+    if not isinstance(widget, QDialog):
+        return False
+    return _dialog_is_shown(widget)
+
+
+def _dialog_is_shown(dialog: Any) -> bool:
+    try:
+        return bool(dialog.isVisible())
+    except RuntimeError as error:
+        if _is_deleted_qt_object_error(error):
+            return False
+        raise
+
+
+def _dialog_belongs_to(dialog: Any, owner: Any | None) -> bool:
+    """Whether the dialog is parented to the widget window owning a gesture.
+
+    Production prompts are parented to the Workspace window, so walking the
+    dialog's parent chain is what separates this gesture's prompt from an
+    unrelated one. Without an owner every dialog passes, which callers that
+    drive a single standalone dialog rely on.
+    """
+
+    if owner is None:
+        return True
+    parent = dialog.parentWidget()
+    while parent is not None:
+        if parent is owner:
+            return True
+        parent = parent.parentWidget()
+    return False
+
+
+def _reject_dialog(dialog: Any) -> None:
+    try:
+        dialog.reject()
+    except RuntimeError as error:
+        if not _is_deleted_qt_object_error(error):
+            raise
+
+
+def _click_dialog_button(dialog: Any, object_name: str) -> None:
+    """Click one real message-dialog action button."""
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    button = dialog.findChild(QPushButton, object_name)
+    if button is None:
+        raise AssertionError(f"dialog has no {object_name!r} button")
+    if not button.isVisible() or not button.isEnabled():
+        raise AssertionError(
+            f"dialog button {object_name!r} is not clickable "
+            f"(visible={button.isVisible()}, enabled={button.isEnabled()})"
+        )
+    QTest.mouseClick(
+        button,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        _clickable_center(button),
+    )
+
+
+class _InputDialogAnswer(_ModalDialogAnswer):
+    """Answer the next real ``QInputDialog`` text prompt of one gesture.
+
+    A prompt can be shown before it becomes the active modal widget, so the
+    visible top-level prompts are searched as a fallback instead of treating
+    the first ``None`` as "never appears". The inherited ownership check still
+    decides whether a found prompt may be answered at all.
+    """
+
+    def __init__(
+        self,
+        *,
+        description: str,
+        value: str | None,
+        accept: bool,
+        owner: Any | None = None,
+        timeout_ms: int = _MODAL_DIALOG_TIMEOUT_MS,
+    ) -> None:
+        self._value = value
+        self._accept = accept
+        super().__init__(
+            description=description,
+            find=_find_input_dialog,
+            answer=self._answer_input_dialog,
+            owner=owner,
+            timeout_ms=timeout_ms,
+        )
+
+    def _answer_input_dialog(self, dialog: Any) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QLineEdit
+
+        editor = dialog.findChild(QLineEdit)
+        if editor is None:
+            raise AssertionError("the prompt has no text editor")
+        editor.setFocus()
+        if not self._accept:
+            QTest.keyClick(dialog, Qt.Key.Key_Escape)
+            return
+        editor.selectAll()
+        if self._value:
+            QTest.keyClicks(editor, self._value)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+
+
+def _find_input_dialog() -> Any:
+    from PySide6.QtWidgets import QApplication, QInputDialog
+
+    dialog = QApplication.activeModalWidget()
+    if isinstance(dialog, QInputDialog):
+        return dialog
+    return next(
+        (
+            widget
+            for widget in QApplication.topLevelWidgets()
+            if isinstance(widget, QInputDialog) and widget.isVisible()
+        ),
+        None,
+    )
+
+
+def _clickable_center(widget: Any) -> Any:
+    """The point a real pointer can press: the middle of the painted part.
+
+    A control inside a scrolled strip can be clipped by its viewport, and Qt
+    then refuses a press that lands outside the part the user can see. Clicking
+    the geometric center of a half-hidden tab would therefore never reach it,
+    while the pointer can only hit what is drawn. The visible part only differs
+    from the whole widget when the control is really clipped.
+    """
+
+    rect = widget.rect()
+    visible = widget.visibleRegion().boundingRect()
+    if visible.isEmpty():
+        return rect.center()
+    shown = rect.intersected(visible)
+    return rect.center() if shown.isEmpty() else shown.center()
+
+
 def wait_for(
     predicate: Callable[[], bool],
     *,
@@ -222,14 +589,13 @@ class QtSemanticDriver:
             raise AssertionError(f"{description} is not enabled")
         self._scroll_to_widget(widget, description=description)
         if position is None:
-            QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
-        else:
-            QTest.mouseClick(
-                widget,
-                Qt.MouseButton.LeftButton,
-                Qt.KeyboardModifier.NoModifier,
-                position,
-            )
+            position = _clickable_center(widget)
+        QTest.mouseClick(
+            widget,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            position,
+        )
         self.process_events()
 
     def _reveal_inspector(self, widget: Any) -> None:
@@ -1874,45 +2240,60 @@ class TimelineDriver(QtSemanticDriver):
             )
         )
 
-    def set_main_track(self, index: int = 0, *, accept: bool = True) -> None:
-        from PySide6.QtCore import QTimer, Qt
-        from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+    def set_main_track(
+        self,
+        index: int = 0,
+        *,
+        accept: bool = True,
+        before_gesture: Callable[[], None] | None = None,
+    ) -> None:
+        """Confirm the main-Track switch through the real Track menu.
 
-        self._open_track_menu(index)
-        state: dict[str, Any] = {"attempts": 0, "finished": False}
+        ``before_gesture`` runs after the answer is armed and before the menu
+        action is clicked, which is the only place a test can inject events
+        that are unrelated to the dialog (see
+        ``tests/ui/test_qt_modal_dialog_answer_regression.py``).
+        """
 
-        def drive_confirmation() -> None:
+        from PySide6.QtWidgets import QApplication, QDialog
+
+        def find() -> Any:
             dialog = QApplication.activeModalWidget()
-            if not isinstance(dialog, QDialog) or dialog.objectName() != (
-                "movix-set-main-track-confirmation"
-            ):
-                state["attempts"] += 1
-                if state["attempts"] < 100:
-                    QTimer.singleShot(0, drive_confirmation)
-                else:
-                    state["error"] = "Main Track confirmation did not appear"
-                    state["finished"] = True
-                    if isinstance(dialog, QDialog):
-                        QTest.keyClick(dialog, Qt.Key.Key_Escape)
-                return
-            button = dialog.findChild(
-                QPushButton,
-                "movix-message-dialog-confirm" if accept
+            if not isinstance(dialog, QDialog):
+                return None
+            if dialog.objectName() != "movix-set-main-track-confirmation":
+                return None
+            return dialog
+
+        def answer(dialog: Any) -> None:
+            _click_dialog_button(
+                dialog,
+                "movix-message-dialog-confirm"
+                if accept
                 else "movix-message-dialog-cancel",
             )
-            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-            state["finished"] = True
 
-        QTimer.singleShot(0, drive_confirmation)
-        self._click_track_action("set_main_track")
-        self.wait_for(
-            lambda: state["finished"],
-            description="Main Track confirmation interaction to finish",
-            observe=lambda: state,
+        confirmation = _ModalDialogAnswer(
+            description="Main Track confirmation",
+            find=find,
+            answer=answer,
+            owner=self.root.window(),
         )
-        if "error" in state:
-            raise AssertionError(state["error"])
+        self._open_track_menu(index)
+        confirmation.arm()
+        if before_gesture is not None:
+            before_gesture()
+        try:
+            self._click_track_action("set_main_track")
+            self.wait_for(
+                lambda: confirmation.finished,
+                description="Main Track confirmation interaction to finish",
+                observe=confirmation.observe,
+                timeout_ms=_MODAL_DIALOG_WAIT_MS,
+            )
+        finally:
+            confirmation.stop()
+        confirmation.raise_error()
 
     def clear_main_track(self, index: int = 0) -> None:
         self._open_track_menu(index)
@@ -2181,74 +2562,36 @@ class TimelineDriver(QtSemanticDriver):
         value: str | None,
         *,
         accept: bool = True,
+        before_gesture: Callable[[], None] | None = None,
     ) -> None:
+        """Rename a Track through its real text prompt.
+
+        ``before_gesture`` runs after the answer is armed and before the menu
+        action is clicked (see ``set_main_track``).
+        """
+
         self._open_track_menu(index)
 
-        from PySide6.QtCore import QTimer, Qt
-        from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import (
-            QApplication,
-            QDialog,
-            QInputDialog,
-            QLineEdit,
+        rename = _InputDialogAnswer(
+            description="Rename Track dialog",
+            value=value,
+            accept=accept,
+            owner=self.root.window(),
         )
-
-        callback_state: dict[str, Any] = {
-            "attempts": 0,
-            "finished": False,
-            "error": None,
-        }
-
-        def finish_with_error(message: str) -> None:
-            callback_state["error"] = AssertionError(message)
-            callback_state["finished"] = True
-            modal = QApplication.activeModalWidget()
-            if isinstance(modal, QDialog):
-                modal.reject()
-
-        def drive_dialog() -> None:
-            dialog = QApplication.activeModalWidget()
-            if not isinstance(dialog, QInputDialog):
-                dialog = next(
-                    (
-                        widget
-                        for widget in QApplication.topLevelWidgets()
-                        if isinstance(widget, QInputDialog)
-                        and widget.isVisible()
-                    ),
-                    None,
-                )
-            if dialog is None:
-                callback_state["attempts"] += 1
-                if callback_state["attempts"] < 100:
-                    QTimer.singleShot(0, drive_dialog)
-                else:
-                    finish_with_error("Rename Track dialog did not appear")
-                return
-            editor = dialog.findChild(QLineEdit)
-            if editor is None:
-                finish_with_error("Rename Track dialog has no text editor")
-                return
-            editor.setFocus()
-            if not accept:
-                QTest.keyClick(dialog, Qt.Key.Key_Escape)
-            else:
-                editor.selectAll()
-                if value:
-                    QTest.keyClicks(editor, value)
-                QTest.keyClick(editor, Qt.Key.Key_Return)
-            callback_state["finished"] = True
-
-        QTimer.singleShot(0, drive_dialog)
-        self._click_rename_action()
-        self.wait_for(
-            lambda: callback_state["finished"],
-            description="Rename Track dialog interaction to finish",
-            observe=lambda: callback_state,
-        )
-        error = callback_state["error"]
-        if error is not None:
-            raise error
+        rename.arm()
+        if before_gesture is not None:
+            before_gesture()
+        try:
+            self._click_rename_action()
+            self.wait_for(
+                lambda: rename.finished,
+                description="Rename Track dialog interaction to finish",
+                observe=rename.observe,
+                timeout_ms=_MODAL_DIALOG_WAIT_MS,
+            )
+        finally:
+            rename.stop()
+        rename.raise_error()
 
     def click_zoom_in(self) -> None:
         """Zoom in through the real Timeline toolbar button."""
@@ -3937,73 +4280,36 @@ class TimelineDriver(QtSemanticDriver):
         value: str | None,
         *,
         accept: bool = True,
+        before_gesture: Callable[[], None] | None = None,
     ) -> None:
+        """Rename a Sequence marker through its real text prompt.
+
+        ``before_gesture`` runs after the answer is armed and before the menu
+        action is clicked (see ``set_main_track``).
+        """
+
         self.open_marker_menu(marker_id)
 
-        from PySide6.QtCore import QTimer, Qt
-        from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import (
-            QApplication,
-            QDialog,
-            QInputDialog,
-            QLineEdit,
+        rename = _InputDialogAnswer(
+            description="Rename Marker dialog",
+            value=value,
+            accept=accept,
+            owner=self.root.window(),
         )
-
-        state: dict[str, Any] = {
-            "attempts": 0,
-            "finished": False,
-            "error": None,
-        }
-
-        def finish_with_error(message: str) -> None:
-            state["error"] = AssertionError(message)
-            state["finished"] = True
-            modal = QApplication.activeModalWidget()
-            if isinstance(modal, QDialog):
-                modal.reject()
-
-        def drive_dialog() -> None:
-            dialog = QApplication.activeModalWidget()
-            if not isinstance(dialog, QInputDialog):
-                dialog = next(
-                    (
-                        widget
-                        for widget in QApplication.topLevelWidgets()
-                        if isinstance(widget, QInputDialog) and widget.isVisible()
-                    ),
-                    None,
-                )
-            if dialog is None:
-                state["attempts"] += 1
-                if state["attempts"] < 100:
-                    QTimer.singleShot(0, drive_dialog)
-                else:
-                    finish_with_error("Rename Marker dialog did not appear")
-                return
-            editor = dialog.findChild(QLineEdit)
-            if editor is None:
-                finish_with_error("Rename Marker dialog has no text editor")
-                return
-            editor.setFocus()
-            if not accept:
-                QTest.keyClick(dialog, Qt.Key.Key_Escape)
-            else:
-                editor.selectAll()
-                if value:
-                    QTest.keyClicks(editor, value)
-                QTest.keyClick(editor, Qt.Key.Key_Return)
-            state["finished"] = True
-
-        QTimer.singleShot(0, drive_dialog)
-        self.click_marker_action("rename")
-        self.wait_for(
-            lambda: state["finished"],
-            description="Rename Marker dialog interaction to finish",
-            observe=lambda: state,
-        )
-        error = state["error"]
-        if error is not None:
-            raise error
+        rename.arm()
+        if before_gesture is not None:
+            before_gesture()
+        try:
+            self.click_marker_action("rename")
+            self.wait_for(
+                lambda: rename.finished,
+                description="Rename Marker dialog interaction to finish",
+                observe=rename.observe,
+                timeout_ms=_MODAL_DIALOG_WAIT_MS,
+            )
+        finally:
+            rename.stop()
+        rename.raise_error()
 
     def drag_clip_to_track(
         self,

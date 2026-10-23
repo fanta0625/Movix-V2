@@ -161,6 +161,12 @@ Item {
     property real markerActionMenuY: 0
     property string activeMarkerId: ""
     property real activeMarkerTime: 0
+    // Same rule as ``trackActionRows``: the rows are snapshotted when the menu
+    // opens. Binding the Repeater to ``currentMarkerActions()`` made closing
+    // the menu destroy the clicked row delegate while that delegate's own
+    // ``onClicked`` handler was still running the modal Rename prompt, which
+    // Qt treats as fatal.
+    property var markerActionRows: []
 
     signal trackHeaderActionRequested(string visualKey, string action)
     signal markerActionRequested(string markerId, string action, real time)
@@ -304,6 +310,7 @@ Item {
     function openMarkerActionMenu(markerId, markerTime, menuX, menuY) {
         root.activeMarkerId = markerId
         root.activeMarkerTime = markerTime
+        root.markerActionRows = currentMarkerActions()
         root.markerActionMenuKey = markerId === "" ? "__ruler__" : markerId
         markerActionMenuX = Math.max(4, Math.min(width - 180, menuX))
         markerActionMenuY = Math.max(4, Math.min(height - 220, menuY))
@@ -2353,7 +2360,7 @@ Item {
         width: 176
         height: Math.min(
             root.height - 8,
-            root.currentMarkerActions().length * 29 + 2
+            root.markerActionRows.length * 29 + 2
         )
         color: root.themeColor("elevated_surface")
         border.width: 1
@@ -2367,7 +2374,7 @@ Item {
             anchors.fill: parent
             anchors.margins: 1
             contentWidth: width
-            contentHeight: root.currentMarkerActions().length * 29
+            contentHeight: root.markerActionRows.length * 29
             clip: true
             boundsBehavior: Flickable.StopAtBounds
 
@@ -2387,7 +2394,7 @@ Item {
 
                 Repeater {
                     objectName: "timelineMarkerActionRows"
-                    model: root.currentMarkerActions()
+                    model: root.markerActionRows
 
                     delegate: Rectangle {
                         id: markerActionRow

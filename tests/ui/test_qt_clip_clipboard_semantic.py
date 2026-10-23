@@ -265,6 +265,29 @@ def _seek(workspace: object, timeline: object, target: Time):
     return timeline.playhead()
 
 
+def _back_to_the_timeline(
+    workspace: object,
+    timeline: object,
+    clip_id: str,
+) -> None:
+    """Return command focus to the Timeline the way the user does.
+
+    Seeking with the real Preview playhead moves keyboard command focus to the
+    Preview, and the Timeline owns Copy/Paste/Duplicate (a focus-local
+    command), so the user clicks back into the Timeline before pasting. The
+    already selected Clip is clicked again because that gesture keeps both the
+    selection and the exact frame the test just seeked to, while a Time ruler
+    click would round the playhead to the nearest ruler pixel.
+    """
+
+    timeline.select_clip(clip_id)
+    workspace.wait_for(
+        lambda: 'Focus the Timeline first.'
+        not in timeline.edit_action_status_tip('paste'),
+        description='the Timeline to own command focus again after seeking',
+    )
+
+
 def _copies(project, track_id: str = 'v1'):
     return [
         clip
@@ -298,6 +321,7 @@ def test_copy_paste_loop_lands_on_the_target_and_survives_save_and_reopen(
         assert timeline.edit_action('paste').isEnabled()
 
         at = _seek(workspace, timeline, Time.seconds(6))
+        _back_to_the_timeline(workspace, timeline, 'clip-1')
         timeline.paste_clips_from_product_menu()
         workspace.wait_for(
             lambda: len(_copies(session.observe().project)) == 1,
@@ -380,6 +404,7 @@ def test_paste_lands_on_the_changed_target_track(
             description='Paste to stay available for the new target Track',
         )
         at = _seek(workspace, timeline, Time.seconds(10))
+        _back_to_the_timeline(workspace, timeline, 'clip-1')
         timeline.paste_clips_from_product_menu()
         workspace.wait_for(
             lambda: len(_copies(session.observe().project, 'v2')) == 1,

@@ -19,10 +19,17 @@ from tests.ui.test_qt_workspace_window import (
 )
 
 
-@pytest.mark.parametrize("width", [1024, 1280, 1920])
+@pytest.mark.parametrize("width", [1200, 1280, 1920])
 def test_library_tabs_cards_and_inspector_are_presentation_only(
     qt_application, tmp_path: Path, width: int,
 ) -> None:
+    """Browsing the library and its property pages never touches the Project.
+
+    The smallest parameter is the documented 1200x720 logical-px desktop
+    minimum (Desktop UI Foundation §4.4, 2026-10-22), so the narrowest
+    supported library strip is covered too.
+    """
+
     theme = _QtSemanticThemeOwner(application=qt_application)
     window = WorkspaceWindow()
     window.resize(width, 900)

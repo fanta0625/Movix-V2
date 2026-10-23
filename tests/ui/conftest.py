@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import faulthandler
 import importlib.util
+import math
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -15,6 +18,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _PYSIDE6_AVAILABLE = importlib.util.find_spec("PySide6") is not None
 _DELETE_LATER_PATCHED = False
+_HANG_WATCHDOG_TIMEOUT_ENV = "MOVIX_UI_TEST_TIMEOUT_SECONDS"
+_HANG_WATCHDOG_DUMP_ENV = "MOVIX_UI_HANG_DUMP"
+_HANG_WATCHDOG_DEFAULT_TIMEOUT_SECONDS = 300.0
+_HANG_WATCHDOG_DUMP_DIR = (
+    Path(__file__).parents[1] / ".tmp" / "ui-hang-watchdog"
+)
 
 
 @pytest.fixture
@@ -73,6 +82,143 @@ def qt_application() -> Iterator[Any | None]:
     finally:
         _dispose_top_level_widgets(application)
         _drain_qt_events(application)
+
+
+@pytest.fixture(autouse=True)
+def _bounded_test_that_cannot_return(request: Any) -> Iterator[None]:
+    """Turn a UI test that never returns into a bounded, diagnosable failure.
+
+    A test blocked inside a nested Qt event loop - an unanswered modal
+    ``QDialog.exec()`` or a worker that never settles - never returns to
+    pytest, so no ``wait_for`` bound can fire and the whole run stalls with no
+    result. The watchdog only reports: it writes every Python thread stack and
+    aborts the run. It can never turn a timeout into a pass, and it never
+    replaces the ordinary semantic-driver bounds.
+
+    The bound covers a test blocked in C or holding a nested event loop. It
+    cannot interrupt pure Python that never releases the GIL - CPython 3.12+
+    compiles ``while True: pass`` into a loop that never checks for thread
+    switches - which is why the hanging scenario in
+    ``tests/ui/support/hang_watchdog_scenarios.py`` blocks the way a real
+    nested loop does.
+
+    ``MOVIX_UI_TEST_TIMEOUT_SECONDS`` changes the per-test bound (default 300 s)
+    and ``MOVIX_UI_HANG_DUMP`` the dump file (default
+    ``tests/.tmp/ui-hang-watchdog/stacks.log``, the discardable in-repository
+    sink that survives the abort).
+    """
+
+    _HANG_WATCHDOG.arm(request.node.nodeid)
+    try:
+        yield
+    finally:
+        _HANG_WATCHDOG.disarm()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _close_hang_watchdog_sink() -> Iterator[None]:
+    """Release the watchdog's stack-file handle with the session."""
+
+    yield
+    _HANG_WATCHDOG.close()
+
+
+class _HangWatchdog:
+    """Bound one test with a stack-dumping process abort.
+
+    The bound is armed when a test starts and cancelled when it ends, so a
+    completed test can never abort a later one, and the abort itself can only
+    ever produce a bounded failure. Both the bound and the sink are read from
+    the environment once, with an explicit error for an unusable value.
+    """
+
+    def __init__(self) -> None:
+        self._stream: Any | None = None
+        self._armed_node_id: str | None = None
+
+    @property
+    def armed_node_id(self) -> str | None:
+        """The test currently bounded, or ``None`` when disarmed."""
+
+        return self._armed_node_id
+
+    @property
+    def sink_closed(self) -> bool:
+        """Whether the stack-dump file handle is released."""
+
+        return self._stream is None or self._stream.closed
+
+    def arm(self, node_id: str) -> None:
+        timeout_seconds = _hang_watchdog_timeout_seconds()
+        stream = self._dump_stream()
+        # The test identity belongs in the dump: after the abort the file is
+        # the only place that says which test never returned.
+        stream.write(
+            f"\n----- {time.strftime('%Y-%m-%d %H:%M:%S')} watchdog armed: "
+            f"{node_id} (bound {timeout_seconds:g} s) -----\n"
+        )
+        stream.flush()
+        faulthandler.dump_traceback_later(
+            timeout_seconds,
+            exit=True,
+            file=stream,
+        )
+        self._armed_node_id = node_id
+
+    def disarm(self) -> None:
+        faulthandler.cancel_dump_traceback_later()
+        self._armed_node_id = None
+
+    def close(self) -> None:
+        self.disarm()
+        stream, self._stream = self._stream, None
+        if stream is not None and not stream.closed:
+            stream.close()
+
+    def _dump_stream(self) -> Any:
+        if self._stream is not None:
+            return self._stream
+        override = os.environ.get(_HANG_WATCHDOG_DUMP_ENV)
+        path = (
+            Path(override)
+            if override
+            else _HANG_WATCHDOG_DUMP_DIR / "stacks.log"
+        )
+        if path.is_dir():
+            raise RuntimeError(
+                f"{_HANG_WATCHDOG_DUMP_ENV} must name a stack-dump file, "
+                f"not a directory: {path}"
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._stream = path.open("a", encoding="utf-8", buffering=1)
+        except OSError as error:
+            raise RuntimeError(
+                f"{_HANG_WATCHDOG_DUMP_ENV} stack-dump file {path} cannot be "
+                f"opened: {error}"
+            ) from error
+        return self._stream
+
+
+def _hang_watchdog_timeout_seconds() -> float:
+    """The per-test bound, or an explicit error for an unusable value."""
+
+    raw = os.environ.get(_HANG_WATCHDOG_TIMEOUT_ENV)
+    if raw is None or not raw.strip():
+        return _HANG_WATCHDOG_DEFAULT_TIMEOUT_SECONDS
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds) or seconds <= 0.0:
+        raise RuntimeError(
+            f"{_HANG_WATCHDOG_TIMEOUT_ENV} must be a positive number of "
+            f"seconds, got {raw!r}"
+        )
+    return seconds
+
+
+_HANG_WATCHDOG = _HangWatchdog()
 
 
 @pytest.fixture

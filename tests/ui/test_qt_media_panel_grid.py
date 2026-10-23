@@ -1529,8 +1529,10 @@ def test_view_band_never_requests_thumbnails_the_owner_already_served(
     )
     # Enough assets that the now full-height Media column still has to
     # scroll: the view-band assertion needs a card that really leaves the
-    # visible band after scrolling to the bottom.
-    source, _project, assets = _real_media_assets(tmp_path, 8)
+    # visible band after scrolling to the bottom. The band keeps one viewport
+    # of margin above the scroll position, so the grid has to overflow by more
+    # than two viewports at the current minimum window width.
+    source, _project, assets = _real_media_assets(tmp_path, 14)
     window = WorkspaceWindow()
     window.resize(1_400, 860)
     window.show()
@@ -1555,10 +1557,14 @@ def test_view_band_never_requests_thumbnails_the_owner_already_served(
         view = panel.asset_view
         view.card(assets[0].id).grab()
         assert view.card(assets[0].id)._thumbnail._scaled is not None
-        for width in (220, 900, 260):
+        # Legal widths only: the window cannot go below its documented
+        # 1200x720 minimum, and a resize must still re-derive the fitted image
+        # from the owned artifact instead of keeping a stale one.
+        for width in (1_200, 1_600, 1_280):
             window.resize(width, 700)
             _app().processEvents()
         bar = view.verticalScrollBar()
+        assert bar.maximum() > 0
         bar.setValue(bar.maximum())
         _app().processEvents()
         assert view.card(assets[0].id)._thumbnail._scaled is None

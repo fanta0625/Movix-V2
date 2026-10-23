@@ -1610,11 +1610,16 @@ def test_screen_and_logical_resize_recompute_edges_without_physical_cache(
     try:
         _show(window)
         window.showNormal()
-        window.resize(1_024, 680)
+        # The documented desktop minimum is 1200x720 logical px (Desktop UI
+        # Foundation §4.4, 2026-10-22); this exercises the hit-test at exactly
+        # that size from logical widget geometry.
+        window.resize(1_200, 720)
         _app().processEvents()
         chrome = window._window_chrome
-        assert window.minimumWidth() == 1_024
-        assert window.minimumHeight() == 680
+        assert window.minimumWidth() == 1_200
+        assert window.minimumHeight() == 720
+        assert window.width() == 1_200
+        assert window.height() == 720
         right_watched, right_position = _watched_at_window_position(
             window,
             QPoint(window.width() - 1, window.height() // 2),
