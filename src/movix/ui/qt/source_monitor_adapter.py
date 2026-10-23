@@ -157,8 +157,8 @@ class PatchTrackOption:
             raise TypeError("track_id must be a non-empty string")
         if not isinstance(self.name, str):
             raise TypeError("name must be a string")
-        if self.kind not in ("video", "audio", "media"):
-            raise ValueError("kind must be video, audio or media")
+        if self.kind != TrackKind.MEDIA.value:
+            raise ValueError("kind must be 'media'")
         if not isinstance(self.locked, bool):
             raise TypeError("locked must be a bool")
         if isinstance(self.ordinal, bool) or not isinstance(self.ordinal, int):
@@ -1142,9 +1142,9 @@ def _patch_component(component: str) -> PatchComponent:
 
 
 def _track_kind(kind: str) -> TrackKind:
-    if kind in ("video", "audio", "media"):
+    if kind == TrackKind.MEDIA.value:
         return TrackKind.MEDIA
-    raise ValueError("kind must be 'video', 'audio' or 'media'")
+    raise ValueError("kind must be 'media'")
 
 
 def _projected_audio_selection(
@@ -1181,20 +1181,21 @@ def _patch_projection_from_evaluation(
     audio_selected_stream_ids: tuple[str, ...] = (),
     audio_viewed_stream_id: str | None = None,
 ) -> SourcePatchProjection:
+    # Only a MEDIA Track can host a source video/audio patch; a Caption or
+    # Graphics Track has no source component to route, so it is never offered
+    # as a patch target (``TargetTrackState`` is MEDIA-scoped for the same
+    # reason).
     options = tuple(
         PatchTrackOption(
             track_id=item.track_id,
             name=item.name or item.track_id,
-            kind=(
-                "media"
-                if item.kind is TrackKind.MEDIA
-                else "subtitle"
-            ),
+            kind=item.kind.value,
             locked=item.locked,
             ordinal=item.ordinal,
             is_target=targets.is_target(item.track_id),
         )
         for item in tracks
+        if item.kind is TrackKind.MEDIA
     )
     video_patch = next(
         (item for item in evaluation.patches if item.component is PatchComponent.VIDEO),

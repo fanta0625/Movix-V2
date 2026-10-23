@@ -685,6 +685,47 @@ def test_zh_cn_blade_tool_button_tooltip_and_accessible_name(
         fallback.close()
 
 
+def test_zh_cn_placement_cause_uses_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    """A placement rejection cause has real user text in both catalogues."""
+
+    from PySide6.QtCore import QCoreApplication
+
+    from movix.app.workspace_commands import CommandId
+    from movix.ui.qt.product_shell import (
+        _PLACEMENT_CAUSE_TEXT,
+        _placement_cause_text,
+    )
+
+    source_text = _PLACEMENT_CAUSE_TEXT["frame_misaligned"]
+    fallback = _make_owner(qt_application, "en_US", _catalogue_path())
+    try:
+        assert _placement_cause_text(
+            CommandId.EDIT_INSERT, "frame_misaligned"
+        ) == source_text
+        # A non-placement command keeps the owner-provided message.
+        assert (
+            _placement_cause_text(CommandId.EDIT_DELETE, "frame_misaligned")
+            is None
+        )
+    finally:
+        fallback.close()
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        translated = _placement_cause_text(
+            CommandId.EDIT_INSERT, "frame_misaligned"
+        )
+        assert translated != source_text
+        assert translated == QCoreApplication.translate(
+            "WorkspaceWindow", source_text
+        )
+        assert "序列帧率" in translated
+    finally:
+        owner.close()
+
+
 def test_zh_cn_command_reason_uses_runtime_catalogue(
     qt_application: object,
 ) -> None:

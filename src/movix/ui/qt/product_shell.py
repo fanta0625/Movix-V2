@@ -399,6 +399,29 @@ _CLIP_COMMAND_IDS = frozenset(
     }
 )
 
+# Source placement commands report Core/editing rejections through the same
+# status surface, but their causes are the placement ones (the frozen source
+# window and the target program position), not the Clip-copy vocabulary above.
+_PLACEMENT_COMMAND_IDS = frozenset(
+    {
+        CommandId.EDIT_APPEND,
+        CommandId.EDIT_INSERT,
+        CommandId.EDIT_OVERWRITE,
+        CommandId.EDIT_PLACE,
+    }
+)
+
+# Closed vocabulary: only the typed cause codes below get placement-specific
+# user text. Anything else keeps the owner-provided message instead of a guess.
+_PLACEMENT_CAUSE_TEXT: dict[str, str] = {
+    "frame_misaligned": QT_TRANSLATE_NOOP(
+        "WorkspaceWindow",
+        "The source range does not align to the sequence edit rate. Clear the "
+        "Source In/Out marks to use the whole clip, or mark a whole number of "
+        "edit frames.",
+    ),
+}
+
 _CLIP_COMMAND_REASON_TEXT: dict[str, str] = {
     "clipboard_empty": QT_TRANSLATE_NOOP(
         "WorkspaceWindow",
@@ -581,6 +604,25 @@ def _clip_command_reason_text(reason: str) -> str:
     text = _CLIP_COMMAND_REASON_TEXT.get(reason)
     if text is None:
         return reason
+    return QCoreApplication.translate("WorkspaceWindow", text)
+
+
+def _placement_cause_text(
+    command_id: CommandId,
+    cause_code: str | None,
+) -> str | None:
+    """Localized user text for one placement command rejection cause.
+
+    ``None`` means the caller keeps the owner-provided message.
+    """
+
+    if command_id not in _PLACEMENT_COMMAND_IDS:
+        return None
+    if not isinstance(cause_code, str):
+        return None
+    text = _PLACEMENT_CAUSE_TEXT.get(cause_code)
+    if text is None:
+        return None
     return QCoreApplication.translate("WorkspaceWindow", text)
 
 
@@ -3804,9 +3846,29 @@ class WorkspaceWindow(QMainWindow):
             None if tab_projection is None else tab_projection.interaction.selection
         )
         selected = () if selection is None else selection.selected_clip_ids
+        try:
+            project = self._project_for_tab(tab)
+        except RuntimeError:
+            runtime.preview_panel.set_clip_compositing_projection(None)
+            runtime.preview_panel.set_clip_keyframe_projection(None)
+            self._clear_clip_color_editor(runtime)
+            return
+        if selected:
+            # A selection id the accepted Project no longer contains is no
+            # selection: projecting it into any of the editors below would
+            # raise a Core lookup error out of a refresh path (an Overwrite may
+            # have replaced the selected Clip before the interaction caught up).
+            live_ids = {
+                item.id
+                for track in project.timeline.tracks
+                for item in track.items
+            }
+            selected = tuple(
+                clip_id for clip_id in selected if clip_id in live_ids
+            )
         if runtime.transition_inspection_panel is not None:
             runtime.transition_inspection_panel.project(
-                self._project_for_tab(tab), tab.project_revision, selected,
+                project, tab.project_revision, selected,
             )
         if runtime.audio_mix_panel is not None:
             session = self._workspace.get_project_session(
@@ -3819,13 +3881,6 @@ class WorkspaceWindow(QMainWindow):
         self._refresh_caption_panel(runtime, tab)
         self._refresh_graphics_panel(runtime, tab)
         if len(selected) != 1:
-            runtime.preview_panel.set_clip_compositing_projection(None)
-            runtime.preview_panel.set_clip_keyframe_projection(None)
-            self._clear_clip_color_editor(runtime)
-            return
-        try:
-            project = self._project_for_tab(tab)
-        except RuntimeError:
             runtime.preview_panel.set_clip_compositing_projection(None)
             runtime.preview_panel.set_clip_keyframe_projection(None)
             self._clear_clip_color_editor(runtime)
@@ -5040,6 +5095,18 @@ class WorkspaceWindow(QMainWindow):
         if panel is not None and result is not None:
             if result.status is CommandResultStatus.EXECUTED:
                 panel.set_feedback("")
+                # A created object becomes the Inspector's selected object.
+                # Otherwise the panel keeps projecting the previously selected
+                # object and the next Apply would silently edit that one
+                # instead of the object the user just created. The existing
+                # selection owner also republishes the Timeline envelope, so the
+                # new object is selected on both surfaces at once.
+                if command_id is CommandId.EDIT_ADD_GRAPHICS_OBJECT:
+                    created_id = getattr(
+                        getattr(payload, "object", None), "id", None
+                    )
+                    if isinstance(created_id, str) and created_id:
+                        self._on_graphics_object_selected(runtime, created_id)
             else:
                 panel.set_feedback(
                     panel.tr(
@@ -6675,16 +6742,12 @@ class WorkspaceWindow(QMainWindow):
             if not outcome.succeeded and outcome.detail is not None:
                 self.statusBar().showMessage(outcome.detail, 5_000)
             return outcome.succeeded
-        if (
-            result.status is CommandResultStatus.EXECUTED
-            and result.origin.command_id
-            in (
-                CommandId.EDIT_DELETE,
-                CommandId.EDIT_UNDO,
-                CommandId.EDIT_REDO,
-                CommandId.EDIT_REMOVE_TRACK,
-            )
-        ):
+        if result.status is CommandResultStatus.EXECUTED:
+            # Any accepted Project edit can remove or replace a Clip the
+            # interaction still names (Overwrite replaces overlapped content,
+            # Reset/Duplicate replace identity, and so on). The selection must
+            # always reference Clips of the accepted Project, so it is pruned
+            # for every executed command and not only for the deleting ones.
             target = result.origin.target
             runtime = None if target is None else self._tabs_by_id.get(target.tab_id)
             tab = None if runtime is None else self._track_header_tab(runtime)
@@ -6763,6 +6826,12 @@ class WorkspaceWindow(QMainWindow):
             and cause_code in _CLIP_COMMAND_REASON_TEXT
         ):
             message = _clip_command_reason_text(cause_code)
+        elif (
+            placement_text := _placement_cause_text(
+                result.origin.command_id, cause_code
+            )
+        ) is not None:
+            message = placement_text
         elif result.command_rejection is not None:
             message = result.command_rejection.code.value
         elif (
@@ -6892,17 +6961,29 @@ class WorkspaceWindow(QMainWindow):
         runtime: _TabRuntime,
         tab: ProjectTabState,
     ) -> None:
-        target = self._target_for_tab(tab)
-        projection = self._command_router._projection.tab_projection(target)
-        if projection is None:
+        """Drop selection ids the accepted Project no longer contains.
+
+        Only ids that stopped naming a Clip of the accepted Project are removed,
+        so a legal multi-selection is preserved. A tab that went stale between
+        the command and this refresh has no selection left to prune.
+        """
+
+        try:
+            target = self._target_for_tab(tab)
+            projection = self._command_router._projection.tab_projection(
+                target
+            )
+            if projection is None:
+                return
+            current_selection = projection.interaction.selection
+            if current_selection is None:
+                return
+            session = self._workspace.get_project_session(
+                tab_id=target.tab_id,
+                session_id=target.session_id,
+            )
+        except (RuntimeError, ValueError):
             return
-        current_selection = projection.interaction.selection
-        if current_selection is None:
-            return
-        session = self._workspace.get_project_session(
-            tab_id=target.tab_id,
-            session_id=target.session_id,
-        )
         project = session.observe().project
         if project is None:
             return
@@ -6933,6 +7014,30 @@ class WorkspaceWindow(QMainWindow):
                 )
             except (RuntimeError, ValueError):
                 return
+
+    def _publish_placement_selection(
+        self,
+        tab: ProjectTabState,
+        clip_ids: tuple[str, ...],
+    ) -> None:
+        """Select the Clips one placement command just created.
+
+        The command already advanced the live interaction (and may have pruned a
+        selection it replaced), so the post-command selection is published
+        against the *current* target rather than the pre-dispatch one. A tab
+        that is no longer live has no selection left to publish.
+        """
+
+        try:
+            target = self._target_for_tab(tab)
+        except RuntimeError:
+            return
+        self._command_router.update_interaction(
+            target=target,
+            selected_clip_ids=clip_ids,
+            primary_clip_id=clip_ids[0],
+            focus_scope=FocusScope.TIMELINE,
+        )
 
     def _publish_timeline_render(
         self,
@@ -7643,12 +7748,7 @@ class WorkspaceWindow(QMainWindow):
             if new_clip_ids:
                 primary_clip_id = new_clip_ids[0]
                 runtime.timeline._set_selected_clip_id(primary_clip_id)
-                self._command_router.update_interaction(
-                    target=target,
-                    selected_clip_ids=new_clip_ids,
-                    primary_clip_id=primary_clip_id,
-                    focus_scope=FocusScope.TIMELINE,
-                )
+                self._publish_placement_selection(tab, new_clip_ids)
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
                 primary_clip = _timeline_clip(proj, primary_clip_id)
@@ -7827,12 +7927,7 @@ class WorkspaceWindow(QMainWindow):
             if new_clip_ids:
                 primary_clip_id = new_clip_ids[0]
                 runtime.timeline._set_selected_clip_id(primary_clip_id)
-                self._command_router.update_interaction(
-                    target=target,
-                    selected_clip_ids=new_clip_ids,
-                    primary_clip_id=primary_clip_id,
-                    focus_scope=FocusScope.TIMELINE,
-                )
+                self._publish_placement_selection(tab, new_clip_ids)
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
                 primary_clip = _timeline_clip(proj, primary_clip_id)
@@ -8004,12 +8099,7 @@ class WorkspaceWindow(QMainWindow):
             if new_clip_ids:
                 primary_clip_id = new_clip_ids[0]
                 runtime.timeline._set_selected_clip_id(primary_clip_id)
-                self._command_router.update_interaction(
-                    target=target,
-                    selected_clip_ids=new_clip_ids,
-                    primary_clip_id=primary_clip_id,
-                    focus_scope=FocusScope.TIMELINE,
-                )
+                self._publish_placement_selection(tab, new_clip_ids)
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
                 primary_clip = _timeline_clip(proj, primary_clip_id)
@@ -8877,12 +8967,7 @@ class WorkspaceWindow(QMainWindow):
             if new_clip_ids:
                 primary_clip_id = new_clip_ids[0]
                 runtime.timeline._set_selected_clip_id(primary_clip_id)
-                self._command_router.update_interaction(
-                    target=target,
-                    selected_clip_ids=new_clip_ids,
-                    primary_clip_id=primary_clip_id,
-                    focus_scope=FocusScope.TIMELINE,
-                )
+                self._publish_placement_selection(tab, new_clip_ids)
                 self._publish_timeline_render(runtime, tab)
                 proj = session.observe().project
                 primary_clip = _timeline_clip(proj, primary_clip_id)

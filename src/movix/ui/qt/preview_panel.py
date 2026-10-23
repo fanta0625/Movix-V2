@@ -3555,6 +3555,22 @@ def _playback_kind_matches_code(kind: str, code: str) -> bool:
     return kind == "media"
 
 
+def _is_pending_admission_code(code: str | None) -> bool:
+    """True for the Workspace runtime's transient fresh-admission wait.
+
+    That wait shares the blocked/error shape so a seek keeps its target, but it
+    is not a playback failure: it resolves into a frame once the media
+    observation lands. The code is owned by the Workspace Preview runtime, so
+    it is imported lazily and this lower-level panel stays importable alone.
+    """
+
+    if code is None:
+        return False
+    from ._workspace_preview import _PREVIEW_PENDING_CODE
+
+    return code == _PREVIEW_PENDING_CODE
+
+
 def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.LOADING:
         return _PREVIEW_LOADING_TEXT
@@ -3565,6 +3581,8 @@ def _preview_text(state: PreviewState) -> str:
     if state.status == PreviewStatus.OUTSIDE:
         return _PREVIEW_OUTSIDE_TEXT
     if state.status == PreviewStatus.ERROR and state.error is not None:
+        if _is_pending_admission_code(state.error.code):
+            return _PREVIEW_LOADING_TEXT
         return _stable_playback_error_text(state.error.kind, state.error.code)
     if state.status == PreviewStatus.CLOSED:
         return _PREVIEW_CLOSED_TEXT
@@ -3660,6 +3678,8 @@ def _qt_av_frame_matches_state(
 
 def _av_preview_text(state: AVPreviewState) -> str:
     if state.playback_status is PlaybackStatus.ERROR and state.error is not None:
+        if _is_pending_admission_code(state.error.code):
+            return _PREVIEW_LOADING_TEXT
         return _stable_playback_error_text(state.error.kind, state.error.code)
     if state.playback_status is PlaybackStatus.CLOSED:
         return _PREVIEW_CLOSED_TEXT
@@ -3774,10 +3794,24 @@ def _preview_stage_status(
             PreviewStatus.CLOSED: "closed",
         }
         state_key = status_map[state.status]
+        if (
+            state_key == "error"
+            and state.error is not None
+            and _is_pending_admission_code(state.error.code)
+        ):
+            # A pending-admission wait is a loading stage, not a failure stage.
+            state_key = "loading"
         return state_key, _PREVIEW_STAGE_LABELS[state_key]
 
     if state.playback_status is PlaybackStatus.CLOSED:
         state_key = "closed"
+    elif (
+        state.error is not None
+        and _is_pending_admission_code(state.error.code)
+    ):
+        # The pending-admission wait is a loading stage, not a failure stage:
+        # the panel would otherwise badge a normal refresh as an error.
+        state_key = "loading"
     elif (
         state.playback_status is PlaybackStatus.ERROR
         or state.visual_status is VisualStatus.ERROR

@@ -713,6 +713,38 @@ class WorkspaceDriver(QtSemanticDriver):
             description="caption controls to become visible and focused",
         )
 
+    def _replace_editor_text(
+        self,
+        editor: Any,
+        text: str,
+        *,
+        description: str,
+    ) -> None:
+        """Replace one real editor's text through select-all and a real paste.
+
+        Synthesised key clicks cannot carry characters the current keyboard
+        layout does not produce, so the text is delivered as a clipboard paste
+        and the shared clipboard is cleared again afterwards.
+        """
+
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+
+        self._click_widget(editor, description=description)
+        QTest.keyClick(
+            editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier
+        )
+        QApplication.clipboard().setText(text)
+        try:
+            QTest.keyClick(
+                editor, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier
+            )
+            self.process_events()
+        finally:
+            QApplication.clipboard().clear()
+            self.process_events()
+
     def _type_into(self, object_name: str, text: str, *, kind: str = "line") -> None:
         """Type into one real caption editor through QTest keyboard input.
 
@@ -724,12 +756,7 @@ class WorkspaceDriver(QtSemanticDriver):
 
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import (
-            QApplication,
-            QLineEdit,
-            QPlainTextEdit,
-            QSpinBox,
-        )
+        from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QSpinBox
 
         if kind == "spin":
             editor = self._caption_widget(QSpinBox, object_name)
@@ -737,20 +764,19 @@ class WorkspaceDriver(QtSemanticDriver):
             editor = self._caption_widget(QPlainTextEdit, object_name)
         else:
             editor = self._caption_widget(QLineEdit, object_name)
-        self._click_widget(editor, description=object_name)
-        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
         if kind == "spin":
             # A spin box consumes typed digits, not a pasted clipboard block.
-            QTest.keyClicks(editor, text)
-        else:
-            QApplication.clipboard().setText(text)
+            self._click_widget(editor, description=object_name)
             QTest.keyClick(
-                editor, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier
+                editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier
             )
-        self.process_events()
+            QTest.keyClicks(editor, text)
+            self.process_events()
+        else:
+            self._replace_editor_text(
+                editor, text, description=object_name
+            )
         QTest.keyClick(editor, Qt.Key.Key_Tab)
-        self.process_events()
-        QApplication.clipboard().clear()
         self.process_events()
 
     def set_caption_track_fields(self, *, name: str, language: str) -> None:
@@ -924,6 +950,92 @@ class WorkspaceDriver(QtSemanticDriver):
     def caption_font_status(self) -> str:
         return self.caption_feedback("captionFontStatus")
 
+    # -- Titles / Graphics inspector page ------------------------------------
+
+    def open_titles(self) -> None:
+        """Reveal the Title/Graphics editor through the real properties page."""
+
+        self.open_inspector_page("text")
+
+    def _graphics_widget(self, object_type: type[Any], object_name: str) -> Any:
+        widget = self._tabs.currentWidget().findChild(object_type, object_name)
+        if widget is None:
+            raise AssertionError(
+                f"Titles/Graphics panel has no {object_name!r}"
+            )
+        return widget
+
+    def click_graphics_control(self, object_name: str) -> None:
+        """Activate one real Title/Graphics panel button."""
+
+        from PySide6.QtWidgets import QPushButton
+
+        self._click_widget(
+            self._graphics_widget(QPushButton, object_name),
+            description=object_name,
+        )
+
+    def add_graphics_track(self) -> None:
+        self.click_graphics_control("movix-graphics-add-track")
+
+    def add_graphics_title(self) -> None:
+        self.click_graphics_control("movix-graphics-add-title")
+
+    def add_graphics_lower_third(self) -> None:
+        self.click_graphics_control("movix-graphics-add-lower-third")
+
+    def add_graphics_shape(self) -> None:
+        self.click_graphics_control("movix-graphics-add-graphic")
+
+    def graphics_object_count(self) -> int:
+        from PySide6.QtWidgets import QListWidget
+
+        return int(self._graphics_widget(
+            QListWidget, "movix-graphics-objects"
+        ).count())
+
+    def set_graphics_title_text(self, text: str) -> None:
+        """Type a title body through the real multi-line editor."""
+
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        self._replace_editor_text(
+            self._graphics_widget(
+                QPlainTextEdit, "movix-graphics-title-text"
+            ),
+            text,
+            description="title text",
+        )
+
+    def set_graphics_primary_text(self, text: str) -> None:
+        """Type a lower-third primary line through the real editor."""
+
+        from PySide6.QtWidgets import QLineEdit
+
+        self._replace_editor_text(
+            self._graphics_widget(
+                QLineEdit, "movix-graphics-primary-text"
+            ),
+            text,
+            description="graphics primary text",
+        )
+
+    def set_graphics_background_color(self, text: str) -> None:
+        """Type one shape fill colour through the real hex editor."""
+
+        from PySide6.QtWidgets import QLineEdit
+
+        self._replace_editor_text(
+            self._graphics_widget(
+                QLineEdit, "movix-graphics-background-color"
+            ),
+            text,
+            description="graphics background color",
+        )
+
+    def apply_graphics(self) -> None:
+        self.click_graphics_control("movix-graphics-apply")
+
     def select_tab(self, index: int) -> None:
         if index < 0 or index >= self._tabs.count():
             raise IndexError(f"project tab index out of range: {index}")
@@ -1050,6 +1162,28 @@ class WorkspaceDriver(QtSemanticDriver):
         if panel is None:
             raise AssertionError("current project page has no Media Panel")
         return MediaPanelDriver(panel, application=self.application)
+
+    def export_task(self) -> ExportDriver:
+        """Reveal the Export panel through the window chrome entry."""
+
+        from PySide6.QtWidgets import QToolButton, QWidget
+
+        page = self._tabs.currentWidget()
+        if page is None:
+            raise AssertionError("the Workspace has no current project page")
+        panel = page.findChild(QWidget, "movix-export-panel")
+        if panel is None:
+            raise AssertionError("current project page has no Export panel")
+        button = self.root.findChild(QToolButton, "movix-window-export-button")
+        if button is None:
+            raise AssertionError("the Workspace has no Export navigation entry")
+        self._click_widget(button, description="Export navigation")
+        self.wait_for(
+            panel.isVisible,
+            description="Export panel to become visible",
+            observe=panel.isVisible,
+        )
+        return ExportDriver(panel, application=self.application)
 
     def drag_media_asset_to_timeline(
         self,
@@ -4699,6 +4833,21 @@ class PreviewDriver(QtSemanticDriver):
         label = self.find_child(QLabel, "movix-preview-timecode")
         return label.text()
 
+    def program_duration(self) -> Any:
+        """The Program length the transport projects, as an exact ``Time``."""
+
+        return self.root._duration
+
+    def wait_for_transport(self, *, timeout_ms: int = 30_000) -> None:
+        """Wait for the Program transport to be configured by its owner."""
+
+        self.wait_for(
+            lambda: self.root._edit_rate is not None,
+            description="Program transport to be configured",
+            observe=self.timecode_text,
+            timeout_ms=timeout_ms,
+        )
+
     def stage_text(self) -> str:
         return self.root.preview_text
 
@@ -4707,6 +4856,14 @@ class PreviewDriver(QtSemanticDriver):
 
         label = self.find_child(QLabel, "movix-preview-stage-status")
         return label.text() if label.isVisible() else ""
+
+    def stage_state(self) -> str:
+        """The locale-independent stage key the status badge publishes."""
+
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, "movix-preview-stage-status")
+        return str(label.property("movixPreviewState") or "")
 
     @property
     def prev_frame_enabled(self) -> bool:
@@ -6369,6 +6526,22 @@ class SourceMonitorDriver(QtSemanticDriver):
             timeout_ms=timeout_ms,
         )
 
+    def wait_for_media_settled(self, *, timeout_ms: int = 20_000) -> None:
+        """Wait for the loaded Asset's formal media admission to settle.
+
+        The badge reports ``empty`` until the owner's fresh observation of the
+        loaded Asset has produced a verdict, and the default source patches are
+        derived only after that admission. A real user waits for the same
+        visible state before using a placement command.
+        """
+
+        self.wait_for(
+            lambda: self.media_status() != "empty",
+            description="Source Monitor media admission to settle",
+            observe=self.media_status,
+            timeout_ms=timeout_ms,
+        )
+
     # -- Source patch / track target session controls ------------------------
 
     def _patch_toggle(self, component: str) -> Any:
@@ -6622,4 +6795,45 @@ class SourceMonitorDriver(QtSemanticDriver):
             return ()
         return tuple(
             option.track_id for option in proj.track_options if option.is_target
+        )
+
+
+class ExportDriver(QtSemanticDriver):
+    """Drive the product-bound Export panel and read its published state."""
+
+    def _button(self, object_name: str, semantic: str) -> Any:
+        from PySide6.QtWidgets import QPushButton
+
+        return self.find_child(QPushButton, object_name, semantic=semantic)
+
+    def _label_text(self, object_name: str) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.find_child(QLabel, object_name)
+        return label.text() if label.isVisible() else ""
+
+    def start_button(self) -> Any:
+        return self._button("movix-export-start", "Export start button")
+
+    def click_start(self) -> None:
+        button = self.start_button()
+        if not button.isEnabled():
+            raise AssertionError("Export start button is disabled")
+        self._click_widget(button, description="Export start button")
+
+    def status_text(self) -> str:
+        return self._label_text("movix-export-status")
+
+    def error_text(self) -> str:
+        return self._label_text("movix-export-error")
+
+    def receipt_text(self) -> str:
+        return self._label_text("movix-export-receipt")
+
+    def wait_for_status(self, predicate, *, description: str) -> None:
+        self.wait_for(
+            lambda: predicate(self.status_text()),
+            description=description,
+            observe=self.status_text,
+            timeout_ms=180_000,
         )

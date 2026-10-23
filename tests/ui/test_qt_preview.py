@@ -373,6 +373,50 @@ def test_reference_panel_projects_av_states_and_retry_visibility() -> None:
     panel.close()
 
 
+def test_reference_panel_pending_media_admission_is_a_loading_state() -> None:
+    """A transient admission wait is a loading stage, never a failure banner."""
+
+    application = _ensure_app()
+
+    from movix.ui.qt import ReferencePreviewPanel
+    from movix.ui.qt._workspace_preview import _PREVIEW_PENDING_CODE
+
+    panel = ReferencePreviewPanel()
+    panel.show()
+    application.processEvents()
+    base = _make_av_preview_state()
+    pending = replace(
+        base,
+        playback_status=PlaybackStatus.ERROR,
+        visual_status=VisualStatus.ERROR,
+        frame=None,
+        error=PlaybackError(
+            generation=base.generation,
+            device_epoch=base.device_epoch,
+            kind=PlaybackErrorKind.MEDIA,
+            code=_PREVIEW_PENDING_CODE,
+            message="Waiting for media observation",
+        ),
+        device_state=AudioDeviceRunState.ERROR,
+    )
+    panel.set_av_preview_state(pending)
+    assert panel.preview_text.startswith("LOADING")
+    assert (
+        panel._preview_status_label.property("movixPreviewState") == "loading"
+    )
+    assert panel._retry_button.isVisible() is False
+
+    # A real admission/decode failure keeps its failure feedback.
+    failed = replace(
+        pending,
+        error=replace(pending.error, code="media_open_failed"),
+    )
+    panel.set_av_preview_state(failed)
+    assert panel.preview_text.startswith("ERROR [media/media_open_failed]")
+    assert panel._preview_status_label.property("movixPreviewState") == "error"
+    panel.close()
+
+
 @pytest.mark.parametrize("width", (560, 640))
 def test_reference_panel_transport_geometry_is_stable_across_states(
     width: int,

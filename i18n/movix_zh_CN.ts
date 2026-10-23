@@ -897,6 +897,7 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>The target track no longer exists.</source><translation>目标轨道已不存在。</translation></message>
     <message><source>The paste would start before the beginning of the Timeline.</source><translation>粘贴会早于时间线起点开始。</translation></message>
     <message><source>The paste does not land on an edit frame.</source><translation>粘贴位置未落在编辑帧上。</translation></message>
+    <message><source>The source range does not align to the sequence edit rate. Clear the Source In/Out marks to use the whole clip, or mark a whole number of edit frames.</source><translation>源范围与序列帧率不对齐，无法落在整帧边界。请清除源入点/出点以使用整段素材，或标记整帧长度的范围。</translation></message>
     <message><source>The target track is locked.</source><translation>目标轨道已锁定。</translation></message>
     <message><source>The target track cannot hold this clip.</source><translation>目标轨道无法容纳该片段。</translation></message>
     <message><source>The clips would overlap existing Timeline clips.</source><translation>片段会与时间线上已有片段重叠。</translation></message>
