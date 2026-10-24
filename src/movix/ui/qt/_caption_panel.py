@@ -171,6 +171,12 @@ class _CaptionCuePanel(QGroupBox):
         self._cues: dict[str, CaptionCue] = {}
         self._order: list[str] = []
         self._suppress_selection = False
+        # The exact persisted cue currently loaded into the editor. A plain
+        # re-projection of an unchanged cue keeps the user's draft; any real cue
+        # change (this Apply, Undo, another surface) reloads and drops it.
+        self._loaded_cue: CaptionCue | None = None
+        self._loading_cue = False
+        self._draft_dirty = False
         layout = QVBoxLayout(self)
         self.list = QListWidget(self)
         self.list.setObjectName("captionCueList")
@@ -225,6 +231,10 @@ class _CaptionCuePanel(QGroupBox):
         self.feedback.setObjectName("captionCueFeedback")
         self.feedback.setWordWrap(True)
         layout.addWidget(self.feedback)
+        self.pending = QLabel("", self)
+        self.pending.setObjectName("captionCuePending")
+        self.pending.setWordWrap(True)
+        layout.addWidget(self.pending)
         self.checks = QLabel(self)
         self.checks.setObjectName("captionChecks")
         self.checks.setWordWrap(True)
@@ -236,6 +246,25 @@ class _CaptionCuePanel(QGroupBox):
         self.duplicate.clicked.connect(self._on_duplicate)
         self.split.clicked.connect(self._on_split)
         self.merge.clicked.connect(self._on_merge)
+        self.text.textChanged.connect(self._mark_draft_dirty)
+        self.start.valueChanged.connect(self._mark_draft_dirty)
+        self.end.valueChanged.connect(self._mark_draft_dirty)
+        self.apply.setToolTip(self.tr(
+            "Apply writes the cue text and its start/end frames. Enter in the "
+            "caption text starts a new line."
+        ))
+        self._update_draft_state()
+
+    def _mark_draft_dirty(self, *_args: object) -> None:
+        if self._loading_cue:
+            return
+        self._draft_dirty = True
+        self._update_draft_state()
+
+    def _update_draft_state(self) -> None:
+        pending = self._draft_dirty and self.current_id() is not None
+        self.pending.setText(self.tr("Unapplied edits") if pending else "")
+        self.pending.setVisible(pending)
 
     def set_track(
         self,
@@ -303,9 +332,16 @@ class _CaptionCuePanel(QGroupBox):
                 if self.list.count():
                     self.list.setCurrentRow(0)
                 else:
-                    self.text.clear()
-                    self.start.setValue(0)
-                    self.end.setValue(0)
+                    self._loading_cue = True
+                    try:
+                        self.text.clear()
+                        self.start.setValue(0)
+                        self.end.setValue(0)
+                    finally:
+                        self._loading_cue = False
+                    self._loaded_cue = None
+                    self._draft_dirty = False
+                    self._update_draft_state()
         finally:
             self._suppress_selection = False
 
@@ -329,15 +365,28 @@ class _CaptionCuePanel(QGroupBox):
         cue = None if cue_id is None else self._cues.get(cue_id)
         if cue is None:
             return
-        self.start.blockSignals(True)
-        self.end.blockSignals(True)
-        self.start.setValue(_frame_index(cue.start, self._edit_rate))
-        self.end.setValue(_frame_index(cue.end, self._edit_rate))
-        self.start.blockSignals(False)
-        self.end.blockSignals(False)
-        self.text.setPlainText(cue.text)
+        if self._loaded_cue != cue:
+            self._load_cue_fields(cue)
         if not self._suppress_selection:
             self.cue_selected.emit(cue_id)
+
+    def _load_cue_fields(self, cue: CaptionCue) -> None:
+        """Adopt one persisted cue and drop any stale draft."""
+
+        self._loading_cue = True
+        try:
+            self.start.blockSignals(True)
+            self.end.blockSignals(True)
+            self.start.setValue(_frame_index(cue.start, self._edit_rate))
+            self.end.setValue(_frame_index(cue.end, self._edit_rate))
+            self.start.blockSignals(False)
+            self.end.blockSignals(False)
+            self.text.setPlainText(cue.text)
+        finally:
+            self._loading_cue = False
+        self._loaded_cue = cue
+        self._draft_dirty = False
+        self._update_draft_state()
 
     def _draft_range(self) -> tuple[Time, Time] | None:
         start_frame = self.start.value()

@@ -163,13 +163,53 @@ WorkspaceWindow
 
 `_WorkspaceLibrary` 只拥有每标签的导航、搜索、分类与卡片选择，是 Qt presentation；卡片仅描述已经实现的能力。
 素材页继续嵌入唯一的 `_WorkspaceMediaPanelRuntime`；音频页提供真实导入和混音入口，不展示不存在的在线音频目录。
-点击转场、特效、字幕、文本或调色卡片，定位既有 Inspector；选卡不自动写入 Project。转场仍经原有 fresh admission 与 Apply。
-Transform/Opacity、关键帧、效果与校色控件由 Preview 保留信号/投影所有权，但物理布局移至唯一的右侧 Inspector。
+点击转场、特效、字幕、文本或调色卡片属于**浏览**：只定位既有 Inspector；选卡、搜索、切分类与筛选都不写入
+Project/history/dirty/revision。特效与图文卡片另外拥有库内唯一的**显式添加入口**（见下）；转场仍经原有 fresh
+admission 与 Apply。Transform/Opacity、关键帧、效果与校色控件由 Preview 保留信号/投影所有权，但物理布局移至唯一的右侧 Inspector。
 Inspector 内按节目设置、视频变换、不透明度、关键帧、特效、调色、音频、转场、字幕、图文与示波器职责分为独立属性页；视频变换与不透明度共用一页。任一时刻只展示一页，分别滚动，不再把全部编辑器串在同一表单内。功能库导航与 Timeline Clip/cue/图文选择定位对应页，也可使用属性页选择器切换。每标签只保存页面导航状态；不新增 selection、draft、command 或 history owner，普通数据刷新不抢走当前属性页。
 切换功能标签、搜索、选择卡片不改变 Project/history/dirty/revision，不增加 Project 字段、公共 API 或第二命令路线。
 
+浏览与添加是两种不同的用户意图，库内不把浏览变成写入：
+
+- 库内显式添加入口是 `_WorkspaceLibrary` 内唯一会写 Project 的控件，且只在卡片确实对应“向单一合法目标添加一个对象”
+  的能力上出现：特效 Crop/Blur/Sharpen 与 图文 Title/Lower Third/Shape。它的标签复用所属编辑器同一入口的名称
+  （`Add Crop` / `Add title` 等），激活时调用该编辑器既有的添加控件，因此一次激活仍是既有的一次事务，不新增
+  私有编辑路线、目标解析或第二 Project/history owner。
+- 无合法目标时卡片区显示可操作反馈（特效要求当前选中一个视频 Clip，图文要求已存在图文轨），且不写入任何状态。
+- 图文创建成功后新对象成为 Inspector 当前选中对象；后续参数编辑与 Apply 作用于新对象，不回落到之前的对象。
+- 转场卡片不提供库内添加入口：它需要两个相邻片段、handles 与 fresh admission，并保留 Inspector 内显式确认，
+  不套用特效的单片段添加规则。素材导入、音频混音、字幕、调色与示波器等浏览型卡片同样只有定位入口，不出现
+  空按钮或既有能力之外的假入口。
+- 同一意图的重复投递（双重 signal、同一事件循环内的迟到回调）只提交一次；重复刷新、切分类与再次浏览不产生写入。
+
 本节的当前布局替代 §20 中历史批次的「左侧竖栏」和「宽窗口 Source/Program 并排」几何要求；其他 owner、splitter 偏好、
 Inspector/Export 互斥、最小尺寸与安全边界保持有效。对应产品结果见 Desktop Requirements 的 NAV-003。
+
+Timeline 工具区（`movix-timeline-tools`）在一个标题行内按四组排列，组间用分隔条区分：
+`撤销/重做` → `在播放头处分割/删除片段` → `缩小/放大/适配序列/适配选择` → `吸附/切刀模式`。
+编辑动作与视野动作分属不同组；`吸附`/`切刀`是会话内模式开关，`分割`/`删除`是一次性命令，两者在名称、图标、
+checked 状态与 tooltip 上都不混用。工具区宽度由实际按钮与分隔条求和得出，不靠固定魔术数，也不提高窗口最小尺寸。
+
+分割与删除入口复用自己的 `EDIT_SPLIT` / `EDIT_DELETE` `QAction`、enabled/reason 投影和唯一 Command Router，
+不新增私有编辑路线：
+
+- 显式点击这两个按钮即建立 Timeline 命令语境：激活先把键盘焦点移入 Timeline（与点击编辑画布等价），
+  再以 fresh target 分派同一 `QAction`；因此用户无需先点击标尺（那会改变播放头）。播放头与 Timeline selection
+  不被这一步改写。
+- 这两个入口的 enabled 投影忽略“输入归属在别处”这类仅表示焦点的原因（`focus_outside_scope`、
+  `text_input_active`），因为激活本身转移该归属；选择、可分割性、modal、IME、拖拽与保存中等原因继续如实投影
+  为 disabled 并显示 reason，锁定轨、片段边界与转场等结构冲突仍由领域按既有规则拒绝（拒绝时零副作用，
+  入口本身不假装不可达）。
+- 既有视野/历史工具按钮维持原规则：仍按当前焦点投影 enabled 并显示 reason feedback。统一全部工具按钮的
+  语境建立规则不在本轮范围。
+- 文本或 IME 输入仍优先：输入框内的 Delete、Space、Ctrl+Z 与输入法组合不被 Timeline 命令抢走；
+  从一个正在编辑的字段点击工具按钮时，该字段先按自己的提交边界处理，命令再以 fresh revision 分派。
+
+属性编辑器的提交/取消边界按“何时生效、何时撤销”统一，规则表与逐域清单由
+[基础剪辑交互调查 §7](../product/DESKTOP_EDITING_INTERACTION_AUDIT.md#7-实施状态与属性提交规则已实施) 拥有。
+本节只固定交互层不变量：单值编辑在结束一次有效编辑时提交一次（Enter 与随后失焦不得重复事务）；
+组合与多行编辑保留显式 Apply 并显示未提交状态；普通重复投影不覆盖正在编辑的草稿，真实对象/revision 变化
+丢弃旧草稿；Reset、删除与结构修改保持自身语义，不与数值自动提交混算。
 
 标题栏不占用一个 Main global toolbar 行。Product Menu 是标题栏左侧 Logo 右侧的唯一产品菜单入口；它复用包括 `EXPORT_OPEN_PANEL` 在内的既有 File/Edit `QAction`，其中 Export 只经当前 Router 打开当前前台工程的既有 Export Panel，不直接启动 Export、不建立新 owner 或第二 QAction。Save、Undo 等动作只在产品实际存在的菜单、快捷键、Panel 或局部入口之间保持同一 identity、state 和 result，不要求每个动作同时拥有所有入口表面。System Window Menu 只由 `Alt+Space` 或标题栏非交互区域右键触发。002A 已移除可见 Qt window menu、传统 File/Edit menu bar 和 Main global toolbar；Welcome 与 Editor 复用同一 shared Window Chrome。
 

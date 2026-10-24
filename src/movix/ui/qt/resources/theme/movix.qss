@@ -472,6 +472,8 @@ QFrame#timeline-tool-separator {
 
 QToolButton#timeline-undo-button,
 QToolButton#timeline-redo-button,
+QToolButton#timeline-split-button,
+QToolButton#timeline-delete-button,
 QToolButton#timeline-zoom-out-button,
 QToolButton#timeline-zoom-in-button,
 QToolButton#timeline-fit-sequence-button,
@@ -487,6 +489,8 @@ QToolButton#timeline-blade-button {
 
 QToolButton#timeline-undo-button:hover,
 QToolButton#timeline-redo-button:hover,
+QToolButton#timeline-split-button:hover,
+QToolButton#timeline-delete-button:hover,
 QToolButton#timeline-zoom-out-button:hover,
 QToolButton#timeline-zoom-in-button:hover,
 QToolButton#timeline-fit-sequence-button:hover,
@@ -498,6 +502,8 @@ QToolButton#timeline-blade-button:hover {
 
 QToolButton#timeline-undo-button:pressed,
 QToolButton#timeline-redo-button:pressed,
+QToolButton#timeline-split-button:pressed,
+QToolButton#timeline-delete-button:pressed,
 QToolButton#timeline-zoom-out-button:pressed,
 QToolButton#timeline-zoom-in-button:pressed,
 QToolButton#timeline-fit-sequence-button:pressed,
@@ -509,6 +515,8 @@ QToolButton#timeline-blade-button:pressed {
 
 QToolButton#timeline-undo-button:disabled,
 QToolButton#timeline-redo-button:disabled,
+QToolButton#timeline-split-button:disabled,
+QToolButton#timeline-delete-button:disabled,
 QToolButton#timeline-zoom-out-button:disabled,
 QToolButton#timeline-zoom-in-button:disabled,
 QToolButton#timeline-fit-sequence-button:disabled,

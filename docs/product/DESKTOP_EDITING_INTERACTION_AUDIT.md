@@ -1,0 +1,167 @@
+# 基础剪辑交互调查与改造建议
+
+调查日期：2026-10-24。范围：Windows 桌面、鼠标与键盘、中文优先；沿用现有主题、1200×720 最小窗口及属性面板布局。桌面观看距离按普通办公使用考虑，实际 DPI 未验证。
+
+本文记录调查结果，并作为实施状态与属性提交规则表的入口。§2/§3 保留调查时的判断；**实际已实施范围与规则以 §7 为准**，
+未列入 §7 的建议仍只是建议，不是已实现声明。本文不替代领域 Contract。当前尚未操作本机剪映，也没有完成两款软件的同任务计时或物理鼠标对比。
+
+## 1. 证据及其边界
+
+| 来源 | 可支持的结论 | 不支持的结论 |
+| --- | --- | --- |
+| [剪映专业版官网](https://www.jianying.com/web/professional) | 桌面产品入口 | 页面正文提取不足，不能据此确定最新版本交互 |
+| [清华大学出版社：手机/电脑双平台剪映基础功能，第 3 章](https://www.tup.tsinghua.edu.cn/upload/books/yz/096672-01.pdf)，PDF 第 7 页 §3.2.3 | 历史专业版具有显式分割按钮；选择对象并定位时间线后执行分割 | 该材料其余大量内容是手机版，不能混用；未证明当前版本按钮位置、焦点或事务行为 |
+| [剪映电脑版教程目录](https://www.022999.com/home/View/play/fid/82/aid/462.html) | 可定位画面基础、轨道分割、吸附与缩放等调查主题 | 目录不是完整视频观察证据 |
+| [CapCut 官方 PC 使用指南](https://www.capcut.com/resource/how-to-use-capcut-on-pc) | 仅作另一桌面编辑器的操作参考 | 不视为剪映专业版相同版本或相同行为的证明 |
+| Movix 当前源码与既有测试 | 控件、信号、命令及已有回归路径 | 不等于实机体验、耗时、DPI 或音画表现已通过 |
+
+网页与教程版本不同。剪映当前切刀键位、单击/双击卡片语义、跨面板焦点、连续拖动撤销粒度均保持待验证，不凭搜索摘要锁定实现。
+
+## 2. 已核实差异与操作阻力
+
+本轮未发现需要紧急修复的数据损坏证据。下列 Warning 是操作阻力，Opportunity 是可选增强；不是新增发布阻塞。
+
+| 级别 / 场景 | Movix 已核实行为与代码入口 | 建议与验收 |
+| --- | --- | --- |
+| Warning：播放头处分割 | `product_shell.py` 注册 Split / Ctrl+B；`_workspace_layout.py` 时间线工具区有撤销、重做、缩放、适配、吸附与切刀模式，没有直接 Split/Delete 按钮 | 补显式分割与删除入口，复用现有命令。切刀模式与单次分割不能混称；按钮、菜单、快捷键的相同合法输入产生相同事务。**已实施，见 §7.1** |
+| Warning：功能库到添加 | `product_shell.py::_show_library_tool` 对特效/图文卡片只 reveal 并聚焦添加按钮；浏览卡片不修改工程 | 保留单击浏览，增加明确的“添加到选中片段”或图文创建动作，成功后选中新对象；不要把鼠标经过或浏览变成写入。**已实施（特效与图文），见 §7.2** |
+| Warning：属性提交方式不一致 | `preview_panel.py` 的 Transform/Opacity、Crop/Blur/Sharpen 与 `_color_panel.py` 在 editingFinished 提交；`_audio_mix_panel.py`、`_graphics_panel.py`、`_caption_panel.py` 有显式 Apply | 不应笼统删除所有 Apply。先使单值编辑具有一致结束边界；多字段、字幕文本及结构变更保留完整校验与明确提交，随后逐域设计。**已实施，见 §7.3** |
+| Warning：属性导航层级 | `_workspace_inspector.py` 用十类页面选择器；Timeline 选择在 `product_shell.py::_publish_timeline_selection` 附近按视频/音频/空选择定位，并保留视频相关当前页 | 已有对象驱动导航，无需重建。改造应减少查找页面成本，并显示当前操作对象；选择切换丢弃旧草稿，不因普通刷新跳页。**本轮未改** |
+| Warning：播放头操作后的命令焦点 | `workspace_commands.py` 中 Split/Delete 是 Timeline 的 FOCUS_LOCAL；不能把“仍有选中 Clip”当作已有命令授权 | 调查并验证 Preview seek → Timeline 工具按钮的完整流程。显式点击时间线工具应建立正确上下文且不移动播放头；输入框内 Delete/空格/Ctrl+Z 不得被抢走。**已实施（新增的两个编辑入口），见 §7.1** |
+| Opportunity：素材落轨与连续剪辑 | 已有真实 Media drop、主轨磁性、吸附、裁剪与 Undo 路径；见既有 media-drop、magnetic、snap/trim 语义测试 | 优先复用并做同任务验收。未取得差异证据前，不重写磁性算法或删除空轨政策。**本轮未改** |
+
+源码入口均位于 `src/movix/ui/qt/`，命令注册位于 `src/movix/app/workspace_commands.py`。测试导航：`tests/ui/test_qt_workspace_library.py`、`test_qt_context_inspector.py`、`test_qt_workspace_commands.py`、`test_qt_clip_clipboard_semantic.py` 及媒体拖放、磁性相关语义测试。
+
+## 3. 建议的第一批可交付改造
+
+优先完成“落轨 → 选择 → 定位播放头 → 分割 → 删除 → 撤销 → 调整属性”中的高频入口，不先重画整窗。
+
+### 3.1 时间线直接操作
+
+- 增加单次 Split 与 Delete 按钮，和 Undo/Redo 同属编辑组；缩放/适配属于视野组；Blade 是独立模式。
+- 文案与 tooltip 使用现有 QAction/i18n，继续消费统一 Router 的 enabled、reason 与 target，不另造按钮私有编辑规则。
+- 明确点击工具按钮时如何进入 Timeline 命令语境：不能通过点击标尺“获取焦点”，因为它会改变播放头；也不能绕过文本输入或模态门控。
+- 无选择、边界处分割、锁定、跨标签、转场冲突均保留领域拒绝；拒绝不改变 Project/history/dirty。
+- 窄窗口下保证常用动作可见且有明确名称/tooltip，不通过继续增大最小窗口解决工具栏拥挤。
+
+### 3.2 功能库区分浏览与添加
+
+推荐“单击卡片浏览 + 明确添加按钮”，不是把单击直接变成 mutation。添加按钮作用于当前合法对象；无选择显示可操作提示。
+
+特效添加复用已有 AddClipEffect 路径；图文创建复用已有创建路径；转场仍遵守两个片段与 handles 校验，不套用特效的单片段添加规则。添加成功定位对应属性并选中新对象，一次撤销只撤回这次添加。搜索、切分类、选卡仍零副作用。
+
+这是对既有产品入口的扩展：实施前须同步 Desktop UI Foundation §4.1 的“卡片只定位”说明，并保留普通浏览零副作用的约束。本文未将该建议标为 Accepted。
+
+> **实施状态（2026-10-24 后续批次）**：本节描述的浏览/添加区分已实施，最终规则与证据见 §7.2；Desktop UI Foundation §4.1 已同步更新。
+
+### 3.3 属性编辑分阶段统一
+
+第一批保留现有有效的 editingFinished 提交，不把逐字符输入变成逐次 history。音频电平可作为后续第一个统一对象，但须先明确电平与声道字段是否一起提交，以及无效声道草稿是否阻断单值提交。
+
+滑块连续预览属于独立、明确的手势状态：press 捕获目标/revision，move 仅预演，release 一次提交，Escape/切标签/目标失效取消。不得用每个 valueChanged 写 Project，再合并 history 来假装一次手势；不得把现有“结束输入提交”称为已经支持“拖动实时预览”。
+
+> **实施状态（2026-10-24 后续批次）**：第一、二批已实施，最终提交/取消规则表见 §7.3。连续滑块/拖动预演沿用既有草稿机制（构图框拖动、关键帧 lane），本轮没有新增手势预演 owner，也没有把“结束输入提交”改称“拖动实时预览”。
+
+## 4. 不可绕过的现有边界
+
+- [Desktop UI Foundation §4.1](../architecture/MOVIX_V2_DESKTOP_UI_FOUNDATION_V0_1.md)：唯一 Inspector、浏览零 mutation、普通刷新不抢页；不恢复全局工具栏。
+- [命令与键盘需求](COMMANDS_KEYBOARD_ACCESSIBILITY_REQUIREMENTS_V0_1.md)：selection 与焦点不同，输入框编辑不得触发 Timeline 操作。
+- [Effects Contract](../effects/EFFECTS_COMPOSITING_CONTRACT_V0_1.md)：一次明确提交一个事务；草稿绑定身份与 revision；拒绝/取消/no-op 零副作用。
+- [Timeline Requirements](TIMELINE_EDITING_REQUIREMENTS_V0_1.md)：现有主轨、磁性、锁定与精确时间语义仍适用。
+- Clip-owned 特效不能仅为模仿剪映外观改成独立特效轨。那是新领域模型与持久语义，不属于本轮 UI 操作优化。
+
+## 5. 可复用的验收脚本
+
+使用任务自建的两个短视频、一个音频，后续加入文字；不修改用户真实工程。正式 Workspace 控件优先经 `tests/ui/support/semantic.py` 驱动。
+
+| 流程 | 必须观察的结果 |
+| --- | --- |
+| 导入两素材 → 落轨 → 选中第一片段 | 选中、目标、属性一致；导入/浏览与放置的事务分别核对 |
+| Preview seek 到中间 → 点击 Timeline Split | 使用精确播放头、一次事务；不是先点击标尺导致时间偏移 |
+| 选中片段 → Delete → Undo → Redo | 内容/选择符合现有契约；一次操作一次历史；锁定时拒绝 |
+| 切刀模式切换 → 单次分割 | 两者语义、模式指示清楚；普通 Split 不遗留切刀模式 |
+| 浏览特效 → 显式添加 → 改参数 → Undo | 浏览不写工程，添加一次事务，参数编辑可独立撤销 |
+| 输入数字/文字 → Delete、空格、Ctrl+Z | 输入行为保留，不误删 Clip、不意外播放或撤销工程 |
+| 编辑属性期间切选中对象/切标签 | 旧草稿不写入新目标；后台完成不抢焦点或页面 |
+| 最小窗口、中英文 → 上述流程 | 按钮可达、标签不挤压、菜单关闭后焦点正确 |
+| 保存重开 | 工程语义保留，导航/草稿不变成 Project 字段 |
+
+本轮没有修改生产代码，也没有运行上述验收；它们是下一实施批的检查项。自动验收不覆盖物理声音、native dialog、真实 DPI 或严格呈现性能。
+
+> **更新（2026-10-24 后续批次）**：上段描述的是调查当时的状态。现在 §7 列出的流程已由真实 Workspace 控件自动验收覆盖，
+> 其余流程（素材导入/落轨组合、保存重开导航项）仍按各自领域既有证据，不在本轮重跑。
+
+## 6. 尚需剪映实机证据的最小集合
+
+只在准备实现对应行为时补证，不要求用户先调查整款软件：
+
+1. 一个特效从浏览到添加的点击路径：单击、双击、加号、拖放各自做什么。
+2. 音量/模糊拖动时是否实时预览，松开后一次 Undo 的恢复范围。
+3. 从播放器定位后执行分割的鼠标路径，以及文本框有焦点时快捷键的行为。
+
+每个样本记录实际剪映版本、平台、窗口缩放、起始选择、动作与结果。未取得证据时按明确的 Movix 产品规则实施，不能宣称与剪映逐项一致。
+
+## 7. 实施状态与属性提交规则（已实施）
+
+本节是该批改造的**已实施**记录；与 §3 的建议措辞冲突时以本节为准。所有改动都复用既有 `QAction`、Command Router、
+`app/editing` 命令与统一 history：没有第二 Project/history owner，没有新查询/目标解析路径，Project JSON 与 Core 模型未变。
+
+### 7.1 时间线直接分割与删除
+
+| 项目 | 实施结果 |
+| --- | --- |
+| 入口 | `movix-timeline-tools` 新增 `timeline-split-button`（`在播放头处分割`，`Ctrl+B` 的同名 `QAction`）与 `timeline-delete-button`（`&删除片段`，`EDIT_DELETE` 同一 `QAction`） |
+| 分组 | `撤销/重做` │ `分割/删除` │ `缩小/放大/适配序列/适配选择` │ `吸附/切刀`；工具区宽度由实际按钮求和，1200×720 最小窗口无需提高下限 |
+| 语境建立 | 显式点击先提交输入法/结束字段自身提交边界，再把键盘焦点移入 Timeline 并立即重投影命令状态，最后 `trigger()` 同一 `QAction`；播放头与 selection 不被这一步改写 |
+| enabled 投影 | 仅忽略 `focus_outside_scope`、`text_input_active`（激活本身转移输入归属）；选择、可分割性、modal、IME、拖拽、保存、锁定与结构拒绝继续如实投影或由领域拒绝 |
+| 一次事务 | 一次点击一次 `ProjectSession` 事务；成功选择遵循既有 `TE-REQ-051`（左侧保留原身份为 primary）；no-op/拒绝零副作用；`Ctrl+B`、Product > Edit 与工具按钮产生同一结果 |
+| 与切刀区分 | 分割按钮不可 check，不改变 `blade_enabled`；切刀仍是独立 checked 模式开关 |
+| 文本与快捷键 | `<input>` 内 Delete/Space/Ctrl+Z 与 IME 组合由输入控件处理；`Ctrl+B` 在 `TEXT_INPUT` 焦点下保持 disabled（`text_input_active`） |
+| 证据 | `tests/ui/test_qt_timeline_edit_tools_semantic.py`：Preview seek→工具栏分割（精确播放头、一次事务、视口不变）、删除→Undo→Redo、切刀互不干扰、边界/锁定拒绝零副作用、属性草稿先提交再分割、输入框 Delete/空格/Ctrl+Z |
+
+### 7.2 功能库区分浏览与添加
+
+| 项目 | 实施结果 |
+| --- | --- |
+| 浏览 | 切分类、搜索、筛选、单击卡片、重复刷新与再次浏览都不写 Project/history/dirty/revision；卡片选择在重新筛选后保留，仅用于展示同一条添加入口 |
+| 添加入口 | `movix-library-add` 是库内唯一写入控件，只对“向单一合法目标添加一个对象”的卡片出现：特效 Crop/Blur/Sharpen、图文 Title/Lower Third/Shape；标签与所属编辑器同名（`Add Crop` / `Add title` …） |
+| 实现路线 | 激活时调用所属编辑器既有的添加控件（`movix-effect-add-*` / `movix-graphics-add-*`），因此仍是既有的一次事务与既有目标解析；不新增编辑路线 |
+| 无合法目标 | 特效无选中视频 Clip → 卡片区提示“请先在时间线上选择一个视频片段。”；图文无图文轨 → 所属面板显示“请先添加图文轨再创建对象。”；两者都零写入 |
+| 创建后选择 | 图文创建成功后新对象成为 Inspector 当前选中对象；后续参数编辑与 Apply 只作用于新对象 |
+| 转场 | 不提供库内添加入口：需要两个相邻片段、handles 与 fresh admission，保留 Inspector 内显式确认 |
+| 其它卡片 | 素材导入、音频混音、字幕、调色、示波器只有定位入口，不出现空按钮 |
+| 重复投递 | 同一事件循环内的重复 `add_requested`（双重 signal / 迟到回调）只提交一次；之后的独立用户激活照常接受 |
+| 证据 | `tests/ui/test_qt_workspace_library_add_semantic.py`（10 项）与 `tests/ui/test_qt_workspace_library.py` 既有用例 |
+
+### 7.3 属性编辑：提交 / 取消 / 撤销规则表
+
+| 编辑类型 | 提交边界 | 取消 / 丢弃 | 撤销粒度 | 现状 |
+| --- | --- | --- | --- | --- |
+| 单值数值（Transform / Opacity / Crop / Blur / Sharpen / 校色 / 关键帧值） | `editingFinished`：Enter 或失焦一次提交；同一值不产生第二次事务 | 不可解析的值只清回该字段；可解析但被领域拒绝的值（如 `scale=-1`、越界 opacity）同样只回退该字段并保留其他合法字段；两者都不写 history | 每次有效提交一个 entry | 既有行为；本轮补“同目标同 revision 重复投影不覆盖草稿”“领域拒绝回退不受草稿规则阻挡” |
+| 音频 Track / Element 电平 | `editingFinished` 提交该标量一次；只提交被编辑字段，未完成的声道草稿不随之提交 | 锁轨直接回退字段值、不发命令；提交被拒绝时按接受中的 Project 恢复字段并清除手势记录；非法输入由控件自身钳制 | 每次有效电平编辑一个 entry | **本轮新增**；去重只是单次手势范围，Undo 后或拒绝后的同值重试必须能再次提交 |
+| 声道映射（组合） | 显式 `Apply audio mix`；范围与锁定在提交时校验 | 切换 Track/Element 或重新投影丢弃草稿 | 一次 Apply 一个 entry | 保留 Apply，新增“源声道尚未应用”提示与 tooltip 范围说明 |
+| 字幕 cue 时间范围 + 多行正文 | 显式 `Apply cue`；空正文、结束帧不晚于起始帧等给明确反馈 | 切换 cue 或对象变化丢弃草稿；Enter 只是换行 | 一次 Apply 一个 entry | 保留 Apply，新增“修改尚未应用”标记与草稿保留 |
+| 图文文字/样式/背景 | 显式 `Apply`（`Apply fade` 与结构操作各自独立） | `Cancel`/`Reset` 重载所选对象丢弃草稿；Enter 在标题框只是换行 | 一次 Apply 一个 entry | 保留 Apply，新增“修改尚未应用”标记、tooltip 范围说明与草稿保留 |
+| 节目设置 / 转场 / 字幕样式等需要完整校验的表单 | 各自既有显式 Apply / 确认 | 各自既有取消路径 | 一次 Apply 一个 entry | 未改 |
+| 结构操作（Reset、删除、轨道与图文结构修改） | 保持自身显式语义，不与数值自动提交合并 | 既有拒绝/取消规则 | 各自既有粒度 | 未改 |
+| 连续手势（构图框拖动、关键帧 lane 拖动） | press 冻结目标/revision，move 只预演，release 一次提交 | Escape/目标失效取消，零副作用 | 一次手势一个 entry | 沿用既有草稿机制，未新增 owner |
+
+共同规则（选择与刷新）：
+
+- 普通重复投影（同一 revision、同一对象值）不覆盖正在编辑的草稿，也不抢焦点。
+- 真实对象或 revision 变化（本面板 Apply、Undo/Redo、其他表面修改、切换选中对象）丢弃旧草稿并载入新值。
+- 仍只有唯一 Inspector 与既有对象驱动导航；没有并行 selection 状态、第二 draft owner 或 Project 字段。
+
+### 7.4 未覆盖 / 后续
+
+- 既有视野/历史工具按钮仍按当前焦点投影 enabled（§7.1 的语境建立规则只作用于新增的分割/删除入口）；统一整条工具区的规则是后续独立决定。
+- 图文对象创建位置仍由 graphics 面板的节目位置决定（当前为 `0`），本轮未改；因此同一轨上再次添加同类图文会按既有重叠规则被拒绝并给出反馈。
+- 属性编辑的自动证据是 offscreen 真实控件路径；物理 DPI、native dialog、物理声音与严格呈现性能仍未覆盖。
+- 命令级拒绝后的字段恢复接线现状：`product_shell` 对 `EDIT_SET_CLIP_TRANSFORM` / `EDIT_SET_CLIP_OPACITY` 的非 EXECUTED 结果
+  经 **Preview 面板自己的 `discard_clip_numeric_drafts()`** 委托到 Inspector 编辑器恢复字段（早期版本直接调用内部
+  编辑器的方法，因 `ReferencePreviewPanel` 上没有该方法而在拒绝时抛 `AttributeError`；该接线错误已修复）。
+  `tests/ui/test_property_commit_boundaries_semantic.py` 覆盖 Transform 与 Opacity 两条真实 Workspace 拒绝路径：
+  在既有命令边界注入真实 Router 产生的结构化拒绝，用户输入仍走真实控件，并启用 slot 异常检测；断言字段回退、
+  Project/history/dirty/revision 不变、修复后同一合法编辑可再次提交，以及成功/no-op 路径不回归。
+  仍无独立构造用例的是“真实引擎在用户输入同一瞬间当场拒绝”的并发竞争窗口，其行为由同一恢复入口覆盖。
+- 剪映实机证据（§6）仍未取得，本轮规则是 Movix 自有产品规则，不宣称与剪映逐项一致。

@@ -445,9 +445,12 @@ This project has an active task. Closing it has these available effects:
         <translation>&amp;重做</translation>
     </message>
     <message>
-        <location filename="../src/movix/ui/qt/product_shell.py" line="793"/>
-        <source>&amp;Split</source>
-        <translation>&amp;分割</translation>
+        <source>&amp;Split at Playhead</source>
+        <translation>在播放头处分割</translation>
+    </message>
+    <message>
+        <source>&amp;Delete Clips</source>
+        <translation>&amp;删除片段</translation>
     </message>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="800"/>
@@ -481,11 +484,6 @@ This project has an active task. Closing it has these available effects:
     <message>
         <source>Track solo cleared</source>
         <translation>已取消轨道独奏</translation>
-    </message>
-    <message>
-        <location filename="../src/movix/ui/qt/product_shell.py" line="800"/>
-        <source>&amp;Delete</source>
-        <translation>&amp;删除</translation>
     </message>
     <message>
         <location filename="../src/movix/ui/qt/product_shell.py" line="807"/>
@@ -2308,6 +2306,7 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Left channel meter</source><translation>左声道电平表</translation></message>
     <message><source>Left channel to both</source><translation>左源声道送至两侧</translation></message>
     <message><source>Left source channel</source><translation>左侧源声道编号</translation></message>
+    <message><source>Levels commit when you finish editing the field. Apply commits the source channel mapping together with the current levels.</source><translation>完成一次电平输入后立即提交；点按“应用”会把源声道映射连同当前电平一起提交。</translation></message>
     <message><source>Master</source><translation>总输出</translation></message>
     <message><source>Meter unavailable</source><translation>电平表不可用</translation></message>
     <message><source>Muted</source><translation>已静音</translation></message>
@@ -2319,6 +2318,7 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
     <message><source>Right channel to both</source><translation>右源声道送至两侧</translation></message>
     <message><source>Right source channel</source><translation>右侧源声道编号</translation></message>
     <message><source>Source channels</source><translation>源声道</translation></message>
+    <message><source>Source channels are not applied yet.</source><translation>源声道映射尚未应用。</translation></message>
     <message><source>Stereo: left / right</source><translation>立体声：左 / 右</translation></message>
     <message><source>Swap left / right</source><translation>交换左右声道</translation></message>
     <message><source>Track</source><translation>轨道</translation></message>
@@ -2670,6 +2670,14 @@ Declared duration limit: %3 frames</source>
     <message>
         <source>Apply cue</source>
         <translation>应用条目</translation>
+    </message>
+    <message>
+        <source>Apply writes the cue text and its start/end frames. Enter in the caption text starts a new line.</source>
+        <translation>“应用”会写入字幕正文与起止帧；在字幕正文中按回车只是换行。</translation>
+    </message>
+    <message>
+        <source>Unapplied edits</source>
+        <translation>修改尚未应用</translation>
     </message>
     <message>
         <source>Delete cue</source>
@@ -3416,6 +3424,21 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     </message>
     <message>
         <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Apply writes the text, style and background of the selected object. Enter in the title field starts a new line.</source>
+        <translation>“应用”会写入所选对象的文字、样式与背景；在标题文本框中按回车只是换行。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Discard the unapplied text, style and background edits.</source>
+        <translation>放弃尚未应用的文字、样式与背景修改。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
+        <source>Unapplied edits</source>
+        <translation>修改尚未应用</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_graphics_panel.py"/>
         <source>Title</source>
         <translation>标题</translation>
     </message>
@@ -3464,6 +3487,42 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
         <source>Audio</source>
         <translation>音频</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <source>Add Blur</source>
+        <translation>添加模糊</translation>
+    </message>
+    <message>
+        <source>Add Crop</source>
+        <translation>添加裁剪</translation>
+    </message>
+    <message>
+        <source>Add Sharpen</source>
+        <translation>添加锐化</translation>
+    </message>
+    <message>
+        <source>Add applies the selected effect to the selected video clip.</source>
+        <translation>“添加”会把所选效果添加到当前选中的视频片段。</translation>
+    </message>
+    <message>
+        <source>Add creates the selected item on the current graphics track.</source>
+        <translation>“添加”会在当前图文轨上创建所选对象。</translation>
+    </message>
+    <message>
+        <source>Add graphic</source>
+        <translation>添加图形</translation>
+    </message>
+    <message>
+        <source>Add lower third</source>
+        <translation>添加姓名条</translation>
+    </message>
+    <message>
+        <source>Add title</source>
+        <translation>添加标题</translation>
     </message>
     <message>
         <source>Audio mix</source>

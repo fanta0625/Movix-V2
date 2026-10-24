@@ -428,6 +428,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     timeline_buttons = block(
         "QToolButton#timeline-undo-button,\n"
         "QToolButton#timeline-redo-button,\n"
+        "QToolButton#timeline-split-button,\n"
+        "QToolButton#timeline-delete-button,\n"
         "QToolButton#timeline-zoom-out-button,\n"
         "QToolButton#timeline-zoom-in-button,\n"
         "QToolButton#timeline-fit-sequence-button,\n"
@@ -438,6 +440,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     timeline_buttons_hover = block(
         "QToolButton#timeline-undo-button:hover,\n"
         "QToolButton#timeline-redo-button:hover,\n"
+        "QToolButton#timeline-split-button:hover,\n"
+        "QToolButton#timeline-delete-button:hover,\n"
         "QToolButton#timeline-zoom-out-button:hover,\n"
         "QToolButton#timeline-zoom-in-button:hover,\n"
         "QToolButton#timeline-fit-sequence-button:hover,\n"
@@ -448,6 +452,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     timeline_buttons_pressed = block(
         "QToolButton#timeline-undo-button:pressed,\n"
         "QToolButton#timeline-redo-button:pressed,\n"
+        "QToolButton#timeline-split-button:pressed,\n"
+        "QToolButton#timeline-delete-button:pressed,\n"
         "QToolButton#timeline-zoom-out-button:pressed,\n"
         "QToolButton#timeline-zoom-in-button:pressed,\n"
         "QToolButton#timeline-fit-sequence-button:pressed,\n"
@@ -458,6 +464,8 @@ def test_workspace_splitter_visual_hierarchy_and_hover_state() -> None:
     timeline_buttons_disabled = block(
         "QToolButton#timeline-undo-button:disabled,\n"
         "QToolButton#timeline-redo-button:disabled,\n"
+        "QToolButton#timeline-split-button:disabled,\n"
+        "QToolButton#timeline-delete-button:disabled,\n"
         "QToolButton#timeline-zoom-out-button:disabled,\n"
         "QToolButton#timeline-zoom-in-button:disabled,\n"
         "QToolButton#timeline-fit-sequence-button:disabled,\n"

@@ -80,9 +80,13 @@ def test_qt_preview_boundary_does_not_resolve_or_map_source_time() -> None:
         for line in source.splitlines()
         if re.search(r"\.visible(?![A-Za-z0-9_])", line)
     }
+    # Only the published command state may decide visibility: the shared QAction
+    # projection and the two Timeline edit entries that own their command
+    # context. Any other `.visible` read would be a second visibility owner.
     assert visible_reads == {
         "action.setVisible(state.visible)",
         "presentations.append((state.enabled, state.visible, reason))",
+        "return enabled and state.visible, _command_feedback_text(",
     }
     assert "get_asset(" not in source
     assert "TimelineEditor" not in source

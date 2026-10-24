@@ -548,7 +548,16 @@ PreviewLayerRequest {
 - **设置面板**：选中 Clip 的 Transform 数值字段（position x/y、scale、rotation）与 opacity 字段，绑定当前 Project revision；提交走同一 command 与同一持久参数。
 - **静态重置**（`FXK-REQ-043`、`046`）：Reset Transform 将 position x/y、scale、rotation 一次恢复为 `(0, 0, 1, 0)`，保留 Clip Opacity；Reset Clip Opacity 只恢复为 `1`，保留全部 Transform。两者复用已有 edit/command，各至多一个 history 事务；默认值 no-op、locked/stale 拒绝均零副作用。不改变其他 Clip、音频或 monitor zoom。当前没有动画字段，不增加删除 keyframe 或动画确认的假入口。
 - 控件发现 stale（标签/Sequence/Clip/revision 变化）时丢弃草稿并按既有规则刷新，不提交。
-- 相同身份、revision 与值的重复投影不清除未提交草稿；实际 revision/目标变化、隐藏监看区域或越界拖动取消手势，后续 release 不得提交旧值或部分有效草稿。
+- 相同身份、revision 与值的重复投影不清除未提交草稿；实际 revision / 目标变化、隐藏监看区域或越界拖动取消手势，后续 release 不得提交旧值或部分有效草稿。
+  该条自 2026-10-24 起在 `_ClipCompositingPanel` 内按 `(目标身份, project_revision, 投影文本)` 实现：同一
+  Clip/Sequence、同一 revision 与同一值不再覆盖用户正在编辑的字段；另一 Clip/Sequence 目标、真实 revision 变化
+  （本面板提交、Undo/Redo、Reset 或其他表面修改）或显式丢弃才重载并丢弃旧草稿。草稿永不跨目标提交：
+  切换目标后字段显示新目标的持久值，后续提交写入新目标。Reset 显式丢弃未提交草稿。
+- 可解析但被 Core 范围规则拒绝的值（例如 `scale = -1` 或越界 opacity）必须回退**该字段**到持久值、
+  保留其他合法字段，且 Project/history/revision 不变；该回退不受“重复投影保留草稿”规则阻挡，
+  命令级拒绝同样按此恢复字段。控件不得显示 Project 未持久化的值。
+- Effect stack 的库内添加入口（功能库 `Add Crop / Add Blur / Add Sharpen`）复用 `movix-effect-add-*` 既有控件与同一 `EDIT_ADD_CLIP_EFFECT`
+  命令；一次激活仍是一个事务，无合法目标时不写入并提示先选择视频 Clip。
 - 具体控件类型与布局由 Desktop UI owner 定义；本契约只要求入口真实、可提交、可撤销、绑定当前 revision，且不是 Effect stack 的假按钮。
 
 > **Historical / Superseded。** §9.1 记录转场 admission 之前的只读声明余量检查。

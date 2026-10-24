@@ -3,6 +3,12 @@
 Cards describe the existing product tools. Activating one asks the Workspace
 to reveal its existing editor; applying a draft still uses that editor's
 command/admission path. No resource catalogue or editing model lives here.
+
+Browsing and adding are separate user intents. Clicking a card only browses:
+it reveals the existing editor and never writes Project, history or dirty.
+The one explicit Add entry adds the currently selected card's effect or
+graphics object to the current legal target through the owner's existing add
+control, so one activation is still exactly one transaction.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from PySide6.QtWidgets import (
     QListView,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -43,12 +50,29 @@ class _WorkspaceLibrary(QWidget):
 
     section_changed = Signal(str)
     tool_requested = Signal(str, str)
+    add_requested = Signal(str, str)
+
+    def _section_hint(self) -> str:
+        """Return the browse/add wording of the current section."""
+
+        if self._section == "effects":
+            return self.tr(
+                "Add applies the selected effect to the selected video clip."
+            )
+        if self._section == "text":
+            return self.tr(
+                "Add creates the selected item on the current graphics track."
+            )
+        return self.tr(
+            "Choose a card, then edit and apply its settings on the right."
+        )
 
     def __init__(self, media: QWidget, parent: QWidget) -> None:
         super().__init__(parent)
         self.setObjectName("movix-feature-library")
         self._section = "media"
         self._cards: tuple[_LibraryCard, ...] = ()
+        self._selected_key: str | None = None
         self.buttons: dict[str, QToolButton] = {}
         self._labels = {
             "media": self.tr("Media"),
@@ -152,6 +176,15 @@ class _WorkspaceLibrary(QWidget):
         )
         body.addWidget(self.grid, 1)
         tools_layout.addLayout(body, 1)
+        self.add_button = QPushButton(self.tools)
+        self.add_button.setObjectName("movix-library-add")
+        self.add_button.setAccessibleName(self.tr("Add"))
+        self.add_button.setMinimumWidth(0)
+        self.add_button.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
+        self.add_button.hide()
+        tools_layout.addWidget(self.add_button)
         self.hint = QLabel(self.tools)
         self.hint.setObjectName("movix-library-hint")
         self.hint.setWordWrap(True)
@@ -162,7 +195,9 @@ class _WorkspaceLibrary(QWidget):
         self.categories.currentTextChanged.connect(self._filter_cards)
         self.grid.itemClicked.connect(self._open_card)
         self.grid.itemActivated.connect(self._open_card)
+        self.add_button.clicked.connect(self._request_add)
         self.buttons["media"].setChecked(True)
+        self._refresh_add_action()
 
     def select_section(self, section: str) -> None:
         if section not in self.buttons:
@@ -172,19 +207,21 @@ class _WorkspaceLibrary(QWidget):
         self.buttons[section].setChecked(True)
         self.navigation.ensureWidgetVisible(self.buttons[section])
         self.stack.setCurrentIndex(0 if section == "media" else 1)
-        if changed and section != "media":
-            self.search.clear()
-            self._cards = self._section_cards(section)
-            self.categories.clear()
-            self.categories.addItem(self.tr("All"))
-            categories = dict.fromkeys(card.category for card in self._cards)
-            for category in categories:
-                self.categories.addItem(category)
-            self.categories.setCurrentRow(0)
-            self._filter_cards()
-            self.hint.setText(self.tr(
-                "Choose a card, then edit and apply its settings on the right."
-            ))
+        if changed:
+            self._selected_key = None
+            if section != "media":
+                self.search.clear()
+                self._cards = self._section_cards(section)
+                self.categories.clear()
+                self.categories.addItem(self.tr("All"))
+                categories = dict.fromkeys(
+                    card.category for card in self._cards
+                )
+                for category in categories:
+                    self.categories.addItem(category)
+                self.categories.setCurrentRow(0)
+                self._filter_cards()
+            self._refresh_add_action()
         if changed:
             self.section_changed.emit(section)
 
@@ -247,6 +284,7 @@ class _WorkspaceLibrary(QWidget):
         query = self.search.text().strip().casefold()
         category = self.categories.currentItem()
         category_text = "" if category is None else category.text()
+        retained_row = None
         for card in self._cards:
             if query not in f"{card.title} {card.description}".casefold():
                 continue
@@ -257,23 +295,80 @@ class _WorkspaceLibrary(QWidget):
             item.setToolTip(card.description)
             item.setSizeHint(QSize(116, 106))
             self.grid.addItem(item)
+            if card.key == self._selected_key:
+                retained_row = self.grid.count() - 1
         self.grid.setAccessibleDescription(
             self.tr("No matching tools") if self.grid.count() == 0 else ""
         )
-        self.hint.setText(
-            self.tr("No matching tools") if self.grid.count() == 0
-            else self.tr(
-                "Choose a card, then edit and apply its settings on the right."
-            )
+        # Re-filtering keeps the browsed card selected so the explicit Add entry
+        # and the visible hint still describe the same object. No tool request is
+        # emitted here: filtering is navigation, not activation.
+        self.grid.blockSignals(True)
+        try:
+            if retained_row is not None:
+                self.grid.setCurrentRow(retained_row)
+            else:
+                self._selected_key = None
+        finally:
+            self.grid.blockSignals(False)
+        if self.grid.count() == 0:
+            self.hint.setText(self.tr("No matching tools"))
+        else:
+            self.hint.setText(self._section_hint())
+        self._refresh_add_action()
+
+    def _request_add(self) -> None:
+        """Emit exactly one explicit add intent for the browsed card."""
+
+        section = self._section
+        key = self._selected_key
+        if key is None or self._card_add_label(section, key) is None:
+            return
+        self.add_requested.emit(section, key)
+
+    def _card_add_label(self, section: str, key: str) -> str | None:
+        """Return the explicit add entry label for one card, if it has one.
+
+        Only capabilities that really add an object to a legal target get an
+        entry. Transitions keep their two-clip relationship and fresh handle
+        admission in the existing inspector, and every browse-only card keeps
+        the inspector as its single editing surface.
+        """
+
+        if section == "effects":
+            return {
+                "crop": self.tr("Add Crop"),
+                "blur": self.tr("Add Blur"),
+                "sharpen": self.tr("Add Sharpen"),
+            }.get(key)
+        if section == "text":
+            return {
+                "title": self.tr("Add title"),
+                "lower_third": self.tr("Add lower third"),
+                "graphic": self.tr("Add graphic"),
+            }.get(key)
+        return None
+
+    def _refresh_add_action(self) -> None:
+        label = (
+            None
+            if self._selected_key is None
+            else self._card_add_label(self._section, self._selected_key)
         )
+        if label is None:
+            self.add_button.hide()
+            return
+        self.add_button.setText(label)
+        self.add_button.setToolTip(label)
+        self.add_button.setStatusTip(label)
+        self.add_button.setAccessibleName(label)
+        self.add_button.setVisible(True)
 
     def _open_card(self, item: QListWidgetItem) -> None:
-        self.hint.setText(self.tr(
-            "Choose a card, then edit and apply its settings on the right."
-        ))
-        self.tool_requested.emit(
-            self._section, item.data(Qt.ItemDataRole.UserRole)
-        )
+        self._selected_key = item.data(Qt.ItemDataRole.UserRole)
+        self._refresh_add_action()
+        self.hint.setText(self._section_hint())
+        self.tool_requested.emit(self._section, self._selected_key)
 
     def show_clip_required(self) -> None:
         self.hint.setText(self.tr("Select a video clip on the Timeline first."))

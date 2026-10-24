@@ -45,6 +45,21 @@ move/trim/slip/split 保留 Element mix；分离保留 Element 身份与 mix，�
 Undo/Redo、Save/Reopen 与语义快照必须包含这些意图；修改后 Preview 丢弃旧 generation，
 active Export 继续消费启动时冻结的参数。
 
+Workspace 音频面板的提交边界（2026-10-24 起）：
+
+- Track level 与 Element level 是独立标量：一次有效的 `editingFinished`（Enter 或失焦）提交一次，
+  一次提交只写被编辑的那个标量；同一值不产生第二次事务，Enter 后随后的失焦边界不重复提交。
+  “同一值不重复提交”只是**单次手势**的去重范围：接受值被重新投影（例如 Undo 之后）或草稿被丢弃后，
+  再次输入同一个值必须重新提交。不得把它实现成持久的“已提交值”缓存，否则会出现控件显示已修改而
+  Project 未修改的假象。
+- 提交被拒绝时面板按接受中的 Project 恢复字段值并清除该手势记录，因此合法重试（即使是同一个值）
+  不会被吞掉；任何时刻控件显示的电平都必须等于 Project 已持久化的值或一次待提交的编辑意图。
+- 改一个标量时不得顺带提交其他未完成的草稿：Element level 提交时使用已持久化的声道映射与 Track 电平，
+  Track level 提交时不带 Element 操作。
+- 锁轨时电平编辑被拒绝并回退字段值，不产生 history/revision/dirty。
+- Source channel mapping 是组合字段，仍由显式 `Apply audio mix` 提交（可与当前电平同一次事务），
+  面板在存在未提交声道草稿时显示“源声道映射尚未应用”。
+
 ## Meter observation
 
 shared mixer 从最终饱和前的真实 PCM 产生每个 Track 和 master 的 sample peak（按设备/导出协商的 mono/stereo 输出声道）；

@@ -703,6 +703,14 @@ class _ClipCompositingPanel(QWidget):
         self._projection: ClipCompositingEditorProjection | None = None
         self._blend_feedback_text = ""
         self._fields: dict[str, QLineEdit] = {}
+        # Last (project_revision, projected text) published per numeric field,
+        # plus the exact target identity those publishes belong to. A repeated
+        # projection of the same target at the same revision is not allowed to
+        # overwrite a value the user is still editing; another Clip/Sequence, a
+        # revision change or an explicit discard always adopts the projected
+        # value and drops the stale draft.
+        self._published_fields: dict[str, tuple[int, str]] = {}
+        self._published_target: tuple[str, str] | None = None
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -858,6 +866,8 @@ class _ClipCompositingPanel(QWidget):
         self._projection = projection
         if projection is None:
             self._set_fields_enabled(False)
+            self._published_fields.clear()
+            self._published_target = None
             for field in self._fields.values():
                 field.clear()
             self._opacity_field.clear()
@@ -890,14 +900,66 @@ class _ClipCompositingPanel(QWidget):
         else:
             self._blend_feedback_text = ""
         self._show_blend_feedback(self._blend_feedback_text)
+        # A draft belongs to one exact target: another Clip or Sequence never
+        # inherits text that was typed for a different object, even when the
+        # revision and the projected values happen to be identical.
+        target = (projection.clip_id, projection.sequence_id)
+        if target != self._published_target:
+            self._published_fields.clear()
+            self._published_target = target
         transform = projection.transform
-        self._fields["position_x"].setText(_fraction_text(transform.position_x))
-        self._fields["position_y"].setText(_fraction_text(transform.position_y))
-        self._fields["scale"].setText(_fraction_text(transform.scale))
-        self._fields["rotation_degrees_cw"].setText(
-            _fraction_text(transform.rotation_degrees_cw)
+        revision = projection.project_revision
+        self._publish_field_text(
+            "position_x",
+            self._fields["position_x"],
+            revision,
+            _fraction_text(transform.position_x),
         )
-        self._opacity_field.setText(_fraction_text(projection.opacity))
+        self._publish_field_text(
+            "position_y",
+            self._fields["position_y"],
+            revision,
+            _fraction_text(transform.position_y),
+        )
+        self._publish_field_text(
+            "scale",
+            self._fields["scale"],
+            revision,
+            _fraction_text(transform.scale),
+        )
+        self._publish_field_text(
+            "rotation_degrees_cw",
+            self._fields["rotation_degrees_cw"],
+            revision,
+            _fraction_text(transform.rotation_degrees_cw),
+        )
+        self._publish_field_text(
+            "opacity",
+            self._opacity_field,
+            revision,
+            _fraction_text(projection.opacity),
+        )
+
+    def _publish_field_text(
+        self,
+        key: str,
+        editor: QLineEdit,
+        revision: int,
+        text: str,
+    ) -> None:
+        """Project one numeric value without discarding an in-progress draft.
+
+        The same revision publishing the same value leaves a field the user is
+        editing alone; any real revision change (this commit, Undo, Reset or a
+        change from another surface) adopts the projected value and therefore
+        drops the stale draft.
+        """
+
+        published = self._published_fields.get(key)
+        if published == (revision, text) and editor.text() != text:
+            return
+        editor.setText(text)
+        self._published_fields[key] = (revision, text)
 
     def _set_fields_enabled(self, enabled: bool) -> None:
         for field in self._fields.values():
@@ -936,6 +998,7 @@ class _ClipCompositingPanel(QWidget):
         projection = self._projection
         if projection is None:
             return
+        self._drop_numeric_drafts()
         self.set_projection(projection)
         if projection.blend_mode is not ClipBlendMode.NORMAL:
             self.blend_mode_committed.emit(
@@ -961,6 +1024,7 @@ class _ClipCompositingPanel(QWidget):
         projection = self._projection
         if projection is None:
             return
+        self._drop_numeric_drafts()
         self.set_projection(projection)
         transform = ClipTransform()
         if transform != projection.transform:
@@ -970,9 +1034,30 @@ class _ClipCompositingPanel(QWidget):
         projection = self._projection
         if projection is None:
             return
+        self._drop_numeric_drafts()
         self.set_projection(projection)
         if projection.opacity != Fraction(1):
             self.opacity_committed.emit(projection.clip_id, Fraction(1))
+
+    def _drop_numeric_drafts(self) -> None:
+        """A Reset always discards uncommitted numeric drafts."""
+
+        self._published_fields.clear()
+
+    def discard_numeric_drafts(self) -> None:
+        """Restore every numeric field from the currently bound projection.
+
+        The Workspace calls this when the domain rejects a submitted Transform or
+        Opacity, so the control never shows a value the Project does not hold. It
+        is explicit: the ordinary same-revision draft rule must not keep the
+        rejected text visible.
+        """
+
+        projection = self._projection
+        if projection is None:
+            return
+        self._drop_numeric_drafts()
+        self.set_projection(projection)
 
     def _commit_transform_field(self, field_name: str) -> None:
         if (self._reset_transform_button.hasFocus()
@@ -997,11 +1082,37 @@ class _ClipCompositingPanel(QWidget):
                 rotation_degrees_cw=values["rotation_degrees_cw"],
             )
         except (TypeError, ValueError, CoreError):
-            self.set_projection(projection)
+            # The value parsed but the Core range rules reject it. Restore only
+            # the field(s) that are actually invalid so the legal edits stay,
+            # and bypass the ordinary draft rule: a rejected value must never
+            # keep looking typed.
+            self._restore_invalid_transform_fields(projection, values)
             return
         if transform == projection.transform:
             return
         self.transform_committed.emit(projection.clip_id, transform)
+
+    def _restore_invalid_transform_fields(
+        self,
+        projection: ClipCompositingEditorProjection,
+        values: dict[str, Fraction],
+    ) -> None:
+        """Revert exactly the fields whose own value the domain rejects."""
+
+        persisted = projection.transform
+        baseline = {
+            "position_x": persisted.position_x,
+            "position_y": persisted.position_y,
+            "scale": persisted.scale,
+            "rotation_degrees_cw": persisted.rotation_degrees_cw,
+        }
+        for name, field in self._fields.items():
+            candidate = dict(baseline)
+            candidate[name] = values[name]
+            try:
+                ClipTransform(**candidate)
+            except (TypeError, ValueError, CoreError):
+                field.setText(_fraction_text(baseline[name]))
 
     def _commit_opacity_field(self) -> None:
         if (self._reset_transform_button.hasFocus()
@@ -2591,6 +2702,17 @@ class ReferencePreviewPanel(QWidget):
         """Show one bounded static reason on the blend control."""
 
         self._compositing_panel.set_blend_feedback(text)
+
+    def discard_clip_numeric_drafts(self) -> None:
+        """Restore the Transform/Opacity fields to the accepted projection.
+
+        The Workspace calls this when the domain rejects a submitted Transform or
+        Opacity value: the editor must never keep showing a value the Project
+        does not hold. The call is delegated to the Inspector editor that owns
+        the fields and never touches Project, history, dirty or revision.
+        """
+
+        self._compositing_panel.discard_numeric_drafts()
 
     def keyframe_panel(self) -> _ClipKeyframePanel:
         return self._keyframe_panel

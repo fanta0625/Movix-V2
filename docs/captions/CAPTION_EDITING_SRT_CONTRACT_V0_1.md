@@ -177,6 +177,9 @@ Project JSON 只有 `movix.project.v0.11`（见 [格式文档](../formats/PROJEC
 - **Timeline cue 编辑**：Caption Track lane 内每个 cue 投影为一个矩形（`movix.ui.viewmodel.CaptionCueView` → `_TimelineRenderCaptionCue`，几何由既有 exact `Fraction` 时间↔像素映射得出，QML 只读 envelope、不计算时间）。左键按下即选中（Inspector 列表与 Timeline 共享 `_TabRuntime.caption_selected_cue_id` 这一唯一 session-only 选择值，列表会切到 cue 所属轨并高亮）；拖动 cue 本体为 move（保持时长），拖动左右各 `8` 像素边带为 trim（只改一侧边界），全部按 Sequence edit rate 精确帧对齐，`move` 不允许出现负起点、`trim` 不允许把 cue 压到零时长。
 - 每次 move/trim 在释放时最多产生**一个** `_CaptionCueEditRequest`，由 `product_shell` 复核冻结的 tab/session/runtime/generation 与 tab/session/project revision 后，用当前 Project 的 cue 文本组一个 `SetCaptionCueCommandPayload` 交给唯一 `WorkspaceCommandRouter`；重叠、锁轨、stale 或帧不对齐是结构化拒绝，Project/history/dirty/revision 不变且接受的 envelope 仍保留拖动前几何。Escape、切标签、revision 变化与迟到的释放都只取消手势，不派发任何编辑。locked Caption Track 的 cue 仍显示、可选中，但从不 arm 手势。
 - 文本草稿与 Project 提交分离：`captionCueText` 是控件草稿，只有“Apply cue”才产生一个事务；控件本地 undo 不进入 Project history。
+  同一 revision 与同一 cue 值的普通重投影保留该草稿（不抢焦点），cue 值真实变化（本面板 Apply、Undo、其他表面）或切到另一 cue
+  时重载并丢弃旧草稿；存在未提交修改时面板显示 `Unapplied edits`，`Apply cue` 的 tooltip 说明它写入正文与起止帧，
+  且字幕正文中的 Enter 只是换行。
 - SRT 导入对话框是模态的，因此提交顺序固定为：校验绑定 → 关闭对话框 → 一次性 dispatch（Router 在模态期间阻塞所有命令）。
 - 关闭标签会 `close()` 该标签的 `CaptionImportOwner`，迟到结果不能复活。
 

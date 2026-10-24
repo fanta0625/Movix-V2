@@ -115,6 +115,10 @@ class _WorkspaceLayout(QObject):
     transition_inspection_requested = Signal()
     captions_requested = Signal()
     library_tool_requested = Signal(str, str)
+    # One explicit pointer activation of a Timeline edit tool. The shell
+    # establishes the Timeline command context and then triggers the very same
+    # QAction the Product menu and the shortcut use.
+    timeline_edit_tool_requested = Signal(str)
 
     _UPPER_MINIMUM_HEIGHT = 220
     _TIMELINE_MINIMUM_HEIGHT = 300
@@ -143,11 +147,6 @@ class _WorkspaceLayout(QObject):
     _TIMELINE_TOOL_ICON_SIZE = 18
     _TIMELINE_TOOL_SEPARATOR_WIDTH = 1
     _TIMELINE_TOOL_SEPARATOR_HEIGHT = 16
-    _TIMELINE_TOOL_GROUPS = (
-        (0, 2),
-        (2, 6),
-        (6, 8),
-    )
     # Combined layout pane indices. The geometry engine reasons about one
     # (media, program, dock, ai) tuple even though media now lives in the outer
     # column splitter while program/dock/ai live in the upper splitter.
@@ -175,6 +174,8 @@ class _WorkspaceLayout(QObject):
         export_action: QAction,
         timeline_undo_action: QAction,
         timeline_redo_action: QAction,
+        timeline_split_action: QAction,
+        timeline_delete_action: QAction,
         timeline_zoom_out_action: QAction,
         timeline_zoom_in_action: QAction,
         timeline_fit_sequence_action: QAction,
@@ -607,13 +608,6 @@ class _WorkspaceLayout(QObject):
         )
         self.timeline_tools = QWidget(self.timeline_panel)
         self.timeline_tools.setObjectName("movix-timeline-tools")
-        self.timeline_tools.setFixedSize(
-            self._TIMELINE_TOOL_BUTTON_WIDTH * 8
-            + self._TIMELINE_TOOL_SEPARATOR_WIDTH * 2
-            + 2 * 10
-            + 4,
-            self._TIMELINE_TOOL_BUTTON_HEIGHT,
-        )
         timeline_tools_layout = QHBoxLayout(self.timeline_tools)
         timeline_tools_layout.setContentsMargins(0, 0, 4, 0)
         timeline_tools_layout.setSpacing(2)
@@ -649,17 +643,46 @@ class _WorkspaceLayout(QObject):
                 _TimelineToolIcon.FIT_SELECTION,
             ),
         )
-        for group_index, (start, end) in enumerate(self._TIMELINE_TOOL_GROUPS):
+        self.timeline_edit_tool_buttons = {
+            "split": self._make_timeline_edit_tool_button(
+                "split",
+                timeline_split_action,
+                "timeline-split-button",
+                _TimelineToolIcon.SPLIT,
+            ),
+            "delete": self._make_timeline_edit_tool_button(
+                "delete",
+                timeline_delete_action,
+                "timeline-delete-button",
+                _TimelineToolIcon.REMOVE,
+            ),
+        }
+        self.timeline_snap_button = self._make_timeline_snap_button(timeline)
+        self.timeline_blade_button = self._make_timeline_blade_button(timeline)
+        # Histories, then the explicit one-shot edit entries, then the viewport
+        # entries, then the two session-only mode toggles. The viewport button
+        # tuple keeps its historical order so existing projections stay valid.
+        self._timeline_tool_groups = (
+            self.timeline_tool_buttons[0:2],
+            (
+                self.timeline_edit_tool_buttons["split"],
+                self.timeline_edit_tool_buttons["delete"],
+            ),
+            self.timeline_tool_buttons[2:6],
+            (self.timeline_snap_button, self.timeline_blade_button),
+        )
+        for group_index, group in enumerate(self._timeline_tool_groups):
             if group_index > 0:
                 timeline_tools_layout.addWidget(
                     self._make_timeline_tool_separator()
                 )
-            for button in self.timeline_tool_buttons[start:end]:
+            for button in group:
                 timeline_tools_layout.addWidget(button)
-        self.timeline_snap_button = self._make_timeline_snap_button(timeline)
-        timeline_tools_layout.addWidget(self.timeline_snap_button)
-        self.timeline_blade_button = self._make_timeline_blade_button(timeline)
-        timeline_tools_layout.addWidget(self.timeline_blade_button)
+        timeline_tools_layout.activate()
+        self.timeline_tools.setFixedSize(
+            timeline_tools_layout.sizeHint().width(),
+            self._TIMELINE_TOOL_BUTTON_HEIGHT,
+        )
         timeline_layout = QGridLayout(self.timeline_panel)
         timeline_layout.setContentsMargins(0, 0, 0, 0)
         timeline_layout.setSpacing(0)
@@ -774,6 +797,50 @@ class _WorkspaceLayout(QObject):
         button.setToolTip(label)
         button.setStatusTip(label)
         button.setAccessibleName(label)
+        return button
+
+    def _make_timeline_edit_tool_button(
+        self,
+        key: str,
+        action: QAction,
+        object_name: str,
+        icon_kind: _TimelineToolIcon,
+    ) -> QToolButton:
+        """Build one direct Timeline edit entry for the current selection.
+
+        Unlike the viewport/history entries this button never mirrors the
+        action's own enabled state: activating it first moves the command
+        context into the Timeline (the same context the shortcut and the Product
+        menu need), so only the target-side reasons may disable it. The shell
+        projects that state; this factory owns presentation only.
+        """
+
+        button = QToolButton(self.timeline_tools)
+        button.setObjectName(object_name)
+        button.setIcon(self._make_timeline_tool_icon(icon_kind))
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        button.setAutoRaise(True)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setFixedSize(
+            self._TIMELINE_TOOL_BUTTON_WIDTH,
+            self._TIMELINE_TOOL_BUTTON_HEIGHT,
+        )
+        button.setIconSize(
+            QSize(
+                self._TIMELINE_TOOL_ICON_SIZE,
+                self._TIMELINE_TOOL_ICON_SIZE,
+            )
+        )
+        label = action.text().replace("&", "").replace("…", "")
+        button.setToolTip(label)
+        button.setStatusTip(label)
+        button.setAccessibleName(label)
+        # The shell projects the real state from fresh tab facts; until then the
+        # entry must not look usable.
+        button.setEnabled(False)
+        button.clicked.connect(
+            lambda _checked=False: self.timeline_edit_tool_requested.emit(key)
+        )
         return button
 
     def _make_timeline_snap_button(self, timeline: QWidget) -> QToolButton:

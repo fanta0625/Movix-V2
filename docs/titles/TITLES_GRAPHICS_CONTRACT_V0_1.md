@@ -122,6 +122,10 @@ alpha = min(两项) 且截断到 [0, 1]
 
 - 10 个 `CommandId`（`edit.add_graphics_track` … `edit.remove_graphics_objects`）经唯一 `WorkspaceCommandRouter` 分派，payload 由 `movix.app.graphics_commands` 构造；每个合法 intent = 一个 `ProjectEditRequest` = 一个 history entry。
 - 正式 Inspector 面板 `movix.ui.qt._graphics_panel._GraphicsPanel`：Graphics Track 创建、Title / Lower Third / Graphic 创建、文字与全部已交付样式/背景/位置参数、Fade、Apply / Cancel / Reset / Delete；草稿仅存在于控件，Cancel 恢复 Project 值，revision 变化重投影。
+  提交边界（2026-10-24）：文字、样式、背景是一个组合草稿，只由显式 `Apply` 提交；存在未提交修改时面板显示
+  `Unapplied edits`，`Apply`/`Cancel` 的 tooltip 说明作用范围，多行标题中的 Enter 只是换行。同一 revision 与同一对象值的
+  普通重投影保留草稿（不抢焦点），对象值或 revision 真实变化才重载并丢弃旧草稿。功能库 `Add title / Add lower third /
+  Add graphic` 复用本面板既有添加控件，创建成功后新对象成为 Inspector 当前选中对象。
 - Export：`ExportPlan.graphics_layers` 冻结 + `resolve_export_video_frame` 逐帧解析 + 真实 PyAV backend 像素；缺字体/缺字形以 `export_graphics_font_unavailable` 阻塞，显式替换字体后恢复。
 - Preview：`ProgramExecutionWindow.graphics_at`、`PreviewRequest.graphics`、`QtPreviewGraphicsPaint` 记录与受限替换政策全部接线。
 

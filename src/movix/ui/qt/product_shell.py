@@ -171,6 +171,7 @@ from movix.app import (
     WorkspaceOperationErrorCode,
     WorkspaceOperationPhase,
 )
+from movix.app.workspace_commands import CommandState
 from movix.app.playback_exclusion import (
     PlaybackExclusionArbiter,
     PlaybackTargetKind,
@@ -902,6 +903,37 @@ def _command_feedback_text(
     return f"{label} - {reason}"
 
 
+# The two explicit Timeline edit entries own their command context: activating
+# one moves focus into the Timeline, so the reasons that merely report "input is
+# owned elsewhere" must not disable the button (the activation transfers that
+# ownership). Every other reason still disables it, and the shared QAction keeps
+# its own strict focus-local state for the shortcut and the Product menu.
+_TIMELINE_EDIT_TOOL_COMMANDS: tuple[tuple[str, CommandId], ...] = (
+    ("split", CommandId.EDIT_SPLIT),
+    ("delete", CommandId.EDIT_DELETE),
+)
+_TIMELINE_EDIT_TOOL_OWNERSHIP_REASONS: frozenset[CommandReasonCode] = frozenset({
+    CommandReasonCode.FOCUS_OUTSIDE_SCOPE,
+    CommandReasonCode.TEXT_INPUT_ACTIVE,
+})
+
+
+def _timeline_edit_tool_projection(
+    action: QAction,
+    state: CommandState,
+) -> tuple[bool, str]:
+    """Return the entry's own enabled/feedback projection for one button."""
+
+    enabled = state.enabled
+    reason_code = state.reason_code
+    if reason_code in _TIMELINE_EDIT_TOOL_OWNERSHIP_REASONS:
+        enabled = True
+        reason_code = None
+    return enabled and state.visible, _command_feedback_text(
+        action, reason_code
+    )
+
+
 @dataclass(slots=True)
 class _TabRuntime:
     tab_id: str
@@ -1034,6 +1066,9 @@ class WorkspaceWindow(QMainWindow):
         # True while a Track-header dispatch may hold a modal rename dialog; a
         # pending frozen intent must not be staled by playback progress.
         self._timeline_header_intent_pending = False
+        # True while one explicit library Add is being dispatched, so a duplicate
+        # or late delivery of the same intent cannot add a second object.
+        self._library_add_in_flight = False
         # Last (playback_status, requested_playing) published per tab so a
         # position-only playback observation does not rebuild every command
         # state on each scheduler tick.
@@ -2275,7 +2310,7 @@ class WorkspaceWindow(QMainWindow):
             (
                 "split",
                 CommandId.EDIT_SPLIT,
-                self.tr("&Split"),
+                self.tr("Split at &Playhead"),
                 QKeySequence("Ctrl+B"),
                 self._split_current_at_playhead,
             ),
@@ -2317,7 +2352,7 @@ class WorkspaceWindow(QMainWindow):
             (
                 "delete",
                 CommandId.EDIT_DELETE,
-                self.tr("&Delete"),
+                self.tr("&Delete Clips"),
                 QKeySequence(),
                 self._delete_current,
             ),
@@ -2870,6 +2905,8 @@ class WorkspaceWindow(QMainWindow):
             export_action=self._actions["export"],
             timeline_undo_action=self._actions["undo"],
             timeline_redo_action=self._actions["redo"],
+            timeline_split_action=self._actions["split"],
+            timeline_delete_action=self._actions["delete"],
             timeline_zoom_out_action=self._actions["timeline_zoom_out"],
             timeline_zoom_in_action=self._actions["timeline_zoom_in"],
             timeline_fit_sequence_action=self._actions["timeline_fit_sequence"],
@@ -2984,6 +3021,16 @@ class WorkspaceWindow(QMainWindow):
         workspace_layout.library_tool_requested.connect(
             lambda section, tool, owned=runtime: self._show_library_tool(
                 owned, section, tool
+            )
+        )
+        workspace_layout.library.add_requested.connect(
+            lambda section, tool, owned=runtime: self._add_library_tool(
+                owned, section, tool
+            )
+        )
+        workspace_layout.timeline_edit_tool_requested.connect(
+            lambda key, owned=runtime: self._activate_timeline_edit_tool(
+                owned, key
             )
         )
         transition_panel.commit_requested.connect(
@@ -3659,6 +3706,82 @@ class WorkspaceWindow(QMainWindow):
                 focus.setFocus(Qt.FocusReason.OtherFocusReason)
 
         QTimer.singleShot(0, reveal_editor)
+
+    def _add_library_tool(
+        self,
+        runtime: _TabRuntime,
+        section: str,
+        tool: str,
+    ) -> WorkspaceCommandResult | None:
+        """Run one explicit library Add through the owning editor's control.
+
+        Browsing a card stays a pure reveal. This is the only library entry that
+        writes Project, and it does so by activating the existing add control of
+        the owning editor, so one activation is exactly one already-defined
+        transaction. A duplicate signal, a repeated refresh or a late callback
+        for the same gesture cannot add a second object: the intent stays
+        consumed for the rest of the event-loop turn it was delivered in.
+        """
+
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        if runtime is not self._current_runtime():
+            return None
+        if self._library_add_in_flight:
+            return None
+        self._library_add_in_flight = True
+        try:
+            button = self._library_add_control(runtime, section, tool)
+            if button is None:
+                return None
+            button.click()
+        finally:
+            # The intent stays consumed for the rest of this event-loop turn so a
+            # double signal, a re-delivered intent or a queued late callback for
+            # the same gesture cannot add a second object. The next user
+            # activation runs in a later turn and is accepted normally.
+            QTimer.singleShot(0, self._release_library_add_intent)
+        # Reveal the owner's editor only after the add, so its own rejection
+        # feedback is already projected when the page becomes visible.
+        self._show_library_tool(runtime, section, tool)
+        return None
+
+    def _release_library_add_intent(self) -> None:
+        self._library_add_in_flight = False
+
+    def _library_add_control(
+        self,
+        runtime: _TabRuntime,
+        section: str,
+        tool: str,
+    ) -> QPushButton | None:
+        """Resolve the existing add control that owns one library card."""
+
+        layout = runtime.workspace_layout
+        if section == "effects":
+            if tool not in {"crop", "blur", "sharpen"}:
+                return None
+            preview = runtime.preview_panel
+            if preview.clip_compositing_projection() is None:
+                layout.library.show_clip_required()
+                return None
+            panel = preview.effects_panel()
+            button = panel.findChild(QPushButton, f"movix-effect-add-{tool}")
+        elif section == "text":
+            name = {
+                "title": "title",
+                "lower_third": "lower-third",
+                "graphic": "graphic",
+            }.get(tool)
+            panel = runtime.graphics_panel
+            if name is None or panel is None:
+                return None
+            button = panel.findChild(QPushButton, f"movix-graphics-add-{name}")
+        else:
+            return None
+        if button is None or not button.isEnabled():
+            return None
+        return button
 
     def _show_audio_mix(self, runtime: _TabRuntime) -> None:
         """Reveal the existing controls without changing project state."""
@@ -5028,12 +5151,22 @@ class WorkspaceWindow(QMainWindow):
         if (command_id is CommandId.EDIT_SET_AUDIO_MIX
                 and runtime.audio_mix_panel is not None
                 and result.status is not CommandResultStatus.EXECUTED):
+            # A rejected submission must not leave a field that looks applied.
+            runtime.audio_mix_panel.discard_drafts()
             runtime.audio_mix_panel.feedback.setText(
                 runtime.audio_mix_panel.tr(
                     "Audio mix could not be applied. Check the track lock, "
                     "source channels and project revision."
                 )
             )
+        if (command_id in {
+            CommandId.EDIT_SET_CLIP_TRANSFORM,
+            CommandId.EDIT_SET_CLIP_OPACITY,
+        } and result.status is not CommandResultStatus.EXECUTED):
+            # Same rule for the numeric text fields: a rejected value reverts to
+            # the accepted projection instead of staying visible as if applied.
+            # Preview owns the editor, so the call goes through its own API.
+            runtime.preview_panel.discard_clip_numeric_drafts()
         return result
 
     def _dispatch_transition_request(
@@ -6945,6 +7078,17 @@ class WorkspaceWindow(QMainWindow):
                         if button.defaultAction() is action:
                             button.setStatusTip(feedback)
                             button.setToolTip(feedback)
+        for key, command_id in _TIMELINE_EDIT_TOOL_COMMANDS:
+            action = self._actions[key]
+            enabled, tool_feedback = _timeline_edit_tool_projection(
+                action,
+                snapshot.state_for(command_id),
+            )
+            for runtime in self._tabs_by_id.values():
+                button = runtime.workspace_layout.timeline_edit_tool_buttons[key]
+                button.setEnabled(enabled)
+                button.setStatusTip(tool_feedback)
+                button.setToolTip(tool_feedback)
         for runtime in self._tabs_by_id.values():
             local = self._command_router.snapshot_for(
                 tab_id=runtime.tab_id,
@@ -7650,6 +7794,44 @@ class WorkspaceWindow(QMainWindow):
         )
         self._accept_command_result(result)
         return result
+
+    def _activate_timeline_edit_tool(
+        self,
+        runtime: _TabRuntime,
+        key: str,
+    ) -> WorkspaceCommandResult | None:
+        """Run one explicit Split/Delete through the unique Timeline owner.
+
+        A pointer activation of a Timeline edit entry carries its own context:
+        the same click that activates the button moves keyboard focus into the
+        Timeline, exactly like clicking the editing canvas. That finishes any
+        field's own commit boundary first (so a draft is written by its owner,
+        not replayed against a stale target) and then re-projects the command
+        state from fresh tab facts before the shared QAction fires. The playhead
+        and the Timeline selection are never touched by this step.
+        """
+
+        if key not in {"split", "delete"}:
+            raise ValueError("Timeline edit tool must be split or delete")
+        if self._tabs_by_id.get(runtime.tab_id) is not runtime:
+            return None
+        if runtime is not self._current_runtime():
+            return None
+        # Commit any open IME composition, then let the field that loses focus
+        # apply its own documented boundary before the command reads state.
+        input_method = QApplication.inputMethod()
+        if input_method is not None:
+            input_method.commit()
+        runtime.timeline._focus_input()
+        QApplication.processEvents()
+        self._publish_qt_interaction()
+        action = self._actions[key]
+        if not action.isEnabled():
+            message = action.statusTip() or action.text().replace("&", "")
+            self.statusBar().showMessage(message, 5_000)
+            return None
+        action.trigger()
+        return None
 
     def _dispatch_timeline_command(
         self,

@@ -38,6 +38,18 @@ class _AudioMixPanel(QGroupBox):
         self._meter_generation = None
         self._last_state = None
         self._overloads: set[str] = set()
+        # The value this panel already submitted inside the *current* gesture,
+        # per target. Enter and the following focus-out boundary are one user
+        # gesture, so they must not become two transactions; the record is
+        # cleared as soon as the accepted projection is republished or the draft
+        # is discarded, so an Undo or a rejected retry can submit the same value
+        # again.
+        self._committed_track_level: tuple[str, Fraction] | None = None
+        self._committed_element_level: (
+            tuple[str, str, Fraction] | None
+        ) = None
+        self._channels_pending = False
+        self._loading_element = False
         self._meter_labels: dict[str, QLabel] = {}
         self._meter_bars: dict[str, tuple[QProgressBar, ...]] = {}
         layout = QVBoxLayout(self)
@@ -97,6 +109,20 @@ class _AudioMixPanel(QGroupBox):
         self.element.currentIndexChanged.connect(self._load_element)
         self.channels.currentIndexChanged.connect(self._channel_mode_changed)
         self.apply.clicked.connect(self._submit)
+        # The two level editors are independent scalars: finishing one valid
+        # edit commits it once. The source channel mapping stays a composite
+        # draft that only the explicit Apply entry writes.
+        self.track_level.editingFinished.connect(self._commit_track_level)
+        self.element_level.editingFinished.connect(self._commit_element_level)
+        self.channels.currentIndexChanged.connect(
+            self._channel_draft_changed
+        )
+        self.left_channel.valueChanged.connect(self._channel_draft_changed)
+        self.right_channel.valueChanged.connect(self._channel_draft_changed)
+        self.apply.setToolTip(self.tr(
+            "Levels commit when you finish editing the field. Apply commits the "
+            "source channel mapping together with the current levels."
+        ))
 
     def _level(self, name: str) -> QDoubleSpinBox:
         editor = QDoubleSpinBox(self)
@@ -165,6 +191,9 @@ class _AudioMixPanel(QGroupBox):
             self._meter_bars[identity] = tuple(channel_bars)
 
     def _load_track(self) -> None:
+        # A republished accepted projection ends any pending gesture: a later
+        # identical edit is a new intent (for example after Undo).
+        self._committed_track_level = None
         if self._project is None or self.track.currentData() is None:
             self.apply.setEnabled(False)
             return
@@ -202,20 +231,30 @@ class _AudioMixPanel(QGroupBox):
         target = self.element.currentData()
         self.element_level.setEnabled(target is not None)
         self.channels.setEnabled(target is not None)
+        self._channels_pending = False
+        # Same rule as the Track level: a republished Element projection ends
+        # the pending gesture record.
+        self._committed_element_level = None
         if target is None:
+            self.feedback.clear()
             return
         clip_id, element_id = target
         mix = self._project.timeline.get_clip(clip_id).element(element_id).mix
-        self.element_level.setValue(float(mix.level_db))
-        self._element_display_level = self.element_level.value()
-        index = next((i for i in range(self.channels.count())
-                      if self._channel_data(i) == mix.channels), -1)
-        if index < 0:
-            index = self.channels.findData("custom")
-            self.left_channel.setValue(mix.channels[0] + 1)
-            self.right_channel.setValue(mix.channels[1] + 1)
-        self.channels.setCurrentIndex(index)
-        self._channel_mode_changed()
+        self._loading_element = True
+        try:
+            self.element_level.setValue(float(mix.level_db))
+            self._element_display_level = self.element_level.value()
+            index = next((i for i in range(self.channels.count())
+                          if self._channel_data(i) == mix.channels), -1)
+            if index < 0:
+                index = self.channels.findData("custom")
+                self.left_channel.setValue(mix.channels[0] + 1)
+                self.right_channel.setValue(mix.channels[1] + 1)
+            self.channels.setCurrentIndex(index)
+            self._channel_mode_changed()
+        finally:
+            self._loading_element = False
+        self.feedback.clear()
 
     def _channel_data(self, index: int) -> tuple[int, int] | str | None:
         value = self.channels.itemData(index)
@@ -225,6 +264,100 @@ class _AudioMixPanel(QGroupBox):
         custom = self.channels.currentData() == "custom"
         self.left_channel.setEnabled(custom)
         self.right_channel.setEnabled(custom)
+
+    def discard_drafts(self) -> None:
+        """Restore every field from the last accepted projection.
+
+        The Workspace calls this for every non-executed audio mix result. It
+        restores the accepted numbers (so a control can never show a value the
+        Project does not hold) and clears the gesture record, which lets the user
+        retry the very same value instead of having it swallowed.
+        """
+
+        self._committed_track_level = None
+        self._committed_element_level = None
+        if self._project is None:
+            return
+        self._load_track()
+
+    def _channel_draft_changed(self, *_args: object) -> None:
+        """Show that the channel mapping is a draft until Apply writes it."""
+
+        if self._loading_element:
+            return
+        if self.element.currentData() is None:
+            return
+        self._channels_pending = True
+        self.feedback.setText(
+            self.tr("Source channels are not applied yet.")
+        )
+
+    def _commit_track_level(self) -> None:
+        """Commit one finished Track level edit as its own transaction.
+
+        The dedupe below spans a single gesture only (Enter plus the focus-out
+        that follows it): it is reset by `_load_track` whenever an accepted
+        projection is republished and by `discard_drafts` on rejection, so an
+        Undo or a retry can submit the same value again.
+        """
+
+        if self._version is None or self._project is None:
+            return
+        track_id = self.track.currentData()
+        if track_id is None:
+            return
+        track = self._project.timeline.get_track(track_id)
+        projected = track.audio_level_db
+        value = Fraction(str(self.track_level.value()))
+        if track.locked:
+            self.track_level.setValue(float(projected))
+            return
+        if value == projected:
+            return
+        if self._committed_track_level == (track_id, value):
+            # Enter already committed this exact value; the focus-out
+            # boundary must not submit a second transaction.
+            return
+        self._committed_track_level = (track_id, value)
+        self.apply_requested.emit(SetAudioMixCommandPayload(
+            self._version, track_id, value, None, None, None,
+        ))
+
+    def _commit_element_level(self) -> None:
+        """Commit one finished Element level edit as its own transaction.
+
+        Only the edited scalar is submitted: the persisted source channels and
+        the persisted Track level travel with it unchanged, so an unfinished
+        channel draft is never committed as a side effect. The gesture dedupe has
+        the same single-gesture lifetime as the Track level one.
+        """
+
+        if self._version is None or self._project is None:
+            return
+        target = self.element.currentData()
+        track_id = self.track.currentData()
+        if target is None or track_id is None:
+            return
+        clip_id, element_id = target
+        track = self._project.timeline.get_track(track_id)
+        mix = self._project.timeline.get_clip(clip_id).element(element_id).mix
+        value = Fraction(str(self.element_level.value()))
+        if track.locked:
+            self.element_level.setValue(float(mix.level_db))
+            return
+        if value == mix.level_db:
+            return
+        if self._committed_element_level == (clip_id, element_id, value):
+            return
+        self._committed_element_level = (clip_id, element_id, value)
+        self.apply_requested.emit(SetAudioMixCommandPayload(
+            self._version,
+            track_id,
+            track.audio_level_db,
+            clip_id,
+            element_id,
+            AudioElementMix(value, mix.channels),
+        ))
 
     def _submit(self) -> None:
         if self._version is None or self.track.currentData() is None:

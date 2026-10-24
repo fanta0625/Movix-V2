@@ -669,7 +669,7 @@ def test_workspace_splitter_topology_defaults_and_visibility(
 ) -> None:
     app = _app()
     from PySide6.QtCore import QSize, Qt
-    from PySide6.QtWidgets import QFrame, QTabBar, QWidget
+    from PySide6.QtWidgets import QFrame, QTabBar, QToolButton, QWidget
     from movix.ui.qt import WorkspaceWindow
 
     window = WorkspaceWindow()
@@ -713,11 +713,54 @@ def test_workspace_splitter_topology_defaults_and_visibility(
     assert layout.source_title.parent() is layout._source_container
     assert layout.timeline_title.text() == "Timeline"
     assert layout.timeline_title.parent() is layout.timeline_panel
-    assert layout.timeline_tools.size() == QSize(218, 24)
+    # The tool area sizes itself from the real buttons and separators: 10 tool
+    # buttons, 3 separators, 2 logical-px spacing and a 4 px right margin.
+    assert layout.timeline_tools.size() == QSize(271, 24)
     assert len(layout.timeline_tool_buttons) == 6
     assert len(
         layout.timeline_tools.findChildren(QFrame, "timeline-tool-separator")
-    ) == 2
+    ) == 3
+    assert sorted(layout.timeline_edit_tool_buttons) == ["delete", "split"]
+    assert tuple(
+        layout.timeline_edit_tool_buttons[key].objectName()
+        for key in ("split", "delete")
+    ) == ("timeline-split-button", "timeline-delete-button")
+    assert all(
+        button.size() == QSize(24, 24)
+        for button in layout.timeline_edit_tool_buttons.values()
+    )
+    assert all(
+        button.iconSize() == QSize(18, 18)
+        for button in layout.timeline_edit_tool_buttons.values()
+    )
+    # The edit entries are one-shot commands, not modes: the shell projects
+    # their enabled state and the Blade toggle stays the only checked tool.
+    assert all(
+        button.isCheckable() is False
+        for button in layout.timeline_edit_tool_buttons.values()
+    )
+    assert all(
+        button.focusPolicy() is Qt.FocusPolicy.TabFocus
+        for button in layout.timeline_edit_tool_buttons.values()
+    )
+    tools_layout = layout.timeline_tools.layout()
+    visible_order = []
+    for index in range(tools_layout.count()):
+        widget = tools_layout.itemAt(index).widget()
+        if isinstance(widget, QToolButton):
+            visible_order.append(widget.objectName())
+    assert tuple(visible_order) == (
+        "timeline-undo-button",
+        "timeline-redo-button",
+        "timeline-split-button",
+        "timeline-delete-button",
+        "timeline-zoom-out-button",
+        "timeline-zoom-in-button",
+        "timeline-fit-sequence-button",
+        "timeline-fit-selection-button",
+        "timeline-snap-button",
+        "timeline-blade-button",
+    )
     assert all(
         button.size() == QSize(24, 24)
         for button in layout.timeline_tool_buttons

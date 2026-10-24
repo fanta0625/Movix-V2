@@ -128,6 +128,13 @@ class _GraphicsPanel(QGroupBox):
         self._revision: int = -1
         self._rows: tuple[_ObjectRow, ...] = ()
         self._selected_object_id: str = ""
+        # The exact persisted object whose values are currently in the editor.
+        # A repeated projection of an unchanged object must not overwrite an
+        # in-progress draft; a changed object (this commit, Undo, another
+        # surface, a different selection) always reloads and drops the draft.
+        self._loaded_object: GraphicsItem | None = None
+        self._draft_dirty = False
+        self._loading_draft = False
         self._edit_rate: FrameRate = FrameRate(25)
         self._feedback = QLabel("", self)
         self._feedback.setObjectName("movix-graphics-feedback")
@@ -339,10 +346,21 @@ class _GraphicsPanel(QGroupBox):
         editor_layout.addLayout(fade_form)
 
         buttons = QVBoxLayout()
+        self._pending = QLabel("", self)
+        self._pending.setObjectName("movix-graphics-pending")
+        self._pending.setWordWrap(True)
+        buttons.addWidget(self._pending)
         self._apply = QPushButton(self.tr("Apply"), self)
         self._apply.setObjectName("movix-graphics-apply")
+        self._apply.setToolTip(self.tr(
+            "Apply writes the text, style and background of the selected "
+            "object. Enter in the title field starts a new line."
+        ))
         self._cancel = QPushButton(self.tr("Cancel"), self)
         self._cancel.setObjectName("movix-graphics-cancel")
+        self._cancel.setToolTip(self.tr(
+            "Discard the unapplied text, style and background edits."
+        ))
         self._reset = QPushButton(self.tr("Reset"), self)
         self._reset.setObjectName("movix-graphics-reset")
         self._delete = QPushButton(self.tr("Delete"), self)
@@ -371,7 +389,40 @@ class _GraphicsPanel(QGroupBox):
         self._reset.clicked.connect(self._on_cancel)
         self._delete.clicked.connect(self._on_delete)
         self._apply_fade.clicked.connect(self._on_apply_fade)
+        self._connect_draft_signals()
         self._set_editor_enabled(False)
+        self._update_draft_state()
+
+    def _connect_draft_signals(self) -> None:
+        """Track one visible "unapplied edits" state for the explicit Apply.
+
+        Text, style and background edits are a composite draft: they stay local
+        until Apply (or are dropped by Cancel), so the user must be able to see
+        that the visible values are not saved yet.
+        """
+
+        for widget in self._editor.findChildren(QWidget):
+            if isinstance(widget, QLineEdit):
+                widget.textChanged.connect(self._mark_draft_dirty)
+            elif isinstance(widget, QPlainTextEdit):
+                widget.textChanged.connect(self._mark_draft_dirty)
+            elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+                widget.valueChanged.connect(self._mark_draft_dirty)
+            elif isinstance(widget, QComboBox):
+                widget.currentIndexChanged.connect(self._mark_draft_dirty)
+            elif isinstance(widget, QCheckBox):
+                widget.toggled.connect(self._mark_draft_dirty)
+
+    def _mark_draft_dirty(self, *_args: object) -> None:
+        if self._loading_draft:
+            return
+        self._draft_dirty = True
+        self._update_draft_state()
+
+    def _update_draft_state(self) -> None:
+        pending = self._draft_dirty and bool(self._selected_object_id)
+        self._pending.setText(self.tr("Unapplied edits") if pending else "")
+        self._pending.setVisible(pending)
 
     # -- construction helpers -------------------------------------------
 
@@ -424,6 +475,7 @@ class _GraphicsPanel(QGroupBox):
         self._objects.blockSignals(False)
         index = self._index_of(current)
         if index is None:
+            self._loaded_object = None
             if self._rows:
                 self._objects.setCurrentRow(0)
                 self._on_row_changed(0)
@@ -434,7 +486,17 @@ class _GraphicsPanel(QGroupBox):
                 )
                 self._set_editor_enabled(False)
         else:
-            self._objects.setCurrentRow(index)
+            self._objects.blockSignals(True)
+            try:
+                self._objects.setCurrentRow(index)
+            finally:
+                self._objects.blockSignals(False)
+            # Adopt the fresh values only when the selected object really
+            # changed; an unchanged object keeps whatever the user is editing.
+            if self._loaded_object != self._selected_item_for(current):
+                self._on_row_changed(index)
+            else:
+                self._update_draft_state()
 
     def select_object(self, object_id: str) -> None:
         """Session-only selection published by the Timeline or the list."""
@@ -453,10 +515,15 @@ class _GraphicsPanel(QGroupBox):
 
     def set_font_families(self, families: tuple[str, ...]) -> None:
         current = self._font_family.currentText()
-        self._font_family.clear()
-        self._font_family.addItems(list(families))
-        if current:
-            self._font_family.setCurrentText(current)
+        was_loading = self._loading_draft
+        self._loading_draft = True
+        try:
+            self._font_family.clear()
+            self._font_family.addItems(list(families))
+            if current:
+                self._font_family.setCurrentText(current)
+        finally:
+            self._loading_draft = was_loading
 
     # -- internals ------------------------------------------------------
 
@@ -579,6 +646,16 @@ class _GraphicsPanel(QGroupBox):
             return None
 
     def _load_object(self, item: GraphicsItem) -> None:
+        self._loading_draft = True
+        try:
+            self._load_object_fields(item)
+        finally:
+            self._loading_draft = False
+        self._loaded_object = item
+        self._draft_dirty = False
+        self._update_draft_state()
+
+    def _load_object_fields(self, item: GraphicsItem) -> None:
         kind_name = self.tr(
             {
                 "title": "Title",

@@ -47,6 +47,7 @@ class _WorkspaceIcon(Enum):
     FIT_SELECTION = "fit_selection"
     SNAP = "snap"
     BLADE = "blade"
+    SPLIT = "split"
     IMPORT = "import"
     RELINK = "relink"
     REPLACE = "replace"
@@ -225,6 +226,14 @@ def _draw(painter: QPainter, kind: _WorkspaceIcon) -> None:
         painter.drawLine(QPointF(5.0, 13.5), QPointF(9.0, 13.5))
         painter.drawLine(QPointF(12.0, 4.5), QPointF(14.5, 7.0))
         painter.drawLine(QPointF(12.0, 13.5), QPointF(14.5, 11.0))
+        return
+
+    if kind is _WorkspaceIcon.SPLIT:
+        # One-shot Split: two card halves divided by the playhead line, which
+        # keeps it readable next to the Blade (razor) mode glyph.
+        painter.drawRoundedRect(QRectF(2.0, 4.0, 5.5, 10.0), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(10.5, 4.0, 5.5, 10.0), 1.5, 1.5)
+        painter.drawLine(QPointF(9.0, 2.0), QPointF(9.0, 16.0))
         return
 
     if kind is _WorkspaceIcon.IMPORT:

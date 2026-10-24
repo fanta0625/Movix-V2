@@ -908,6 +908,25 @@ class WorkspaceDriver(QtSemanticDriver):
                 return
         raise AssertionError(f"missing library tool: {section}/{tool}")
 
+    def library_add_button(self) -> Any:
+        """Return the library's single explicit add entry."""
+
+        from PySide6.QtWidgets import QPushButton
+
+        button = self._tabs.currentWidget().findChild(
+            QPushButton, "movix-library-add"
+        )
+        if button is None:
+            raise AssertionError("missing library add entry")
+        return button
+
+    def add_library_card(self) -> None:
+        """Activate the explicit library add entry with real pointer input."""
+
+        self._click_widget(
+            self.library_add_button(), description="library add entry"
+        )
+
     def open_transition_inspection(self) -> None:
         """Reveal the read-only inspector through its real navigation entry."""
         from PySide6.QtWidgets import QComboBox, QToolButton
@@ -3013,6 +3032,34 @@ class TimelineDriver(QtSemanticDriver):
         finally:
             rename.stop()
         rename.raise_error()
+
+    def timeline_tool(self, object_name: str) -> Any:
+        """Return one real Timeline tool-area button by stable object name."""
+
+        from PySide6.QtWidgets import QToolButton
+
+        button = self._control_root.findChild(QToolButton, object_name)
+        if button is None:
+            raise AssertionError(f"Timeline has no {object_name}")
+        return button
+
+    def click_timeline_tool(self, object_name: str) -> None:
+        """Activate one Timeline tool-area button with real pointer input."""
+
+        self._click_widget(
+            self.timeline_tool(object_name),
+            description=f"Timeline tool {object_name}",
+        )
+
+    def click_split_tool(self) -> None:
+        """Split at the playhead through the direct Timeline edit entry."""
+
+        self.click_timeline_tool("timeline-split-button")
+
+    def click_delete_tool(self) -> None:
+        """Delete the selection through the direct Timeline edit entry."""
+
+        self.click_timeline_tool("timeline-delete-button")
 
     def click_zoom_in(self) -> None:
         """Zoom in through the real Timeline toolbar button."""
