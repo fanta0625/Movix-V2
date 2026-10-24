@@ -457,6 +457,7 @@ class _PrepareProjectPublicationRequest:
     semantic_snapshot: ProjectSemanticSnapshot
     target: Path
     replace_existing: bool
+    document_context: ProjectDocumentContext | None = None
 
     def __post_init__(self) -> None:
         _validate_operation_id(self.operation_id)
@@ -472,6 +473,12 @@ class _PrepareProjectPublicationRequest:
         object.__setattr__(self, "target", _absolute_path(self.target))
         if not isinstance(self.replace_existing, bool):
             raise TypeError("replace_existing must be bool")
+        if self.document_context is not None and not isinstance(
+            self.document_context, ProjectDocumentContext
+        ):
+            raise TypeError(
+                "document_context must be a ProjectDocumentContext or None"
+            )
 
 
 
@@ -623,6 +630,7 @@ class _StandardLibraryPreparedProjectStorage:
             request.semantic_snapshot,
             operation_id=request.operation_id,
             path=request.target,
+            document_context=request.document_context,
         )
         expected_identity = self._inspect_identity(
             request.target,
@@ -653,6 +661,7 @@ class _StandardLibraryPreparedProjectStorage:
                 temporary_path,
                 request.semantic_snapshot,
                 operation_id=request.operation_id,
+                document_context=request.document_context,
             )
             temporary_identity = self._inspect_identity(
                 temporary_path,
@@ -1032,6 +1041,7 @@ def _prepare_target_project_bytes(
     *,
     operation_id: str,
     path: Path,
+    document_context: ProjectDocumentContext | None = None,
 ) -> bytes:
     try:
         actual_snapshot = _project_snapshot_for(project)
@@ -1058,7 +1068,11 @@ def _prepare_target_project_bytes(
         )
 
     try:
-        context = _document_context_from_path(path)
+        context = (
+            _document_context_from_path(path)
+            if document_context is None
+            else document_context
+        )
         payload = _project_to_bytes(project, context)
         restored = _project_from_bytes(payload, context)
         round_trip_snapshot = _project_snapshot_for(restored)
@@ -1130,10 +1144,15 @@ def _verify_target_temporary(
     expected: ProjectSemanticSnapshot,
     *,
     operation_id: str,
+    document_context: ProjectDocumentContext | None = None,
 ) -> None:
     try:
         payload = _read_temporary_bytes(path)
-        context = _document_context_from_path(path)
+        context = (
+            _document_context_from_path(path)
+            if document_context is None
+            else document_context
+        )
         restored = _project_from_bytes(
             payload,
             context,

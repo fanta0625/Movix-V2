@@ -325,8 +325,10 @@ def test_product_menu_tree_reuses_the_existing_action_objects() -> None:
         assert all(
             action not in chrome.product_menu.actions()
             for key, action in window._actions.items()
-            if key != "diagnostics"
+            if key not in ("recovery", "diagnostics")
         )
+        assert window._actions["recovery"] in chrome.product_menu.actions()
+        assert window._actions["recovery"].text() == "Recover Unsaved Work…"
         assert window._actions["diagnostics"] in chrome.product_menu.actions()
         assert window._actions["diagnostics"].text() == "Diagnostics…"
         assert not any(

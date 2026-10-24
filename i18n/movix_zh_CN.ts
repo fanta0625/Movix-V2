@@ -925,6 +925,91 @@ Deleting the transition(s) and applying the edit happen as one undoable transact
       <source>Back to Properties</source>
       <translation>返回属性</translation>
     </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery protection status</source>
+        <translation>恢复保护状态</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Retry recovery protection</source>
+        <translation>重试恢复保护</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recover Unsaved Work…</source>
+        <translation>恢复未保存的工作…</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery candidates ({count} recoverable):</source>
+        <translation>恢复候选（{count} 个可恢复）：</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery protection not updated (last success {time})</source>
+        <translation>恢复保护未更新（最近成功 {time}）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery protection stopped: {reason}</source>
+        <translation>恢复保护已停止：{reason}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery protection: saved copy ({time})</source>
+        <translation>恢复保护：已保存副本（最近 {time}）</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery protection: waiting for the first copy</source>
+        <translation>恢复保护：等待首个副本</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Unsaved changes are copied into the local recovery folder; a failed copy never changes the project, its history or a normal save.</source>
+        <translation>未保存的修改会定期写入本地恢复目录；写入失败不会改变工程、历史或普通保存。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Cannot recover the selected candidate: {reason}</source>
+        <translation>无法恢复所选候选：{reason}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery failed; the original project and its files are unchanged.</source>
+        <translation>恢复候选失败，原工程和相关文件未改变。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovered into a new tab; the original project file was not modified.</source>
+        <translation>已在新标签中恢复该候选；原工程文件未被修改。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Recovery copies when closing</source>
+        <translation>关闭时如何处理恢复副本</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>This tab has {count} recovery copies. Keeping them lists them for up to seven days after the next start; deleting removes them permanently. The original project and media are not affected.</source>
+        <translation>该标签有 {count} 个恢复副本。保留会使它在下次启动后的已放弃分组中最多保留 7 天；删除会永久移除这些副本。原工程和媒体不受影响。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Keep the newest copy for 7 days</source>
+        <translation>保留最新副本 7 天</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Delete these copies</source>
+        <translation>删除这些副本</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/product_shell.py"/>
+        <source>Deleted {count} recovery copies for that project.</source>
+        <translation>已删除该工程的 {count} 个恢复副本。</translation>
+    </message>
   </context>
 <context>
     <name>MediaImportReviewDialog</name>
@@ -3606,6 +3691,380 @@ The video Export is a separate file; no cross-file atomic guarantee is offered.<
     <message>
       <source>Select one video Clip in the Timeline.</source>
       <translation>请在时间线上选择一个视频片段。</translation>
+    </message>
+  </context>
+    <context>
+        <name>_RecoveryDialog</name>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recover unsaved work</source>
+        <translation>恢复未保存的工作</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>These copies hold changes that were not saved before Movix exited unexpectedly. Recovering opens a new unsaved tab, never overwrites the original project, and the first save asks for Save As.</source>
+        <translation>这些副本来自异常退出前尚未保存的修改。恢复会打开一个新的未保存标签，不会覆盖原工程；第一次保存会要求另存为。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recovery candidates</source>
+        <translation>恢复候选</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Project</source>
+        <translation>工程</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Snapshot</source>
+        <translation>快照时间</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>State</source>
+        <translation>状态</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recover Selected</source>
+        <translation>恢复所选</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Discard Selected…</source>
+        <translation>放弃所选…</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Delete All Candidates…</source>
+        <translation>清理全部候选…</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Unnamed project</source>
+        <translation>未命名工程</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Latest snapshot</source>
+        <translation>最近快照</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>{count} candidates in {projects} projects, {size} used; limits {max_count} candidates and {max_size}.</source>
+        <translation>共 {count} 个候选 / {projects} 个工程，占用 {size}；上限 {max_count} 个、{max_size}。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Free space {free}, safety margin {safe}.</source>
+        <translation>可用空间 {free}，安全余量 {safe}。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recovery protection degraded: {reason}.</source>
+        <translation>恢复保护已降级：{reason}。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>There are no recovery candidates.</source>
+        <translation>目前没有恢复候选。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recovery protection is not updated for: {names}.</source>
+        <translation>以下工程的恢复保护未更新：{names}。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>{usable} recoverable</source>
+        <translation>{usable} 个可恢复</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Select exactly one candidate to recover.</source>
+        <translation>请选择一个候选后恢复；每次只能恢复一个候选。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The selected candidate cannot be recovered.</source>
+        <translation>所选候选目前不可恢复。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Select the candidates to discard first.</source>
+        <translation>请先选择要放弃的候选。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Discard recovery candidates</source>
+        <translation>放弃恢复候选</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Permanently delete the selected {count} recovery candidates (about {size}). The original project, media and saved files are not affected; deleted candidates cannot be restored.</source>
+        <translation>将永久删除所选的 {count} 个恢复候选（约 {size}）。原工程、媒体和已保存文件不会受影响，已删除的候选无法恢复。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Delete Permanently</source>
+        <translation>永久删除</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Delete all recovery candidates</source>
+        <translation>清理全部恢复候选</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Permanently delete all {count} recovery candidates (about {size}), including copies that are still recoverable. The original project, media, logs and saved files are not affected.</source>
+        <translation>将永久删除全部 {count} 个恢复候选（约 {size}），包括仍可恢复的副本。原工程、媒体、日志和已保存文件不会受影响。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Deleted {deleted} candidates and released {size}.</source>
+        <translation>已删除 {deleted} 个候选，释放 {size}。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>{missing} candidates were already gone.</source>
+        <translation>{missing} 个候选已不存在。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>{failed} candidates could not be deleted; retry later.</source>
+        <translation>{failed} 个候选未能删除，可稍后重试。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Select a candidate to review its source, save relation and actions.</source>
+        <translation>选择一个候选查看来源、保存关系和可用动作。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>{count} candidates selected; Discard applies to the selection.</source>
+        <translation>已选择 {count} 个候选；放弃会作用于所选项。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>This snapshot is newer than the last successful save ({time}).</source>
+        <translation>该快照晚于最近一次成功保存（{time}）。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The last successful save time is unknown.</source>
+        <translation>最近一次成功保存时间未知。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>This candidate is already contained in the last successful save.</source>
+        <translation>该候选内容已经包含在最近一次成功保存中。</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The source project file still exists</source>
+        <translation>源工程文件仍存在</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The source project file is missing</source>
+        <translation>源工程文件已缺失</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Project: {name}</source>
+        <translation>工程：{name}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Source: {path}</source>
+        <translation>源工程：{path}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Snapshot time: {time}</source>
+        <translation>快照时间：{time}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>State: {state}</source>
+        <translation>状态：{state}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Size: {size}</source>
+        <translation>大小：{size}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recovered at: {time}</source>
+        <translation>已恢复时间：{time}</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The source project is unknown</source>
+        <translation>源工程未知</translation>
+    </message>
+    </context>
+    <context>
+        <name>_WelcomeRecoverySection</name>
+    <message>
+        <location filename="../src/movix/ui/qt/_welcome_page.py"/>
+        <source>Review recovery candidates…</source>
+        <translation>查看全部恢复候选…</translation>
+    </message>
+    </context>
+    <context>
+        <name>RecoveryDialog</name>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recoverable</source>
+        <translation>可恢复</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Incomplete</source>
+        <translation>尚未完成</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Corrupt</source>
+        <translation>已损坏</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Unreadable</source>
+        <translation>无法读取</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Expired</source>
+        <translation>已过期</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Source missing</source>
+        <translation>源工程缺失</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Saved safe copy</source>
+        <translation>已保存安全副本</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Discarded edits</source>
+        <translation>已放弃的编辑</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Snapshot is still being written</source>
+        <translation>正在写入快照</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Snapshot is still being verified</source>
+        <translation>正在校验快照</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Candidate index is invalid</source>
+        <translation>候选索引无效</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Candidate content is missing</source>
+        <translation>候选内容缺失</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Candidate content is unreadable</source>
+        <translation>候选内容无法读取</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Candidate content size mismatch</source>
+        <translation>候选内容大小不符</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Candidate content checksum failed</source>
+        <translation>候选内容校验失败</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Candidate content cannot be decoded</source>
+        <translation>候选内容无法解析</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Access is denied</source>
+        <translation>没有访问权限</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The recovery folder is unavailable</source>
+        <translation>恢复目录不可用</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Past the retention window</source>
+        <translation>超过保留期限</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Covered by a successful save</source>
+        <translation>已被成功保存覆盖</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Edits you explicitly discarded</source>
+        <translation>你曾明确放弃的编辑</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Not enough disk space</source>
+        <translation>磁盘空间不足</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Not enough safe free space</source>
+        <translation>安全空闲空间不足</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The recovery budget is full</source>
+        <translation>恢复空间预算已满</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Only protected candidates remain</source>
+        <translation>受保护的候选无法自动清理</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The recovery copy could not be written</source>
+        <translation>写入恢复快照失败</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>The recovery copy write is unconfirmed</source>
+        <translation>恢复快照写入结果未知</translation>
+    </message>
+    <message>
+        <location filename="../src/movix/ui/qt/_recovery_dialog.py"/>
+        <source>Recovery protection is not updated</source>
+        <translation>恢复保护未更新</translation>
     </message>
   </context>
 </TS>

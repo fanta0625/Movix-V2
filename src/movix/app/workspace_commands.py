@@ -181,6 +181,7 @@ from .workspace import (
     OpenWorkspaceProjectRequest,
     ProjectTabState,
     ProjectTabStatus,
+    RestoreRecoveredProjectRequest,
     SaveWorkspaceProjectAsRequest,
     SaveWorkspaceProjectRequest,
     Workspace,
@@ -366,6 +367,8 @@ class CommandId(str, Enum):
     EXPORT_OPEN_OUTPUT = "export.open_output"
     HELP_ABOUT = "help.about"
     APPLICATION_SHOW_DIAGNOSTICS = "application.show_diagnostics"
+    APPLICATION_SHOW_RECOVERY = "application.show_recovery"
+    APPLICATION_RECOVER_CANDIDATE = "application.recover_candidate"
     EDIT_ADD_CAPTION_TRACK = "edit.add_caption_track"
     EDIT_REMOVE_CAPTION_TRACK = "edit.remove_caption_track"
     EDIT_SET_MAIN_CAPTION_TRACK = "edit.set_main_caption_track"
@@ -468,6 +471,7 @@ class CommandShellEffectKind(str, Enum):
     OPEN_OUTPUT = "open_output"
     CLOSE_APPLICATION = "close_application"
     SHOW_DIAGNOSTICS = "show_diagnostics"
+    SHOW_RECOVERY = "show_recovery"
     APPLY_TIMELINE_VIEWPORT = "apply_timeline_viewport"
 
 
@@ -2981,6 +2985,8 @@ _COMMAND_DEFINITIONS = (
     _definition(CommandId.EXPORT_OPEN_OUTPUT, _C, None, _LOCAL, _NONE, _NO_RESUME, "shell.open_output", (_T,), _PRODUCT, "export_output", "view", "effect"),
     _definition(CommandId.HELP_ABOUT, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.about", (), _PRODUCT, "workspace", "theme_about", "effect"),
     _definition(CommandId.APPLICATION_SHOW_DIAGNOSTICS, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.diagnostics", (), _PRODUCT, "workspace", "theme_about", "effect"),
+    _definition(CommandId.APPLICATION_SHOW_RECOVERY, _G, None, _FORBIDDEN, _NONE, _NO_RESUME, "shell.recovery", (), _PRODUCT, "workspace", "theme_about", "effect"),
+    _definition(CommandId.APPLICATION_RECOVER_CANDIDATE, _G, None, _FORBIDDEN, (RestoreRecoveredProjectRequest,), _NO_RESUME, "workspace.restore_recovered_project", (_W,), _PRODUCT, "workspace", "new_open_recent", "lifecycle"),
     _definition(CommandId.EDIT_ADD_CAPTION_TRACK, _C, None, _LOCAL, (AddCaptionTrackCommandPayload,), _NO_RESUME, "editing.add_caption_track", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
     _definition(CommandId.EDIT_REMOVE_CAPTION_TRACK, _C, None, _LOCAL, (RemoveCaptionTrackCommandPayload,), _NO_RESUME, "editing.remove_caption_track", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
     _definition(CommandId.EDIT_SET_MAIN_CAPTION_TRACK, _C, None, _LOCAL, (SetMainCaptionTrackCommandPayload,), _NO_RESUME, "editing.set_main_caption_track", (_T, _P), _PRODUCT, "caption", "edit", "project_edit"),
@@ -6843,6 +6849,7 @@ _DIRECT_LIFECYCLE = {
     CommandId.DOCUMENT_CLOSE,
     CommandId.DOCUMENT_SAVE,
     CommandId.APPLICATION_EXIT,
+    CommandId.APPLICATION_RECOVER_CANDIDATE,
 }
 _EFFECT_COMMANDS = {
     CommandId.VIEW_THEME_LIGHT,
@@ -6851,6 +6858,7 @@ _EFFECT_COMMANDS = {
     CommandId.EXPORT_OPEN_OUTPUT,
     CommandId.HELP_ABOUT,
     CommandId.APPLICATION_SHOW_DIAGNOSTICS,
+    CommandId.APPLICATION_SHOW_RECOVERY,
     *_TIMELINE_VIEWPORT_COMMANDS,
 }
 _EFFECT_KINDS = {
@@ -6861,6 +6869,7 @@ _EFFECT_KINDS = {
     CommandId.HELP_ABOUT: CommandShellEffectKind.SHOW_ABOUT,
     CommandId.APPLICATION_EXIT: CommandShellEffectKind.CLOSE_APPLICATION,
     CommandId.APPLICATION_SHOW_DIAGNOSTICS: CommandShellEffectKind.SHOW_DIAGNOSTICS,
+    CommandId.APPLICATION_SHOW_RECOVERY: CommandShellEffectKind.SHOW_RECOVERY,
     CommandId.VIEW_TIMELINE_ZOOM_IN: (
         CommandShellEffectKind.APPLY_TIMELINE_VIEWPORT
     ),
@@ -7615,6 +7624,10 @@ def _initial_lifecycle_matches(
         return isinstance(payload, ExitWorkspaceRequest) and (
             payload.expected_workspace_revision == origin.captured_workspace_revision
         )
+    if origin.command_id is CommandId.APPLICATION_RECOVER_CANDIDATE:
+        return isinstance(payload, RestoreRecoveredProjectRequest) and (
+            payload.expected_workspace_revision == origin.captured_workspace_revision
+        )
     if target is None:
         return False
     tab = next((item for item in workspace.tabs if item.tab_id == target.tab_id), None)
@@ -7651,6 +7664,10 @@ def _dispatch_lifecycle(
         payload, ExitWorkspaceRequest
     ):
         return workspace.exit_workspace(payload)
+    if command_id is CommandId.APPLICATION_RECOVER_CANDIDATE and isinstance(
+        payload, RestoreRecoveredProjectRequest
+    ):
+        return workspace.restore_recovered_project(payload)
     raise TypeError("lifecycle command payload mismatch")
 
 

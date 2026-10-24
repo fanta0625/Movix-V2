@@ -110,6 +110,7 @@ API Map只导航当前已公开名称；字段、错误、状态机与格式由C
 | [WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md](app/WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md) | Workspace、ProjectSession、runtime identity、path registry、生命周期、Command Router与§27 Project Format错误 |
 | [AV_PREVIEW_COORDINATION_V0_1.md](app/AV_PREVIEW_COORDINATION_V0_1.md) | A/V transport、clock/device/decoder ports、buffer/sync、EOS、error与close；§24为独立音频 |
 | [LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md](app/LOCAL_DIAGNOSTICS_RUNTIME_V0_1.md) | Diagnostics runtime、redaction、四profile、local sinks与typed consumer；§38为consumer接受记录 |
+| [PROJECT_RECOVERY_V0_3.md](app/PROJECT_RECOVERY_V0_3.md) | 恢复候选 owner、来源链身份与持久链 token（`RecoverySource`）、目录/manifest 格式 v3、状态机、保护时序与期限降级、可用性驱动的保留与清理顺序、Save/Close/Discard/Exit 协作、恢复入口与删除范围证明 |
 | [DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md](app/DESKTOP_APPLICATION_ENTRY_WELCOME_V0_1.md) | 正式入口、bootstrap、Welcome、Debug handoff与Qt composition |
 | [DOCUMENT_LIFECYCLE_V0_1.md](app/DOCUMENT_LIFECYCLE_V0_1.md) | Historical / Superseded：旧单DocumentSession，不是当前session/lifecycle契约 |
 | [COMMAND_ROUTING_V0_1.md](app/COMMAND_ROUTING_V0_1.md) | Historical / Superseded：旧Router，不是当前command契约 |
@@ -168,6 +169,7 @@ ADR记录长期选择、重要取舍与替换条件，不保存当前进度或�
 | 文档 | 用途 |
 | --- | --- |
 | [2026-10-21 Clip 复制 / 粘贴 / 副本](../tests/manual_smoke/2026-10-21-clip-copy-paste.md) | Timeline Clip Copy / Paste / Duplicate 的自动证据范围（Core/editing/Router/真实 Workspace/真实 Export/i18n）、未覆盖边界与正式入口人工验收清单 |
+| [2026-10-23 Project Recovery](../tests/manual_smoke/2026-10-23-project-recovery.md) | 恢复保护的产品闭环自动证据（存储/调度/真实 Workspace/跨进程异常退出/i18n）、失败注入结果与未覆盖的物理环境边界 |
 | [2026-10-22 Titles / Graphics 首次 P1](../tests/manual_smoke/2026-10-22-titles-graphics.md) | Title/Lower Third/Graphic 的 Core/codec/editing/Program/共享渲染/Export 自动证据范围与未覆盖边界 |
 | [2026-10-18 产品后续工作人工 smoke](../tests/manual_smoke/2026-10-18-product-followthrough.md) | Transform/Opacity/Preview 复审、媒体组合筛选、导出常规覆盖与 Element/Track 音频控制及 meter 的累计正式入口验收 |
 | [2026-10-20 字幕编辑与 SRT 交付](../tests/manual_smoke/2026-10-20-caption-srt.md) | Caption 自动验收范围（真实 Workspace 控件、Preview 像素、Export 真实 backend、SRT sidecar）与未覆盖的物理 GUI 边界 |

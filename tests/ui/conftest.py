@@ -324,6 +324,41 @@ def _isolated_workspace_layout_preferences(
         _unbind_workspace_layout_preferences(application, preferences)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_project_recovery_root(
+    qt_application: Any | None,
+    tmp_path: Any,
+) -> Iterator[None]:
+    """Bind the Project recovery directory to a per-test temporary scope.
+
+    Recovery protection copies complete Project versions to disk. A test must
+    never reach the developer's real recovery directory, so every UI test binds
+    an explicit root through the same application-level binding the production
+    composition uses. This is storage configuration, not a product test path.
+    """
+
+    if qt_application is None:
+        yield
+        return
+
+    from movix.ui.qt._project_recovery_binding import (
+        _bind_project_recovery_root,
+        _project_recovery_root,
+        _unbind_project_recovery_root,
+    )
+
+    application = qt_application
+    root = tmp_path / "project-recovery"
+    previous = _project_recovery_root(application)
+    _bind_project_recovery_root(application, root)
+    try:
+        yield
+    finally:
+        _unbind_project_recovery_root(application)
+        if previous != root:
+            _bind_project_recovery_root(application, previous)
+
+
 def _install_delete_later_disposer() -> None:
     """Stop Preview workers whenever a test drops its Workspace window.
 
@@ -342,19 +377,28 @@ def _install_delete_later_disposer() -> None:
 
     def deleteLater(self: Any) -> None:
         close_workspace_preview_runtimes(self)
+        _close_workspace_recovery(self)
         original_delete_later(self)
 
     WorkspaceWindow.deleteLater = deleteLater
     _DELETE_LATER_PATCHED = True
 
 
+def _close_workspace_recovery(window: Any) -> None:
+    """Release a test-dropped window's recovery writer before Qt teardown."""
+    close = getattr(window, "_close_project_recovery", None)
+    if callable(close):
+        close(timeout=2.0)
+
+
 def _dispose_top_level_widgets(application: Any) -> None:
     for widget in tuple(application.topLevelWidgets()):
         # A test-owned WorkspaceWindow is dropped with deleteLater rather than
         # the user-facing Exit transaction, so stop its Preview decode workers
-        # before Qt destroys the widget tree.  Other tab runtimes are owned by
-        # the widget tree and are destroyed with it.
+        # and recovery writer before Qt destroys the widget tree.  Other tab
+        # runtimes are owned by the widget tree and are destroyed with it.
         close_workspace_preview_runtimes(widget)
+        _close_workspace_recovery(widget)
         widget.hide()
         widget.deleteLater()
 

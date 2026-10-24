@@ -30,7 +30,7 @@ Owner module：`movix.app.workspace`。
 | 能力 | 当前公共名称 | 详细 Contract / 测试 |
 | --- | --- | --- |
 | owner、状态与 operation | `Workspace`, `WorkspaceState`, `WorkspaceStatus`, `WorkspaceOperationState`, `WorkspaceOperationKind`, `WorkspaceOperationPhase`, `WorkspaceOperationError`, `WorkspaceOperationErrorCode`, `ExportSlotState`, `ExportSlotStatus`, `ProjectTabState`, `ProjectTabStatus` | [Workspace Lifecycle / Command Delegation](WORKSPACE_LIFECYCLE_COMMAND_DELEGATION_V0_1.md)，`tests/app/test_workspace_native_cutover.py` |
-| typed requests | `NewWorkspaceProjectRequest`, `OpenWorkspaceProjectRequest`, `OpenRecentProjectRequest`, `SaveWorkspaceProjectRequest`, `SaveWorkspaceProjectAsRequest`, `SwitchCurrentTabRequest`, `ReorderProjectTabsRequest`, `CloseProjectTabRequest`, `ExitWorkspaceRequest`, `ContinueWorkspaceLifecycleRequest` | 同上 |
+| typed requests | `NewWorkspaceProjectRequest`, `OpenWorkspaceProjectRequest`, `OpenRecentProjectRequest`, `SaveWorkspaceProjectRequest`, `SaveWorkspaceProjectAsRequest`, `SwitchCurrentTabRequest`, `ReorderProjectTabsRequest`, `CloseProjectTabRequest`, `ExitWorkspaceRequest`, `ContinueWorkspaceLifecycleRequest`, `RestoreRecoveredProjectRequest` | 同上；恢复请求另见 [Project Recovery](PROJECT_RECOVERY_V0_3.md) |
 | lifecycle result / continuation | `WorkspaceLifecycleDecision`, `WorkspaceLifecycleResult`, `WorkspaceLifecycleResultStatus`, `WorkspaceLifecyclePendingKind`, `WorkspaceLifecycleContinuation`, `WorkspaceLifecycleContinuationKind` | 同上 |
 | Close decision | `CloseDirtyDecision`, `CloseTaskDecision`, `CloseTaskAction` | 同上 |
 | aggregate Exit observation / delivery | `ExitTabDecision`, `ExitLifecycleDependencyAction`, `ExitTaskKind`, `ExitTaskPhase`, `ExitTaskAction`, `ExitLifecycleDependencyObservation`, `ExitTaskObservation`, `ExitTabObservation`, `ExitAggregateDecision`, `ExitLifecycleDelivery` | 同上 §12，测试向量 63、70–74、78–89 |
@@ -109,10 +109,19 @@ Record range 与三点/四点计划都是当前标签 session-only 值，不进�
 
 copy cache 与 Paste/Duplicate 计划都属于当前标签的 session-only 值，不进入 Project JSON、history、dirty 或 revision；`ClipCopyCapture` 记录来源 session/project/sequence/timeline 身份，跨标签与跨工程粘贴因此在规划层就被结构化拒绝。`ClipPastePlan` 冻结新 identity 与落地轨，`paste_edit_for_plan` 是 admission 与提交共用的唯一 operation，`ClipPasteAdmission*` 只编排既有 `MediaObservationOwner` 与 `TransitionHandleOwner`，不新增第二套观察、解码或提交 owner。
 
+### 2.14 Project recovery（16）
+
+| Owner module | 当前公共名称 | 详细 Contract / 测试 |
+| --- | --- | --- |
+| `movix.app.project_recovery` | `ProjectRecoveryOwner`, `ProjectRecoveryPolicy`, `ProjectRecoveryState`, `RecoveryCandidate`, `RecoveryCandidateContent`, `RecoveryCandidateGroup`, `RecoveryCandidateState`, `RecoveryCleanupEntry`, `RecoveryCleanupOutcome`, `RecoveryCleanupReport`, `RecoveryIssueCode`, `RecoveryProtection`, `RecoveryProtectionState`, `RecoverySource`, `RecoveryUsage`, `default_project_recovery_root` | [Project Recovery](PROJECT_RECOVERY_V0_3.md)，`tests/app/test_project_recovery_store.py`、`tests/app/test_project_recovery_owner.py`、`tests/app/test_project_recovery_identity.py`、`tests/app/test_project_recovery_retention.py`、`tests/ui/test_project_recovery_semantic.py`、`tests/app/test_project_recovery_crash_restart.py` |
+
+恢复 owner 是 application-global 单实例：它拥有候选调度、目录/manifest、保留与清理，以及恢复内容交付；它不拥有 Project、history、dirty、revision 或 Save，只消费 `ProjectSession` 的不可变持久事实与不可变捕获。`RecoveryCandidate`/`RecoveryProtection` 是只读投影，Widget 不得据此反推 Project 状态。`RecoverySource` 是候选来源链的唯一身份（Core `project_id` + 起始文档 kind 与绝对路径 + 可选持久 `lineage` token，`document_identity` 暴露不含 token 的文档身份）；分组、生命周期标记、Save 覆盖与 `cleanup_source` 只用它，不用名称、路径片段或 Core ID 单独判定。恢复请求 `RestoreRecoveredProjectRequest` 属于 §2.2 Workspace lifecycle。
+
 ## 3. 公开边界说明
 
 - `ProjectSession`是每标签Project、history、saved baseline、dirty、Project revision与commit的唯一owner。
-- `Workspace`是Project tab、canonical path registry/reservation、lifecycle operation、aggregate Exit、global Export lease与唯一`MediaObservationOwner` composition的唯一owner。
+- `Workspace`是Project tab、canonical path registry/reservation、lifecycle operation、aggregate Exit、global Export lease与唯一`MediaObservationOwner` composition的唯一owner；它在标签提交点向注入的恢复 owner 登记该标签的 session。
+- `ProjectRecoveryOwner` 是恢复保护的唯一 owner；Qt 只投影它的 `observe()`，恢复对话框与 Welcome 分区不缓存、不推断恢复状态。
 - `WorkspaceCommandRouter`是当前产品唯一command Router，只拥有command invocation、projection与outer continuation correlation；不复制Project、history、Exit或Export job truth。
 - command-state恰好10项公共名称；registry与application projection owner保持`movix.app.workspace_commands`私有，`CommandStateCoordinator`不公开。
 - aggregate Exit 公共 DTO family 供 Qt 从 `movix.app` 根入口消费；Qt 不应从 owner module 私有路径导入。

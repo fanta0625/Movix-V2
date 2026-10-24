@@ -27,6 +27,7 @@ try:
         QDialog,
         QFileDialog,
         QInputDialog,
+        QLabel,
         QLineEdit,
         QMainWindow,
         QMenu,
@@ -34,6 +35,7 @@ try:
         QStackedWidget,
         QStatusBar,
         QTabWidget,
+        QToolButton,
         QWidget,
     )
 except ModuleNotFoundError as error:
@@ -97,6 +99,11 @@ from movix.app import (
     ProjectTabState,
     ProjectSessionErrorCode,
     PlaybackStatus,
+    ProjectRecoveryOwner,
+    RecoveryIssueCode,
+    RecoveryProtectionState,
+    RecoverySource,
+    RestoreRecoveredProjectRequest,
     RecordRange,
     RecolorMarkerCommandPayload,
     RemoveCaptionCuesCommandPayload,
@@ -278,7 +285,9 @@ from ._workspace_exit_driver import _ExitJob, _ExitJobKind, _WorkspaceExitDriver
 from ._workspace_exit_dialog import _WorkspaceExitDialog
 from ._message_dialog import _DialogAction, _MessageDialog
 from ._diagnostics_dialog import _DiagnosticsDialog
-from ._welcome_page import _WelcomePage
+from ._project_recovery_binding import _project_recovery_root
+from ._recovery_dialog import _RecoveryDialog, _recovery_group_labels
+from ._welcome_page import _WelcomePage, _WelcomeRecoveryEntry
 from ._window_chrome import _WindowChrome
 from ._workspace_lifecycle_driver import (
     _LifecycleJob,
@@ -981,7 +990,11 @@ class WorkspaceWindow(QMainWindow):
     ) -> None:
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
-        self._workspace = workspace or Workspace()
+        self._project_recovery = self._create_project_recovery_owner(workspace)
+        if workspace is None:
+            self._workspace = Workspace(_project_recovery=self._project_recovery)
+        else:
+            self._workspace = workspace
         self._diagnostics_runtime = _diagnostics_runtime
         self._command_router = WorkspaceCommandRouter(self._workspace)
         self._diagnostics_observer = None
@@ -1054,6 +1067,15 @@ class WorkspaceWindow(QMainWindow):
         self._diagnostics_dialog: QDialog | None = None
         self._diagnostics_focus_widget: QWidget | None = None
         self._diagnostics_modal_active = False
+        self._recovery_dialog_factory = _RecoveryDialog
+        self._recovery_dialog: QDialog | None = None
+        self._recovery_focus_widget: QWidget | None = None
+        self._recovery_modal_active = False
+        self._recovery_projection_key: tuple[object, ...] | None = None
+        # Discard-to-close choices that must be applied after the tab is gone.
+        self._close_discard_recovery: dict[
+            str, tuple[RecoverySource, str]
+        ] = {}
         self._exit_driver = _WorkspaceExitDriver(
             self,
             state_callback=self._poll_exit_public_state,
@@ -1119,7 +1141,24 @@ class WorkspaceWindow(QMainWindow):
         self.setCentralWidget(self._page_host)
         status_bar = QStatusBar(self)
         status_bar.setObjectName("movix-status-bar")
+        self._recovery_status_label = QLabel("", status_bar)
+        self._recovery_status_label.setObjectName("movix-recovery-protection-status")
+        self._recovery_status_label.setAccessibleName(
+            self.tr("Recovery protection status")
+        )
+        self._recovery_retry_button = QToolButton(status_bar)
+        self._recovery_retry_button.setObjectName("movix-recovery-protection-retry")
+        self._recovery_retry_button.setText(self.tr("Retry recovery protection"))
+        self._recovery_retry_button.setAutoRaise(True)
+        self._recovery_retry_button.setVisible(False)
+        self._recovery_retry_button.clicked.connect(self._retry_project_recovery)
+        status_bar.addPermanentWidget(self._recovery_status_label)
+        status_bar.addPermanentWidget(self._recovery_retry_button)
         self.setStatusBar(status_bar)
+        self._recovery_timer = QTimer(self)
+        self._recovery_timer.setObjectName("movix-recovery-protection-timer")
+        self._recovery_timer.setInterval(1_000)
+        self._recovery_timer.timeout.connect(self._advance_project_recovery)
         self._window_chrome = _WindowChrome(self, self._actions, self)
         self.setMenuWidget(self._window_chrome)
         window_ref = ref(self)
@@ -1142,15 +1181,31 @@ class WorkspaceWindow(QMainWindow):
             close_callback=self._consume_terminal_close_effect,
             viewport_callback=self._execute_timeline_viewport_effect,
         )
+        self._welcome_page.recovery_recover_requested.connect(
+            self._recover_candidate
+        )
+        self._welcome_page.recovery_manage_requested.connect(
+            self._show_recovery_command
+        )
         self._sync_from_workspace()
+        self.start_project_recovery()
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
-        if event.type() in {
+        event_type = event.type()
+        if event_type in {
             QEvent.Type.WindowStateChange,
             QEvent.Type.ActivationChange,
         }:
             self._window_chrome.sync_window_state()
+        if (
+            event_type is QEvent.Type.ActivationChange
+            and not self.isActiveWindow()
+            and hasattr(self, "_project_recovery")
+        ):
+            # Best effort only: an inactive application may still form one
+            # extra candidate when the last success is old enough.
+            self._project_recovery.note_application_inactive()
 
     def showEvent(self, event: QEvent) -> None:
         if hasattr(self, "_interaction_observer"):
@@ -2099,10 +2154,20 @@ class WorkspaceWindow(QMainWindow):
         ):
             self._exit_driver.end_transaction_if_idle()
             self._lifecycle_driver.shutdown_if_idle()
+            self._close_project_recovery()
             event.accept()
             return
         event.ignore()
         self.request_exit()
+
+    def _close_project_recovery(self, *, timeout: float = 2.0) -> None:
+        """Flush the bounded recovery writer and release its owner."""
+        timer = getattr(self, "_recovery_timer", None)
+        if timer is not None:
+            timer.stop()
+        owner = getattr(self, "_project_recovery", None)
+        if owner is not None:
+            owner.close(timeout)
 
     def request_exit(self) -> WorkspaceCommandResult | None:
         self._stop_workspace_layout_motion()
@@ -2269,6 +2334,13 @@ class WorkspaceWindow(QMainWindow):
                 self.tr("E&xit"),
                 QKeySequence.StandardKey.Quit,
                 self.request_exit,
+            ),
+            (
+                "recovery",
+                CommandId.APPLICATION_SHOW_RECOVERY,
+                self.tr("Recover Unsaved Work…"),
+                QKeySequence(),
+                self._show_recovery_command,
             ),
             (
                 "diagnostics",
@@ -2648,6 +2720,9 @@ class WorkspaceWindow(QMainWindow):
                 self._page_host.setCurrentWidget(page)
                 if page is self._welcome_page:
                     self._welcome_page.focus_primary_action()
+        if hasattr(self, "_recovery_timer"):
+            self._refresh_recovery_projection()
+
     def _sync_timeline_resource_runtimes(
         self,
         state: WorkspaceState,
@@ -10058,6 +10133,281 @@ class WorkspaceWindow(QMainWindow):
             except RuntimeError:
                 continue
 
+    def _create_project_recovery_owner(
+        self,
+        workspace: Workspace | None,
+    ) -> ProjectRecoveryOwner:
+        """Return the application-global recovery owner for this window."""
+        existing = (
+            None
+            if workspace is None
+            else workspace.project_recovery_owner
+        )
+        if existing is not None:
+            return existing
+        application = QApplication.instance()
+        owner = ProjectRecoveryOwner(
+            root=_project_recovery_root(application),
+        )
+        if workspace is not None:
+            workspace._attach_project_recovery(owner)
+        return owner
+
+    def start_project_recovery(self) -> None:
+        """Start the protection ticker for the product window."""
+        if not self._recovery_timer.isActive():
+            self._recovery_timer.start()
+            self._advance_project_recovery()
+
+    def stop_project_recovery(self) -> None:
+        self._recovery_timer.stop()
+
+    def _advance_project_recovery(self) -> None:
+        owner = self._project_recovery
+        try:
+            owner.tick()
+        except BaseException:
+            self.stop_project_recovery()
+            raise
+        self._refresh_recovery_projection()
+
+    def _refresh_recovery_projection(self) -> None:
+        owner = self._project_recovery
+        state = owner.observe()
+        labels = _recovery_group_labels(state.groups, self.tr)
+        entries = tuple(
+            _WelcomeRecoveryEntry(
+                group.newest.candidate_id,
+                label,
+                self._recovery_entry_detail(group.newest),
+            )
+            for group, label in zip(state.groups, labels)
+            if group.newest.is_usable
+        )
+        usable = sum(1 for candidate in state.candidates if candidate.is_usable)
+        summary = (
+            self.tr("Recovery candidates ({count} recoverable):").format(count=usable)
+            if entries
+            else ""
+        )
+        key = (entries, summary)
+        if key != self._recovery_projection_key:
+            self._recovery_projection_key = key
+            self._welcome_page.project_recovery(entries, summary=summary)
+        self._project_recovery_status(state)
+
+    def _recovery_entry_detail(self, candidate: object) -> str:
+        snapshot_time = getattr(candidate, "snapshot_time", None)
+        if snapshot_time is None:
+            return ""
+        return snapshot_time.astimezone().strftime("%Y-%m-%d %H:%M")
+
+    def _project_recovery_status(self, state: object) -> None:
+        label = self._recovery_status_label
+        protection = None
+        current = self._workspace.observe().current_tab_id
+        for item in getattr(state, "protections", ()):
+            if current is not None and item.tab_id == current:
+                protection = item
+                break
+        if protection is None:
+            label.setText("")
+            label.setToolTip("")
+            self._recovery_retry_button.setVisible(False)
+            return
+        last = (
+            "—"
+            if protection.last_success_time is None
+            else protection.last_success_time.astimezone().strftime("%H:%M:%S")
+        )
+        if protection.state is RecoveryProtectionState.NOT_UPDATED:
+            text = self.tr("Recovery protection not updated (last success {time})").format(time=last)
+        elif protection.state is RecoveryProtectionState.BLOCKED:
+            reason = (
+                protection.issue.value
+                if protection.issue is not None
+                else "unavailable"
+            )
+            text = self.tr("Recovery protection stopped: {reason}").format(reason=reason)
+        elif protection.state is RecoveryProtectionState.PROTECTED:
+            text = self.tr("Recovery protection: saved copy ({time})").format(time=last)
+        elif protection.state is RecoveryProtectionState.PENDING:
+            text = self.tr("Recovery protection: waiting for the first copy")
+        else:
+            label.setText("")
+            label.setToolTip("")
+            self._recovery_retry_button.setVisible(False)
+            return
+        label.setText(text)
+        label.setToolTip(
+            self.tr(
+                "Unsaved changes are copied into the local recovery folder; a failed copy "
+                "never changes the project, its history or a normal save."
+            )
+        )
+        self._recovery_retry_button.setVisible(
+            protection.state
+            in (
+                RecoveryProtectionState.NOT_UPDATED,
+                RecoveryProtectionState.BLOCKED,
+            )
+        )
+
+    def _retry_project_recovery(self) -> None:
+        current = self._workspace.observe().current_tab_id
+        if current is not None:
+            self._project_recovery.retry_protection(tab_id=current)
+        self._advance_project_recovery()
+
+    def _show_recovery_command(self) -> WorkspaceCommandResult:
+        snapshot = self._command_router.snapshot()
+        self._recovery_focus_widget = (
+            self._window_chrome.titlebar.diagnostics_focus_target()
+        )
+        result = self._command_router.dispatch(
+            WorkspaceCommandInvocation(
+                f"recovery-invocation-{uuid4().hex}",
+                CommandId.APPLICATION_SHOW_RECOVERY,
+                snapshot.workspace_revision,
+            )
+        )
+        self._accept_command_result(result)
+        return result
+
+    def _show_recovery_dialog(self) -> bool:
+        if self._recovery_dialog is not None:
+            raise RuntimeError("Recovery dialog is already open")
+        dialog: QDialog | None = None
+        self._recovery_modal_active = True
+        self._command_router.update_application_interaction(modal_active=True)
+        self._project_actions(self._command_router.snapshot())
+        try:
+            dialog = self._recovery_dialog_factory(
+                self._project_recovery,
+                self,
+                recover_callback=self._recover_candidate,
+            )
+            self._recovery_dialog = dialog
+            dialog.finished.connect(
+                lambda _result, owned=dialog: self._finish_recovery_dialog(owned)
+            )
+            dialog.open()
+        except Exception:
+            self._abort_recovery_dialog(dialog)
+            raise RuntimeError("Recovery dialog unavailable") from None
+        except BaseException:
+            self._abort_recovery_dialog(dialog)
+            raise
+        return True
+
+    def _abort_recovery_dialog(self, dialog: QDialog | None) -> None:
+        if dialog is not None:
+            try:
+                dialog.close()
+            except RuntimeError:
+                pass
+        self._finish_recovery_dialog(dialog)
+
+    def _finish_recovery_dialog(self, dialog: QDialog | None) -> None:
+        if dialog is not None and self._recovery_dialog is not dialog:
+            return
+        if dialog is None and self._recovery_dialog is not None:
+            return
+        if dialog is not None:
+            self._recovery_dialog = None
+        if not self._recovery_modal_active:
+            return
+        self._recovery_modal_active = False
+        self._command_router.update_application_interaction(modal_active=False)
+        self._project_actions(self._command_router.snapshot())
+        self._publish_qt_interaction()
+        self._restore_recovery_focus()
+        if dialog is not None:
+            try:
+                dialog.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _restore_recovery_focus(self) -> None:
+        focus = self._recovery_focus_widget
+        self._recovery_focus_widget = None
+        candidates = (
+            focus,
+            getattr(self._welcome_page, "new_button", None),
+            self._tabs.currentWidget(),
+            self._tabs,
+        )
+        for widget in candidates:
+            if widget is None:
+                continue
+            try:
+                if widget.window() is self and widget.isVisible() and widget.isEnabled():
+                    widget.setFocus(Qt.FocusReason.OtherFocusReason)
+                    return
+            except RuntimeError:
+                continue
+
+    def _recover_candidate(self, candidate_id: str) -> None:
+        owner = self._project_recovery
+        try:
+            content = owner.load_candidate(candidate_id)
+        except BaseException as error:
+            self._report_recovery_failure(
+                self.tr("Cannot recover the selected candidate: {reason}").format(
+                    reason=_product_owner_error_text(error)
+                )
+            )
+            return
+        state = self._workspace.observe()
+        request = RestoreRecoveredProjectRequest(
+            candidate_id=candidate_id,
+            project=content.project,
+            source_path=content.candidate.source_path,
+            source_schema=content.candidate.source_schema,
+            display_name=content.candidate.display_name,
+            snapshot_time=content.candidate.snapshot_time,
+            expected_workspace_revision=state.workspace_revision,
+        )
+        invocation = WorkspaceCommandInvocation(
+            f"recover-invocation-{uuid4().hex}",
+            CommandId.APPLICATION_RECOVER_CANDIDATE,
+            state.workspace_revision,
+            payload=request,
+        )
+        dialog = self._recovery_dialog
+        if dialog is not None:
+            # Close the review surface first: the Router rejects product
+            # commands while an application modal is still active.
+            dialog.reject()
+        result = self._run_lifecycle_invocation(invocation)
+        if result is None:
+            return
+        lifecycle = result.lifecycle_result
+        if (
+            lifecycle is None
+            or lifecycle.status is not WorkspaceLifecycleResultStatus.COMMITTED
+        ):
+            self._report_recovery_failure(
+                self.tr(
+                "Recovery failed; the original project and its files are unchanged."
+            )
+            )
+            return
+        owner.mark_recovered(candidate_id)
+        self.statusBar().showMessage(
+            self.tr(
+                "Recovered into a new tab; the original project file was not modified."
+            ),
+            8_000,
+        )
+        self._advance_project_recovery()
+
+    def _report_recovery_failure(self, message: str) -> None:
+        self.statusBar().showMessage(message, 10_000)
+        dialog = self._recovery_dialog
+        if dialog is not None:
+            dialog.refresh()
+
     def _open_export_panel(self) -> WorkspaceCommandResult | None:
         runtime = self._current_runtime()
         if runtime is None:
@@ -10491,6 +10841,8 @@ class WorkspaceWindow(QMainWindow):
             if choice not in ("save", "discard"):
                 request = ContinueWorkspaceLifecycleRequest(inner, cancel=True)
             else:
+                if choice == "discard":
+                    self._record_close_discard_recovery_choice(origin_tab.tab_id)
                 request = ContinueWorkspaceLifecycleRequest(
                     inner,
                     dirty_decision=(
@@ -10510,6 +10862,54 @@ class WorkspaceWindow(QMainWindow):
             self._continue_lifecycle_flow(flow, request)
             return
         self._finish_lifecycle_flow(flow.flow_id, result)
+
+    def _record_close_discard_recovery_choice(self, tab_id: str) -> None:
+        """Ask the product's explicit Discard recovery question.
+
+        Closing with Discard never deletes the recovery copies silently: the
+        user chooses between deleting this tab's candidates and keeping the
+        newest one for the seven-day life-cycle window, and the safe retention
+        option is the pre-selected one.
+        """
+        owner = self._project_recovery
+        state = owner.observe()
+        protection = next(
+            (item for item in state.protections if item.tab_id == tab_id),
+            None,
+        )
+        if protection is None:
+            return
+        candidates = tuple(
+            candidate
+            for candidate in state.candidates
+            if candidate.source == protection.source
+        )
+        if not candidates:
+            return
+        newest = candidates[0]
+        choice = _MessageDialog.choose(
+            self,
+            title=self.tr("Recovery copies when closing"),
+            message=self.tr(
+                "This tab has {count} recovery copies. Keeping them lists them for up to "
+                "seven days after the next start; deleting removes them permanently. "
+                "The original project and media are not affected."
+            ).format(count=len(candidates)),
+            actions=(
+                _DialogAction(
+                    "retain", self.tr("Keep the newest copy for 7 days"), primary=True
+                ),
+                _DialogAction("delete", self.tr("Delete these copies")),
+            ),
+            default="retain",
+        )
+        if choice not in ("retain", "delete"):
+            choice = "retain"
+        del newest
+        self._close_discard_recovery[protection.session_id] = (
+            protection.source,
+            choice,
+        )
 
     def _choose_close_task_action(
         self,
@@ -10584,11 +10984,55 @@ class WorkspaceWindow(QMainWindow):
         flow = self._lifecycle_flows.pop(flow_id, None)
         if flow is not None:
             self._lifecycle_busy.discard(flow.busy_key)
+            self._apply_close_discard_recovery_choice(flow, outcome)
         if outcome is not None:
             self._lifecycle_outcomes[flow_id] = outcome
         waiter = self._lifecycle_waiters.get(flow_id)
         if waiter is not None:
             waiter.quit()
+
+    def _apply_close_discard_recovery_choice(
+        self,
+        flow: _LifecycleFlow,
+        outcome: WorkspaceCommandResult | BaseException | None,
+    ) -> None:
+        """Apply an explicit Discard-to-close recovery choice exactly once."""
+        if not self._close_discard_recovery:
+            return
+        if isinstance(outcome, BaseException) or outcome is None:
+            return
+        if flow.invocation.command_id is not CommandId.DOCUMENT_CLOSE:
+            return
+        if outcome.status is not CommandResultStatus.EXECUTED:
+            return
+        lifecycle = outcome.lifecycle_result
+        if (
+            lifecycle is None
+            or lifecycle.status is not WorkspaceLifecycleResultStatus.COMMITTED
+        ):
+            return
+        live_sessions = {
+            tab.session_id for tab in self._workspace.observe().tabs
+        }
+        applied = False
+        for session_id in tuple(self._close_discard_recovery):
+            if session_id in live_sessions:
+                # The tab still exists (the close was cancelled or is still
+                # pending); keep the choice for the real terminal commit.
+                continue
+            source, choice = self._close_discard_recovery.pop(session_id)
+            if choice != "delete":
+                continue
+            report = self._project_recovery.cleanup_source(source)
+            applied = True
+            self.statusBar().showMessage(
+                self.tr(
+                    "Deleted {count} recovery copies for that project."
+                ).format(count=report.deleted_count),
+                8_000,
+            )
+        if applied:
+            self._refresh_recovery_projection()
 
     def _lifecycle_workers_idle(self) -> None:
         self._lifecycle_driver.release_if_idle()

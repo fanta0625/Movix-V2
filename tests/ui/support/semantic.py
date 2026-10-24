@@ -389,6 +389,114 @@ def _find_input_dialog() -> Any:
     )
 
 
+class _ChainedDialogAnswer(_ModalDialogAnswer):
+    """Answer an ordered chain of real message dialogs raised by one gesture.
+
+    Closing unsaved work with an explicit Discard raises a second confirmation
+    (keep or delete the recovery copies) while the first one is unwinding. Each
+    dialog is answered exactly once, in order, and polling stops as soon as the
+    caller's ``until`` predicate reports the gesture's terminal state.
+    """
+
+    def __init__(
+        self,
+        *,
+        description: str,
+        buttons: tuple[str, ...],
+        until: Callable[[], bool],
+        owner: Any | None = None,
+        timeout_ms: int = _MODAL_DIALOG_TIMEOUT_MS,
+    ) -> None:
+        if not buttons:
+            raise ValueError("a dialog chain needs at least one answer")
+        self._buttons = buttons
+        self._until = until
+        self.answered: list[str] = []
+        super().__init__(
+            description=description,
+            find=_find_message_dialog,
+            answer=self._answer_dialog,
+            owner=owner,
+            timeout_ms=timeout_ms,
+        )
+
+    def _poll(self) -> None:
+        from PySide6.QtCore import QTimer
+
+        if self.finished:
+            return
+        if self._until():
+            self.finished = True
+            return
+        self.poll_attempts += 1
+        dialog = self._candidate()
+        if dialog is not None:
+            self._answer_dialog(dialog)
+            return
+        self.empty_polls += 1
+        if time.monotonic() >= self._deadline:
+            self._fail(f"{self.description} did not appear")
+            return
+        QTimer.singleShot(_MODAL_DIALOG_POLL_MS, self._poll)
+
+    def _answer_dialog(self, dialog: Any) -> None:
+        from PySide6.QtCore import QTimer
+
+        index = len(self.answered)
+        if index >= len(self._buttons):
+            self._close_with_failure(
+                AssertionError(
+                    f"{self.description} raised an unexpected extra dialog"
+                )
+            )
+            return
+        object_name = self._buttons[index]
+        self._owned_dialog = dialog
+        try:
+            _click_dialog_button(dialog, object_name)
+        except AssertionError as error:
+            self._close_with_failure(
+                AssertionError(f"{self.description}: {error}")
+            )
+            return
+        except Exception as error:  # noqa: BLE001 - must still close the loop
+            self._close_with_failure(error)
+            return
+        if _dialog_is_shown(dialog):
+            self._close_with_failure(
+                AssertionError(
+                    f"{self.description} is still open after the answer"
+                )
+            )
+            return
+        self.answered.append(object_name)
+        self._owned_dialog = None
+        if len(self.answered) >= len(self._buttons):
+            self.finished = True
+            return
+        QTimer.singleShot(_MODAL_DIALOG_POLL_MS, self._poll)
+
+
+def _find_message_dialog() -> Any:
+    from PySide6.QtWidgets import QApplication, QDialog
+
+    dialog = QApplication.activeModalWidget()
+    if isinstance(dialog, QDialog) and dialog.objectName() == (
+        "movix-message-dialog"
+    ):
+        return dialog
+    return next(
+        (
+            widget
+            for widget in QApplication.topLevelWidgets()
+            if isinstance(widget, QDialog)
+            and widget.objectName() == "movix-message-dialog"
+            and widget.isVisible()
+        ),
+        None,
+    )
+
+
 def _clickable_center(widget: Any) -> Any:
     """The point a real pointer can press: the middle of the painted part.
 
@@ -1443,6 +1551,62 @@ class WorkspaceDriver(QtSemanticDriver):
             observe=lambda: self._tabs.count(),
         )
 
+    def close_tab_with_discard(
+        self,
+        index: int,
+        *,
+        recovery: str = "retain",
+    ) -> None:
+        """Close one dirty tab answering Discard and the recovery question.
+
+        The product raises two real confirmations in sequence: the ordinary
+        keep-or-discard question and, right after an explicit Discard, the
+        "keep the newest copy for 7 days / delete these copies" question.
+        ``recovery`` selects the answer to the second one.
+        """
+
+        from PySide6.QtWidgets import QTabBar
+
+        if recovery not in ("retain", "delete"):
+            raise ValueError("recovery must be 'retain' or 'delete'")
+        if index < 0 or index >= self._tabs.count():
+            raise IndexError(f"project tab index out of range: {index}")
+        close_button = self._tab_bar.tabButton(
+            index,
+            QTabBar.ButtonPosition.RightSide,
+        )
+        if close_button is None:
+            raise AssertionError(f"project tab {index} has no close button")
+        previous_count = self._tabs.count()
+
+        def closed() -> bool:
+            return self._tabs.count() == previous_count - 1
+
+        confirmation = _ChainedDialogAnswer(
+            description=f"close-and-discard chain for project tab {index}",
+            buttons=(
+                "movix-message-dialog-discard",
+                f"movix-message-dialog-{recovery}",
+            ),
+            until=closed,
+            owner=self.root.window(),
+        )
+        confirmation.arm()
+        try:
+            self._click_widget(
+                close_button,
+                description=f"close button for project tab {index}",
+            )
+            self.wait_for(
+                closed,
+                description=f"project tab {index} to close after Discard",
+                observe=lambda: self._tabs.count(),
+                timeout_ms=_MODAL_DIALOG_WAIT_MS,
+            )
+        finally:
+            confirmation.stop()
+        confirmation.raise_error()
+
     def timeline(self) -> TimelineDriver:
         from PySide6.QtWidgets import QWidget
 
@@ -1766,6 +1930,263 @@ class WorkspaceDriver(QtSemanticDriver):
         if program_btn is not None and program_btn.isChecked():
             return "program"
         return "unknown"
+
+    # -- Project recovery -------------------------------------------------
+
+    def welcome_recovery_entries(self) -> list[str]:
+        """Return the visible Welcome recovery rows (title · detail)."""
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self.root.findChild(
+            QListWidget, "movix-welcome-recovery-list"
+        )
+        if widget is None:
+            raise AssertionError("missing Welcome recovery list")
+        if not widget.isVisible():
+            return []
+        return [widget.item(index).text() for index in range(widget.count())]
+
+    def activate_welcome_recovery_entry(self, index: int = 0) -> None:
+        """Activate one Welcome recovery row through a real double click."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QListWidget
+
+        widget = self.root.findChild(
+            QListWidget, "movix-welcome-recovery-list"
+        )
+        if widget is None:
+            raise AssertionError("missing Welcome recovery list")
+        if widget.count() <= index:
+            raise AssertionError(f"missing Welcome recovery row {index}")
+        item = widget.item(index)
+        widget.scrollToItem(item)
+        self.process_events()
+        rect = widget.visualItemRect(item)
+        QTest.mouseDClick(
+            widget.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center(),
+        )
+        self.process_events()
+
+    def open_recovery_dialog(self) -> None:
+        """Open the Recovery review dialog through the visible Welcome entry."""
+        from PySide6.QtWidgets import QPushButton
+
+        button = self.root.findChild(
+            QPushButton, "movix-welcome-recovery-manage"
+        )
+        if button is None:
+            raise AssertionError("missing Welcome recovery entry")
+        self._click_widget(button, description="Welcome recovery entry")
+        self._wait_for_recovery_dialog()
+
+    def open_recovery_dialog_from_menu(self) -> None:
+        """Open the Recovery dialog through the Product Menu command."""
+        action = getattr(self.root, "_actions", {}).get("recovery")
+        if action is None:
+            raise AssertionError("missing recovery menu command")
+        if not action.isEnabled():
+            raise AssertionError("recovery menu command is disabled")
+        action.trigger()
+        self.process_events()
+        self._wait_for_recovery_dialog()
+
+    def _wait_for_recovery_dialog(self) -> None:
+        from PySide6.QtWidgets import QDialog
+
+        def dialog() -> Any:
+            return self.root.findChild(QDialog, "movix-recovery-dialog")
+
+        self.wait_for(
+            lambda: dialog() is not None and dialog().isVisible(),
+            description="recovery dialog to become visible",
+            observe=dialog,
+        )
+
+    def recovery_candidate_rows(self) -> list[tuple[str, str, str, str]]:
+        """Return (project, time, state, size) of every dialog candidate row."""
+        from PySide6.QtWidgets import QTreeWidget
+
+        tree = self.root.findChild(QTreeWidget, "movix-recovery-candidates")
+        if tree is None:
+            raise AssertionError("missing recovery candidate list")
+        rows: list[tuple[str, str, str, str]] = []
+        for index in range(tree.topLevelItemCount()):
+            parent = tree.topLevelItem(index)
+            for child_index in range(parent.childCount()):
+                child = parent.child(child_index)
+                rows.append(
+                    (
+                        child.text(0),
+                        child.text(1),
+                        child.text(2),
+                        child.text(3),
+                    )
+                )
+        return rows
+
+    def recovery_details_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.root.findChild(QLabel, "movix-recovery-details")
+        if label is None:
+            raise AssertionError("missing recovery details panel")
+        return label.text()
+
+    def recovery_status_text(self) -> str:
+        from PySide6.QtWidgets import QLabel
+
+        label = self.root.findChild(QLabel, "movix-recovery-status")
+        if label is None:
+            raise AssertionError("missing recovery dialog status")
+        return label.text()
+
+    def select_recovery_candidate(self, index: int) -> None:
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QTreeWidget
+
+        tree = self.root.findChild(QTreeWidget, "movix-recovery-candidates")
+        if tree is None:
+            raise AssertionError("missing recovery candidate list")
+        item = tree.topLevelItem(0)
+        position = 0
+        for parent_index in range(tree.topLevelItemCount()):
+            parent = tree.topLevelItem(parent_index)
+            for child_index in range(parent.childCount()):
+                if position == index:
+                    item = parent.child(child_index)
+                position += 1
+        if item is None:
+            raise AssertionError(f"missing recovery candidate {index}")
+        tree.scrollToItem(item)
+        self.process_events()
+        rect = tree.visualItemRect(item)
+        if not rect.isValid():
+            tree.expandAll()
+            self.process_events()
+            rect = tree.visualItemRect(item)
+        QTest.mouseClick(
+            tree.viewport(),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            rect.center() if rect.isValid() else QPoint(4, 4),
+        )
+        self.process_events()
+
+    def click_recovery_action(self, action: str) -> None:
+        from PySide6.QtWidgets import QPushButton
+
+        button = self.root.findChild(
+            QPushButton, f"movix-recovery-{action}"
+        )
+        if button is None:
+            raise AssertionError(f"missing recovery action {action}")
+        self._click_widget(button, description=f"recovery {action}")
+
+    def discard_selected_recovery_candidate(self, *, accept: bool = True) -> None:
+        """Confirm or cancel the recovery discard prompt through its buttons."""
+        from PySide6.QtWidgets import QApplication, QDialog
+
+        def find() -> Any:
+            dialog = QApplication.activeModalWidget()
+            if not isinstance(dialog, QDialog):
+                return None
+            if dialog.objectName() != "movix-message-dialog":
+                return None
+            return dialog
+
+        def answer(dialog: Any) -> None:
+            _click_dialog_button(
+                dialog,
+                "movix-message-dialog-discard"
+                if accept
+                else "movix-message-dialog-cancel",
+            )
+
+        confirmation = _ModalDialogAnswer(
+            description="recovery discard confirmation",
+            find=find,
+            answer=answer,
+            owner=self.root.window(),
+        )
+        confirmation.arm()
+        try:
+            self.click_recovery_action("discard")
+            self.wait_for(
+                lambda: confirmation.finished,
+                description="recovery discard confirmation to finish",
+                observe=confirmation.observe,
+                timeout_ms=_MODAL_DIALOG_WAIT_MS,
+            )
+        finally:
+            confirmation.stop()
+        confirmation.raise_error()
+
+    def close_recovery_dialog(self) -> None:
+        from PySide6.QtWidgets import QDialog
+
+        def closed() -> bool:
+            dialog = self.root.findChild(QDialog, "movix-recovery-dialog")
+            # The owner may keep the widget alive until its deferred delete,
+            # so "closed" is "no longer shown", not "already destroyed".
+            return dialog is None or not dialog.isVisible()
+
+        self.click_recovery_action("close")
+        self.wait_for(
+            closed,
+            description="recovery dialog to close",
+            observe=closed,
+        )
+
+    def recovery_protection_text(self) -> str:
+        """Return the per-tab recovery protection projection in the status bar."""
+        from PySide6.QtWidgets import QLabel
+
+        label = self.root.findChild(
+            QLabel, "movix-recovery-protection-status"
+        )
+        if label is None:
+            raise AssertionError("missing recovery protection status")
+        return label.text()
+
+    def retry_recovery_protection(self) -> None:
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.root.findChild(
+            QToolButton, "movix-recovery-protection-retry"
+        )
+        if button is None:
+            raise AssertionError("missing recovery retry action")
+        if not button.isVisible():
+            raise AssertionError("recovery retry action is not visible")
+        self._click_widget(button, description="recovery protection retry")
+
+    def recovery_protection_retry_visible(self) -> bool:
+        """Whether the per-tab recovery retry action is offered right now."""
+        from PySide6.QtWidgets import QToolButton
+
+        button = self.root.findChild(
+            QToolButton, "movix-recovery-protection-retry"
+        )
+        if button is None:
+            raise AssertionError("missing recovery retry action")
+        return button.isVisible()
+
+    def recovery_group_rows(self) -> list[str]:
+        """Return the source label of every dialog group row."""
+        from PySide6.QtWidgets import QTreeWidget
+
+        tree = self.root.findChild(QTreeWidget, "movix-recovery-candidates")
+        if tree is None:
+            raise AssertionError("missing recovery candidate list")
+        return [
+            tree.topLevelItem(index).text(0)
+            for index in range(tree.topLevelItemCount())
+        ]
 
 
 class TimelineDriver(QtSemanticDriver):

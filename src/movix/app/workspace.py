@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from threading import RLock
@@ -27,6 +28,7 @@ from movix.media import (
 )
 
 from ._transition_admission import TransitionHandleOwner
+from .project_recovery import ProjectRecoveryOwner
 from .project_session import (
     DocumentSourceKind,
     ProjectSession,
@@ -929,6 +931,42 @@ class ExitWorkspaceRequest:
     expected_workspace_revision: int
 
 
+@dataclass(frozen=True, slots=True)
+class RestoreRecoveredProjectRequest:
+    """Explicit user restore of one verified recovery candidate into a tab.
+
+    The request carries the already verified Project content of exactly one
+    candidate plus its management facts. It never carries the source file's
+    claim, so the restored tab cannot overwrite the original Project and its
+    first save is routed through Save As by the ProjectSession owner.
+    """
+
+    candidate_id: str
+    project: Project
+    source_path: Path
+    source_schema: str
+    display_name: str
+    snapshot_time: datetime
+    expected_workspace_revision: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.candidate_id, str) or not self.candidate_id:
+            raise ValueError("candidate_id must be non-empty")
+        if not isinstance(self.project, Project):
+            raise TypeError("project must be a target Core Project")
+        if not isinstance(self.source_path, Path) or not self.source_path.is_absolute():
+            raise ValueError("source_path must be an absolute Path")
+        if not isinstance(self.source_schema, str) or not self.source_schema.strip():
+            raise ValueError("source_schema must be non-empty")
+        if not isinstance(self.display_name, str):
+            raise TypeError("display_name must be a string")
+        if not isinstance(self.snapshot_time, datetime):
+            raise TypeError("snapshot_time must be a datetime")
+        if self.snapshot_time.tzinfo is None:
+            raise ValueError("snapshot_time must be timezone-aware")
+        _revision(self.expected_workspace_revision, "expected_workspace_revision")
+
+
 WorkspaceLifecycleDecision = (
     CloseDirtyDecision
     | CloseTaskDecision
@@ -1152,6 +1190,10 @@ class _Tab:
     runtime_revision: int
     tab_revision: int
     identity: _ProjectPathIdentity
+    # A restored recovery tab labels its source Project but never claims that
+    # path, so an ordinary Open of the original file stays allowed and the
+    # first save of the restored tab goes through Save As.
+    claims_path: bool = True
     projected_project_revision: int = 0
     exit_terminal_observation: _ProjectSessionExitObservation | None = None
     preview_teardown: _PreviewTeardownPort | None = None
@@ -1354,6 +1396,7 @@ class Workspace:
         _storage: _PreparedProjectPublicationPort | None = None,
         _identity_port: _ProjectPathIdentityPort | None = None,
         _identity_factory: Callable[[str], EntityId] | None = None,
+        _project_recovery: ProjectRecoveryOwner | None = None,
     ) -> None:
         self._lock = RLock()
         self._workspace_id = _new_id("workspace")
@@ -1383,10 +1426,34 @@ class Workspace:
         self._media_thumbnail_owner = RepresentativeThumbnailOwner()
         self._timeline_filmstrip_owner = TimelineFilmstripOwner()
         self._timeline_waveform_owner = TimelineWaveformOwner()
+        self._project_recovery_owner = _project_recovery
 
     def observe(self) -> WorkspaceState:
         with self._lock:
             return self._observe_locked()
+
+    @property
+    def project_recovery_owner(self) -> ProjectRecoveryOwner | None:
+        """Return the application-global recovery owner, when configured."""
+        return self._project_recovery_owner
+
+    def _attach_project_recovery(self, owner: ProjectRecoveryOwner) -> None:
+        """Attach the one composition-supplied recovery owner to this Workspace.
+
+        Only the composition root calls this, and only when the Workspace was
+        constructed without an owner; a second owner is a composition error.
+        """
+        if not isinstance(owner, ProjectRecoveryOwner):
+            raise TypeError("owner must be a ProjectRecoveryOwner")
+        with self._lock:
+            if self._project_recovery_owner is not None:
+                raise WorkspaceInvariantError(
+                    "Workspace already has a Project recovery owner"
+                )
+            self._project_recovery_owner = owner
+            tabs = tuple(self._tabs)
+        for tab in tabs:
+            owner._register_session(tab.session, tab_id=tab.tab_id)
 
     @property
     def media_observation_owner(self) -> MediaObservationOwner:
@@ -2436,6 +2503,77 @@ class Workspace:
                 self._release_operation_reservations(operation_id)
             return self._rejected(operation_id, error)
 
+    def restore_recovered_project(
+        self,
+        request: RestoreRecoveredProjectRequest,
+    ) -> WorkspaceLifecycleResult:
+        """Open one explicitly restored recovery candidate as a new dirty tab.
+
+        The tab owns Project content only: no path claim, no saved baseline and
+        an empty history. The original Project file is never touched, and the
+        session owner routes the first save through Save As.
+        """
+        if not isinstance(request, RestoreRecoveredProjectRequest):
+            raise TypeError(
+                "request must be a RestoreRecoveredProjectRequest"
+            )
+        operation_id = self._identity_factory("recover")
+        try:
+            with self._lock:
+                self._admit_workspace(request.expected_workspace_revision)
+            project = request.project
+            project.validate()
+            snapshot = create_project_semantic_snapshot(project)
+            tab_id = self._identity_factory("tab")
+            session_id = self._identity_factory("session")
+            runtime_id = self._identity_factory("runtime")
+            staged = _stage_project_session(
+                _StageProjectSessionRequest(
+                    operation_id=operation_id,
+                    session_id=session_id,
+                    project=project,
+                    semantic_snapshot=snapshot,
+                    source_kind=DocumentSourceKind.RECOVERED,
+                    source_schema=request.source_schema,
+                    path=request.source_path,
+                    saved_baseline=None,
+                )
+            )
+            with self._lock:
+                self._admit_workspace(request.expected_workspace_revision)
+                published = staged._consume_for_workspace_commit(
+                    operation_id=operation_id
+                )
+                tab = _Tab(
+                    tab_id,
+                    published.session,
+                    runtime_id,
+                    0,
+                    0,
+                    0,
+                    _recovered_tab_identity(
+                        request.source_path,
+                        request.candidate_id,
+                    ),
+                    claims_path=False,
+                )
+                self._tabs.append(tab)
+                self._current_tab_id = tab_id
+                self._revision += 1
+            self._register_recovery_protection(tab)
+            return self._result(
+                WorkspaceLifecycleResultStatus.COMMITTED,
+                operation_id,
+            )
+        except (
+            WorkspaceOperationError,
+            ProjectStorageError,
+            ProjectFormatError,
+        ) as error:
+            with self._lock:
+                self._release_operation_reservations(operation_id)
+            return self._rejected(operation_id, error)
+
     def continue_lifecycle(
         self, request: ContinueWorkspaceLifecycleRequest
     ) -> WorkspaceLifecycleResult:
@@ -2538,9 +2676,12 @@ class Workspace:
                     operation_id=None,
                 )
                 target = self._inspect(request.target, _ProjectPathInspectionPurpose.PREPARE)
-                if target.location_key == tab.identity.location_key or (
-                    target.object_key is not None
-                    and target.object_key == tab.identity.object_key
+                if tab.claims_path and (
+                    target.location_key == tab.identity.location_key
+                    or (
+                        target.object_key is not None
+                        and target.object_key == tab.identity.object_key
+                    )
                 ):
                     save = SaveWorkspaceProjectRequest(
                         tab_id=request.tab_id,
@@ -5707,7 +5848,15 @@ class Workspace:
             self._current_tab_id = tab_id
             self._reservations.pop(reservation_id, None)
             self._revision += 1
+        self._register_recovery_protection(tab)
         return self._result(WorkspaceLifecycleResultStatus.COMMITTED, operation_id)
+
+    def _register_recovery_protection(self, tab: _Tab) -> None:
+        """Start recovery protection for one committed tab's exact session."""
+        owner = self._project_recovery_owner
+        if owner is None:
+            return
+        owner._register_session(tab.session, tab_id=tab.tab_id)
 
     def _exact_tab(self, request) -> tuple[_Tab, _ProjectSessionExitObservation]:
         tab = self._tab(request.tab_id)
@@ -5905,6 +6054,8 @@ class Workspace:
             ) from error
 
     def _revalidate_claim(self, tab: _Tab) -> None:
+        if not tab.claims_path:
+            return
         fresh = self._inspect(
             tab.identity.publication_path,
             _ProjectPathInspectionPurpose.PREPUBLICATION,
@@ -5921,7 +6072,12 @@ class Workspace:
 
     def _find_identity_owner(self, identity):
         return next(
-            (tab for tab in self._tabs if _identities_overlap(identity, tab.identity)),
+            (
+                tab
+                for tab in self._tabs
+                if tab.claims_path
+                and _identities_overlap(identity, tab.identity)
+            ),
             None,
         )
 
@@ -6479,6 +6635,30 @@ def _new_id(prefix: str) -> EntityId:
     return f"{prefix}-{uuid4().hex}"
 
 
+def _recovered_tab_identity(
+    source_path: Path,
+    candidate_id: str,
+) -> _ProjectPathIdentity:
+    """Return a label-only identity that can never own the source path.
+
+    The location and volume keys use a recovered-scoped token, so canonical
+    path lookups never collide with this tab: opening the original Project is
+    still an ordinary Open, and a Save As target is still an ordinary
+    reservation.
+    """
+    token = f"recovered:{candidate_id}"
+    return _ProjectPathIdentity(
+        requested_path=source_path,
+        publication_path=source_path,
+        location_key=token,
+        object_key=None,
+        volume_key=token,
+        exists=False,
+        is_regular_file=False,
+        identity_revision=uuid4().hex,
+    )
+
+
 __all__ = [
     "CloseDirtyDecision",
     "CloseProjectTabRequest",
@@ -6508,6 +6688,7 @@ __all__ = [
     "ProjectTabState",
     "ProjectTabStatus",
     "ReorderProjectTabsRequest",
+    "RestoreRecoveredProjectRequest",
     "SaveWorkspaceProjectAsRequest",
     "SaveWorkspaceProjectRequest",
     "SwitchCurrentTabRequest",

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from threading import Lock
-from typing import TypeAlias
+from typing import Callable, TypeAlias
 from uuid import uuid4
 
 from movix.core import (
@@ -14,6 +14,30 @@ from movix.core import (
     Project,
     ProjectDocumentContext,
     PROJECT_JSON_SCHEMA,
+)
+from movix.editing import (
+    AddCaptionTrackEdit,
+    AddGraphicsTrackEdit,
+    AddTrackEdit,
+    AppendClipsEdit,
+    DeleteClipEdit,
+    DuplicateGraphicsObjectEdit,
+    ImportMediaAssetsEdit,
+    InsertCaptionCuesEdit,
+    InsertClipsEdit,
+    InsertGraphicsObjectsEdit,
+    OverwriteClipsEdit,
+    PasteClipsEdit,
+    PlaceClipsEdit,
+    RelinkMediaAssetEdit,
+    RemoveCaptionCuesEdit,
+    RemoveCaptionTrackEdit,
+    RemoveGraphicsObjectsEdit,
+    RemoveMediaAssetEdit,
+    RemoveTrackEdit,
+    ReorderTrackEdit,
+    ReplaceMediaAssetEdit,
+    ReselectMediaStreamsEdit,
 )
 from movix.core._validation import validate_entity_id
 from movix.core._project_snapshot import (
@@ -344,6 +368,82 @@ class _PublishedSessionState:
         return self.saved_baseline is None or self.semantic_snapshot != self.saved_baseline
 
 
+class _SessionPersistenceKind(str, Enum):
+    """Closed set of durable transitions an internal observer may depend on."""
+
+    PERSISTENT_EDIT = "persistent_edit"
+    SAVE = "save"
+    CLOSED = "closed"
+
+
+@dataclass(frozen=True, slots=True)
+class _SessionPersistenceFact:
+    """Immutable, Project-free fact published after one durable transition.
+
+    It deliberately carries no live Project, history object or storage
+    reference, so an observer can never become a second owner of the session.
+    """
+
+    kind: _SessionPersistenceKind
+    session_id: EntityId
+    project_id: EntityId
+    sequence_id: EntityId
+    graph_id: EntityId
+    display_name: str
+    path: Path
+    source_kind: DocumentSourceKind
+    source_schema: str
+    project_revision: int
+    session_revision: int
+    is_dirty: bool
+    semantic_sha256: str
+    saved_baseline_sha256: str | None
+    important: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, _SessionPersistenceKind):
+            raise TypeError("kind must be a _SessionPersistenceKind")
+        for field_name in (
+            "session_id",
+            "project_id",
+            "sequence_id",
+            "graph_id",
+        ):
+            validate_entity_id(getattr(self, field_name))
+        if not isinstance(self.display_name, str):
+            raise TypeError("display_name must be a string")
+        if not isinstance(self.path, Path) or not self.path.is_absolute():
+            raise ValueError("path must be an absolute Path")
+        if not isinstance(self.source_kind, DocumentSourceKind):
+            raise TypeError("source_kind must be a DocumentSourceKind")
+        if not isinstance(self.source_schema, str) or not self.source_schema.strip():
+            raise ValueError("source_schema must be non-empty")
+        for field_name in ("project_revision", "session_revision"):
+            value = getattr(self, field_name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    f"{field_name} must be a non-bool non-negative integer"
+                )
+        if not isinstance(self.is_dirty, bool):
+            raise TypeError("is_dirty must be a bool")
+        if not isinstance(self.important, bool):
+            raise TypeError("important must be a bool")
+        _validate_sha256(self.semantic_sha256, field_name="semantic_sha256")
+        if self.saved_baseline_sha256 is not None:
+            _validate_sha256(
+                self.saved_baseline_sha256, field_name="saved_baseline_sha256"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _RecoverySnapshotCapture:
+    """One complete, consistent Project version taken under the session lock."""
+
+    fact: _SessionPersistenceFact
+    project: Project
+    semantic_snapshot: ProjectSemanticSnapshot
+
+
 @dataclass(frozen=True, slots=True)
 class _ProjectSessionSourceContext:
     session_id: EntityId
@@ -507,6 +607,7 @@ class ProjectSession:
         "_editing",
         "_graph_id",
         "_lock",
+        "_persistence_listeners",
         "_project_id",
         "_prepared_edits",
         "_published",
@@ -562,6 +663,9 @@ class ProjectSession:
         self._terminal_observation: ProjectSessionObservation | None = None
         self._terminal_source_context: _ProjectSessionSourceContext | None = None
         self._prepared_edits: dict[EntityId, PreparedProjectCommit] = {}
+        self._persistence_listeners: dict[
+            int, Callable[[_SessionPersistenceFact], None]
+        ] = {}
         self._editing = _bind_project_edit_session(self)
 
     @property
@@ -593,6 +697,90 @@ class ProjectSession:
             if self._terminal_source_context is None:
                 raise AssertionError("terminal ProjectSession source context is missing")
             return self._terminal_source_context
+
+    def _subscribe_persistence(
+        self,
+        listener: Callable[[_SessionPersistenceFact], None],
+    ) -> Callable[[], None]:
+        """Register one internal observer of committed durable transitions.
+
+        The observer receives Project-free immutable facts after the state
+        replacement has already been published. Consumers may only schedule
+        their own work from a fact; a fact never grants mutation authority, and
+        a raising observer can never fail an already committed edit or Save.
+        """
+
+        if not callable(listener):
+            raise TypeError("listener must be callable")
+        token = id(listener)
+        with self._lock:
+            previous = self._persistence_listeners.get(token)
+            if previous is not None and previous is not listener:
+                raise ValueError("persistence listener identity is ambiguous")
+            self._persistence_listeners[token] = listener
+
+        def dispose() -> None:
+            with self._lock:
+                current = self._persistence_listeners.get(token)
+                if current is listener:
+                    del self._persistence_listeners[token]
+
+        return dispose
+
+    def _recovery_fact(self) -> _SessionPersistenceFact | None:
+        """Return the current durable fact, or ``None`` once terminal."""
+        with self._lock:
+            state = self._published
+        if state is None:
+            return None
+        return _persistence_fact_from_state(
+            state,
+            self._session_id,
+            _SessionPersistenceKind.PERSISTENT_EDIT,
+        )
+
+    def _capture_recovery_snapshot(self) -> _RecoverySnapshotCapture | None:
+        """Clone one complete Project version for an external read-only copy.
+
+        The clone is taken from a single published state under the session
+        lock, so the returned version is internally consistent even when
+        editing continues immediately afterwards.
+        """
+        with self._lock:
+            state = self._published
+            if state is None or not state.dirty:
+                return None
+            if state.status is ProjectSessionStatus.CLOSED:
+                return None
+            snapshot = state.semantic_snapshot
+            try:
+                project = _clone_project(state.project)
+            except (CoreError, TypeError, ValueError):
+                return None
+            fact = _persistence_fact_from_state(
+                state,
+                self._session_id,
+                _SessionPersistenceKind.PERSISTENT_EDIT,
+            )
+        return _RecoverySnapshotCapture(
+            fact=fact,
+            project=project,
+            semantic_snapshot=snapshot,
+        )
+
+    def _publish_persistence(self, fact: _SessionPersistenceFact | None) -> None:
+        """Deliver one fact to the current internal observers, never raising."""
+        if fact is None:
+            return
+        with self._lock:
+            listeners = tuple(self._persistence_listeners.values())
+        for listener in listeners:
+            try:
+                listener(fact)
+            except BaseException:
+                # A broken observer must never fail a committed edit or Save,
+                # nor replace the session's own error projection.
+                continue
 
     def observe(self) -> ProjectSessionObservation:
         with self._lock:
@@ -644,7 +832,10 @@ class ProjectSession:
         prepared = self._prepare_execute(request)
         if isinstance(prepared, ProjectEditResult):
             return prepared
-        return self._commit_edit(prepared)
+        return self._commit_edit(
+            prepared,
+            important=_request_is_important_mutation(request),
+        )
 
     def undo_editing(self, *, expected: ProjectEditVersion) -> ProjectEditResult:
         return self._replay(expected=expected, undo=True)
@@ -795,6 +986,7 @@ class ProjectSession:
         prepared: PreparedProjectCommit,
         *,
         fallback_transaction_id: EntityId | None = None,
+        important: bool = False,
     ) -> ProjectEditResult:
         with self._lock:
             state = self._published
@@ -909,6 +1101,13 @@ class ProjectSession:
             self._published = next_state
             del self._prepared_edits[prepared.prepare_id]
             observation = _editing_observation(_editing_state(next_state, self._session_id))
+            fact = _persistence_fact_from_state(
+                next_state,
+                self._session_id,
+                _SessionPersistenceKind.PERSISTENT_EDIT,
+                important=important,
+            )
+        self._publish_persistence(fact)
         return _public_result(
             _InternalProjectEditResult(
                 status=_internal_committed_status(),
@@ -1092,6 +1291,7 @@ class ProjectSession:
                     "Save error operation_id must match prepared operation_id"
                 )
         rejection: _SessionRejectionCapture | None = None
+        fact: _SessionPersistenceFact | None = None
         with self._lock:
             state = self._published
             if (
@@ -1127,8 +1327,17 @@ class ProjectSession:
                     last_error=next_error,
                 )
                 self._published = next_state
+                if succeeded:
+                    fact = _persistence_fact_from_state(
+                        next_state,
+                        self._session_id,
+                        _SessionPersistenceKind.SAVE,
+                    )
+                else:
+                    fact = None
         if rejection is not None:
             return _SaveAdmissionRejection(rejection, prepared.operation_id)
+        self._publish_persistence(fact)
         status = (
             ProjectSessionOperationStatus.COMMITTED
             if succeeded
@@ -1237,6 +1446,12 @@ class ProjectSession:
                 last_error=None,
             )
             self._published = next_state
+            fact = _persistence_fact_from_state(
+                next_state,
+                self._session_id,
+                _SessionPersistenceKind.SAVE,
+            )
+        self._publish_persistence(fact)
         return _CompletedSaveState(
             operation_id=prepared.operation_id,
             state=next_state,
@@ -1638,6 +1853,7 @@ class ProjectSession:
     ) -> _CloseStateCompletion:
         operation_id = validate_entity_id(operation_id)
         rejection: _SessionRejectionCapture | None = None
+        fact: _SessionPersistenceFact | None = None
         with self._lock:
             state = self._published
             if (
@@ -1662,6 +1878,16 @@ class ProjectSession:
                     session_revision=state.session_revision + 1,
                     operation_id=operation_id,
                 )
+                # The terminal close is the one durable transition that ends a
+                # tab. It publishes the same CLOSED fact as the prepared-close
+                # transition, so an internal observer (the recovery owner) can
+                # tell "closed dirty, so the user discarded" from "closed
+                # clean" without reading the session again.
+                fact = _persistence_fact_from_state(
+                    state,
+                    self._session_id,
+                    _SessionPersistenceKind.CLOSED,
+                )
                 terminal = ProjectSessionObservation(
                     state=terminal_state,
                     project=None,
@@ -1680,6 +1906,7 @@ class ProjectSession:
             return _CloseStateRejection(rejection, operation_id)
         if terminal is None:
             raise AssertionError("Close commit did not produce a terminal observation")
+        self._publish_persistence(fact)
         return _CompletedCloseState(
             status=ProjectSessionOperationStatus.COMMITTED,
             operation_id=operation_id,
@@ -1712,6 +1939,7 @@ class ProjectSession:
                     "Close error operation_id must match prepared operation_id"
                 )
         rejection: _SessionRejectionCapture | None = None
+        fact: _SessionPersistenceFact | None = None
         with self._lock:
             state = self._published
             if (
@@ -1741,8 +1969,18 @@ class ProjectSession:
                     last_error=error,
                 )
                 self._published = next_state
+                fact = (
+                    _persistence_fact_from_state(
+                        next_state,
+                        self._session_id,
+                        _SessionPersistenceKind.CLOSED,
+                    )
+                    if target is ProjectSessionStatus.CLOSED
+                    else None
+                )
         if rejection is not None:
             return _CloseStateRejection(rejection, prepared.operation_id)
+        self._publish_persistence(fact)
         return _CompletedCloseState(
             status=result,
             operation_id=prepared.operation_id,
@@ -2087,3 +2325,79 @@ def _internal_committed_status():
 
 def _new_id(prefix: str) -> EntityId:
     return f"{prefix}-{uuid4().hex}"
+
+
+def _validate_sha256(value: object, *, field_name: str) -> None:
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(character not in "0123456789abcdef" for character in value)
+    ):
+        raise ValueError(f"{field_name} must be a lowercase SHA-256 digest")
+
+
+def _persistence_fact_from_state(
+    state: _PublishedSessionState,
+    session_id: EntityId,
+    kind: _SessionPersistenceKind,
+    *,
+    important: bool = False,
+) -> _SessionPersistenceFact:
+    baseline = state.saved_baseline
+    return _SessionPersistenceFact(
+        kind=kind,
+        session_id=session_id,
+        project_id=state.project.id,
+        sequence_id=state.project.sequence.id,
+        graph_id=state.project.timeline.id,
+        display_name=state.project.name,
+        path=state.path,
+        source_kind=state.source_kind,
+        source_schema=state.source_schema,
+        project_revision=state.project_revision,
+        session_revision=state.session_revision,
+        is_dirty=state.dirty,
+        semantic_sha256=state.semantic_snapshot.sha256,
+        saved_baseline_sha256=None if baseline is None else baseline.sha256,
+        important=important,
+    )
+
+
+_IMPORTANT_MUTATION_OPERATIONS: tuple[type, ...] = (
+    ImportMediaAssetsEdit,
+    RelinkMediaAssetEdit,
+    ReplaceMediaAssetEdit,
+    ReselectMediaStreamsEdit,
+    RemoveMediaAssetEdit,
+    AppendClipsEdit,
+    PasteClipsEdit,
+    PlaceClipsEdit,
+    InsertClipsEdit,
+    OverwriteClipsEdit,
+    DeleteClipEdit,
+    AddTrackEdit,
+    RemoveTrackEdit,
+    ReorderTrackEdit,
+    AddCaptionTrackEdit,
+    RemoveCaptionTrackEdit,
+    InsertCaptionCuesEdit,
+    RemoveCaptionCuesEdit,
+    AddGraphicsTrackEdit,
+    InsertGraphicsObjectsEdit,
+    DuplicateGraphicsObjectEdit,
+    RemoveGraphicsObjectsEdit,
+)
+
+
+def _request_is_important_mutation(request: ProjectEditRequest) -> bool:
+    """Classify the durable mutations that deserve an early recovery copy.
+
+    The closed set is the product's "important persistent mutation" list:
+    media import/relink/replace/reselect/removal, bulk clip placement and
+    deletion, track structure changes, and caption/graphics bulk edits.
+    Ordinary fine-grained edits stay on the periodic protection schedule.
+    """
+    return any(
+        isinstance(operation, _IMPORTANT_MUTATION_OPERATIONS)
+        for operation in request.operations
+    )

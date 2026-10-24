@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import NamedTuple, Sequence
 
 from PySide6.QtCore import (
     QEvent,
@@ -11,6 +12,7 @@ from PySide6.QtCore import (
     QRectF,
     Qt,
     QVariantAnimation,
+    Signal,
 )
 from PySide6.QtGui import (
     QAction,
@@ -25,6 +27,8 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -248,8 +252,68 @@ class _WelcomeActionVisual(QWidget):
         self.button.raise_()
 
 
+class _WelcomeRecoveryEntry(NamedTuple):
+    """One projection row of a recoverable Project source chain."""
+
+    candidate_id: str
+    title: str
+    detail: str
+
+
+class _WelcomeRecoverySection(QWidget):
+    """Visible-only recovery entry, separated from New and Open."""
+
+    recover_requested = Signal(str)
+    manage_requested = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("movix-welcome-recovery-section")
+        heading = QLabel(self.tr("Recover unsaved work"), self)
+        heading.setObjectName("movix-welcome-recovery-heading")
+        self.summary = QLabel("", self)
+        self.summary.setObjectName("movix-welcome-recovery-summary")
+        self.summary.setWordWrap(True)
+        self.list = QListWidget(self)
+        self.list.setObjectName("movix-welcome-recovery-list")
+        self.list.setAccessibleName(self.tr("Recovery candidates"))
+        self.list.setMaximumHeight(132)
+        self.list.itemActivated.connect(self._activate_item)
+        self.list.itemDoubleClicked.connect(self._activate_item)
+        self.manage_button = QPushButton(self.tr("Review recovery candidates…"), self)
+        self.manage_button.setObjectName("movix-welcome-recovery-manage")
+        self.manage_button.setAutoDefault(False)
+        self.manage_button.clicked.connect(self.manage_requested.emit)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(heading)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.list)
+        layout.addWidget(self.manage_button)
+        self.setVisible(False)
+
+    def project(self, entries: Sequence[_WelcomeRecoveryEntry], *, summary: str) -> None:
+        self.list.clear()
+        for entry in entries:
+            item = QListWidgetItem(f"{entry.title} · {entry.detail}")
+            item.setData(Qt.ItemDataRole.UserRole, entry.candidate_id)
+            item.setToolTip(entry.detail)
+            self.list.addItem(item)
+        self.summary.setText(summary)
+        self.setVisible(bool(entries))
+
+    def _activate_item(self, item: QListWidgetItem) -> None:
+        value = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(value, str) and value:
+            self.recover_requested.emit(value)
+
+
 class _WelcomePage(QWidget):
     """A presentation-only page backed by the shell's existing actions."""
+
+    recovery_recover_requested = Signal(str)
+    recovery_manage_requested = Signal()
 
     def __init__(self, new_action: QAction, open_action: QAction, parent=None) -> None:
         super().__init__(parent)
@@ -278,6 +342,14 @@ class _WelcomePage(QWidget):
         self.open_button.setAccessibleName("Open Project")
         self.open_button.clicked.connect(self._open_action.trigger)
 
+        self.recovery_section = _WelcomeRecoverySection(self)
+        self.recovery_section.recover_requested.connect(
+            self.recovery_recover_requested.emit
+        )
+        self.recovery_section.manage_requested.connect(
+            self.recovery_manage_requested.emit
+        )
+
         self.feedback = QLabel("", self)
         self.feedback.setObjectName("movix-welcome-feedback")
         self.feedback.setAccessibleName("Welcome feedback")
@@ -292,13 +364,28 @@ class _WelcomePage(QWidget):
         layout.addWidget(title)
         layout.addWidget(description)
         layout.addLayout(buttons)
+        layout.addWidget(self.recovery_section)
         layout.addWidget(self.feedback)
         layout.addStretch(1)
 
         self.setTabOrder(self.new_button, self.open_button)
+        self.setTabOrder(self.open_button, self.recovery_section.list)
+        self.setTabOrder(
+            self.recovery_section.list,
+            self.recovery_section.manage_button,
+        )
         new_action.changed.connect(self._sync_action_state)
         open_action.changed.connect(self._sync_action_state)
         self._sync_action_state()
+
+    def project_recovery(
+        self,
+        entries: Sequence[_WelcomeRecoveryEntry],
+        *,
+        summary: str,
+    ) -> None:
+        """Publish the recovery projection owned by the recovery owner."""
+        self.recovery_section.project(entries, summary=summary)
 
     def _sync_action_state(self) -> None:
         for visual, action in (

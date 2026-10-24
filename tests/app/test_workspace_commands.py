@@ -1492,7 +1492,7 @@ def test_opaque_timeline_drag_close_acceptance_rejects_before_edit_owner(
 def test_command_public_api_is_exact_and_package_root_is_unique() -> None:
     assert app.plan_magnetic_insert is magnetic_module.plan_magnetic_insert
     assert command_module.__all__ == list(COMMAND_PUBLIC_API)
-    assert len(app.__all__) == len(set(app.__all__)) == 283
+    assert len(app.__all__) == len(set(app.__all__)) == 300
     assert tuple(inspect.signature(WorkspaceCommandRouter).parameters) == ("workspace",)
     for name in COMMAND_PUBLIC_API:
         assert getattr(app, name) is getattr(command_module, name)
@@ -1673,13 +1673,13 @@ def test_workspace_diagnostics_observer_binds_privately_once() -> None:
 def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
     definitions = command_module._COMMAND_DEFINITIONS
     registry = command_module._COMMAND_REGISTRY
-    assert len(definitions) == len(registry) == len(CommandId) == 106
+    assert len(definitions) == len(registry) == len(CommandId) == 108
     assert tuple(item.command_id for item in definitions) == tuple(CommandId)
     assert tuple(registry) == tuple(CommandId)
-    assert len({item.command_id for item in definitions}) == 106
+    assert len({item.command_id for item in definitions}) == 108
     assert (
         sum(item.availability.value == "product" for item in definitions)
-        == 102
+        == 104
     )
     assert sum(
         item.availability.value == "feature_unavailable" for item in definitions
@@ -1691,7 +1691,7 @@ def test_registry_enum_reason_and_pending_sets_are_exact() -> None:
         FocusScope.PREVIEW,
         FocusScope.TEXT_INPUT,
     )
-    assert len(CommandShellEffectKind) == 8
+    assert len(CommandShellEffectKind) == 9
     with pytest.raises(TypeError):
         registry[CommandId.DOCUMENT_NEW] = definitions[0]
     assert len(CommandReasonCode) == len(
@@ -3353,7 +3353,7 @@ def test_workspace_snapshot_covers_every_command_state_per_scope(
     workspace = Workspace()
     router = WorkspaceCommandRouter(workspace)
     empty = router.snapshot()
-    assert len(empty.states) == 106
+    assert len(empty.states) == 108
     assert empty.current_target is None
     assert empty.state_for(CommandId.EDIT_DELETE).reason_code is CommandReasonCode.CURRENT_TAB_REQUIRED
 

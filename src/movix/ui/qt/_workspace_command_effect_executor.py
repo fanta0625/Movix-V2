@@ -139,6 +139,9 @@ class _WorkspaceCommandEffectExecutor:
         elif kind is CommandShellEffectKind.SHOW_DIAGNOSTICS:
             if self._window._show_diagnostics_dialog() is not True:
                 raise RuntimeError("The Diagnostics dialog could not be opened")
+        elif kind is CommandShellEffectKind.SHOW_RECOVERY:
+            if self._window._show_recovery_dialog() is not True:
+                raise RuntimeError("The Recovery dialog could not be opened")
         elif kind is CommandShellEffectKind.OPEN_OUTPUT:
             path = effect.output_path
             if not isinstance(path, Path) or not QDesktopServices.openUrl(

@@ -932,6 +932,48 @@ def test_transition_admission_and_confirmation_strings_use_zh_catalogue(
     finally:
         fallback.close()
 
+def test_zh_cn_recovery_strings_use_runtime_catalogue(
+    qt_application: object,
+) -> None:
+    from PySide6.QtCore import QCoreApplication
+
+    from movix.app import RecoveryCandidateState, RecoveryIssueCode
+    from movix.ui.qt import _recovery_dialog
+
+    owner = _make_owner(qt_application, "zh_CN", _catalogue_path())
+    try:
+        assert QCoreApplication.translate(
+            "WorkspaceWindow", "Recover Unsaved Work…"
+        ) == "恢复未保存的工作…"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow", "Recovery protection: waiting for the first copy"
+        ) == "恢复保护：等待首个副本"
+        assert QCoreApplication.translate(
+            "WorkspaceWindow",
+            "Recovery protection not updated (last success {time})",
+        ) == "恢复保护未更新（最近成功 {time}）"
+        assert QCoreApplication.translate(
+            "_WelcomeRecoverySection", "Review recovery candidates…"
+        ) == "查看全部恢复候选…"
+        assert QCoreApplication.translate(
+            "_RecoveryDialog", "Recover Selected"
+        ) == "恢复所选"
+        assert (
+            _recovery_dialog._state_text(RecoveryCandidateState.USABLE)
+            == "可恢复"
+        )
+        assert (
+            _recovery_dialog._issue_text(RecoveryIssueCode.PROTECTION_STALE)
+            == "恢复保护未更新"
+        )
+        assert (
+            _recovery_dialog._issue_text(RecoveryIssueCode.DISK_FULL)
+            == "磁盘空间不足"
+        )
+    finally:
+        owner.close()
+
+
 def test_close_removes_installed_catalogue_and_restores_source_text(
     qt_application: object,
 ) -> None:

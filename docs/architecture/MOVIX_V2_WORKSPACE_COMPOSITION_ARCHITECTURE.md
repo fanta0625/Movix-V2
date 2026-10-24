@@ -201,7 +201,7 @@ Application Composition Root
 │   ├── Workspace command router
 │   ├── Export single-slot arbiter
 │   ├── AI / media global resource schedulers
-│   ├── settings / recent / recovery index / diagnostics
+│   ├── settings / recent / recovery owner（调度、候选、保留、清理）/ diagnostics
 │   └── semantic theme and other application visual settings
 ├── Per-tab composition bundle map（以稳定 tab identity 为键）
 │   └── Project Tab
@@ -248,7 +248,7 @@ Application Composition Root
 | AI request/candidate/baseline/progress/error | 原始标签 AI runtime | 标签关闭前阻断 apply；Accept 才可能通过 Project mutation 造成 dirty | 只审阅/接受/拒绝 intent |
 | media/thumbnail/proxy/cache task state | 原始标签 runtime；资源预算由 global scheduler | 可重建结果不造成 dirty；relink 等持久提交另走 Project history | 显示所属标签和恢复动作 |
 | per-tab error / attention / async summary | 产生错误的 session/runtime owner，Project Tab 聚合只读摘要 | 随 owner 生命周期；不得改投 current tab | 标签徽标/通知带工程名投影 |
-| application settings、theme、Recent、Recovery index、诊断 | 对应 application-global owner | 独立持久策略；不进入单 Project | Qt 提供设置/显示入口 |
+| application settings、theme、Recent、Recovery（`ProjectRecoveryOwner`）、诊断 | 对应 application-global owner；恢复 owner 由 composition root 构造并注入 Workspace，Workspace 只在标签提交点登记该标签 session | 独立持久策略；不进入单 Project；恢复写入不改变 Project/history/dirty | Qt 只投影 `ProjectRecoveryOwner.observe()`，提供 Welcome 分区与恢复管理对话框入口 |
 | 需要跨 View 重建恢复的 Timeline scroll/zoom、panel visibility、last focus target 等 | 每标签 Qt-independent View State owner | 标签打开期间；不进 Project JSON、不造成 dirty；Widget 销毁后仍可恢复 | Qt 在物化/销毁时消费和更新纯视图状态，不能把 Widget 当存储 |
 | 当前 QWidget 几何、live focus、hover、pixmap、QAction presentation | 当前物化的 Qt Editor Composition 或 application Qt shell | 派生或瞬时；不造成 Project dirty；允许随 View 销毁 | 只能是 live 视图状态，不能被 app 反读为业务真相 |
 

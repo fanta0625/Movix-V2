@@ -220,6 +220,7 @@ class _WindowTitleBar(QFrame):
         ):
             self._edit_menu.addAction(actions[key])
         self._product_menu.addSeparator()
+        self._product_menu.addAction(actions["recovery"])
         self._product_menu.addAction(actions["diagnostics"])
 
         self._system_window_menu = QMenu(self)

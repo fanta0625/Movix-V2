@@ -22,9 +22,9 @@
 | `movix.preflight` | 48 | §6 |
 | `movix.media` | 135 | §7 |
 | `movix.export` | 102 | §8 |
-| `movix.app` | 265 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
+| `movix.app` | 299 | §9与[App Python API Map](app/APP_PYTHON_API_V0_1.md) |
 | `movix.ui` | 21 | §10.1 |
-| `movix.ui.viewmodel` | 7 | §10.2 |
+| `movix.ui.viewmodel` | 8 | §10.2 |
 | `movix.ui.qt` | 16 | §10.3 |
 
 `movix`根包当前没有`__all__`，不另行登记一组跨包聚合API。
@@ -172,7 +172,7 @@
 
 [App Python API Map](app/APP_PYTHON_API_V0_1.md)按当前能力族列出当前公开名称、owner module、详细Contract和测试入口。代码真相仍是`src/movix/app/__init__.py`。
 
-当前公共面属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、per-tab source patch / track target session state、preview/playback、media observation planning、strict Media Relink/Replace/Stream Reselect admission、Media Asset removal reference projection、Expected Media baseline projection、direct-manipulation Media Panel drop planning、per-tab record range / 三点四点计划、Caption 命令 payload / SRT 导入候选 / 批量检查与Preview preflight adapter、Clip 复制缓存与 Paste/Duplicate 规划及其转场 admission。`PasteClipsCommandPayload` 是 Paste/Duplicate 的可选 payload：只有经过 admission 的转场计划才携带它。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由；Media Import、Media Relink、Media Replace、Media Stream Reselect与direct-manipulation Add确认值通过同一Router进入ProjectSession；per-tab source patch / track target为session-only状态，不进入Project/history/dirty/revision，也不建立第二Project command bus。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning、Relink、Replace、Stream Reselect evaluator与drop plan resolver只在`movix.app`根入口公开并保持纯计算职责。
+当前公共面属于已公开的ProjectSession、Workspace lifecycle、原生Workspace command state/routing、per-tab source patch / track target session state、preview/playback、media observation planning、strict Media Relink/Replace/Stream Reselect admission、Media Asset removal reference projection、Expected Media baseline projection、direct-manipulation Media Panel drop planning、per-tab record range / 三点四点计划、Caption 命令 payload / SRT 导入候选 / 批量检查与Preview preflight adapter、Clip 复制缓存与 Paste/Duplicate 规划及其转场 admission，以及 application-global Project recovery owner（候选调度、存储、保留、清理、恢复内容交付与恢复请求 `RestoreRecoveredProjectRequest`，见 [Project Recovery](app/PROJECT_RECOVERY_V0_3.md)）。`PasteClipsCommandPayload` 是 Paste/Duplicate 的可选 payload：只有经过 admission 的转场计划才携带它。每标签Project/history由`ProjectSession`拥有，标签/path registry/lifecycle/aggregate Exit/global Export lease由`Workspace`拥有，产品命令只经唯一`WorkspaceCommandRouter`路由；Media Import、Media Relink、Media Replace、Media Stream Reselect与direct-manipulation Add确认值通过同一Router进入ProjectSession；per-tab source patch / track target为session-only状态，不进入Project/history/dirty/revision，也不建立第二Project command bus。私有per-tab runtime、Qt panel/dialog/effect completion及Workspace registry/projection owner都不属于`movix.app`公共面；planning、Relink、Replace、Stream Reselect evaluator与drop plan resolver只在`movix.app`根入口公开并保持纯计算职责。
 
 ## 10. UI公共入口
 
